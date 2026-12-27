@@ -91,6 +91,7 @@ Every error matches with `errors.Is` or `errors.As`.
 | `ErrLeaseHeld` | `TryLease` or `TrySharedLease` found the lease held by another holder, or `AcquireLease` or `AcquireSharedLease` saw the context end while it was, wrapping the context's error |
 | `ErrParentNotSynced` | `EnsureDataDir`, `EnsurePrivateDir` or their `*InRoot` forms could not fsync the parent of the directory after every check passed; its `FailedName` is that parent, relative to the root for the `*InRoot` forms. The private forms log the directory's reach warning on that failing call too. An fsync that fails with a permission errno after the open succeeded is this error too, and still matches `fs.ErrPermission`. The directory stays where it is, whether the call created it or found it, so a retry finds it and syncs again. Safe to retry, as `ErrRaced` is, unlike their other errors. A parent the process cannot read is not this error: it matches `fs.ErrPermission` and fails every retry |
 | `ErrModeNotStored` | `EnforceMode`, or a write or probe under `WithMkdirMode`, found the filesystem stored a different mode than asked. A directory level refused this way, or one whose open failed right after its create, is removed again through the handle on its parent that the create used, while it is still the empty directory this call created, so a retry fails the same way. One another writer put in its place before the call compared it stays, with no removal tried. One another writer has filled stays too, and the error then also carries the failed removal's errno. A lease, `EnsurePrivateDir`, `EnsureDataDir` and a write under `WithMode` or `WithDataMode` never return it: there a mode not stored is a `ReachUnproven` reach |
+| `ErrNoReplaceUnsupported` | For `RenameNoReplace`, `MoveAside` or their `*InRoot` forms the filesystem refused both a rename that replaces nothing and, for a regular file, a hard link, or a folder was to move into itself. Nothing was moved |
 | `ErrAborted` | `PendingFile.Commit` was called after `Cleanup` or `Close` aborted the write |
 | `ErrFileBusy` | Windows only. Another handle refused the replace on every retry, or the context ended while waiting to retry. It arrives inside a `*WriteError` with `PhaseRename`, wrapping the last `syscall.Errno`: a sharing or lock violation means a handle held the file, and access denied is either such a handle or an ACL refusal |
 | `ErrModeUnsupported` | `EnforceMode`, `EnsurePrivateDir`, `EnsurePrivateDirInRoot`, a deprecated `CheckPrivateDir` call, `CheckPrivateFile`, `CheckDataDir`, `EnsureDataDir`, their `*InRoot` forms, `CheckDataFile`, or a write or probe given a nonzero `WithMode`, `WithDataMode` or `WithMkdirMode`, on Windows only. A zero mode is `ErrInvalidArgument` on every platform. A lease returns it with `errors.ErrUnsupported` too, on Windows for every form, and on macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos for the four `*InRoot` forms (see [Leases](leases.md#platforms)). Returned before anything is created |
@@ -153,3 +154,37 @@ A `PhaseRename` error leaves publication unknown. The rename can fail after it t
 Read back through the same directory handle as the write. After a write of `base` through a parent you pinned with `OpenParentInRoot`, read `base` back through that same parent, with `ReadBoundedInRoot`, or with `OpenRegularInRootNoFollow` and `ReadBoundedFile` when a final symlink must be refused. If an ancestor was repointed since the write, a read that resolves the whole name again can reach another directory. [Leases](leases.md) has the full sequence. `Identify` with `FileIdentity.Matches` compares file identity and modification time, not content. It tells a caller the file changed, never that the caller's bytes are the ones present.
 
 The destination survives a failed rename less often than its error list suggests. POSIX excepts `EIO` from the clause that promises an unaffected destination for the errors [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) lists, so an `EIO` can arrive once the new name is in place. On NFS a rename whose reply is lost is retransmitted by the client. The second call can return `ENOENT` after the temp file is already gone, while the new content sits at the path, and a server that replays its cached success can answer a nil error instead.
+
+## The cause in one word
+
+`CauseOf(err)` says why an operation on a file failed, for an error of filesafe, of package `os` or of a system call, wrapped or not. `String()` is a word for a log field, and `Describe()` is one sentence for a person. Neither holds a path.
+
+```go
+if err != nil {
+	cause := filesafe.CauseOf(err)
+	slog.Error("backup not saved", "cause", cause) // cause=full
+	return cause.Describe()                        // The disk is full, or its quota is used up.
+}
+```
+
+| Word | What it stands for |
+| --- | --- |
+| `not_found` | Nothing has this name, or the folder it belongs in is missing |
+| `exists` | Something has the name already, or a folder is not empty |
+| `permission` | The app is not allowed to do this |
+| `full` | The disk is full, or a quota is used up |
+| `too_large` | The file is over the limit of a call such as `ReadBounded`, or of the disk |
+| `read_only` | The disk is mounted read-only |
+| `not_directory`, `not_regular` | Something else stands where a folder or a file is expected |
+| `symlink` | A link stands where none is followed, or links lead in a circle |
+| `not_owned` | Another user owns it than expected |
+| `mode` | The disk does not keep the permissions asked for |
+| `raced` | It changed between the check and the act. A second try is right |
+| `busy` | A program holds it, a lease included, or something is mounted there |
+| `exhausted` | The machine has no open files, processes or memory left |
+| `io` | The disk or the network share failed |
+| `unsupported` | The disk does not know how to do this |
+| `canceled` | The context or a deadline ended first |
+| `unknown` | None of these |
+
+Of several faults in one error it names the most telling: a verdict of filesafe before one of the system, and any fault before the end of a context, which is often its consequence. `CauseOf` asks `errors.Is` and never reads a text, so an error that only prints a cause is `unknown`. A lock you take yourself with `flock` answers `EAGAIN` while another holds it, which reads `exhausted`, as for a process that could not start. Look for that one first, or take the lock with `TryLease`. The words stay as they are, and a release can add one. Keep an answer for a word you do not know.

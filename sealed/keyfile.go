@@ -1,6 +1,7 @@
 package sealed
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -43,8 +44,8 @@ var errOtherDir = errors.New("not the key directory this KeyFile opened")
 
 // discardFS quiets a filesafe call whose warning another line covers: the
 // open's write of the key file it read, whose read logged that file's
-// reach, and a directory's ensure, judged again on the handle opened after
-// it.
+// reach, the directory sync in that write's place, and a directory's ensure,
+// judged again on the handle opened after it.
 var discardFS = filesafe.WithLogger(slog.New(slog.DiscardHandler))
 
 const (
@@ -54,6 +55,16 @@ const (
 	reachRotationRecord = "rotation_record"
 	reachRotationCopy   = "rotation_copy"
 )
+
+// logNoRoom warns of a key file served without the write of this open, which
+// err, its cause, says had no room.
+func logNoRoom(l *slog.Logger, err error) {
+	if l == nil {
+		l = slog.Default()
+	}
+	l.Warn("sealed.file.no_room", "file", reachKeyFile, "error", reasonOf(err),
+		"fix", "free space or raise the quota on the key file's disk, no key can be made or changed until then")
+}
 
 // logReach warns of a file or directory everybody can reach, or whose reach
 // cannot be shown. A user or group the operator admits logs nothing.
@@ -74,17 +85,21 @@ func sameReach(a, b *filesafe.Reach) bool { return a == b || a != nil && b != ni
 // process cannot make: another user's lock file, rotation directory or
 // unreadable key file, a mode the filesystem did not store, a removed file
 // or directory between two steps, a write not durable or held while Close
-// runs, a failed parent sync, lookup, open or Lstat.
+// runs, a failed parent sync, lookup, open or Lstat, a disk that takes no
+// change or no sync.
 var (
 	acquireLease           = filesafe.AcquireLease
 	checkDataDir           = filesafe.CheckDataDir
 	checkDataDirInRoot     = filesafe.CheckDataDirInRoot
+	chtimesInRoot          = (*os.Root).Chtimes
 	ensurePrivateDir       = filesafe.EnsurePrivateDir
 	ensurePrivateDirInRoot = filesafe.EnsurePrivateDirInRoot
 	leaseCovers            = (*filesafe.Lease).Covers
 	lstatPath              = os.Lstat
 	lstatInRoot            = (*os.Root).Lstat
 	openRegularInRoot      = filesafe.OpenRegularInRootNoFollow
+	syncDirInRoot          = filesafe.SyncDirInRoot
+	syncFile               = (*os.File).Sync
 	writeFileInRoot        = filesafe.WriteFileInRoot
 )
 
@@ -114,7 +129,8 @@ type KeyFile struct {
 // KeyFile still shares one lease, one pending write and one set of locks.
 type fileState struct {
 	// installed is the identity Lstat found at the path after the write of
-	// the ring f installed, nil where that Lstat failed.
+	// the ring f installed, nil where that Lstat failed, or the identity of
+	// the file a full disk's open confirmed.
 	installed os.FileInfo
 	src       *keySource
 	// root is the key directory, opened while the lease is held. Every
@@ -199,10 +215,11 @@ func keyFileOptions(opts []KeyFileOption) keyFileConfig {
 }
 
 // WithLogger sets the logger that every line a key file call causes goes
-// to: sealed's sealed.file.reachable warnings and the warnings of the
-// filesafe calls sealed makes. A KeyFile keeps it for its later calls:
-// Create, RunRotateKey and RetireKey. A nil l, or no WithLogger, means
-// slog.Default(), read again for each line. The last WithLogger wins.
+// to: sealed's sealed.file.reachable and sealed.file.no_room warnings and
+// the warnings of the filesafe calls sealed makes. A KeyFile keeps it for
+// its later calls: Create, RunRotateKey and RetireKey. A nil l, or no
+// WithLogger, means slog.Default(), read again for each line. The last
+// WithLogger wins.
 func WithLogger(l *slog.Logger) KeyFileOption {
 	return func(c *keyFileConfig) { c.log = l }
 }
@@ -224,8 +241,9 @@ func WithLongestTTL(d time.Duration) KeyFileOption {
 // file if needed and waiting until ctx ends (ErrKeyFileInUse), refuses what
 // ErrUnsafeKeyFile and ErrKeyFileFormat name, logs a reach (WithLogger), and
 // writes the file again, serving its keys only once that write is durable
-// (ErrNotDurable). On any error a caller that keeps running hands its stores
-// a nil *Sealer, holding no key.
+// (ErrNotDurable). Where that write only had no room, it serves the file
+// found once the disk has confirmed it, with a warning. On any error a
+// caller that keeps running hands its stores a nil *Sealer, holding no key.
 func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyFile, error) {
 	path, err := keyPath(path)
 	if err != nil {
@@ -344,15 +362,22 @@ func openDirRoot(dir string) (*os.Root, error) {
 // then written again, each reach logged to l once. No sync of the file
 // found can prove it durable (fsync(2) reports a writeback error only to
 // the descriptors open when it was recorded), so a new write's verdict
-// does. A nil ring with no error is a key file gone; at is what Lstat found
-// after the write.
+// does, or confirmFound's where the disk had no room for one. A nil ring with
+// no error is a key file gone; at is the identity of the file served.
 func openRing(ctx context.Context, root *os.Root, path string, l *slog.Logger) (r *ring, at os.FileInfo, err error) {
 	r, b, err := readRing(ctx, root, path)
 	logReach(l, reachKeyFile, b.reach)
 	if err != nil || r == nil {
 		return nil, nil, err
 	}
-	_, at, reach, err := publish(ctx, root, path, b.data, b.mode(), true, discardFS)
+	written, at, reach, err := publish(ctx, root, path, b.data, b.mode(), true, discardFS)
+	if !written && noRoom(err) {
+		if cerr := confirmFound(ctx, root, path, &b, err); cerr != nil {
+			return nil, nil, cerr
+		}
+		logNoRoom(l, err)
+		return r, b.fi, nil
+	}
 	if !sameReach(reach, b.reach) { // the new file's own finding, published even when err says not durable
 		logReach(l, reachKeyFile, reach)
 	}
@@ -360,6 +385,90 @@ func openRing(ctx context.Context, root *os.Root, path string, l *slog.Logger) (
 		return nil, nil, err
 	}
 	return r, at, nil
+}
+
+// noRoom reports whether every errno in err is a full disk's or a spent
+// quota's.
+func noRoom(err error) bool {
+	found := errnos(err, nil)
+	for _, errno := range found {
+		if errno != syscall.ENOSPC && errno != syscall.EDQUOT {
+			return false
+		}
+	}
+	return len(found) > 0
+}
+
+// confirmFound has the disk confirm the key file b read, for an open whose
+// write of it had no room (full, that write's error), then checks that the
+// path still holds that file.
+func confirmFound(ctx context.Context, root *os.Root, path string, b *keyBytes, full error) error {
+	err := syncFound(root, filepath.Base(path))
+	var again keyBytes
+	if err == nil {
+		again = readKeyBytes(ctx, root, keyFileAt(path))
+		err = again.err
+	}
+	switch {
+	case err != nil:
+		return keyWriteAt(path).err(ErrNotDurable, "no room to write it again", errors.Join(err, full))
+	case !os.SameFile(again.fi, b.fi) || !bytes.Equal(again.data, b.data):
+		return keyFileAt(path).err(ErrKeyFileChanged, "", nil)
+	case again.refused != nil:
+		return again.refused
+	}
+	return checkStillAt(root, path)
+}
+
+// syncFound syncs the key file name and its directory root. A sync alone
+// proves nothing: after a failed journal commit ext4 answers 0 to it until a
+// change has met the failure. So the directory's times are set before the
+// syncs, which then fail on a disk that gave up, and once more after them,
+// since an NFS client's directory sync asks its server nothing.
+func syncFound(root *os.Root, name string) error {
+	if err := touchDir(root); err != nil {
+		return err
+	}
+	f, _, err := openRegularInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	err = syncFile(f)
+	_ = f.Close() // opened read-only: a failed close loses nothing
+	if err != nil {
+		return err
+	}
+	res, err := syncDirInRoot(root, ".", discardFS)
+	if err != nil {
+		return err
+	}
+	if !res.Durable {
+		return filesafe.ErrParentNotSynced
+	}
+	return touchDir(root)
+}
+
+// touchDir sets root's own times, passing over a want of room, which a disk
+// that gave up never answers.
+func touchDir(root *os.Root) error {
+	now := time.Now()
+	if err := chtimesInRoot(root, ".", now, now); err != nil && !noRoom(err) {
+		return err
+	}
+	return nil
+}
+
+// checkStillAt returns nil where path's directory is still root's,
+// ErrKeyFileChanged where it moved, else why it cannot tell.
+func checkStillAt(root *os.Root, path string) error {
+	_, err := checkPinned(root, filepath.Dir(path))
+	if err == nil {
+		return nil
+	}
+	if merr := movedErr(path, err); merr != nil {
+		return merr
+	}
+	return err
 }
 
 // readRing checks the key directory again, since it may have changed after
@@ -632,12 +741,7 @@ func publish(ctx context.Context, root *os.Root, path string, data []byte, mode 
 	}
 	at, _ = lstatInRoot(root, name) // a failed Lstat leaves nil: unknown
 	if err == nil {
-		if _, perr := checkPinned(root, filepath.Dir(path)); perr != nil {
-			err = perr
-			if merr := movedErr(path, perr); merr != nil {
-				err = merr
-			}
-		}
+		err = checkStillAt(root, path)
 	}
 	return true, at, res.Reach, err
 }

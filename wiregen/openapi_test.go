@@ -73,7 +73,7 @@ func fullReg(t testing.TB, extra ...httpwire.Endpoint) *testRegistry {
 		Type: wiregen.TypeRef[openapi.Shift](), Tag: "kind",
 		Cases: map[string][]string{"none": {}, "shift": {"ms"}},
 	}}
-	r.OpenAPI.Title, r.OpenAPI.Version, r.OpenAPI.Description = "Fixture API", "0", "The fixture."
+	r.OpenAPI.Title, r.OpenAPI.Description = "Fixture API", "The fixture."
 	return r
 }
 
@@ -163,7 +163,7 @@ func TestOpenAPIComponents(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	got := componentNames(t, doc)
 	want := []string{
-		"Create", "Detail", "EnvelopeField", "EnvelopeRange", "Item", "ItemInput", "Level", "RangeUnit", "Retime",
+		"Create", "Detail", "Envelope", "EnvelopeField", "EnvelopeRange", "Item", "ItemInput", "Level", "RangeUnit", "Retime",
 		"Shared", "SharedInput", "Shift", "Shift.none", "Shift.shift", "ShiftKind", "Stamped", "Tick", "Upstream",
 	}
 	if !slices.Equal(got, want) {
@@ -383,7 +383,7 @@ func TestOpenAPIOperations(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, key, want string
 	}{
-		{"path and header parameters", "post", "/api/items/{id}/retime", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
+		{"path and header parameters", "post", "/api/items/{id}/retime", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":13,"minLength":3,"pattern":"^[1-9][0-9]{0,5}\\.(?:0|[1-9][0-9]{0,5})$","type":"string"}},{"description":"The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch.","in":"header","name":"Account-Expect","required":false,"schema":{"minLength":2,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
 		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"maxLength":64,"type":"string","x-max-bytes":64}}]`},
 		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
 		{"request body", "post", "/api/create/item", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Create"}}},"required":true}`},
@@ -413,44 +413,32 @@ func TestOpenAPIOperations(t *testing.T) {
 			}
 		})
 	}
-	t.Run("errors grouped by status with their catalog entries", func(t *testing.T) {
+	t.Run("errors grouped by status, each code explained once", func(t *testing.T) {
+		root := decodeDoc(t, doc)
 		c := rowsCatalog(t)
-		entry := func(code errcode.Code) map[string]any {
-			spec, ok := c.Lookup(code)
-			if !ok {
-				t.Fatalf("catalog lacks %s", code)
-			}
-			e := map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
-			if c.PreLookup(code) {
-				e["pre_lookup"] = true
-			}
-			return e
-		}
-		// The envelope inline with its status's codes, which
-		// TestEnvelopePerStatus holds, and a detail no value satisfies: no
-		// code here declares one.
-		base := plainEnvelope(t, decodeDoc(t, doc))
-		if got := mustJSON(t, obj(base["properties"])["detail"]); got != `{"enum":[]}` {
-			t.Fatalf("detail = %s, want an empty enum", got)
-		}
-		envelope := func(codes ...any) map[string]any {
-			s := maps.Clone(base)
-			props := maps.Clone(obj(s["properties"]))
-			props["code"] = map[string]any{"type": "string", "enum": codes}
-			s["properties"] = props
-			return map[string]any{"application/json": map[string]any{"schema": s}}
-		}
 		// The row's own codes, then the path's and the router's, in the
 		// row's union order (httpwire's Union).
+		codes := []any{"item_unknown", "removed", "invalid_path", "not_found"}
 		want := map[string]any{
-			"content": envelope("item_unknown", "removed", "invalid_path", "not_found"), "description": "Not Found: item_unknown, removed, invalid_path, not_found",
-			"x-error-codes": map[string]any{
-				"item_unknown": entry("item_unknown"), "removed": entry("removed"), "invalid_path": entry("invalid_path"), "not_found": entry("not_found"),
-			},
+			"description": "Not Found", "x-error-codes": codes,
+			"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+				"$ref": "#/components/schemas/Envelope", "properties": map[string]any{"code": map[string]any{"enum": codes}, "detail": map[string]any{"not": map[string]any{}}},
+			}}},
 		}
 		got := operation(t, doc, "get", "/api/items/{id}")["responses"].(map[string]any)["404"]
 		if mustJSON(t, got) != mustJSON(t, want) {
 			t.Errorf("error responses = %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
+		}
+		for _, code := range codes {
+			name := errcode.Code(code.(string))
+			spec, ok := c.Lookup(name)
+			entry := map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+			if c.PreLookup(name) {
+				entry["pre_lookup"] = true
+			}
+			if got := mustJSON(t, obj(root["x-error-codes"])[string(name)]); !ok || got != mustJSON(t, entry) {
+				t.Errorf("%s is explained as %s, want %s", name, got, mustJSON(t, entry))
+			}
 		}
 	})
 }
@@ -461,7 +449,7 @@ func TestOpenAPIRefusals(t *testing.T) {
 		edit func(*testRegistry)
 		want string
 	}{
-		{"no title", func(r *testRegistry) { r.OpenAPI.Title = "" }, "needs Registry.OpenAPI's Title and Version"},
+		{"no title", func(r *testRegistry) { r.OpenAPI.Title = "" }, "needs Registry.OpenAPI's Title"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := fullReg(t)
@@ -578,7 +566,7 @@ func TestRefPropertyName(t *testing.T) {
 	t.Run("a member named $ref generates", func(t *testing.T) {
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[openapi.RefNamed]()}
-		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 		doc := mustGen(t, r.openapiFile)
 		if got := prop(t, component(t, doc, "RefNamed"), "$ref"); got != `{"type":"string"}` {
 			t.Errorf("RefNamed.$ref = %s, want a string schema", got)
@@ -651,7 +639,7 @@ func adapterTable(t *testing.T) *httpwire.Table {
 				Name: "toasts.mark_seen", Method: http.MethodPost, Path: "/toasts/mark-seen", Summary: "Mark seen", Description: "Marks the toasts seen.",
 				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, Codes: []errcode.Code{"toast_gone"}, Adapter: "toasthttp",
 			}},
-			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request) error { return nil })},
+			Bindings: []httpwire.Binding{httpwire.BindProducer("toasts.mark_seen", func(http.ResponseWriter, *http.Request, httpwire.NoParts) error { return nil })},
 			Topics:   []httpwire.Topic{{Name: "toasts", PerReceiver: true}},
 			Areas:    []httpwire.Area{{Name: "toasts", Description: "The signed-in user's toasts."}},
 		}
@@ -686,7 +674,10 @@ func TestDocumentTopics(t *testing.T) {
 		}
 	}
 	seen := &httpwire.Endpoint{Name: "toasts.mark_seen", Method: http.MethodPost}
-	codes := obj(obj(obj(operationOf(doc, seen)["responses"])["404"])["x-error-codes"])
+	codes := obj(doc["x-error-codes"])
+	if errorCodesOf(operationOf(doc, seen))["toast_gone"] != http.StatusNotFound {
+		t.Error("toasts.mark_seen lists no toast_gone at 404")
+	}
 	if got := obj(codes["toast_gone"])["adapter"]; got != "toasthttp" {
 		t.Errorf("toast_gone's x-error-codes adapter = %v, want toasthttp", got)
 	}

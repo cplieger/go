@@ -180,7 +180,7 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 			t.Errorf("the answer carries %q beside the stamped field", k)
 		}
 	}
-	if got := res.Header.Get("Cache-Control"); got != "no-store" || res.Header.Get("Wire-Version") != httpwire.WireVersion(apiDoc(t)) || res.Header.Get("X-Request-Id") != "req-p" {
+	if got := res.Header.Get("Cache-Control"); got != "no-store" || res.Header.Get("Wire-Version") != "1.0" || res.Header.Get("X-Request-Id") != "req-p" {
 		t.Errorf("sent Cache-Control %q, Wire-Version %q and X-Request-Id %q, want no-store, the document's version and the inbound req-p", got, res.Header.Get("Wire-Version"), res.Header.Get("X-Request-Id"))
 	}
 	if got := res.Header["Wire-Verſion"]; !slices.Equal(got, []string{"lookalike"}) {
@@ -314,7 +314,7 @@ func TestAProducerErrorIsNeverASuccess(t *testing.T) {
 	}{"before any byte": {false}, "after a prefix": {true}} {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request, _ httpwire.NoParts) error {
 				w.Header().Set("Content-Type", "application/zip")
 				if tc.prefix {
 					_, _ = w.Write([]byte("PK"))

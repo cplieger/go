@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -18,8 +19,11 @@ import (
 )
 
 // backupOf adds a row, and makes a backup that has it.
-func backupOf(t *testing.T, c sqlitestore.Config, mail string) (to string) {
+func backupOf(t *testing.T, c sqlitestore.Config, mail string, birth ...func(*testing.T, sqlitestore.Config) *sqlitestore.Set) (to string) {
 	t.Helper()
+	if len(birth) > 0 {
+		closed(t, birth[0](t, c))
+	}
 	s := open(t, c)
 	defer closed(t, s)
 	to = filepath.Join(t.TempDir(), "b.db")
@@ -77,23 +81,20 @@ func TestBack_toWhatAPersonReplaced(t *testing.T) {
 		t.Fatalf("Back() to the first one error = %v", err)
 	}
 	holdsNow(t, c, "a", "b", "since the last backup")
-	if got := earlier(t, c); len(got) != 2 || got[0].By != "back" || got[1].Name != all[0].Name {
-		t.Errorf("Earlier() after it = %+v, want the state it left and the other restore's", got)
+	if got := earlier(t, c); len(got) != 3 || got[0].By != "back" || got[1].Name != all[0].Name || got[2].Name != all[1].Name {
+		t.Errorf("Earlier() after it = %+v, want the state it left before the others", got)
 	}
-	for _, name := range []string{all[1].Name, "nobody", "../before-2", "before-", "before-02", "before-0", "before"} {
+	for _, name := range []string{"before-9", "nobody", "../before-2", "before-", "before-02", "before-0", "before"} {
 		if err := sqlitestore.Back(t.Context(), c, name); !errors.Is(err, sqlitestore.ErrNothingBefore) {
 			t.Errorf("Back(%q) error = %v, want %v", name, err, sqlitestore.ErrNothingBefore)
 		}
 	}
-	for range 3 { // to and fro makes no more of them
+	for range 3 { // to and fro
 		if err := sqlitestore.Back(t.Context(), c, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	holdsNow(t, c, "a", "b")
-	if got := earlier(t, c); len(got) != 2 {
-		t.Errorf("there are %d states after going to and fro, want 2", len(got))
-	}
 }
 
 func TestBack_whatANewerVersionSavedStays(t *testing.T) {
@@ -112,15 +113,15 @@ func TestBack_whatANewerVersionSavedStays(t *testing.T) {
 	closed(t, open(t, next)) // and the newer version is started once more
 	holdsNow(t, next)
 	all := earlier(t, next)
-	if len(all) != 2 || all[0].By != "update" || all[1].By != "back" {
-		t.Fatalf("Earlier() = %+v, want the update's and what going back had replaced", all)
+	if len(all) != 3 || all[0].By != "update" || all[1].By != "back" {
+		t.Fatalf("Earlier() = %+v, want the update's, what going back had replaced, and the first update's", all)
 	}
 	if err := sqlitestore.Back(t.Context(), next, all[1].Name); err != nil {
 		t.Fatal(err)
 	}
 	holdsNow(t, next, "weeks of work")
-	if got := earlier(t, next); len(got) != 2 || got[0].By != "back" || got[1].By != "update" {
-		t.Errorf("Earlier() = %+v, want what this has replaced, and the update's until the next one", got)
+	if got := earlier(t, next); len(got) != 4 || got[0].By != "back" || got[1].By != "update" {
+		t.Errorf("Earlier() = %+v, want what this has replaced before all others", got)
 	}
 }
 
@@ -536,7 +537,8 @@ func TestEarlier_clockThatWasBehind(t *testing.T) {
 		}
 	}
 	next, longAgo := time.Now().AddDate(1, 0, 0), time.Now().AddDate(-7, 0, 0)
-	at(live, next) // the files are of a time that the clock has still to reach
+	at(live, next)      // the files are of a time that the clock has still to reach
+	holdsNow(t, c, "a") // and a start writes them anew
 	restore(t, c, b)
 	at(list, longAgo) // as that clock had it
 	holdsNow(t, c, "a")
@@ -584,6 +586,27 @@ func TestRestore_undoneLeavesNothingBeside(t *testing.T) {
 	holdsNow(t, c, "a", "today")
 }
 
+// counted waits until the file system says what the copies take: ZFS counts what was
+// written some seconds later.
+func counted(t *testing.T, dir string) {
+	t.Helper()
+	copies, err := filepath.Glob(filepath.Join(dir, "before-*", "*.db"))
+	if err != nil || len(copies) == 0 {
+		t.Fatalf("no copies in %s: %v", dir, err)
+	}
+	for end := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		if !slices.ContainsFunc(copies, func(p string) bool {
+			st, err := os.Stat(p)
+			return err != nil || st.Sys().(*syscall.Stat_t).Blocks < 2
+		}) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the file system does not say what the copies take")
+		}
+	}
+}
+
 func TestOpen_olderUpdatesMakeRoom(t *testing.T) {
 	one, two, three := versions(t)
 	four := three
@@ -614,6 +637,7 @@ func TestOpen_olderUpdatesMakeRoom(t *testing.T) {
 		}
 		return n
 	}
+	counted(t, one.Dir)
 	free := func() int64 { return disk - taken(one.Dir) }
 	testhook.FreeRoom.Store(&free)
 	defer testhook.FreeRoom.Store(nil)
@@ -724,4 +748,49 @@ func TestOpen_fileThatCameBackDuringTheUpdate(t *testing.T) {
 	}
 	closed(t, s)
 	holdsNow(t, two)
+}
+
+// A file that does not open for a moment must not be updated on another day than the
+// rest, or no version could go back to before.
+func TestOpen_updateWaitsForAFileThatWillOpen(t *testing.T) {
+	one, two, _ := versions(t)
+	closed(t, create(t, one))
+	shm := filepath.Join(one.Dir, "app.db-shm")
+	if err := errors.Join(os.RemoveAll(shm), os.MkdirAll(filepath.Join(shm, "in the way"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := sqlitestore.Open(t.Context(), two); err == nil {
+		t.Errorf("Open() = %v, want an error and nothing updated", s)
+	}
+	if err := os.RemoveAll(shm); err != nil {
+		t.Fatal(err)
+	}
+	holdsNow(t, one)
+	holdsNow(t, two)
+	if err := sqlitestore.Back(t.Context(), one, ""); err != nil {
+		t.Fatal(err)
+	}
+	holdsNow(t, one)
+}
+
+// One file is restored, another is well, and the third is lost.
+func TestRestore_oneOfThree(t *testing.T) {
+	_, two, three := versions(t)
+	closed(t, create(t, two))
+	other := three
+	other.Dir = filepath.Join(t.TempDir(), "sqlite-live")
+	b := backupOf(t, other, "a", create)
+	if err := os.Remove(filepath.Join(two.Dir, "app.db")); err != nil {
+		t.Fatal(err)
+	}
+	restore(t, three, b)
+	for range 2 {
+		s := open(t, three)
+		want(t, db(t, s, "accounts"))
+		want(t, db(t, s, "app"), "a")
+		if _, err := s.DB("chats"); !errors.Is(err, sqlitestore.ErrMissing) {
+			t.Errorf("DB() of the lost one error = %v, want %v", err, sqlitestore.ErrMissing)
+		}
+		closed(t, s)
+	}
 }

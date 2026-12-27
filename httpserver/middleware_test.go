@@ -548,7 +548,7 @@ func TestClientIP(t *testing.T) {
 		{"trusted peer returns real right client not spoofed left", "10.0.0.1:9999", "1.2.3.4, 198.51.100.9", "", trusted("10.0.0.0/8"), "198.51.100.9"},
 		// Whitespace around entries is trimmed; the appended trusted hop on the
 		// right is skipped and the real client returned.
-		{"trusted peer trims XFF whitespace and skips trusted hop", "10.0.0.1:9999", "  1.2.3.4 , 10.0.0.1", "", trusted("10.0.0.0/8"), "1.2.3.4"},
+		{"trusted peer trims XFF whitespace and skips trusted hop", "10.0.0.1:9999", "  1.2.3.4 , 10.0.0.2", "", trusted("10.0.0.0/8"), "1.2.3.4"},
 		// (c) Multi-hop trusted chain: the two rightmost entries are our own
 		// proxies and are skipped; the leftmost untrusted entry is the client.
 		{"trusted multi-hop skips trusted proxies to client", "10.0.0.1:9999", "1.2.3.4, 10.0.0.2, 10.0.0.3", "", trusted("10.0.0.0/8"), "1.2.3.4"},

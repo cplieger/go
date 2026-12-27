@@ -270,14 +270,14 @@ func TestDirectionalObjects(t *testing.T) {
 		}
 	})
 	api := startAPI(t, wide.Table(), wideBindings(wide.Counter{}), []byte(doc))
-	for _, tc := range []struct{ name, body string }{
-		{"an unknown member", `{"name":"a","tags":[],"color":1}`},
-		{"an unknown nested member", `{"name":"a","tags":[{"label":"x","color":1}]}`},
+	for _, tc := range []struct{ name, body, says string }{
+		{"an unknown member", `{"name":"a","tags":[],"color":1}`, "it takes name and tags"},
+		{"an unknown nested member", `{"name":"a","tags":[{"label":"x","color":1}]}`, `"path":"tags[0]","code":"unknown"`},
 	} {
 		t.Run("the binder refuses "+tc.name, func(t *testing.T) {
 			w := send(t, api, http.MethodPost, "/api/items/put", tc.body)
-			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"unknown"`) {
-				t.Errorf("POST %s answered %d %s, want 400 naming the unknown member", tc.body, w.Code, w.Body)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.says) {
+				t.Errorf("POST %s answered %d %s, want 400 saying %s", tc.body, w.Code, w.Body, tc.says)
 			}
 		})
 	}
@@ -295,12 +295,35 @@ func TestDirectionalObjects(t *testing.T) {
 	})
 }
 
-// TestEnvelopePerStatus: each error status a row answers states the codes
-// it can carry, as an enum on the envelope's code, inline with no allOf,
-// which httpwire's schema reader does not read.
+// TestAnErrorBodyPassesItsStatusAlone holds a validator to the narrowing
+// beside a reference: the codes of the status, and no detail.
+func TestAnErrorBodyPassesItsStatusAlone(t *testing.T) {
+	doc := mustGen(t, tableRegistry(t, derivedTable(t)).openapiFile)
+	s := compiled(t, doc, "#/paths/~1api~1events/get/responses/401/content/application~1json/schema")
+	for name, c := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"its own code":           {`{"code":"auth_required","message":"m","remediation":"r","request_id":"1"}`, true},
+		"a member added later":   {`{"code":"auth_required","message":"m","remediation":"r","request_id":"1","later":1}`, true},
+		"a code of another one":  {`{"code":"internal_error","message":"m","remediation":"r","request_id":"1"}`, false},
+		"a detail it has not":    {`{"code":"auth_required","message":"m","remediation":"r","request_id":"1","detail":{}}`, false},
+		"a required member gone": {`{"code":"auth_required","remediation":"r","request_id":"1"}`, false},
+	} {
+		if err := validates(t, s, c.body); (err == nil) != c.ok {
+			t.Errorf("%s: validating %s = %v, want it to pass: %v", name, c.body, err, c.ok)
+		}
+	}
+}
+
+// TestEnvelopePerStatus: each error status a row answers refers to the
+// envelope and narrows its code to the ones it can carry.
 func TestEnvelopePerStatus(t *testing.T) {
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
+	if env := plainEnvelope(t, doc); env["additionalProperties"] != true || obj(obj(env["properties"])["code"])["type"] != "string" {
+		t.Errorf("the envelope = %v, want an open answer with a text as its code", env)
+	}
 	for _, ep := range tableRows(d) {
 		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
 			status, _ := strconv.Atoi(key)
@@ -309,8 +332,8 @@ func TestEnvelopePerStatus(t *testing.T) {
 			}
 			t.Run(ep.Name+" "+key, func(t *testing.T) {
 				s := obj(obj(obj(obj(resp)["content"])["application/json"])["schema"])
-				if s["$ref"] != nil || s["allOf"] != nil || s["type"] != "object" {
-					t.Fatalf("schema = %v, want an inline object", s)
+				if s["$ref"] != "#/components/schemas/Envelope" {
+					t.Fatalf("schema = %v, want a reference to the envelope", s)
 				}
 				var want []any
 				for _, c := range ep.Errors {
@@ -319,11 +342,8 @@ func TestEnvelopePerStatus(t *testing.T) {
 					}
 				}
 				code := obj(obj(s["properties"])["code"])
-				if enum, _ := code["enum"].([]any); code["type"] != "string" || !slices.Equal(enum, want) {
-					t.Errorf("code = %v, want a string enum of %v", code, want)
-				}
-				if s["additionalProperties"] != true {
-					t.Errorf("additionalProperties = %v, want an open answer", s["additionalProperties"])
+				if enum, _ := code["enum"].([]any); !slices.Equal(enum, want) {
+					t.Errorf("code = %v, want an enum of %v", code, want)
 				}
 			})
 		}

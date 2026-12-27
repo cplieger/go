@@ -154,9 +154,9 @@ func checkCrossPolicyInvariants(t reporter, data []byte) {
 	checkFactsConsistency(t, data, facts)
 	checkFloatFormExactness(t, data, facts)
 
-	tv, terr := jsonx.ParseInt64(data, jsonx.TolerantZero())
-	sv, serr := jsonx.ParseInt64(data, jsonx.Strict())
-	av, aerr := jsonx.ParseInt64(data, jsonx.StrictAbsentZero())
+	tv, terr := jsonx.ParseInt[int64](data, jsonx.TolerantZero())
+	sv, serr := jsonx.ParseInt[int64](data, jsonx.Strict())
+	av, aerr := jsonx.ParseInt[int64](data, jsonx.StrictAbsentZero())
 
 	// (1) Tolerant-zero soundness.
 	if terr != nil && facts.Shape != jsonx.ShapeMalformedString {
@@ -197,8 +197,8 @@ func checkFormsEquivalence(t reporter, n int64) {
 		"Strict":           jsonx.Strict(),
 		"StrictAbsentZero": jsonx.StrictAbsentZero(),
 	} {
-		bv, berr := jsonx.ParseInt64([]byte(bare), p)
-		qv, qerr := jsonx.ParseInt64([]byte(quoted), p)
+		bv, berr := jsonx.ParseInt[int64]([]byte(bare), p)
+		qv, qerr := jsonx.ParseInt[int64]([]byte(quoted), p)
 		if bv != qv || (berr == nil) != (qerr == nil) {
 			t.Errorf("%s: forms diverge for %d: bare (%d, %v) vs quoted (%d, %v)",
 				name, n, bv, berr, qv, qerr)
@@ -206,10 +206,10 @@ func checkFormsEquivalence(t reporter, n int64) {
 	}
 }
 
-// FuzzParseInt64CrossPolicy drives Classify and all three shipped
+// FuzzParseIntCrossPolicy drives Classify and all three shipped
 // policies with arbitrary bytes, asserting facts coherence and the
 // cross-policy invariants documented on checkCrossPolicyInvariants.
-func FuzzParseInt64CrossPolicy(f *testing.F) {
+func FuzzParseIntCrossPolicy(f *testing.F) {
 	for _, s := range seedCorpus {
 		f.Add([]byte(s))
 	}

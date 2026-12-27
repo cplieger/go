@@ -91,65 +91,21 @@ func TestListenOpsHostPolicyFollowsASwap(t *testing.T) {
 	wantOpsAnswer(t, addr, "b.example", http.StatusOK)
 }
 
+// An IP address and localhost pass whatever a live source answers:
+// a list, one parsed from no non-blank entry (a public URL not yet saved), or
+// nil.
 func TestListenOpsHostPolicyDirectHosts(t *testing.T) {
-	for name, tc := range map[string]struct {
-		opts   []httpserver.HostAllowlistOption
-		status int
-	}{
-		"admitted with WithDirectHosts(true)": {opts: []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, status: http.StatusOK},
-		"refused without it":                  {status: http.StatusForbidden},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var live atomic.Pointer[httpserver.HostPolicy]
-			live.Store(hostList(t, []string{"ops.example"}, tc.opts...))
-			addr := liveOps(t, opsConfig("127.0.0.1:0"), &live)
-			_, port, _ := net.SplitHostPort(addr)
-			for _, host := range []string{"192.0.2.10", "198.51.100.7:" + port, "[2001:db8::1]:" + port} {
-				wantOpsAnswer(t, addr, host, tc.status)
-			}
-			wantOpsAnswer(t, addr, "ops.example", http.StatusOK)
-			wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
-		})
-	}
-}
-
-// A live source parsed from no non-blank entry (a public URL not yet saved)
-// is active and checks: it admits only what its options admit, beside loopback.
-func TestListenOpsHostPolicyFromNoEntryChecks(t *testing.T) {
-	for name, tc := range map[string]struct {
-		opts      []httpserver.HostAllowlistOption
-		ipLiteral int
-	}{
-		"with WithDirectHosts(true)": {opts: []httpserver.HostAllowlistOption{httpserver.WithDirectHosts(true)}, ipLiteral: http.StatusOK},
-		"without it":                 {ipLiteral: http.StatusForbidden},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var live atomic.Pointer[httpserver.HostPolicy]
-			live.Store(hostList(t, []string{" ", ""}, tc.opts...))
-			addr := liveOps(t, opsConfig("127.0.0.1:0"), &live)
-			_, port, _ := net.SplitHostPort(addr)
-			wantOpsAnswer(t, addr, "192.0.2.10", tc.ipLiteral)
-			wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
-			wantOpsAnswer(t, addr, "localhost:"+port, http.StatusOK)
-		})
-	}
-}
-
-// The image's probe reaches the ops port on loopback, which passes whatever
-// the policy answers, nil included.
-func TestListenOpsHostPolicyLoopbackExempt(t *testing.T) {
 	for name, policy := range map[string]func(*testing.T) *httpserver.HostPolicy{
-		"a policy refusing every Host": func(t *testing.T) *httpserver.HostPolicy {
-			return hostList(t, []string{"nothing.example"})
-		},
-		"a nil policy": func(*testing.T) *httpserver.HostPolicy { return nil },
+		"another name":       func(t *testing.T) *httpserver.HostPolicy { return hostList(t, []string{"nothing.example"}) },
+		"only blank entries": func(t *testing.T) *httpserver.HostPolicy { return hostList(t, []string{" ", ""}) },
+		"a nil policy":       func(*testing.T) *httpserver.HostPolicy { return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var live atomic.Pointer[httpserver.HostPolicy]
 			live.Store(policy(t))
 			addr := liveOps(t, opsConfig("127.0.0.1:0"), &live)
 			_, port, _ := net.SplitHostPort(addr)
-			for _, host := range []string{"", "localhost:" + port, "127.0.0.1"} {
+			for _, host := range []string{"", "localhost:" + port, "127.0.0.1", "192.0.2.10", "[2001:db8::1]:" + port} {
 				wantOpsAnswer(t, addr, host, http.StatusOK)
 			}
 			wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
@@ -176,31 +132,22 @@ func TestListenOpsHostPolicyNilRefuses(t *testing.T) {
 	}
 }
 
-// A refusal is written through Errors, never the policy's own responder, and
+// A refusal is written through Errors and
 // logged through the policy's logger, as a product listener's check logs it.
 func TestListenOpsHostPolicyRefusalPath(t *testing.T) {
 	opsLog, policyLog := &captureHandler{}, &captureHandler{}
 	rr := &refusalRecorder{}
-	var policyResponder atomic.Int32
 	c := opsConfig("127.0.0.1:0")
 	c.Logger = slog.New(opsLog)
 	c.Errors = rr.respond
 	var live atomic.Pointer[httpserver.HostPolicy]
-	live.Store(hostList(t, []string{"ops.example"},
-		httpserver.WithHostAllowlistLogger(slog.New(policyLog)),
-		httpserver.WithHostResponder(func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
-			policyResponder.Add(1)
-			httpserver.WriteError(w, r, status, code, msg)
-		})))
+	live.Store(hostList(t, []string{"ops.example"}, httpserver.WithHostAllowlistLogger(slog.New(policyLog))))
 	addr := liveOps(t, c, &live)
 
 	wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
 	want := recordedRefusal{code: "host_not_allowed", host: "rebind.example", status: http.StatusForbidden}
 	if got := rr.calls(); len(got) != 1 || got[0] != want {
 		t.Errorf("Errors saw %+v, want [%+v]", got, want)
-	}
-	if n := policyResponder.Load(); n != 0 {
-		t.Errorf("the policy's own responder wrote %d refusals, want 0", n)
 	}
 	if n := hostRefusalLines(policyLog, "rebind.example"); n != 1 {
 		t.Errorf("refusal lines on the policy's logger = %d, want 1", n)

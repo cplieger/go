@@ -127,7 +127,7 @@ func auditCase(t *testing.T, access httpwire.Access, do func(context.Context) er
 	calls, rec := &[]refusalCall{}, &sentWatch{ResponseRecorder: httptest.NewRecorder()}
 	c.opts["guard"] = httpwire.WithGuard(auditingGuard{calls: calls, rec: rec})
 	catalog := c.tb.Catalog
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		if err := do(r.Context()); err != nil {
 			if e, ok := errors.AsType[*httpwire.Error](err); ok {
 				catalog.WriteError(w, r, e)
@@ -488,7 +488,7 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			c, calls, rec := auditCase(t, session, notOwned)
 			row(c.tb, "auth.sso").Codes = []errcode.Code{codeNotOwned}
 			catalog := c.tb.Catalog
-			c.binds[tc.row] = httpwire.BindProducer(tc.row, func(w http.ResponseWriter, r *http.Request) error {
+			c.binds[tc.row] = httpwire.BindProducer(tc.row, func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				return tc.produce(catalog, w, r)
 			})
 			r := request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1")
@@ -565,7 +565,7 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 			row: "archive.export",
 			bind: func(c *apiCase) httpwire.Binding {
 				catalog := c.tb.Catalog
-				return httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+				return httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 					catalog.WriteError(w, r, &httpwire.Error{Code: codeSignedOut, Message: "the session ended"})
 					return nil
 				})
@@ -610,7 +610,7 @@ func TestAGuardlessAPIRefusesA401(t *testing.T) {
 	c.tb.ClientVersion = false
 	c.tb.Schemes = nil
 	catalog := c.tb.Catalog
-	c.binds = map[string]httpwire.Binding{"auth.sso": httpwire.BindProducer("auth.sso", func(w http.ResponseWriter, r *http.Request) error {
+	c.binds = map[string]httpwire.Binding{"auth.sso": httpwire.BindProducer("auth.sso", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		catalog.WriteError(w, r, &httpwire.Error{Code: codeSignedOut, Message: "the session ended"})
 		return nil
 	})}

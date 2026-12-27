@@ -72,6 +72,7 @@ type Set struct {
 }
 
 const (
+	lockName = "lock"
 	lockWait = 5 * time.Second
 	keepOld  = 30 * 24 * time.Hour
 )
@@ -109,7 +110,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
-	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, "lock"))
+	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, lockName))
 	if errors.Is(err, filesafe.ErrLeaseHeld) {
 		return nil, ErrLocked
 	}
@@ -250,10 +251,8 @@ func (s *Set) update(ctx context.Context) error {
 	if len(files) == 0 {
 		return nil
 	}
-	for name, err := range s.errs { // the files belong together, and another version is needed first
-		if errors.Is(err, ErrNewer) || errors.Is(err, ErrEdited) {
-			return fmt.Errorf("sqlitestore: nothing is updated because of %q: %w", name, err)
-		}
+	if err := s.together(); err != nil {
+		return err
 	}
 	s.c.log().Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
 	if err := s.carryOut(ctx, files); err != nil {
@@ -268,6 +267,29 @@ func (s *Set) update(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// together says whether every file can have its part in an update. Without one of
+// another version, or one that opens a moment later, there would be no way back for all
+// of them.
+func (s *Set) together() error {
+	for name, err := range s.errs {
+		if !lost(err) {
+			return fmt.Errorf("sqlitestore: nothing is updated because of %q: %w", name, err)
+		}
+	}
+	for _, d := range s.dbs {
+		for _, name := range d.in.all { // one of them may know of a lost file, and the others learn of it
+			s.coming[name] = true
+		}
+	}
+	return nil
+}
+
+// lost says whether a file is gone or damaged. With any other error it can open a
+// moment later.
+func lost(err error) bool {
+	return slices.ContainsFunc([]error{ErrMissing, ErrDamaged, ErrCopied, ErrLogMissing}, func(is error) bool { return errors.Is(err, is) }) || cannotRead(err)
 }
 
 // carryOut updates the files, all of them or none. One whose damage shows only now

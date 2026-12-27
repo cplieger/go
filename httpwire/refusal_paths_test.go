@@ -126,7 +126,7 @@ func newDrive(t *testing.T) *driveFixture { t.Helper(); return newDriveWith(t, n
 // newDriveWith is newDrive with edit applied to the table first.
 func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	t.Helper()
-	f := &driveFixture{release: make(chan struct{}), version: httpwire.WireVersion(apiDoc(t))}
+	f := &driveFixture{release: make(chan struct{}), version: "1.0"}
 	c := newCase(t)
 	if edit != nil {
 		edit(c.tb)

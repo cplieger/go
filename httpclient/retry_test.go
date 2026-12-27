@@ -2,6 +2,7 @@ package httpclient_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -416,6 +417,50 @@ func TestParseRetryAfter(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("ParseRetryAfter(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// A server that sends an error's first line and then nothing holds nobody for long.
+func TestDrainClose_givesUpOnABodyThatDoesNotCome(t *testing.T) {
+	for name, c := range map[string]struct {
+		http2, gzip bool
+	}{"HTTP/1.1": {}, "HTTP/1.1 with gzip": {gzip: true}, "HTTP/2": {http2: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Length", "100")
+				if c.gzip {
+					w.Header().Set("Content-Encoding", "gzip")
+					w.WriteHeader(http.StatusUnauthorized)
+					zipped := gzip.NewWriter(w)
+					_, _ = io.WriteString(zipped, "Unauth")
+					_ = zipped.Flush()
+				} else {
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = io.WriteString(w, "Unauth")
+				}
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			}))
+			srv.EnableHTTP2 = c.http2
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req) //nolint:bodyclose // DrainClose below closes it
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			httpclient.DrainClose(resp.Body)
+			if waited := time.Since(start); waited > 10*time.Second {
+				t.Errorf("DrainClose waited %v for a body that does not come", waited)
 			}
 		})
 	}

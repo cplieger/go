@@ -339,13 +339,19 @@ func (s *logSink) has(level string, parts ...string) bool {
 	})
 }
 
-// bindHandler binds a Raw or Redirect row to h, a producer that never
-// reports a failure.
+// bindHandler binds a Raw or Redirect row that declares no parts to h, a
+// producer that never reports a failure.
 func bindHandler(name string, h http.Handler) httpwire.Binding {
+	return bindPartsHandler[noP, noQ, noB, noH](name, h)
+}
+
+// bindPartsHandler is bindHandler for a row with these parts, which h does
+// not read.
+func bindPartsHandler[P, Q, B, H any](name string, h http.Handler) httpwire.Binding {
 	if h == nil {
-		return httpwire.BindProducer(name, nil)
+		return httpwire.BindProducer[P, Q, B, H](name, nil)
 	}
-	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error {
+	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request, _ httpwire.Call[P, Q, B, H]) error {
 		h.ServeHTTP(w, r)
 		return nil
 	})

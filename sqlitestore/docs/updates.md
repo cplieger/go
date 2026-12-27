@@ -33,7 +33,7 @@ When a step fails, or the power goes, the copies are put back. So every file has
 
 Stored data that breaks a rule of a new step, such as a new unique index, stops the update with `ErrRule`. Nothing has changed then.
 
-A damaged or missing file is left out, and the others are updated, also when the damage shows only during the update. When its backup is restored, the backup goes through the same steps. A file of another version stops the whole update.
+A damaged or missing file is left out, and the others are updated, also when the damage shows only during the update. When its backup is restored, the backup goes through the same steps. A file of another version stops the whole update. So does a file that does not open for another reason, such as a missing permission. Files updated on different days have no common way back.
 
 ## An older version
 
@@ -52,9 +52,8 @@ The files that a change replaces stay in the live folder, in `before-1`, `before
 - They stay for 30 days, or for `Config.KeepOld`, and go at the first start or change after that. So a person who took back the wrong backup, and then another one, still gets to where they began.
 - An update that damages something, and the one that repairs it the next day, leave you both states from before.
 - When an update or a restore needs room, copies of older updates go first, the oldest before the others. What a person has replaced never goes for that.
-- A state that came back is in the files again, so its copy goes.
 - A change that only brings files, such as a restore on an empty server, has replaced nothing.
-- An older state goes through the steps it lacks, as a backup does. Its own copy stays then, because a step can lose something.
+- An older state goes through the steps it lacks, as a backup does.
 - When the clock of the machine was behind while something was replaced, the 30 days begin once it is right.
 
 These files take room on the disk, and they hold what was deleted since. Whoever wants that gone deletes such a folder while your app is stopped, but never while the file `changing` is there: then a change is only half done, and the folder has the whole files.

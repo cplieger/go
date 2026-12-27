@@ -2,6 +2,55 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document and the client carry the API's version number
+
+### Source
+
+1. This release builds on httpwire v1.0.0-dev.107 and sse v3.0.0-dev.46, where an API has [a version number in place of a fingerprint](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint). Take the three together.
+2. `OpenAPIInfo.Version` is removed: `info.version` is `httpwire.Table.Version`, 1.0 for a table that names none. Set the table's `Version` where you set this one.
+3. `httpwire.Derive` now refuses a union as a `Query` or `Params`, so `Generate` no longer does.
+4. The new package `apiversion` holds the version to what changed since the last release ([The version check](http-client.md#the-version-check)).
+5. An enum may declare `Open() bool`, for a list whose values will grow in answers ([An enum whose values will grow](type-mapping.md#an-enum-whose-values-will-grow)). The types file then also exports `<Name>Listed`, so another type or enum of that TypeScript name is refused.
+
+### Wire
+
+1. `WIRE_VERSION` is the table's number, such as `3.4`, in place of 16 hex characters, and `info.version` the same number in place of `OpenAPIInfo.Version`.
+2. An operation with a body states its limit as `x-max-body-bytes`, and a read that serves change kinds lists them in `x-changes`. The feed's `x-feed` also holds each kind's source and the sources that keep a log. `Wire-Version`'s schema has a pattern of its own.
+3. Every error is written once. `x-error-codes` at the document's root explains each code, and a response lists its codes by name, where it held an object of them with their entries. The envelope is the component `Envelope` again, to which a response refers with its codes unless one of them declares a detail type, and a response's description is the status's name alone. A code without a detail says so with `{"not": {}}`, where it had an empty `enum`, which the validator Ajv refuses to compile. The document of an app with 42 calls falls from 1,340 to about 480 KB. Read a code's entry at the root in a program that reads the document. The reference page explains the codes in a section of their own, "Errors", so a heading of that text in a description of yours is refused: rename it.
+4. The reference page names its document in a `document-digest` meta tag. Regenerate the document, the reference and the clients, and deploy server and client together.
+
+### Client
+
+1. `decodeEventFrame` answers `undefined` for an event name the client does not know, where it threw. Skip such a frame.
+2. A refusal that carries a detail its code does not declare keeps its code, where the client answered `decode`. The detail stays under `envelope.detail`, so giving a code its first detail stops no client.
+
+## A row its adapter admits has no generated client
+
+### Source
+
+1. This release builds on httpwire v1.0.0-dev.104, where an adapter can admit its own rows ([httpwire's migration](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-adapter-can-admit-its-own-rows)). A table that lists no such adapter changes nothing here.
+2. Such a row stands in the document and the reference, with `x-admitted-by`. The TypeScript files leave it out, with every type and enum that only such rows reach. Where you called it through the generated client, call it with the client of the library that brings the adapter, and hand that client the app's `WIRE_VERSION`.
+
+### Wire
+
+1. httpwire's concept texts on bodies, accounts and idempotency changed in v1.0.0-dev.103 and v1.0.0-dev.104, so the document, the reference and `Wire-Version` move for every table that uses one of them, which is nearly every table. Regenerate the document, the reference and the clients, and deploy server and client together.
+
+## The document and the client carry the headers only the guard reads
+
+### Source
+
+1. This release builds on httpwire v1.0.0-dev.102, where a table declares the headers only its guard reads in `Table.GuardHeaders` ([httpwire's migration](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-table-declares-the-headers-only-its-guard-reads)). A table that declares none gets no new parameter and no new argument.
+2. `Derive` refuses a `Headers` field naming a header the transport sets, so `Generate` no longer does.
+
+### Wire
+
+1. A row the guard reads a declared header on lists it as a header parameter, with `x-principal-kinds` where a session and a key differ ([A table's access and headers](http-client.md#a-tables-access-and-headers)).
+2. One of httpwire's concept texts changed too, so the document, the reference and `Wire-Version` move for every table, one with no such header included. Regenerate the document, the reference and the clients, and deploy server and client together.
+
+### Client
+
+1. Each such header is an argument of the row's `request()` and of its function where it has one, so a client can drop code that set it by hand. An argument is required when every caller of the row must send the header.
+
 ## request() sends a copy of each query list it checked
 
 ### Source
@@ -422,7 +471,7 @@ v3.0.0-dev.19 to v3.0.0-dev.22 carry v3.0.0-dev.18's API with newer dependencies
 ### Wire
 
 - A status where one of a row's codes declares a detail type answers a `oneOf` of one `Envelope.<code>` component per code at that status, discriminated by `code`, in place of `Envelope`: read a detailed code's error body as its variant, whose `detail` is the code's type.
-- Every other error status's body is the envelope's schema inline, its `code` an `enum` of the codes the row answers at that status, in place of a `$ref` to `Envelope`, and the document has no `Envelope` component. A code that declares no detail type states `detail` as `{"enum": []}`, and the client answers `decode` for an `http` failure whose code declares no detail but carries one, as httpwire's binder never writes one.
+- Every other error status's body is the envelope's schema inline, its `code` an `enum` of the codes the row answers at that status, in place of a `$ref` to `Envelope`, and the document has no `Envelope` component. A code that declares no detail type states `detail` as `{"enum": []}`, since httpwire's binder never writes one, and the client leaves one that comes all the same under `envelope.detail`.
 - A struct's response component states `additionalProperties: true`, and only its request form stays closed: a validator reading answers admits a member it does not know. A type that crosses one way is one component under its own name, with no `Input` suffix; only a type that crosses both ways keeps an `Input` request form. Update a reference to a one-way `<Type>Input` component.
 - The generated decoders and the client refuse an integer map key outside its kind's range or two keys naming one integer, as httpwire's binder does.
 - The generated decoders refuse an integer past ±(2^53-1) (`Number.isSafeInteger`), and httpwire's own integers carry the ranges `httpwire.Bounds` states: `retry_after_ms` from 0, an upstream `status` from 100 to 599, a list's `offset` and `total` from 0 to 999,999,999,999,999.

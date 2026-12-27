@@ -130,17 +130,17 @@ func TestRecovererAnswersInternalError(t *testing.T) {
 }
 
 func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
-	refused := func(t *testing.T, p *httpserver.HostPolicy) *httptest.ResponseRecorder {
+	refused := func(t *testing.T, p *httpserver.HostPolicy, errs httpserver.ErrorResponder) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Host = "evil.example"
 		rec := httptest.NewRecorder()
-		p.Middleware()(okHandler()).ServeHTTP(rec, req)
+		p.Middleware(errs)(okHandler()).ServeHTTP(rec, req)
 		return rec
 	}
 	t.Run("default answer", func(t *testing.T) {
 		p, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
-		rec := refused(t, p)
+		rec := refused(t, p, nil)
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("status = %d, want 403", rec.Code)
 		}
@@ -152,7 +152,7 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 			t.Errorf("remediation = %q", env.Remediation)
 		}
 	})
-	t.Run("WithHostResponder writes the refusal", func(t *testing.T) {
+	t.Run("the responder writes the refusal", func(t *testing.T) {
 		var gotStatus int
 		var gotCode errcode.Code
 		var gotMsg string
@@ -162,20 +162,13 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 			_, _ = w.Write([]byte("app body"))
 		}
 		p, _ := httpserver.ParseHostEntries([]string{"app.example"},
-			httpserver.WithHostAllowlistLogger(discardLogger()), httpserver.WithHostResponder(responder))
-		rec := refused(t, p)
+			httpserver.WithHostAllowlistLogger(discardLogger()))
+		rec := refused(t, p, responder)
 		if gotStatus != http.StatusForbidden || gotCode != "host_not_allowed" || gotMsg != "host not allowed" {
 			t.Errorf("responder got (%d, %q, %q), want (403, host_not_allowed, host not allowed)", gotStatus, gotCode, gotMsg)
 		}
 		if rec.Body.String() != "app body" {
 			t.Errorf("body = %q, want the responder's", rec.Body.String())
-		}
-	})
-	t.Run("a nil responder keeps the default", func(t *testing.T) {
-		p, _ := httpserver.ParseHostEntries([]string{"app.example"},
-			httpserver.WithHostAllowlistLogger(discardLogger()), httpserver.WithHostResponder(nil))
-		if env := strictEnvelope(t, refused(t, p)); env.Code != "host_not_allowed" {
-			t.Errorf("code = %q, want host_not_allowed", env.Code)
 		}
 	})
 }
@@ -206,11 +199,9 @@ func TestErrorResponseKeys(t *testing.T) {
 		code    errcode.Code
 	}{
 		{"Recoverer", httpserver.Recoverer(httpserver.WithRecoverLogger(discardLogger()))(panicky), 0, "", 500, "internal_error"},
-		{"MethodNotAllowed", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			httpserver.MethodNotAllowed(w, r, http.MethodPost)
-		}), 0, "", 405, "method_not_allowed"},
+		{"MethodNotAllowed", httpserver.MethodNotAllowed(nil, http.MethodPost), 0, "", 405, "method_not_allowed"},
 		{"RequireMethod", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			httpserver.RequireMethod(w, r, http.MethodPost)
+			httpserver.RequireMethod(w, r, nil, http.MethodPost)
 		}), 0, "", 405, "method_not_allowed"},
 		{"DecodeBody", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var v struct{}
@@ -220,7 +211,7 @@ func TestErrorResponseKeys(t *testing.T) {
 		{"RateLimiter", limited, 1, "", 429, "rate_limited"},
 		{"FailedAuthRateLimit", authLimited, 10, "", 429, "too_many_auth_failures"},
 		{"FailureLimiter.Middleware", keyLimited, 10, "", 429, "too_many_auth_failures"},
-		{"HostPolicy", hosts.Middleware()(okHandler()), 0, "evil.example", 403, "host_not_allowed"},
+		{"HostPolicy", hosts.Middleware(nil)(okHandler()), 0, "evil.example", 403, "host_not_allowed"},
 		{"RouteTimeout", httpserver.RouteTimeout(slow, time.Millisecond, ""), 0, "", 503, "timeout"},
 	}
 	specs := httpserver.CodeSpecs()

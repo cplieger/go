@@ -426,6 +426,80 @@ describe("attachToWorker: the port conversation", () => {
     expect(seen[0]).toMatchObject({ cause: "hello", full: true });
   });
 
+  it("aborts its open run at a reset, and refuses one posted before the host confirmed it", async () => {
+    const seen: TabRevalidateContext[] = [];
+    const h = harness({
+      supported: true,
+      revalidate(ctx) {
+        seen.push(ctx);
+        return new Promise(() => undefined);
+      },
+    });
+    const ctx = { cause: "hello", epoch: "e1", generation: 1, full: true, build: null } as const;
+    const failures = (): number[] =>
+      h
+        .latest()
+        .sent.filter((m) => m.type === "revalidate_failed")
+        .map((m) => m.runId);
+    h.latest().host({ type: "revalidate_run", runId: 1, ctx });
+    await waitFor("the run", () => seen.length === 1);
+    h.attachment.reset("account-2");
+    expect(seen[0]!.signal.aborted).toBe(true);
+    h.latest().host({ type: "revalidate_run", runId: 2, ctx });
+    await waitFor("the refusal", () => failures().includes(2));
+    expect(failures()).toEqual([1, 2]);
+    const order = h.latest().sent.map((m) => m.type);
+    expect(order.indexOf("reset")).toBeLessThan(order.indexOf("revalidate_failed"));
+    expect(seen).toHaveLength(1);
+    h.latest().host({ type: "reset_done", change: "account-2" });
+    h.latest().host({ type: "revalidate_run", runId: 3, ctx });
+    await waitFor("the new account's run", () => seen.length === 2);
+    h.attachment.detach();
+    expect(seen[1]!.signal.aborted).toBe(true);
+  });
+
+  it("aborts a run the host gives up, and answers it no more", async () => {
+    const seen: TabRevalidateContext[] = [];
+    let finish = (): void => undefined;
+    const h = harness({
+      supported: true,
+      revalidate(ctx) {
+        seen.push(ctx);
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    });
+    h.latest().host({
+      type: "revalidate_run",
+      runId: 7,
+      ctx: { cause: "hello", epoch: "e1", generation: 1, full: true, build: null },
+    });
+    await waitFor("the run", () => seen.length === 1);
+    h.latest().host({ type: "revalidate_abort", runId: 7 });
+    await waitFor("the abort", () => seen[0]!.signal.aborted);
+    finish();
+    h.latest().host({ type: "heartbeat", seq: 1 });
+    await waitFor("the next answer", () => h.latest().sent.some((m) => m.type === "heartbeat_ack"));
+    expect(h.latest().sent.filter((m) => m.type.startsWith("revalidate_"))).toEqual([]);
+  });
+
+  it("answers a run whose body ignores the signal as failed at the bound", async () => {
+    const h = harness({
+      supported: true,
+      revalidate: () => new Promise(() => undefined),
+    });
+    h.latest().host({
+      type: "revalidate_run",
+      runId: 4,
+      ctx: { cause: "hello", epoch: "e1", generation: 1, full: true, build: null },
+    });
+    await waitFor("failed", () => h.latest().sent.some((m) => m.type === "revalidate_failed"));
+    expect(h.latest().sent.filter((m) => m.type === "revalidate_failed")).toEqual([
+      { type: "revalidate_failed", runId: 4, cause: "revalidate timed out" },
+    ]);
+  });
+
   it("hands a routed run's build to the body, and null for a run from a host that sends none", async () => {
     const seen: TabRevalidateContext[] = [];
     const h = harness({

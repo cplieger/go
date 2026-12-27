@@ -83,6 +83,8 @@ type blockedRange struct {
 	name   string
 }
 
+var wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
+
 var independentBlockedRanges = []blockedRange{
 	// CGNAT
 	{netip.MustParsePrefix("100.64.0.0/10"), "CGNAT"},
@@ -324,25 +326,10 @@ func FuzzIsPublicAddr(f *testing.F) {
 			}
 		}
 
-		// INDEPENDENT oracle: IPv4-compatible addresses (::/96 embedding)
-		if ipv4Compat.Contains(canonical) && !canonical.IsUnspecified() {
-			b := canonical.As16()
-			// First 12 bytes must be zero for IPv4-compatible
-			allZero := true
-			for i := range 12 {
-				if b[i] != 0 {
-					allZero = false
-					break
-				}
-			}
-			if allZero {
-				embedded := netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
-				for _, br := range independentBlockedRanges {
-					if br.prefix.Addr().Is4() && br.prefix.Contains(embedded) && result {
-						t.Fatalf("IsPublicAddr returned true for IPv4-compatible %s embedding private %s (%s)", addr, embedded, br.name)
-					}
-				}
-			}
+		// INDEPENDENT oracle: the first three bits of a public IPv6 address are
+		// 001, but for one of NAT64
+		if b := canonical.As16(); canonical.Is6() && b[0]>>5 != 1 && !wellKnownNAT64.Contains(canonical) && result {
+			t.Fatalf("IsPublicAddr returned true for %s, outside 2000::/3", addr)
 		}
 	})
 }
@@ -424,7 +411,7 @@ func FuzzSafeControl(f *testing.F) {
 	f.Add("tcp6", "[64:ff9b::192.168.1.1]:443")
 
 	f.Fuzz(func(t *testing.T, network, address string) {
-		ctrl := safeControl(isPublicAddr, nil, nil)
+		ctrl := safeControl(isPublicAddr, map[uint16]struct{}{443: {}, 80: {}, 53: {}}, nil)
 		err := ctrl(t.Context(), network, address, nil)
 
 		// Must never panic (implicit by reaching here)

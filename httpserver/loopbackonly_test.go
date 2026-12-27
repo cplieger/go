@@ -3,6 +3,7 @@ package httpserver
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestLoopbackOnlyAdmitsAnInContainerCaller(t *testing.T) {
 // request is remote. Each provenance header alone must refuse.
 func TestLoopbackOnlyRefusesEachProvenanceHeader(t *testing.T) {
 	t.Parallel()
-	for _, name := range proxyProvenanceHeaders {
+	for _, name := range provenanceHeaders() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			admitted, rec := loopbackOnlyProbe(t, LoopbackOnly(),
@@ -58,10 +59,10 @@ func TestLoopbackOnlyRefusesEachProvenanceHeader(t *testing.T) {
 	}
 }
 
-// An EMPTY provenance header is not evidence: net/http exposes a header a client
-// sent with no value, and refusing on presence-with-empty-value would reject an
-// in-container caller whose HTTP library sends `Origin:` blank.
-func TestLoopbackOnlyIgnoresAnEmptyProvenanceHeader(t *testing.T) {
+// An empty browser header is not evidence: net/http exposes a header a client
+// sent with no value, and refusing on it would reject an in-container caller
+// whose HTTP library sends `Origin:` blank.
+func TestLoopbackOnlyIgnoresAnEmptyOrigin(t *testing.T) {
 	t.Parallel()
 	admitted, _ := loopbackOnlyProbe(t, LoopbackOnly(),
 		"127.0.0.1:54321", "localhost:9848", map[string]string{"Origin": ""})
@@ -151,19 +152,26 @@ func TestLoopbackOnlyDefaultRefusalCarriesTheStandardEnvelope(t *testing.T) {
 	}
 }
 
+// provenanceHeaders is every header ProxiedRequest looks for.
+func provenanceHeaders() []string {
+	return slices.Concat([]string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Forwarded-Ssl"}, forwardingHeaders, browserHeaders)
+}
+
 func TestProxiedRequest(t *testing.T) {
 	t.Parallel()
 	if ProxiedRequest(http.Header{}) {
 		t.Error("an empty header set reported provenance")
 	}
-	for _, name := range proxyProvenanceHeaders {
+	for _, name := range provenanceHeaders() {
 		h := http.Header{}
 		h.Set(name, "value")
 		if !ProxiedRequest(h) {
 			t.Errorf("%s not detected", name)
 		}
-		h = http.Header{}
-		h.Add(name, "")
+		h.Set(name, "")
+		if got, want := ProxiedRequest(h), !slices.Contains(browserHeaders, name); got != want {
+			t.Errorf("an empty %s counts = %v, want %v", name, got, want)
+		}
 		h.Add(name, "value")
 		if !ProxiedRequest(h) {
 			t.Errorf("%s on a second field line, after an empty one, not detected", name)
@@ -185,13 +193,14 @@ func TestProxyProvenanceHeaderSetMembership(t *testing.T) {
 	t.Parallel()
 	want := map[string]bool{
 		"Forwarded": true, "X-Forwarded-For": true, "X-Forwarded-Host": true,
-		"X-Forwarded-Proto": true, "X-Real-Ip": true, "Sec-Fetch-Site": true,
-		"Origin": true,
+		"X-Forwarded-Port": true, "X-Forwarded-Proto": true, "X-Forwarded-Ssl": true, "X-Real-Ip": true,
+		"Via": true, "Cf-Connecting-Ip": true, "True-Client-Ip": true, "X-Client-Ip": true,
+		"Fastly-Client-Ip": true, "Sec-Fetch-Site": true, "Origin": true,
 	}
-	if len(proxyProvenanceHeaders) != len(want) {
-		t.Errorf("header set has %d entries, want %d: %v", len(proxyProvenanceHeaders), len(want), proxyProvenanceHeaders)
+	if len(provenanceHeaders()) != len(want) {
+		t.Errorf("header set has %d entries, want %d: %v", len(provenanceHeaders()), len(want), provenanceHeaders())
 	}
-	for _, name := range proxyProvenanceHeaders {
+	for _, name := range provenanceHeaders() {
 		if !want[name] {
 			t.Errorf("unexpected header %q in the set", name)
 		}

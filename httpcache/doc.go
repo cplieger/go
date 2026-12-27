@@ -10,8 +10,7 @@
 // beneath the cache.
 //
 // A nil next given to [NewRoundTripper] or [Guard] sends through one transport
-// from httpclient's Transport, built when this package initialized and shared
-// by every nil next. It dials every host direct, never reads HTTP_PROXY or
+// that every nil next shares. It dials every host direct, never reads HTTP_PROXY or
 // HTTPS_PROXY, and no change another package makes to
 // [net/http.DefaultTransport] reaches it: pass a transport built with
 // httpclient's WithProxy to use a proxy.

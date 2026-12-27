@@ -106,13 +106,13 @@ func TestCanonicalHostGate_acceptsRealHosts(t *testing.T) {
 		"a.xn--p1ai",                             // IDN A-label TLD
 		"3com.com",                               // a label may begin with a digit
 		"svc.3internal",                          // so may the rightmost one, if not numeric
-		"my_service.example.com",                 // underscore: see isHostLabelByte
+		"my_service.example.com",                 // underscore: WHATWG admits it, and Go resolves it
 		"a-b.example.com",                        // interior hyphen
 		"93.184.216.34",                          // bare public v4
 		"2606:4700:4700::1111",                   // bare public v6
 		"::ffff:93.184.216.34",                   // IPv4-mapped public
 		strings.Repeat("a.", 125) + "com",        // exactly maxDNSName bytes
-		strings.Repeat("d", 63) + ".example.com", // exactly maxDNSLabel bytes
+		strings.Repeat("d", 63) + ".example.com", // the longest label
 	}
 	for _, host := range hosts {
 		t.Run(host, func(t *testing.T) {

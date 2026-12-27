@@ -166,7 +166,7 @@ func TestInstantWrapperByPlace(t *testing.T) {
 		{"path argument", atParams, typ[instants.URLParams](), "Params field URLParams.V: " + pkg + url},
 		{"query argument", atQuery, typ[instants.URLQuery](), "Query field URLQuery.After: " + pkg + url},
 		{"query list item", atQuery, typ[instants.URLDays](), "Query field URLDays.Days: " + pkg + url},
-		{"header", atHeaders, typ[instants.ReadSince](), "Headers field At takes time.Time's text through an embedded field"},
+		{"header", atHeaders, typ[instants.ReadSince](), `Headers field "Event-Since" takes time.Time's text through an embedded field`},
 		{"request member, writer", atRequest, typ[instants.WriteHolder](), ""},
 		{"answer member, writer", "", typ[instants.WriteHolder](), "WriteHolder.At: " + pkg + writer},
 		{"request list item, writer", atRequest, typ[instants.WriteItems](), ""},

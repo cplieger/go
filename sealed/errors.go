@@ -54,15 +54,17 @@ var ErrKeyExists = errors.New("sealed: key file exists")
 // file; of a Create retry over another file; and of every call while the
 // path names no key directory (wrapping the lookup's error) or another
 // private one, before or during its write, OpenKeyFile's and
-// OpenKeyFileReadOnly's once their first look found the key file. Nothing
+// OpenKeyFileReadOnly's once their first look found the key file. On a full
+// disk OpenKeyFile answers it for another file than the one it read. Nothing
 // is installed: decide which file is right, then restart or reopen.
 var ErrKeyFileChanged = errors.New("sealed: key file changed")
 
 // ErrNotDurable is the answer of a write filesafe could not report durable
 // or whose rename failed: of OpenKeyFile, which rewrites the file it found
-// before serving a key; and of a Create, RunRotateKey or RetireKey, which
-// installs nothing and keeps the lease while its file may be at the path. A
-// crash leaves only files holding the key the Sealer seals under. Once the
+// before serving a key, or on a full disk has the disk confirm it; and of a
+// Create, RunRotateKey or RetireKey, which installs nothing and keeps the
+// lease while its file may be at the path. A crash leaves only files holding
+// the key the Sealer seals under. Once the
 // disk is fixed, open again after OpenKeyFile's, run RunRotateKey again on a
 // new OpenKeyFile, or retry a Create or RetireKey on the same KeyFile:
 // another call over that file writes nothing and answers ErrNotDurable.

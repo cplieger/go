@@ -94,7 +94,7 @@ func TestPreRouteCodesHoldsWhatTheGatesWrite(t *testing.T) {
 		"HTTPGate, a trusted proxy's plain read":       {h: httpGate(served), method: "GET", target: "/", host: "localhost", peer: proxy, header: plainProxy, want: "forwarded_proto_required"},
 		"HTTPGate, a proxied HTTPS cross-origin write": {h: httpGate(served), method: "POST", target: "/", host: "localhost", peer: proxy, header: map[string]string{"X-Forwarded-Proto": "https", "Cookie": "sid=1", "Origin": "https://evil.example"}, want: "cross_origin_refused"},
 		"HTTPGate, a public peer on a surface":         {h: httpGate(served), method: "GET", target: "/torznab/api", host: "localhost", peer: public, want: "auth_https_required"},
-		"HostPolicy":                                   {h: policy.Middleware()(served), method: "GET", target: "/", host: "evil.example", peer: public, want: "host_not_allowed"},
+		"HostPolicy":                                   {h: policy.Middleware(nil)(served), method: "GET", target: "/", host: "evil.example", peer: public, want: "host_not_allowed"},
 		"LoopbackOnly":                                 {h: httpserver.LoopbackOnly()(served), method: "GET", target: "/", host: "localhost", peer: public, want: "loopback_only"},
 		"CanonicalPaths":                               {h: httpserver.CanonicalPaths(nil)(served), method: "GET", target: "/a/%2e%2e/b", host: "localhost", peer: public, want: "non_canonical_path"},
 	}

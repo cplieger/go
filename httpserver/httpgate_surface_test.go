@@ -144,3 +144,32 @@ func TestHTTPGatePassthroughSetsTheSurfaceHeaders(t *testing.T) {
 		})
 	}
 }
+
+// With a whole network trusted, the app's neighbours in it stay clients of their
+// own: their surface requests are served, the proxy's are judged by its headers,
+// and whoever comes in under a relay's address is a stranger.
+func TestHTTPGateServesTheNeighboursOfATrustedNetwork(t *testing.T) {
+	rig := newHTTPGateRig(t, httpRigConfig{trusted: []string{"172.18.0.0/16", "10.0.0.9"}, gateways: []string{"172.18.0.1", "172.18.0.5"}})
+	for _, tc := range []struct {
+		name, peer string
+		fields     []string
+		status     int
+		reached    bool
+	}{
+		{"a neighbour", "172.18.0.7", nil, http.StatusOK, true},
+		{"the proxy with an encrypted client", "172.18.0.9", []string{"X-Forwarded-For", "198.51.100.7", "X-Forwarded-Proto", "https"}, http.StatusOK, true},
+		{"the proxy with a plain client", "172.18.0.9", []string{"X-Forwarded-For", "198.51.100.7"}, http.StatusForbidden, false},
+		{"a proxy entered by itself without a header", "10.0.0.9", nil, http.StatusForbidden, false},
+		{"the gateway", "172.18.0.1", nil, http.StatusOK, false},
+		{"the gateway saying https", "172.18.0.1", []string{"X-Forwarded-For", "198.51.100.7", "X-Forwarded-Proto", "https"}, http.StatusOK, false},
+		{"the app's own address saying https", "172.18.0.5", []string{"X-Forwarded-Proto", "https"}, http.StatusOK, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := rig.reached.Load()
+			resp := rig.surfaceGet(t, "/torznab/api?t=search&apikey=k", tc.peer, tc.fields...)
+			if reached := rig.reached.Load() > before; resp.StatusCode != tc.status || reached != tc.reached {
+				t.Errorf("status %d, reached %v; want %d, %v", resp.StatusCode, reached, tc.status, tc.reached)
+			}
+		})
+	}
+}

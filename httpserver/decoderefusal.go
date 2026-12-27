@@ -1,8 +1,6 @@
 package httpserver
 
 import (
-	"errors"
-	"reflect"
 	"strconv"
 
 	"github.com/cplieger/go/jsonx/v2"
@@ -21,11 +19,11 @@ const (
 	// DecodeInvalidText: a string or member name is invalid UTF-8 or holds a
 	// lone surrogate.
 	DecodeInvalidText
-	// DecodeRepeatedMember: an object names one member twice, as jsonx judges
-	// a repeat for the type it decodes into.
+	// DecodeRepeatedMember: an object names one member twice, or two that one
+	// map takes for the same key.
 	DecodeRepeatedMember
 	// DecodeUnknownMember: a member names no field of the struct it decodes
-	// into, at any depth.
+	// into, at any depth. A name in another case is another name.
 	DecodeUnknownMember
 	// DecodeTrailingData: anything but JSON whitespace follows the value.
 	DecodeTrailingData
@@ -103,51 +101,32 @@ func (e *DecodeRefusalError) Error() string {
 	return decodeRefusalText[e.reason] + " at byte " + strconv.Itoa(e.offset)
 }
 
-// Unwrap returns, for DecodeValueRefused, encoding/json's refusal or the
-// type's own decode method's error, which can quote the body; nil for every
-// other reason.
+// Unwrap returns, for DecodeValueRefused, the error of the type's own decode
+// method or what Go says of the value, which can quote the body; nil where the
+// value had another JSON kind, and for every other reason.
 func (e *DecodeRefusalError) Unwrap() error { return e.cause.unwrap() }
 
-var documentRefusals = []struct {
-	err    error
-	reason DecodeRefusalReason
-}{
-	{jsonx.ErrMalformed, DecodeMalformed},
-	{jsonx.ErrInvalidUTF8, DecodeInvalidText},
-	{jsonx.ErrDuplicateKey, DecodeRepeatedMember},
-	{jsonx.ErrUnknownField, DecodeUnknownMember},
-	{jsonx.ErrTrailingData, DecodeTrailingData},
-	{jsonx.ErrLimit, DecodeOverLimit},
-	{jsonx.ErrNoDestination, DecodeNoDestination},
-}
-
-// decodeRefusal names err, jsonx.Unmarshal's refusal of a body into dst. A
-// *jsonx.ValueError is checked first: a decode method may itself return one
-// of jsonx's refusals, and that one is a refused value. Any error no row
-// names comes back as it is.
-func decodeRefusal(err error, dst any) error {
-	if ve, ok := errors.AsType[*jsonx.ValueError](err); ok {
-		offset := -1
-		if f, ok := jsonx.Fault(ve, reflect.TypeOf(dst).Elem()); ok {
-			offset = int(f.Offset)
-		}
-		return &DecodeRefusalError{cause: holdCause(ve.Unwrap()), reason: DecodeValueRefused, offset: offset}
+// decodeRefusal names err, jsonx.Unmarshal's own error, which is a
+// [jsonx.ErrConfig] for a wrong destination and a *jsonx.Error otherwise.
+func decodeRefusal(err error) error {
+	refused, ok := err.(*jsonx.Error) //nolint:errorlint // one below it is a decode method's own
+	if !ok {
+		return &DecodeRefusalError{reason: DecodeNoDestination, offset: -1}
 	}
-	for _, row := range documentRefusals {
-		if errors.Is(err, row.err) {
-			return &DecodeRefusalError{reason: row.reason, offset: refusalOffset(err)}
-		}
+	reason := DecodeValueRefused
+	switch refused.Kind {
+	case jsonx.Malformed:
+		reason = DecodeMalformed
+	case jsonx.InvalidUTF8:
+		reason = DecodeInvalidText
+	case jsonx.DuplicateName:
+		reason = DecodeRepeatedMember
+	case jsonx.UnknownField:
+		reason = DecodeUnknownMember
+	case jsonx.TrailingData:
+		reason = DecodeTrailingData
+	case jsonx.TooManyElements, jsonx.TooDeep:
+		reason = DecodeOverLimit
 	}
-	return err
-}
-
-// refusalOffset is where jsonx placed a refusal of the document, or -1.
-func refusalOffset(err error) int {
-	if oe, ok := errors.AsType[*jsonx.OffsetError](err); ok {
-		return oe.Offset
-	}
-	if le, ok := errors.AsType[*jsonx.LimitError](err); ok {
-		return le.Offset
-	}
-	return -1
+	return &DecodeRefusalError{cause: holdCause(refused.Unwrap()), reason: reason, offset: int(refused.Offset)}
 }

@@ -98,7 +98,7 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a null object member":          {reflect.TypeFor[nullBody](), `{"settings":null}`, []string{"settings=required"}},
 		"a null root":                   {reflect.TypeFor[nullBody](), `null`, []string{"=required"}},
 		"a null list item":              {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"counts":[1,null]}`, []string{"counts[1]=required"}},
-		"a null map value":              {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"by_name":{"a":null}}`, []string{"by_name[a]=required"}},
+		"a null map value":              {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"by_name":{"a":null}}`, []string{"by_name[#1]=required"}},
 		"a null pointer member":         {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"maybe":null}`, []string{"maybe=malformed"}},
 		"a self-decoding member's null": {reflect.TypeFor[selfBody](), `{"even":null,"raw":null}`, nil},
 		"a null pointer union payload": {
@@ -114,9 +114,9 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a pointer union payload past its range": {
 			reflect.TypeFor[ptrRawUnion](), `{"type":"sized","payload":{"size":101}}`, []string{"payload.size=range"},
 		},
-		"a map key past its Range":     {reflect.TypeFor[rankedKeys](), `{"101":"x"}`, []string{"[101]=range"}},
+		"a map key past its Range":     {reflect.TypeFor[rankedKeys](), `{"101":"x"}`, []string{"[#1]=range"}},
 		"a map key in its Range":       {reflect.TypeFor[rankedKeys](), `{"100":"x"}`, nil},
-		"a map key off its Values":     {reflect.TypeFor[kindKeys](), `{"tape":1}`, []string{"[tape]=enum"}},
+		"a map key off its Values":     {reflect.TypeFor[kindKeys](), `{"tape":1}`, []string{"[#1]=enum"}},
 		"a quoted enum as Go sends it": {reflect.TypeFor[quotedBody](), `{"kind":"\"book\""}`, nil},
 		"a quoted enum off its Values": {reflect.TypeFor[quotedBody](), `{"kind":"\"tape\""}`, []string{"kind=enum"}},
 		"a quoted null pointer":        {reflect.TypeFor[quotedBody](), `{"kind":"\"book\"","count":null}`, []string{"count=malformed"}},
