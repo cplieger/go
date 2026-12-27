@@ -1,0 +1,91 @@
+# Settings
+
+This page shows how your app keeps its settings in its store with the package `settings`. It is for the developer of an app.
+
+## A section
+
+Values that a person saves with one button are a section. Your app describes it with a struct.
+
+```go
+type Mail struct {
+    Host string `json:"host"`
+    Port int    `json:"port"`
+}
+
+mail := &settings.Section[Mail]{
+    Name:    "mail",
+    Default: func() Mail { return Mail{Port: 587} },
+    Check:   checkMail,
+    Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port"}}},
+}
+all, err := settings.New(sealer, mail)
+```
+
+Put `all.Part()` into the `Parts` of your file, before your own. The sealer comes from [`sealed`](https://pkg.go.dev/github.com/cplieger/go/sealed/v2) and seals the secrets.
+
+## Reading and saving
+
+```go
+err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+    saved, err := mail.Set(ctx, tx, who, settings.Input[Mail]{Tag: tag, Value: value})
+    if err != nil || len(saved.Changed) == 0 {
+        return err
+    }
+    return planDeliveries(ctx, tx, saved.Value)
+})
+```
+
+`Set` is a part of your own save. What follows from a setting is saved together with it, or nothing is. Only that hangs on `Changed`: what else the same button saves, you save in any case.
+
+| `Set` returns | What happened | What your app does |
+| --- | --- | --- |
+| `ErrStale` | somebody else has saved the section since the page was loaded | shows the stored values, which `Set` returns too |
+| `errcode.FieldErrors` | a value is not right | marks the fields |
+| an empty `Changed` | nothing of the section is new, or the page sent the same save twice after a broken connection | nothing that follows from the section |
+
+`Check` has to take the default, for example a mail server that nobody has named yet. `New` refuses a struct with `omitempty`, because a chosen "off" would then read as the default, and one with a password in the open.
+
+A switch that saves by itself uses `Change`, which reads the section inside the save. Two people with two switches never get in each other's way.
+
+A check of two sections runs in the same save, after `Set`. Return `errcode.FieldErrors` with the name of the section before each path.
+
+Read a section with `Get` where you need it. A copy in memory can show what a save has taken back.
+
+## Secrets
+
+A page never gets a secret. `Stored.Secrets` says how each one is:
+
+- `not_set`: nobody has given one.
+- `usable`: it is there.
+- `again`: a person has to give it again, after a restore or because the key of the sealer is lost.
+
+`For` names the fields a secret was given for. It is `settings.Always` for a service with one fixed address. An empty field changes nothing. `settings.Clear()` removes a secret. When a person changes the host, the password goes on with the new one, and the history says so.
+
+A list of things that each have a secret, such as connections, is a table of your own. `Seal` and `OpenSealed` are for its column, and `Part.Secret` keeps that column out of a backup.
+
+## After an update
+
+- A new field of a struct has its default. A list or a map is taken as it was stored, so a new field in its entries is empty.
+- A field that is gone is dropped at the next save.
+- A value that `Check` no longer takes stays, and `Stored.Invalid` names it. Stop what depends on it until a person has looked. An app that deletes by such a setting would otherwise delete by a value nobody has chosen.
+- A field that has another type now is empty, and `Stored.Invalid` names it.
+- A field that changes its meaning, or a section or secret with a new name, needs a step of your own on `settings_sections` and `settings_secrets`. A secret stays usable under its new name.
+
+## After a restore
+
+The settings of the backup hold, with these exceptions:
+
+- A section with `Local` belongs to this installation, such as its address. It stays as it is today if it was ever saved.
+- A secret of today stays where all fields in its `For` say the same. The others have to be given again.
+
+## Export and import
+
+`Export` writes the sections as one JSON text, with the tables you name and without a secret. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
+
+For a table of your own, your function takes the rows. Only your app knows which of them keeps the secret it has today. Such a row keeps today's binding too, or the secret no longer opens.
+
+A form that is only known while the app runs is a `Section[map[string]any]`. Its numbers are `float64`, so they are exact up to 2^53.
+
+## The history
+
+`Changes` returns who has changed which field and when, the newest first. It never has a value. The newest 1,000 changes stay.

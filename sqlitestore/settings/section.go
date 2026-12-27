@@ -1,0 +1,347 @@
+package settings
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/sqlitestore"
+)
+
+// Section is a group of settings that is saved as a whole. T is a struct, or a
+// map[string]any for a form that is only known while the app runs.
+type Section[T any] struct {
+	// Name is the section's for good, "mail": lower case letters, digits and _.
+	Name string
+	// Default returns the values before anybody has saved, a new one each time.
+	// Nil is the zero value of T. A field added later has its default too. A
+	// pointer that stays nil tells "never chosen" from "chosen".
+	Default func() T
+	// Check returns what is wrong with a value, with paths inside the section. It
+	// looks at nothing else: a check of two sections, or of the app's own rows,
+	// runs after Set in the same save.
+	Check func(T) errcode.FieldErrors
+	// Secrets are kept apart from T, which never holds one.
+	Secrets []Secret
+	// Local says that the values belong to this installation, such as its address.
+	// After a restore or an import they are as they were, if they were ever saved.
+	Local bool
+
+	seal *sealed.Sealer
+}
+
+// Stored is a section as it is in the file.
+type Stored[T any] struct {
+	Value T
+	// Tag goes to the page and comes back with its save. It is 26 letters and
+	// digits, and empty before the first save.
+	Tag string
+	At  time.Time
+	Who string
+	// Secrets says how each one is, never what it is.
+	Secrets map[string]SecretState
+	// Changed are the paths of the fields a Set or Change has changed. It is empty
+	// when nothing of the section had to be saved, also when a page sends the same
+	// save twice after a broken connection. Work that follows from the section
+	// hangs on it. What else the same button saves does not.
+	Changed []string
+	// Invalid is what this version no longer takes of the stored value. Value has
+	// it all the same, but for a field that has another type now, which is empty.
+	Invalid errcode.FieldErrors
+}
+
+// Input is a section as a page sends it.
+type Input[T any] struct {
+	Tag   string
+	Value T
+	// Secrets are the ones to change. One that is not named stays.
+	Secrets map[string]SecretChange
+}
+
+// row is a section as a row.
+type row struct {
+	body, tag, was, by, who string
+	at                      int64
+}
+
+func (r row) put(ctx context.Context, tx *sqlitestore.Tx, name string) error {
+	_, err := tx.ExecContext(ctx, "insert into settings_sections values(?1, ?2, ?3, ?4, ?5, ?6, ?7) on conflict do update set body=?2, tag=?3, was=?4, by=?5, who=?6, at=?7", name, r.body, r.tag, r.was, r.by, r.who, r.at)
+	return err
+}
+
+func (s *Section[T]) about() about { return about{name: s.Name, local: s.Local, secrets: s.Secrets} }
+
+func (s *Section[T]) stored(ctx context.Context, q sqlitestore.Queryer) (row, error) {
+	r, _, err := sqlitestore.One(ctx, q, func(rows *sql.Rows) (r row, err error) {
+		err = rows.Scan(&r.body, &r.tag, &r.was, &r.by, &r.who, &r.at)
+		return r, err
+	}, "select body, tag, was, by, who, at from settings_sections where name = ?", s.Name)
+	return r, err
+}
+
+// Get reads the section.
+func (s *Section[T]) Get(ctx context.Context, q sqlitestore.Queryer) (Stored[T], error) {
+	r, err := s.stored(ctx, q)
+	if err != nil {
+		return Stored[T]{}, err
+	}
+	return s.read(ctx, q, r)
+}
+
+func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st Stored[T], err error) {
+	if st.Value, st.Invalid, err = s.decode(r.body); err != nil {
+		return st, err
+	}
+	if st.Secrets, err = s.states(ctx, q); err != nil {
+		return st, err
+	}
+	st.Tag, st.Who = r.tag, r.who
+	if r.at != 0 {
+		st.At = time.UnixMilli(r.at)
+	}
+	st.Invalid = append(st.Invalid, s.check(st.Value)...)
+	return st, nil
+}
+
+func (s *Section[T]) invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error) {
+	st, err := s.Get(ctx, q)
+	return st.Invalid, err
+}
+
+func (s *Section[T]) check(v T) errcode.FieldErrors {
+	if s.Check == nil {
+		return nil
+	}
+	return s.Check(v)
+}
+
+// Set puts the section into the app's save, which has to end well for it to be
+// saved. Its error is [ErrStale], with the stored section, when the tag is an old
+// one, or an [errcode.FieldErrors]. Whoever goes on after an error saves nothing
+// of the section.
+func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who Actor, in Input[T]) (Stored[T], error) {
+	r, err := s.stored(ctx, tx)
+	if err != nil {
+		return Stored[T]{}, err
+	}
+	old, err := s.read(ctx, tx, r)
+	if err != nil {
+		return old, err
+	}
+	diff, err := s.differences(old.Value, in.Value)
+	if err != nil {
+		return old, err
+	}
+	todo, bad, err := s.changes(ctx, tx, in.Secrets)
+	if err != nil {
+		return old, err
+	}
+	if in.Tag != r.tag {
+		if in.Tag == r.was && r.tag != "" && who.By != "" && digest(who.By) == r.by && len(diff) == 0 && len(todo) == 0 {
+			return old, nil // sent twice
+		}
+		return old, ErrStale
+	}
+	if bad = append(s.check(in.Value), bad...); len(bad) > 0 {
+		return old, bad
+	}
+	return s.write(ctx, tx, who, r, old, in.Value, diff, todo)
+}
+
+// Change changes one thing in the section as it is now, for a switch that saves
+// by itself: two people with two switches never get in each other's way.
+func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who Actor, do func(*T) error) (Stored[T], error) {
+	r, err := s.stored(ctx, tx)
+	if err != nil {
+		return Stored[T]{}, err
+	}
+	old, err := s.read(ctx, tx, r)
+	if err != nil {
+		return old, err
+	}
+	next, _, err := s.decode(r.body) // of its own, so that old stays what it was
+	if err != nil {
+		return old, err
+	}
+	if e := do(&next); e != nil {
+		return old, e
+	}
+	diff, err := s.differences(old.Value, next)
+	if err != nil {
+		return old, err
+	}
+	// What was wrong before and is not touched must not keep a switch from being
+	// saved, nor another wrong value from being repaired.
+	bad := slices.DeleteFunc(s.check(next), func(f errcode.Field) bool {
+		return !slices.Contains(diff, f.Path) && slices.ContainsFunc(old.Invalid, func(o errcode.Field) bool { return o.Path == f.Path && o.Code == f.Code })
+	})
+	if len(bad) > 0 {
+		return old, bad
+	}
+	return s.write(ctx, tx, who, r, old, next, diff, nil)
+}
+
+func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
+	if len(diff) == 0 && len(todo) == 0 && r.tag != "" { // there is nothing to save
+		return old, nil
+	}
+	if at := s.openText(v); at != "" {
+		return old, fmt.Errorf("settings: section %q: the field %q holds a secret in the open", s.Name, at)
+	}
+	body, err := json.Marshal(v)
+	if err != nil {
+		return old, err
+	}
+	next := row{body: string(body), tag: newTag(), was: r.tag, by: digest(who.By), who: who.Name, at: now()}
+	if e := next.put(ctx, tx, s.Name); e != nil {
+		return old, e
+	}
+	for _, c := range todo {
+		if e := c.put(ctx, tx, s.Name); e != nil {
+			return old, e
+		}
+		diff = append(diff, "secrets."+c.name)
+	}
+	kept, err := s.kept(r.body, next.body, old.Secrets, todo)
+	if err != nil {
+		return old, err
+	}
+	if e := note(ctx, tx, who, s.Name, append(slices.Clone(diff), kept...)); e != nil {
+		return old, e
+	}
+	if _, err = tx.Changed(ctx, partName+"."+s.Name); err != nil {
+		return old, err
+	}
+	st, err := s.read(ctx, tx, next)
+	if err != nil {
+		return st, err
+	}
+	if lost, e := s.differences(v, st.Value); e != nil || len(lost) > 0 {
+		return old, errors.Join(fmt.Errorf("settings: section %q: %q does not come back from its JSON as it was", s.Name, lost), e)
+	}
+	st.Changed = diff
+	return st, nil
+}
+
+// kept names the secrets that go on with what they were not given for. The
+// history says so.
+func (s *Section[T]) kept(before, after string, have map[string]SecretState, todo []secretRow) (all []string, err error) {
+	for _, x := range s.Secrets {
+		if have[x.Name] != Usable || slices.ContainsFunc(todo, func(c secretRow) bool { return c.name == x.Name }) {
+			continue
+		}
+		same, e := s.same(x, before, after)
+		if err = errors.Join(err, e); !same {
+			all = append(all, "secrets."+x.Name+" (kept)")
+		}
+	}
+	return all, err
+}
+
+// bind looks at the section when the app starts.
+func (s *Section[T]) bind(seal *sealed.Sealer) error {
+	if !goodName(s.Name) {
+		return fmt.Errorf("settings: %q is no name for a section: lower case letters, digits and _", s.Name)
+	}
+	if len(s.Secrets) > 0 && seal == nil {
+		return fmt.Errorf("settings: the section %q has secrets and there is no sealer", s.Name)
+	}
+	s.seal = seal
+	v := s.fresh()
+	fields, err := fieldsOf(v)
+	if err != nil {
+		return fmt.Errorf("settings: section %q: %w", s.Name, err)
+	}
+	for i, x := range s.Secrets {
+		if slices.ContainsFunc(s.Secrets[:i], func(o Secret) bool { return o.Name == x.Name }) {
+			return fmt.Errorf("settings: section %q has two secrets %q", s.Name, x.Name)
+		}
+		if err := x.fits(fields); err != nil {
+			return fmt.Errorf("settings: section %q: %w", s.Name, err)
+		}
+	}
+	// Else nobody could save another field before this one is right.
+	if bad := s.check(v); len(bad) > 0 {
+		return fmt.Errorf("settings: section %q: Check refuses the default: %s", s.Name, paths(bad))
+	}
+	return nil
+}
+
+func paths(bad errcode.FieldErrors) string {
+	all := make([]string, len(bad))
+	for i, f := range bad {
+		all[i] = f.Path + " " + string(f.Code)
+	}
+	return strings.Join(all, ", ")
+}
+
+// taken is what an import did with a section.
+type taken struct {
+	unknown int
+	again   []string
+}
+
+// take puts the body of an exported section in the place of the stored one. A
+// secret that was given for something else has to be given again.
+func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who Actor, body []byte) (t taken, err error) {
+	v, bad, err := s.decode(string(body))
+	if err != nil {
+		return t, err
+	}
+	if bad = append(bad, s.check(v)...); len(bad) > 0 {
+		for i := range bad {
+			bad[i].Path = s.Name + "." + bad[i].Path
+		}
+		return t, bad
+	}
+	if t.unknown, err = unknownFields[T](body); err != nil {
+		return t, err
+	}
+	r, err := s.stored(ctx, tx)
+	if err != nil {
+		return t, err
+	}
+	old, err := s.read(ctx, tx, r)
+	if err != nil {
+		return t, err
+	}
+	diff, err := s.differences(old.Value, v)
+	if err != nil {
+		return t, err
+	}
+	var todo []secretRow
+	for _, x := range s.Secrets {
+		same, e := s.same(x, r.body, string(body))
+		if e != nil {
+			return t, e
+		}
+		if old.Secrets[x.Name] == Usable && !same {
+			todo = append(todo, secretRow{name: x.Name, binding: newBinding(), at: now()})
+			t.again = append(t.again, s.Name+"."+x.Name)
+		}
+	}
+	_, err = s.write(ctx, tx, who, r, old, v, diff, todo)
+	return t, err
+}
+
+func unknownFields[T any](body []byte) (n int, err error) {
+	fields := fieldTypes(reflect.TypeFor[T]())
+	var in map[string]json.RawMessage
+	if err := json.Unmarshal(body, &in); err != nil {
+		return 0, errcode.FieldErrors{{Path: "body", Code: errcode.FieldMalformed}}
+	}
+	for name := range in {
+		if _, is := fields[name]; fields != nil && !is {
+			n++
+		}
+	}
+	return n, nil
+}

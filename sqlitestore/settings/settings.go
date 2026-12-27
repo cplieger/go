@@ -1,0 +1,172 @@
+// Package settings keeps the settings of an app in a file of its store.
+//
+// Values that a person saves with one button are a [Section], a struct of the
+// app. A section is changed inside the app's own save, so what follows from a
+// setting is saved together with it or not at all. Secrets are sealed, are never
+// given to a page, and stay out of a backup.
+package settings
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/sqlitestore"
+)
+
+// partName is the name of the part, and how its tables begin.
+const partName = "settings"
+
+const tables = `
+create table settings_sections(name text primary key, body text not null, tag text not null, was text not null, by text not null, who text not null, at int not null) strict, without rowid;
+create table settings_secrets(section text not null, name text not null, binding int not null, text text, at int not null, primary key(section, name)) strict, without rowid;
+create table settings_changes(id integer primary key autoincrement, at int not null, who text not null, section text not null, fields text not null) strict;`
+
+// ErrStale says that somebody else has saved the section since the page was
+// loaded. Nothing was changed.
+var ErrStale = errors.New("settings: this was saved elsewhere in the meantime")
+
+// Actor is who saves.
+type Actor struct {
+	// By names the session or API key. It tells a repeated save from one of
+	// somebody else. Only a digest of it is stored.
+	By string
+	// Name stands in the history. It is free text, such as a person's name or
+	// "taken over from version 2".
+	Name string
+}
+
+// Definition is a [Section] of any type.
+type Definition interface {
+	bind(*sealed.Sealer) error
+	about() about
+	stored(ctx context.Context, q sqlitestore.Queryer) (row, error)
+	take(ctx context.Context, tx *sqlitestore.Tx, who Actor, body []byte) (taken, error)
+	same(s Secret, a, b string) (bool, error)
+	invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error)
+}
+
+type about struct {
+	name    string
+	local   bool
+	secrets []Secret
+}
+
+// Settings are all sections in one file of a store.
+type Settings struct {
+	sections []Definition
+}
+
+// New puts the sections together. The sealer seals their secrets. A section
+// belongs to one store: a second store, such as that of another test, needs
+// sections of its own.
+func New(s *sealed.Sealer, sections ...Definition) (*Settings, error) {
+	var names []string
+	for _, d := range sections {
+		if err := d.bind(s); err != nil {
+			return nil, err
+		}
+		n := d.about().name
+		if slices.Contains(names, n) {
+			return nil, fmt.Errorf("settings: two sections are named %q", n)
+		}
+		names = append(names, n)
+	}
+	return &Settings{sections}, nil
+}
+
+// Part is the tables of the settings, for the app's file.
+func (s *Settings) Part() sqlitestore.Part {
+	return sqlitestore.Part{
+		Name:     partName,
+		Steps:    []sqlitestore.Step{{SQL: tables}},
+		Secret:   []string{"settings_secrets.text"},
+		Restored: s.takeOver,
+		WentBack: s.takeOver,
+	}
+}
+
+// takeOver runs after a restore and after going back. A page that was loaded
+// before has to load again; what belongs to this installation stays as it is
+// today; and a secret of today stays where it was given for the same.
+func (s *Settings) takeOver(ctx context.Context, today, tx *sqlitestore.Tx) error {
+	for _, d := range s.sections {
+		if _, err := tx.ExecContext(ctx, "update settings_sections set tag = ? where name = ?", newTag(), d.about().name); err != nil {
+			return err
+		}
+		if today == nil {
+			continue
+		}
+		if err := takeOne(ctx, today, tx, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func takeOne(ctx context.Context, today, tx *sqlitestore.Tx, d Definition) error {
+	a := d.about()
+	now, err := d.stored(ctx, today)
+	if err != nil {
+		return err
+	}
+	if a.local && now.tag != "" {
+		now.tag = newTag()
+		if e := now.put(ctx, tx, a.name); e != nil {
+			return e
+		}
+	}
+	then, err := d.stored(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, s := range a.secrets {
+		same, err := d.same(s, now.body, then.body)
+		if err != nil {
+			return err
+		}
+		if err := takeSecret(ctx, today, tx, a.name, s.Name, same); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newTag is new for each save, and never one from before a restore.
+func newTag() string { return rand.Text() }
+
+func now() int64 { return time.Now().UnixMilli() }
+
+func digest(by string) string {
+	h := sha256.Sum256([]byte(by))
+	return hex.EncodeToString(h[:16])
+}
+
+// Invalid returns, by the name of the section, the stored values this version no
+// longer takes. The app decides what it stops until a person has looked.
+func (s *Settings) Invalid(ctx context.Context, q sqlitestore.Queryer) (map[string]errcode.FieldErrors, error) {
+	all := map[string]errcode.FieldErrors{}
+	for _, d := range s.sections {
+		bad, err := d.invalid(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		if len(bad) > 0 {
+			all[d.about().name] = bad
+		}
+	}
+	return all, nil
+}
+
+// goodName is a name that can stand in a path and in a kind.
+func goodName(s string) bool {
+	return s != "" && s[0] >= 'a' && s[0] <= 'z' && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789_") == ""
+}
