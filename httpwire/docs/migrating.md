@@ -2,6 +2,18 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive refuses a version in an address, and Cases that nothing reads
+
+### Source
+
+1. `Derive` refuses a `Prefix` or a row's `Path` with a segment such as `v1`. The API's version is `Table.Version`, and `Wire-Version` carries it ([The version of an API](api-version.md)). Take the segment out of the path.
+2. `Derive` refuses `Cases` on a type that is no struct with members, such as a list or a type written as text: nothing read them. Declare them on the struct whose tag they name.
+3. `Derive` refuses a case that the tag's own type does not take: one its `Values` lack, or one outside its `Bytes`. No request could name it.
+
+### Wire
+
+1. A union sent without its tag answers `required` at the tag, where it answered `union`. A tag that names no case answers `union` as before.
+
 ## Derive refuses three declarations no JSON value fits
 
 ### Source

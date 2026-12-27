@@ -94,14 +94,14 @@ func pageSets() []pageSet {
 		},
 		{
 			name:      "catchall",
-			apiPrefix: "/api/v1",
+			apiPrefix: "/api/one",
 			pages: []httpserver.Page{
 				{Name: "app", Pattern: "/"},
 				{Name: "about", Pattern: "/about"},
 			},
 			paths: []string{
 				"/", "/about", "/about/", "/anything/at/all", "/x/../about",
-				"/api", "/api/v1", "/api/v1/", "/api/v1/x", "/api/v1x",
+				"/api", "/api/one", "/api/one/", "/api/one/x", "/api/onex",
 			},
 		},
 	}
@@ -362,8 +362,8 @@ func TestPageFixturesHoldServeMuxRules(t *testing.T) {
 		{table: "precedence", path: "/a//b", want: refused},
 		{table: "catchall", path: "/anything/at/all", want: page("app", map[string]string{})},
 		{table: "catchall", path: "/about", want: page("about", map[string]string{})},
-		{table: "catchall", path: "/api/v1/x", want: none},
-		{table: "catchall", path: "/api/v1", want: none},
+		{table: "catchall", path: "/api/one/x", want: none},
+		{table: "catchall", path: "/api/one", want: none},
 		{table: "catchall", path: "/x/../about", want: refused},
 	}
 	fixtures := map[string]map[string]pageCase{}
