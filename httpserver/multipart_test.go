@@ -156,6 +156,9 @@ func uploadOver(t *testing.T, http2 bool, handler http.HandlerFunc, gap time.Dur
 	for _, chunk := range chunks {
 		r.ContentLength += int64(len(chunk))
 	}
+	if len(chunks) == 0 {
+		r.Body = http.NoBody
+	}
 	if slices.Contains(chunks, "") {
 		r.ContentLength += 1000
 	}
