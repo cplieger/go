@@ -383,15 +383,18 @@ func readCall(err error, expired, observed bool) failure {
 	if err == nil {
 		return failure{}
 	}
-	tunnel := tunnelShape(err)
+	sent, bare := peelSend(err)
+	tunnel := tunnelShape(bare)
 	c := newCapture(observed || tunnel || expired)
-	root := c.read(err)
-	out := failure{err: err, f: root.f}
+	root := c.read(bare)
+	if sent != nil {
+		root = c.over(&root, sent)
+	}
 	marked := expired && c.deadlineAtTop()
 	if marked {
 		root = c.over(&root, AttemptTimeout(err))
-		out.f = root.f
 	}
+	out := failure{err: err, f: root.f}
 	if !c.keep {
 		return out
 	}
@@ -402,7 +405,7 @@ func readCall(err error, expired, observed bool) failure {
 		out.err = &attemptTimeoutError{Err: err, src: &source{rec: rec, at: root.at, parent: noPlace, raw: true}}
 	case tunnel && under:
 		u, _ := err.(*url.Error)
-		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: rec.tunnelError(at)}
+		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: remark(rec.tunnelError(at), sent)}
 	case tunnel && at != noPlace:
 		out.err = out.view
 	}

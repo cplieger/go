@@ -3,8 +3,11 @@ package httpclient
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"sync/atomic"
 )
 
@@ -19,8 +22,14 @@ func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) 
 // WitnessSend returns a RoundTripper over next whose errors [Unsent] can judge, for a
 // client without retries or below a RoundTripper of your own. [NewRetryRoundTripper]
 // does the same for the transport it stands on. Only an [*http.Transport] is watched,
-// also under [StallTimeout]: over any other next it proves nothing.
-func WitnessSend(next http.RoundTripper) http.RoundTripper { return witnessed{next: next} }
+// also under [StallTimeout]: over any other next it proves nothing. A nil next is a
+// [Transport]'s default.
+func WitnessSend(next http.RoundTripper) http.RoundTripper {
+	if next == nil {
+		next = sharedDirect
+	}
+	return witnessed{next: next}
+}
 
 type witnessed struct{ next http.RoundTripper }
 
@@ -36,32 +45,38 @@ func (w witnessed) RoundTrip(req *http.Request) (*http.Response, error) {
 // CloseIdleConnections closes next's idle connections where it can.
 func (w witnessed) CloseIdleConnections() { closeIdle(w.next) }
 
-// watched reports whether rt tells every hook of a trace. Another transport may leave
-// one out.
-func watched(rt http.RoundTripper) bool {
+// netTransport is the net/http transport rt sends through, or nil. Another transport may
+// leave a hook of the trace out.
+func netTransport(rt http.RoundTripper) *http.Transport {
 	switch rt := rt.(type) {
 	case *http.Transport:
-		return true
+		return rt
 	case *stallTimeout:
-		return watched(rt.next)
+		return netTransport(rt.next)
 	}
-	return false
+	return nil
 }
 
-// ownEnd is err, or ctx's own error once ctx has ended for a cause of its caller's:
+// ownEnd is err, or ctx's own error where err is the cause a caller ended ctx with:
 // net/http answers with that cause, and an errgroup's is the error of another call.
 func ownEnd(ctx context.Context, err error) error {
-	if ended := ctx.Err(); err != nil && ended != nil && context.Cause(ctx) != ended {
+	ended := ctx.Err()
+	if err == nil || ended == nil {
+		return err
+	}
+	if cause := context.Cause(ctx); cause != ended && errors.Is(err, cause) {
 		return ended
 	}
 	return err
 }
 
 // watchSend makes one round trip and reports whether its error proves the request
-// unsent.
+// unsent. An error that proves nothing keeps no proof of another call, which the cause
+// of a context or the request's own body can carry.
 func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, err error, unsent bool) { //nolint:revive // the error stays beside its response
 	ctx := req.Context()
-	if !watched(next) {
+	t := netTransport(next)
+	if t == nil {
 		resp, err = next.RoundTrip(req)
 		return resp, ownEnd(ctx, err), false
 	}
@@ -71,22 +86,52 @@ func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, 
 		GotConn:          func(httptrace.GotConnInfo) { connected.Store(true) },
 		WroteHeaderField: func(string, []string) { wrote.Store(true) },
 	})))
-	err = ownEnd(ctx, err)
 	switch {
-	case err == nil, !asked.Load(), wrote.Load():
+	case err == nil:
+		if ctx.Done() != nil && resp.StatusCode != http.StatusSwitchingProtocols && resp.Body != http.NoBody {
+			resp.Body = &ownBody{ReadCloser: resp.Body, ctx: req.Context}
+		}
+		return resp, nil, false
+	case !asked.Load(), wrote.Load():
 		// A protocol registered with the transport asks for no connection.
-		return resp, err, false
 	case connected.Load() && (ctx.Err() != nil || req.Cancel != nil): //nolint:staticcheck // a caller may still use Cancel
 		// HTTP/2 returns from a cancelled request while its writer may still send the
 		// headers. In every other case net/http waits for its writer.
-		return resp, err, false
+	case req.Response != nil:
+		// A redirect's hop follows a request that a server has answered.
+	case !ownProtocols(t):
+		return resp, ownEnd(ctx, err), true
 	}
-	// A redirect's hop follows a request that a server has answered.
-	return resp, err, req.Response == nil
+	return resp, afterSends(ownEnd(ctx, err), true), false
 }
 
-// afterSends takes the proof away from err where a try of its call left, for an error a
-// hook of the caller's handed in.
+// ownProtocols reports whether the caller gave t a protocol of its own, which need not
+// tell the trace's hooks. It is for after a round trip, whose first one fills the map.
+func ownProtocols(t *http.Transport) bool {
+	for name := range t.TLSNextProto {
+		if name != "h2" && name != "unencrypted_http2" {
+			return true
+		}
+	}
+	return false
+}
+
+// ownBody is the body of an answer whose read errors are its own call's.
+type ownBody struct {
+	io.ReadCloser
+	ctx func() context.Context
+}
+
+func (b *ownBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF { //nolint:errorlint // a body ends with the bare io.EOF
+		err = afterSends(ownEnd(b.ctx(), err), true)
+	}
+	return n, err
+}
+
+// afterSends takes the proof away from err where a try of its call left: a hook of the
+// caller's can hand in the error of an earlier try.
 func afterSends(err error, left bool) error {
 	if left && Unsent(err) {
 		return &sendError{Err: err, left: true}
@@ -110,3 +155,31 @@ func (e *sendError) placeOf() *source { return e.src }
 
 // Timeout keeps the answer of the error it marks.
 func (e *sendError) Timeout() bool { return isTimeout(e.Err) }
+
+// peelSend takes a send mark off the top of err, or off what one *url.Error there
+// holds, for the rules that look at the top alone.
+func peelSend(err error) (mark *sendError, bare error) {
+	u, underURL := err.(*url.Error)
+	if underURL && u != nil {
+		err = u.Err
+	}
+	mark, ok := err.(*sendError)
+	switch {
+	case !ok || mark == nil:
+		if underURL {
+			err = u
+		}
+		return nil, err
+	case underURL:
+		return mark, &url.Error{Op: u.Op, URL: u.URL, Err: mark.Err}
+	}
+	return mark, mark.Err
+}
+
+// remark puts mark back over err.
+func remark(err error, mark *sendError) error {
+	if mark == nil {
+		return err
+	}
+	return &sendError{Err: err, left: mark.left}
+}

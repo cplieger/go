@@ -227,7 +227,8 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	case stopErr != nil:
 		return nil, obs.finish(stopErr, nil)
 	}
-	return t.resp, obs.finish(afterSends(t.err, left), t.err)
+	last := afterSends(t.err, left)
+	return t.resp, obs.finish(last, last)
 }
 
 // retry is the policy's verdict on one round trip: a CheckRetry of yours, or
