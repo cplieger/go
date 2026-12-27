@@ -13,7 +13,11 @@ func TestRedirectPolicyDropsReferer(t *testing.T) {
 	t.Parallel()
 	const leak = "https://example.com/a?token=secret"
 	restore := func(req *http.Request, _ []*http.Request) error {
+		if len(req.Header) != 0 {
+			t.Errorf("next sees %v, want no header", req.Header)
+		}
 		req.Header.Set("Referer", leak)
+		req.Header["referer"] = []string{leak}
 		return nil
 	}
 	refuse := errors.New("refused by next")
@@ -32,12 +36,13 @@ func TestRedirectPolicyDropsReferer(t *testing.T) {
 			t.Parallel()
 			req := newTestReq(t, "https://cdn.example.com/file")
 			req.Header.Set("Referer", leak)
+			req.Header["referer"] = []string{leak}
 			err := tt.policy(req, []*http.Request{newTestReq(t, "https://example.com/a")})
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("policy = %v, want %v", err, tt.wantErr)
 			}
-			if tt.wantErr == nil && req.Header.Get("Referer") != "" {
-				t.Errorf("Referer = %q, want deleted on a followed hop", req.Header.Get("Referer"))
+			if tt.wantErr == nil && len(req.Header) != 0 {
+				t.Errorf("header = %v, want no Referer on a followed hop", req.Header)
 			}
 		})
 	}

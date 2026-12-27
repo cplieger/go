@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -877,7 +878,8 @@ func SafeRedirectPolicy(
 // can chain their own redirect logic; when next answers nil the hop is
 // validated again, since next may rewrite req.URL, and a refusal then is the
 // same [*Error] the first check gives. next's own error is returned as it is.
-// Every hop it follows is sent without a Referer header, deleted after next.
+// Every hop it follows is sent without a Referer header, deleted before next
+// and after it.
 func (p URLPolicy) RedirectPolicy(
 	next func(req *http.Request, via []*http.Request) error,
 ) func(req *http.Request, via []*http.Request) error {
@@ -885,19 +887,24 @@ func (p URLPolicy) RedirectPolicy(
 		if err := p.judgeRedirect(req, via); err != nil {
 			return err
 		}
-		if next != nil {
-			if err := next(req, via); err != nil {
-				return err
-			}
-			if err := p.judgeRedirect(req, via); err != nil {
-				return err
-			}
+		dropReferer(req)
+		if next == nil {
+			return nil
 		}
-		// net/http set Referer before calling CheckRedirect (net/http/client.go,
-		// Client.do).
-		req.Header.Del("Referer")
-		return nil
+		err := next(req, via)
+		dropReferer(req)
+		if err != nil {
+			return err
+		}
+		return p.judgeRedirect(req, via)
 	}
+}
+
+// dropReferer deletes Referer from req, a hop net/http is about to send, in
+// every spelling a hook can write into the map. net/http set it before
+// CheckRedirect ran (net/http/client.go, Client.do).
+func dropReferer(req *http.Request) {
+	maps.DeleteFunc(req.Header, func(name string, _ []string) bool { return strings.EqualFold(name, "Referer") })
 }
 
 // judgeRedirect caps hops and validates req's target, logging a refusal.

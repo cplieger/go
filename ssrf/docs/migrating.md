@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A redirect hook does not see Referer
+
+1. If the `next` you pass to `SafeRedirectPolicy` or `URLPolicy.RedirectPolicy` reads `Referer`, read `via[len(via)-1].URL` instead. It can hold a user name and password, which net/http leaves out of the `Referer` it writes, so do not log it whole. The header is deleted before `next` runs, and again after it in every spelling. Code that deleted it first can go.
+
 ## CheckProxyURL applies proxyrule's proxy URL grammar
 
 `CheckProxyURL` and a `WithProxy` dial check the proxy URL with `proxyrule.CheckURL`, the grammar httpclient's `ProxyFunc` applies too, and a `CONNECT` answer's 5xx split uses `proxyrule.RetryableConnectStatus`.
