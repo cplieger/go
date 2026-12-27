@@ -98,6 +98,7 @@ func TestARefusalSaysWhatAndWhere(t *testing.T) {
 		"{\"deep\":\"a\xff\tb\"}": "invalid utf8 at byte 10 in deep", // the tab comes after it
 		`{"deep":"a",}`:           "malformed at byte 11",            // the comma
 		"{\"deep\":\"a\tb\"}":     "malformed at byte 10 in deep",
+		`{"deep":5,"items":}`:     "malformed at byte 18 in items", // before the wrong type
 
 		`{"deep":"a"} secret`: "trailing data at byte 13",
 		`{"deep":"a"}{}`:      "trailing data at byte 12",

@@ -14,7 +14,7 @@ This page describes `Unmarshal`, for a developer who decodes an answer or a requ
 | `RefuseUnknownFields` | false | An object member that no field of your struct takes is refused. Set it for request bodies |
 | `RefuseNullItems` | false | A `null` in an array whose Go elements cannot be null is refused, at any depth. Without it, Go makes a 0 or an empty value of the `null`. An element with an `UnmarshalJSON` of its own gets its `null` |
 
-Zero means the default, and there is no value for "no limit". A negative limit fails with `ErrConfig`. Set the limits from what the document can honestly hold, not from what your server can bear. They are looked at first, so a document over a limit says so, whatever else is wrong with it.
+Zero means the default, and there is no value for "no limit". A negative limit fails with `ErrConfig`. Set the limits from what the document can honestly hold, not from what your server can bear. They are looked at first, so a document over a limit says so, whatever else is wrong with it. A document that is not JSON, holds a broken text or repeats a name says that next, and only then come your types.
 
 ## Rules
 
