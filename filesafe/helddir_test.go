@@ -29,11 +29,14 @@ func openForms(t *testing.T, parent string) map[string]func(name string) (*os.Ro
 // writeThrough puts a file into held and reports whether dir has it.
 func writeThrough(t *testing.T, held *os.Root, dir string) bool {
 	t.Helper()
+	path := filepath.Join(dir, "key")
+	if _, err := os.Lstat(path); err == nil {
+		t.Fatal("the folder has the file already")
+	}
 	if err := held.WriteFile("key", []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := os.Lstat(filepath.Join(dir, "key"))
-	return err == nil
+	return os.Remove(path) == nil
 }
 
 func TestOpenDirs_makeFindAndHandBackOpen(t *testing.T) {
