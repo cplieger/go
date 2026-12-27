@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## A request body is read by the rules of encoding/json/v2
+
+`DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.
+
+1. **A member counts as it is written.** `{"Name":"x"}` is an unknown member for a field tagged `name`, where it filled the field before. Search your page and your scripts for bodies they write by hand. A generated client sends the right names already.
+2. A field of the type `time.Duration` is refused. Take an `int64`, or a type that decodes itself. A `[]byte` takes no base64 with line breaks in it, and an array takes exactly its length.
+3. If you read a `*json.UnmarshalTypeError` out of a `DecodeValueRefused`, stop. `Unwrap` answers only the error of a type's own decode method, or of the parser that read a text.
+4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
+5. Take this version and the new jsonx together. One does not build with an older version of the other.
+
 ## One reading of host names, paths and origins
 
 httpserver now judges them with [urlform](../../urlform/README.md), as the other cplieger libraries do.
