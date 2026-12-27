@@ -10,7 +10,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 2. Look through the structs you decode into for what is refused now: a `time.Duration`, the option `,string` on a text or a bool, base64 with line breaks in it, and an array of another length. A tag on a field that is not exported, or two fields with one name, refuses every body, an empty object too. [The rules](../../jsonx/docs/limits.md#rules) have the list. Decode one body into each struct in a test.
 3. If you read a `*json.UnmarshalTypeError` out of a `DecodeValueRefused`, stop. `Unwrap` answers the error of a type's own decode method or what Go says of the value, and nothing where the JSON kind did not fit.
 4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
-5. Take this version and the new jsonx together. One does not build with an older version of the other.
+5. Take this version together with jsonx `v2.0.0-dev.3`. One does not build with an older version of the other. If your app uses httpwire, take `v1.0.0-dev.107` or later in the same step, and any other library of yours that calls jsonx in a version made for it.
 
 ## Refusals in your app's own form, and secrets as masked.Secret
 
