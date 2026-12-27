@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -185,6 +186,15 @@ func TestErrorResponseKeys(t *testing.T) {
 	hosts, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
 	limited := httpserver.RateLimiter(1, time.Hour)(okHandler())
 	authLimited := httpserver.FailedAuthRateLimit(nil, "")(okHandler())
+	failures, err := httpserver.NewFailureLimiter(knellLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyLimited := failures.Middleware(
+		func(*http.Request) netip.Addr { return netip.Addr{} },
+		func(*http.Request) (presented, valid bool) { return true, false },
+		nil,
+	)(okHandler())
 	slow := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	panicky := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("x") })
 	cases := []struct {
@@ -209,6 +219,7 @@ func TestErrorResponseKeys(t *testing.T) {
 		{"LoopbackOnly", httpserver.LoopbackOnly()(okHandler()), 0, "", 403, "loopback_only"},
 		{"RateLimiter", limited, 1, "", 429, "rate_limited"},
 		{"FailedAuthRateLimit", authLimited, 10, "", 429, "too_many_auth_failures"},
+		{"FailureLimiter.Middleware", keyLimited, 10, "", 429, "too_many_auth_failures"},
 		{"HostPolicy", hosts.Middleware()(okHandler()), 0, "evil.example", 403, "host_not_allowed"},
 		{"RouteTimeout", httpserver.RouteTimeout(slow, time.Millisecond, ""), 0, "", 503, "timeout"},
 	}

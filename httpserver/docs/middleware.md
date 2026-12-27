@@ -150,7 +150,7 @@ A field outside its range is an error naming it, and every such field is named i
 
 A bucket that has refilled to `Burst` is forgotten wherever it sits, since a new one would be identical, and past `MaxKeys` the least recently used bucket is dropped. Memory therefore stays bounded by `MaxKeys` under any key churn, and a key set far below it never loses its state. The buckets live in process memory, so replicas do not share them. It is safe for concurrent use.
 
-`KeyedRateLimiter` throttles requests that were admitted. To throttle failed authentication by client address, use `FailureLimiter` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)).
+`KeyedRateLimiter` throttles requests that were admitted. To throttle failed authentication by client address, use `FailureLimiter` and its `Middleware` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)).
 
 ## NoStore
 

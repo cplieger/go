@@ -294,4 +294,25 @@ A key is a client address: an IPv4 address whole, and an IPv6 address masked to 
 
 After a request that was not throttled succeeds, call `MarkGood(group, client)` with a group name taken from your configuration, never from the request. While its mark lasts and its own window holds no failure, a marked key is exempt from the global window. So a spray of failures across many addresses cannot lock out a caller that recently succeeded. Each group holds at most `TrustPerGroup` keys and replaces its own oldest mark, never another group's.
 
+For a route guarded by one key or token, `Middleware(client, credential, errs)` asks `Decide` in front of your handler:
+
+```go
+keys := httpserver.NewStaticTokenVerifier(apiKey)
+
+limit := limiter.Middleware(
+    func(r *http.Request) netip.Addr { return httpserver.ResolveClient(r, proxies...).IP },
+    func(r *http.Request) (presented, valid bool) {
+        key := r.Header.Get("X-Api-Key")
+        return key != "", keys.Verify(key)
+    },
+    nil,
+)
+```
+
+A throttled client gets 429 with the code `too_many_auth_failures` and a `Retry-After`, through `errs`, nil being `WriteError`. The answer is the same for a valid credential as for a wrong one, so a guesser cannot tell when a guess was right. A nil `client` or `credential` panics when the middleware is built.
+
+A request that presents no credential passes to your handler and is never counted, so a health check or a browser's first request from the same address holds nobody up. Answer `presented` false as well for a route the limit does not cover. To cap how many such requests reach your log, add a `RateLimiter` with `WithRateLimitWhen`.
+
+Mount it outside `Logging` to keep a throttled client out of the access log. It does not call `MarkGood`, so with a global window your handler calls that itself.
+
 The limiter keeps its state in memory, so it resets at a restart and replicas do not share it. It logs nothing and returns no error after construction, so a group name never leaves it.
