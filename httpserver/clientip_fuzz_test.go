@@ -111,7 +111,9 @@ func FuzzResolveClient_ipFromPeerOrHeader(f *testing.F) {
 			joined.Header.Set(name, strings.ReplaceAll(v, "\n", ","))
 		}
 		got := httpserver.ResolveClient(r, provenanceTrusted...)
-		if want := derivedResolution(remote, httpserver.ParseForwarding(r.Header), provenanceTrusted); got != want {
+		want := derivedResolution(remote, httpserver.ParseForwarding(r.Header), provenanceTrusted)
+		want.ForwardingSeen = true
+		if got != want {
 			t.Fatalf("ResolveClient = %+v, derived from its parse %+v (remote=%q, headers=%q)", got, want, remote, headers)
 		}
 		if ip := httpserver.ClientIP(r, provenanceTrusted...); ip != got.IP.String() {

@@ -446,3 +446,29 @@ func strictEnvelopeFrom(t *testing.T, resp *gateAnswer) httpserver.ErrorResponse
 	}
 	return env
 }
+
+// A neighbour in a trusted network has its own encrypted connection. The same
+// machine entered by itself is a proxy, whose own hop says nothing about its
+// client's.
+func TestHTTPSGateTakesANeighboursConnectionForItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name, entry string
+		header      string
+		status      int
+	}{
+		{"a neighbour", "127.0.0.0/8", "", http.StatusOK},
+		{"the network's proxy with a plain client", "127.0.0.0/8", "X-Forwarded-For", http.StatusBadRequest},
+		{"a proxy entered by itself", "127.0.0.1", "", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newHTTPSGateRig(t, gateRigConfig{trusted: []string{tc.entry}})
+			req := rig.request(t, http.MethodGet, "/items/1")
+			if tc.header != "" {
+				req.Header.Set(tc.header, "198.51.100.7")
+			}
+			if resp := rig.do(t, req); resp.StatusCode != tc.status {
+				t.Errorf("status %d, want %d", resp.StatusCode, tc.status)
+			}
+		})
+	}
+}

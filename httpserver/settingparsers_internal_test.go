@@ -154,7 +154,7 @@ func TestListenOpsDropWarningCarriesNoEntryText(t *testing.T) {
 
 // TestSettingParsersHoldNoRefusedEntry walks what ParseHostEntries returns, every
 // unexported field and map key included: a rejected entry must be nowhere in
-// the policy either, not only out of the refusal's message. ParseCIDRs returns
+// the policy either, not only out of the refusal's message. parseProxies returns
 // []netip.Prefix and []int, neither of which can hold an entry's text, because
 // netip.ParsePrefix refuses a zoned entry and netip.PrefixFrom drops a zone, so
 // its half is pinned by the indexes and by the empty prefix set.
@@ -180,9 +180,9 @@ func TestSettingParsersHoldNoRefusedEntry(t *testing.T) {
 		}
 	}
 
-	prefixes, proxyIndexes := ParseCIDRs(planted)
+	prefixes, proxyIndexes := parseProxies(planted)
 	if !slices.Equal(proxyIndexes, []int{0, 1}) {
-		t.Fatalf("ParseCIDRs invalidIndexes = %v, want [0 1]", proxyIndexes)
+		t.Fatalf("parseProxies invalidIndexes = %v, want [0 1]", proxyIndexes)
 	}
 	if len(prefixes) != 0 {
 		t.Errorf("prefixes = %v, want none; no planted entry is a CIDR or an IP", prefixes)
@@ -201,7 +201,7 @@ func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	swapDefaultLogger(t, logger)
 	cred := plantedCred()
 
-	ParseCIDRs([]string{"10.0.0.1", cred})
+	parseProxies([]string{"10.0.0.1", cred})
 	if _, refused := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred}, WithHostAllowlistLogger(logger)); len(refused.Setting) != 1 {
 		t.Fatalf("ParseHostSetting refused %v, want position 1", refused.Setting)
 	}

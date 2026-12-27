@@ -31,7 +31,7 @@ type GateConfig struct {
 	// Certs is the store whose live generation the Host check, the redirect
 	// target and the cross-origin check read. Required.
 	Certs *Certs
-	// Trusted is the trusted-proxy set and the default gateways. Required.
+	// Trusted is the trusted-proxy set and the host's relay addresses. Required.
 	Trusted *TrustedProxies
 	// CredentialNames is called on each request the gate tests for a
 	// credential, and once per Certs generation for its cross-origin check,
@@ -141,9 +141,9 @@ func CrossOriginCovers(r *http.Request, names CredentialNames) bool {
 	return ok && v.cover.covers(names)
 }
 
-// CountsAsHTTPS reports whether the gate counted the request as HTTPS: its own
-// TLS from a peer outside the trusted set, one X-Forwarded-Proto: https from
-// a peer inside it. Outside a gate it is false.
+// CountsAsHTTPS reports whether the gate counted the request as HTTPS: one
+// X-Forwarded-Proto: https where a trusted proxy handed it on, else its own TLS.
+// Outside a gate it is false.
 func CountsAsHTTPS(ctx context.Context) bool {
 	v, ok := ctx.Value(gateKey{}).(*gateRequest)
 	return ok && v.https
@@ -279,9 +279,11 @@ func (g *gate) build(a *Authorities) (http.Handler, error) {
 // serve runs below the gate's SecurityHeaders step. The transport is decided
 // before any refusal, so HSTS and the surface headers are on every answer.
 func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	res := ResolveClient(r, g.trusted.live.Load().live...)
+	trust := g.trusted.live.Load()
+	res := ResolveClient(r, trust.live...)
+	forwarded := trust.forwarded(&res)
 	https := r.TLS != nil
-	if res.PeerTrusted {
+	if forwarded {
 		https = res.ForwardedHTTPS
 	}
 	h := w.Header()
@@ -306,7 +308,7 @@ func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) 
 		if !refusedNonCanonical(w, r, g.errs) {
 			g.pass(w, r, a, true)
 		}
-	case res.PeerTrusted:
+	case forwarded:
 		g.trustedPlain(w, r)
 	default:
 		g.spec.direct(g, w, r, a)
