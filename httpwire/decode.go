@@ -426,18 +426,19 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 
 // decodeAs holds b, one JSON value, to t's types on side. On
 // jsonshape.SideRead it decodes b into a new t, answering the value or every
-// refusal, with encoding/json's own error. On jsonshape.SideWrite it runs no
+// refusal. On jsonshape.SideWrite it runs no
 // reading method of t's types: it holds b to the form encoding/json writes for
 // t, admitting members t lacks, a form a type's own method writes to the JSON
 // grammar, a time.Time's to instantProblem, and a text form as textProblem
 // does, and answers a nil value or every refusal; it decodes a set's members,
 // plain strings, numbers and booleans, only to count the distinct ones.
-func decodeAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, refused []errcode.Field, err error) {
-	v, w, err := walkAs(t, b, side)
-	return v, w.out, err
+func decodeAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, refused []errcode.Field) {
+	v, w, _ := walkAs(t, b, side)
+	return v, w.out
 }
 
-// walkAs is decodeAs answering its walk, whose out is every refusal.
+// walkAs is decodeAs answering its walk, whose out is every refusal, and
+// encoding/json's own error.
 func walkAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, w *boundWalk, err error) {
 	var ptr reflect.Value
 	if side == jsonshape.SideRead {
