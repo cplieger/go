@@ -256,6 +256,23 @@ func (s *Set) update(ctx context.Context) error {
 		}
 	}
 	s.c.log().Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
+	if err := s.carryOut(ctx, files); err != nil {
+		return err
+	}
+	s.c.log().Info("sqlitestore.update.done", "version", s.c.Version)
+	err := s.openAll(ctx)
+	for name, d := range s.dbs { // one that could not be read a moment ago has missed the update
+		if d.behind {
+			delete(s.dbs, name)
+			s.errs[name] = errors.Join(errMissed, d.close(ctx))
+		}
+	}
+	return err
+}
+
+// carryOut updates the files, all of them or none. One whose damage shows only now
+// holds the others back no more than one that does not open.
+func (s *Set) carryOut(ctx context.Context, files []changed) error {
 	for len(files) > 0 {
 		err := inOrder(
 			func() error { return s.makeRoom(ctx, files) },
@@ -264,10 +281,8 @@ func (s *Set) update(ctx context.Context) error {
 			},
 		)
 		if err == nil {
-			break
+			return nil
 		}
-		// Damage that shows only now holds the others back no more than that of a file
-		// which does not open.
 		bad, is := errors.AsType[*fileError](err)
 		if !is {
 			return err
@@ -275,16 +290,6 @@ func (s *Set) update(ctx context.Context) error {
 		s.c.log().Warn("sqlitestore.update.file_left_out", "file", bad.name, "error", bad.err)
 		s.left[bad.name] = bad.err
 		files = slices.DeleteFunc(files, func(f changed) bool { return f.Name == bad.name })
-	}
-	s.c.log().Info("sqlitestore.update.done", "version", s.c.Version)
-	if err := s.openAll(ctx); err != nil {
-		return err
-	}
-	for name, d := range s.dbs { // one that could not be read a moment ago has missed the update
-		if d.behind {
-			delete(s.dbs, name)
-			s.errs[name] = errors.Join(errMissed, d.close(ctx))
-		}
 	}
 	return nil
 }
