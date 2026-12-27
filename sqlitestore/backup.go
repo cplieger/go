@@ -46,7 +46,7 @@ func (d *DB) Backup(ctx context.Context, to string) (err error) {
 		return plain(e)
 	}
 	all, wanted := filepath.Join(room, rand.Text()), filepath.Join(room, rand.Text())
-	mine := partial + d.name + "." // no name has a dot
+	mine := partial + d.name + "." + d.in.id + "." // another app can have its backups in the same folder
 	there := filepath.Join(filepath.Dir(to), mine+rand.Text())
 	left, err := list(filepath.Dir(to), func(name string) bool { return strings.HasPrefix(name, mine) }) // of a backup that was cut short
 	if err != nil {
@@ -55,16 +55,33 @@ func (d *DB) Backup(ctx context.Context, to string) (err error) {
 	defer func() { err = errors.Join(err, remove(all, wanted, there)) }()
 	return inOrder(
 		func() error { return remove(left...) },
+		func() error { return d.roomFor(room, d.path, walOf(d.path)) },
 		func() error { return copyInto(ctx, d.path, writing, all) },
 		func() error { return d.strip(ctx, all) },
 		// Written anew, so that no page of a row taken out is left in it.
 		func() error { return copyInto(ctx, all, scratch, wanted) },
 		func() error { return remove(all) }, // its room is needed
 		func() error { return whole(ctx, wanted, scratch) },
+		func() error { return d.roomFor(filepath.Dir(to), wanted) },
 		func() error { return copyFile(wanted, there) },
-		func() error { return rename(there, to) },
+		func() error { return publish(there, to) },
 		func() error { return syncFolder(filepath.Dir(to)) },
 	)
+}
+
+// roomFor says whether a folder's disk can take a copy of these files. For the
+// live one that is less than a backup may need: how much stays out nobody knows
+// before.
+func (d *DB) roomFor(dir string, files ...string) error {
+	var need int64
+	for _, p := range files {
+		st, err := os.Stat(p)
+		if err != nil {
+			return plain(err)
+		}
+		need += st.Size()
+	}
+	return enough(dir, need)
 }
 
 // with opens a file, runs do and closes it.

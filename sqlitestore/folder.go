@@ -1,8 +1,10 @@
 package sqlitestore
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -46,6 +48,15 @@ func room(dir string) (int64, error) {
 		return 0, err
 	}
 	return int64(min(s.Bavail, 1<<40)) * s.Bsize, nil //nolint:gosec // bounded
+}
+
+// enough says whether a disk has room for so many bytes.
+func enough(dir string, need int64) error {
+	free, err := room(dir)
+	if err == nil && free < need {
+		err = fmt.Errorf("%w: %d MB are missing", ErrNoRoom, (need-free)>>20+1)
+	}
+	return err
 }
 
 func syncPath(p string) error {
@@ -126,6 +137,22 @@ func list(dir string, is func(name string) bool) (all []string, err error) {
 
 func removeAll(p string) error     { return plain(os.RemoveAll(p)) }
 func rename(from, to string) error { return plain(os.Rename(from, to)) }
+
+// publish gives a file its name, and never takes that of another: two apps can have
+// their backups in one folder.
+func publish(from, to string) error {
+	err := unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, to, unix.RENAME_NOREPLACE)
+	switch {
+	case errors.Is(err, unix.EEXIST):
+		return ErrExists
+	case errors.Is(err, unix.EINVAL), errors.Is(err, unix.ENOSYS), errors.Is(err, unix.ENOTSUP): // a share that cannot
+		if here, e := exists(to); e != nil || here {
+			return cmp.Or(e, ErrExists)
+		}
+		return rename(from, to)
+	}
+	return err
+}
 
 // put writes from into the file at to, which is made when it is not there, and
 // syncs it.
