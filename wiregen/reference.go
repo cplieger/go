@@ -723,7 +723,7 @@ func sortedKeysOf(v any) []string {
 func (b *refBuilder) parameters(op *refOp, m map[string]any, at string) error {
 	for i, v := range list(m, kwParameters) {
 		pat := pointer(at+"/parameters", strconv.Itoa(i))
-		p, err := object(v, pat, kwDescription, "explode", "in", kwName, kwRequired, kwSchema, "style")
+		p, err := object(v, pat, kwDescription, "explode", "in", kwName, kwPrincipalKinds, kwRequired, kwSchema, "style")
 		if err != nil {
 			return err
 		}
@@ -735,6 +735,9 @@ func (b *refBuilder) parameters(op *refOp, m map[string]any, at string) error {
 		param := refParam{Name: str(p, kwName), In: str(p, "in"), Required: yesNo(p[kwRequired] == true), Type: b.typeRuns(s), Constraints: constraintRuns(s)}
 		if str(p, "style") == "form" && p["explode"] == true {
 			param.Constraints = append(param.Constraints, text("; one name=value per element"))
+		}
+		if kinds, ok := p[kwPrincipalKinds].(map[string]any); ok {
+			param.Constraints = append(param.Constraints, text("; "+kindsText(kinds)))
 		}
 		if param.Description, err = plain("row "+op.Name+" parameter "+param.Name+" description", str(p, kwDescription), false); err != nil {
 			return err

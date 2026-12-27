@@ -25,39 +25,41 @@ type OpenAPIInfo struct {
 
 // The JSON Schema and OpenAPI vocabulary the document is written in.
 const (
-	kwType          = "type"
-	kwRef           = "$ref"
-	kwConst         = "const"
-	kwRequired      = "required"
-	kwDescription   = "description"
-	kwName          = "name"
-	kwSchema        = "schema"
-	kwContent       = "content"
-	kwItems         = "items"
-	kwParameters    = "parameters"
-	kwPattern       = "pattern"
-	kwAddlProps     = "additionalProperties"
-	kwEnum          = "enum"
-	kwAnyOf         = "anyOf"
-	kwOneOf         = "oneOf"
-	kwDiscrim       = "discriminator"
-	kwFormat        = "format"
-	kwEncoding      = "contentEncoding"
-	kwDefault       = "default"
-	kwMinLength     = "minLength"
-	kwUniqueItems   = "uniqueItems"
-	inHeader        = "header"
-	schemaString    = "string"
-	schemaInteger   = "integer"
-	schemaBoolean   = "boolean"
-	schemaNull      = "null"
-	schemaObject    = "object"
-	schemaArray     = "array"
-	mediaJSON       = "application/json"
-	componentsRef   = "#/components/schemas/"
-	schemeParam     = "apiKey"
-	schemeHTTP      = "http"
-	schemeMutualTLS = "mutualTLS"
+	kwType        = "type"
+	kwRef         = "$ref"
+	kwConst       = "const"
+	kwRequired    = "required"
+	kwDescription = "description"
+	kwName        = "name"
+	kwSchema      = "schema"
+	kwContent     = "content"
+	kwItems       = "items"
+	kwParameters  = "parameters"
+	kwPattern     = "pattern"
+	kwAddlProps   = "additionalProperties"
+	kwEnum        = "enum"
+	kwAnyOf       = "anyOf"
+	kwOneOf       = "oneOf"
+	kwDiscrim     = "discriminator"
+	kwFormat      = "format"
+	kwEncoding    = "contentEncoding"
+	kwDefault     = "default"
+	kwMinLength   = "minLength"
+	kwUniqueItems = "uniqueItems"
+	inHeader      = "header"
+	// kwPrincipalKinds says which kinds of principal send a guard header.
+	kwPrincipalKinds = "x-principal-kinds"
+	schemaString     = "string"
+	schemaInteger    = "integer"
+	schemaBoolean    = "boolean"
+	schemaNull       = "null"
+	schemaObject     = "object"
+	schemaArray      = "array"
+	mediaJSON        = "application/json"
+	componentsRef    = "#/components/schemas/"
+	schemeParam      = "apiKey"
+	schemeHTTP       = "http"
+	schemeMutualTLS  = "mutualTLS"
 )
 
 // maxBytesKeyword and minBytesKeyword are the schema extensions carrying a
@@ -660,7 +662,11 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 		}
 	}
 	for _, h := range e.wireHeaders {
-		out = append(out, omitEmpty(map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema, kwDescription: h.description}))
+		p := omitEmpty(map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema, kwDescription: h.description})
+		if h.kinds != nil {
+			p[kwPrincipalKinds] = h.kinds
+		}
+		out = append(out, p)
 	}
 	return out
 }

@@ -117,8 +117,10 @@ type endpoint struct {
 	// it, and whether it takes an If-Match tag or an If-None-Match validator.
 	reasons     map[errcode.Code]httpwire.ReasonSet
 	wireHeaders []wireHeader
-	// headers are the row's Headers fields, each one client argument.
+	// headers are the row's Headers fields and guard the headers its guard
+	// reads, each one client argument.
 	headers []httpwire.HeaderField
+	guard   []httpwire.GuardHeaderField
 	// windowMs is a Keyed row's idempotency window, which its spec carries
 	// as replay, the member the transport reads keyedness from; zero on any
 	// other.
@@ -477,22 +479,38 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 	if len(e.RequestTypes) > 0 {
 		args.body, args.bodyTypes = tsBlob, e.RequestTypes
 	}
-	for _, h := range e.headers {
-		name := headerArgName(h.Name)
-		if g.o.tsDir != "" && !isValidTSIdent(name) {
-			return nil, fmt.Errorf("wiregen: endpoint %s Headers field %q spells no TS argument: %q is not a TS identifier", e.Name, h.Name, name)
-		}
-		arg := argField{
-			name: name, header: h.Name, tsType: headerTSType(h.Schema), optional: !h.Required,
-			doc: jsDoc("", "Sent as the "+h.Name+" header."),
-		}
-		if h.Schema[kwPattern] == httpwire.PatternInstant {
-			// httpwire states a time.Time header as the date-time schema.
-			arg.check = &bounds{instant: true}
-		}
-		args.headers = append(args.headers, arg)
+	if args.headers, err = g.headerArgs(e); err != nil {
+		return nil, err
 	}
 	return args, nil
+}
+
+// headerArgs are the arguments of e's own headers and its guard's, the first
+// of its header parameters.
+func (g *generator) headerArgs(e *endpoint) ([]argField, error) {
+	var out []argField
+	for _, h := range e.wireHeaders[:len(e.headers)+len(e.guard)] {
+		name := headerArgName(h.name)
+		if g.o.tsDir != "" && (!isValidTSIdent(name) || name == "__proto__") {
+			return nil, fmt.Errorf("wiregen: endpoint %s header %q spells no TS argument: %q is not a TS identifier", e.Name, h.name, name)
+		}
+		doc := "Sent as the " + h.name + " header."
+		if h.kinds != nil {
+			doc = "Sent as the " + h.name + " header, " + kindsText(h.kinds) + "."
+		}
+		arg := argField{
+			name: name, header: h.name, tsType: headerTSType(h.schema), optional: !h.required,
+			doc: jsDoc(h.description, doc),
+		}
+		if h.schema[kwFormat] != nil {
+			// httpwire states a time.Time field's header as the date-time
+			// schema. A guard header may have its pattern, which the guard
+			// alone holds a value to.
+			arg.check = &bounds{instant: true}
+		}
+		out = append(out, arg)
+	}
+	return out, nil
 }
 
 // headerArgName is the TS argument of a header: its name in camel case,
