@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"runtime/debug"
+	"log/slog"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // Part is the tables of one owner in a file: the app, or a library. Each counts
@@ -299,7 +301,7 @@ func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 func (s *Set) guarded(do func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.c.log().Error("sqlitestore.step.panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			s.c.log().LogAttrs(context.Background(), slog.LevelError, "sqlitestore.step.panic", slogx.PanicAttrs(r)...)
 			err = errors.New("sqlitestore: a function of the app ended in a panic, the log has it")
 		}
 	}()

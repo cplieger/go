@@ -112,10 +112,11 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if err != nil {
 		return nil, plain(err)
 	}
-	if err := inOrder(s.undo, s.keep, s.expire, s.sweep); err != nil {
+	if err := s.undo(); err != nil {
 		s.release()
 		return nil, err
 	}
+	s.clean()
 	return s, nil
 }
 
@@ -163,7 +164,7 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 		return nil, err
 	}
 	left, err := list(c.Dir, func(name string) bool {
-		return isPast(name) || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
+		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
 	})
 	if err != nil || len(left) > 0 {
 		s.release()
@@ -173,7 +174,7 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 	for i, f := range c.Files {
 		files[i] = changed{Name: f.Name, New: true}
 	}
-	err = s.change(change{By: byBirth, Files: files}, func() error { return s.build(ctx, files) })
+	err = s.change(change{By: byBirth, Files: files}, func(string) error { return s.build(ctx, files) })
 	if err == nil {
 		err = s.openAll(ctx)
 	}
@@ -225,9 +226,6 @@ func (s *Set) openAll(ctx context.Context) error {
 	return nil
 }
 
-// sweep removes copies that a backup cut short has left in the live folder.
-func (s *Set) sweep() error { return removeAll(s.in(scratchName)) }
-
 // update takes the open files that lack a step through it, and makes a file
 // that is new in this version.
 func (s *Set) update(ctx context.Context) error {
@@ -253,7 +251,7 @@ func (s *Set) update(ctx context.Context) error {
 	if err := inOrder(
 		func() error { return s.makeRoom(ctx, files) },
 		func() error {
-			return s.change(change{By: byUpdate, Files: files}, func() error { return s.build(ctx, files) })
+			return s.change(change{By: byUpdate, Files: files}, func(string) error { return s.build(ctx, files) })
 		},
 	); err != nil {
 		return err

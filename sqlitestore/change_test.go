@@ -68,19 +68,17 @@ func TestBack_toWhatAPersonReplaced(t *testing.T) {
 	holdsNow(t, c, "a", "b")
 
 	all := earlier(t, c)
-	if len(all) != 2 || all[0].Name != "before" || all[0].By != "restore" || fmt.Sprint(all[1].Files) != "[app]" || !all[1].Until.After(time.Now().Add(29*24*time.Hour)) {
+	if len(all) != 2 || all[0].Name != "before-2" || all[0].By != "restore" || fmt.Sprint(all[1].Files) != "[app]" || !all[1].Until.After(time.Now().Add(29*24*time.Hour)) {
 		t.Fatalf("Earlier() = %+v, want both states, the newest first", all)
 	}
 	if err := sqlitestore.Back(t.Context(), c, all[1].Name); err != nil {
 		t.Fatalf("Back() to the first one error = %v", err)
 	}
 	holdsNow(t, c, "a", "b", "since the last backup")
-	// The name it had is not given again: done once more after a power cut, the
-	// end of this change would remove what has it.
-	if got := earlier(t, c); len(got) != 2 || got[0].By != "back" || got[1].Name == all[1].Name {
+	if got := earlier(t, c); len(got) != 2 || got[0].By != "back" || got[1].Name != all[0].Name {
 		t.Errorf("Earlier() after it = %+v, want the state it left and the other restore's", got)
 	}
-	for _, name := range []string{"before-20260102T030405Z", "nobody", "../before", "before-", "before.new"} {
+	for _, name := range []string{all[1].Name, "nobody", "../before-2", "before-", "before-02", "before-0", "before"} {
 		if err := sqlitestore.Back(t.Context(), c, name); !errors.Is(err, sqlitestore.ErrNothingBefore) {
 			t.Errorf("Back(%q) error = %v, want %v", name, err, sqlitestore.ErrNothingBefore)
 		}
@@ -142,12 +140,12 @@ func TestEarlier_goesAfterItsTime(t *testing.T) {
 		t.Errorf("Earlier() = %+v, want none that the next start removes", got)
 	}
 	// One that was removed only in part has no list any more.
-	if err := errors.Join(os.Mkdir(filepath.Join(c.Dir, "before-20260102T030405Z"), 0o700), os.WriteFile(filepath.Join(c.Dir, "before-20260102T030405Z", "app.db"), nil, 0o600)); err != nil {
+	if err := errors.Join(os.Mkdir(filepath.Join(c.Dir, "before-7"), 0o700), os.WriteFile(filepath.Join(c.Dir, "before-7", "app.db"), nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	holdsNow(t, c, "a")
 	left, err := filepath.Glob(filepath.Join(c.Dir, "before*"))
-	if err != nil || len(left) != 1 || filepath.Base(left[0]) != "before" {
+	if err != nil || len(left) != 1 || filepath.Base(left[0]) != all[0].Name {
 		t.Errorf("there is %v, %v, want the newest alone", left, err)
 	}
 }
@@ -323,5 +321,40 @@ func TestConfirm_leavesADamagedFileAsItIs(t *testing.T) {
 	}
 	if err := why(t, moved, "app"); !errors.Is(err, sqlitestore.ErrCopied) {
 		t.Errorf("a start after it: error = %v, want %v", err, sqlitestore.ErrCopied)
+	}
+}
+
+// Whoever restores onto an empty server and goes back would have nothing at all.
+func TestRestore_ontoAnEmptyServer(t *testing.T) {
+	c := config(t, file("app", people...))
+	closed(t, create(t, c))
+	b := backupOf(t, c, "a")
+	c.Dir = filepath.Join(t.TempDir(), "sqlite-live")
+	restore(t, c, b)
+	if got := earlier(t, c); len(got) != 0 {
+		t.Errorf("Earlier() = %+v, want nothing", got)
+	}
+	if err := sqlitestore.Back(t.Context(), c, ""); !errors.Is(err, sqlitestore.ErrNothingBefore) {
+		t.Errorf("Back() error = %v, want %v", err, sqlitestore.ErrNothingBefore)
+	}
+	holdsNow(t, c, "a")
+}
+
+func TestOpen_besideAStateNobodyCanRead(t *testing.T) {
+	c := config(t, file("app", people...))
+	closed(t, create(t, c))
+	b := backupOf(t, c, "a")
+	restore(t, c, b)
+	list := filepath.Join(c.Dir, "before-1", "files")
+	if err := errors.Join(os.Remove(list), os.Symlink("files", list)); err != nil {
+		t.Fatal(err)
+	}
+	holdsNow(t, c, "a")
+	restore(t, c, b)
+	if _, err := os.Lstat(list); err != nil {
+		t.Errorf("what nobody could judge is gone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.Dir, "before-2", "app.db")); err != nil {
+		t.Errorf("the next change has not kept its files: %v", err)
 	}
 }

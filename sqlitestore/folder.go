@@ -2,7 +2,6 @@ package sqlitestore
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -142,17 +141,22 @@ func rename(from, to string) error { return plain(os.Rename(from, to)) }
 // publish gives a file its name, and never takes that of another: two apps can have
 // their backups in one folder.
 func publish(from, to string) error {
-	err := unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, to, unix.RENAME_NOREPLACE)
+	err := filesafe.RenameNoReplace(from, to)
 	switch {
-	case errors.Is(err, unix.EEXIST):
+	case errors.Is(err, fs.ErrExist):
 		return ErrExists
-	case errors.Is(err, unix.EINVAL), errors.Is(err, unix.ENOSYS), errors.Is(err, unix.ENOTSUP): // a share that cannot
-		if here, e := exists(to); e != nil || here {
-			return cmp.Or(e, ErrExists)
+	case errors.Is(err, filesafe.ErrNoReplaceUnsupported): // a share that has not even a second name for a file
+		// Whoever makes the empty file has the name.
+		f, e := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(e, fs.ErrExist) {
+			return ErrExists
 		}
-		return rename(from, to)
+		if e == nil {
+			e = errors.Join(f.Close(), os.Rename(from, to))
+		}
+		return plain(e)
 	}
-	return err
+	return plain(err)
 }
 
 // put writes from into a new file at to and syncs it. One that is there goes first:
