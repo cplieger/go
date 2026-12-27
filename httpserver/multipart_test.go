@@ -56,23 +56,29 @@ func TestMultipartParts(t *testing.T) {
 		want              string
 		reason            httpserver.MultipartReason
 	}{
-		"two files":                 {body: two, want: "files/a.png=first files/b.png=second"},
-		"exactly at the limits":     {body: two, limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)), MaxParts: 2, Fields: []string{"dir", "files"}}, want: "files/a.png=first files/b.png=second"},
-		"no line end at the end":    {body: strings.TrimSuffix(two, "\r\n"), want: "files/a.png=first files/b.png=second"},
-		"a form without parts":      {body: "--b--\r\n"},
-		"json":                      {contentType: "application/json", body: "{}", reason: httpserver.MultipartNotMultipart},
-		"no boundary":               {contentType: "multipart/form-data", body: two, reason: httpserver.MultipartNotMultipart},
-		"too large by its length":   {body: two, limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) - 1}, reason: httpserver.MultipartTooLarge},
-		"too large while it comes":  {body: uploadPart("files", "a.png", "first") + uploadPart("files", "b.png", strings.Repeat("x", 9000)) + "--b--\r\n", limits: httpserver.MultipartLimits{MaxBytes: 8000}, unknownLength: true, want: "files/a.png=first", reason: httpserver.MultipartTooLarge},
-		"one part too many":         {body: two, limits: httpserver.MultipartLimits{MaxParts: 1}, want: "files/a.png=first", reason: httpserver.MultipartTooManyParts},
-		"another field":             {body: two, limits: httpserver.MultipartLimits{Fields: []string{"file"}}, reason: httpserver.MultipartUnexpectedField},
-		"a part without a name":     {body: "--b\r\nX: y\r\n\r\nz\r\n--b--\r\n", limits: httpserver.MultipartLimits{Fields: []string{"files"}}, reason: httpserver.MultipartUnexpectedField},
-		"an empty body":             {reason: httpserver.MultipartMalformed},
-		"text after the end":        {body: two + strings.Repeat("x", 100), limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) + 100}, want: "files/a.png=first files/b.png=second"},
-		"too much after the end":    {body: two + strings.Repeat("x", 5000), limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) + 4900}, unknownLength: true, want: "files/a.png=first files/b.png=second", reason: httpserver.MultipartTooLarge},
-		"a transfer encoding":       {body: "--b\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=41 =my-secret\r\n--b--\r\n", want: "/==41 =my-secret"},
-		"text after a part":         {body: "--b\r\n\r\n\r\n--b my-secret\r\n--b--\r\n", want: "/=", reason: httpserver.MultipartMalformed},
-		"a header without its name": {body: "--b\r\nmy-secret\r\n\r\n", reason: httpserver.MultipartMalformed},
+		"two files":                   {body: two, want: "files/a.png=first files/b.png=second"},
+		"exactly at the limits":       {body: two, limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)), MaxParts: 2, Fields: []string{"dir", "files"}}, want: "files/a.png=first files/b.png=second"},
+		"no line end at the end":      {body: strings.TrimSuffix(two, "\r\n"), want: "files/a.png=first files/b.png=second"},
+		"a form without parts":        {body: "--b--\r\n"},
+		"json":                        {contentType: "application/json", body: "{}", reason: httpserver.MultipartNotMultipart},
+		"mixed":                       {contentType: "multipart/mixed; boundary=b", body: two, reason: httpserver.MultipartNotMultipart},
+		"a boundary that is too long": {contentType: "multipart/form-data; boundary=" + strings.Repeat("b", 71), body: two, reason: httpserver.MultipartNotMultipart},
+		"cut inside a part":           {body: strings.TrimSuffix(uploadPart("files", "a.png", "first"), "\r\n"), reason: httpserver.MultipartMalformed},
+		"cut inside the headers":      {body: uploadPart("files", "a.png", "first") + "--b\r\n", unknownLength: true, want: "files/a.png=first", reason: httpserver.MultipartMalformed},
+		"cut inside a header line":    {body: uploadPart("files", "a.png", "first") + "--b\r\nContent-Disp", want: "files/a.png=first", reason: httpserver.MultipartMalformed},
+		"no last boundary":            {body: uploadPart("files", "a.png", "first"), reason: httpserver.MultipartMalformed},
+		"no boundary":                 {contentType: "multipart/form-data", body: two, reason: httpserver.MultipartNotMultipart},
+		"too large by its length":     {body: two, limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) - 1}, reason: httpserver.MultipartTooLarge},
+		"too large while it comes":    {body: uploadPart("files", "a.png", "first") + uploadPart("files", "b.png", strings.Repeat("x", 9000)) + "--b--\r\n", limits: httpserver.MultipartLimits{MaxBytes: 8000}, unknownLength: true, want: "files/a.png=first", reason: httpserver.MultipartTooLarge},
+		"one part too many":           {body: two, limits: httpserver.MultipartLimits{MaxParts: 1}, want: "files/a.png=first", reason: httpserver.MultipartTooManyParts},
+		"another field":               {body: two, limits: httpserver.MultipartLimits{Fields: []string{"file"}}, reason: httpserver.MultipartUnexpectedField},
+		"a part without a name":       {body: "--b\r\nX: y\r\n\r\nz\r\n--b--\r\n", limits: httpserver.MultipartLimits{Fields: []string{"files"}}, reason: httpserver.MultipartUnexpectedField},
+		"an empty body":               {reason: httpserver.MultipartMalformed},
+		"text after the end":          {body: two + strings.Repeat("x", 100), limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) + 100}, want: "files/a.png=first files/b.png=second"},
+		"too much after the end":      {body: two + strings.Repeat("x", 5000), limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) + 4900}, unknownLength: true, want: "files/a.png=first files/b.png=second", reason: httpserver.MultipartTooLarge},
+		"a transfer encoding":         {body: "--b\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=41 =my-secret\r\n--b--\r\n", want: "/==41 =my-secret"},
+		"text after a part":           {body: "--b\r\n\r\n\r\n--b my-secret\r\n--b--\r\n", want: "/=", reason: httpserver.MultipartMalformed},
+		"a header without its name":   {body: "--b\r\nmy-secret\r\n\r\n", reason: httpserver.MultipartMalformed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -95,27 +101,20 @@ func TestMultipartParts(t *testing.T) {
 	}
 }
 
-func TestMultipartParts_bodyEndsInsideAPart(t *testing.T) {
-	t.Parallel()
-	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.TrimSuffix(uploadPart("files", "a.png", "first"), "\r\n")))
-	r.Header.Set("Content-Type", uploadType)
-	if got, err := readUpload(httptest.NewRecorder(), r, httpserver.MultipartLimits{}); !errors.Is(err, io.ErrUnexpectedEOF) || got != nil {
-		t.Errorf("read %q and %v, want nothing and io.ErrUnexpectedEOF", got, err)
-	}
-}
-
 func TestMultipartParts_onlyOnce(t *testing.T) {
 	t.Parallel()
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(uploadPart("files", "a.png", "first")+"--b--\r\n"))
 	r.Header.Set("Content-Type", uploadType)
 	parts := httpserver.MultipartParts(httptest.NewRecorder(), r, httpserver.MultipartLimits{})
-	for range parts {
-		break
+	for part := range parts {
+		_, _ = io.Copy(io.Discard, part)
 	}
+	var second []error
 	for _, err := range parts {
-		if uploadReason(err) != httpserver.MultipartNotMultipart {
-			t.Errorf("a second reading = %v, want a refusal", err)
-		}
+		second = append(second, err)
+	}
+	if len(second) != 1 || uploadReason(second[0]) != httpserver.MultipartMalformed {
+		t.Errorf("a second reading = %v, want one refusal", second)
 	}
 }
 
@@ -230,6 +229,21 @@ func TestMultipartParts_time(t *testing.T) {
 					}
 				})
 			})
+			t.Run("a client silent between two parts", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					start := time.Now()
+					status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
+						got, err := readUpload(w, r, httpserver.MultipartLimits{StallTimeout: 20 * time.Second})
+						if len(got) != 1 || uploadReason(err) != httpserver.MultipartStalled {
+							t.Errorf("read %q and %v, want one file and stalled", got, err)
+						}
+						w.WriteHeader(http.StatusRequestTimeout)
+					}, 0, uploadPart("files", "a.png", "first")+"--b\r\nContent-", "")
+					if waited := time.Since(start); status != http.StatusRequestTimeout || err != nil || waited > 22*time.Second {
+						t.Errorf("answer = %d, %v after %v, want it after 20s", status, err, waited)
+					}
+				})
+			})
 			t.Run("a refused part and a silent client", func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					start := time.Now()
@@ -272,6 +286,21 @@ func TestMultipartParts_time(t *testing.T) {
 					}, 0, head+"fi", "")
 					if waited := time.Since(start); status != http.StatusRequestEntityTooLarge || err != nil || waited > time.Minute+time.Second {
 						t.Errorf("answer = %d, %v after %v", status, err, waited)
+					}
+				})
+			})
+			t.Run("a broken form and a long answer", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					if status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
+						if _, err := readUpload(w, r, httpserver.MultipartLimits{}); uploadReason(err) != httpserver.MultipartMalformed {
+							t.Errorf("read = %v, want malformed", err)
+						}
+						time.Sleep(10 * time.Minute)
+						if err := r.Context().Err(); err != nil {
+							t.Errorf("the request ended while it was answered: %v", err)
+						}
+					}, 0, uploadPart("files", "a.png", "first")+"--b\r\n"); status != http.StatusOK || err != nil {
+						t.Errorf("answer = %d, %v", status, err)
 					}
 				})
 			})
@@ -350,7 +379,7 @@ func FuzzMultipartParts(f *testing.F) {
 				break
 			}
 			n, err := io.Copy(io.Discard, part)
-			if err != nil && uploadReason(err) == "" && err != io.ErrUnexpectedEOF {
+			if err != nil && uploadReason(err) == "" {
 				t.Fatalf("a part's error = %v", err)
 			}
 			size += n

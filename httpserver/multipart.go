@@ -1,13 +1,16 @@
 package httpserver
 
 import (
+	"cmp"
 	"errors"
 	"io"
 	"iter"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -26,8 +29,8 @@ type MultipartLimits struct {
 	StallTimeout time.Duration
 }
 
-// The defaults are those of net/http's and mime/multipart's own form readers, and
-// for the pause nginx's client_body_timeout.
+// 32 MiB is what net/http's own form reader holds in memory, 1000 parts are
+// mime/multipart's limit, and a minute is nginx's client_body_timeout.
 const (
 	defaultMultipartBytes = 32 << 20
 	defaultMultipartParts = 1000
@@ -39,9 +42,8 @@ type MultipartReason string
 
 // The reasons a [MultipartError] holds.
 const (
-	// MultipartNotMultipart is a request whose Content-Type is neither
-	// multipart/form-data nor multipart/mixed with a boundary, or whose body was read
-	// before.
+	// MultipartNotMultipart is a request whose Content-Type is not
+	// multipart/form-data with a boundary of 1 to 70 characters.
 	MultipartNotMultipart MultipartReason = "not_multipart"
 	// MultipartTooLarge is a body over MaxBytes. One whose Content-Length says so
 	// is refused before its first part.
@@ -52,9 +54,11 @@ const (
 	MultipartUnexpectedField MultipartReason = "unexpected_field"
 	// MultipartStalled is a client that sent nothing for StallTimeout.
 	MultipartStalled MultipartReason = "stalled"
-	// MultipartCutOff is a connection that ended before the body did.
+	// MultipartCutOff is a body that could not be read to its end, such as after a
+	// lost connection.
 	MultipartCutOff MultipartReason = "cut_off"
-	// MultipartMalformed is a body that breaks the format.
+	// MultipartMalformed is a body that breaks the format or ends before the form
+	// does. It is also what a body that was read before gives.
 	MultipartMalformed MultipartReason = "malformed"
 )
 
@@ -64,7 +68,7 @@ var multipartText = map[MultipartReason]string{
 	MultipartTooManyParts:    "the upload has more parts than allowed",
 	MultipartUnexpectedField: "the upload has a field that is not expected",
 	MultipartStalled:         "the upload stopped arriving",
-	MultipartCutOff:          "the connection ended in the middle of the upload",
+	MultipartCutOff:          "the upload did not arrive whole",
 	MultipartMalformed:       "the upload is not well formed",
 }
 
@@ -79,8 +83,8 @@ func (e *MultipartError) Error() string { return "httpserver: " + multipartText[
 // next, and range over the sequence once.
 //
 // An error is the last element. It is a *[MultipartError], and so is one that a
-// part's Read returns, save io.ErrUnexpectedEOF where the body ends inside the part.
-// The parts before it have been handed out already. MultipartParts writes no answer.
+// part's Read returns. The parts before it have been handed out already, and a form
+// without any part is no error. MultipartParts writes no answer.
 //
 // A part's bytes are the client's, whatever Content-Transfer-Encoding it names. Its
 // FileName is the client's text without its folders and no more: which names are
@@ -92,67 +96,76 @@ func MultipartParts(w http.ResponseWriter, r *http.Request, limits MultipartLimi
 		limits = limits.withDefaults()
 		LimitBody(w, r, limits.MaxBytes)
 		body := &multipartBody{
-			ReadCloser: r.Body,
-			conn:       http.NewResponseController(w),
-			stall:      limits.StallTimeout,
-			http2:      r.ProtoMajor == 2,
-			ended:      r.ContentLength == 0,
+			body:  r.Body,
+			conn:  http.NewResponseController(w),
+			stall: limits.StallTimeout,
+			http2: r.ProtoMajor == 2,
+			ended: r.ContentLength == 0,
 		}
-		r.Body = body
-		refuse := func(reason MultipartReason) {
-			body.boundRest()
-			yield(nil, &MultipartError{Reason: reason})
-		}
-		parts, err := r.MultipartReader()
-		if err != nil {
-			refuse(MultipartNotMultipart)
-			return
-		}
-		if r.ContentLength > limits.MaxBytes {
-			refuse(MultipartTooLarge)
-			return
-		}
-		for n := 0; ; n++ {
-			part, err := nextPart(parts, body)
+		form, reason := openForm(r, body, limits.MaxBytes)
+		for n := 0; reason == ""; n++ {
+			var part *multipart.Part
+			part, reason = nextPart(form, body)
 			switch {
-			case err == io.EOF: //nolint:errorlint // nextPart's own
-				return
-			case err != nil:
-				refuse(reasonOf(err))
+			case reason != "":
+			case part == nil:
 				return
 			case n == limits.MaxParts:
-				refuse(MultipartTooManyParts)
-				return
+				reason = MultipartTooManyParts
 			case len(limits.Fields) > 0 && !slices.Contains(limits.Fields, part.FormName()):
-				refuse(MultipartUnexpectedField)
-				return
+				reason = MultipartUnexpectedField
 			case !yield(part, nil):
 				return
 			}
 		}
+		body.boundRest()
+		yield(nil, &MultipartError{Reason: reason})
 	}
 }
 
-// nextPart returns io.EOF when both the form and the body have ended: what follows
-// the last boundary counts for the limits as well. It takes the raw part, because
-// NextPart decodes quoted-printable and that decoder's errors quote the client's text.
-func nextPart(parts *multipart.Reader, body io.Reader) (*multipart.Part, error) {
-	part, err := parts.NextRawPart()
-	if err == io.EOF { //nolint:errorlint // bare at the last boundary, and wrapped where the body ends too early
-		if _, restErr := io.Copy(io.Discard, body); restErr != nil {
-			return nil, restErr
+func openForm(r *http.Request, body io.Reader, maxBytes int64) (*multipart.Reader, MultipartReason) {
+	boundary, ok := multipartBoundary(r)
+	switch {
+	case !ok:
+		return nil, MultipartNotMultipart
+	case r.ContentLength > maxBytes:
+		return nil, MultipartTooLarge
+	}
+	// The line end completes a last boundary that has none. After it the form has ended
+	// or is cut short, which mime/multipart alone would take for its end when that
+	// happens in a part's headers.
+	return multipart.NewReader(io.MultiReader(body, strings.NewReader("\r\n"), cutShort{}), boundary), ""
+}
+
+// nextPart returns nil without a reason once the form and the body have ended.
+func nextPart(form *multipart.Reader, body *multipartBody) (*multipart.Part, MultipartReason) {
+	// NextPart decodes quoted-printable, and that decoder's errors quote the client's
+	// text.
+	part, err := form.NextRawPart()
+	if err == io.EOF { //nolint:errorlint // bare at the last boundary only
+		if _, err = io.Copy(io.Discard, body); err == nil {
+			return nil, ""
 		}
 	}
-	return part, err
+	if err != nil { // its own text quotes the body
+		return nil, cmp.Or(body.failed, MultipartMalformed)
+	}
+	return part, ""
 }
 
-// reasonOf is the reason a read of the body gave, or MultipartMalformed for the
-// format's own errors, whose text quotes the body.
-func reasonOf(err error) MultipartReason {
-	if refused, ok := errors.AsType[*MultipartError](err); ok {
-		return refused.Reason
-	}
-	return MultipartMalformed
+// multipartBoundary returns the boundary of a form. RFC 2046 section 5.1.1 allows 70
+// characters, and one near mime/multipart's buffer of 4 KB breaks its reading.
+func multipartBoundary(r *http.Request) (boundary string, ok bool) {
+	kind, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	boundary = params["boundary"]
+	return boundary, err == nil && kind == "multipart/form-data" && boundary != "" && len(boundary) <= 70
+}
+
+// cutShort stands behind the end of a body for a form that has not ended.
+type cutShort struct{}
+
+func (cutShort) Read([]byte) (int, error) {
+	return 0, &MultipartError{Reason: MultipartMalformed}
 }
 
 func (l MultipartLimits) withDefaults() MultipartLimits {
@@ -170,16 +183,19 @@ func (l MultipartLimits) withDefaults() MultipartLimits {
 
 // multipartBody gives each Read of a request body its own time and names its errors.
 type multipartBody struct {
-	io.ReadCloser
+	body  io.Reader
 	conn  *http.ResponseController
 	stall time.Duration
-	http2 bool
-	ended bool
+	// failed is what the first Read that failed was refused for. mime/multipart takes
+	// the text before it in a part's headers for a whole line and reports that.
+	failed MultipartReason
+	http2  bool
+	ended  bool
 }
 
 func (b *multipartBody) Read(p []byte) (int, error) {
 	b.wait(b.stall)
-	n, err := b.ReadCloser.Read(p)
+	n, err := b.body.Read(p)
 	switch {
 	case err == nil && b.http2:
 		// HTTP/2 ends the body when a time limit runs out between two reads, so none may
@@ -190,22 +206,22 @@ func (b *multipartBody) Read(p []byte) (int, error) {
 		b.ended = true
 		b.wait(0)
 	case err != nil:
-		reason := MultipartCutOff
+		b.failed = MultipartCutOff
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			reason = MultipartTooLarge
+			b.failed = MultipartTooLarge
 		} else if errors.Is(err, os.ErrDeadlineExceeded) {
-			reason = MultipartStalled
+			b.failed = MultipartStalled
 		}
-		return n, &MultipartError{Reason: reason}
+		return n, &MultipartError{Reason: b.failed}
 	}
 	return n, err
 }
 
 // boundRest gives a body that is not at its end a time limit: net/http waits for the
 // rest of it before it sends an answer on HTTP/1. After the end a time limit would
-// end the request's context there.
+// end the request's context there, and after a stall the last one has run out.
 func (b *multipartBody) boundRest() {
-	if !b.ended {
+	if !b.ended && b.failed != MultipartStalled {
 		b.wait(b.stall)
 	}
 }

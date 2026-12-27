@@ -157,23 +157,25 @@ for part, err := range httpserver.MultipartParts(w, r, limits) {
 
 The time counts only while a read waits for the client. A slow connection and a slow disk pass, and a client that falls silent does not. From the first read on it takes the place of the server's `ReadTimeout`.
 
-The headers of one part are held in memory while it is read, at most 10 MB of them. A form value that a file needs, such as the folder it goes to, has to stand before the file in the form, since the parts come in that order.
+The headers of one part are held in memory while it is read, at most 10 MB of them. A form value that a file needs, such as the folder it goes to, has to stand before the file in the form, since the parts come in that order. Read such a value with `io.ReadAll(io.LimitReader(part, 4096))` or another bound of yours: only `MaxBytes` limits a single part.
+
+A form without any part is no error. Count the files if your handler needs one.
 
 A refusal is a `*MultipartError`, from the sequence or from a part's `Read`. Take it with `errors.AsType[*httpserver.MultipartError](err)` and answer by its `Reason`. Look at it before you look at the request's context, which has ended after a stall on HTTP/1 although the client still gets your answer:
 
 | `Reason` | The upload | A fitting status |
 | --- | --- | --- |
-| `MultipartNotMultipart` | is no multipart request with a boundary, or was read before | 400 |
+| `MultipartNotMultipart` | is not `multipart/form-data` with a boundary of 1 to 70 characters | 400 |
 | `MultipartTooLarge` | is over `MaxBytes`, what follows the last part included | 413 |
 | `MultipartTooManyParts` | has one part more than `MaxParts` | 400 |
 | `MultipartUnexpectedField` | has a part whose name is not in `Fields` | 400 |
 | `MultipartStalled` | sent nothing for `StallTimeout` | 408 |
-| `MultipartCutOff` | lost its connection | none, since nobody is there to read it |
-| `MultipartMalformed` | breaks the format | 400 |
+| `MultipartCutOff` | could not be read to its end, such as after a lost connection | 400 |
+| `MultipartMalformed` | breaks the format, or ends before the form does | 400 |
 
-A body that ends inside a part, without a closing boundary, gives `io.ErrUnexpectedEOF` from that part's `Read`. Answer it with 400 too. No text of these errors holds anything the client sent.
+No text of these errors holds anything the client sent.
 
-An upload whose `Content-Length` is over `MaxBytes` is refused before its first part. Every other refusal can come after parts you have saved already, so remove them if a part of an upload is of no use to you.
+An upload that is no form, or whose `Content-Length` is over `MaxBytes`, is refused before its first part. Every other refusal can come after parts you have saved already, so remove them if a part of an upload is of no use to you.
 
 Which file names are allowed is yours to decide. `part.FileName()` returns the last element of the client's path, so `../a.png` reads as `a.png`. To refuse such a name instead, read it from `part.Header`. Write the file with [`filesafe.WriteReaderInRoot`](https://pkg.go.dev/github.com/cplieger/go/filesafe#WriteReaderInRoot), which stays inside one folder.
 
