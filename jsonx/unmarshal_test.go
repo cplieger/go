@@ -331,11 +331,12 @@ func (*strictPart) UnmarshalJSON(b []byte) error {
 	return jsonv2.Unmarshal(b, new(struct{}), jsonv2.RejectUnknownMembers(true))
 }
 
-func TestAnUnknownNameOfAMethodIsItsOwn(t *testing.T) {
+// Go joins the place in such a part with the place of the part.
+func TestAFaultInAPartThatReadsItselfHasItsPlaceInTheWhole(t *testing.T) {
 	t.Parallel()
-	err := jsonx.Unmarshal([]byte(`[{"a":1}]`), new([]strictPart), jsonx.Limits{})
-	if refused, ok := errors.AsType[*jsonx.Error](err); !ok || refused.Kind != jsonx.WrongType || !errors.Is(err, jsonv2.ErrUnknownName) {
-		t.Errorf("a method that refuses a name = %v, want a wrong type over its error", err)
+	err := jsonx.Unmarshal([]byte(`[{"secret":1}]`), new([]strictPart), jsonx.Limits{})
+	if want := "jsonx: unknown field at byte 2 in [0]"; err == nil || err.Error() != want {
+		t.Errorf("a method that refuses a name = %v, want %s", err, want)
 	}
 }
 

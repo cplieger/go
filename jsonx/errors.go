@@ -167,10 +167,10 @@ func newError(data []byte, root reflect.Type, err error) *Error {
 	}
 	e.Offset = se.ByteOffset
 	var cause error
-	switch se.Err { //nolint:errorlint // one below it is a decode method's own
-	case jsonv2.ErrUnknownName:
+	switch {
+	case errors.Is(se, jsonv2.ErrUnknownName):
 		e.Kind = UnknownField
-	case errNullItem:
+	case errors.Is(se, errNullItem):
 		e.Kind = NullItem
 	default:
 		cause = se.Err
