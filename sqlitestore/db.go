@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
 	lib "modernc.org/sqlite/lib"
 )
 
@@ -234,7 +235,7 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 }
 
 func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
-	tx, committing := &Tx{c: d.w, epoch: d.epoch}, false
+	tx, committing, hooks := &Tx{c: d.w, epoch: d.epoch}, false, testhook.For(d)
 	// Runs after a panic or runtime.Goexit in fn too, and the panic goes on.
 	defer func() {
 		if !committing {
@@ -255,12 +256,20 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	if err == nil {
 		err = ctx.Err()
 	}
+	if err == nil && hooks.Before != nil {
+		err = hooks.Before()
+	}
 	if err != nil {
 		return err
 	}
 	committing = true
 	// Never broken off: a commit that is interrupted could have ended either way.
-	err = d.w.do(context.WithoutCancel(ctx), "commit")
+	commit := func() error { return d.w.do(context.WithoutCancel(ctx), "commit") }
+	if hooks.Commit != nil {
+		err = hooks.Commit(commit)
+	} else {
+		err = commit()
+	}
 	switch code(err) {
 	case 0:
 		if err == nil {
@@ -313,6 +322,11 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		}
 		d.readers <- r
 	}()
+	if h := testhook.For(d); h.Read != nil {
+		if err := h.Read(); err != nil {
+			return err
+		}
+	}
 	if err := r.do(ctx, "begin"); err != nil {
 		return known(err)
 	}
