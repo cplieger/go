@@ -71,6 +71,6 @@ func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
 	if f := wireJSON(body, t, jsonshape.SideWrite); f != nil {
 		return []errcode.Field{*f}
 	}
-	_, refused, _ := decodeAs(t, body, jsonshape.SideWrite)
+	_, refused := decodeAs(t, body, jsonshape.SideWrite)
 	return refused
 }

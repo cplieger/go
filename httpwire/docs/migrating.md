@@ -2,6 +2,19 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## No answer repeats a name the sender made up
+
+### Source
+
+1. A test that reads a refused field's path changes with the rules below. The codes and statuses stay.
+
+### Wire
+
+1. A member the request does not take answers `unknown` at the object that holds it (`items[1]`), not at the member's own name. At the top level it has no path, so `fields` holds nothing for it. The `message` lists the names the body takes, or else the first such object, at most 20.
+2. A query parameter the row does not take is no longer in `fields`. The `message` lists the parameters the row takes.
+3. An entry of a map reads as its key only where the app understood the key: a number, a word of the key type's `Values`, or a text its `UnmarshalText` took. Any other entry reads as its place in the body as sent, counted from 1: `labels[#3]`, where it was `labels[whatever]`. A program that builds such a body from an unordered map has to remember the order it wrote.
+4. The concept text on bodies changed, so `Wire-Version` moves for every table with a request body. Regenerate the document, the reference and the clients, and deploy server and client together.
+
 ## A table declares the headers only its guard reads
 
 ### Source

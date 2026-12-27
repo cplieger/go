@@ -62,13 +62,13 @@ func TestJSONErrorPathIsTheFaultPath(t *testing.T) {
 		`{"leaf":{"n":"x"}}`:            "leaf.n",
 		`{"list":[{},{"n":"x"}]}`:       "list[1].n",
 		`{"list":{"n":1}}`:              "list",
-		`{"by_name":{"k":{"n":"x"}}}`:   "by_name[k].n",
-		`{"by_name":{"a.b":{"n":"x"}}}`: "by_name[a.b].n",
-		`{"flat":{"a.b":"x"}}`:          "flat[a.b]",
+		`{"by_name":{"k":{"n":"x"}}}`:   "by_name[#1].n",
+		`{"by_name":{"a.b":{"n":"x"}}}`: "by_name[#1].n",
+		`{"flat":{"a.b":"x"}}`:          "flat[#1]",
 		`{"ptr":{"n":"x"}}`:             "ptr.n",
 		`{"arr":[{},{"n":"x"}]}`:        "arr[1].n",
 		`{"own":{"x":"s"}}`:             "own",
-		`{"nested":{"k":[{"n":"x"}]}}`:  "nested[k][0].n",
+		`{"nested":{"k":[{"n":"x"}]}}`:  "nested[#1][0].n",
 		`{"int_key":{"7":{"n":"x"}}}`:   "int_key[7].n",
 		`{"null":{"n":"x"}}`:            "null.n",
 		`"x"`:                           "",
@@ -103,7 +103,7 @@ func TestTheWalkReadsNumbersAsEncodingJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), new(faultNums)); err != nil {
 			t.Fatalf("%s: encoding/json answered %v", body, err)
 		}
-		if _, refused, _ := decodeAs(ty, []byte(body), jsonshape.SideRead); len(refused) != 0 {
+		if _, refused := decodeAs(ty, []byte(body), jsonshape.SideRead); len(refused) != 0 {
 			t.Errorf("%s: refused %v, want none: encoding/json reads it", body, refused)
 		}
 	}
@@ -117,7 +117,7 @@ func TestTheWalkReadsNumbersAsEncodingJSON(t *testing.T) {
 // malformedPaths are the paths decodeAs refuses as malformed in body, read
 // as a t.
 func malformedPaths(t reflect.Type, body string) []string {
-	_, refused, _ := decodeAs(t, []byte(body), jsonshape.SideRead)
+	_, refused := decodeAs(t, []byte(body), jsonshape.SideRead)
 	var paths []string
 	for _, f := range refused {
 		if f.Code == errcode.FieldMalformed {
@@ -128,8 +128,8 @@ func malformedPaths(t reflect.Type, body string) []string {
 }
 
 // jsonx.Fault places encoding/json's refusal of a type that holds no type
-// decoding itself: declared members, indexes and a key holding "." whole,
-// and a map whose values hold members ends the path.
+// decoding itself: declared members, indexes, a map's element as [*], and a
+// map whose values hold members ends the path.
 func TestJSONErrorPathPlacesASelfContainedType(t *testing.T) {
 	ty := reflect.TypeFor[faultPlain]()
 	for body, want := range map[string]string{
@@ -138,7 +138,7 @@ func TestJSONErrorPathPlacesASelfContainedType(t *testing.T) {
 		`{"leaf":{"n":"x"}}`:            "leaf.n",
 		`{"list":[{},{"n":"x"}]}`:       "list[1].n",
 		`{"by_name":{"a.b":{"n":"x"}}}`: "by_name",
-		`{"flat":{"a.b":"x"}}`:          "flat[a.b]",
+		`{"flat":{"a.b":"x"}}`:          "flat[*]",
 	} {
 		if got := jsonErrorPath(json.Unmarshal([]byte(body), new(faultPlain)), ty); got != want {
 			t.Errorf("%s: jsonErrorPath %q, want %q", body, got, want)

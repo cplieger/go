@@ -68,7 +68,7 @@ var fixedFields = [...]struct {
 }{
 	{errcode.FieldMalformed, "The value is not in a form this field takes."},
 	{errcode.FieldRequired, "The field is required."},
-	{errcode.FieldUnknown, "The request takes no field at this path."},
+	{errcode.FieldUnknown, "The object at this path holds a member the request does not take."},
 	{errcode.FieldEnum, "The value is not one of the field's allowed values."},
 	{errcode.FieldUnion, "The value names no case of the union, or a member of another case."},
 	{errcode.FieldRange, "The value is outside the field's range."},

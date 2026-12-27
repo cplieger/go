@@ -626,7 +626,7 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Query != nil {
 		v, fields := decodeQuery(r, ep)
 		if len(fields) > 0 {
-			return &Error{Code: CodeBadQuery, Message: "the query does not match this request", Fields: writable(fields)}
+			return &Error{Code: CodeBadQuery, Message: queryMessage(ep, fields), Fields: writable(fields)}
 		}
 		d.query = v
 	}
