@@ -10,7 +10,7 @@ import (
 // together or changes case in an odd place: accesstoken, passWord, API_KEYS.
 var nameEnds = []string{
 	"token", "password", "passwords", "passphrase", "passcode",
-	"apikey", "apikeys", "passkey", "authkey", "accesskey", "privatekey", "rsskey",
+	"apikey", "apikeys", "passkey", "authkey", "accesskey", "privatekey", "rsskey", "sessionid", "sessid",
 }
 
 // nameWords are credentials as a whole last word only: bypass is none.

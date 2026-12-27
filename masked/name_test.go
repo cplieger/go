@@ -24,11 +24,14 @@ func TestIsCredentialName(t *testing.T) {
 		// Odd capitals, and names that run together.
 		"APIkey": true, "passWord": true, "PassWord": true, "Password": true, "ApiToken": true, "accesskey": true, "rsskey": true, "privatekey": true,
 
+		// What the settings of the store refuse.
+		"old_passwords": true, "privateKey": true, "credentials": true,
+
 		// Form fields and signs.
 		"user[password]": true, "api_key[]": true, "password\u00a0": true, "api\u3000key": true, "db:password": true, "x/token": true,
 
 		"MYSQL_PWD": true, "X-Registry-Auth": true, "X-Amz-Signature": true, "sig": true, "jwt": true, "passcode": true, "WIFI_PSK": true,
-		"_sid": true, "connect.sid": true, "OPENAI_API_KEYS": true, "routing_key": true, "public_key": true,
+		"_sid": true, "connect.sid": true, "sessionid": true, "PHPSESSID": true, "JSESSIONID": true, "OPENAI_API_KEYS": true, "routing_key": true, "public_key": true,
 
 		// The second of its kind.
 		"password2": true, "API_KEY_2": true, "token-1": true,
@@ -57,6 +60,7 @@ func FuzzIsCredentialName(f *testing.F) {
 		f.Add(s, uint8(3))
 	}
 	f.Fuzz(func(t *testing.T, name string, at uint8) {
+		masked.IsCredentialName(name) // a broken text must not crash it
 		name = strings.ToValidUTF8(name, "")
 		want := masked.IsCredentialName(name)
 		runes := []rune(name)
