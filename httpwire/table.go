@@ -58,7 +58,9 @@ type Endpoint struct {
 	// or 202 with none; a Raw or Stream row's only a 204 with none; a
 	// Redirect row's other redirect statuses with none.
 	Successes []Success
-	// Codes are the codes the handler answers itself. A row that is not
+	// Codes are the codes the handler answers itself; on a row its adapter
+	// admits (AdapterUse.Admits) every code but the few the binder answers in
+	// front, a 401 and httpwire's own included. Any other row that is not
 	// Keyed may list a catalog code flagged PreLookup, such as auth_forbidden
 	// for an object the principal can't read, and its owners may map one,
 	// unless it is one of httpwire's own codes: the listing is the
@@ -233,7 +235,8 @@ type Table struct {
 	// any union.
 	Owners []*Owner
 	// Adapters are the adapters whose rows, owners, codes and feed parts
-	// Derive folds into the table; the Guard stays the table's.
+	// Derive folds into the table; the Guard stays the table's, but for the
+	// rows of an adapter listed with Admits.
 	Adapters []AdapterUse
 	// Sources are the change feed's sources.
 	Sources []FeedSource

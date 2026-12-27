@@ -2,6 +2,17 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## An adapter can admit its own rows
+
+### Source
+
+1. `BindHandler`, `ExpectAccount`, `Table.AdmittedBy` and `AdapterUse.Admits` are new, for a library that checks its own callers ([Rows an adapter admits](binder.md#rows-an-adapter-admits)). An app that lists no such adapter changes nothing.
+2. An `AdapterUse` written without field names no longer compiles. Name the fields.
+
+### Wire
+
+1. A `Redirect` row and a row under `/.well-known/` no longer answer `upgrade_required` for a missing `Client-Version`, whatever `ClientFloor.Required` says: a browser that follows a link sends no header of a page. A version that is sent and too old is refused as before. If your `Required` left these paths out by hand, drop that.
+
 ## No answer repeats a name the sender made up
 
 ### Source

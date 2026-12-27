@@ -55,7 +55,9 @@ type Expect func(row *httpwire.Endpoint, c Credential) errcode.Code
 // HTTPS, as passed by a gate covering the table's credential names. It fails
 // t, naming the row and the credential, wherever the answer is not expect's
 // code, the guard does not admit a principal expect admits, or the binder
-// then refuses it; a table New refuses fails t at once.
+// then refuses it; a table New refuses fails t at once. It leaves out the
+// rows of an adapter that admits them itself (httpwire.AdapterUse.Admits),
+// which that adapter tests.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, expect Expect, opts ...httpwire.Option) {
 	t.Helper()
 	switch {
@@ -110,6 +112,11 @@ func stubAdapters(table *httpwire.Table) *httpwire.Table {
 			continue
 		}
 		a := *u.Adapter
+		if u.Admits {
+			// Its rows never ask the guard: the adapter's own tests cover them.
+			a.Endpoints, a.Topics, a.SessionTopics = nil, nil, nil
+			u.Mount, u.Skip, u.Admits = nil, nil, false
+		}
 		a.Bindings = make([]httpwire.Binding, 0, len(a.Endpoints))
 		for j := range a.Endpoints {
 			b, _ := wirelink.Stub(&a.Endpoints[j]).(httpwire.Binding)

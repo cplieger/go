@@ -274,8 +274,16 @@ func uncoveredCredential(r *http.Request, names httpserver.CredentialNames) stri
 // write when the gate checks the table's writes, admission, the
 // expected account, the key rate, the hold on a Held row, then the wire
 // version on a write, decoding and the handler. So a refused principal is
-// never decoded and a key over its rate costs no decode.
+// never decoded and a key over its rate costs no decode. On a row its
+// adapter admits only the wire version is checked (handOver).
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
+	if a.table.AdmittedBy(ep) != "" {
+		h := a.handOver(ep, b)
+		if isWrite(ep.Method) {
+			h = a.wireCheck(false, h)
+		}
+		return h
+	}
 	h := a.decoded(ep, b)
 	if isWrite(ep.Method) {
 		h = a.wireCheck(ep.Keyed, h)
@@ -521,7 +529,7 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 // client was built from; another write naming none passes.
 func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		vs := r.Header.Values(headerWireVersion)
+		vs := field.Values(r.Header, headerWireVersion)
 		if keyed && len(vs) == 0 {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeWireMismatch, Message: "a keyed write must name the version of this API it was built for"})
 			return
@@ -652,16 +660,25 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 
 // belowFloor refuses, and reports true for, a request whose Client-Version
 // names a version below the floor, or that lacks the header where the
-// floor requires it.
+// floor requires it of the row it reaches.
 func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
 	values := field.Values(r.Header, HeaderClientVersion)
-	missing := len(values) == 0 && f.Required != nil && f.Required(r)
+	missing := len(values) == 0 && f.Required != nil && f.Required(r) && !a.followed(r)
 	if !missing && !slices.ContainsFunc(values, f.Below) {
 		return false
 	}
 	a.table.Catalog.WriteError(w, r, &Error{Code: CodeUpgradeRequired, Message: f.Message})
 	return true
+}
+
+// followed reports whether r reaches a row a browser calls by itself, a
+// Redirect it follows a link to or a /.well-known/ one: such a request
+// carries no header of a page, whatever version of the page is open.
+func (a *API) followed(r *http.Request) bool {
+	h, _ := a.mux.Handler(r)
+	rt, ok := h.(*route)
+	return ok && (rt.ep.Kind == Redirect || isWellKnown(rt.ep.Path))
 }
 
 // hold runs next under the app's hold, writing the hold's refusal, or
@@ -717,14 +734,9 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 		return true
 	}
 	p := PrincipalOf(r.Context())
-	vs := r.Header.Values(headerAccountExpect)
-	ok := len(vs) == 0 && (!isWrite(ep.Method) || p.kind != ShapeSession && !ep.SetsCredential)
-	if len(vs) == 1 {
-		got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
-		ok = parsed && p.kind == ShapeSession && got == p.hint
-	}
+	ok := expectsAccount(r.Header, p.hint, isWrite(ep.Method) && (p.kind == ShapeSession || ep.SetsCredential))
 	if !ok {
-		a.table.Catalog.WriteError(w, r, &Error{Code: CodeAccountMismatch, Message: "the request was built for another account than the one signed in"})
+		a.table.Catalog.WriteError(w, r, accountMismatch())
 	}
 	return ok
 }
@@ -895,7 +907,7 @@ func (c *newChecker) idempotency() idemLimits {
 // principal names the first row that needs WithCursorOwner missing;
 // Derive refuses the same row with no guard.
 func (c *newChecker) principal() {
-	ep := c.firstRow(func(ep *Endpoint) bool { return ep.Access.Class != Public })
+	ep := c.firstRow(func(ep *Endpoint) bool { return ep.Access.Class != Public && c.t.AdmittedBy(ep) == "" })
 	if ep != nil && c.o.cursorOwner == nil {
 		c.fail("row %q: a row whose class is not Public needs WithCursorOwner", ep.Name)
 	}
@@ -921,6 +933,9 @@ func (c *newChecker) guardCodes() {
 	}
 	named := map[errcode.Code]bool{}
 	for i := range c.t.Endpoints {
+		if c.t.AdmittedBy(&c.t.Endpoints[i]) != "" {
+			continue
+		}
 		for _, code := range rowGuardCodes(&c.t.Endpoints[i], c.o.guard.Codes) {
 			switch {
 			case named[code]:
@@ -940,7 +955,7 @@ func (c *newChecker) keyRate() {
 	case o.keyRateSet && nilLimiter(o.keyRate):
 		c.fail("WithKeyRate needs a limiter")
 	case !o.keyRateSet:
-		if ep := c.firstRow(func(ep *Endpoint) bool { return admitsKey(ep.Access.Class) }); ep != nil {
+		if ep := c.firstRow(func(ep *Endpoint) bool { return admitsKey(ep.Access.Class) && c.t.AdmittedBy(ep) == "" }); ep != nil {
 			c.fail("row %q: a row whose class admits a key needs WithKeyRate", ep.Name)
 		}
 	}
@@ -965,7 +980,7 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	if ep.Held && o.hold == nil {
 		c.fail("row %q: a Held row needs WithHold", ep.Name)
 	}
-	if ep.SetsCredential && ep.Access.Class == Public && o.guard == nil {
+	if ep.SetsCredential && ep.Access.Class == Public && o.guard == nil && c.t.AdmittedBy(ep) == "" {
 		c.fail("row %q: a Public SetsCredential row needs WithGuard", ep.Name)
 	}
 	if _, ok := o.guard.(PersonGuard); !ok && o.guard != nil && len(ep.PersonActions) > 0 {

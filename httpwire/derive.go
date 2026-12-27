@@ -182,6 +182,13 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u := &codeSet{seen: map[errcode.Code]bool{}}
 	u.add(ownCodes(ep)...)
 	write := isWrite(ep.Method)
+	if t.AdmittedBy(ep) != "" {
+		// The handler answers the rest, and Codes lists all of it.
+		u.addIf(write, CodeWireMismatch)
+		u.addIf(t.ClientVersion, CodeUpgradeRequired)
+		u.add(everyRowUnion...)
+		return u.list
+	}
 	u.addIf(ep.Request != nil, CodeUnsupportedMediaType, CodeBadBody, CodeBodyTooLarge, CodeInvalidBody)
 	u.addIf(ep.Params != nil, CodeInvalidPath)
 	u.addIf(len(ep.RequestTypes) > 0, CodeUnsupportedMediaType, CodeBadBody, CodeBodyTooLarge, CodeUploadOverCap)
@@ -361,7 +368,7 @@ func (c *tableChecker) needsGuard() {
 	}
 	for i := range c.t.Endpoints {
 		// accessProblems refuses a class outside the four.
-		if ep := &c.t.Endpoints[i]; ep.Access.Class != Public && classNames[ep.Access.Class] != "" {
+		if ep := &c.t.Endpoints[i]; ep.Access.Class != Public && classNames[ep.Access.Class] != "" && c.t.AdmittedBy(ep) == "" {
 			c.fail("%s admits a %s class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive", rowAt(ep), classNames[ep.Access.Class])
 			return
 		}
@@ -454,6 +461,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)
 	c.setsCredential(ep, at)
+	c.admitted(ep, at)
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
 	}
@@ -547,7 +555,7 @@ func (c *tableChecker) verb(ep *Endpoint, at string, scanned bool) {
 	r, reserved := reservedVerbs[verb]
 	segment := strings.ReplaceAll(verb, "_", "-")
 	switch {
-	case reserved && !r.fits(ep, c.t.Catalog):
+	case reserved && c.t.AdmittedBy(ep) == "" && !r.fits(ep, c.t.Catalog):
 		c.fail("%s: verb %q is reserved for %s", at, verb, r.shape)
 	case reserved:
 	case ep.Method == http.MethodPut || ep.Method == http.MethodDelete:
@@ -1071,7 +1079,7 @@ func (c *tableChecker) keyed(ep *Endpoint, at string) {
 // setsCredential refuses SetsCredential on a row whose answer the binder cannot
 // hold until its handler returns.
 func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
-	if ep.SetsCredential && (ep.Kind == JSON || ep.Kind == Stream) {
+	if ep.SetsCredential && (ep.Kind == JSON && c.t.AdmittedBy(ep) == "" || ep.Kind == Stream) {
 		c.fail("%s: SetsCredential is set only on a Raw or Redirect row, whose answer the binder holds until its handler returns", at)
 	}
 }
@@ -1390,6 +1398,9 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 		if _, ok := c.t.Catalog.Lookup(code); !ok {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
+	}
+	if c.t.AdmittedBy(ep) != "" {
+		return // its handler answers every code but the binder's in front
 	}
 	for _, code := range slices.Compact(slices.Sorted(slices.Values(ownCodes(ep)))) {
 		spec, _ := c.t.Catalog.Lookup(code)
