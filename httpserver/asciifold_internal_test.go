@@ -126,7 +126,7 @@ func TestLowerASCIIString(t *testing.T) {
 
 // TestLowerASCIIStringLaunderingSetIsExactlyTwoRunes checks all 1,114,112 code
 // points: exactly U+0130 ("i") and U+212A ("k") lowercase under strings.ToLower
-// into bytes CanonicalHost's validHostname accepts. A Unicode bump that adds a
+// into bytes CanonicalHost accepts. A Unicode bump that adds a
 // third fails here naming it, and lowerASCIIString must refuse all of them.
 func TestLowerASCIIStringLaunderingSetIsExactlyTwoRunes(t *testing.T) {
 	t.Parallel()

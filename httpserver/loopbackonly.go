@@ -3,6 +3,7 @@ package httpserver
 import (
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/cplieger/go/errcode"
 )
@@ -73,21 +74,28 @@ const (
 	loopbackRefusalMsg  string       = "this endpoint is loopback-only; call it from inside the container"
 )
 
-// proxyProvenanceHeaders are the headers a request acquires by travelling through
-// a browser or a reverse proxy.
-//
-// Sec-Fetch-Site and Origin are in the set because a BROWSER is not an
-// in-container CLI client either: a page that reached a loopback-shared server
-// has provenance a curl does not. Note that this makes the set broader than
-// "proxied" alone, which is why the exported predicate is named for requests
-// that came from somewhere rather than for proxies specifically.
-var proxyProvenanceHeaders = []string{
-	"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
-	"X-Real-Ip", "Sec-Fetch-Site", "Origin",
+// forwardingHeaders are the headers a proxy or a tunnel writes into a request,
+// beside every X-Forwarded one.
+var forwardingHeaders = []string{
+	"Forwarded", "X-Real-Ip", "Via", "Cf-Connecting-Ip", "True-Client-Ip", "X-Client-Ip", "Fastly-Client-Ip",
+}
+
+// browserHeaders are what a page's request carries and a command line's does
+// not. Some HTTP libraries send an empty Origin, so only a value counts.
+var browserHeaders = []string{"Sec-Fetch-Site", "Origin"}
+
+// forwardingSeen reports whether h has a field a proxy writes, an empty one too.
+func forwardingSeen(h http.Header) bool {
+	for name := range h {
+		if strings.HasPrefix(name, "X-Forwarded-") || slices.Contains(forwardingHeaders, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ProxiedRequest reports whether h carries any evidence the request was forwarded
-// by a proxy or issued by a browser.
+// by a proxy, in an empty header too, or issued by a browser.
 //
 // Exported alongside the middleware because the header SET is the drifting
 // knowledge: two consumers had hand-rolled it, and a consumer that cannot adopt
@@ -95,10 +103,7 @@ var proxyProvenanceHeaders = []string{
 // able to share the list rather than maintain a third copy. It is a positive
 // signal only — never treat a missing header as evidence of anything.
 func ProxiedRequest(h http.Header) bool {
-	for _, name := range proxyProvenanceHeaders {
-		if slices.ContainsFunc(h.Values(name), func(v string) bool { return v != "" }) {
-			return true
-		}
-	}
-	return false
+	return forwardingSeen(h) || slices.ContainsFunc(browserHeaders, func(name string) bool {
+		return slices.ContainsFunc(h[name], func(v string) bool { return v != "" })
+	})
 }

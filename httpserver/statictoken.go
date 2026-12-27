@@ -3,6 +3,8 @@ package httpserver
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+
+	"github.com/cplieger/go/masked"
 )
 
 // StaticTokenVerifier checks a presented credential in constant time against
@@ -20,11 +22,11 @@ type StaticTokenVerifier struct {
 // secret yields the zero verifier, which refuses every value, the empty string
 // included: compared as digests, an unset secret would otherwise admit a
 // client presenting nothing. Skip the gate explicitly for an open endpoint.
-func NewStaticTokenVerifier(configured string) StaticTokenVerifier {
-	if configured == "" {
+func NewStaticTokenVerifier(configured masked.Secret) StaticTokenVerifier {
+	if configured.IsZero() {
 		return StaticTokenVerifier{}
 	}
-	return StaticTokenVerifier{digest: sha256.Sum256([]byte(configured)), set: true}
+	return StaticTokenVerifier{digest: sha256.Sum256([]byte(configured.Reveal())), set: true}
 }
 
 // Verify reports whether presented matches the configured secret. It is safe

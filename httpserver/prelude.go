@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/jsonx/v2"
 )
 
@@ -80,25 +81,33 @@ func allowValue(allowed []string) string {
 	return strings.Join(uniq, ", ")
 }
 
-// MethodNotAllowed writes the 405 for a request whose method the route does
-// not support: the Allow header set to allowed (see SetAllow) and the standard
-// method_not_allowed error response. It serves a route that permits several
-// methods, from a route registered to refuse one or a method switch's default
-// branch. method_not_allowed carries no NoEffect: the calling handler may
-// already have acted.
-func MethodNotAllowed(w http.ResponseWriter, r *http.Request, allowed ...string) {
-	SetAllow(w, allowed...)
-	WriteError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+const (
+	codeMethodNotAllowed errcode.Code = "method_not_allowed"
+	methodNotAllowedMsg  string       = "method not allowed"
+)
+
+// MethodNotAllowed answers every request with method_not_allowed (405) through errs,
+// nil being WriteError, and an Allow header naming allowed (see SetAllow). Register
+// it without a method on a path whose other patterns name theirs, where a mux with a
+// "/" route would hand the wrong method to that. method_not_allowed carries no
+// NoEffect: a handler that calls it may have acted already.
+func MethodNotAllowed(errs ErrorResponder, allowed ...string) http.Handler {
+	if errs == nil {
+		errs = WriteError
+	}
+	allow := allowValue(allowed)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", allow)
+		errs(w, r, http.StatusMethodNotAllowed, codeMethodNotAllowed, methodNotAllowedMsg)
+	})
 }
 
-// RequireMethod reports whether the request method equals method. On a
-// mismatch it writes the 405 via MethodNotAllowed, naming method alone, and
-// returns false. A route that permits several methods refuses the rest with
-// MethodNotAllowed instead, so its Allow header names the whole set. Its 405
-// carries no NoEffect, for MethodNotAllowed's reason.
-func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+// RequireMethod reports whether the request's method is method. If not, it has
+// answered as MethodNotAllowed(errs, method) does. A route that permits several
+// methods refuses the rest with MethodNotAllowed, so its Allow header names them all.
+func RequireMethod(w http.ResponseWriter, r *http.Request, errs ErrorResponder, method string) bool {
 	if r.Method != method {
-		MethodNotAllowed(w, r, method)
+		MethodNotAllowed(errs, method).ServeHTTP(w, r)
 		return false
 	}
 	return true
@@ -124,7 +133,7 @@ func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int6
 	// len(data) as jsonx's byte bound leaves the transport cap the only one.
 	lim := jsonx.Limits{MaxBytes: len(data), MaxElements: 100_000, MaxDepth: 64, RefuseUnknownFields: true}
 	if err := jsonx.Unmarshal(data, v, lim); err != nil {
-		return decodeRefusal(err, v)
+		return decodeRefusal(err)
 	}
 	return nil
 }

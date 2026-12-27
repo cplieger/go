@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 const COALESCE = 50;
-const WIRE = "0123456789abcdef";
+const WIRE = "3.4";
 const store = (floors: Readonly<Record<string, number>>, epoch = E1) =>
   listening([{ source: "store", epoch, floors }]);
 const live = (floors: Readonly<Record<string, number>>, epoch = E1) =>

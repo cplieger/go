@@ -88,7 +88,7 @@ func producing(t *testing.T, edit func(*httpwire.Table), row string, p func(http
 	if edit != nil {
 		edit(c.tb)
 	}
-	c.binds[row] = httpwire.BindProducer(row, p)
+	c.binds[row] = httpwire.BindProducer(row, func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error { return p(w, r) })
 	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 	return c.mustBuild(t)
 }
@@ -448,7 +448,7 @@ func TestARawRowRefusesHTTP10(t *testing.T) {
 			c := newCase(t)
 			var entries atomic.Int64
 			if tc.p != nil {
-				c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+				c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 					entries.Add(1)
 					return tc.p(w, r)
 				})
@@ -509,7 +509,7 @@ func TestAStartedAnswerOverItsUploadCapIsAborted(t *testing.T) {
 	c := newCase(t)
 	bytesExport(t, c)
 	rowOf(c.tb, "archive.export").MaxBody = 8
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		// Full duplex keeps the upload readable on HTTP/1.1 once the
 		// answer started, so the read reaches the cap.
 		_ = http.NewResponseController(w).EnableFullDuplex()
@@ -669,7 +669,7 @@ func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(c.tb)
 			}
-			c.binds[tc.row] = httpwire.BindProducer(tc.row, func(w http.ResponseWriter, r *http.Request) error {
+			c.binds[tc.row] = httpwire.BindProducer(tc.row, func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				e := &httpwire.Error{Code: tc.code, Message: "downstream"}
 				switch tc.via {
 				case unwrapping:
@@ -717,7 +717,7 @@ func catalogOf(*http.Request) *httpwire.Catalog { return sharedCatalog() }
 // header carries into the body, so the two name one request.
 func TestAWriteErrorWithNoRequestNamesTheRequestsID(t *testing.T) {
 	c := newCase(t)
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request, _ httpwire.NoParts) error {
 		c.tb.Catalog.WriteError(w, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
 		return nil
 	})
@@ -776,7 +776,7 @@ func TestAWriteErrorLogsUnderTheCallersRequest(t *testing.T) {
 	c := newCase(t)
 	sink := &traceSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		traced := r.WithContext(context.WithValue(r.Context(), traceKey{}, "t1"))
 		c.tb.Catalog.WriteError(w, traced, &httpwire.Error{Code: "not_found", Reason: "Not A Code"})
 		return nil

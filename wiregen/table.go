@@ -2,6 +2,7 @@ package wiregen
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ var tableKinds = map[httpwire.Kind]endpointKind{
 }
 
 // fromTable fills g's endpoints, events and error envelope from g.Table, one
-// endpoint per row.
+// endpoint per row, a client pass's without the rows an adapter admits.
 func (g *generator) fromTable() error {
 	t := g.Table
 	if t == nil {
@@ -41,6 +42,9 @@ func (g *generator) fromTable() error {
 	rows := tableRows(t)
 	slices.SortStableFunc(rows, func(a, b *httpwire.Endpoint) int { return strings.Compare(a.Name, b.Name) })
 	for _, row := range rows {
+		if g.o.pass == passClient && t.AdmittedBy(row) != "" {
+			continue
+		}
 		e, err := tableEndpoint(t, schemes, row)
 		if err != nil {
 			return err
@@ -84,24 +88,10 @@ func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 	return schemesByName(g.Table.Schemes), nil
 }
 
-// transportHeaders are the request headers the transport sets itself and
-// refuses in a spec's headers (docs/http-client.md "Transport module"), so
-// no row header may name one.
-var transportHeaders = []string{
-	"Accept", "Content-Type", headerIfNoneMatch, headerIdempotencyKey, headerWireVersion,
-	headerAccountExpect, "Authorization", "Proxy-Authorization", "Cookie",
-}
-
-// transportSets reports whether name is one of transportHeaders, in any
-// ASCII case (RFC 9110 section 5.1), as net/http reads a field name.
-func transportSets(name string) bool {
-	return slices.Contains(transportHeaders, http.CanonicalHeaderKey(name))
-}
-
-// rowHeaderFields are row's Headers as httpwire describes them, refusing a
-// header the transport sets, and one httpwire states as an instant whose
-// type is not time.Time: it takes time.Time's text through an embedded
-// field, and wiregen plans the instant grammar for time.Time alone.
+// rowHeaderFields are row's Headers as httpwire describes them, refusing one
+// httpwire states as an instant whose type is not time.Time: it takes
+// time.Time's text through an embedded field, and wiregen plans the instant
+// grammar for time.Time alone.
 func rowHeaderFields(row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
 	if row.Headers == nil {
 		return nil, nil
@@ -110,21 +100,9 @@ func rowHeaderFields(row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
 	if err != nil {
 		return nil, fmt.Errorf("wiregen: row %s Headers: %w", row.Name, err)
 	}
-	instant := map[string]bool{}
 	for _, f := range fields {
-		if transportSets(f.Name) {
-			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header the transport sets", row.Name, f.Name)
-		}
-		instant[f.Name] = f.Schema[kwPattern] == httpwire.PatternInstant
-	}
-	for f := range row.Headers.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("header"), ",")
-		t := f.Type
-		if t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		if instant[http.CanonicalHeaderKey(name)] && t != reflect.TypeFor[time.Time]() {
-			return nil, fmt.Errorf("wiregen: row %s Headers field %s takes time.Time's text through an embedded field, so httpwire's binder holds it to the instant grammar; use time.Time", row.Name, f.Name)
+		if f.Schema[kwPattern] == httpwire.PatternInstant && f.Type != reflect.TypeFor[time.Time]() {
+			return nil, fmt.Errorf("wiregen: row %s Headers field %q takes time.Time's text through an embedded field, so httpwire's binder holds it to the instant grammar; use time.Time", row.Name, f.Name)
 		}
 	}
 	return fields, nil
@@ -201,24 +179,27 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 	if err != nil {
 		return endpoint{}, err
 	}
+	guard := httpwire.GuardHeaderFields(t, row)
 	e := endpoint{
 		Name: row.Name, Method: row.Method, Path: t.Path(row), ContentTypes: row.ContentTypes, RequestTypes: row.RequestTypes,
 		Summary: row.Summary, Description: row.Description, Kind: tableKinds[row.Kind],
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []success{tableSuccess(row.Status, row.Response)},
 		Security:    accessSecurity(schemes, row.Access),
-		Extensions:  rowExtensions(row),
+		Extensions:  rowExtensions(t, row),
 		reasons:     row.Reasons,
-		wireHeaders: rowHeaders(t, row, headers),
+		wireHeaders: rowHeaders(t, row, headers, guard),
 		headers:     headers,
+		guard:       guard,
 		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,
 		validator:   row.Conditional && row.Access.Class == httpwire.Public,
 		setsAccount: row.SetsCredential,
+		admittedBy:  t.AdmittedBy(row),
 	}
 	if row.Feed {
-		e.Extensions["x-feed"] = map[string]any{"version": feedwire.Version}
+		e.Extensions["x-feed"] = feedValue(t)
 	}
 	for _, s := range row.Successes {
 		e.Successes = append(e.Successes, tableSuccess(s.Status, s.Response))
@@ -339,10 +320,13 @@ func accessValue(a httpwire.Access) map[string]any {
 }
 
 // rowExtensions are the operation's x- members a row's fields give it.
-func rowExtensions(row *httpwire.Endpoint) map[string]any {
+func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	ext := map[string]any{"x-access": accessValue(row.Access)}
 	if row.Adapter != "" {
 		ext["x-adapter"] = row.Adapter
+	}
+	if by := t.AdmittedBy(row); by != "" {
+		ext["x-admitted-by"] = by
 	}
 	if row.Access.PersonOnly || len(row.PersonActions) > 0 {
 		ext["x-person-only"] = map[string]any{"actions": append([]string{}, row.PersonActions...), kwDescription: httpwire.PersonOnlyDescription}
@@ -350,21 +334,48 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 	if row.ShownOnce {
 		ext["x-shown-once"] = true
 	}
+	if (row.Request != nil || len(row.RequestTypes) > 0) && t.AdmittedBy(row) == "" {
+		// An adapter that admits its own row gets the body whole.
+		ext["x-max-body-bytes"] = cmp.Or(row.MaxBody, t.MaxBody)
+	}
+	if len(row.Changes) > 0 {
+		ext["x-changes"] = slices.Sorted(slices.Values(row.Changes))
+	}
 	if p, ok := httpwire.PolicyOf(row); ok {
 		ext["x-idempotency"] = policyValue(&p)
 	}
 	if len(row.Reasons) > 0 {
-		reasons := map[string]any{}
-		for code, set := range row.Reasons {
-			r := map[string]any{"listed": append([]string{}, set.Listed...)}
-			if set.Open {
-				r["open"] = true
-			}
-			reasons[string(code)] = r
-		}
-		ext["x-reasons"] = reasons
+		ext["x-reasons"] = reasonsValue(row)
 	}
 	return ext
+}
+
+func reasonsValue(row *httpwire.Endpoint) map[string]any {
+	reasons := map[string]any{}
+	for code, set := range row.Reasons {
+		r := map[string]any{"listed": append([]string{}, set.Listed...)}
+		if set.Open {
+			r["open"] = true
+		}
+		reasons[string(code)] = r
+	}
+	return reasons
+}
+
+// feedValue is what a page holds of t's change feed: the frame format, each
+// kind's source, and the sources that keep a log.
+func feedValue(t *httpwire.Table) map[string]any {
+	kinds, logged := map[string]any{}, []string{}
+	for _, k := range t.Kinds {
+		kinds[k.Name] = k.Source
+	}
+	for _, s := range t.Sources {
+		if s.Log {
+			logged = append(logged, s.Name)
+		}
+	}
+	slices.Sort(logged)
+	return map[string]any{"version": feedwire.Version, "kinds": kinds, "logged": logged}
 }
 
 // policyValue is p as the JSON object its tags spell, so every member name
@@ -388,42 +399,94 @@ const (
 	headerWireVersion    = "Wire-Version"
 )
 
-// wireVersionLen is the length of every Wire-Version, the hash's.
-var wireVersionLen = len(httpwire.WireVersion([]byte("{}")))
+// versionSchema is Wire-Version's, two numbers of one to six digits.
+var versionSchema = map[string]any{
+	kwType: schemaString, kwMinLength: len("1.0"), kwMaxLength: len("999999.999999"), kwPattern: httpwire.PatternAPIVersion,
+}
 
 // wireHeader is one header parameter of a row's operation.
 type wireHeader struct {
-	schema      map[string]any
+	schema map[string]any
+	// kinds is a guard header's x-principal-kinds, nil for a header every
+	// caller of the row sends alike.
+	kinds       map[string]any
 	name        string
 	description string
 	required    bool
 }
 
-// accountExpectHeader is a write's Account-Expect, as httpwire's
-// accountExpected reads it.
-func accountExpectHeader(setsCredential bool) wireHeader {
-	when := "Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it."
-	if setsCredential {
-		when = "Required on every write to this row, signed out included. Only a session or a request with no credential may call this row."
+// accountExpectHeader is row's Account-Expect on a write, as httpwire's
+// accountExpected reads it, or as adapter by does on a row it admits.
+func accountExpectHeader(row *httpwire.Endpoint, by string) wireHeader {
+	required, when := false, "Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch."
+	switch {
+	case by != "":
+		when = "The adapter " + by + " reads it where this row acts on the session or the API key of the request: a write by a signed-in session must name its account, a key none, and another account is refused account_mismatch. Where nobody is known yet, such as at a sign-in, it is ignored."
+	case row.SetsCredential:
+		required, when = true, "Required on every write to this row, signed out included. Only a session or a request with no credential may call this row. A malformed value, or one naming another account, is refused account_mismatch."
 	}
 	return wireHeader{
-		name: headerAccountExpect, required: setsCredential,
+		name: headerAccountExpect, required: required,
 		schema: map[string]any{kwType: schemaString, kwMinLength: 2, kwPattern: httpwire.PatternHeader},
 		description: "The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. " +
-			when + " A malformed value, or one naming another account, is refused account_mismatch.",
+			when,
 	}
 }
 
-// rowHeaders are row's header parameters, in document order: its Headers
-// fields, then the headers the binder reads for row's options and t's
-// ClientVersion.
-func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField) []wireHeader {
-	printable := func(lo, hi int) map[string]any {
-		return map[string]any{kwType: schemaString, kwMinLength: lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
+// principalKinds is h's x-principal-kinds on row: each kind the guard reads
+// it from, and whether it requires it there. It is nil on a row admitting one
+// kind and for a header the guard takes from both alike, where the
+// parameter's own required says it.
+func principalKinds(row *httpwire.Endpoint, h *httpwire.GuardHeaderField) map[string]any {
+	key, fromKey := h.Kinds[kindKey]
+	session, fromSession := h.Kinds[kindSession]
+	if row.Access.Class != httpwire.Scoped || fromKey && fromSession && key == session {
+		return nil
 	}
-	hs := make([]wireHeader, 0, len(fields))
+	kinds := map[string]any{}
+	for kind, required := range h.Kinds {
+		kinds[kind] = map[string]any{kwRequired: required}
+	}
+	return kinds
+}
+
+// The principal kinds a guard header is read from, as httpwire words them.
+const (
+	kindKey     = "key"
+	kindSession = "session"
+)
+
+// kindsText says who sends a header of x-principal-kinds kinds, such as
+// "required from a key, ignored from a session".
+func kindsText(kinds map[string]any) string {
+	parts := make([]string, 0, 2)
+	for _, kind := range []string{kindKey, kindSession} {
+		how := "ignored"
+		if use, ok := kinds[kind].(map[string]any); ok {
+			how = "optional"
+			if use[kwRequired] == true {
+				how = "required"
+			}
+		}
+		parts = append(parts, how+" from a "+kind)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// rowHeaders are row's header parameters, in document order: its Headers
+// fields, the guard's, then the headers the binder reads for row's options
+// and t's ClientVersion.
+func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField, guard []httpwire.GuardHeaderField) []wireHeader {
+	printable := func(lo, hi int) map[string]any {
+		return map[string]any{kwType: schemaString, kwMinLength: lo, kwMaxLength: hi, kwPattern: httpwire.PatternHeader}
+	}
+	hs := make([]wireHeader, 0, len(fields)+len(guard))
 	for _, f := range fields {
 		hs = append(hs, wireHeader{name: f.Name, required: f.Required, schema: f.Schema})
+	}
+	for i := range guard {
+		h := &guard[i]
+		hs = append(hs, wireHeader{name: h.Name, required: h.Required, schema: h.Schema, description: h.Description, kinds: principalKinds(row, h)})
 	}
 	if row.Keyed {
 		// The header holds the key as an RFC 9651 String, and a base64url
@@ -437,8 +500,8 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.Hea
 		hs = append(hs, wireHeader{name: headerIfNoneMatch, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
 	}
 	if row.Method != http.MethodGet {
-		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: printable(wireVersionLen, wireVersionLen)},
-			accountExpectHeader(row.SetsCredential))
+		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: versionSchema},
+			accountExpectHeader(row, t.AdmittedBy(row)))
 	}
 	if t.ClientVersion {
 		hs = append(hs, wireHeader{name: httpwire.HeaderClientVersion, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})

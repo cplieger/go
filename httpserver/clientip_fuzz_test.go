@@ -29,37 +29,43 @@ func FuzzClientIP_spoofProofAndCleanOutput(f *testing.F) {
 	} {
 		f.Add(s)
 	}
-	const trustedCIDR = "10.0.0.0/8"
+	f.Add("1.2.3.4, 127.0.0.1")
+	f.Add("1.2.3.4, 127.0.0.1, 127.0.0.2, 127.0.0.2")
+	f.Fuzz(func(t *testing.T, xff string) {
+		holdClientIP(t, xff, "10.0.0.1", "10.0.0.0/8")
+		holdClientIP(t, xff, "127.0.0.1", "127.0.0.0/8")
+	})
+}
+
+func holdClientIP(t *testing.T, xff, peerHost, trustedCIDR string) {
+	t.Helper()
 	trusted := netip.MustParsePrefix(trustedCIDR)
 	_, trustedNet, err := net.ParseCIDR(trustedCIDR)
 	if err != nil {
-		f.Fatal(err)
+		t.Fatal(err)
 	}
-	f.Fuzz(func(t *testing.T, xff string) {
-		const peerHost = "10.0.0.1"
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.RemoteAddr = peerHost + ":9999"
-		req.Header.Set("X-Forwarded-For", xff)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = peerHost + ":9999"
+	req.Header.Set("X-Forwarded-For", xff)
 
-		if got := httpserver.ClientIP(req); got != peerHost {
-			t.Fatalf("no trusted set: ClientIP = %q, want peer %q (xff=%q)", got, peerHost, xff)
-		}
+	if got := httpserver.ClientIP(req); got != peerHost {
+		t.Fatalf("no trusted set: ClientIP = %q, want peer %q (xff=%q)", got, peerHost, xff)
+	}
 
-		got := httpserver.ClientIP(req, trusted)
-		if strings.ContainsAny(got, ", \t\r\n") {
-			t.Fatalf("trusted-peer ClientIP = %q carries an unclean byte (xff=%q)", got, xff)
-		}
-		if want := oracleClientIP(peerHost, xff, trustedNet); got != want {
-			t.Fatalf("trusted-peer ClientIP = %q, oracle = %q (xff=%q)", got, want, xff)
-		}
-	})
+	got := httpserver.ClientIP(req, trusted)
+	if strings.ContainsAny(got, ", \t\r\n") {
+		t.Fatalf("trusted-peer ClientIP = %q carries an unclean byte (xff=%q)", got, xff)
+	}
+	if want := oracleClientIP(peerHost, xff, trustedNet); got != want {
+		t.Fatalf("trusted-peer ClientIP = %q, oracle = %q (xff=%q)", got, want, xff)
+	}
 }
 
 // oracleClientIP is ClientIP's contract for a trusted peer, written on net.IP
 // and a reversed copy ranged forward, so a bug shared with the netip walk
 // cannot mask itself: RFC 9110 list elements (SP and HTAB trimmed, empty ones
 // dropped), at most 64 of them, each an address alone, walked right to left
-// past trusted hops.
+// past trusted hops, to the first that names the hop that wrote it, loopback aside.
 func oracleClientIP(peer, xff string, trusted *net.IPNet) string {
 	var elems []string
 	for e := range strings.SplitSeq(xff, ",") {
@@ -71,9 +77,10 @@ func oracleClientIP(peer, xff string, trusted *net.IPNet) string {
 		return peer
 	}
 	slices.Reverse(elems)
-	for _, e := range elems {
+	writers := append([]string{peer}, elems...) // writers[i] wrote elems[i]
+	for i, e := range elems {
 		ip := net.ParseIP(e)
-		if ip == nil {
+		if ip == nil || ip.Equal(net.ParseIP(writers[i])) && !ip.IsLoopback() {
 			break
 		}
 		if !trusted.Contains(ip) {
@@ -111,7 +118,9 @@ func FuzzResolveClient_ipFromPeerOrHeader(f *testing.F) {
 			joined.Header.Set(name, strings.ReplaceAll(v, "\n", ","))
 		}
 		got := httpserver.ResolveClient(r, provenanceTrusted...)
-		if want := derivedResolution(remote, httpserver.ParseForwarding(r.Header), provenanceTrusted); got != want {
+		want := derivedResolution(remote, httpserver.ParseForwarding(r.Header), provenanceTrusted)
+		want.ForwardingSeen = true
+		if got != want {
 			t.Fatalf("ResolveClient = %+v, derived from its parse %+v (remote=%q, headers=%q)", got, want, remote, headers)
 		}
 		if ip := httpserver.ClientIP(r, provenanceTrusted...); ip != got.IP.String() {

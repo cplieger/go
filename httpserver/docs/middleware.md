@@ -11,7 +11,7 @@ writes := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 	Origins:           func() []string { return []string{"https://app.example.com"} },
 	CredentialCookies: []string{"session"},
 })
-h := httpserver.Chain(writes, httpserver.Logging(), httpserver.Recoverer(), hostPolicy.Middleware(), httpserver.CanonicalPaths(nil), httpserver.SecurityHeaders())
+h := httpserver.Chain(writes, httpserver.Logging(), httpserver.Recoverer(), hostPolicy.Middleware(nil), httpserver.CanonicalPaths(nil), httpserver.SecurityHeaders())
 ```
 
 `CrossOrigin` runs inside the chain, so its refusal uses the httpserver error envelope with its request id. [Cross-origin writes](trust-checks.md#cross-origin-writes) gives the requests it checks and admits, when to set `EveryWrite` so it checks every write, and how `Hosts` admits a plain-HTTP app's own origin. Keep the Host allowlist outside it, for the reason [Client IP, hosts and credentials](trust-checks.md#host-allowlist) gives. `CanonicalPaths` goes directly below the Host check and above anything that matches on the path, as [Requests and responses](requests-and-responses.md#canonicalpaths) explains.

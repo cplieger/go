@@ -2,9 +2,6 @@ package httpserver_test
 
 import (
 	"context"
-	"fmt"
-	"io"
-	"log"
 	"log/slog"
 	"maps"
 	"net"
@@ -69,11 +66,16 @@ func TestCanonicalHost(t *testing.T) {
 		{"leading-zero ipv4 is not repaired", "127.0.0.001", ""},
 		{"octal-looking ipv4", "0177.0.0.1", ""},
 		{"all-numeric dotted non-ip", "1.2.3.4.5", ""},
+		{"a last label that is a number", "web.1", ""},
+		{"a last label a browser reads as hex", "web.0x1f", ""},
+		{"a label that ends with a hyphen", "sonarr-:8989", ""},
+		{"a label that starts with a hyphen", "-sonarr.example", ""},
+		{"a name of 254 bytes", strings.Repeat(maxLabel+".", 3) + maxLabel[:62], ""},
 		{"non-ascii name (use punycode)", "wébterm.example", ""},
 
 		// The case-fold laundering class: under Unicode simple case mapping
 		// (strings.ToLower) U+0130 maps to "i" and U+212A to "k", the only
-		// runes that land in validHostname's byte class (measured on Unicode
+		// runes that land in a host name's byte class (measured on Unicode
 		// 15 and 17). A canonicalizer built on that fold turns each of these
 		// into an ASCII key an allowlist could hold; the fold is ASCII-only,
 		// so they reject.
@@ -382,7 +384,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		if len(invalid) != 0 {
 			t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 		}
-		h := p.Middleware()(ok)
+		h := p.Middleware(nil)(ok)
 		cases := []struct {
 			name, host, xfh, remoteAddr string
 			want                        int
@@ -413,7 +415,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 	t.Run("a policy from no entry is active and lists nothing", func(t *testing.T) {
 		for name, entries := range map[string][]string{"nil": nil, "all blank": {"", " "}} {
 			p, _ := httpserver.ParseHostEntries(entries)
-			h := p.Middleware()(ok)
+			h := p.Middleware(nil)(ok)
 			for _, host := range []string{"rebind.example:9848", "192.0.2.7"} {
 				if got, _ := do(h, host, "", ""); got != http.StatusForbidden {
 					t.Errorf("%s: Host %q = %d, want %d", name, host, got, http.StatusForbidden)
@@ -424,7 +426,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 
 	t.Run("a nil policy is a pass-through", func(t *testing.T) {
 		var p *httpserver.HostPolicy
-		if got, _ := do(p.Middleware()(ok), "anything.example:9848", "", ""); got != http.StatusOK {
+		if got, _ := do(p.Middleware(nil)(ok), "anything.example:9848", "", ""); got != http.StatusOK {
 			t.Errorf("nil policy rejected a request: got %d, want %d", got, http.StatusOK)
 		}
 	})
@@ -437,7 +439,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		if len(invalid) != 2 {
 			t.Errorf("want 2 invalid entry indexes, got %v", invalid)
 		}
-		h := p.Middleware()(ok)
+		h := p.Middleware(nil)(ok)
 		if got, _ := do(h, "anything.example:9848", "", ""); got != http.StatusForbidden {
 			t.Errorf("misconfigured (all-invalid) gate did not fail closed: got %d, want %d", got, http.StatusForbidden)
 		}
@@ -446,7 +448,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 	t.Run("loopback carve-out", func(t *testing.T) {
 		// A browser-facing allowlist with NO loopback entry.
 		p, _ := httpserver.ParseHostEntries([]string{"webterm.example.com"}, httpserver.WithLoopbackExempt(true))
-		h := p.Middleware()(ok)
+		h := p.Middleware(nil)(ok)
 		cases := []struct {
 			name, host, remoteAddr string
 			want                   int
@@ -495,7 +497,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				p, _ := httpserver.ParseHostEntries([]string{"webterm.example.com"}, tc.opts...)
-				h := p.Middleware()(ok)
+				h := p.Middleware(nil)(ok)
 				// The healthcheck shape: loopback peer AND loopback Host, with
 				// no loopback entry in the allowlist.
 				if got, _ := do(h, "127.0.0.1:9848", "", "127.0.0.1:5000"); got != tc.want {
@@ -518,7 +520,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 			req = req.WithContext(httpserver.WithRequestID(req.Context(), requestID))
 		}
 		rec := httptest.NewRecorder()
-		p.Middleware()(okHandler()).ServeHTTP(rec, req)
+		p.Middleware(nil)(okHandler()).ServeHTTP(rec, req)
 		return rec.Code
 	}
 	capturing := func(t *testing.T, opts ...httpserver.HostAllowlistOption) (*httpserver.HostPolicy, *captureHandler) {
@@ -688,112 +690,23 @@ func atLocal(host, remoteAddr string, local net.Addr) *http.Request {
 	return req
 }
 
-// A service bound to one non-loopback address is probed from that address, so
-// the peer is the connection's own local address and the Host names it. That is
-// traffic from this host, admitted like loopback; any other peer, a Host that is
-// a name or another address, or a request with no local address is refused.
-func TestLoopbackRequestAtTheListenersOwnAddress(t *testing.T) {
-	v4 := &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 9190}
-	v6 := &net.TCPAddr{IP: net.ParseIP("2001:db8::10"), Port: 9190}
-	mapped := &net.TCPAddr{IP: net.ParseIP("::ffff:192.0.2.10"), Port: 9190}
-	cases := []struct {
-		name, host, remoteAddr string
-		local                  net.Addr
-		want                   bool
-	}{
-		{"ipv4 probe of its own bind", "192.0.2.10:9190", "192.0.2.10:5000", v4, true},
-		{"portless Host", "192.0.2.10", "192.0.2.10:5000", v4, true},
-		{"ipv6 probe of its own bind", "[2001:db8::10]:9190", "[2001:db8::10]:5000", v6, true},
-		{"v4-mapped peer", "192.0.2.10:9190", "[::ffff:192.0.2.10]:5000", v4, true},
-		{"v4-mapped local address of a dual-stack listener", "192.0.2.10:9190", "192.0.2.10:5000", mapped, true},
-
-		{"another peer on the network", "192.0.2.10:9190", "192.0.2.11:5000", v4, false},
-		{"Host naming another address", "192.0.2.99:9190", "192.0.2.10:5000", v4, false},
-		{"rebinding: the attacker's name in Host", "attacker.evil:9190", "192.0.2.10:5000", v4, false},
-		{"a LAN name in Host", "kiro.lan:9190", "192.0.2.10:5000", v4, false},
-		{"localhost in Host from a non-loopback peer", "localhost:9190", "192.0.2.10:5000", v4, false},
-		{"leading-zero literal Host is not repaired", "192.0.2.010:9190", "192.0.2.10:5000", v4, false},
-		{"no local address recorded", "192.0.2.10:9190", "192.0.2.10:5000", nil, false},
-		{"a local address that is not TCP", "192.0.2.10:9190", "192.0.2.10:5000", &net.UnixAddr{Name: "/run/app.sock", Net: "unix"}, false},
-		{"an unspecified local address", "0.0.0.0:9190", "0.0.0.0:5000", &net.TCPAddr{IP: net.IPv4zero, Port: 9190}, false},
-		{"a zoned peer", "fe80::10", "[fe80::10%eth0]:5000", &net.TCPAddr{IP: net.ParseIP("fe80::10"), Port: 9190, Zone: "eth0"}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := httpserver.LoopbackRequest(atLocal(tc.host, tc.remoteAddr, tc.local)); got != tc.want {
-				t.Errorf("LoopbackRequest(Host %q, peer %q, local %v) = %v, want %v", tc.host, tc.remoteAddr, tc.local, got, tc.want)
-			}
-			for _, exempt := range []bool{false, true} {
-				p, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithLoopbackExempt(exempt))
-				if got, want := p.Allows(atLocal(tc.host, tc.remoteAddr, tc.local)), exempt && tc.want; got != want {
-					t.Errorf("WithLoopbackExempt(%v).Allows(Host %q, peer %q, local %v) = %v, want %v", exempt, tc.host, tc.remoteAddr, tc.local, got, want)
-				}
-			}
-		})
-	}
-}
-
-// The kernel's own answer: a client on this host that dials the server's
-// non-loopback bind arrives from that address, so an exempt allowlist admits it
-// and a plain one refuses it.
-func TestHostPolicyAdmitsAClientOfItsOwnBind(t *testing.T) {
-	ip := ownNonLoopbackIPv4(t)
-	ln, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
-	if err != nil {
-		t.Skipf("cannot listen on %s: %v", ip, err)
-	}
-	ln.Close()
-	for _, exempt := range []bool{true, false} {
-		t.Run(fmt.Sprintf("exempt=%v", exempt), func(t *testing.T) {
-			p, _ := httpserver.ParseHostEntries([]string{"app.example"},
-				httpserver.WithLoopbackExempt(exempt), httpserver.WithHostAllowlistLogger(discardLogger()))
-			srv := httptest.NewUnstartedServer(p.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
-			})))
-			l, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
-			if err != nil {
-				t.Fatalf("listen on %s: %v", ip, err)
-			}
-			srv.Listener = l
-			srv.Config.ErrorLog = log.New(io.Discard, "", 0)
-			srv.Start()
-			t.Cleanup(srv.Close)
-
-			resp, err := srv.Client().Get(srv.URL)
-			if err != nil {
-				t.Fatalf("GET %s: %v", srv.URL, err)
-			}
-			resp.Body.Close()
-			want := http.StatusForbidden
-			if exempt {
-				want = http.StatusNoContent
-			}
-			if resp.StatusCode != want {
-				t.Errorf("GET %s from this host = %d, want %d", srv.URL, resp.StatusCode, want)
-			}
-		})
-	}
-}
-
-// ownNonLoopbackIPv4 is an IPv4 address of this host that is neither loopback
-// nor link-local, or skips the test when the host has none.
-func ownNonLoopbackIPv4(t *testing.T) net.IP {
-	t.Helper()
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Skipf("cannot list interface addresses: %v", err)
-	}
-	for _, a := range addrs {
-		n, ok := a.(*net.IPNet)
-		if !ok {
-			continue
+// Rootless Podman hands strangers on under the container's own address, so a
+// peer there is no local caller, whatever its Host. With an empty list only
+// loopback may pass.
+func TestTheServersOwnAddressIsNotLocal(t *testing.T) {
+	local := &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 9190}
+	empty, _ := httpserver.ParseHostEntries(nil, httpserver.WithLoopbackExempt(true), httpserver.WithHostAllowlistLogger(discardLogger()))
+	for _, host := range []string{"192.0.2.10:9190", "192.0.2.10", "localhost:9190", "127.0.0.1"} {
+		r := atLocal(host, "192.0.2.10:5000", local)
+		if httpserver.LoopbackRequest(r) {
+			t.Errorf("LoopbackRequest admits a peer at the server's own address with Host %q", host)
 		}
-		if ip := n.IP.To4(); ip != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
-			return ip
+		w := httptest.NewRecorder()
+		empty.Middleware(nil)(okHandler()).ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("an empty list answers %d to a peer at the server's own address with Host %q, want 403", w.Code, host)
 		}
 	}
-	t.Skip("this host has no non-loopback IPv4 address")
-	return nil
 }
 
 // A rebound page, whose Host is the attacker's name, stays refused under
@@ -855,7 +768,7 @@ func TestHostPolicyDirectHosts(t *testing.T) {
 	if got := p.Size(); got != 1 {
 		t.Errorf("Size() = %d, want 1: the option adds no entry", got)
 	}
-	h := p.Middleware()(okHandler())
+	h := p.Middleware(nil)(okHandler())
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := p.Allows(request(tc.host)); got != tc.want {

@@ -22,8 +22,10 @@ type ClientResolution struct {
 	Peer netip.Addr
 	// PeerTrusted reports that Peer is inside the trusted set, whether or not
 	// it forwarded a client, so a caller that reads a trusted proxy's other
-	// headers (X-Forwarded-Proto, say) asks the same rule. Forwarded implies
-	// it, and UntrustedForwarding excludes it.
+	// headers (X-Forwarded-Proto, say) asks the same rule. In a trusted network
+	// it holds for the proxy's neighbours too, which call for themselves:
+	// ForwardingSeen tells them apart. Forwarded implies it, and
+	// UntrustedForwarding excludes it.
 	PeerTrusted bool
 	// Forwarded reports that IP came from X-Forwarded-For, which is read only
 	// when Peer is trusted.
@@ -32,6 +34,10 @@ type ClientResolution struct {
 	// Forwarded, X-Forwarded-For or X-Real-IP field holding a non-empty list
 	// element, which was ignored.
 	UntrustedForwarding bool
+	// ForwardingSeen reports that the request carried a header a proxy writes,
+	// an empty one too, whoever sent it. False proves nothing: some proxies and
+	// every TCP tunnel write none.
+	ForwardingSeen bool
 	// IgnoredPublic reports that such an ignored header named a public
 	// address, as ssrf.IsPublicAddr judges one.
 	IgnoredPublic bool
@@ -46,7 +52,7 @@ type ClientResolution struct {
 // must hold every hop, or the missing one is the client. Only a trusted peer
 // has X-Forwarded-For read, from the right past trusted hops: a proxy appends
 // the peer it saw, so the first untrusted entry is the client; a non-address
-// entry or trusted hops only answer the peer. A field of over 64 entries, or a
+// entry, a hop that names itself (but over loopback) or trusted hops only answer the peer. A field of over 64 entries, or a
 // Forwarded element of over 16 pairs, is invalid whole and names no address.
 // X-Real-IP and Forwarded never set IP: Caddy passes a client's copy through (https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults).
 // Addresses compare unmapped, so a dual-stack IPv4 peer matches; a zone never does.
@@ -57,13 +63,13 @@ func ResolveClient(r *http.Request, trusted ...netip.Prefix) ClientResolution {
 		// never matches, untrusted.
 		peer = peer.Unmap()
 	}
-	res := ClientResolution{IP: peer, Peer: peer, PeerTrusted: inTrusted(peer, trusted)}
+	res := ClientResolution{IP: peer, Peer: peer, PeerTrusted: inTrusted(peer, trusted), ForwardingSeen: forwardingSeen(r.Header)}
 	fwd := parseForwarding(r.Header)
 	if !res.PeerTrusted {
 		res.UntrustedForwarding, res.IgnoredPublic = fwd.present(), fwd.public()
 		return res
 	}
-	if ip, ok := fwd.client(trusted); ok {
+	if ip, ok := fwd.client(peer, trusted); ok {
 		res.IP, res.Forwarded = ip, true
 	}
 	res.ForwardedHTTPS = forwardedHTTPS(r.Header)
@@ -154,15 +160,21 @@ func parseForwarding(h http.Header) forwarding {
 }
 
 // client walks X-Forwarded-For from the right for the first untrusted entry;
-// false when an entry before it is not an address alone, or there is none.
-func (f forwarding) client(trusted []netip.Prefix) (netip.Addr, bool) {
+// false when an entry before it is not an address alone or names the hop that
+// wrote it, or there is none. A proxy that saw its visitor under its own address,
+// as rootless Podman hands visitors to a container, knows no more of the visitor,
+// so what stands left of that entry is the visitor's own text. Over loopback a hop
+// names itself honestly: two proxies on one machine speak so.
+func (f forwarding) client(peer netip.Addr, trusted []netip.Prefix) (netip.Addr, bool) {
+	writer := peer
 	for _, e := range slices.Backward(f.xff) {
-		if !e.bare {
+		if !e.bare || e.addr == writer && !writer.IsLoopback() {
 			return netip.Addr{}, false
 		}
 		if !inTrusted(e.addr, trusted) {
 			return e.addr, true
 		}
+		writer = e.addr
 	}
 	return netip.Addr{}, false
 }
@@ -324,14 +336,11 @@ func obfuscated(s string) bool {
 	return ok && rest != "" && strings.Trim(rest, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") == ""
 }
 
-// ParseCIDRs parses trusted reverse-proxy entries into the prefix set
-// ResolveClient, ClientIP and WithClientIP take. An entry names one address, a
-// bare IP or a /32 or /128 CIDR, an IPv4-mapped one read as its IPv4 address; a
-// range is refused, so a container network's subnet is never trusted. Entries
-// are trimmed and a blank one is skipped but keeps its index. invalidIndexes
-// holds the zero-based indexes of refused entries, a zoned address included,
-// ascending, never their text. An empty set trusts nothing.
-func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalidIndexes []int) {
+// parseProxies parses trusted-proxy entries, each an address or a network, an
+// IPv4-mapped one read as IPv4. Entries are trimmed and a blank one is skipped
+// but keeps its index. refused holds the zero-based indexes of the rest, a zoned
+// address and a network of everybody included, ascending.
+func parseProxies(entries []string) (prefixes []netip.Prefix, refused []int) {
 	for i, e := range entries {
 		s := strings.TrimSpace(e)
 		if s == "" {
@@ -340,11 +349,14 @@ func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalidIndexes []int
 		if p, ok := parseTrustedPrefix(s); ok {
 			prefixes = append(prefixes, p)
 		} else {
-			invalidIndexes = append(invalidIndexes, i)
+			refused = append(refused, i)
 		}
 	}
-	return prefixes, invalidIndexes
+	return prefixes, refused
 }
+
+// mappedIPv4 is every IPv4 address in IPv6, which inTrusted looks for too.
+var mappedIPv4 = netip.MustParsePrefix("::ffff:0:0/96")
 
 func parseTrustedPrefix(s string) (netip.Prefix, bool) {
 	p, err := netip.ParsePrefix(s)
@@ -358,8 +370,8 @@ func parseTrustedPrefix(s string) (netip.Prefix, bool) {
 	if ip := p.Addr(); ip.Is4In6() && p.Bits() >= 96 {
 		p = netip.PrefixFrom(ip.Unmap(), p.Bits()-96)
 	}
-	if !p.IsSingleIP() {
+	if p.Bits() == 0 || p.Addr().Is6() && p.Overlaps(mappedIPv4) { // it names everybody
 		return netip.Prefix{}, false
 	}
-	return p, true
+	return p.Masked(), true
 }

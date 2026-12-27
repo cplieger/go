@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cplieger/go/httpcache"
+	"github.com/cplieger/go/httpcache/v2"
 )
 
 // The tests in this file are written from RFC 9110 section 13.1 (the validators a
@@ -130,6 +130,44 @@ func TestAnUnchangedReadIsServedFromTheHeldAnswer(t *testing.T) {
 	}
 	if got := tr.State(); got.Hits != 1 || got.Misses != 1 || got.Bytes <= 0 {
 		t.Errorf("State = %+v, want 1 hit, 1 miss and the answer held", got)
+	}
+}
+
+// A body can be sent once, so a GET that has one goes out once, whatever the
+// answer.
+func TestAGetWithABodyIsSentOnce(t *testing.T) {
+	s, url := newCacheServer(t, `{}`)
+	s.set(func(s *cacheServer) { s.always304 = 1 })
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, strings.NewReader(`{"q":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := newCacheTransport(t, nil, httpcache.Config{}).RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if n := len(s.requests()); n != 1 || resp.StatusCode != http.StatusNotModified {
+		t.Errorf("the server saw %d request(s) and the caller got %d, want one and its 304", n, resp.StatusCode)
+	}
+}
+
+// A 304 names no type, and a caller that got a 200 reads one.
+func TestAServedAnswerSaysWhatItIs(t *testing.T) {
+	s, url := newCacheServer(t, `{"n":1}`)
+	s.set(func(s *cacheServer) {
+		s.header.Set("Content-Type", "application/json")
+		s.header.Set("Content-Language", "de")
+	})
+	tr := newCacheTransport(t, nil, httpcache.Config{Held: []httpcache.HeldField{{Name: "Link"}}})
+	for i := range 2 {
+		_, header, _ := cacheGet(t, tr, http.MethodGet, url, nil)
+		if header.Get("Content-Type") != "application/json" || header.Get("Content-Language") != "de" {
+			t.Errorf("read %d says it is %q in %q, want application/json in de", i, header.Get("Content-Type"), header.Get("Content-Language"))
+		}
+	}
+	if tr.State().Hits != 1 {
+		t.Error("the second read was not served from the held answer, so this test shows nothing")
 	}
 }
 
@@ -691,7 +729,12 @@ func (b *endingBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (*endingBody) Close() error { return nil }
+func (b *endingBody) Close() error {
+	if b.cancel != nil {
+		b.cancel()
+	}
+	return nil
+}
 
 func TestAReadWhoseContextEndsAsItsAnswerIsReadKeepsNothing(t *testing.T) {
 	type cancelKey struct{}

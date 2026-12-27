@@ -4,9 +4,10 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // schemeHTTPS is the one scheme an authority-list entry may name.
@@ -103,87 +104,25 @@ func parseAuthorityEntry(s string, alias bool) (authorityEntry, bool) {
 	if alias && (u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.ForceQuery) {
 		return authorityEntry{}, false
 	}
-	port, ok := originPort(u.Port(), strings.HasSuffix(u.Host, ":"))
+	o, ok := urlform.OriginOf(u)
 	if !ok {
 		return authorityEntry{}, false
 	}
-	host, ip, ok := originHost(u.Host, u.Hostname())
-	if !ok {
+	host := o.Host()
+	ip, err := netip.ParseAddr(host)
+	switch {
+	case err != nil && !ldhName(host), ip.Zone() != "", ip.Is4In6():
 		return authorityEntry{}, false
+	case ip.Is6():
+		host = "[" + host + "]"
 	}
-	return authorityEntry{ip: ip, host: host, port: port}, true
+	return authorityEntry{ip: ip, host: host, port: o.Port()}, true
 }
 
-// originPort admits no port or 1 to 65535 in decimal with no leading zero, and
-// drops 443, the scheme's default, as a browser's Origin does. emptyPort is a
-// host ending in ":", which url.Parse reads as no port.
-func originPort(p string, emptyPort bool) (string, bool) {
-	if p == "" {
-		return "", !emptyPort
-	}
-	n, err := strconv.Atoi(p)
-	if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != p {
-		return "", false
-	}
-	if n == 443 {
-		return "", true
-	}
-	return p, true
-}
-
-// originHost reads hostport's host as an IP literal (IPv4, or IPv6 in
-// brackets, neither zoned nor IPv4-mapped) in its canonical text, or as an
-// ASCII LDH name, lowercased.
-func originHost(hostport, host string) (string, netip.Addr, bool) {
-	if strings.HasPrefix(hostport, "[") {
-		ip, err := netip.ParseAddr(host)
-		if err != nil || !ip.Is6() || ip.Zone() != "" || ip.Is4In6() {
-			return "", netip.Addr{}, false
-		}
-		return "[" + ip.String() + "]", ip, true
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if !ip.Is4() {
-			return "", netip.Addr{}, false
-		}
-		return ip.String(), ip, true
-	}
-	name := lowerASCIIString(host)
-	if !ldhName(name) {
-		return "", netip.Addr{}, false
-	}
-	return name, netip.Addr{}, true
-}
-
-// ldhName reports whether name is lowercase ASCII letters, digits and hyphens
-// in dot-separated labels of 1 to 63 octets, none starting or ending with a
-// hyphen, at most 253 octets, and its last label not one a browser's host
-// parser reads as IPv4 (WHATWG URL Standard 3.5, "ends in a number checker").
+// ldhName reports whether name is a host name of letters, digits and hyphens
+// alone, the ones a certificate may name.
 func ldhName(name string) bool {
-	if name == "" || len(name) > 253 {
-		return false
-	}
-	labels := strings.Split(name, ".")
-	for _, l := range labels {
-		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
-			return false
-		}
-		for i := range len(l) {
-			if c := l[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
-				return false
-			}
-		}
-	}
-	return !endsInANumber(labels[len(labels)-1])
-}
-
-// endsInANumber reports whether label is all digits, or 0x followed by zero
-// or more hex digits.
-func endsInANumber(label string) bool {
-	if hex, ok := strings.CutPrefix(label, "0x"); ok {
-		return strings.Trim(hex, "0123456789abcdef") == ""
-	}
-	return strings.Trim(label, "0123456789") == ""
+	return urlform.CheckHostname(name) == "" && !strings.Contains(name, "_")
 }
 
 // hostPolicy is the Host policy the list builds.

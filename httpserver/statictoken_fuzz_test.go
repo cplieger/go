@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/masked"
 )
 
 // FuzzStaticTokenVerifier asserts, for every configured and presented pair,
@@ -32,7 +33,7 @@ func FuzzStaticTokenVerifier(f *testing.F) {
 		f.Add(s[0], s[1])
 	}
 	f.Fuzz(func(t *testing.T, configured, presented string) {
-		v := httpserver.NewStaticTokenVerifier(configured)
+		v := httpserver.NewStaticTokenVerifier(masked.NewSecret(configured))
 		got := v.Verify(presented)
 		if configured == "" {
 			if got {

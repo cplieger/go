@@ -368,32 +368,6 @@ func TestAsciiLower_distinct_non_ascii_bytes_never_collapse_property(t *testing.
 	})
 }
 
-func FuzzRedactOrigin(f *testing.F) {
-	f.Add("apikey")
-	f.Add("weird key&=#%")
-	f.Add("")
-	f.Add("user:pw@evil")
-	f.Fuzz(func(t *testing.T, raw string) {
-		// Panic-safety on arbitrary URL input.
-		_ = redactOrigin("https://h.example/" + raw)
-		// Security invariant (CWE-532): a sentinel in the path, the query, the
-		// userinfo or the fragment never survives. raw is PathEscaped so it
-		// cannot move the sentinel into the host.
-		const sentinel = "AKIAIOSFODNN7EXAMPLE"
-		esc := url.PathEscape(raw)
-		for _, in := range []string{
-			"https://h.example/" + esc + "/" + sentinel,
-			"https://h.example/" + esc + "?" + url.QueryEscape(raw) + "=" + sentinel,
-			"https://" + sentinel + "@h.example/" + esc,
-			"https://h.example/" + esc + "#" + sentinel,
-		} {
-			if out := redactOrigin(in); strings.Contains(out, sentinel) {
-				t.Fatalf("redactOrigin(%q) = %q, the sentinel survived", in, out)
-			}
-		}
-	})
-}
-
 // FuzzSameHostRedirect exercises the WithSameHost invariant against
 // specSameHost: a redirect is accepted iff its target host equals the origin
 // host AND it is not an https->http downgrade. FuzzRedirectPolicy seeds

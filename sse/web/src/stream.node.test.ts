@@ -606,6 +606,63 @@ describe("stream runtime", () => {
     expect(h.stream.state().kind).toBe("open");
   });
 
+  it("a page that throws on every frame reads in full on the reconnect curve, and once more for a failed read", async () => {
+    const h = harness({
+      onFrame() {
+        throw new Error("decoder rejected");
+      },
+    });
+    const conn = await h.open({ resumed: true, head: "0" });
+    const gaps: number[] = [];
+    for (let n = 1; n <= 3; n++) {
+      conn.push(frame("message", "x", id(n)));
+      await flush();
+      let gap = 0;
+      while (h.runs.length < n && gap < 60) {
+        vi.advanceTimersByTime(500);
+        await flush();
+        gap++;
+      }
+      gaps.push(gap);
+      if (n < 3) {
+        h.runs[n - 1]!.resolve();
+      } else {
+        h.runs[n - 1]!.reject(new Error("offline"));
+      }
+      await flush();
+    }
+    expect(gaps).toEqual([0, 1, 2]);
+    vi.advanceTimersByTime(2000);
+    await flush();
+    expect(h.runs.map((r) => [r.ctx.cause, r.ctx.full])).toEqual(
+      Array.from({ length: 4 }, () => ["hello", true]),
+    );
+    expect(h.ofKind("revalidate_failed").map((e) => e.ended)).toEqual([false]);
+    expect(h.stream.state().kind).toBe("open");
+  });
+
+  it("a frame thrown on just before a stop is read for at the next start", async () => {
+    let stop = (): void => undefined;
+    const h = harness({
+      onFrame() {
+        stop();
+        throw new Error("decoder rejected");
+      },
+    });
+    stop = () => {
+      h.stream.stop();
+    };
+    const conn = await h.open({ resumed: true, head: "0" });
+    conn.push(frame("message", "x", id(1)));
+    await flush();
+    expect(h.runs).toEqual([]);
+    h.stream.start();
+    await flush();
+    h.last().push(helloFrame({ resumed: true, head: "1" }));
+    await flush();
+    expect(h.runs.map((r) => r.ctx.full)).toEqual([true]);
+  });
+
   it("a reconnect() from inside onFrame resumes after the frame it was delivering", async () => {
     let reconnect = (): void => undefined;
     const h = harness({
@@ -759,7 +816,12 @@ describe("stream runtime", () => {
     await flush();
     conn.push(frame("message", "bad", id(3)));
     await flush();
-    h.runs[1]!.reject(new Error("digest"));
+    h.runs[1]!.resolve();
+    await flush();
+    h.visibility.emit("hidden");
+    h.visibility.emit("visible");
+    await flush();
+    h.runs[2]!.reject(new Error("digest"));
     await flush();
     vi.advanceTimersByTime(1500);
     await flush();
@@ -779,7 +841,7 @@ describe("stream runtime", () => {
     const fourth = h.last();
     fourth.push(helloFrame({ resumed: true, head: "3" }));
     await flush();
-    h.runs[3]!.resolve();
+    h.runs[4]!.resolve();
     await flush();
     fourth.push(`event: sse:reset\ndata: {"reason":"slow"}\n\n`);
     await flush();

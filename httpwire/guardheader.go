@@ -127,6 +127,8 @@ func (c *tableChecker) guardHeaderUses(h *GuardHeader, at string, rows map[strin
 			switch {
 			case ep == nil:
 				c.fail("%s: Uses[%d] names %q, which is no row of the table", at, i, name)
+			case c.t.AdmittedBy(ep) != "":
+				c.fail("%s: Uses[%d] names %q, whose adapter admits it itself, so the guard never reads it", at, i, name)
 			case !admitsKind(ep.Access, u.Kind):
 				c.fail("%s: Uses[%d] names %q, which admits no %s", at, i, name, kindWords[u.Kind])
 			case seen[use{name, u.Kind}]:

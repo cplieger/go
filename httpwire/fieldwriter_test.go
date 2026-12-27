@@ -66,7 +66,7 @@ func TestWriterFields(t *testing.T) {
 			},
 			want: []httpwire.EnvelopeField{
 				{Path: "a", Code: "malformed", Message: "The value is not in a form this field takes."},
-				{Path: "b", Code: "unknown", Message: "The request takes no field at this path."},
+				{Path: "b", Code: "unknown", Message: "The object at this path holds a member the request does not take."},
 				{Path: "c", Code: "enum", Message: "The value is not one of the field's allowed values."},
 				{Path: "d", Code: "union", Message: "The value names no case of the union, or a member of another case."},
 				{Path: "e", Code: "pattern", Message: "The value does not match the field's pattern."},

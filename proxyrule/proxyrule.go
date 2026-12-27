@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // ParseURL parses raw, a proxy setting's value, and checks the URL with
@@ -104,27 +106,8 @@ func validHost(h string, bracketed bool) bool {
 	if bracketed {
 		return false
 	}
-	name := strings.TrimSuffix(h, ".")
-	if name == "" || len(name) > 253 {
-		return false
-	}
-	labels := strings.Split(name, ".")
-	for _, l := range labels {
-		if !validLabel(l) {
-			return false
-		}
-	}
-	return !endsInNumber(labels[len(labels)-1])
+	return urlform.CheckHostname(strings.TrimSuffix(h, ".")) == ""
 }
-
-func validLabel(l string) bool {
-	if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
-		return false
-	}
-	return strings.Trim(l, labelBytes) == ""
-}
-
-const labelBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 
 // validZone is needed because netip.ParseAddr takes any zone byte. A bracket
 // is refused too: net.SplitHostPort would misread it at dial time.
@@ -138,18 +121,6 @@ func validZone(zone string) bool {
 }
 
 const zoneBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~ !\"$%&'()*+,:;<=>"
-
-// endsInNumber is WHATWG URL's ends-in-a-number checker: on a last label of
-// decimal digits, or of 0x and zero or more hex digits, a WHATWG parser
-// tries to read the host as IPv4
-// (https://url.spec.whatwg.org/#ends-in-a-number-checker).
-func endsInNumber(l string) bool {
-	digits, ok := strings.CutPrefix(strings.ToLower(l), "0x")
-	if !ok {
-		return strings.Trim(l, "0123456789") == ""
-	}
-	return strings.Trim(digits, "0123456789abcdef") == ""
-}
 
 // validPort reports whether p is empty or a decimal port in 1-65535.
 func validPort(p string) bool {

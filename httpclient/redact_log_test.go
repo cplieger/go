@@ -312,20 +312,19 @@ func TestStatusErrorRendersTheOriginAlone(t *testing.T) {
 		})
 	}
 
-	// A stray '%' makes the URL unparseable, and the accessor fails closed on a
-	// contentless placeholder rather than echoing the raw string.
-	t.Run("unparseable url fails closed", func(t *testing.T) {
-		t.Parallel()
-		se := httpclient.NewStatusErrorForURL("https://example.com/hooks/tok%en/deliver", 500)
-		if origin := se.RequestOrigin(); origin != "[unparseable url]" {
-			t.Errorf("StatusError.RequestOrigin() = %q, want the fixed placeholder", origin)
+	// A stray '%' makes the URL unparseable, and a '/' in a password ends its host
+	// early: both are withheld rather than shown in part.
+	for _, raw := range []string{"https://example.com/hooks/tok%en/deliver", "http://tok:12/x@example.com/"} {
+		se := httpclient.NewStatusErrorForURL(raw, 500)
+		if origin := se.RequestOrigin(); origin != "[url withheld]" {
+			t.Errorf("StatusError.RequestOrigin() of %q = %q, want the fixed placeholder", raw, origin)
 		}
 		for _, rendered := range []string{se.Error(), fmt.Sprintf("%+v", *se)} {
 			if strings.Contains(rendered, "tok") {
 				t.Errorf("StatusError rendering %q, want no fragment of the path", rendered)
 			}
 		}
-	})
+	}
 }
 
 // TestSchemeDowngradeFoldsASCIIOnly pins that only an ASCII spelling of https

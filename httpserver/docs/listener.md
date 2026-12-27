@@ -8,7 +8,7 @@ The pieces are plain values the app wires in a fixed order: `NewTrustedProxies` 
 
 Each product port has one gate, mounted directly below `Logging` and `Recoverer` and above every route, with nothing between them and the gate. The gate decides from the request's headers and never reads its body, so middleware of yours that reads a body or answers a request goes below the gate. Middleware that only adds a context value, such as a client-address resolver, goes above `Logging`. `Logging` takes the matched route for the access line and `RequestMetric.Path` from the request it passed on, which the gate fills in from the mux, so a request replaced anywhere below `Logging` records no route. Inside the gate the order is fixed:
 
-1. The transport is resolved. A request counts as HTTPS when its peer is outside the trusted-proxy set and the connection itself is TLS, or when its peer is inside the set and sent exactly one `X-Forwarded-Proto: https`. A trusted proxy's own TLS hop does not count, since it says nothing about how its client connected.
+1. The transport is resolved. A request that a trusted proxy hands on counts as HTTPS when it carries exactly one `X-Forwarded-Proto: https`. The proxy's own TLS hop does not count, since it says nothing about how its client connected. Any other request counts as HTTPS when its connection is TLS. [Trusted proxies](#trusted-proxies) says which requests a proxy hands on.
 2. The response headers are set: `SecurityHeaders` from `GateConfig.Security`, then `Strict-Transport-Security` from `GateConfig.HSTS` when the request counts as HTTPS, then, on a protocol surface's path, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`. Every answer from here on carries them, refusals included.
 3. The `Host` check. A `Host` the live authority list does not admit is answered 403 `host_not_allowed`.
 4. A request that counts as HTTPS has its path checked as [`CanonicalPaths`](requests-and-responses.md#canonicalpaths) checks it, and is answered 400 `non_canonical_path` when the check refuses it, or passed on to the chain. A trusted proxy's request that counts as plain is answered 403 `auth_https_required` when it is a write or carries a credential, and 400 `forwarded_proto_required` otherwise, naming the header the proxy must set. Neither is ever redirected.
@@ -141,7 +141,7 @@ When a commit write reports an error and its read-back finds another file, the s
 | Field | Meaning |
 | --- | --- |
 | `Certs` | the store whose live generation the gates read. Required |
-| `Trusted` | the trusted-proxy set and the default gateways. Required |
+| `Trusted` | the trusted-proxy set and the host's relay addresses. Required |
 | `CredentialNames` | your credential names, called on each request a gate tests for a credential and once per generation for `CrossOrigin`. Required |
 | `Security` | the options of the gates' own `SecurityHeaders` step |
 | `Surfaces` | your protocol surfaces |
@@ -171,17 +171,32 @@ httpserver.ProtocolSurface{
 }
 ```
 
-On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose escaped path passes the path check and is under `Prefix` is a surface request. It reaches your routes when the client's address is loopback or private (RFC 1918 or RFC 4193) and is none of the host's default gateways, and the request carries no `Authorization` header, no cookie of yours and no credential parameter but the surface's own. Every other surface request goes to `Refuse` with `auth_https_required`, which is recorded as the request's refusal although `Refuse` answers 200. While the gateway addresses cannot be read, no client is admitted. Before the surface arm, both gates answer 400 `non_canonical_path` to a path `ServeMux` would clean, such as one with `//`, `.` or `..`. They answer the same to a segment that percent-decodes to `.`, `..` or a string holding `/` or `\`, such as `/torznab/a%2F..%2Fb`. Neither the surface's routes nor its `Refuse` see such a path. A trailing slash is canonical and stays a surface request.
+On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose escaped path passes the path check and is under `Prefix` is a surface request. It reaches your routes when the client's address is loopback or private (RFC 1918 or RFC 4193) and is none of the host's [relay addresses](#trusted-proxies), and the request carries no `Authorization` header, no cookie of yours and no credential parameter but the surface's own. Every other surface request goes to `Refuse` with `auth_https_required`, which is recorded as the request's refusal although `Refuse` answers 200. While the relay addresses cannot be read, no client is admitted. Before the surface arm, both gates answer 400 `non_canonical_path` to a path `ServeMux` would clean, such as one with `//`, `.` or `..`. They answer the same to a segment that percent-decodes to `.`, `..` or a string holding `/` or `\`, such as `/torznab/a%2F..%2Fb`. Neither the surface's routes nor its `Refuse` see such a path. A trailing slash is canonical and stays a surface request.
 
 `Refuse` must write an error your protocol's clients treat as a failure, never an empty result; pin it with a test of your own. Neither `Refuse` nor the surface's handler may set `Referrer-Policy` or `Cache-Control`: both gates set `no-referrer` and `private, no-store` on every answer under a surface prefix, on every arm. Both gates refuse a `Prefix` that is `/`, is not a clean path escaped or decoded, or holds an encoded `/` or `\`, such as `/torznab/`, `/feed/%2e%2e` or `/torznab%2Fx`.
 
-The HTTP port's allowance for a surface holds only where each client's source address reaches the app unchanged: host networking, or published ports with Docker's userland proxy off. Otherwise every client arrives from the gateway's address and is refused, and its clients use the HTTPS port or the proxy. A client reaching the app across a network you do not trust uses the HTTPS port or a tunnel.
+The HTTP port's allowance for a surface holds only where each client's source address reaches the app unchanged: host networking, or published ports with Docker's userland proxy off. Otherwise a client arrives from a relay address and is refused, and uses the HTTPS port or the proxy. With host networking, a client on the same host arrives from the host's own address, so it uses `127.0.0.1` or the HTTPS port. A client reaching the app across a network you do not trust uses the HTTPS port or a tunnel.
 
 ## Trusted proxies
 
-`NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry names one address, so a range such as `10.0.0.0/8` is refused, and an entry equal to one of the host's default gateway addresses is refused too, since with Docker's port publishing every client can arrive from the gateway. While any entry is refused, or the gateways cannot be read, no proxy is trusted. List only proxies on the same host.
+`NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry is an address or a network. Refused are a text that is neither, an address with a zone and a network that names everybody, such as `0.0.0.0/0` or `::/64`, which holds every IPv4 address in its IPv6 form. A refused entry counts for nothing, and the others stay trusted. With no entry, no proxy is trusted.
 
-On Linux the set watches the host's routes and interfaces and re-checks every entry on each change, so an entry a network change makes equal to a gateway is refused while it is, and the set is restored once it is not. A network change that refuses or restores an entry logs a Warn line whose `positions` attribute counts from 1, while `Refused().Positions` stays zero-based. Off Linux it trusts no proxy. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions; its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
+A proxy in Docker has no fixed address, so your operator enters the network it shares with your app, such as `172.18.0.0/16`, and never one that its visitors come through. Every machine in that network can then claim to be any visitor, and that a visitor's connection was encrypted. Say so beside the setting. Its machines stay clients of their own as well. A request without a header that a proxy writes is taken for the machine's own, so another app in the network can call yours over HTTPS or poll a surface. A machine entered by its address is a proxy and nothing else. So a proxy that writes no header, as nginx without any `proxy_set_header`, has to be entered by its address: in a network it would pass for a neighbour, and its visitors' plain connections for encrypted ones.
+
+**A network never covers the host's relay addresses.** A container runtime can hand on the visitors of a published port under one of them, and those are strangers:
+
+- Docker uses the default gateway's address for some visitors, for example over IPv6 when the container has none.
+- Rootless Podman uses the container's own address on the networks you make with it, before version 6 for every visitor.
+
+`Live()` returns the network in pieces that leave the default gateways and the host's own addresses out. A proxy that runs on the host and not in a container can reach the app under one of these addresses too. For it, your operator enters that address by itself. Whoever reaches the published port may then be able to name any client, so the port must not be open to the internet.
+
+**A proxy can be unable to see its visitors too.** In a container under rootless Podman, every visitor can reach the proxy under the proxy's own address. It then names itself in `X-Forwarded-For`, and what stands before that is the visitor's own text. The app believes nothing from there on and counts the visitor as the proxy, so all its visitors share one limit for wrong passwords. Give such a proxy a network that keeps its visitors' addresses, such as `pasta` or host networking. Two proxies that share one address, such as two programs on the host, have to reach each other over loopback, `127.0.0.1` or `::1`, where a proxy that names itself is believed. The app cannot tell them from one proxy that sees its visitors there, so trust a loopback address only when the front proxy sees where its visitors come from.
+
+In a Docker swarm, visitors of a published port arrive from the `ingress` network. Its addresses are no relay addresses of the host, so your operator enters only the overlay network the proxy is in, never a range that holds `ingress` as well, such as `10.0.0.0/8`.
+
+The set logs one line for the networks and one warning for a relay address entered by itself, at the start and whenever that changes. Their `positions` attribute counts from 1, while `Refused().Positions` stays zero-based.
+
+The set watches the host's routes and interfaces and reads the relay addresses again on each change. While they cannot be read, single addresses stay trusted and networks do not, and a warning says so. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions. Its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
 
 ## Conditions
 
@@ -203,7 +218,7 @@ Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test
 
 ## The ops listener
 
-Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers the names in `OpsConfig.Hosts` and a request from the host's own network stack, as `LoopbackRequest` decides one, and refuses every other `Host`, even with `Hosts` empty. An entry no `Host` can match is dropped with a Warn line naming its position, counting from 1, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
+Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers an IP address, `localhost` and the names that `OpsConfig.Hosts` or `OpsConfig.HostPolicy` lists, and refuses every other `Host`, even with nothing listed. An entry no `Host` can match is dropped with a Warn line naming its position, counting from 1, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
 
 ## What your documentation tells the operator
 
@@ -217,7 +232,7 @@ An app on the listener documents for its operator:
 - that the proxy and local clients pin the root or trust the bundle, never the serving certificate
 - that a name holding an HSTS policy never reaches the redirect on an HTTP port other than 80, and that the HTTPS port is published under the number it listens on
 - the ops listener's binding
-- that trusted-proxy entries name same-host proxies, and the deployment that keeps a client's source address
+- what a trusted-proxy entry may be, that every machine in a trusted network can claim to be any visitor, and the deployment that keeps a client's source address
 - that apps that do not trust each other never share the address the HTTPS port is reached at
 - for a protocol surface, the source-address condition above and the HTTPS port or a tunnel for a client on a network the owner does not trust
 - a working URL for each way a caller that sends a credential gets in: through the proxy, by trusting the bundle, or on the HTTP port as a surface client

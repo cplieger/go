@@ -2,6 +2,70 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive refuses three declarations no JSON value fits
+
+### Source
+
+`Derive` refuses these in a request, an answer and an event. A call with one of them answered every request with an error, so an app whose calls work has none:
+
+1. a `json` tag with a `format:` option, for which `encoding/json` refuses every value of the field. Give the field a type that writes that form.
+2. a union whose tag member has the `,string` option. Drop the option.
+3. a channel, a function or a complex number. Leave the field out with `json:"-"`.
+
+## An API has a version number in place of a fingerprint
+
+### Source
+
+1. `Table.Version` is new, an `APIVersion{Major, Minor}` whose zero value is 1.0. Raise it by the rules of [The version of an API](api-version.md).
+2. `WireVersion(doc)` is removed. Use the table's `Version` where you sent or compared it, such as in a test or a Go client: `api.Table().Version.String()`. An app with a change feed takes the `sse` version whose migration steps name this number in the same update, since the feed's `listening` frame carries it too. A generator that marks a reference page takes `DocumentDigest(doc)`, and the page's tag is now `document-digest`.
+3. `DescriptionAdapter` has a fourth row, `document.version`, at `/version` under the table's `Prefix`. Mount or skip it in the `AdapterUse`. An app with a row of its own at that path gives it up, or moves what else it answered to another path.
+4. An app that tells its installed client which release to fetch passes `WithAppVersion("v1.2.0")`.
+5. A type with `Values` may declare `Open() bool`, for a list whose values will grow in answers ([The version of an API](api-version.md)). A type that has a method of this name and signature for another purpose renames it.
+
+### Wire
+
+1. `Wire-Version` is `3.4` in place of 16 hex characters, and a version is served by every later one with the same first number. A write for a version that is served runs; before, any change to the document refused it.
+2. A write with an `Idempotency-Key` whose version the API no longer serves gets its kept answer, or `wire_mismatch` when there is none. A resend across this update gets no kept answer: with the old form of `Wire-Version` it answers `wire_mismatch`, and from a rebuilt client `idempotency_key_reused`. Neither says whether the first request ran, so read its result before you send it under a new key.
+3. This update itself breaks once every client that sends or compares `Wire-Version`. Regenerate the document, the reference and the clients, deploy server and client together, and say in the release note that an open page has to be reloaded by hand: a page of the version before does not know the new form.
+
+## Derive finds three more mistakes, and a producer gets its row's parts
+
+### Source
+
+1. `BindProducer`'s function takes a third argument, the row's `Call`, whose `Params`, `Query`, `Body` and `Headers` the binder has read and checked: `func(w http.ResponseWriter, r *http.Request, c httpwire.Call[P, Q, B, H]) error`. For a row that declares none, write `_ httpwire.NoParts`. Read the values from `c` in place of `r.URL.Query()` and `r.PathValue`, and delete your own checks of them. `New` refuses types that are not the row's, as it does for `Bind`. An upload is still read from `r.Body`, or from `c.Upload`.
+2. `Derive` refuses an answer type that is a pointer, as a row's `Response`, in its `Successes` or as an event's `Data`, a named pointer included: its nil would answer `null`, which the document does not allow. Declare the type itself, and have the handler return it by value, `*T` as `T` and `Status[*T]` as `Status[T]`.
+3. `Derive` refuses a `json` tag whose name holds a sign that `encoding/json` does not take, such as a quote or a backslash, in a request, an answer and an event, and `NewCatalog` in an error's detail. Depending on the sign and the build of Go, such a field goes out under its Go name or under a name cut short. Use letters, digits, spaces and ``!#$%&()*+-./:;<=>?@[]^_{|}~``.
+4. `Derive` and `CheckHeaders` refuse a rule (`Values`, `Range`, `Bytes`, `Count`, `Set`, `Cases`, `Refusal`) declared on a `Params`, `Query` or `Headers` struct itself, or on a struct whose fields it embeds, which nothing read. Put it on the field's type, or delete it.
+
+### Wire
+
+Nothing changes for a table that `Derive` takes.
+
+## An adapter can admit its own rows
+
+### Source
+
+1. `BindHandler`, `ExpectAccount`, `Table.AdmittedBy` and `AdapterUse.Admits` are new, for a library that checks its own callers ([Rows an adapter admits](binder.md#rows-an-adapter-admits)). An app that lists no such adapter changes nothing in its source. One that does takes a wiregen built on this version first: an older one writes a client function for these rows and does not say who admits them.
+2. An `AdapterUse` written without field names no longer compiles. Name the fields.
+
+### Wire
+
+1. A `Redirect` row and a row under `/.well-known/` no longer answer `upgrade_required` for a missing `Client-Version`, whatever `ClientFloor.Required` says: a browser that follows a link sends no header of a page. A version that is sent and too old is refused as before, and a request the row does not take, such as another method, is asked for the header as before.
+2. The concept texts on accounts and idempotency name rows with `x-admitted-by`, so `Wire-Version` moves for every table that uses one of them. Regenerate the document, the reference and the clients, and deploy server and client together.
+
+## No answer repeats a name the sender made up
+
+### Source
+
+1. A test that reads a refused field's path changes with the rules below. The codes and statuses stay.
+
+### Wire
+
+1. A member the request does not take answers `unknown` at the object that holds it (`items[1]`), not at the member's own name. At the top level it has no path, so `fields` holds nothing for it. The `message` lists the names the body takes, or else the first such object, at most 20.
+2. A query parameter the row does not take is no longer in `fields`. The `message` lists the parameters the row takes.
+3. An entry of a map reads as its key only where the app understood the key: a number, a word of the key type's `Values`, or a text its `UnmarshalText` took. Any other entry reads as its place in the body as sent, counted from 1: `labels[#3]`, where it was `labels[whatever]`. A program that builds such a body from an unordered map has to remember the order it wrote.
+4. The concept text on bodies changed, so `Wire-Version` moves for every table with a request body. Regenerate the document, the reference and the clients, and deploy server and client together.
+
 ## A table declares the headers only its guard reads
 
 ### Source
