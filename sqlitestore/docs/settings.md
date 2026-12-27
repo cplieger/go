@@ -35,7 +35,7 @@ err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 })
 ```
 
-`Set` is a part of your own save. What follows from a setting is saved together with it, or nothing is. Only that hangs on `Changed`: what else the same button saves, you save in any case.
+`Set` is a part of your own save. What follows from a setting is saved together with it, or nothing is. Only that hangs on `Changed`. What else the same button saves, you save in any case, so it has to end the same when it runs twice: a page sends a save again by itself when no answer came.
 
 | `Set` returns | What happened | What your app does |
 | --- | --- | --- |
