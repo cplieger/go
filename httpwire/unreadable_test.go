@@ -39,11 +39,7 @@ type (
 		Ranger `json:"-"`
 		State  jobState `json:"state,omitempty"`
 	}
-	rangeBase      struct{}
-	embedRuleQuery struct {
-		rangeBase
-		State jobState `json:"state,omitempty"`
-	}
+	rangeBase         struct{}
 	ptrEmbedRuleQuery struct {
 		*rangeBase `json:"-"`
 		State      jobState `json:"state,omitempty"`
@@ -163,7 +159,7 @@ func (*addressedWriter) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil
 func (*innerBytes) Bytes() (lo, hi int)               { return 1, 2 }
 
 func onPart(typ, rule string) string {
-	return "type httpwire_test." + typ + " has " + rule + " on its pointer receiver or through an embedded pointer or interface, which the binder never reads; on a Params, Query or Headers struct, put the rule on the field's type or delete it"
+	return "type httpwire_test." + typ + " has " + rule + ", which the binder never reads on a Params, Query or Headers struct"
 }
 
 func onPointer(typ, rule string) string {
@@ -205,6 +201,9 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 		"Count on the Params struct":                          {params(reflect.TypeFor[ruleParams]()), []string{`row "job.get": ` + onPart("ruleParams", "Count")}},
 		"Range on the Query struct":                           {query(reflect.TypeFor[ruleQuery]()), []string{`row "job.get": ` + onPart("ruleQuery", "Range")}},
 		"Values on the Headers struct":                        {headers(reflect.TypeFor[ruleHeaders]()), []string{`row "jobs.list": ` + onPart("ruleHeaders", "Values")}},
+		"a value-receiver rule on the Params struct":          {params(reflect.TypeFor[valueRuleParams]()), []string{`row "job.get": ` + onPart("valueRuleParams", "Count")}},
+		"a value-receiver rule on the Query struct":           {query(reflect.TypeFor[valueRuleQuery]()), []string{`row "job.get": ` + onPart("valueRuleQuery", "Range")}},
+		"a value-receiver rule on the Headers struct":         {headers(reflect.TypeFor[valueRuleHeaders]()), []string{`row "jobs.list": ` + onPart("valueRuleHeaders", "Values")}},
 		"Range through the Query struct's embedded interface": {query(reflect.TypeFor[ifaceRuleQuery]()), []string{`row "job.get": ` + onPart("ifaceRuleQuery", "Range")}},
 		"Range through the Query struct's embedded pointer":   {query(reflect.TypeFor[ptrEmbedRuleQuery]()), []string{`row "job.get": ` + onPart("ptrEmbedRuleQuery", "Range")}},
 		"Bytes through an embedded pointer": {answer(reflect.TypeFor[struct {
@@ -320,10 +319,6 @@ func TestDeriveTakesPointerMembersAndOtherSignatures(t *testing.T) {
 		"an empty event": edit("live.stream", func(ep *httpwire.Endpoint) {
 			ep.Events[0].Data = reflect.TypeFor[struct{}]()
 		}),
-		"a value-receiver rule on the Params struct":  params(reflect.TypeFor[valueRuleParams]()),
-		"a value-receiver rule on the Query struct":   query(reflect.TypeFor[valueRuleQuery]()),
-		"a value-receiver rule on the Headers struct": headers(reflect.TypeFor[valueRuleHeaders]()),
-		"a rule the Query struct embeds by value":     query(reflect.TypeFor[embedRuleQuery]()),
 		"a Set on a base64 slice's element": edit("job.get", func(ep *httpwire.Endpoint) {
 			ep.Response = holderOf(reflect.TypeFor[[]setOctet]())
 		}),

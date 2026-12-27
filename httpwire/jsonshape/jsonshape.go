@@ -391,6 +391,17 @@ func (f Field[S]) flattens(opts string) bool {
 	return f.Struct != none && (f.Embedded || hasOption(opts, "embed"))
 }
 
+// BadName is the name f's json tag gives when it is one that encoding/json
+// versions read differently (Member.BadName), else "": also where another
+// field of the name wins, so no Member has it.
+func (f Field[S]) BadName() string {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if name == "" || name == "-" || !f.selectable() || validJSONName(name) {
+		return ""
+	}
+	return name
+}
+
 func memberOf[S comparable](f Field[S], name, opts string) Member {
 	kind := f.Kind
 	if kind == reflect.Pointer {

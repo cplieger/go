@@ -1541,6 +1541,32 @@ func unexportedPointerProblem(t reflect.Type, m jsonshape.Member) string {
 	return ""
 }
 
+// badNameProblem is badName for a struct with no form of its own on side.
+func badNameProblem(t reflect.Type, side jsonshape.Side) string {
+	if t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
+		return ""
+	}
+	return badName(t)
+}
+
+// badName names a field of struct t, its own or a promoted one, whose json
+// tag gives a name outside encoding/json's set: one build of Go reads the
+// name up to a character it reserves, another writes the field under its Go
+// name.
+func badName(t reflect.Type) string {
+	var problem string
+	jsonshape.Select(t, func(s reflect.Type) []jsonshape.Field[reflect.Type] {
+		fs := jsonshape.Fields(s)
+		for i, f := range fs {
+			if name := f.BadName(); name != "" && problem == "" {
+				problem = fmt.Sprintf("type %s has field %s with the json name %q, which encoding/json ignores or reads in part; use letters, digits, spaces and !#$%%&()*+-./:;<=>?@[]^_{|}~", s, s.Field(i).Name, name)
+			}
+		}
+		return fs
+	})
+	return problem
+}
+
 // ambiguousProblem names the JSON members struct t drops as ambiguous,
 // which a document could require while encoding/json reads none; a type
 // that reads its own JSON reads no member.

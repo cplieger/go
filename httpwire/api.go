@@ -401,7 +401,7 @@ func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		a.runJSON(aw, r, b, d)
 		return
 	}
-	a.runOwn(aw, r, b)
+	a.runOwn(aw, r, b, d)
 }
 
 // recoverRow, deferred, answers a row's panic as its upload cap does
@@ -439,7 +439,7 @@ func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 	}
 }
 
-func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
+func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	aw.produce(r)
 	if aw.ep.SetsCredential {
 		aw.report = &hintReport{open: true}
@@ -456,7 +456,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 			_ = r.MultipartForm.RemoveAll()
 		}
 	}()
-	err := b.produce(aw, r)
+	err := b.produce(aw, r, d)
 	// Closed before the answer goes out, so a call the producer left
 	// running cannot change the hint it is sent with.
 	aw.report.close()

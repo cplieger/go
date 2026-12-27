@@ -57,11 +57,19 @@ func DescriptionAdapter() Adapter {
 			},
 		},
 		Bindings: []Binding{
-			{name: DocumentRow, kind: bindRaw, document: true},
-			{name: ReferenceRow, kind: bindRaw, reference: true},
-			{name: APICatalogRow, kind: bindRaw, catalog: true},
+			ownRow(DocumentRow, func(b *Binding) { b.document = true }),
+			ownRow(ReferenceRow, func(b *Binding) { b.reference = true }),
+			ownRow(APICatalogRow, func(b *Binding) { b.catalog = true }),
 		},
 	}
+}
+
+// ownRow binds a description row that takes no parts, which mark names and
+// whose producer New sets.
+func ownRow(name string, mark func(*Binding)) Binding {
+	b := BindProducer(name, func(http.ResponseWriter, *http.Request, NoParts) error { return nil })
+	mark(&b)
+	return b
 }
 
 // documentProblem answers why the document binding cannot serve ep, ""

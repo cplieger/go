@@ -314,7 +314,7 @@ func TestAProducerErrorIsNeverASuccess(t *testing.T) {
 	}{"before any byte": {false}, "after a prefix": {true}} {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request, _ httpwire.NoParts) error {
 				w.Header().Set("Content-Type", "application/zip")
 				if tc.prefix {
 					_, _ = w.Write([]byte("PK"))
