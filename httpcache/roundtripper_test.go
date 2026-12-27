@@ -710,7 +710,12 @@ func (b *endingBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (*endingBody) Close() error { return nil }
+func (b *endingBody) Close() error {
+	if b.cancel != nil {
+		b.cancel()
+	}
+	return nil
+}
 
 func TestAReadWhoseContextEndsAsItsAnswerIsReadKeepsNothing(t *testing.T) {
 	type cancelKey struct{}

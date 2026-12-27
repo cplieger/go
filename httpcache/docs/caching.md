@@ -31,7 +31,7 @@ A `304` serves the held copy only when all of these hold:
 
 A `304` that fails any of these, or that answers a request carrying no validator, has nothing to be served from. The read is sent once more without a validator, even when it is not stored. A second `304` reaches you as the `304` it is.
 
-A `304` has no body, so the cache reads nothing of it but the header. Over HTTP/2 a `304` that names a length serves the held copy too.
+A `304` has no body, so the cache closes it unread. Over HTTP/2 a `304` that names a length serves the held copy too.
 
 ## Held fields
 
@@ -97,7 +97,8 @@ resp, err := read.Send(func(prepare func(*http.Request) *http.Request) (*http.Re
 })
 var wire []byte
 if err == nil {
-    wire, err = io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+    wire, err = io.ReadAll(http.MaxBytesReader(nil, resp.Body, 10<<20))
+    resp.Body.Close()
 }
 if err == nil {
     read.Answered()
@@ -112,8 +113,8 @@ if err == nil {
 _, ended := read.Finish(ctx, err == nil)
 ```
 
-- `Send` runs the attempts: the first, and with `Resend` the one a `304` nothing held may serve forces. Your function builds the request and calls `prepare` last, after every other header is set, because `prepare` keys the request and sets the held copy's validator. A request with a validator of its own is left as it is, and its `304` is yours. A function that sends again, such as with a new token, calls `prepare` again, and only the last request counts: what `prepare` noted for an earlier one is dropped. When that last one is not kept, such as one with `no-store`, the held copy stays and the read counts as no miss. A `Read` is sent once: a second `Send` sends nothing and fails.
-- The request must travel through `Guard`, placed beneath every round tripper that may change a request or an answer, such as a retry round tripper or an observer. The guard sends a request that differs from the keyed one without validators, leaves one that no read keyed as it is, such as a write with `If-None-Match: *`, and marks an answer it did not get from the wire as given. A read that reaches no guard is never served or kept. A `RoundTripper` guards its own `next`.
+- `Send` runs the attempts: the first, and with `Resend` the one a `304` nothing held may serve forces. Your function builds the request and calls `prepare` last, after every other header is set, because `prepare` keys the request. A request with a validator of its own is not keyed, and its `304` is yours. A function that sends again, such as with a new token, calls `prepare` again, and only the last request counts: what `prepare` noted for an earlier one is dropped. When that last one is not kept, such as one with `no-store`, the held copy stays and the read counts as no miss. A `Read` is sent once: a second `Send` sends nothing and fails.
+- The request must travel through `Guard`, placed beneath every round tripper that may change a request or an answer, such as a retry round tripper or an observer. The guard adds the held copy's validator to the keyed request, right before it is sent, and leaves every other one as it is, such as a redirect hop or a write with `If-None-Match: *`. It marks an answer it did not get from the wire as given. A read that reaches no guard is never served or kept. A `RoundTripper` guards its own `next`.
 - `Answered` records that you read the answer in full, and reports whether `State` counts this read. Skip it when the body fails to read, so the read counts nothing.
 - `Serve` answers a `304` the held copy serves: the `304`'s header with the held fields, and a copy of the held body. For any other answer it reports false, and a `304` it refuses is yours to treat as the `304` it is.
 - `Keep` keeps what its function returns, for a `200` whose body you read in full and pass, where the wire vouches for the answer, the body you pass is the wire's byte for byte, and the answer has a validator and no `no-store`. A body that a round tripper above the guard replaced is not kept.

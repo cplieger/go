@@ -3,7 +3,6 @@ package httpcache
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -51,8 +50,8 @@ func (c *Cache) Begin(cfg ReadConfig) *Read {
 // Send runs the read's attempts through send: the first, and with Resend the one
 // a 304 nothing held may serve forces. send builds the request, calls prepare on
 // it after every other header is set, and sends what prepare returns, beneath a
-// [Guard]. prepare keys the request and, on the first attempt, sets the held
-// entry's validator, where the request has none of its own. Send answers the last
+// [Guard]. prepare keys the request, where it has no validator of its own, and on
+// the first attempt the guard adds the held entry's. Send answers the last
 // attempt's response and error as send returned them, a refused redirect's
 // response beside its error included, and a 304 without a body. A read is sent
 // once; a second Send sends nothing and fails.
@@ -215,9 +214,9 @@ func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Requ
 	return resp, rv, nil
 }
 
-// revalidate keys a stored request by its credential and variant, and in the
-// conditional mode sets the held entry's validator on it. It answers the request
-// to send, carrying the [wireCheck] [Guard] holds every attempt and hop to.
+// revalidate keys a stored request by its credential and variant. It answers the
+// request to send, r with the [wireCheck] that [Guard] holds every attempt and hop
+// to and, in the conditional mode, takes the held entry's validator from.
 // A request other than a GET, which [Cache.key] does not separate by method, one
 // with a body, which the key leaves out, one carrying no-store (RFC 9111 section
 // 5.2.1.5) and one with a validator of its owner's are left unkeyed. An owner that
@@ -231,44 +230,42 @@ func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *
 	cred := credential(r)
 	rv.cacheable, rv.credentialed = true, cred != ""
 	rv.key = c.key(cred, variant, r)
-	if mode == cacheConditional {
-		c.condition(r, rv)
-	}
 	rv.check = newWireCheck(r)
+	if mode == cacheConditional {
+		c.condition(rv)
+	}
 	return r.WithContext(context.WithValue(r.Context(), wireCheckKey{}, rv.check))
 }
 
-// condition sets the validator of the entry held for rv's key on r, and notes
-// that entry as the one a 304 may serve.
-func (c *Cache) condition(r *http.Request, rv *revalidation) {
+// condition gives rv's check the validator of the entry held for its key, for
+// [Guard] to send, and notes that entry as the one a 304 may serve.
+func (c *Cache) condition(rv *revalidation) {
 	e := c.lookup(rv.key)
 	if e == nil {
 		return
 	}
 	if e.page.ETag != "" {
-		r.Header.Set("If-None-Match", e.page.ETag)
+		rv.check.sent.Set("If-None-Match", e.page.ETag)
 	} else {
-		r.Header.Set("If-Modified-Since", e.page.LastModified)
+		rv.check.sent.Set("If-Modified-Since", e.page.LastModified)
 	}
 	rv.held = e.page
 }
 
 // judge is the one decision of what a 304 does; any other answer is
 // [verdictNone]. A 304 ends with its header (RFC 9110 section 15.4.5), so its
-// body is let go unread: over HTTP/2 one that names a length has a body that
-// only fails. Only the wire's own 304, in the generation the read began in, to a
+// body is closed unread: over HTTP/2 one that names a length has a body that only
+// fails, and one the server never ends would be waited for. Only the wire's own 304, in the generation the read began in, to a
 // validator a held entry sent and naming that entry ([pageEntry.answers]) serves.
 // Any other is resent where resend allows, and refused otherwise.
 func (c *Cache) judge(rv *revalidation, resp *http.Response, resend bool) verdict {
 	if resp.StatusCode != http.StatusNotModified {
 		return verdictNone
 	}
-	vouched := rv.cacheable && rv.check.vouches(resp)
-	_, _ = io.CopyN(io.Discard, resp.Body, maxNotModifiedBytes)
 	_ = resp.Body.Close()
 	resp.Body = http.NoBody
 	switch {
-	case rv.held != nil && vouched && rv.held.answers(c.held, resp.Header) && c.current(rv.gen):
+	case rv.held != nil && rv.check.vouches(resp) && rv.held.answers(c.held, resp.Header) && c.current(rv.gen):
 		return verdictServe
 	case resend:
 		return verdictResend

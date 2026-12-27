@@ -605,8 +605,9 @@ func TestAReadThatMayNotResendGetsItsNotModified(t *testing.T) {
 	}
 }
 
-// A 304 ends with its header, so nothing of its body is waited for. Go's HTTP/2
-// client gives one that names a length a body that only fails.
+// A 304 ends with its header, so nothing of its body is waited for: a server that
+// leaves it open would hold the read, and Go's HTTP/2 client gives one that names a
+// length a body that only fails.
 func TestANotModifiedEndsWithItsHeader(t *testing.T) {
 	o := newOrigin(`{"login":"octo"}`, `"v1"`)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -630,8 +631,17 @@ func TestANotModifiedEndsWithItsHeader(t *testing.T) {
 	}
 	raw.Body.Close()
 
+	var body unreadBody
+	wire := cacheRoundTrip(func(r *http.Request) (*http.Response, error) {
+		resp, err := srv.Client().Transport.RoundTrip(r)
+		if err == nil && resp.StatusCode == http.StatusNotModified {
+			resp.Body.Close()
+			resp.Body = &body
+		}
+		return resp, err
+	})
 	c := newOwner(srv.URL, ownerConfig{wire: srv.Client().Transport})
-	tr := httpcache.NewRoundTripper(srv.Client().Transport, httpcache.Config{})
+	tr := httpcache.NewRoundTripper(wire, httpcache.Config{})
 	for i, served := range []bool{false, true} {
 		if got, answer, err := c.get(t, "/user"); err != nil || got.Login != "octo" || answer.served != served {
 			t.Errorf("owner's read %d = %+v, served %v, %v, want octo, served %v", i, got, answer.served, err, served)
@@ -640,10 +650,16 @@ func TestANotModifiedEndsWithItsHeader(t *testing.T) {
 			t.Errorf("round tripper's read %d = %d %q, want 200 and the body", i, status, body)
 		}
 	}
-	if got := tr.State(); got.Hits != 1 {
-		t.Errorf("the round tripper's State = %+v, want one hit", got)
+	if tr.State().Hits != 1 || body.reads != 0 || body.closes == 0 {
+		t.Errorf("State = %+v, the 304's body was read %d and closed %d times, want one hit, no read and a close", tr.State(), body.reads, body.closes)
 	}
 }
+
+// unreadBody counts what is done to it.
+type unreadBody struct{ reads, closes int }
+
+func (b *unreadBody) Read([]byte) (int, error) { b.reads++; return 0, io.EOF }
+func (b *unreadBody) Close() error             { b.closes++; return nil }
 
 func conditional(t *testing.T, url, etag string) *http.Request {
 	t.Helper()
@@ -1327,45 +1343,82 @@ func TestAnObserverThatChangesARequestBypassesTheCache(t *testing.T) {
 	})
 }
 
-// A request an observer changed leaves without its validators however their lines
-// and names are written: an empty first line hides none (RFC 9110 section 5.6.1),
-// and net/http sends a field under any name.
-func TestAChangedRequestLeavesWithoutAnyValidatorLine(t *testing.T) {
-	for _, test := range []struct {
-		change func(h http.Header, lines []string)
-		name   string
-	}{
-		{name: "an_empty_first_line", change: func(h http.Header, lines []string) { h["If-None-Match"] = append([]string{""}, lines...) }},
-		{name: "a_lowercase_name", change: func(h http.Header, lines []string) {
-			h.Del("If-None-Match")
-			h["if-none-match"] = lines
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			o := newOrigin(`{"login":"octo"}`, `"v1"`)
-			change := requestRewrite(func(r *http.Request) {
-				if lines := r.Header.Values("If-None-Match"); len(lines) > 0 {
-					test.change(r.Header, lines)
-				}
-			})
-			c := newOwner(serveOrigin(t, o), ownerConfig{attempt: change})
-			for i := range 2 {
-				if got, _, err := c.get(t, "/user"); err != nil || got.Login != "octo" {
-					t.Fatalf("read %d = %+v, %v, want the server's answer", i, got, err)
-				}
-			}
-			got := o.requests()
-			if len(got) != 2 {
-				t.Errorf("the server saw %d request(s), want 2: a changed read is one unconditional attempt", len(got))
-			}
-			for i, header := range got {
-				for name, lines := range header {
-					if strings.EqualFold(name, "If-None-Match") && slices.ContainsFunc(lines, func(line string) bool { return line != "" }) {
-						t.Errorf("wire request %d carried %s %q, want no validator on a changed request", i, name, lines)
-					}
-				}
-			}
-		})
+// The held entry answers only for the request that was keyed, so its validator
+// is on no other: not on one that an observer changed, not on a redirect's next
+// hop, whatever its context, and not on the owner's own request afterwards.
+func TestOnlyTheKeyedRequestCarriesTheHeldValidator(t *testing.T) {
+	other := newOrigin(`{"login":"other"}`, `"v1"`)
+	otherURL := serveOrigin(t, other)
+	o := newOrigin(`{"login":"octo"}`, `"v1"`)
+	var change, leave atomic.Bool
+	url := serveOrigin(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if leave.Load() {
+			http.Redirect(w, r, otherURL+"/user", http.StatusFound)
+			return
+		}
+		o.ServeHTTP(w, r)
+	}))
+	c := newOwner(url, ownerConfig{attempt: requestRewrite(func(r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			t.Error("an observer above the guard sees a validator, so a hop it makes would carry it")
+		}
+		if change.Load() {
+			r.Header.Set("Accept", "text/plain")
+		}
+	})})
+	c.client.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+		*r = *r.WithContext(context.Background())
+		return nil
+	}
+	for i, want := range []string{"", `"v1"`} {
+		if _, _, err := c.get(t, "/user"); err != nil || o.last().Get("If-None-Match") != want {
+			t.Fatalf("Setup: read %d carried %q, %v, want %q", i, o.last().Get("If-None-Match"), err, want)
+		}
+	}
+	leave.Store(true)
+	if got, answer, err := c.get(t, "/user"); err != nil || got.Login != "other" || answer.served {
+		t.Errorf("the redirected read = %+v, served %v, %v, want the other server's answer", got, answer.served, err)
+	}
+	if got := other.last().Get("If-None-Match"); got != "" {
+		t.Errorf("the hop to another server carried %q, want nothing of the cache's", got)
+	}
+	leave.Store(false)
+	if _, _, err := c.get(t, "/user"); err != nil { // the redirect made the cache forget
+		t.Fatal(err)
+	}
+	change.Store(true)
+	if _, _, err := c.get(t, "/user"); err != nil || o.last().Get("If-None-Match") != "" {
+		t.Errorf("the changed read carried %q, %v, want no validator", o.last().Get("If-None-Match"), err)
+	}
+
+	cache := httpcache.New(httpcache.Config{})
+	client := &http.Client{Transport: httpcache.Guard(nil)}
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		read := cache.Begin(httpcache.ReadConfig{Store: true})
+		resp, err := read.Send(func(prepare func(*http.Request) *http.Request) (*http.Response, error) { return client.Do(prepare(r)) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read.Answered()
+		read.Keep(resp, body, func() ([]byte, error) { return body, nil })
+		if _, err := read.Finish(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Header.Get("If-None-Match"); got != "" {
+			t.Errorf("after read %d the owner's request holds %q, which its next use would take for its own", i, got)
+		}
+	}
+	if o.last().Get("If-None-Match") != `"v1"` {
+		t.Error("the second read carried no validator, so this test shows nothing")
 	}
 }
 
