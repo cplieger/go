@@ -5,30 +5,33 @@ import (
 	"strings"
 )
 
-// SegmentRefusal is why CheckSegments refuses a path, "" where it does not.
-type SegmentRefusal string
+// SegmentReason is why CheckSegments refuses a path, "" where it does not.
+type SegmentReason string
 
 // The refusals CheckSegments answers.
 const (
 	// SegmentDot is a segment that decodes to "." or "..".
-	SegmentDot SegmentRefusal = "dot_segment"
+	SegmentDot SegmentReason = "dot_segment"
 	// SegmentEncodedSeparator is a segment that holds "/" or "\" once decoded.
-	SegmentEncodedSeparator SegmentRefusal = "encoded_separator"
+	SegmentEncodedSeparator SegmentReason = "encoded_separator"
 	// SegmentBadEscape is a segment that does not percent-decode, such as
-	// "%zz".
-	SegmentBadEscape SegmentRefusal = "bad_escape"
+	// "%zz", or holds a byte no escaped path has: a space, a control, "?", "#"
+	// or one that is not ASCII. A browser drops a raw tab, so "/a/.\t." is
+	// "/a/..".
+	SegmentBadEscape SegmentReason = "bad_escape"
 )
 
 // CheckSegments reports why the first refused segment of escapedPath can lead
 // a browser or a server out of the path it is written under, or read as two
 // segments: it splits at "/" and decodes each segment once, so "%2e%2e" is ".."
 // and "%252e" stays "%2e". Pass an escaped path alone, as url.URL.EscapedPath
-// gives it, with no query and no fragment.
-func CheckSegments(escapedPath string) SegmentRefusal {
+// gives it, and publish what you checked: a browser trims a raw link before it
+// reads it, so "/a/.. " is "/a/..".
+func CheckSegments(escapedPath string) SegmentReason {
 	for segment := range strings.SplitSeq(escapedPath, "/") {
 		decoded, err := url.PathUnescape(segment)
 		switch {
-		case err != nil:
+		case err != nil || strings.ContainsFunc(segment, notEscapedRune):
 			return SegmentBadEscape
 		case decoded == "." || decoded == "..":
 			return SegmentDot
@@ -39,31 +42,37 @@ func CheckSegments(escapedPath string) SegmentRefusal {
 	return ""
 }
 
-// IsCanonicalPath reports whether escapedPath is written the one way
-// http.ServeMux routes without a redirect: rooted, with no empty segment before
-// the last, and with nothing CheckSegments refuses. Pass url.URL.EscapedPath's
-// answer; the decoded url.URL.Path hides an encoded separator.
-func IsCanonicalPath(escapedPath string) bool {
-	return strings.HasPrefix(escapedPath, "/") && !strings.Contains(escapedPath, "//") && CheckSegments(escapedPath) == ""
+func notEscapedRune(r rune) bool { return r <= ' ' || r >= 0x7f || r == '?' || r == '#' }
+
+// IsCanonicalPath reports whether http.ServeMux has nothing to clean in the path
+// of u: it is rooted, has no empty segment before the last and nothing that
+// CheckSegments refuses, and u was not built from a path that Go had to escape
+// anew, which would hide an encoded separator. After a yes, compare u.Path with
+// the paths you guard, as the mux does, and not the escaped path: "/%61dmin" is
+// "/admin" to both.
+func IsCanonicalPath(u *url.URL) bool {
+	p := u.EscapedPath()
+	return (u.RawPath == "" || u.RawPath == p) &&
+		strings.HasPrefix(p, "/") && !strings.Contains(p, "//") && CheckSegments(p) == ""
 }
 
-// HostnameRefusal is why CheckHostname refuses a host, "" where it does not.
-type HostnameRefusal string
+// HostnameReason is why CheckHostname refuses a host, "" where it does not.
+type HostnameReason string
 
 // The refusals CheckHostname answers, in the order it looks for them; the
 // label refusals name the first label that has one.
 const (
-	HostnameEmpty        HostnameRefusal = "empty"
-	HostnameTooLong      HostnameRefusal = "too_long"       // over 253 bytes
-	HostnameEmptyLabel   HostnameRefusal = "empty_label"    // "a..b", ".a", "a."
-	HostnameLabelTooLong HostnameRefusal = "label_too_long" // over 63 bytes
-	HostnameCharacter    HostnameRefusal = "character"      // not a letter, digit, "-" or "_" of ASCII
-	HostnameHyphenEdge   HostnameRefusal = "hyphen_edge"    // "-a", "a-"
+	HostnameEmpty        HostnameReason = "empty"
+	HostnameTooLong      HostnameReason = "too_long"       // over 253 bytes
+	HostnameEmptyLabel   HostnameReason = "empty_label"    // "a..b", ".a", "a."
+	HostnameLabelTooLong HostnameReason = "label_too_long" // over 63 bytes
+	HostnameCharacter    HostnameReason = "character"      // not a letter, digit, "-" or "_" of ASCII
+	HostnameHyphenEdge   HostnameReason = "hyphen_edge"    // "-a", "a-"
 	// HostnameNumeric is a last label a browser reads as a number, such as
 	// "a.1" or "a.0x1f": it takes the whole host for an IPv4 address, so an
 	// address itself is refused too (WHATWG URL Standard, "ends in a number
 	// checker").
-	HostnameNumeric HostnameRefusal = "numeric"
+	HostnameNumeric HostnameReason = "numeric"
 )
 
 // CheckHostname reports why host cannot be a host name, in either case of its
@@ -71,7 +80,7 @@ const (
 // fully qualified name if you accept it. It refuses every byte that is not
 // ASCII, so it needs no IsASCIIHost beside it; convert an international name to
 // punycode first.
-func CheckHostname(host string) HostnameRefusal {
+func CheckHostname(host string) HostnameReason {
 	switch {
 	case host == "":
 		return HostnameEmpty

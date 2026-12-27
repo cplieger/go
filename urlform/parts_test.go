@@ -11,7 +11,7 @@ import (
 )
 
 func TestCheckSegments(t *testing.T) {
-	for path, want := range map[string]urlform.SegmentRefusal{
+	for path, want := range map[string]urlform.SegmentReason{
 		"":                 "",
 		"/":                "",
 		"/a/b/":            "",
@@ -35,6 +35,12 @@ func TestCheckSegments(t *testing.T) {
 		`/a\b`:             urlform.SegmentEncodedSeparator,
 		"/a/%zz":           urlform.SegmentBadEscape,
 		"/a/%2":            urlform.SegmentBadEscape,
+		"/a/.\t./b":        urlform.SegmentBadEscape,
+		"/a/.. ":           urlform.SegmentBadEscape,
+		"/a\x7f":           urlform.SegmentBadEscape,
+		"/a/..?x":          urlform.SegmentBadEscape,
+		"/a/..#x":          urlform.SegmentBadEscape,
+		"/\u00e9":          urlform.SegmentBadEscape,
 		"/a/%zz/..":        urlform.SegmentBadEscape, // the first refused segment answers
 		"/a/../%zz":        urlform.SegmentDot,
 		"/a/%2e%2e%2f/%zz": urlform.SegmentEncodedSeparator,
@@ -47,52 +53,60 @@ func TestCheckSegments(t *testing.T) {
 
 func TestIsCanonicalPath(t *testing.T) {
 	for path, want := range map[string]bool{
-		"/":            true,
-		"/a":           true,
-		"/a/":          true,
-		"/a/b%20c":     true,
-		"/a/%252Fb":    true,
-		"":             false,
-		"a":            false,
-		"//":           false,
-		"//a":          false,
-		"/a//b":        false,
-		"/a/./b":       false,
-		"/a/..":        false,
-		"/x/%2e%2e":    false,
-		"/x/a%2Fb":     false,
-		"/x/a%5cb":     false,
-		"/x/%zz":       false,
-		"*":            false,
-		"http://a/b/c": false,
+		"/":             true,
+		"/a":            true,
+		"/a/":           true,
+		"/a/b%20c":      true,
+		"/a/%252Fb":     true,
+		"/%61dmin/x":    true, // the mux reads it as /admin/x, and so does u.Path
+		"/a/b{":         false,
+		"/a%2Fb{":       false, // EscapedPath gives /a/b%7B
+		"//a":           false,
+		"/a//b":         false,
+		"/a/./b":        false,
+		"/a/..":         false,
+		"/x/%2e%2e":     false,
+		"/x/a%2Fb":      false,
+		"/x/a%5cb":      false,
+		"/\u00e9":       false,
+		"*":             false,
+		"https://a.b":   false,
+		"https://a.b/c": true,
 	} {
-		if got := urlform.IsCanonicalPath(path); got != want {
+		u, err := url.ParseRequestURI(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := urlform.IsCanonicalPath(u); got != want {
 			t.Errorf("IsCanonicalPath(%q) = %v, want %v", path, got, want)
 		}
 	}
 }
 
-// FuzzIsCanonicalPath holds the verdict against ServeMux itself: a path it
-// calls canonical reaches the handler as one request with no redirect, and its
-// dot segments cannot be resolved away, since resolving it changes nothing.
+// FuzzIsCanonicalPath holds the verdict against ServeMux itself: it has nothing
+// to clean in a path called canonical, hands the handler the segments that the
+// path shows, and resolving the path changes nothing.
 func FuzzIsCanonicalPath(f *testing.F) {
-	for _, s := range []string{"/", "/a/b/", "/a//b", "/a/../b", "/a/%2e%2e/b", "/a%2fb", "/a/%zz", "/%", "/a;b/c", "/a/.../b"} {
+	for _, s := range []string{"/", "/a/b/", "/a//b", "/a/../b", "/a/%2e%2e/b", "/a%2fb", "/a%2Fb{", "/%", "/a;b/c", "/a/.../b", "/%61/b"} {
 		f.Add(s)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/{first}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("First", url.PathEscape(r.PathValue("first")))
+		w.WriteHeader(http.StatusNoContent)
+	})
 	f.Fuzz(func(t *testing.T, p string) {
-		if !urlform.IsCanonicalPath(p) {
+		u, err := url.ParseRequestURI("/x" + p)
+		if err != nil || !urlform.IsCanonicalPath(u) {
 			return
-		}
-		u, err := url.ParseRequestURI(p)
-		if err != nil || u.EscapedPath() != p {
-			t.Skip("no path a request can carry as written")
 		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, &http.Request{Method: http.MethodGet, URL: u, Host: "app.example"})
-		if rec.Code != http.StatusNoContent {
-			t.Errorf("ServeMux answers %q with %d to %q, want it routed as written", p, rec.Code, rec.Header().Get("Location"))
+		if rec.Code != http.StatusNoContent && rec.Header().Get("Location") != u.Path+"/" && strings.Count(u.Path, "/") > 1 {
+			t.Errorf("ServeMux answers %q with %d to %q, want it routed as written", u, rec.Code, rec.Header().Get("Location"))
+		}
+		if first, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/"); rec.Code == http.StatusNoContent && rec.Header().Get("First") != url.PathEscape(first) {
+			t.Errorf("ServeMux reads the first segment of %q as %q, u.Path shows %q", u, rec.Header().Get("First"), first)
 		}
 		base := &url.URL{Scheme: "https", Host: "app.example", Path: "/"}
 		if got := base.ResolveReference(&url.URL{Path: u.Path}).Path; got != u.Path {
@@ -104,7 +118,7 @@ func FuzzIsCanonicalPath(f *testing.F) {
 func TestCheckHostname(t *testing.T) {
 	label63 := strings.Repeat("a", 63)
 	host253 := strings.Repeat(label63+".", 3) + strings.Repeat("b", 61)
-	for host, want := range map[string]urlform.HostnameRefusal{
+	for host, want := range map[string]urlform.HostnameReason{
 		"localhost":        "",
 		"nyaa.si":          "",
 		"NYAA.si":          "",

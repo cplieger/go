@@ -9,7 +9,8 @@ import (
 )
 
 // Origin is the origin of an http or https URL: its scheme, host and port. Two
-// values are one origin exactly where == says so. The zero value is no origin.
+// values are one origin exactly where == says so. The zero value is no origin,
+// and equals another one: look at the error of ParseOrigin first.
 type Origin struct{ scheme, host, port string }
 
 const (
@@ -17,26 +18,26 @@ const (
 	schemeHTTPS = "https"
 )
 
-// OriginRefusal is why ParseOrigin refuses a value.
-type OriginRefusal string
+// OriginReason is why ParseOrigin refuses a value.
+type OriginReason string
 
 // The refusals an OriginError holds.
 const (
 	// OriginMalformed is a value that is not scheme://host[:port] with http or
 	// https, a host name or an IP address, and a port from 1 to 65535.
-	OriginMalformed OriginRefusal = "malformed"
+	OriginMalformed OriginReason = "malformed"
 	// OriginTrailingDot is a host that ends with a dot, which a browser keeps
 	// and compares.
-	OriginTrailingDot OriginRefusal = "trailing_dot"
+	OriginTrailingDot OriginReason = "trailing_dot"
 	// OriginEmptyLabel is a host with an empty label, such as "a..b".
-	OriginEmptyLabel OriginRefusal = "empty_label"
+	OriginEmptyLabel OriginReason = "empty_label"
 	// OriginNonASCII is a host a browser would send as punycode.
-	OriginNonASCII OriginRefusal = "non_ascii"
+	OriginNonASCII OriginReason = "non_ascii"
 )
 
 // OriginError is ParseOrigin's error, always as the pointer. Its text names the
 // fault and never holds the value.
-type OriginError struct{ Reason OriginRefusal }
+type OriginError struct{ Reason OriginReason }
 
 func (e *OriginError) Error() string {
 	switch e.Reason {
@@ -83,13 +84,13 @@ func OriginOf(u *url.URL) (o Origin, ok bool) {
 	return o, refusal == ""
 }
 
-func originOf(u *url.URL) (Origin, OriginRefusal) {
+func originOf(u *url.URL) (Origin, OriginReason) {
 	o := Origin{scheme: asciiLower(u.Scheme)}
-	if o.scheme != schemeHTTP && o.scheme != schemeHTTPS {
+	if o.scheme != schemeHTTP && o.scheme != schemeHTTPS || u.Opaque != "" {
 		return Origin{}, OriginMalformed
 	}
-	var refusal OriginRefusal
-	if o.host, refusal = originHost(u.Hostname()); refusal != "" {
+	var refusal OriginReason
+	if o.host, refusal = originHost(u.Hostname(), strings.HasPrefix(u.Host, "[")); refusal != "" {
 		return Origin{}, refusal
 	}
 	port := u.Port()
@@ -111,8 +112,12 @@ func originOf(u *url.URL) (Origin, OriginRefusal) {
 
 // originHost is host as a browser writes it in an origin, without the brackets
 // of an IPv6 address.
-func originHost(host string) (string, OriginRefusal) {
-	if ip, err := netip.ParseAddr(host); err == nil {
+func originHost(host string, bracketed bool) (string, OriginReason) {
+	ip, err := netip.ParseAddr(host)
+	if bracketed != (err == nil && ip.Is6()) {
+		return "", OriginMalformed
+	}
+	if err == nil {
 		return browserIP(ip), ""
 	}
 	if !IsASCIIHost(host) {
@@ -153,12 +158,12 @@ func (o Origin) String() string {
 	}
 	host := o.host
 	if strings.Contains(host, ":") {
-		host = "[" + strings.Replace(host, "%", "%25", 1) + "]"
+		host = "[" + host + "]"
 	}
 	if o.port != "" {
 		host += ":" + o.port
 	}
-	return o.scheme + "://" + host
+	return (&url.URL{Scheme: o.scheme, Host: host}).String() // escapes a zone
 }
 
 // Scheme is "http" or "https", "" for the zero value.

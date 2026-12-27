@@ -131,9 +131,15 @@ These checks judge one part that you already hold. They read it once and never r
 | `encoded_separator` | `SegmentEncodedSeparator` | `/a/..%2Fb`, `/a%5Cb`, `/a\b` |
 | `bad_escape` | `SegmentBadEscape` | `/a/%zz` |
 
-`/a/%252e%252e` passes, because a server decodes once and then holds the literal name `%2e%2e`. Cut the query and the fragment first, and pass the escaped path, such as `u.EscapedPath()`. The decoded `u.Path` hides an encoded separator.
+`/a/%252e%252e` passes, because a server decodes once and then holds the literal name `%2e%2e`. `/a/..;/b` passes too, although some Java servers cut a segment at `;`.
 
-`IsCanonicalPath(escapedPath)` also asks for a leading `/` and refuses an empty segment before the last. `http.ServeMux` routes such a path as written, with no redirect, so a check that reads the path and the handler behind it see the same one.
+Pass the escaped path, such as `u.EscapedPath()`, without the query. A byte that no escaped path holds is a `bad_escape`: a space, a control character, `?`, `#` and everything that is not ASCII. The decoded `u.Path` hides an encoded separator.
+
+Publish what you checked, so `u.String()` and not the raw link. A browser trims a raw link and drops tabs before it reads it, and `/a/.. ` with a space at its end is `/a/..` then.
+
+`IsCanonicalPath(u)` says whether `http.ServeMux` has nothing to clean in the path of a request. The path starts with `/`, has no empty segment before the last and nothing that `CheckSegments` refuses. It also refuses a path that Go had to escape anew, such as `/a%2Fb{`: `EscapedPath` gives `/a/b%7B` for it, with a separator nobody sent.
+
+After a yes, compare `u.Path` with the paths you guard, because the mux decodes each segment before it compares. `/%61dmin` is `/admin` for both. The mux can still redirect `/a` to `/a/` when only `/a/` is registered.
 
 ### Host names
 
@@ -157,8 +163,8 @@ A browser reads a host whose last label is a number as an IPv4 address, so a nam
 
 - Letters become lowercase, and port 443 of `https` and port 80 of `http` are dropped.
 - An IPv6 address is written as a browser writes it, so `[::ffff:1.2.3.4]` becomes `[::ffff:102:304]`.
-- A host has to pass `CheckHostname` or be an IP address without a zone.
-- The result compares with `==`, and `String` gives the text a browser sends.
+- A host has to pass `CheckHostname` or be an IP address without a zone. What a punycode label decodes to is not checked, so `xn--a.example` passes although no browser opens it.
+- The result compares with `==`, and `String` gives the text a browser sends. Look at the error first: two refused values are both the zero `Origin`.
 
 The error is an `*OriginError`. Its `Reason` is `malformed`, `trailing_dot`, `empty_label` or `non_ascii`. Its text names the fault and never holds the value, so you can log it and show it.
 

@@ -107,6 +107,7 @@ Refuse a path that can leave its prefix:
 if refusal := urlform.CheckSegments(u.EscapedPath()); refusal != "" {
 	return fmt.Errorf("the path is refused: %s", refusal) // dot_segment, encoded_separator or bad_escape
 }
+link := u.String() // what was checked, not the raw text
 ```
 
 `RawQueryPairs` walks the same query with each value. [How urlform reads a URL](docs/contract.md#query-names-and-values) shows it.
@@ -118,9 +119,9 @@ if refusal := urlform.CheckSegments(u.EscapedPath()); refusal != "" {
 - `Form.NormalizedPath` returns the path a browser resolves, with dot segments removed.
 - `IsASCIIHost`, `FoldHostASCII` and `Domain` with its `Matches` method check host evidence. `EqualASCIIFold` compares a string with a fixed ASCII token, such as a query parameter name.
 - `RawQueryNames` and `RawQueryPairs` walk a raw query without the parsed map.
-- `CheckSegments` returns a `SegmentRefusal` for an escaped path, and `IsCanonicalPath` says whether a server routes it as written.
-- `CheckHostname` returns a `HostnameRefusal` for a host name.
-- `ParseOrigin` and `OriginOf` return an `Origin`, which holds a scheme, a host and a port and compares with `==`. `ParseOrigin`'s error is an `*OriginError`, whose `Reason` is an `OriginRefusal`.
+- `CheckSegments` returns a `SegmentReason` for an escaped path, and `IsCanonicalPath` says whether `http.ServeMux` has nothing to clean in the path of a request.
+- `CheckHostname` returns a `HostnameReason` for a host name.
+- `ParseOrigin` and `OriginOf` return an `Origin`, which holds a scheme, a host and a port and compares with `==`. `ParseOrigin`'s error is an `*OriginError`, whose `Reason` is an `OriginReason`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/urlform).
 
@@ -138,7 +139,7 @@ urlform parses with `net/url` and then applies the browser readings described ab
 
 - IDNA and punycode mapping. A non-ASCII host stays raw so `IsASCIIHost` can refuse it.
 - Percent-encoding normalization.
-- Port range checks. `Port` reports `99999` for `https://host:99999/x`, and the caller checks the range.
+- Port range checks in `Classify`. `Port` reports `99999` for `https://host:99999/x`, and the caller checks the range.
 - Host validation beyond what `net/url` accepts. `Classify` reports the host as it stands, and `CheckHostname` judges it.
 - Control characters inside the string other than tab and newline, which `net/url` rejects.
 - The drive-letter rules of the `file` scheme.

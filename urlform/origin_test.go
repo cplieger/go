@@ -2,6 +2,7 @@ package urlform_test
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -48,7 +49,7 @@ func TestParseOrigin(t *testing.T) {
 }
 
 func TestParseOriginRefuses(t *testing.T) {
-	for raw, want := range map[string]urlform.OriginRefusal{
+	for raw, want := range map[string]urlform.OriginReason{
 		"":                               urlform.OriginMalformed,
 		"/":                              urlform.OriginMalformed,
 		"null":                           urlform.OriginMalformed,
@@ -101,8 +102,8 @@ func TestParseOriginRefuses(t *testing.T) {
 			t.Errorf("ParseOrigin(%q) = %q, %v; want %q", raw, o, err, want)
 			continue
 		}
-		if strings.Contains(err.Error(), "app") {
-			t.Errorf("the refusal %q quotes the value", err)
+		if fixed := (&urlform.OriginError{Reason: want}).Error(); err.Error() != fixed {
+			t.Errorf("ParseOrigin(%q) says %q, want the text of its reason alone, %q", raw, err, fixed)
 		}
 	}
 }
@@ -111,6 +112,7 @@ func TestOriginOf(t *testing.T) {
 	for raw, want := range map[string]string{
 		"https://user:pw@App.example:443/a/b?c=d#e": "https://app.example",
 		"http://[fe80::1%25eth0]:8080/x":            "http://[fe80::1%25eth0]:8080",
+		"http://[fe80::1%25my%20net]/x":             "http://[fe80::1%25my%20net]",
 		"http://my_sonarr:8989/sonarr":              "http://my_sonarr:8989",
 	} {
 		u, err := url.Parse(raw)
@@ -128,6 +130,15 @@ func TestOriginOf(t *testing.T) {
 		}
 		if o, ok := urlform.OriginOf(u); ok || o != (urlform.Origin{}) {
 			t.Errorf("OriginOf(%q) = %q, %v; want none", raw, o, ok)
+		}
+	}
+	for name, u := range map[string]*url.URL{
+		"a name in brackets":             {Scheme: "https", Host: "[app.example]"},
+		"an IPv6 address without them":   {Scheme: "https", Host: "2001:db8::1"},
+		"another authority in its place": {Scheme: "https", Host: "app.example", Opaque: "//evil.example/x"},
+	} {
+		if o, ok := urlform.OriginOf(u); ok {
+			t.Errorf("OriginOf with %s = %q, want none", name, o)
 		}
 	}
 	if o, ok := urlform.OriginOf(nil); ok {
@@ -159,6 +170,9 @@ func FuzzParseOrigin(f *testing.F) {
 		}
 		if of, ok := urlform.OriginOf(u); !ok || of != o {
 			t.Fatalf("OriginOf(%q) = %q, %v; ParseOrigin says %q", raw, of, ok, o)
+		}
+		if _, err := netip.ParseAddr(o.Host()); err != nil && !strings.EqualFold(u.Hostname(), o.Host()) {
+			t.Fatalf("ParseOrigin(%q) has the host %q, net/url reads %q", raw, o.Host(), u.Hostname())
 		}
 		if !strings.HasPrefix(o.String(), o.Scheme()+"://") || strings.ContainsAny(o.Host(), "/@?#%\\") {
 			t.Fatalf("ParseOrigin(%q) = %q with host %q", raw, o, o.Host())
