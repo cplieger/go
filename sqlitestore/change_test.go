@@ -457,6 +457,9 @@ func TestBack_overTwoUpdates(t *testing.T) {
 		t.Fatalf("Back() over two updates error = %v", err)
 	}
 	holdsNow(t, three, "a", "a week of work")
+	if got := earlier(t, three); len(got) != 4 || got[3].Name != all[2].Name {
+		t.Errorf("Earlier() = %+v, want the state itself too, since steps have changed what came back", got)
+	}
 	if err := sqlitestore.Back(t.Context(), three, all[0].Name); !errors.Is(err, sqlitestore.ErrOlder) {
 		t.Errorf("Back() to before an update by the version that updated: %v, want %v", err, sqlitestore.ErrOlder)
 	}
@@ -525,13 +528,33 @@ func TestEarlier_clockThatWasBehind(t *testing.T) {
 	c := config(t, file("app", people...))
 	closed(t, create(t, c))
 	b := backupOf(t, c, "a")
-	next := time.Now().AddDate(1, 0, 0) // the files are of a time that the clock has still to reach
-	if err := os.Chtimes(filepath.Join(c.Dir, "app.db"), next, next); err != nil {
+	live, list := filepath.Join(c.Dir, "app.db"), filepath.Join(c.Dir, "before-1", "files")
+	at := func(p string, when time.Time) {
+		t.Helper()
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, longAgo := time.Now().AddDate(1, 0, 0), time.Now().AddDate(-7, 0, 0)
+	at(live, next) // the files are of a time that the clock has still to reach
+	restore(t, c, b)
+	at(list, longAgo) // as that clock had it
+	holdsNow(t, c, "a")
+	if all := earlier(t, c); len(all) != 1 || !all[0].Until.After(time.Now().AddDate(0, 0, 29)) {
+		t.Errorf("Earlier() while the clock is behind = %+v, want its days not begun", all)
+	}
+	// And then the clock has reached it.
+	text, err := os.ReadFile(list)
+	if err == nil {
+		err = os.WriteFile(list, bytes.Replace(text, []byte(next.Format("2006-")), []byte(next.AddDate(-2, 0, 0).Format("2006-")), 1), 0o600)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	restore(t, c, b)
-	if all := earlier(t, c); len(all) != 1 || all[0].At.Before(next.Add(-time.Second)) {
-		t.Errorf("Earlier() = %+v, want one of %v at the earliest", all, next)
+	at(list, longAgo)
+	holdsNow(t, c, "a")
+	if all := earlier(t, c); len(all) != 1 || time.Since(all[0].At) > time.Minute {
+		t.Errorf("Earlier() once it is right = %+v, want its days to begin now", all)
 	}
 }
 
@@ -576,14 +599,14 @@ func TestOpen_olderUpdatesMakeRoom(t *testing.T) {
 		return all
 	}
 	var disk int64 // what the folders with replaced files and the free room are together
-	taken := func() (n int64) {
-		if err := filepath.WalkDir(one.Dir, func(p string, d fs.DirEntry, err error) error {
+	taken := func(dir string) (n int64) {
+		if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || filepath.Dir(p) == one.Dir {
 				return err
 			}
 			st, err := d.Info()
 			if err == nil {
-				n += st.Size()
+				n += min(st.Size(), st.Sys().(*syscall.Stat_t).Blocks*512)
 			}
 			return err
 		}); err != nil {
@@ -591,27 +614,114 @@ func TestOpen_olderUpdatesMakeRoom(t *testing.T) {
 		}
 		return n
 	}
-	free := func() int64 { return disk - taken() }
+	free := func() int64 { return disk - taken(one.Dir) }
 	testhook.FreeRoom.Store(&free)
 	defer testhook.FreeRoom.Store(nil)
 	st, err := os.Stat(filepath.Join(one.Dir, "accounts.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	disk = taken() // nothing is free, and what the update needs is twice this file
 	if got, all := fmt.Sprint(names()), "[before-3 update before-2 update before-1 restore]"; got != all {
 		t.Fatalf("Earlier() has %s, want %s", got, all)
 	}
-	disk = taken() - 100*st.Size() // and nothing that could go would help
+	disk = taken(one.Dir) - 100*st.Size() // nothing that could go would help
 	if _, err := sqlitestore.Open(t.Context(), four); !errors.Is(err, sqlitestore.ErrNoRoom) {
 		t.Errorf("Open() error = %v, want %v", err, sqlitestore.ErrNoRoom)
 	}
 	if got := len(names()); got != 3 {
 		t.Errorf("there are %d states, want all of them when they do not help", got)
 	}
-	disk = taken() + st.Size() // half of what it needs
+	// Half of what the older update has replaced is missing.
+	disk = taken(one.Dir) + 2*st.Size() - taken(filepath.Join(one.Dir, "before-2"))/2
 	holdsNow(t, four, "a")
 	if got, want := fmt.Sprint(names()), "[before-4 update before-3 update before-1 restore]"; got != want {
 		t.Errorf("Earlier() has %s, want the oldest update's gone and the restore's there: %s", got, want)
 	}
+}
+
+// A file that is lost is not one that never was, even when the only other file goes
+// back to a time before it.
+func TestRestore_besideALostFile(t *testing.T) {
+	one := config(t, file("app", people...))
+	closed(t, create(t, one))
+	b := backupOf(t, one, "a")
+	two := one
+	two.Files = []sqlitestore.File{one.Files[0], file("chats", people...)}
+	s := open(t, two)
+	if err := add(db(t, s, "chats"), "said"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := os.Remove(filepath.Join(two.Dir, "chats.db")); err != nil {
+		t.Fatal(err)
+	}
+	restore(t, two, b)
+	if err := why(t, two, "chats"); !errors.Is(err, sqlitestore.ErrMissing) {
+		t.Errorf("error = %v, want %v", err, sqlitestore.ErrMissing)
+	}
+}
+
+func TestBack_takesAFileAwayThatIsMadeAgain(t *testing.T) {
+	one := config(t, file("app", people...))
+	closed(t, create(t, one))
+	two := one
+	two.Files = []sqlitestore.File{one.Files[0], file("chats", people...)}
+	other := two
+	other.Dir = filepath.Join(t.TempDir(), "sqlite-live")
+	s := create(t, other)
+	var both []sqlitestore.Restoring
+	for _, n := range []string{"app", "chats"} {
+		to := filepath.Join(t.TempDir(), n)
+		if err := errors.Join(add(db(t, s, n), "other"), db(t, s, n).Backup(t.Context(), to)); err != nil {
+			t.Fatal(err)
+		}
+		both = append(both, sqlitestore.Restoring{File: n, Backup: to})
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), two, both...); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Back(t.Context(), two, ""); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, two)
+	want(t, db(t, s, "app"))
+	want(t, db(t, s, "chats"))
+}
+
+func TestBack_pastAStateThatWouldNotDo(t *testing.T) {
+	one := config(t, file("accounts", people...), file("app", people...))
+	closed(t, create(t, one))
+	two := one
+	two.Files = []sqlitestore.File{one.Files[0], file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}
+	s := open(t, two)
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "accounts").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), two, sqlitestore.Restoring{File: "accounts", Backup: to}); err != nil {
+		t.Fatal(err)
+	}
+	// The newest state is one of accounts, which has the same form in both versions.
+	if err := sqlitestore.Back(t.Context(), one, ""); err != nil {
+		t.Fatalf("Back() error = %v", err)
+	}
+	holdsNow(t, one)
+}
+
+func TestOpen_fileThatCameBackDuringTheUpdate(t *testing.T) {
+	one, two, _ := versions(t)
+	closed(t, create(t, one))
+	p := filepath.Join(one.Dir, "app.db")
+	if err := os.Rename(p, p+".away"); err != nil {
+		t.Fatal(err)
+	}
+	two.Files[0] = file("accounts", people[0], sqlitestore.Step{Do: func(context.Context, *sqlitestore.Tx) error { return os.Rename(p+".away", p) }})
+	s := open(t, two)
+	if d, err := s.DB("app"); err == nil {
+		t.Errorf("DB() = %v, want none that lacks the steps", d)
+	}
+	closed(t, s)
+	holdsNow(t, two)
 }

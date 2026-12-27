@@ -34,7 +34,9 @@ type change struct {
 	By    string    `json:"by"`
 	Files []changed `json:"files"`
 	In    string    `json:"in"`             // the folder with the copies
-	From  string    `json:"from,omitempty"` // that of the state that comes back
+	From  string    `json:"from,omitempty"` // that of the state that came back as it was
+	// Behind is when the live files had been written, where that lay ahead of the clock.
+	Behind time.Time `json:"behind,omitzero"`
 }
 
 const byBirth, byUpdate, byRestore, byBack = "birth", "update", "restore", "back"
@@ -63,13 +65,15 @@ func (s *Set) change(x change, do func(copies string) error) error {
 	if err != nil {
 		return err
 	}
-	s.coming = nil
 	for _, f := range x.Files {
-		s.coming = append(s.coming, f.Name)
+		s.coming[f.Name] = !s.goes[f.Name]
 	}
 	x.In = fmt.Sprint(pastName, 1)
 	if len(all) > 0 {
 		x.In = fmt.Sprint(pastName, numberOf(all[0])+1)
+	}
+	if s.wrote.After(time.Now()) {
+		x.Behind = s.wrote
 	}
 	copies := s.in(x.In)
 	list, err := json.Marshal(x)
@@ -100,7 +104,6 @@ func (s *Set) change(x change, do func(copies string) error) error {
 		func() error { return do(copies) },
 		func() error { return syncPath(s.c.Dir) },
 		func() error { return put(bytes.NewReader(list[1:]), filepath.Join(copies, listName)) },
-		func() error { return s.date(filepath.Join(copies, listName)) },
 		func() error { return syncPath(copies) },
 		func() error { return s.turn(off) },
 	)
@@ -139,14 +142,14 @@ func (s *Set) copyAll(files []changed, to string) error {
 	return syncPath(to)
 }
 
-// date sees to it that the time a state is kept begins no earlier than the newest
-// write to the live files: a machine without a battery starts years ago, and once its
-// clock is right the state would be too old at once.
-func (s *Set) date(list string) error {
-	if !s.wrote.After(time.Now()) {
-		return nil
+// date begins the days of a state anew that was replaced under a clock behind the
+// files, once the clock is right: a machine without a battery starts years ago.
+func (s *Set) date(x state) error {
+	now := time.Now()
+	if !x.Behind.IsZero() && x.Behind.Before(now) && x.list.ModTime().Before(x.Behind) {
+		return plain(os.Chtimes(s.in(x.name, listName), now, now))
 	}
-	return plain(os.Chtimes(list, s.wrote, s.wrote))
+	return nil
 }
 
 // lastWrite notes when the live files were written last, before a start does it.
@@ -160,10 +163,10 @@ func (s *Set) lastWrite() error {
 	return err
 }
 
-// enough says whether the disk has room for a change. What an older update has
-// replaced makes room when that helps, the oldest first: with one more update the
-// newest is an older one too.
-func (s *Set) enough(need int64, update bool) error {
+// enough says whether the disk has room for a change. What is spare makes room when
+// that helps, the oldest first. The copies of the last update stay: the one that comes
+// can fail.
+func (s *Set) enough(need int64) error {
 	short := enough(s.c.Dir, need)
 	if !errors.Is(short, ErrNoRoom) {
 		return short
@@ -173,10 +176,7 @@ func (s *Set) enough(need int64, update bool) error {
 		return err
 	}
 	all, _ := s.c.states()
-	all = slices.DeleteFunc(all, func(x state) bool { return x.list == nil || x.By != byUpdate })
-	if !update && len(all) > 0 {
-		all = all[1:]
-	}
+	all = slices.DeleteFunc(all, func(x state) bool { return !x.spare })
 	var goes []string
 	for _, x := range slices.Backward(all) {
 		if free >= need {
@@ -201,7 +201,7 @@ func size(dir string) (n int64) {
 	all, _ := list(dir, func(string) bool { return true })
 	for _, p := range all {
 		if st, err := os.Lstat(p); err == nil {
-			n += st.Size()
+			n += min(st.Size(), taken(st)) // a file system can store it in less
 		}
 	}
 	return n
@@ -317,12 +317,13 @@ func (s *Set) place(from string, f changed, link bool) error {
 	)
 }
 
-// tidy removes copies without a list, what lives on in the files, and what is older
-// than the app wants to keep.
+// tidy removes copies without a list, what is needless, and what is older than the app
+// wants to keep.
 func (s *Set) tidy() error {
 	all, failed := s.c.states()
 	for _, x := range all {
-		if x.list != nil && !x.lives && time.Until(s.c.until(x.list)) > 0 {
+		if x.list != nil && !x.needless && time.Until(s.c.until(x)) > 0 {
+			failed = errors.Join(failed, s.date(x))
 			continue
 		}
 		failed = errors.Join(failed, s.drop(x.name))
@@ -345,17 +346,18 @@ type state struct {
 	change
 	name string
 	list fs.FileInfo // nil when the change was undone or never came to its end
-	// lives says that all of it is in the files: a state that came back, or nothing at
-	// all, as before a birth. What an update has replaced is not, for a step can lose
-	// something, and the next one may be there to repair that.
-	lives bool
+	// needless is a state that came back as it was, and nothing at all, as before a
+	// birth.
+	needless bool
+	// spare makes room when it has to: what an update before the last one has replaced.
+	spare bool
 }
 
 // states reads all of them, the newest first. One that cannot be read is left out,
 // in the error, and no reason to remove another.
 func (c *Config) states() (all []state, failed error) {
 	names, failed := pasts(c.Dir)
-	back := map[string]bool{}
+	updated, back := false, map[string]bool{}
 	for _, name := range names {
 		x := state{name: name}
 		p := filepath.Join(c.Dir, name, listName)
@@ -370,8 +372,9 @@ func (c *Config) states() (all []state, failed error) {
 		}
 		if x.list != nil {
 			nothing := !slices.ContainsFunc(x.Files, func(f changed) bool { return !f.New })
-			x.lives = back[name] || x.By != byUpdate && nothing
-			back[x.From] = true
+			x.needless = back[name] || x.By != byUpdate && nothing
+			x.spare = x.By == byUpdate && updated
+			updated, back[x.From] = updated || x.By == byUpdate, true
 		}
 		all = append(all, x)
 	}
@@ -398,9 +401,14 @@ func numberOf(name string) int {
 	return n
 }
 
-// until is when what a change has replaced goes.
-func (c *Config) until(list fs.FileInfo) time.Time {
-	return list.ModTime().Add(cmp.Or(c.KeepOld, keepOld))
+// until is when what a change has replaced goes. As long as its time is one of a clock
+// that was behind, its days have not begun.
+func (c *Config) until(x state) time.Time {
+	from := x.list.ModTime()
+	if from.Before(x.Behind) {
+		from = time.Now()
+	}
+	return from.Add(cmp.Or(c.KeepOld, keepOld))
 }
 
 // Past is a state of some files that a change has replaced.
@@ -421,10 +429,10 @@ func Earlier(c Config) (all []Past, err error) {
 	// Without a start since a power cut, a change can still be undone.
 	cut, _ := readList(filepath.Join(c.Dir, markName))
 	for _, x := range states {
-		if x.list == nil || x.lives || x.name == cut.In || time.Until(c.until(x.list)) <= 0 { // the next start removes it
+		if x.list == nil || x.needless || x.name == cut.In || time.Until(c.until(x)) <= 0 { // the next start removes it
 			continue
 		}
-		e := Past{Name: x.name, By: x.By, At: x.list.ModTime(), Until: c.until(x.list)}
+		e := Past{Name: x.name, By: x.By, At: x.list.ModTime(), Until: c.until(x)}
 		for _, f := range x.Files {
 			e.Files = append(e.Files, f.Name)
 		}
@@ -476,18 +484,21 @@ func Back(ctx context.Context, c Config, name string) error {
 	if err != nil {
 		return errors.Join(err, failed)
 	}
-	if err := s.othersFit(ctx, past.Files); err != nil {
-		return err
-	}
-	x := change{By: byBack, From: name}
+	x := change{By: byBack}
+	asItWas := true
 	for _, f := range past.Files {
 		here, bad, err := s.settled(ctx, f.Name)
 		if err != nil {
 			return err
 		}
 		x.Files = append(x.Files, changed{Name: f.Name, New: !here, Bad: bad != nil})
+		s.goes[f.Name] = f.New
+		asItWas = asItWas && s.whole(ctx, name, f)
 	}
-	return s.change(x, func(copies string) error { return s.bring(ctx, past, x, copies) })
+	if asItWas { // else a step changes it, and can lose something
+		x.From = name
+	}
+	return s.change(x, func(copies string) error { return s.bring(ctx, name, past, x, copies) })
 }
 
 // choose finds the state of a name, or without one the newest that is of no newer
@@ -500,7 +511,7 @@ func (s *Set) choose(ctx context.Context, all []Past, name string) (string, chan
 		}
 		x, err := readList(s.in(p.Name, listName))
 		if err == nil {
-			err = s.notNewer(ctx, p.Name, x.Files)
+			err = inOrder(func() error { return s.notNewer(ctx, p.Name, x.Files) }, func() error { return s.othersFit(ctx, x.Files) })
 		}
 		if name == "" && errors.Is(err, ErrNewer) {
 			none = err
@@ -509,6 +520,15 @@ func (s *Set) choose(ctx context.Context, all []Past, name string) (string, chan
 		return p.Name, x, err
 	}
 	return "", change{}, none
+}
+
+func (s *Set) whole(ctx context.Context, name string, f changed) bool {
+	i := slices.IndexFunc(s.c.Files, func(o File) bool { return o.Name == f.Name })
+	if f.New || f.Bad || i < 0 {
+		return true
+	}
+	steps, _, err := s.current(ctx, s.in(name, f.Name+".db"), s.c.Files[i])
+	return err == nil && steps
 }
 
 func (s *Set) notNewer(ctx context.Context, name string, files []changed) error {
@@ -549,9 +569,10 @@ func (s *Set) othersFit(ctx context.Context, come []changed) error {
 
 // bring puts the files of the state before in their places. x has those of today in
 // the same order.
-func (s *Set) bring(ctx context.Context, past, x change, copies string) error {
+func (s *Set) bring(ctx context.Context, from string, past, x change, copies string) error {
 	for n, f := range past.Files {
-		if err := s.place(x.From, f, f.Bad); err != nil {
+		// SQLite syncs the folder when it opens the file, and is silent when that fails.
+		if err := inOrder(func() error { return s.place(from, f, f.Bad) }, func() error { return syncPath(s.c.Dir) }); err != nil {
 			return err
 		}
 		if f.New || f.Bad { // a bad one was so before, and a person wants it back
@@ -589,6 +610,7 @@ func (s *Set) bringOne(ctx context.Context, f File, today string, updated bool) 
 	if err != nil {
 		return err
 	}
+	s.witness(ctx, today)
 	of := func(p Part) hook { return p.WentBack }
 	return with(ctx, p, writing, func(c *conn) error {
 		h, _, err := readParts(ctx, c)
@@ -608,6 +630,21 @@ func (s *Set) bringOne(ctx context.Context, f File, today string, updated bool) 
 			},
 			func() error { return c.settle(ctx) },
 		)
+	})
+}
+
+// witness takes the names of the set's files from the file of today, which may be the
+// only one that still knows of a lost one.
+func (s *Set) witness(ctx context.Context, today string) {
+	if today == "" {
+		return
+	}
+	_ = with(ctx, today, reading, func(c *conn) error { // one that cannot be read knows nothing
+		_, in, err := readParts(ctx, c)
+		for _, name := range in.all {
+			s.coming[name] = !s.goes[name]
+		}
+		return err
 	})
 }
 

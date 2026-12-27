@@ -57,7 +57,8 @@ type Set struct {
 	moved string // a file a person says was moved here
 	// logGone says that another program has carried its log into it.
 	logGone bool
-	coming  []string         // the files that the change under way makes or changes
+	coming  map[string]bool  // the files that are there after the change under way, or were lost before
+	goes    map[string]bool  // those it takes away
 	left    map[string]error // the files an update had to leave out, and why
 	wrote   time.Time        // the newest write to the live files, by whatever clock
 
@@ -105,7 +106,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if reach != nil {
 		c.log().Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
 	}
-	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}}
+	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
 	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, "lock"))
@@ -276,8 +277,19 @@ func (s *Set) update(ctx context.Context) error {
 		files = slices.DeleteFunc(files, func(f changed) bool { return f.Name == bad.name })
 	}
 	s.c.log().Info("sqlitestore.update.done", "version", s.c.Version)
-	return s.openAll(ctx)
+	if err := s.openAll(ctx); err != nil {
+		return err
+	}
+	for name, d := range s.dbs { // one that could not be read a moment ago has missed the update
+		if d.behind {
+			delete(s.dbs, name)
+			s.errs[name] = errors.Join(errMissed, d.close(ctx))
+		}
+	}
+	return nil
 }
+
+var errMissed = errors.New("sqlitestore: this file has still to go through the update, with the next start")
 
 // makeRoom closes the files that will change and sees whether the disk holds
 // their copies.
@@ -299,7 +311,7 @@ func (s *Set) makeRoom(ctx context.Context, files []changed) error {
 		}
 		need += 2 * st.Size() // the copy, and the file written anew at worst
 	}
-	return s.enough(need, true)
+	return s.enough(need)
 }
 
 // fileError is damage that shows only while a file is read or changed as a whole.

@@ -274,7 +274,7 @@ func (s *Set) note(ctx context.Context, c *conn, f File) (err error) {
 	}
 	for _, o := range s.c.Files {
 		here, e := exists(s.path(o.Name))
-		if err = errors.Join(err, e); here || slices.Contains(s.coming, o.Name) { // the next start makes one that never was
+		if err = errors.Join(err, e); here && !s.goes[o.Name] || s.coming[o.Name] { // the next start makes one that never was
 			err = errors.Join(err, c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name))
 		}
 	}

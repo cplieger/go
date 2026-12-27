@@ -54,6 +54,7 @@ The files that a change replaces stay in the live folder, in `before-1`, `before
 - When an update or a restore needs room, copies of older updates go first, the oldest before the others. What a person has replaced never goes for that.
 - A state that came back is in the files again, so its copy goes.
 - A change that only brings files, such as a restore on an empty server, has replaced nothing.
-- An older state goes through the steps it lacks, as a backup does.
+- An older state goes through the steps it lacks, as a backup does. Its own copy stays then, because a step can lose something.
+- When the clock of the machine was behind while something was replaced, the 30 days begin once it is right.
 
 These files take room on the disk, and they hold what was deleted since. Whoever wants that gone deletes such a folder while your app is stopped, but never while the file `changing` is there: then a change is only half done, and the folder has the whole files.

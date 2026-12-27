@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
@@ -52,6 +53,14 @@ func room(dir string) (int64, error) {
 		return 0, err
 	}
 	return int64(min(s.Bavail, 1<<40)) * s.Bsize, nil //nolint:gosec // bounded
+}
+
+// taken is what a file takes on the disk.
+func taken(st fs.FileInfo) int64 {
+	if sys, is := st.Sys().(*syscall.Stat_t); is {
+		return sys.Blocks * 512
+	}
+	return st.Size()
 }
 
 // enough says whether a disk has room for so many bytes.
