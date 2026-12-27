@@ -223,10 +223,10 @@ func work(job, dir, ack string, from int) error {
 		return nil, err
 	}
 	if job == "restore" {
-		r := sqlitestore.Restoring{File: "app", Backup: filepath.Join(dir, "backups", "0.db")}
-		if err := sqlitestore.Restore(ctx, version(dir, 1), r); err != nil {
+		both := []sqlitestore.Restoring{{File: "app", Backup: filepath.Join(dir, "backups", "0.db")}, {File: "accounts", Backup: filepath.Join(dir, "backups", "accounts.db")}}
+		if err := sqlitestore.Restore(ctx, version(dir, 1), both...); err != nil {
 			fmt.Fprintln(os.Stderr, "restore:", err)
-			if err := sqlitestore.Restore(ctx, version(dir, 1), r); err != nil {
+			if err := sqlitestore.Restore(ctx, version(dir, 1), both...); err != nil {
 				return err
 			}
 		}
@@ -789,15 +789,17 @@ func failing(t *testing.T, job, fault, lasts string) {
 	t.Logf("%d runs with a failing call, %d power cuts after it", runs, all)
 }
 
-// saved makes the folder of the backups, with one of the state after n saves.
+// saved makes the folder of the backups, with one of each file after n saves.
 func saved(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.Mkdir(filepath.Join(dir, "backups"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	s := open(t, version(dir, 1))
-	if err := db(t, s, "app").Backup(t.Context(), filepath.Join(dir, "backups", "0.db")); err != nil {
-		t.Fatal(err)
+	for file, name := range map[string]string{"app": "0.db", "accounts": "accounts.db"} {
+		if err := db(t, s, file).Backup(t.Context(), filepath.Join(dir, "backups", name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	closed(t, s)
 }
@@ -846,13 +848,10 @@ func restored(r *recording, at, n int, dir string) error {
 	if err := errors.Join(e1, e2); err != nil {
 		return err
 	}
-	switch {
-	case accounts != model("accounts", n+3):
-		return fmt.Errorf("the other file holds %.200s", accounts)
-	case app == model("app", n), app == model("app", n+3) && r.told("done", at) == 0:
+	if accounts == model("accounts", n) && app == model("app", n) || accounts == model("accounts", n+3) && app == model("app", n+3) && r.told("done", at) == 0 {
 		return nil
 	}
-	return fmt.Errorf("the restored file holds %.200s", app)
+	return fmt.Errorf("the restored files hold %.200s and %.200s", accounts, app)
 }
 
 func TestPowerCut_restore(t *testing.T) {

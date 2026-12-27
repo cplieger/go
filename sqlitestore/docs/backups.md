@@ -19,7 +19,7 @@ Put your backups beside the live folder, never into it. While a backup is made, 
 
 ## Restoring
 
-`Restore` puts a backup in the place of a file while the set is closed. It does this:
+`Restore` puts a backup in the place of a file while the set is closed. Give it one for each file that has to come back: it takes all of them or none. For each it does this:
 
 1. It refuses a file that was copied while an app ran, and a backup of another file.
 2. It keeps the file of today in `before`, so `Back` returns to it.
@@ -32,4 +32,4 @@ Use `Part.Restored` for what only today's file has: keys to other services, or w
 
 When the file of today is damaged, or has not gone through the steps of this version, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on.
 
-A power cut during `Restore` leaves the old file or the new one.
+A power cut during `Restore` leaves the old files or the new ones, never one of each.
