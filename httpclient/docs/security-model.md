@@ -101,6 +101,22 @@ client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, httpclient.T
 - A missing or unreadable file names the operating system's reason, such as `<setting>: cannot read the CA file: no such file or directory`. `errors.Is` matches `fs.ErrNotExist` or `fs.ErrPermission`.
 - A file holding no certificate is refused at once: `<setting>: the CA file holds no PEM certificate`, matching `ErrNoCertsInPEM`.
 
+### A connection that carries a key
+
+`CredentialTransport` builds the transport for a client that sends a key with every request:
+
+```go
+transport, err := httpclient.CredentialTransport(httpclient.CredentialConfig{
+	CAPEM:         caPEM, // nil trusts the system's certificates
+	Proxy:         proxy, // nil dials direct
+	HeaderTimeout: 30 * time.Second,
+})
+```
+
+It speaks TLS 1.2 or later. It also closes a gap in Go: with `GODEBUG=http2debug=1` in its environment, a program logs the headers of every HTTP/2 request, and your key is one of them. The transport reads that setting as the program was started with it, and then speaks HTTP/1.1 only. It does the same where it cannot read it, such as in a container without `/proc`.
+
+Over plain HTTP a key can be read on the way. `CleartextCredentialRisk(url)` answers whether that is so: true for `http` to anything but this machine or a name without a dot, such as a container's. Write one warning at the start with it, in your own words, and name the setting and not the address.
+
 ### Test certificates
 
 The `github.com/cplieger/go/httpclient/v2/certtest` package makes throwaway self-signed CA material for tests of code that uses `CATransport`. Only `_test.go` files import it, so its certificate code never reaches a production binary.
