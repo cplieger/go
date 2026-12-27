@@ -2,6 +2,7 @@ package httpwire
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -46,6 +47,16 @@ func init() {
 			out[i] = fmt.Sprintf("at %q: %s (%s)", path, cmp.Or(message, "The value's type refuses it."), f.Code)
 		}
 		return out
+	}
+	wirelink.Unfilled = func(t reflect.Type, body []byte, asked bool) string {
+		v := reflect.New(t)
+		if !holdsOffers(t) || json.Unmarshal(body, v.Interface()) != nil {
+			return ""
+		}
+		if o := unfilled(v.Elem(), asked); o != nil {
+			return o.String()
+		}
+		return ""
 	}
 	wirelink.BinderOnly = binderOnly
 	wirelink.Admitted = func(v any) (any, bool) {

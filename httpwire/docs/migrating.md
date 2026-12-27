@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## An answer can say what can be done with a thing now
+
+Nothing changes for an API that does not use it. `Offers`, `Offer`, `OffersOf`, `OfferOf`, `ErrNotOffered`, `OfferEnds` and `AskOffers` are new, and so is `httpwiretest.Offers` ([What can be done with a thing now](binder.md#what-can-be-done-with-a-thing-now)). Generate with the wiregen version that names them.
+
 ## An API has a version number in place of a fingerprint
 
 ### Source

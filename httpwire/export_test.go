@@ -88,3 +88,7 @@ func SetKeyedCaps(a *API, perCred, all int) { a.idem.perCred, a.idem.all = perCr
 
 // SealerOf answers the sealer a's cursors and handles are sealed under.
 func SealerOf(a *API) *sealed.Sealer { return a.sealer }
+
+// UnfilledOffers reports whether body, an answer, leaves out Offers that
+// OffersOf had to fill.
+func UnfilledOffers(body any) bool { return unfilled(reflect.ValueOf(body), false) != nil }

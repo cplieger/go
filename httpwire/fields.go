@@ -1029,7 +1029,7 @@ func refusalProblems(t reflect.Type, v visits) []string {
 			return append(out, p)
 		}
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideRead), refusalProblem(t), badNameProblem(t, jsonshape.SideRead), ambiguousProblem(t), decodeProblem(t, jsonshape.SideRead), unionProblem(t, jsonshape.SideRead), ownJSONProblem(t, jsonshape.SideRead),
+			cycleProblem(t, jsonshape.SideRead), refusalProblem(t), badNameProblem(t, jsonshape.SideRead), ambiguousProblem(t), decodeProblem(t, jsonshape.SideRead), unionProblem(t, jsonshape.SideRead), ownJSONProblem(t, jsonshape.SideRead), offerProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -1052,7 +1052,7 @@ func answerProblems(t reflect.Type, v visits) []string {
 		// addressProblem covers, so the embedding check judges the selected
 		// writer alone.
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), badNameProblem(t, jsonshape.SideWrite), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), addressProblem(t),
+			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), badNameProblem(t, jsonshape.SideWrite), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), offerProblem(t), addressProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -1114,11 +1114,19 @@ func reached(t reflect.Type, side jsonshape.Side) []reflect.Type {
 }
 
 // stored is the types encoding/json carries t's values through on side:
-// its JSON members' types (jsonshape.Select), its element type and a Null's
-// T; none for another type with its own form on side, or for a byte slice
+// its JSON members' types (jsonshape.Select), its element type, a Null's T
+// and what each of an Offers' offers holds; none for another type with its own form on side, or for a byte slice
 // crossing as base64 (isBytes), whose element never crosses by itself
 // (byteElemProblems). A map's key crosses as a name (keyProblems).
 func stored(t reflect.Type, side jsonshape.Side) []reflect.Type {
+	if rows, _ := offerRowsOf(t); rows != nil {
+		// Offers' methods carry what each offer holds as encoding/json does.
+		out := make([]reflect.Type, len(rows))
+		for i := range rows {
+			out[i] = rows[i].Holds
+		}
+		return out
+	}
 	if elem, ok := nullElem(t, side); ok {
 		// Null[T]'s methods carry T as encoding/json carries it.
 		return []reflect.Type{elem}

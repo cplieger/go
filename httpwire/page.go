@@ -380,7 +380,11 @@ var (
 	}()
 )
 
-func pageIndex(t reflect.Type) ([]int, bool) {
+func pageIndex(t reflect.Type) ([]int, bool) { return embedIndex(t, pageType) }
+
+// embedIndex is the index of the want that t, a Query type, embeds at any
+// depth.
+func embedIndex(t, want reflect.Type) ([]int, bool) {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil, false
 	}
@@ -388,10 +392,10 @@ func pageIndex(t reflect.Type) ([]int, bool) {
 		if !textEmbeds(&f) {
 			continue
 		}
-		if f.Type == pageType {
+		if f.Type == want {
 			return f.Index, true
 		}
-		if sub, ok := pageIndex(f.Type); ok {
+		if sub, ok := embedIndex(f.Type, want); ok {
 			return append(slices.Clip(f.Index), sub...), true
 		}
 	}
