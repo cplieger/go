@@ -31,7 +31,7 @@ This section is the one statement of the rules the draws keep and of their limit
 - A `json:",string"` field draws its value as encoding/json writes it inside the string: an integer's decimal text within its kind's range and `Range`, a `json.Number`'s number text by the JSON grammar, and a float's, string's, enum member's or bool's JSON encoding.
 - A `json.RawMessage` is any JSON value, except that a request never sends a pointer member's `null`, which the binder reads as absent and refuses.
 - A slice or a map is a small collection over its element's arbitrary. A slice draws within its `Count`. A set (`Set()`) draws distinct items by construction, within its `Count` and no more of them than its element has values: a bool's two and an enum's members as a subset; an integer within its `Range` or a text within its `Bytes` as its own draws, topped up to the drawn length with the lowest values in the element's order the draws missed, so a set at its capacity draws every member.
-- A map key is any string, unless its type names a domain: a registered enum's values, or text within its `Bytes`. An integer key with no `AppendText` or `MarshalText` is the decimal text of an integer within its kind and `Range`, drawn as a bigint, as encoding/json writes it.
+- A map key is any string, unless its type names a domain: a registered enum's values, text within its `Bytes`, or the instants of a `time.Time`. An integer key with no `AppendText` or `MarshalText` is the decimal text of an integer within its kind and `Range`, drawn as a bigint, as encoding/json writes it.
 - A union draws from any of its cases, the tag fixed to the case's value. In a request, a case sends its typed payload as its case struct's member reads it, so a member with no pointer and no omit option is always sent. A member the union holds as raw JSON and a case types otherwise draws, in a request, as that case's member decodes, such as a quoted number or a struct's request form; where wiregen cannot plan that member, `Generate` refuses the registry with arbitraries on ([What Generate refuses](type-mapping.md#what-generate-refuses)).
 
 Limits: these draws can still be refused, and a property test filters or skips them.
@@ -39,7 +39,7 @@ Limits: these draws can still be refused, and a property test filters or skips t
 - A key or value type with its own `UnmarshalText` may refuse text within its declared domain, and two keys that decode to one value make a duplicate key.
 - A drawn body can pass a row's `MaxBody`, such as a text drawn at the top of a large `Bytes`, which the binder refuses with `413`. A `Bytes` end past 536,870,888 bytes, the longest string V8 holds, makes a draw at that end throw `RangeError`.
 - A slice or a set draws at least its `Count`'s least items, so a large least makes every draw that long, and one past what a JavaScript array or `Set` holds makes every draw fail.
-- The generated types and document state neither a text key's domain nor a raw member's case type: such a key is a `string` and such a member `unknown` in TypeScript, and both are unconstrained in the document.
+- Except for a `time.Time` key, whose schema the document gives as `propertyNames`, the generated types and document state neither a text key's domain nor a raw member's case type: such a key is a `string` and such a member `unknown` in TypeScript, and both are unconstrained in the document.
 
 ## Properties of the module
 

@@ -34,9 +34,9 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 ### Source
 
 1. Before a client's spelling of an instant changes, let any pending `Keyed` write it made finish, since its replay must carry the same bytes.
-2. This release requires httpwire v1.0.0-dev.92: take it first and do its steps ([httpwire's migration](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-timetime-crosses-in-one-grammar-the-one-go-writes)). Make every program that writes a `time.Time` your server reads write the text Go's writer gives.
+2. This release builds on httpwire v1.0.0-dev.101. The grammar came with v1.0.0-dev.92: do the steps of its migration first ([httpwire's migration](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-timetime-crosses-in-one-grammar-the-one-go-writes)). Make every program that writes a `time.Time` your server reads write the text Go's writer gives.
 3. When a `time.Time` crosses, `validators.gen.ts` imports `parseInstant` from `@cplieger/httpwire`, so install a release of that package that exports it, 1.0.0-dev.85 or later. A registry with no `time.Time` imports nothing new.
-4. `Generate` refuses a type other than `time.Time` wherever httpwire's binder reads or writes it through a method of `time.Time`'s, promoted through embedded values, such as `struct{ time.Time }`. That covers a path or query argument, a query list's item, a header, a member, an item, a map value and a map key. httpwire's binder holds its text to the instant grammar, which wiregen plans for `time.Time` alone. Use `time.Time` or an alias of it ([What Generate refuses](type-mapping.md#what-generate-refuses)).
+4. `Generate` refuses a type other than `time.Time` wherever httpwire's binder reads or writes it through a method of `time.Time`'s, promoted through embedded values, such as `struct{ time.Time }`. That covers a path or query argument, a query list's item, a header, a member, an item, a map value and a map key. A member a union holds as a `json.RawMessage` stays unchecked here, as before. httpwire's binder holds its text to the instant grammar, which wiregen plans for `time.Time` alone. Use `time.Time` or an alias of it ([What Generate refuses](type-mapping.md#what-generate-refuses)).
 5. The validators module exports `checkInstant` and `checkInstantKeys`, so a registered type's TypeScript name can no longer be either. Rename one that is.
 
 ### Wire
@@ -48,7 +48,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 ### Client
 
 1. The generated decoders check every `time.Time` an answer carries, a map key's name included, with `checkInstant`, and throw on any other text. The value they return is the text as sent, every fraction digit kept.
-2. `request()` answers `undefined`, and the generated function `invalid`, with nothing sent, for a `time.Time` that `parseInstant` refuses. That holds in a body member, list item, map value or key, union case member, path or query argument, query list item or header. `Date.prototype.toISOString()` for a year from 0 to 9999 passes, and so does Go's writer for a year from 0 to 9999 and an offset within ±23:59.
+2. `request()` answers `undefined`, and the generated function `invalid`, with nothing sent, for a `time.Time` that `parseInstant` refuses. That holds in a body member, list item, map value or key, union case member, path or query argument, query list item or header. The one exception is a member a union holds as a `json.RawMessage`, other than its typed payload. It stays `unknown`, and only the server checks it. `Date.prototype.toISOString()` for a year from 0 to 9999 passes, and so does Go's writer for a year from 0 to 9999 and an offset within ±23:59.
 
 ## A method with type parameters under a name wiregen reads is refused
 
