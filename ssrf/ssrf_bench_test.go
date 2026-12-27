@@ -33,7 +33,7 @@ import (
 //   - IsPublicAddr is allocation-free on every address class this library
 //     distinguishes: public and blocked, v4 and v6, each RFC 1918 range, every
 //     embedded-IPv4 wrapper (6to4, NAT64, Teredo with its recursive re-check,
-//     IPv4-compatible), a zone-bearing literal, and the zero Addr. The seven
+//     the refused IPv4-compatible form), a zone-bearing literal, and the zero Addr. The seven
 //     series the tracker already watches are a sample of that set;
 //     [publicAddrClasses] is the whole of it.
 //   - The net.Dialer Control hook's ACCEPT path is allocation-free too, and no
@@ -310,13 +310,12 @@ var publicAddrClasses = map[string]netip.Addr{
 // them: IsPublicHost takes a host, and a bracketed form is refused, so it cannot
 // witness the accept path this map feeds.
 var publicHostIPLiterals = map[string]string{
-	"bare_public_v4":         "93.184.216.34",
-	"bare_public_v6":         "2606:4700:4700::1111",
-	"mapped_public_v4":       "::ffff:93.184.216.34",
-	"public_6to4_embed":      "2002:0808:0808::1",
-	"public_nat64_embed":     "64:ff9b::8.8.8.8",
-	"public_teredo":          "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
-	"public_ipv4_compatible": "::8.8.8.8",
+	"bare_public_v4":     "93.184.216.34",
+	"bare_public_v6":     "2606:4700:4700::1111",
+	"mapped_public_v4":   "::ffff:93.184.216.34",
+	"public_6to4_embed":  "2002:0808:0808::1",
+	"public_nat64_embed": "64:ff9b::8.8.8.8",
+	"public_teredo":      "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
 }
 
 // controlAcceptClasses is every address class the Control hook ADMITS, across

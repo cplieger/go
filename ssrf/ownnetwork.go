@@ -3,13 +3,17 @@ package ssrf
 import (
 	"net"
 	"net/netip"
+	"slices"
 )
 
 // interfaceAddrs is a variable so that a test can be in another network.
 var interfaceAddrs = net.InterfaceAddrs
 
 // defaultPolicy is the address policy without [WithAddressPolicy].
-func defaultPolicy(addr netip.Addr) bool { return isPublicAddr(addr) && !ownNetwork(addr) }
+func defaultPolicy(addr netip.Addr) bool {
+	inner, n := carriedIPv4(addr)
+	return isPublicAddr(addr) && !ownNetwork(addr) && !slices.ContainsFunc(inner[:n], ownNetwork)
+}
 
 // ownNetwork reports whether addr is an address of this machine, or lies in an
 // IPv6 network it is part of. At home every device has a public IPv6 address,

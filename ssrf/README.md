@@ -109,7 +109,7 @@ The transport checks the destination as on a direct connection, then asks the pr
 
 ## Unsupported by design
 
-ssrf has no IP allow or deny lists beyond `WithAddressPolicy`, no hostname allowlist, no Happy Eyeballs fast connect and no response size limit. It also has no blanket `2001::/23` block, no ISATAP unwrapping, no built-in DNS-over-HTTPS resolver and no allow-every-port option. [Unsupported by design](docs/non-goals.md) gives the reason for each and what to use instead.
+ssrf has no IP allow or deny lists beyond `WithAddressPolicy`, no hostname allowlist, no Happy Eyeballs fast connect and no response size limit. It also has no ISATAP unwrapping, no built-in DNS-over-HTTPS resolver and no allow-every-port option. [Unsupported by design](docs/non-goals.md) gives the reason for each and what to use instead.
 
 ## Credits
 
