@@ -182,7 +182,7 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 
 // buildHeaderAPI builds tb over doc, swap replacing the bindings it names.
 func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Binding) (*headerAPI, error) {
-	h := &headerAPI{version: httpwire.WireVersion(doc), store: newMemStore()}
+	h := &headerAPI{version: "1.0", store: newMemStore()}
 	binds := h.bindings()
 	maps.Copy(binds, swap)
 	var bs []httpwire.Binding
@@ -447,7 +447,7 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, runs := build(t)
-			version := httpwire.WireVersion(headerDoc(t))
+			version := "1.0"
 			act := func(as string) *httptest.ResponseRecorder {
 				return answer(api, keyedRequest(http.MethodPost, "/api/agent/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod", "Wire-Version", version))
 			}

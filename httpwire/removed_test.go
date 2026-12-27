@@ -278,8 +278,7 @@ func TestSchemaInterpreterIsGone(t *testing.T) {
 	}
 }
 
-// Wire-Version hashes the committed bytes, so nothing normalizes a document
-// first.
+// Nothing reads the document's content, so nothing normalizes it first.
 func TestWireVersionNormalFormIsGone(t *testing.T) {
 	declared := packageDecls(t)
 	for _, name := range []string{

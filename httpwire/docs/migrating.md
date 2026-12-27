@@ -2,6 +2,22 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## An API has a version number in place of a fingerprint
+
+### Source
+
+1. `Table.Version` is new, an `APIVersion{Major, Minor}` whose zero value is 1.0. Raise it by the rules of [The version of an API](api-version.md).
+2. `WireVersion(doc)` is removed. Use the table's `Version` where you sent or compared it, such as in a test or a Go client: `api.Table().Version.String()`. An app with a change feed takes the `sse` version whose migration steps name this number in the same update, since the feed's `listening` frame carries it too. A generator that marks a reference page takes `DocumentDigest(doc)`, and the page's tag is now `document-digest`.
+3. `DescriptionAdapter` has a fourth row, `document.version`, at `/version` under the table's `Prefix`. Mount or skip it in the `AdapterUse`. An app with a row of its own at that path gives it up, or moves what else it answered to another path.
+4. An app that tells its installed client which release to fetch passes `WithAppVersion("v1.2.0")`.
+5. A type with `Values` may declare `Open() bool`, for a list whose values will grow in answers ([The version of an API](api-version.md)). A type that has a method of this name and signature for another purpose renames it.
+
+### Wire
+
+1. `Wire-Version` is `3.4` in place of 16 hex characters, and a version is served by every later one with the same first number. A write for a version that is served runs; before, any change to the document refused it.
+2. A write with an `Idempotency-Key` whose version the API no longer serves gets its kept answer, or `wire_mismatch` when there is none. A resend across this update gets no kept answer: with the old form of `Wire-Version` it answers `wire_mismatch`, and from a rebuilt client `idempotency_key_reused`. Neither says whether the first request ran, so read its result before you send it under a new key.
+3. This update itself breaks once every client that sends or compares `Wire-Version`. Regenerate the document, the reference and the clients, deploy server and client together, and say in the release note that an open page has to be reloaded by hand: a page of the version before does not know the new form.
+
 ## Derive finds three more mistakes, and a producer gets its row's parts
 
 ### Source
