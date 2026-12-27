@@ -98,6 +98,24 @@ The transport's default policy retries an error `IsTransient` accepts and a stat
 
 `Do` never sees the request, so whether repeating it is safe is your decision. Around a POST or another non-idempotent request, `Do` repeats what `IsTransient` accepts, and a server that failed after reading the request may already have applied it (RFC 9110 section 9.2.2). Return `Permanent(err)` for a failure you must not repeat, or send the request through the transport, which checks the method and the `Idempotency-Key` header.
 
+## Did a failed write ever leave?
+
+A write that failed may have run: the server can have read it and then lost the connection. `Unsent(err)` answers true when the error proves the opposite, so that you can send the write again without running it twice:
+
+```go
+if err != nil && !httpclient.Unsent(err) {
+	return fmt.Errorf("the change may have been made: %w", err)
+}
+```
+
+It is true where no connection came about, such as a name that does not resolve, a refused connection or a certificate you do not trust, and where a connection broke before the first header was written. False means only that the write may have left.
+
+- The retrying transport gives each of its errors that answer. Over several tries it is true only when none of them left.
+- For a client without retries, wrap its transport in `WitnessSend`. A transport that is not net/http's and does not report to `httptrace` proves nothing, and the answer is then false.
+- After a redirect the answer is false, since a server has answered the first request.
+- When your context ended while the request had a connection, the answer is false too. HTTP/2 may still be sending the request at that moment.
+- `Do` and `GetBytes` return the error of the last try, so there the answer speaks for that try alone.
+
 ## Waits and Retry-After
 
 The wait before the next attempt is a random time between half and all of the current delay, which starts at `BaseDelay` and doubles after each retry. This is equal jitter, the only strategy httpclient provides.

@@ -424,12 +424,19 @@ func tunnelShape(err error) bool {
 // its timeoutError (a ResponseHeaderTimeout over HTTP/1, an
 // http.Client.Timeout) or HTTP/2's httpError that answered a timeout, at the
 // top or under one *url.Error, and never an error that came with a response,
-// which a redirect hook returned.
-func readTrip(ctx context.Context, err error, responded bool) failure {
+// which a redirect hook returned. unsent is the witness's answer, and left whether a
+// try before this one may have reached the server.
+func readTrip(ctx context.Context, err error, responded, unsent, left bool) failure {
 	c := newCapture(true)
 	root := c.read(err)
 	if !responded && ctx.Err() == nil && c.roundTripTimeoutAtTop() {
 		root = c.over(&root, AttemptTimeout(err))
+	}
+	switch {
+	case unsent && !left:
+		root = c.over(&root, &sendError{Err: err})
+	case left && root.f.found&foundUnsent != 0: // a witness below this transport
+		root = c.over(&root, &sendError{Err: err, left: true})
 	}
 	view := c.record().view(root.at)
 	return failure{err: view, view: view, f: root.f}
@@ -711,7 +718,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 		r.status, r.retryAfter = resp.StatusCode, min(raw, RetryAfterCap)
 	}
 	if err != nil {
-		a := readTrip(ctx, err, resp != nil)
+		a := readTrip(ctx, err, resp != nil, false, false)
 		r.err, r.f, r.retry = a.err, a.f, a.f.transient()
 		return r
 	}
