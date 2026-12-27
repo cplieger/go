@@ -642,8 +642,9 @@ func IsTransient(err error) bool { return factsOf(err).transient() }
 // and never the read error, whose text the far end writes
 // (docs/security-model.md, "Why drain errors are not logged").
 //
-// It waits for a second at most and then closes body, which gives up the connection:
-// body's Close has to be safe during a Read, as net/http's is.
+// It waits for a second at most and then closes body, on HTTP/1.1 its connection
+// with it. So body's Close has to be safe during a Read and when it is called
+// again, as net/http's is.
 func Drain(body io.ReadCloser) { drain(body, slog.Default()) }
 
 func drain(body io.ReadCloser, log *slog.Logger) {

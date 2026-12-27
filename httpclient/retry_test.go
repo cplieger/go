@@ -421,7 +421,6 @@ func TestParseRetryAfter(t *testing.T) {
 	}
 }
 
-// TestDrain_small_body swaps slog.Default; not parallel.
 // A server that sends an error's first line and then nothing holds nobody for long.
 func TestDrainClose_givesUpOnABodyThatDoesNotCome(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -441,7 +440,9 @@ func TestDrainClose_givesUpOnABodyThatDoesNotCome(t *testing.T) {
 			srv.EnableHTTP2 = c.http2
 			srv.StartTLS()
 			t.Cleanup(srv.Close)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -458,6 +459,7 @@ func TestDrainClose_givesUpOnABodyThatDoesNotCome(t *testing.T) {
 	}
 }
 
+// TestDrain_small_body swaps slog.Default; not parallel.
 func TestDrain_small_body(t *testing.T) {
 	var buf bytes.Buffer
 	swapDefaultLogger(t, bufLogger(&buf))
