@@ -28,6 +28,9 @@ type DB struct {
 	over    bool
 	stopped chan struct{}
 
+	epoch     string
+	listeners []*listener
+
 	behind bool     // lacks a step of the program
 	files  []string // the files of its set, as it knows them
 }
@@ -54,9 +57,9 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	); err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, log: s.c.Logger, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{})}
+	d := &DB{name: f.Name, path: p, log: s.c.Logger, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
 	var err error
-	if d.w, err = openConn(ctx, p, false); err != nil {
+	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
 	if err := d.start(ctx, s, f, judge); err != nil {
@@ -109,7 +112,7 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 		return err
 	}
 	for range readerCount {
-		r, err := openConn(ctx, d.path, true)
+		r, err := openConn(ctx, d.path, reading)
 		if err != nil {
 			return err
 		}
@@ -199,7 +202,7 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 }
 
 func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
-	tx, committing := &Tx{c: d.w}, false
+	tx, committing := &Tx{c: d.w, epoch: d.epoch}, false
 	// Runs after a panic or runtime.Goexit in fn too, and the panic goes on.
 	defer func() {
 		if !committing {
@@ -227,6 +230,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	switch code(err) {
 	case 0:
 		if err == nil {
+			d.tell(tx.changes)
 			return nil
 		}
 	case lib.SQLITE_BUSY, lib.SQLITE_FULL, lib.SQLITE_CONSTRAINT: // refused, nothing written
@@ -263,7 +267,7 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	tx := &Tx{c: r}
+	tx := &Tx{c: r, epoch: d.epoch}
 	defer func() {
 		tx.end()
 		r.app.Store(false)
@@ -303,6 +307,7 @@ func (d *DB) close(ctx context.Context) error {
 			return fmt.Errorf("%w: %w", ErrBusy, ctx.Err())
 		}
 	}
+	d.quiet(ctx)
 	return d.shut(ctx)
 }
 

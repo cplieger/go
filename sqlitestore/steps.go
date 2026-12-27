@@ -32,8 +32,9 @@ type Step struct {
 	Do  func(context.Context, *Tx) error
 }
 
+// sum does not change when a step is only laid out differently.
 func (s Step) sum() string {
-	h := sha256.Sum256([]byte(s.SQL))
+	h := sha256.Sum256([]byte(strings.Join(strings.Fields(s.SQL), " ")))
 	return hex.EncodeToString(h[:8])
 }
 
@@ -43,6 +44,7 @@ const ownTables = "sqlitestore_"
 const ownSQL = `
 create table sqlitestore_parts(name text primary key, step int not null, sums text not null, version text not null) strict, without rowid;
 create table sqlitestore_files(name text primary key) strict, without rowid;
+create table sqlitestore_numbers(kind text primary key, n int not null) strict, without rowid;
 pragma user_version = 1;`
 
 // have is where the parts of a file stand.
@@ -108,8 +110,7 @@ func sums(steps []Step) string {
 	return strings.Join(s, " ")
 }
 
-// run takes a file through the steps it lacks, all in one transaction. first
-// fills a new file.
+// run takes a file through the steps it lacks, all in one transaction.
 func (s *Set) run(ctx context.Context, c *conn, f File, h have, isNew bool) (err error) {
 	// Has no effect inside a transaction, so it comes before.
 	if err := c.do(ctx, "pragma foreign_keys=0"); err != nil {
@@ -141,11 +142,6 @@ func (s *Set) run(ctx context.Context, c *conn, f File, h have, isNew bool) (err
 	for _, o := range s.c.Files {
 		if err := c.do(ctx, "insert into sqlitestore_files values(?) on conflict do nothing", o.Name); err != nil {
 			return known(err)
-		}
-	}
-	if isNew && f.First != nil {
-		if err := s.step(ctx, c, Step{Do: f.First}); err != nil {
-			return err
 		}
 	}
 	if err := links(ctx, c); err != nil {

@@ -1,7 +1,6 @@
 package sqlitestore_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,13 +26,7 @@ func copyRunning(t *testing.T, c sqlitestore.Config, names ...string) sqlitestor
 
 func why(t *testing.T, c sqlitestore.Config, name string) error {
 	t.Helper()
-	s, err := sqlitestore.Open(t.Context(), c)
-	if err != nil {
-		return err
-	}
-	defer s.Close(context.Background())
-	_, err = s.DB(name)
-	return err
+	return whyNot(c, name)
 }
 
 func TestOpen_refusesWhatIsNotWhole(t *testing.T) {
@@ -96,17 +89,8 @@ func TestCreate_overAStore(t *testing.T) {
 	}
 }
 
-func TestCreate_fillsInTheSameSave(t *testing.T) {
-	f := file("app", people...)
-	f.First = func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, "insert into people(mail) values('from before')")
-		return err
-	}
-	c := config(t, f)
-	want(t, db(t, create(t, c), "app"), "from before")
-
-	f.First = func(context.Context, *sqlitestore.Tx) error { return errors.New("the old file is broken") }
-	c = config(t, file("accounts", people...), f)
+func TestCreate_failsWhole(t *testing.T) {
+	c := config(t, file("accounts", people...), file("app", sqlitestore.Step{SQL: "create table t(x int) strict"}, sqlitestore.Step{SQL: "no sql"}))
 	if _, err := sqlitestore.Create(t.Context(), c); err == nil {
 		t.Fatal("Create() returned nil")
 	}

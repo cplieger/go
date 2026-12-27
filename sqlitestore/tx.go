@@ -12,9 +12,11 @@ import (
 // first statement that fails: SQLite may have rolled everything back by then,
 // and a later statement would save by itself. One goroutine uses it at a time.
 type Tx struct {
-	c    *conn
-	rows []*sql.Rows
-	err  error
+	c       *conn
+	epoch   string
+	rows    []*sql.Rows
+	changes []Change
+	err     error
 }
 
 var errOver = errors.New("sqlitestore: the transaction is over")

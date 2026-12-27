@@ -23,9 +23,9 @@ type conn struct {
 
 // openConn opens a file that exists. The log is told to stay before the first
 // command: a connection that fails while it opens would delete it.
-func openConn(ctx context.Context, path string, readOnly bool) (*conn, error) {
+func openConn(ctx context.Context, path string, as role) (*conn, error) {
 	c := &conn{}
-	c.pool = sql.OpenDB(connector{c: c, path: path, readOnly: readOnly})
+	c.pool = sql.OpenDB(connector{c: c, path: path, as: as})
 	c.pool.SetMaxOpenConns(1)
 	var err error
 	if c.Conn, err = c.pool.Conn(ctx); err != nil {
@@ -54,10 +54,19 @@ func (c *conn) settle(ctx context.Context) error {
 	return nil
 }
 
+// role is what a connection is for.
+type role int
+
+const (
+	writing role = iota
+	reading
+	making // an empty file becomes a database
+)
+
 type connector struct {
-	c        *conn
-	path     string
-	readOnly bool
+	c    *conn
+	path string
+	as   role
 }
 
 func (connector) Driver() driver.Driver { return &sqlite.Driver{} }
@@ -78,14 +87,19 @@ func (o connector) prepare(ctx context.Context, d driver.Conn) error {
 	if n, err := d.(sqlite.FileControl).FileControlPersistWAL("main", 1); err != nil || n != 1 {
 		return errors.Join(errors.New("sqlitestore: the log cannot be kept"), err)
 	}
-	// auto_vacuum has no effect once the log is on.
-	for _, p := range []string{"busy_timeout=10000", "auto_vacuum=incremental", "journal_mode=wal", "synchronous=full", "foreign_keys=1", "secure_delete=1", "journal_size_limit=1048576"} {
-		if _, err := d.(driver.ExecerContext).ExecContext(ctx, "pragma "+p, nil); err != nil {
-			return err
-		}
+	set := []string{"busy_timeout=10000", "journal_mode=wal", "synchronous=full", "foreign_keys=1", "secure_delete=1", "journal_size_limit=1048576"}
+	switch o.as {
+	case reading:
+		set = append(set, "query_only=1")
+	case making:
+		// SQLite turns the log on through a rollback file and says nothing when
+		// the folder's sync after deleting it fails. Back after a power cut, that
+		// file would undo the whole database, so it is never made. auto_vacuum has
+		// no effect once the log is on.
+		set = append([]string{"journal_mode=memory", "auto_vacuum=incremental"}, set...)
 	}
-	if o.readOnly {
-		if _, err := d.(driver.ExecerContext).ExecContext(ctx, "pragma query_only=1", nil); err != nil {
+	for _, p := range set {
+		if _, err := d.(driver.ExecerContext).ExecContext(ctx, "pragma "+p, nil); err != nil {
 			return err
 		}
 	}

@@ -91,6 +91,8 @@ func known(err error) error {
 		return fmt.Errorf("%w: %w", ErrFull, err)
 	case lib.SQLITE_BUSY, lib.SQLITE_LOCKED:
 		return fmt.Errorf("%w: %w", ErrBusy, err)
+	case lib.SQLITE_AUTH:
+		return fmt.Errorf("sqlitestore: BEGIN, COMMIT, ATTACH, PRAGMA and the like, and the store's own tables, are not for a save or a read: %w", err)
 	case lib.SQLITE_CORRUPT, lib.SQLITE_NOTADB:
 		return fmt.Errorf("%w: %w", ErrDamaged, err)
 	}

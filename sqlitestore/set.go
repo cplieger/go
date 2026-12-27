@@ -35,8 +35,6 @@ type File struct {
 	Name string
 	// Parts are the owners of the tables in it, libraries first.
 	Parts []Part
-	// First fills a new file, in the save that makes it.
-	First func(context.Context, *Tx) error
 }
 
 // Set is the open files of an app.
@@ -66,7 +64,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	}
 	if birth {
 		if err := os.MkdirAll(c.Dir, 0o700); err != nil {
-			return nil, err
+			return nil, plain(err)
 		}
 	} else if here, err := exists(c.Dir); err != nil || !here {
 		return nil, errors.Join(err, ErrMissing)
@@ -117,7 +115,7 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 	err = s.change(files, func() error { return s.build(ctx, files) })
 	if err == nil {
 		// There is nothing to go back to before a birth.
-		err = os.RemoveAll(s.in(pastName))
+		err = removeAll(s.in(pastName))
 	}
 	if err == nil {
 		err = s.openAll(ctx)
@@ -197,7 +195,7 @@ func (s *Set) update(ctx context.Context) error {
 		delete(s.dbs, f.Name)
 		st, err := os.Stat(s.path(f.Name))
 		if err != nil {
-			return err
+			return plain(err)
 		}
 		need += 2 * st.Size() // the copy, and the file written anew at worst
 	}
@@ -251,7 +249,11 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 			return err
 		}
 	}
-	c, err := openConn(ctx, p, false)
+	as := writing
+	if isNew {
+		as = making
+	}
+	c, err := openConn(ctx, p, as)
 	if err != nil {
 		return err
 	}
@@ -267,11 +269,6 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 	}
 	if err := errors.Join(err, c.close()); err != nil {
 		return err
-	}
-	// A rollback file from the birth that came back after a power cut would
-	// undo the whole file.
-	if left, err := exists(p + "-journal"); err != nil || left {
-		return errors.Join(errors.New("sqlitestore: SQLite left a rollback file"), err)
 	}
 	return syncPath(p)
 }

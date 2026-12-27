@@ -8,8 +8,13 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/cplieger/go/filesafe"
 	"golang.org/x/sys/unix"
 )
+
+// plain takes the path out of an error of the operating system: error texts end
+// in logs and answers.
+func plain(err error) error { return filesafe.ReduceOSError(err) }
 
 // The kinds of file system that need a word, by statfs(2).
 const (
@@ -45,9 +50,9 @@ func room(dir string) (int64, error) {
 func syncPath(p string) error {
 	f, err := os.Open(p)
 	if err != nil {
-		return err
+		return plain(err)
 	}
-	return errors.Join(f.Sync(), f.Close())
+	return errors.Join(plain(f.Sync()), plain(f.Close()))
 }
 
 func exists(p string) (bool, error) {
@@ -55,27 +60,30 @@ func exists(p string) (bool, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
-	return err == nil, err
+	return err == nil, plain(err)
 }
 
 func remove(paths ...string) error {
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return plain(err)
 		}
 	}
 	return nil
 }
+
+func removeAll(p string) error     { return plain(os.RemoveAll(p)) }
+func rename(from, to string) error { return plain(os.Rename(from, to)) }
 
 // put writes from into the file at to, which is made when it is not there, and
 // syncs it.
 func put(from io.Reader, to string) error {
 	f, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return err
+		return plain(err)
 	}
 	_, err = io.Copy(f, from)
-	return errors.Join(err, f.Sync(), f.Close())
+	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
 }
 
 // copyFile copies a file no connection has open: closing a second handle would
@@ -83,9 +91,9 @@ func put(from io.Reader, to string) error {
 func copyFile(from, to string) error {
 	f, err := os.Open(from)
 	if err != nil {
-		return err
+		return plain(err)
 	}
-	return errors.Join(put(f, to), f.Close())
+	return errors.Join(put(f, to), plain(f.Close()))
 }
 
 // Each file is marked while an app has it open: application_id, in the file's
@@ -107,7 +115,7 @@ func markOf(p string) (int64, error) {
 func readMark(p string) (int64, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return 0, err
+		return 0, plain(err)
 	}
 	defer f.Close()
 	h := make([]byte, headerSize)
@@ -123,12 +131,12 @@ func readMark(p string) (int64, error) {
 func freshLog(p string) error {
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return err
+		return plain(err)
 	}
 	st, err := f.Stat()
 	if err == nil && st.Size() == 0 { // that it is empty has to be certain too
 		_, err = f.WriteAt(make([]byte, 512), 0)
-		err = errors.Join(err, f.Sync(), f.Truncate(0))
+		err = errors.Join(plain(err), plain(f.Sync()), plain(f.Truncate(0)))
 	}
 	buf := make([]byte, 1<<20)
 	for at := int64(0); err == nil && at < st.Size(); at += int64(len(buf)) {
@@ -138,7 +146,7 @@ func freshLog(p string) error {
 			_, err = f.WriteAt(buf[:n], at)
 		}
 	}
-	return errors.Join(err, f.Sync(), f.Close())
+	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
 }
 
 // emptyLog throws away what the log holds.
@@ -154,7 +162,7 @@ func (eof) Read([]byte) (int, error) { return 0, io.EOF }
 func keepOut(p string) (io.Closer, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return nil, err
+		return nil, plain(err)
 	}
 	const sharedFirst, sharedSize = 0x40000002, 510 // SQLite, os.h
 	l := unix.Flock_t{Type: unix.F_RDLCK, Whence: io.SeekStart, Start: sharedFirst, Len: sharedSize}

@@ -12,14 +12,17 @@ import (
 	"time"
 )
 
-// Files are changed where they lie, after a copy. While the mark is there, a
-// start puts the copies back; when all is done the mark moves into the folder
-// of the copies and becomes its list, which is the way back to the state before.
+// Files are changed where they lie, after a copy. While the mark holds, a start
+// puts the copies back. It is taken off by its first byte, which no power cut can
+// tear, and synced before the file is deleted: a deletion whose sync failed can
+// come back, and would undo what was saved since.
 const (
 	markName = "changing"
 	nextName = "before.new"
 	pastName = "before"
 	listName = "files"
+
+	holds, off = "+", "-" // the first byte of a list
 )
 
 // changed is one file of a change. A new one has no copy.
@@ -35,17 +38,17 @@ func (s *Set) in(names ...string) string {
 // change runs do, which changes files no connection has open. It leaves all of
 // them changed or none, also through a power cut at any moment.
 func (s *Set) change(files []changed, do func() error) error {
-	if err := os.RemoveAll(s.in(nextName)); err != nil {
+	if err := removeAll(s.in(nextName)); err != nil {
 		return err
 	}
 	if err := os.Mkdir(s.in(nextName), 0o700); err != nil {
-		return err
+		return plain(err)
 	}
 	for _, f := range files {
 		if f.New {
 			continue
 		}
-		if err := copyFile(s.path(f.Name), s.in(nextName, f.Name+".db")); err != nil {
+		if err := copyBoth(s.path(f.Name), s.in(nextName, f.Name+".db")); err != nil {
 			return err
 		}
 	}
@@ -53,12 +56,13 @@ func (s *Set) change(files []changed, do func() error) error {
 	if err != nil {
 		return err
 	}
+	list = append([]byte(holds), list...)
 	// The mark appears whole or not at all, and only once every copy is safe.
 	err = inOrder(
 		func() error { return syncPath(s.in(nextName)) },
 		func() error { return put(bytes.NewReader(list), s.in(markName+".new")) },
 		func() error { return syncPath(s.c.Dir) },
-		func() error { return os.Rename(s.in(markName+".new"), s.in(markName)) },
+		func() error { return rename(s.in(markName+".new"), s.in(markName)) },
 		func() error { return syncPath(s.c.Dir) },
 	)
 	if err == nil {
@@ -71,10 +75,38 @@ func (s *Set) change(files []changed, do func() error) error {
 		return errors.Join(err, s.undo())
 	}
 	return inOrder(
-		func() error { return os.Rename(s.in(markName), s.in(nextName, listName)) },
+		func() error { return put(bytes.NewReader(list), s.in(nextName, listName)) },
 		func() error { return syncPath(s.in(nextName)) },
-		func() error { return syncPath(s.c.Dir) },
+		s.disarm,
 		s.keep,
+	)
+}
+
+// copyBoth copies a file with its log. The log is empty, except beside a file
+// that SQLite could not open.
+func copyBoth(from, to string) error {
+	if err := copyFile(from, to); err != nil {
+		return err
+	}
+	err := copyFile(walOf(from), walOf(to))
+	if errors.Is(err, fs.ErrNotExist) {
+		return emptyLog(walOf(to))
+	}
+	return err
+}
+
+func (s *Set) disarm() error {
+	return inOrder(
+		func() error {
+			f, err := os.OpenFile(s.in(markName), os.O_WRONLY, 0)
+			if err != nil {
+				return plain(err)
+			}
+			_, err = f.WriteAt([]byte(off), 0)
+			return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
+		},
+		func() error { return remove(s.in(markName)) },
+		func() error { return syncPath(s.c.Dir) },
 	)
 }
 
@@ -88,42 +120,55 @@ func (s *Set) undo() error {
 	if err != nil {
 		return err
 	}
-	for _, f := range files {
-		p := s.path(f.Name)
-		if f.New {
-			err = remove(p, walOf(p), shmOf(p), p+"-journal")
-		} else {
-			err = inOrder(
-				func() error { return copyFile(s.in(nextName, f.Name+".db"), p) },
-				func() error { return emptyLog(walOf(p)) },
-				func() error { return remove(shmOf(p), p+"-journal") },
-			)
+	for _, f := range files { // all of them, before the first is touched
+		if here, err := exists(s.in(nextName, f.Name+".db")); err != nil || !here && !f.New {
+			return errors.Join(fmt.Errorf("sqlitestore: a change was cut short, and the copy of %q in the folder %q is gone", f.Name, nextName), err)
 		}
-		if err != nil {
+	}
+	for _, f := range files {
+		if err := s.place(nextName, f); err != nil {
 			return fmt.Errorf("sqlitestore: a change was cut short and cannot be undone yet: %w", err)
 		}
 	}
 	return inOrder(
 		func() error { return syncPath(s.c.Dir) },
-		func() error { return remove(s.in(markName)) },
-		func() error { return syncPath(s.c.Dir) },
-		func() error { return os.RemoveAll(s.in(nextName)) },
+		func() error {
+			if len(files) == 0 { // done, only the mark was left
+				return nil
+			}
+			return remove(s.in(nextName, listName)) // these copies are no state to go back to
+		},
+		s.disarm,
+	)
+}
+
+// place puts the copy of a file where the file belongs, or removes a file that
+// has none.
+func (s *Set) place(from string, f changed) error {
+	p := s.path(f.Name)
+	if f.New {
+		return remove(p, walOf(p), shmOf(p))
+	}
+	return inOrder(
+		func() error { return remove(shmOf(p)) },
+		func() error { return copyBoth(s.in(from, f.Name+".db"), p) },
 	)
 }
 
 // keep makes the copies of a finished change the state to go back to. The older
-// one goes only now. Copies without a list are of a change that never began.
+// one goes only now. Copies without a list are of a change that never began or
+// was undone.
 func (s *Set) keep() error {
 	done, err := exists(s.in(nextName, listName))
 	if err != nil {
 		return err
 	}
 	if !done {
-		return os.RemoveAll(s.in(nextName))
+		return removeAll(s.in(nextName))
 	}
 	return inOrder(
-		func() error { return os.RemoveAll(s.in(pastName)) },
-		func() error { return os.Rename(s.in(nextName), s.in(pastName)) },
+		func() error { return removeAll(s.in(pastName)) },
+		func() error { return rename(s.in(nextName), s.in(pastName)) },
 		func() error { return syncPath(s.c.Dir) },
 	)
 }
@@ -136,18 +181,18 @@ func (s *Set) expire() error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return plain(err)
 	}
-	return os.RemoveAll(s.in(pastName))
+	return removeAll(s.in(pastName))
 }
 
 func readList(p string) ([]changed, error) {
 	b, err := os.ReadFile(p)
-	if err != nil {
-		return nil, err
+	if err != nil || bytes.HasPrefix(b, []byte(off)) {
+		return nil, plain(err)
 	}
 	var files []changed
-	if err := json.Unmarshal(b, &files); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte(holds)), &files); err != nil {
 		return nil, fmt.Errorf("sqlitestore: the list of a change cannot be read: %w", err)
 	}
 	return files, nil
@@ -195,15 +240,7 @@ func Back(ctx context.Context, c Config) error {
 	}
 	return s.change(files, func() error {
 		for _, f := range past {
-			p := s.path(f.Name)
-			err := remove(p, walOf(p), shmOf(p))
-			if err == nil && !f.New {
-				err = inOrder(
-					func() error { return copyFile(s.in(pastName, f.Name+".db"), p) },
-					func() error { return emptyLog(walOf(p)) },
-				)
-			}
-			if err != nil {
+			if err := s.place(pastName, f); err != nil {
 				return err
 			}
 		}
