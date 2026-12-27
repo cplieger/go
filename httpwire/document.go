@@ -93,10 +93,10 @@ func documentProblem(ep *Endpoint) string {
 }
 
 func versionProblem(ep *Endpoint) string {
-	if ep.Kind == JSON && ep.Method == http.MethodGet && ep.Path == VersionPath && ep.Status == http.StatusOK && len(ep.Successes) == 0 {
+	if ep.Kind == JSON && ep.Method == http.MethodGet && ep.Path == VersionPath && ep.Status == http.StatusOK && len(ep.Successes) == 0 && !ep.Held {
 		return ""
 	}
-	return fmt.Sprintf("row %q serves the API version, which only a JSON GET row at %s answering 200 alone serves, as DescriptionAdapter writes it", ep.Name, VersionPath)
+	return fmt.Sprintf("row %q serves the API version, which only a JSON GET row at %s answering 200 alone, not Held, serves, as DescriptionAdapter writes it", ep.Name, VersionPath)
 }
 
 // documentHandler answers doc, copied so the caller's slice may change

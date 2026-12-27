@@ -126,7 +126,7 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 // returns.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	built, _, _ := builtFor(r.Header) // wireCheck saw one
-	fp := fingerprint(ep.Name, built.Major, d, scopeOf(r.Context()).guardSent)
+	fp := fingerprint(ep.Name, built, d, scopeOf(r.Context()).guardSent)
 	if r.Context().Err() != nil {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: "the request ended before it was run"})
 		return

@@ -11,7 +11,7 @@ import (
 )
 
 // otherVersion is a well-formed wire version no fixture document has.
-const otherVersion = "0123456789abcdef"
+const otherVersion = "2.0"
 
 // wireRequests reach every kind of answer the fixture API writes: a row's
 // success of each kind, a refusal and the router's own answers.
@@ -112,6 +112,7 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 		"a table write":                   {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{otherVersion}},
 		"a table write with a stale body": {http.MethodPut, "/api/settings", `{"title":"x"}`, []string{otherVersion}},
 		"a table write with an empty pin": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{""}},
+		"a table write with the old form": {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"0123456789abcdef"}},
 		"a table write with two pins":     {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{version, otherVersion}},
 		"a Raw write":                     {http.MethodPost, "/api/archive/export", "", []string{otherVersion}},
 		"a table write spelt otherwise":   {http.MethodPut, "/api/settings", `{"name":"x"}`, []string{"1.00"}},

@@ -995,11 +995,11 @@ func textRuled(t reflect.Type) bool {
 }
 
 // textRules holds s, a text of type t that m reads or writes, as
-// textProblem does, then, where m is UnmarshalText, to that method of a new
+// textProblem does, but for a value an answer's open list lacks, then, where m is UnmarshalText, to that method of a new
 // t, answering the value it read and true; nil and false when no reader ran
 // or s broke a rule.
 func (w *boundWalk) textRules(t reflect.Type, m jsonshape.Method, s, path string) (any, bool) {
-	if f := textProblem(t, m, s); f != nil {
+	if f := textProblem(t, m, s); f != nil && (w.side == jsonshape.SideRead || f.Code != errcode.FieldEnum || !EnumOpen(t)) {
 		f.Path = path
 		w.fields = append(w.fields, *f)
 		return nil, false
@@ -1397,10 +1397,10 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 func entryPath(path string, n int) string { return path + "[#" + strconv.Itoa(n) + "]" }
 
 // ownKeys reports whether every key of type kt that passes plan is one the
-// app itself words, a decimal or a member of Values, so a refusal may name
-// it. A key the type's own reader took is one too (mapKey).
+// app itself words, a decimal or a member of a closed Values, so a refusal
+// may name it. A key the type's own reader took is one too (mapKey).
 func ownKeys(plan jsonshape.KeyPlan, kt reflect.Type) bool {
-	return plan.Form == jsonshape.KeyDecimal || hasMethod[enumerated](kt)
+	return plan.Form == jsonshape.KeyDecimal || hasMethod[enumerated](kt) && !EnumOpen(kt)
 }
 
 // understood reports whether a refusal may name k, a name of a map key of

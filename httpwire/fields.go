@@ -29,6 +29,9 @@ type (
 	// enumerated lists every value a string or TextUnmarshaler type takes, in
 	// the order a document lists them.
 	enumerated interface{ Values() []string }
+	// opened marks a Values list that may grow: an answer may carry a value
+	// the list lacks, while a request still may not.
+	opened interface{ Open() bool }
 	// unioned names a struct's tag member and, per tag value, the struct
 	// whose JSON members that case takes besides the tag; a member the
 	// union type holds as json.RawMessage, or a pointer to one, may take its
@@ -88,6 +91,33 @@ func EnumValues(t reflect.Type) ([]string, bool) {
 		return nil, false
 	}
 	return slices.Clone(e.Values()), true
+}
+
+// EnumOpen reports whether an answer may carry a value t's Values lacks, as
+// t's Open says, read by EnumValues' rule.
+func EnumOpen(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	o, ok := methodOf[opened](t)
+	return ok && o.Open()
+}
+
+// openProblem says why t's Open says nothing: answering false, on a type
+// with no Values, or with no Bytes to bound a value the list lacks.
+func openProblem(t reflect.Type) string {
+	o, ok := methodOf[opened](t)
+	switch {
+	case !ok:
+		return ""
+	case !o.Open():
+		return fmt.Sprintf("type %s has Open answering false; a closed list declares no Open", t)
+	case !hasMethod[enumerated](t):
+		return fmt.Sprintf("type %s has Open and no Values; Open says that a Values list may grow", t)
+	case !hasMethod[byteBound](t):
+		return fmt.Sprintf("type %s has Open and no Bytes, which bounds a value its Values lacks; declare Bytes", t)
+	}
+	return ""
 }
 
 // UnionCases answers the tag and cases the binder reads from t's Cases(),
@@ -405,6 +435,7 @@ func partRuleProblems(part reflect.Type) []string {
 			{ruleBytes, partRule[byteBound](s, ruleBytes)},
 			{ruleCount, partRule[counted](s, ruleCount)},
 			{ruleSet, partRule[setMarked](s, ruleSet)},
+			{ruleOpen, partRule[opened](s, ruleOpen)},
 			{ruleRefusal, partRule[refuser](s, ruleRefusal)},
 		} {
 			if r.declared {
@@ -451,6 +482,7 @@ func unreadableRuleProblems(t reflect.Type) []string {
 		unreadableProblem[byteBound](t, ruleBytes),
 		unreadableProblem[counted](t, ruleCount),
 		unreadableProblem[setMarked](t, ruleSet),
+		unreadableProblem[opened](t, ruleOpen),
 	}
 	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
 }
@@ -488,6 +520,7 @@ const (
 	ruleBytes  = "Bytes"
 	ruleCount  = "Count"
 	ruleSet    = "Set"
+	ruleOpen   = "Open"
 
 	ruleRefusal = "Refusal"
 )
@@ -627,7 +660,7 @@ func declProblems(t reflect.Type, takes func(v string) bool) []string {
 		lo, hi := c.Count()
 		out = append(out, boundEndsProblem(t, ruleCount, lo, hi))
 	}
-	out = append(out, typeRangeProblem(t), setProblem(t), valuesListProblem(t, takes))
+	out = append(out, typeRangeProblem(t), setProblem(t), openProblem(t), valuesListProblem(t, takes))
 	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
 }
 
@@ -720,6 +753,9 @@ func keyProblem(t reflect.Type, side jsonshape.Side) string {
 	if p := embeddedMethodProblem(k, plan.Method); p != "" {
 		return p
 	}
+	if p := openProblem(k); p != "" {
+		return p
+	}
 	return valuesListProblem(k, func(v string) bool {
 		if plan.Method == jsonshape.MethodUnmarshalText {
 			return parseText(reflect.New(k).Elem(), v) == nil
@@ -773,6 +809,7 @@ func ownJSONProblem(t reflect.Type, side jsonshape.Side) string {
 		{ruleBytes, hasMethod[byteBound](t)},
 		{ruleCount, hasMethod[counted](t)},
 		{ruleSet, hasMethod[setMarked](t)},
+		{ruleOpen, hasMethod[opened](t)},
 	} {
 		if m.has {
 			return fmt.Sprintf("type %s %s its own JSON, so its %s is never checked; check it in that method and drop %s", t, verb, m.name, m.name)
@@ -838,6 +875,8 @@ func unionProblem(t reflect.Type, side jsonshape.Side) string {
 	members := jsonMembers(t)
 	if m, ok := members[tag]; !ok || deref(m.t).Kind() != reflect.String {
 		return fmt.Sprintf("type %s has Cases tagged %q, which is no string member of it", t, tag)
+	} else if EnumOpen(deref(m.t)) {
+		return fmt.Sprintf("type %s has Cases tagged %q of type %s, whose Open lets a value name no case; give the tag a type with no Open", t, tag, deref(m.t))
 	}
 	if len(cases) == 0 {
 		return fmt.Sprintf("type %s has Cases listing no case", t)

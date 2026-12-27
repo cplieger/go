@@ -63,6 +63,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	c := &newChecker{t: d, o: &o, errs: errs}
 	bound := c.bindings(bs)
 	c.options()
+	c.appVersion(bound)
 	c.document()
 	c.reference(bound)
 	link := c.descriptions(bound)
@@ -346,6 +347,12 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 			e = a.typed(r, ep, d)
 		}
 		if e != nil {
+			// A version not served explains the refusal, and it is the one a
+			// client built for it can read.
+			if built, _, _ := builtFor(r.Header); ep.Keyed && !a.version.Serves(built) {
+				a.misfit(w, r, built)
+				return
+			}
 			a.table.Catalog.WriteError(w, r, e)
 			return
 		}
@@ -876,7 +883,6 @@ func (c *newChecker) firstRow(pred func(*Endpoint) bool) *Endpoint {
 // options refuses a feature the table uses with no option to serve it, and
 // an option set with nothing to serve or half its parts.
 func (c *newChecker) options() {
-	c.appVersion()
 	c.principal()
 	c.keyRate()
 	c.floor()
@@ -902,7 +908,7 @@ func (c *newChecker) idempotency() idemLimits {
 
 // appVersion checks WithAppVersion's text and that the row giving it out is
 // mounted.
-func (c *newChecker) appVersion() {
+func (c *newChecker) appVersion(bound map[string]*Binding) {
 	v := c.o.appVersion
 	if v == "" {
 		return
@@ -910,8 +916,8 @@ func (c *newChecker) appVersion() {
 	if len(v) > maxAppVersion || strings.ContainsFunc(v, func(r rune) bool { return r < '!' || r > '~' }) {
 		c.fail("WithAppVersion's text must be 1 to %d visible ASCII characters", maxAppVersion)
 	}
-	if c.firstRow(func(ep *Endpoint) bool { return ep.Name == VersionRow }) == nil {
-		c.fail("WithAppVersion is set, but the table mounts no %s", VersionRow)
+	if b := bound[VersionRow]; b == nil || !b.version {
+		c.fail("WithAppVersion is set, but the table mounts no %s as DescriptionAdapter binds it", VersionRow)
 	}
 }
 
