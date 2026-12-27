@@ -366,7 +366,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 		}
 		in, files, need = append(in, x), append(files, x.as), need+x.need
 	}
-	if err := enough(s.c.Dir, need); err != nil {
+	if err := s.enough(need); err != nil {
 		return err
 	}
 	return s.change(change{By: byRestore, Files: files}, func(copies string) error {
@@ -402,7 +402,7 @@ func (s *Set) receive(ctx context.Context, r Restoring) (*incoming, error) {
 	}
 	why := bad
 	if here && bad == nil {
-		if ok, e := s.current(ctx, s.path(r.File), s.c.Files[i]); !ok {
+		if ok, _, e := s.current(ctx, s.path(r.File), s.c.Files[i]); !ok {
 			why = cmp.Or(e, errors.New("it has not gone through all steps of this version"))
 		}
 	}
@@ -457,6 +457,7 @@ func (s *Set) bringIn(ctx context.Context, x *incoming, today string) error {
 // takeOver makes a restored file one of this version, with today's file at hand.
 func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 	f := x.file
+	s.witness(ctx, today)
 	before, err := s.numbers(ctx, today, x.known && !x.goOn)
 	if err != nil {
 		return err
