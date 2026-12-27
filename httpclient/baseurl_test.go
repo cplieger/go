@@ -2,6 +2,8 @@ package httpclient_test
 
 import (
 	"errors"
+	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -21,7 +23,8 @@ func TestParseBaseURL(t *testing.T) {
 		"http://[2001:DB8:0::1]:8989/a/b":      "http://[2001:db8::1]:8989/a/b",
 		"http://[fe80::1%25eth0]:8989":         "http://[fe80::1%25eth0]:8989",
 		"https://nas.example/a%20b":            "https://nas.example/a%20b",
-		"https://nas.example/npm/@scope":       "https://nas.example/npm/@scope",
+		"https://nas.example/npm/%40scope":     "https://nas.example/npm/%40scope",
+		"https://nas.example/a{b}/":            "https://nas.example/a%7Bb%7D",
 		"https://xn--bcher-kva.example/Sonarr": "https://xn--bcher-kva.example/Sonarr",
 	} {
 		got, err := httpclient.ParseBaseURL(in, httpclient.AllowPlaintext())
@@ -63,6 +66,8 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 		"https://bob:12/secret@nas.example": httpclient.BaseURLUserInfo,
 		"https://bob:p/secret@nas.example":  httpclient.BaseURLUserInfo,
 		"https://bob:1#secret@nas.example":  httpclient.BaseURLUserInfo,
+		"http://bob:12/secret/@nas/":        httpclient.BaseURLUserInfo,
+		"https://nas.example/@secret":       httpclient.BaseURLUserInfo,
 		"https://secret.":                   httpclient.BaseURLHost,
 		"https://-secret":                   httpclient.BaseURLHost,
 		"https://secret.1":                  httpclient.BaseURLHost,
@@ -80,6 +85,7 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 		"https://secret.example/./a":        httpclient.BaseURLPath,
 		"https://secret.example/%2e%2e/a":   httpclient.BaseURLPath,
 		"https://secret.example/a%2Fb":      httpclient.BaseURLPath,
+		"https://secret.example/a%2Fb{":     httpclient.BaseURLPath,
 		`https://secret.example/a\b`:        httpclient.BaseURLPath,
 	} {
 		got, err := httpclient.ParseBaseURL(in)
@@ -97,7 +103,7 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 // FuzzParseBaseURL holds that an address it takes is one a request can be made
 // of, in one form, at the place the setting names.
 func FuzzParseBaseURL(f *testing.F) {
-	for _, s := range []string{"https://nas.example/a", "http://[::1]:80/", "https://a/%41", "https://a:1/@b/c@d", "https://A.b:0443//"} {
+	for _, s := range []string{"https://nas.example/a", "http://[::1]:80/", "https://a/%41", "https://a:1/@b/c@d", "https://A.b:0443//", "https://a/b%2Fc{", "http://[::FFFF:1.2.3.4]"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -113,6 +119,21 @@ func FuzzParseBaseURL(f *testing.F) {
 		}
 		if again, err := httpclient.ParseBaseURL(base.String(), httpclient.AllowPlaintext()); err != nil || *again != *base {
 			t.Fatalf("ParseBaseURL(%q) = %s, and of that %v, %v", raw, base, again, err)
+		}
+		// It leads where Go would send the setting as it is written.
+		sent, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("ParseBaseURL(%q) = %s, which net/url does not parse: %v", raw, base, err)
+		}
+		if addr, err := netip.ParseAddr(sent.Hostname()); err == nil {
+			if got, _ := netip.ParseAddr(base.Hostname()); got != addr {
+				t.Fatalf("ParseBaseURL(%q) leads to %s", raw, base)
+			}
+		} else if !strings.EqualFold(sent.Hostname(), base.Hostname()) {
+			t.Fatalf("ParseBaseURL(%q) leads to %s", raw, base)
+		}
+		if strings.TrimSuffix(sent.Path, "/") != base.Path || sent.Port() != base.Port() && base.Port() != "" {
+			t.Fatalf("ParseBaseURL(%q) = %s, another path or port", raw, base)
 		}
 	})
 }

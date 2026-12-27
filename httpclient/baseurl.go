@@ -19,8 +19,9 @@ const (
 	BaseURLScheme BaseURLReason = "scheme"
 	// BaseURLPlaintext is http where [AllowPlaintext] is not set.
 	BaseURLPlaintext BaseURLReason = "plaintext"
-	// BaseURLUserInfo is a user name or password in the address, also one that
-	// ends the host early, as in http://bob:12/x@host/.
+	// BaseURLUserInfo is a user name or password in the address, which any @ in
+	// it is taken for: a password with a slash ends the host early, and the
+	// request would go to the user name, as in http://bob:12/x@host/.
 	BaseURLUserInfo BaseURLReason = "user_info"
 	// BaseURLHost is a host that is neither a name nor an IP address.
 	BaseURLHost BaseURLReason = "host"
@@ -37,7 +38,7 @@ var baseURLText = map[BaseURLReason]string{
 	BaseURLMalformed: "write it in full, such as https://nas.example:8989/sonarr, without spaces",
 	BaseURLScheme:    "it has to begin with https:// or http://",
 	BaseURLPlaintext: "it has to begin with https://, since http sends everything unencrypted",
-	BaseURLUserInfo:  "move the user name and password out of the address, to their own setting",
+	BaseURLUserInfo:  "move the user name and password out of the address, to their own setting, and write any other @ as %40",
 	BaseURLHost:      "its host has to be a name or an IP address",
 	BaseURLPort:      "its port has to be a number from 1 to 65535",
 	BaseURLQuery:     "it must not hold a ? or a #",
@@ -85,7 +86,7 @@ func parseBaseURL(raw string, rules baseURLRules) (*url.URL, BaseURLReason) {
 	if strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
 		return nil, BaseURLMalformed
 	}
-	if form := urlform.Classify(raw); form.HasUserInfo || form.HasHiddenUserInfo {
+	if strings.Contains(raw, "@") {
 		return nil, BaseURLUserInfo
 	}
 	u, err := url.Parse(raw)
@@ -107,11 +108,14 @@ func parseBaseURL(raw string, rules baseURLRules) (*url.URL, BaseURLReason) {
 	if !ok {
 		return nil, BaseURLHost
 	}
-	path := strings.TrimSuffix(u.EscapedPath(), "/")
-	if strings.Contains(path+"/", "//") || urlform.CheckSegments(path) != "" {
+	// The path is judged as it is written, since EscapedPath makes a slash of %2F
+	// where another character needs escaping.
+	_, written, _ := strings.Cut(strings.TrimPrefix(raw[len(u.Scheme):], "://"), "/")
+	written = strings.TrimSuffix("/"+written, "/")
+	if strings.Contains(written+"/", "//") || urlform.CheckSegments(written) != "" {
 		return nil, BaseURLPath
 	}
-	if u, err = url.Parse(origin.String() + path); err != nil {
+	if u, err = url.Parse(origin.String() + strings.TrimSuffix(u.EscapedPath(), "/")); err != nil {
 		return nil, BaseURLMalformed
 	}
 	return u, ""
