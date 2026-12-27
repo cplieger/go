@@ -116,8 +116,10 @@ func TestARefusalSaysWhatAndWhere(t *testing.T) {
 			t.Errorf("%s: Kind = %q, want the kind its text names", in, refused.Kind)
 		}
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"} {
-			if printed := fmt.Sprintf(verb, err); strings.Contains(printed, "secret") {
-				t.Errorf("%s prints document text under %s: %s", in, verb, printed)
+			for _, printed := range []string{fmt.Sprintf(verb, err), fmt.Sprintf(verb, *refused), fmt.Sprintf(verb, struct{ e jsonx.Error }{*refused})} {
+				if strings.Contains(printed, "secret") {
+					t.Errorf("%s prints document text under %s: %s", in, verb, printed)
+				}
 			}
 		}
 	}

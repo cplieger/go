@@ -7,7 +7,6 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"fmt"
 	"io"
 	"reflect"
 	"slices"
@@ -50,19 +49,30 @@ const (
 // Error is a refused document. Nothing it prints under any verb is taken from the
 // document.
 type Error struct {
-	cause error
+	quoted **quoted
 	// Kind is why the document was refused.
 	Kind Kind
 	// Want and Got are, for a WrongType, the JSON kind the Go type takes and the
 	// one the document sent: "string", "number", "object", "array", "boolean" or
 	// "null". Want is "" for a type that decodes itself.
 	Want, Got string
-	path      []step
 	// Offset is the first byte of what was refused, -1 where a type's own method
 	// handed out an error that does not say where in the document.
 	Offset int64
 	// Limit is the bound, for the three kinds that begin with Too.
 	Limit int
+}
+
+// quoted is what can hold text of the document. It lies behind two pointers,
+// since fmt prints a copy of an Error field by field and follows one for %s.
+type quoted struct {
+	cause error
+	path  []step
+}
+
+func quote(cause error, path []step) **quoted {
+	q := &quoted{cause: cause, path: path}
+	return &q
 }
 
 // step is one step of a path. key marks a map's key, which is document text.
@@ -71,10 +81,7 @@ type step struct {
 	key  bool
 }
 
-var _ interface {
-	error
-	fmt.Formatter
-} = (*Error)(nil)
+var _ error = (*Error)(nil)
 
 func (e *Error) Error() string {
 	s := "jsonx: " + strings.ReplaceAll(string(e.Kind), "_", " ")
@@ -93,21 +100,26 @@ func (e *Error) Error() string {
 	return s
 }
 
-// Format writes Error's text under every verb, since a map's key and the cause
-// are document text.
-func (e *Error) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, e.Error()) }
-
 // Unwrap returns the error of a type's own decode method where that refused the
 // value, nil otherwise. Its text can quote the document.
-func (e *Error) Unwrap() error { return e.cause }
+func (e *Error) Unwrap() error {
+	if e.quoted == nil {
+		return nil
+	}
+	return (*e.quoted).cause
+}
 
 // Path is where the refused value lies, such as "items[2].tags[*]", by the names
 // the Go types declare. A map's key is document text and reads [*], unless show,
 // where not nil, answers a text for it; false from show ends the path there. The
-// path of an unknown field is the object that holds it.
+// path of an unknown field is the object that holds it. The path ends above a field
+// tagged case:ignore and above a type that decodes itself.
 func (e *Error) Path(show func(key string) (string, bool)) string {
+	if e.quoted == nil {
+		return ""
+	}
 	var b strings.Builder
-	for _, s := range e.path {
+	for _, s := range (*e.quoted).path {
 		switch {
 		case s.key:
 			name := "*"
@@ -134,12 +146,12 @@ func newError(data []byte, root reflect.Type, err error) *Error {
 	if e := brokenText(data, root); e != nil {
 		return e
 	}
-	e := &Error{Kind: WrongType, Offset: -1, cause: err}
+	e := &Error{Kind: WrongType, Offset: -1, quoted: quote(err, nil)}
 	if syntax, ok := errors.AsType[*jsontext.SyntacticError](err); ok && errors.Is(syntax, jsontext.ErrDuplicateName) {
 		// data repeats no name, so one map took two for the same key.
 		dec, _ := at(data, syntax.ByteOffset)
 		if in, n := dec.StackIndex(dec.StackDepth()); in == '{' && n%2 == 1 && dec.StackPointer() == syntax.JSONPointer {
-			e = &Error{Kind: DuplicateName, Offset: syntax.ByteOffset, path: pathTo(root, dec, syntax.JSONPointer)}
+			e = &Error{Kind: DuplicateName, Offset: syntax.ByteOffset, quoted: quote(nil, pathTo(root, dec, syntax.JSONPointer))}
 		}
 		return e
 	}
@@ -151,16 +163,18 @@ func newError(data []byte, root reflect.Type, err error) *Error {
 	if dec.StackPointer() != se.JSONPointer {
 		return e
 	}
-	e.Offset, e.path, e.cause = se.ByteOffset, pathTo(root, dec, se.JSONPointer), nil
+	e.Offset = se.ByteOffset
+	var cause error
 	switch {
 	case errors.Is(se, jsonv2.ErrUnknownName):
 		e.Kind = UnknownField
 	case errors.Is(se, errNullItem):
 		e.Kind = NullItem
 	default:
-		e.cause = se.Err
+		cause = se.Err
 		e.Want, e.Got = wantKind(se.GoType), kindWord(se.JSONKind)
 	}
+	e.quoted = quote(cause, pathTo(root, dec, se.JSONPointer))
 	return e
 }
 
@@ -179,7 +193,7 @@ func brokenText(data []byte, root reflect.Type) *Error {
 	if !ok {
 		return nil // read to its end
 	}
-	e := &Error{Kind: Malformed, Offset: fault.ByteOffset, path: pathTo(root, dec, fault.JSONPointer)}
+	e := &Error{Kind: Malformed, Offset: fault.ByteOffset, quoted: quote(nil, pathTo(root, dec, fault.JSONPointer))}
 	if errors.Is(fault, jsontext.ErrDuplicateName) {
 		e.Kind = DuplicateName
 	} else if _, stop := at(data, fault.ByteOffset); stop == nil || stop.ByteOffset > fault.ByteOffset {
