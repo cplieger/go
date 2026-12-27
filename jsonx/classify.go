@@ -258,7 +258,7 @@ func splitDecimal(lit string) (sig string, exp int, neg bool) {
 // zeros and the value is exactly zero). The cap keeps the accumulation and
 // the sum with a digit count below overflow, while staying above any digit
 // count that fits into memory.
-const expSaturation = math.MaxInt / 100
+const expSaturation = math.MaxInt / 20
 
 // parseExponent evaluates a grammar-validated exponent body (an optional
 // sign, then one or more digits) with magnitude saturation.

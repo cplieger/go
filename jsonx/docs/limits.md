@@ -14,7 +14,7 @@ This page describes `Unmarshal`, for a developer who decodes an answer or a requ
 | `RefuseUnknownFields` | false | An object member that no field of your struct takes is refused. Set it for request bodies |
 | `RefuseNullItems` | false | A `null` in an array whose Go elements cannot be null is refused, at any depth. Without it, Go makes a 0 or an empty value of the `null`. An element with an `UnmarshalJSON` of its own gets its `null` |
 
-Zero means the default, and there is no value for "no limit". A negative limit fails with `ErrConfig`. Set the limits from what the document can honestly hold, not from what your server can bear.
+Zero means the default, and there is no value for "no limit". A negative limit fails with `ErrConfig`. Set the limits from what the document can honestly hold, not from what your server can bear. They are looked at first, so a document over a limit says so, whatever else is wrong with it.
 
 ## Rules
 
@@ -56,7 +56,7 @@ A body that broke off on the way reads as `malformed`. Check the error of the re
 
 ## Reading a stream
 
-`Unmarshal` takes a whole document. For one that is too long to hold, use Go's own packages. This reads a long list one item at a time and skips the rest:
+`Unmarshal` takes a whole document. For one that is too long to hold, use Go's own packages. This reads a long list one item at a time and skips the rest. It has no limits of its own: hand it a reader that ends after the bytes you allow, such as `http.MaxBytesReader`, and count the items in the loop. The depth ends at 10,000.
 
 ```go
 type items struct{}

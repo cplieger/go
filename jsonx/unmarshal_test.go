@@ -128,7 +128,7 @@ func TestADocumentOverMaxBytesIsNotRead(t *testing.T) {
 	}
 	err := jsonx.Unmarshal(in, new(string), jsonx.Limits{MaxBytes: len(in) - 1})
 	refused, ok := errors.AsType[*jsonx.Error](err)
-	if !ok || refused.Kind != jsonx.TooLong || refused.Limit != 9 || err.Error() != "jsonx: too long, over 9" {
+	if !ok || refused.Kind != jsonx.TooLong || refused.Limit != 9 || refused.Offset != 9 || err.Error() != "jsonx: too long, over 9" {
 		t.Errorf("10 bytes under a limit of 9 = %v, want too long, over 9", err)
 	}
 }
@@ -274,6 +274,11 @@ type mapped struct {
 	Y map[string]int `json:"X"`
 }
 
+type (
+	viaOne struct{ listed }
+	viaTwo struct{ listed }
+)
+
 type listedToo struct {
 	X map[string]int
 }
@@ -301,6 +306,13 @@ func TestAPathFollowsGosRuleForFields(t *testing.T) {
 			listed
 			listedToo
 		}), `{"X":{"secret":1,"secret":2}}`, "jsonx: duplicate name at byte 17"},
+		"one type embedded twice names nothing": {new(struct {
+			viaOne
+			viaTwo
+		}), `{"X":{"secret":1,"secret":2}}`, "jsonx: duplicate name at byte 17"},
+		"a field Go leaves out takes no member": {new(struct {
+			X []int `json:"-"`
+		}), `{"-":{"secret":1,"secret":2}}`, "jsonx: duplicate name at byte 17"},
 		"a shallower field hides a deeper one": {new(struct {
 			listed
 			X map[string]int

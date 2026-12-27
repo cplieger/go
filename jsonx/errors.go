@@ -188,6 +188,9 @@ func pathTo(root reflect.Type, p jsontext.Pointer) (steps []step) {
 		case reflect.Map:
 			steps = append(steps, step{name: tok, key: true})
 		case reflect.Slice, reflect.Array:
+			if strings.Trim(tok, "0123456789") != "" {
+				return steps // no item's number, so document text
+			}
 			steps = append(steps, step{name: "[" + tok + "]"})
 		default:
 			return steps
@@ -203,19 +206,7 @@ func pathTo(root reflect.Type, p jsontext.Pointer) (steps []step) {
 func member(t reflect.Type, name string) (reflect.Type, bool) {
 	seen := map[reflect.Type]bool{t: true}
 	for level := []reflect.Type{t}; len(level) > 0; {
-		var tagged, plain, deeper []reflect.Type
-		for _, s := range level {
-			for f := range s.Fields() {
-				switch declared, embeds := nameOf(&f); {
-				case embeds:
-					deeper = append(deeper, pointee(f.Type))
-				case declared == name:
-					tagged = append(tagged, f.Type)
-				case declared == "" && f.Name == name:
-					plain = append(plain, f.Type)
-				}
-			}
-		}
+		tagged, plain, deeper := claims(level, name)
 		switch {
 		case len(tagged) == 1:
 			return tagged[0], true
@@ -224,26 +215,55 @@ func member(t reflect.Type, name string) (reflect.Type, bool) {
 		case len(tagged)+len(plain) > 0:
 			return nil, false
 		}
-		level = slices.DeleteFunc(deeper, func(s reflect.Type) bool {
-			again := seen[s] || s.Kind() != reflect.Struct
+		// A type that two fields of one depth embed stands there twice, so its
+		// names settle nothing. One of an earlier depth has had its turn.
+		level = slices.DeleteFunc(deeper, func(s reflect.Type) bool { return seen[s] || s.Kind() != reflect.Struct })
+		for _, s := range level {
 			seen[s] = true
-			return again
-		})
+		}
 	}
 	return nil, false
 }
 
-// nameOf is the name that f's tag gives it, "" for none, and whether f's own
-// fields stand in its place. A field that Go leaves out is named "-", which no
-// member can be.
-func nameOf(f *reflect.StructField) (name string, embeds bool) {
+// claims are the types of the fields of one depth that a tag names name and that
+// are called so without one, and the types that stand one depth below.
+func claims(level []reflect.Type, name string) (tagged, plain, deeper []reflect.Type) {
+	for _, s := range level {
+		for f := range s.Fields() {
+			switch declared, kind := nameOf(&f); {
+			case kind == ignored:
+			case kind == embeds:
+				deeper = append(deeper, pointee(f.Type))
+			case declared == name:
+				tagged = append(tagged, f.Type)
+			case declared == "" && f.Name == name:
+				plain = append(plain, f.Type)
+			}
+		}
+	}
+	return tagged, plain, deeper
+}
+
+// fieldKind is what a struct's field is to a JSON object.
+type fieldKind int
+
+const (
+	takesMember fieldKind = iota
+	embeds                // its own fields stand in its place
+	ignored
+)
+
+// nameOf is the name that f's tag gives it, "" for none, and what f is.
+func nameOf(f *reflect.StructField) (string, fieldKind) {
 	tag := f.Tag.Get("json")
 	if tag == "-" || !f.IsExported() && !f.Anonymous {
-		return "-", false
+		return "", ignored
 	}
 	name, options, _ := strings.Cut(tag, ",")
-	embeds = f.Anonymous && name == "" && pointee(f.Type).Kind() == reflect.Struct
-	return name, embeds || slices.Contains(strings.Split(options, ","), "embed")
+	if f.Anonymous && name == "" && pointee(f.Type).Kind() == reflect.Struct || slices.Contains(strings.Split(options, ","), "embed") {
+		return "", embeds
+	}
+	return name, takesMember
 }
 
 func pointee(t reflect.Type) reflect.Type {

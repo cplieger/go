@@ -25,7 +25,7 @@ This page lists, newest first, each change of jsonx that asks you to edit your c
 5. `Offset` is an `int64` and points at the first byte of what was refused. It was the byte after a value its type refused.
 6. Where you called `Fault` on an error of `encoding/json`, decode with `jsonx.Unmarshal` instead. Its error says the same without a second call.
 7. Replace `ParseInt64(data, p)` with `ParseInt[int64](data, p)`, or name the type you need and drop the conversion.
-8. Replace `Decoder` with `encoding/json/jsontext`. [Reading a stream](limits.md#reading-a-stream) shows a long list. Where you only capped a list, decode the whole answer with `Unmarshal`: `MaxElements` counts every element and member of the document, so it takes the place of the budget. A cap on one list alone becomes a look at its length afterwards. With `jsontext` you count yourself.
+8. Replace `Decoder` with `encoding/json/jsontext`. [Reading a stream](limits.md#reading-a-stream) shows a long list. Where you only capped a list, decode the whole answer with `Unmarshal`: `MaxElements` counts every element and member of the document, so it takes the place of the budget. A cap on one list alone becomes a look at its length afterwards. With `jsontext` you count the items and bound the bytes yourself.
 9. Replace `Preflight` with `jsontext.Value(data).IsValid()`, or with `Unmarshal` if you need the place. Both also refuse broken text, and both let `A` beside `a` pass, so step 3 holds. `IsValid` has no limit on the size, as `Preflight` had none, and `Unmarshal` applies its own.
 10. If an answer can hold a `null` in a list of numbers, texts or objects, set `RefuseNullItems` and delete your own check.
 

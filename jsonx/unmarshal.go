@@ -49,7 +49,7 @@ func Unmarshal(data []byte, v any, lim Limits) error {
 // a syntax fault, since the decode stops at the same byte and names it.
 func within(data []byte, lim Limits) error {
 	if len(data) > lim.MaxBytes {
-		return &Error{Kind: TooLong, Limit: lim.MaxBytes}
+		return &Error{Kind: TooLong, Limit: lim.MaxBytes, Offset: int64(lim.MaxBytes)}
 	}
 	dec := lenient(data)
 	for elements := 0; ; {
