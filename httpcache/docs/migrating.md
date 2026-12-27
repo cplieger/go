@@ -1,6 +1,12 @@
 # Upgrading
 
-This page lists, newest first, what each release of httpcache asks you to change. A release not listed here needs no change on your side.
+This page lists, newest first, what each release of httpcache asks you to change. A release not listed here needs no change on your side. To find the steps between your pin and the new one, run `git diff httpcache/<your version>..httpcache/<new version> -- httpcache/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpcache/v1.2.0-dev.23..httpcache/v1.2.0-dev.24 -- httpcache/docs/migrating.md`, and do the edits it adds oldest first.
+
+## The module path ends in /v2
+
+The next section changes what `Guard` and `Send` do, so the version after `v1` is `v2`, and Go wants that at the end of the path.
+
+1. Change `github.com/cplieger/go/httpcache` to `github.com/cplieger/go/httpcache/v2` in every import, run `go get github.com/cplieger/go/httpcache/v2@latest` and then `go mod tidy`. The package name stays `httpcache`.
 
 ## A 304 is read by its header alone
 

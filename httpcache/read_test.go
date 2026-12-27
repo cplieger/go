@@ -29,7 +29,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpcache"
+	"github.com/cplieger/go/httpcache/v2"
 )
 
 func TestTheValidatorTheServerSentIsReplayed(t *testing.T) {
