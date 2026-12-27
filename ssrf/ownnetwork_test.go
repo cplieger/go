@@ -43,6 +43,20 @@ func TestOwnNetwork(t *testing.T) {
 			t.Errorf("ownNetwork(%s) = %v, want %v", address, got, want)
 		}
 	}
+	// A gateway sends a packet for one of these on to the IPv4 address inside.
+	for address, want := range map[string]bool{
+		"64:ff9b::8.8.4.4":          false, // itself
+		"64:ff9b::8.8.4.5":          true,
+		"2002:808:404::1":           false,
+		"2002:808:405::1":           true,
+		"2001:0:101:101::f7f7:fbfb": false, // the client is 8.8.4.4
+		"2001:0:808:404::fefe:fefe": false, // the server is 8.8.4.4
+		"2001:0:101:101::f7f7:fbfa": true,
+	} {
+		if got := defaultPolicy(netip.MustParseAddr(address)); got != want {
+			t.Errorf("defaultPolicy(%s) = %v, want %v", address, got, want)
+		}
+	}
 	tr := SafeTransport(WithResolver(always("2a02:1234:5678:1::abcd")))
 	_, err := tr.DialContext(t.Context(), "tcp", "neighbor.example:443")
 	if e, ok := errors.AsType[*Error](err); !ok || e.Kind != KindNonPublicIP {

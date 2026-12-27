@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Only 2000::/3 is public IPv6 space
+
+`IsPublicAddr`, `IsPublicHost`, `ValidateURL`, the URL policies and `SafeTransport` now refuse every IPv6 address outside `2000::/3`, but for NAT64 with a public IPv4 address inside. An IPv4-mapped address such as `::ffff:8.8.8.8` is still judged as IPv4. Inside `2000::/3` they also refuse the former 6bone `3ffe::/16` and what `2001::/23` holds beside the blocks IANA marks as globally reachable, three anycast addresses among it. [Blocked address ranges](blocked-ranges.md) has the list.
+
+1. Change a test that expects `::8.8.8.8`, or an address such as `4000::1`, to be public. No server on the internet has one.
+2. If you call `IsPublicAddr` on the address of a visitor, one from this space no longer counts as public. No visitor from the internet has one.
+
 ## A redirect hook does not see Referer
 
 1. If the `next` you pass to `SafeRedirectPolicy` or `URLPolicy.RedirectPolicy` reads `Referer`, read `via[len(via)-1].URL` instead. It can hold a user name and password, which net/http leaves out of the `Referer` it writes, so do not log it whole. The header is deleted before `next` runs, and again after it in every spelling. Code that deleted it first can go.

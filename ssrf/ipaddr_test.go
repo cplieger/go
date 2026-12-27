@@ -293,25 +293,6 @@ func TestIsPublicAddr_6to4(t *testing.T) {
 	}
 }
 
-// TestIsPublicAddr_IPv4Compatible covers the deprecated RFC 4291 §2.5.5.1
-// IPv4-compatible form (::/96): the embedded IPv4 is bytes 12-15.
-func TestIsPublicAddr_IPv4Compatible(t *testing.T) {
-	t.Parallel()
-	blocked := []string{
-		"::127.0.0.1",
-		"::10.0.0.1",
-		"::192.168.1.1",
-		"::169.254.169.254",
-		"::100.64.0.1",
-	}
-	for _, ip := range blocked {
-		addr := netip.MustParseAddr(ip)
-		if isPublicAddr(addr) {
-			t.Errorf("isPublicAddr(%s) = true, want false (IPv4-compatible embedding non-public)", ip)
-		}
-	}
-}
-
 // TestIsPublicAddr_NAT64Local_blocked_outright covers RFC 8215 local-use NAT64
 // (64:ff9b:1::/48): its /48 RFC 6052 embedding offset differs from the
 // well-known /96, so the whole range is blocked outright rather than
