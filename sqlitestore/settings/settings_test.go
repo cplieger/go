@@ -370,8 +370,15 @@ func TestSection_mapForAForm(t *testing.T) {
 	if got := fmt.Sprint(st.Changed); got != "[every limits user]" {
 		t.Errorf("changed = %s", got)
 	}
-	if _, err := set(t, a, s, alice, settings.Input[map[string]any]{Tag: st.Tag, Value: map[string]any{"api_key": "x"}}); err == nil {
-		t.Error("Set() took a secret in the open")
+	for name, v := range map[string]map[string]any{
+		"beside the others": {"api_key": "x"},
+		"in a group":        {"limits": map[string]any{"token": "x"}},
+		"in a list":         {"list": []any{map[string]any{"password": "x"}}},
+		"as a list":         {"tokens": []any{"x"}},
+	} {
+		if _, err := set(t, a, s, alice, settings.Input[map[string]any]{Tag: st.Tag, Value: v}); err == nil {
+			t.Errorf("Set() took a secret in the open, %s", name)
+		}
 	}
 }
 
@@ -408,7 +415,7 @@ func TestSection_embeddedAndLists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
-	if got := fmt.Sprint(st.Changed); got != "[every from limits list server.days server.host token_lifetime]" {
+	if got := fmt.Sprint(st.Changed); got != "[every from limits[x.y] list server.days server.host token_lifetime]" {
 		t.Errorf("changed = %s", got)
 	}
 	if got := get(t, a, s).Value; !reflect.DeepEqual(got, v) {
@@ -452,6 +459,62 @@ func TestChange_besideWhatIsWrong(t *testing.T) {
 	}
 	if err := change(func(m *mail) error { m.Port = -1; return nil }); err == nil {
 		t.Error("Change() took a new wrong value")
+	}
+}
+
+func TestSet_besideWhatIsWrong(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	stored(t, a, `{"port":0}`)
+	in := settings.Input[mail]{Tag: "T", Value: get(t, a, a.mail).Value}
+	in.Value.From = "x"
+	st, err := set(t, a, a.mail, alice, in)
+	if err != nil || fmt.Sprint(st.Changed) != "[from]" || len(st.Invalid) != 1 {
+		t.Errorf("another field beside a wrong value: %v, %v, %v", st.Changed, st.Invalid, err)
+	}
+	in = settings.Input[mail]{Tag: st.Tag, Value: st.Value}
+	in.Value.Port = -1
+	if _, err := set(t, a, a.mail, alice, in); err == nil {
+		t.Error("Set() took a new wrong value")
+	}
+}
+
+func TestSection_mapOfEntries(t *testing.T) {
+	type profile struct {
+		Memory int               `json:"memory"`
+		Env    map[string]string `json:"env"`
+	}
+	s := &settings.Section[map[string]profile]{Name: "profiles", Check: func(all map[string]profile) (bad errcode.FieldErrors) {
+		for name, p := range all {
+			if p.Memory == 0 {
+				bad = append(bad, errcode.Field{Path: "[" + name + "].memory", Code: errcode.FieldRequired})
+			}
+		}
+		return bad
+	}}
+	all, err := settings.New(sealed.NewEphemeral(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{}
+	made, err := sqlitestore.Create(t.Context(), sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}}, Logger: slog.New(slog.DiscardHandler)})
+	a.use(t, made, err)
+	v := map[string]profile{"small": {Memory: 1}, "medium": {Memory: 2}}
+	st, err := set(t, a, s, alice, settings.Input[map[string]profile]{Value: v})
+	if err != nil || fmt.Sprint(st.Changed) != "[[medium] [small]]" {
+		t.Errorf("the first save: changed = %v, %v, want the names", st.Changed, err)
+	}
+	v["medium"] = profile{Memory: 3, Env: map[string]string{"A.B": "x"}}
+	st, err = set(t, a, s, alice, settings.Input[map[string]profile]{Tag: st.Tag, Value: v})
+	if err != nil || fmt.Sprint(st.Changed) != "[[medium].env[A.B] [medium].memory]" {
+		t.Errorf("changed = %v, %v", st.Changed, err)
+	}
+	if got := settings.Join("profiles", st.Changed[1]); got != "profiles[medium].memory" || !(errcode.Field{Path: got, Code: errcode.FieldRange}).Valid() {
+		t.Errorf("Join() = %q", got)
+	}
+	v["small"] = profile{}
+	_, err = set(t, a, s, alice, settings.Input[map[string]profile]{Tag: st.Tag, Value: v})
+	if bad, _ := errors.AsType[errcode.FieldErrors](err); len(bad) != 1 || bad[0].Path != "[small].memory" {
+		t.Errorf("a wrong entry: %v, %v", bad, err)
 	}
 }
 
@@ -806,6 +869,9 @@ func TestExport_andImport(t *testing.T) {
 	}
 	if get(t, a, a.mail).Tag != before {
 		t.Error("a refused file has changed something")
+	}
+	if p, state := password(t, a); p != "once more" || state != settings.Usable {
+		t.Errorf("after a refused file the password is %q, %s", p, state)
 	}
 }
 

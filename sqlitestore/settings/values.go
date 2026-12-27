@@ -198,19 +198,30 @@ func openIn(v any, at string) string {
 	m, _ := v.(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(m)) {
 		path := strings.TrimPrefix(at+"."+name, ".")
-		switch x := m[name].(type) {
-		case bool, json.Number, nil:
-		case map[string]any:
-			if found := openIn(x, path); found != "" {
-				return found
-			}
-		default:
-			if x != "" && namedLikeASecret(name) {
-				return path
-			}
+		if namedLikeASecret(name) && holdsText(m[name]) {
+			return path
+		}
+		if found := openIn(m[name], path); found != "" {
+			return found
+		}
+	}
+	list, _ := v.([]any)
+	for i, x := range list {
+		if found := openIn(x, fmt.Sprintf("%s[%d]", at, i)); found != "" {
+			return found
 		}
 	}
 	return ""
+}
+
+func holdsText(v any) bool {
+	switch v := v.(type) {
+	case nil, bool, json.Number:
+		return false
+	case string:
+		return v != ""
+	}
+	return true
 }
 
 // isNumber says that a kind holds no text: a token's lifetime is no token.
@@ -261,6 +272,9 @@ func anyOf(b []byte) (v any, err error) {
 func differ(t reflect.Type, a, b any, at string, all *[]string) {
 	x, isX := a.(map[string]any)
 	y, isY := b.(map[string]any)
+	if isMapOf(t) && (isX || a == nil) && (isY || b == nil) { // no map is one without entries
+		isX, isY = true, true
+	}
 	if !isX || !isY {
 		if !reflect.DeepEqual(a, b) {
 			*all = append(*all, at)
@@ -268,19 +282,57 @@ func differ(t reflect.Type, a, b any, at string, all *[]string) {
 		return
 	}
 	fields := fieldTypes(t)
-	names := maps.Clone(x)
+	names := map[string]any{}
+	maps.Copy(names, x)
 	maps.Copy(names, y)
 	for name := range names {
-		path := fmt.Sprintf("%s[%s]", at, name)
-		if fields != nil || at == "" { // the keys of the outermost map are its fields
-			path = strings.TrimPrefix(at+"."+name, ".")
-		}
 		ft := fields[name]
 		if ft == nil {
 			ft = inside(t)
 		}
-		differ(ft, x[name], y[name], path, all)
+		differ(ft, x[name], y[name], below(t, at, name), all)
 	}
+}
+
+// below is the path of what a struct or a map has under a name.
+func below(t reflect.Type, at, name string) string {
+	if isMapOf(t) && (at != "" || !isForm(t)) {
+		return fmt.Sprintf("%s[%s]", at, name)
+	}
+	return strings.TrimPrefix(at+"."+name, ".")
+}
+
+func isMapOf(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Map
+}
+
+// isForm says that the keys of the outermost map are the fields of a form that is
+// only known while the app runs.
+func isForm(t reflect.Type) bool {
+	return t.Kind() == reflect.Map && t.Elem().Kind() == reflect.Interface
+}
+
+// Join puts the name of a section before a path inside it: "mail" and "retry.times"
+// are "mail.retry.times", "profiles" and "[medium].memory" are
+// "profiles[medium].memory".
+func Join(section, path string) string {
+	if path == "" || strings.HasPrefix(path, "[") {
+		return section + path
+	}
+	return section + "." + path
+}
+
+// touches says whether a change of one path concerns another: it is the same, lies
+// in it or has it inside.
+func touches(changed, path string) bool {
+	in := func(a, b string) bool {
+		rest, is := strings.CutPrefix(a, b)
+		return is && (rest == "" || b == "" || rest[0] == '.' || rest[0] == '[')
+	}
+	return in(changed, path) || in(path, changed)
 }
 
 // inside is the type of the values of a map, or one without fields.
@@ -313,8 +365,9 @@ func (s *Section[T]) same(x Secret, a, b string) (bool, error) {
 		both[i], _ = g.(map[string]any)
 	}
 	for _, f := range x.For {
-		v, there := both[0][f]
-		if !there || !reflect.DeepEqual(v, both[1][f]) {
+		x, one := both[0][f]
+		y, two := both[1][f]
+		if !one || !two || !reflect.DeepEqual(x, y) {
 			return false, nil
 		}
 	}

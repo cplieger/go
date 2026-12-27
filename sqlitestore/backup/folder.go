@@ -202,7 +202,11 @@ func (b *Backups) list(ctx context.Context, dir string) ([]Backup, error) {
 // look reads one backup. A file that says nothing of itself is not ours.
 func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	p := filepath.Join(dir, name)
+	at, is := b.named(name)
 	st, err := os.Lstat(p)
+	if err != nil && is && !errors.Is(err, fs.ErrNotExist) { // nobody can say what it is
+		return Backup{Name: name, Made: at, Since: at, Fits: StoreDamaged}, nil
+	}
 	if err != nil || !st.Mode().IsRegular() {
 		return Backup{}, errors.Join(ErrNotOurs, filesafe.ReduceOSError(err))
 	}
@@ -210,7 +214,7 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	if e := ctx.Err(); e != nil {
 		return Backup{}, e
 	}
-	if at, is := b.named(name); err != nil && is && damaged(p) {
+	if err != nil && is && damaged(p) {
 		return Backup{Name: name, Made: at, Since: at, Bytes: st.Size(), Fits: StoreDamaged}, nil
 	}
 	var r record

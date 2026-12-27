@@ -24,7 +24,8 @@ type Choice struct {
 	Names []string
 	// Trusted goes on after [ErrOthersCanChange].
 	Trusted bool
-	// WithoutToday goes on after [sqlitestore.ErrToday].
+	// WithoutToday goes on after [sqlitestore.ErrToday], without what only a file of
+	// today has that cannot be read. Of the others it is kept.
 	WithoutToday bool
 }
 
