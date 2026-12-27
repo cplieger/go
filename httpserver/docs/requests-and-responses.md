@@ -30,7 +30,7 @@ This page is for a developer writing handlers on httpserver. It covers the JSON 
 
 A code that breaks that grammar, the empty code included, is neither sent nor repaired, and it never panics. The encoder sends `InvalidErrorCode`, `invalid_error_code`, in its place and logs the bad code once per process, because this runs on an error path for every request.
 
-`ErrorResponder` is the signature of `WriteError`: `func(w, r, status, code, msg)`. `WriteError` is its default. Every middleware that writes an error body takes one through an option or an argument, and so do `SPA`, `OutagePage`, `NotFound`, `CrossOrigin` and `ListenOps`. Your app's catalog can then write its own remediation, and an endpoint that does not speak JSON can render its error on its own content type. `DecodeBody`, `RequireMethod` and `MethodNotAllowed` write through `WriteError` itself.
+`ErrorResponder` is the signature of `WriteError`: `func(w, r, status, code, msg)`. `WriteError` is its default. Every middleware that writes an error body takes one through an option or an argument, and so do `SPA`, `OutagePage`, `NotFound`, `MethodNotAllowed`, `RequireMethod`, `MuxRefusals`, `CrossOrigin` and `ListenOps`. Nil means `WriteError`. Your app's catalog can then write its own remediation, and an endpoint that does not speak JSON can render its error on its own content type. `DecodeBody` writes through `WriteError` itself.
 
 ### An envelope of your own
 
@@ -114,27 +114,76 @@ Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/git
 
 | The body holds | `Reason()` | `Offset()` |
 | --- | --- | --- |
-| Invalid UTF-8 in a string, or an escaped lone surrogate such as `"\ud800"` (RFC 8259 §8.1, §8.2) | `DecodeInvalidText` | the string's opening quote |
-| A repeated object member, as jsonx judges a repeat for the type it decodes into (below) | `DecodeRepeatedMember` | the repeated name's opening quote |
+| Invalid UTF-8 in a string, or an escaped lone surrogate such as `"\ud800"` (RFC 8259 §8.1, §8.2) | `DecodeInvalidText` | the first byte of the text that is broken |
+| A name twice in one object, or two that one map takes for the same key, such as `"1"` and `"1.0"` | `DecodeRepeatedMember` | the repeated name's opening quote |
 | An object member that names no field of the struct it decodes into, at any depth | `DecodeUnknownMember` | the name's opening quote |
-| More than 100,000 array elements and object members, counted across the whole body | `DecodeOverLimit` | where the bound was crossed |
-| Objects and arrays nested more than 64 deep | `DecodeOverLimit` | where the bound was crossed |
+| More than 100,000 array elements and object members, counted across the whole body | `DecodeOverLimit` | the first element over the bound |
+| Objects and arrays nested more than 64 deep | `DecodeOverLimit` | the opening bracket that is one too many |
 | Anything but whitespace after the value | `DecodeTrailingData` | the first byte after the value that is not whitespace |
-| Anything else that is not JSON | `DecodeMalformed` | where the last complete token ends, at or before the fault |
-| A value its Go type refuses: a JSON kind that does not fit, a number past the type's range, or an error from the type's own decode method, such as `UnmarshalJSON`, `UnmarshalJSONFrom` or `UnmarshalText` | `DecodeValueRefused` | the byte after the refused token where the decoder placed it (for an object or an array, its opening bracket), else -1 |
+| Anything else that is not JSON | `DecodeMalformed` | the fault |
+| A value its Go type refuses: a JSON kind that does not fit, a number past the type's range, or an error from the type's own decode method, such as `UnmarshalJSON`, `UnmarshalJSONFrom` or `UnmarshalText` | `DecodeValueRefused` | the first byte of the value, the closing bracket for an array of the wrong length, or -1 where a decode method hides the place |
 
-Check for a `*DecodeRefusalError` before the other errors. For `DecodeValueRefused`, `Unwrap` returns `encoding/json`'s own error, such as a `*json.UnmarshalTypeError`, or the one your decode method returned, and that error can itself match `io.EOF`, `*http.MaxBytesError` or a jsonx value. It can also quote the body, so keep it out of answers and logs. A `v` that is not a non-nil pointer is `DecodeNoDestination`, a bug in the calling code rather than in the body. The refusal's own text is httpserver's fixed text for the reason, with the offset where there is one, and holds no byte of the body at any `fmt` verb. Apart from an error your own decode method returned, no jsonx value or type matches it, so your code reads it the same whichever jsonx major it pins. A new reason can come with a release, so keep a `default` arm that logs `String()`.
+Check for a `*DecodeRefusalError` before the other errors. For `DecodeValueRefused`, `Unwrap` returns the error of your own decode method or what Go says of the value, such as a `*time.ParseError` or `strconv.ErrRange`, and nothing where the JSON kind did not fit. That error can itself match `io.EOF`, `*http.MaxBytesError` or a jsonx value. It can also quote the body, so keep it out of answers and logs. A `v` that is not a non-nil pointer is `DecodeNoDestination`, a bug in the calling code rather than in the body. The refusal's own text is httpserver's fixed text for the reason, with the offset where there is one, and holds no byte of the body at any `fmt` verb. Apart from an error your own decode method returned, no jsonx value or type matches it, so your code reads it the same whichever jsonx major it pins. A new reason can come with a release, so keep a `default` arm that logs `String()`.
 
 A Unicode noncharacter, such as U+FFFE or U+FDD0, is valid Unicode that `encoding/json` writes as it is, so these helpers decode it as sent, raw or escaped, in a member name or a value. A field whose stored text must hold no noncharacter checks that itself.
 
-A repeated key is judged by the type it decodes into. Into a struct, keys that differ only in case are a repeat, because `encoding/json` matches struct fields without regard to case. Into a `map[string]T`, only an exact repeat counts, so `http_proxy` and `HTTP_PROXY` stay two keys. A map with numeric keys refuses two spellings of one number, such as `"1"` and `"01"`, and inside a type that decodes itself, such as `json.RawMessage`, names that differ only in case are a repeat too. A member is matched to a struct field as `encoding/json` matches it, by its exact name and then without regard to case, so `{"NAME":"a"}` fills a field named `name`; promoted fields of embedded structs count. A `map` or `any` destination has no unknown members, and neither does a type with its own `UnmarshalJSON`, such as `json.RawMessage`. A `DecodeUnknownMember` refusal names no member, so you can log it as it is. A value of the wrong type for its field is `DecodeValueRefused`, with encoding/json's `*json.UnmarshalTypeError` inside.
+A name counts as it is written: `{"NAME":"a"}` is an unknown member for a field named `name`, and `http_proxy` and `HTTP_PROXY` are two keys of a map. Promoted fields of embedded structs count. A `map` or `any` destination has no unknown members, and neither does a type with its own `UnmarshalJSON`, such as `json.RawMessage`. A `DecodeUnknownMember` refusal names no member, so you can log it as it is. [Reading a whole document](../../jsonx/docs/limits.md#rules) lists the rules, among them that a `time.Duration` field is refused, and that a mistake in a struct's tags refuses every body.
 
 `DecodeJSONInto` is the mechanism behind `DecodeBody`, for an app with its own error envelope or a cap per endpoint. It returns `io.EOF` for an absent body, a `*http.MaxBytesError` for an oversized one, the read error when the body cannot be read, and a `*DecodeRefusalError` for a body it refuses. Map the result to your own status and envelope, for example 400 for a refusal, 500 for `DecodeNoDestination`, 413 for the size error, and a failed request rather than a refused body for a read error. A document whose structure is larger than these bounds allow needs its own decode: call `LimitBody`, read the body, and call `jsonx.Unmarshal` with raised `jsonx.Limits`.
 
+### Files that are sent in
+
+`MultipartParts(w, r, limits)` reads a `multipart/form-data` request part by part, as the parts arrive. It keeps none of them, in memory or on the disk, so a large file goes straight to where you write it:
+
+```go
+limits := httpserver.MultipartLimits{Fields: []string{"files"}, MaxBytes: 256 << 20, MaxParts: 25}
+for part, err := range httpserver.MultipartParts(w, r, limits) {
+	if err == nil {
+		err = save(part) // reads part to its end
+	}
+	if err != nil {
+		refuse(w, r, err)
+		return
+	}
+}
+```
+
+| `MultipartLimits` | Bounds | Default |
+| --- | --- | --- |
+| `MaxBytes` | the whole body | 32 MiB |
+| `MaxParts` | files and form values together | 1000 |
+| `Fields` | the form names a part may have | any name |
+| `StallTimeout` | how long the client may send nothing | one minute |
+
+The time counts only while a read waits for the client. A slow connection and a slow disk pass, and a client that falls silent does not. From the first read on it takes the place of the server's `ReadTimeout`.
+
+The headers of one part are held in memory while it is read, at most 10 MB of them. A form value that a file needs, such as the folder it goes to, has to stand before the file in the form, since the parts come in that order. Read such a value with `io.ReadAll(io.LimitReader(part, 4096))` or another bound of yours: only `MaxBytes` limits a single part.
+
+A form without any part is no error. Count the files if your handler needs one.
+
+A refusal is a `*MultipartError`, from the sequence or from a part's `Read`. Take it with `errors.AsType[*httpserver.MultipartError](err)` and answer by its `Reason`. Look at it before you look at the request's context, which has ended after a stall on HTTP/1 although the client still gets your answer:
+
+| `Reason` | The upload | A fitting status |
+| --- | --- | --- |
+| `MultipartNotMultipart` | is not `multipart/form-data` with a boundary of 1 to 70 characters | 400 |
+| `MultipartTooLarge` | is over `MaxBytes`, what follows the last part included | 413 |
+| `MultipartTooManyParts` | has one part more than `MaxParts` | 400 |
+| `MultipartUnexpectedField` | has a part whose name is not in `Fields` | 400 |
+| `MultipartStalled` | sent nothing for `StallTimeout` | 408 |
+| `MultipartCutOff` | could not be read to its end, such as after a lost connection | 400 |
+| `MultipartMalformed` | breaks the format, or ends before the form does | 400 |
+
+No text of these errors holds anything the client sent.
+
+An upload that is no form, or whose `Content-Length` is over `MaxBytes`, is refused before its first part. Every other refusal can come after parts you have saved already, so remove them if a part of an upload is of no use to you.
+
+Which file names are allowed is yours to decide. `part.FileName()` returns the last element of the client's path, so `../a.png` reads as `a.png`. To refuse such a name instead, read it from `part.Header`. Write the file with [`filesafe.WriteReaderInRoot`](https://pkg.go.dev/github.com/cplieger/go/filesafe#WriteReaderInRoot), which stays inside one folder.
+
 ## Methods
 
-- `RequireMethod(w, r, method)` writes a 405 and returns false when `r.Method` differs.
-- `MethodNotAllowed(w, r, allowed...)` writes the 405 on its own, for a route that permits several methods. The `Allow` header names the whole set, such as `GET, POST`, and the body is the standard `method_not_allowed` envelope.
+- `MuxRefusals(mux, errs)` serves your `http.ServeMux` and answers its own refusals in your app's form: `not_found` where no route fits, and `method_not_allowed` with the `Allow` header the mux worked out. Without it, `ServeMux` answers both as plain text. Your routes, the mux's redirects and a `*` request go through untouched.
+- `RequireMethod(w, r, errs, method)` writes a 405 through `errs` and returns false when `r.Method` differs.
+- `MethodNotAllowed(errs, allowed...)` is a handler that writes the 405 for every request, for a route that permits several methods. The `Allow` header names the whole set, such as `GET, POST`. Register it without a method beside the routes that name theirs, where a mux with a `/` route would hand the wrong method to that one: `mux.Handle("/healthz", httpserver.MethodNotAllowed(errs, http.MethodGet, http.MethodHead))`.
 - `SetAllow(w, allowed...)` sets only the `Allow` header, for an `OPTIONS` responder or any other place outside a 405.
 
 RFC 9110 makes `Allow` mandatory on a 405, as a comma-separated list. The value is your set joined with `", "`. Entries are kept as written, because a method token is case-sensitive. Blank entries are dropped and exact duplicates collapse. An empty set renders the empty value, which the RFC defines as "this resource allows no methods".

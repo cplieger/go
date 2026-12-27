@@ -15,8 +15,7 @@ const (
 	// BindInvalid means the address does not parse as "host:port"
 	// (net.SplitHostPort rejected it: no port, stray brackets, too many
 	// colons). The zero value, so an uninitialized classification never
-	// reads as a safe loopback bind. What to do with it is app policy —
-	// see the recipes on ClassifyBind.
+	// reads as a safe loopback bind. ExposedBind counts it as exposed.
 	BindInvalid BindClass = iota
 	// BindLoopback means a loopback IP literal (127/8, ::1, 4-in-6 forms)
 	// or "localhost" under an ASCII fold. The text is read, never
@@ -44,8 +43,7 @@ func (c BindClass) String() string {
 // ClassifyBind classifies a configured listen address of the "host:port" form
 // net.Listen accepts by its host, leaving the port to net.Listen. It resolves
 // no name and repairs nothing. An address net.SplitHostPort cannot split is
-// BindInvalid, whose meaning is the caller's policy; docs/trust-checks.md
-// shows three ways to handle it.
+// BindInvalid. For a warning about an open port, use [ExposedBind].
 func ClassifyBind(addr string) BindClass {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -54,9 +52,20 @@ func ClassifyBind(addr string) BindClass {
 	return ClassifyBindHost(host)
 }
 
+// ExposedBind reports whether addr, a "host:port" or a host alone, is anything but a
+// loopback address, for a warning about a service without a sign-in. It reads the
+// text only, so a firewall or a name's address changes nothing, and what cannot be
+// read counts as exposed. Let the warning name the setting and not its value.
+func ExposedBind(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	return ClassifyBindHost(host) != BindLoopback
+}
+
 // ClassifyBindHost classifies a bare bind host (no port): the host half of a
-// listen address, or a whole portless bind value under the
-// classify-the-unsplit-input recipe above. It never returns BindInvalid — a
+// listen address, or a whole bind value without a port. It never returns BindInvalid — a
 // bare host always classifies: "localhost" (any case) and loopback IP
 // literals are BindLoopback; everything else, including the empty string
 // (the wildcard "listen on all interfaces" host), unspecified addresses

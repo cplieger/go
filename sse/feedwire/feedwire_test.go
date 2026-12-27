@@ -11,7 +11,7 @@ import (
 const (
 	testEpoch  = "9f2c4e1a7b3d5f60819a2b3c4d5e6f70"
 	testEpoch2 = "41ab0c9d8e7f6a5b4c3d2e1f00112233"
-	testWire   = "3f9a0c1d2e4b5a67"
+	testWire   = "3.4"
 )
 
 func validChanged() Changed {
@@ -86,8 +86,12 @@ func TestEncodeListeningRefuses(t *testing.T) {
 		name   string
 		mutate func(*Listening)
 	}{
-		{"wire 15 chars", func(l *Listening) { l.Wire = testWire[:15] }},
-		{"wire uppercase", func(l *Listening) { l.Wire = strings.ToUpper(testWire) }},
+		{"wire one number", func(l *Listening) { l.Wire = "3" }},
+		{"wire leading zero", func(l *Listening) { l.Wire = "3.04" }},
+		{"wire major zero", func(l *Listening) { l.Wire = "0.4" }},
+		{"wire seven digits", func(l *Listening) { l.Wire = "1000000.0" }},
+		{"wire three numbers", func(l *Listening) { l.Wire = "3.4.1" }},
+		{"wire a fingerprint", func(l *Listening) { l.Wire = "3f9a0c1d2e4b5a67" }},
 		{"source invalid", func(l *Listening) { l.Sources[0].Source = "_store" }},
 		{"epoch invalid", func(l *Listening) { l.Sources[1].Epoch = "41AB" }},
 		{"source repeated", func(l *Listening) { l.Sources[1].Source = "store" }},
@@ -125,18 +129,18 @@ func TestEncodeListeningByteForm(t *testing.T) {
 		{
 			name: "wire first after feed, floors sorted",
 			l:    validListening(),
-			want: `{"feed":1,"wire":"` + testWire + `","sources":[{"source":"store","epoch":"` + testEpoch +
+			want: `{"feed":2,"wire":"` + testWire + `","sources":[{"source":"store","epoch":"` + testEpoch +
 				`","floors":{"budgets":1101,"runs":1230}},{"source":"live","epoch":"` + testEpoch2 + `","floors":{"queue":7}}]}`,
 		},
 		{
 			name: "no wire member when empty",
 			l:    Listening{Sources: []ListeningSource{{Source: "store", Epoch: testEpoch}}},
-			want: `{"feed":1,"sources":[{"source":"store","epoch":"` + testEpoch + `","floors":{}}]}`,
+			want: `{"feed":2,"sources":[{"source":"store","epoch":"` + testEpoch + `","floors":{}}]}`,
 		},
 		{
 			name: "no source",
 			l:    Listening{},
-			want: `{"feed":1,"sources":[]}`,
+			want: `{"feed":2,"sources":[]}`,
 		},
 	}
 	for _, tt := range tests {
@@ -174,9 +178,9 @@ func TestPeekListeningReadsOnlyFrozen(t *testing.T) {
 		want Frozen
 	}{
 		{"other members of any shape", `{"sources":"not a list","feed":7,"x":{"deep":[1,{"y":null}]},"wire":"` + testWire + `"}`, Frozen{Feed: 7, Wire: testWire}},
-		{"no wire", `{"feed":1,"sources":7}`, Frozen{Feed: 1}},
-		{"feed written as a double", `{"feed":2.0e0}`, Frozen{Feed: 2}},
-		{"repeated feed takes the last", `{"feed":1,"feed":3}`, Frozen{Feed: 3}},
+		{"no wire", `{"feed":2,"sources":7}`, Frozen{Feed: 2}},
+		{"feed written as a double", `{"feed":3.0e0}`, Frozen{Feed: 3}},
+		{"repeated feed takes the last", `{"feed":2,"feed":3}`, Frozen{Feed: 3}},
 		{"largest safe integer", `{"feed":-9007199254740991}`, Frozen{Feed: -9007199254740991}},
 	}
 	for _, tt := range tests {
@@ -187,7 +191,7 @@ func TestPeekListeningReadsOnlyFrozen(t *testing.T) {
 			}
 		})
 	}
-	if _, err := DecodeListening([]byte(`{"feed":1,"sources":7}`)); err == nil || errors.Is(err, ErrOtherFormat) {
+	if _, err := DecodeListening([]byte(`{"feed":2,"sources":7}`)); err == nil || errors.Is(err, ErrOtherFormat) {
 		t.Errorf("DecodeListening(own format, sources not a list) error = %v, want a parse error", err)
 	}
 }

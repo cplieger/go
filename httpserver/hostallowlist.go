@@ -112,7 +112,6 @@ type HostAllowlistOption func(*hostPolicyConfig)
 // hostPolicyConfig holds resolved HostPolicy configuration.
 type hostPolicyConfig struct {
 	logger         *slog.Logger
-	responder      ErrorResponder
 	source         *hostSource
 	loopbackExempt bool
 	directHosts    bool
@@ -147,19 +146,6 @@ func WithLoopbackExempt(exempt bool) HostAllowlistOption {
 // same as leaving it out, and options are last-wins.
 func WithDirectHosts(admit bool) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.directHosts = admit }
-}
-
-// WithHostResponder sets the ErrorResponder that writes Middleware's refusal,
-// in place of WriteError's envelope with the setting's remediation: it
-// receives 403, host_not_allowed and "host not allowed", so an application's
-// catalog writes the body, its sentence taken from HostRefusalSpecs. A nil fn
-// keeps the default.
-func WithHostResponder(fn ErrorResponder) HostAllowlistOption {
-	return func(c *hostPolicyConfig) {
-		if fn != nil {
-			c.responder = fn
-		}
-	}
 }
 
 // hostSource is the second place a policy admits hosts from.
@@ -207,7 +193,6 @@ const localhostName = "localhost"
 type HostPolicy struct {
 	allowed        map[string]struct{}
 	logger         *slog.Logger
-	responder      ErrorResponder
 	remediation    string // "" keeps CodeSpecs' sentence
 	loopbackExempt bool
 	directHosts    bool
@@ -260,7 +245,7 @@ func SplitHostSetting(value string) []string {
 // HostRefusalSpecs returns host_not_allowed's errcode.Spec, in CodeSpecs'
 // shape, with the remediation a policy ParseHostSetting builds over setting
 // and opts answers, for an application catalog that writes the refusal
-// (WithHostResponder, OpsConfig.Errors). A blank setting keeps CodeSpecs'
+// (Middleware, OpsConfig.Errors). A blank setting keeps CodeSpecs'
 // sentence.
 func HostRefusalSpecs(setting string, opts ...HostAllowlistOption) map[errcode.Code]errcode.Spec {
 	spec := codeSpecs[hostRefusalCode]
@@ -299,7 +284,6 @@ func newHostPolicy(c *hostPolicyConfig) *HostPolicy {
 	return &HostPolicy{
 		allowed:        make(map[string]struct{}),
 		logger:         c.logger,
-		responder:      c.responder,
 		loopbackExempt: c.loopbackExempt,
 		directHosts:    c.directHosts,
 		active:         true,
@@ -377,12 +361,13 @@ func directHost(hostport, canon string) bool {
 // Middleware returns the allowlist as httpserver middleware. A nil policy
 // returns the next handler unwrapped, the "off" contract RateLimiter and
 // RouteTimeout share. Any other answers a disallowed Host with 403
-// host_not_allowed through its responder (WithHostResponder), else WriteError's
-// envelope with the policy's remediation, and logs LogRefusal's line. Put it
+// host_not_allowed through errs, which gets "host not allowed" and can take its
+// sentence from HostRefusalSpecs, or for a nil errs with WriteError's envelope and
+// the policy's remediation, and logs LogRefusal's line. Put it
 // outermost among request-authorization middleware: a DNS-rebinding request
 // makes Origin and Host agree, so only the exact-Host check breaks it
 // (CWE-346).
-func (p *HostPolicy) Middleware() Middleware {
+func (p *HostPolicy) Middleware(errs ErrorResponder) Middleware {
 	if p == nil || !p.active {
 		return func(next http.Handler) http.Handler { return next }
 	}
@@ -393,7 +378,7 @@ func (p *HostPolicy) Middleware() Middleware {
 				return
 			}
 			p.LogRefusal(r)
-			p.refuse(w, r, p.responder)
+			p.refuse(w, r, errs)
 		})
 	}
 }

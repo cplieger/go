@@ -99,7 +99,7 @@ import { PASSIVE_HEADER } from "@cplieger/httpwire";
 import { createFeed } from "@cplieger/sse/feed";
 
 // The server's feedwire.Version, each kind's source, and the sources that keep a log.
-const FEED_VERSION = 1;
+const FEED_VERSION = 2;
 const KINDS = { budgets: "ledger", accounts: "ledger", health: "status" };
 const LOGGED_SOURCES = ["ledger"];
 
@@ -145,7 +145,7 @@ retryButton.onclick = () => {
 - `clear()` drops every row the sink shows. The feed calls it, and aborts the source's reads, when a connection's `listening` frame omits the sink's source: the person's view no longer holds it. The next frame that names the source reads each of its subscriptions in full.
 - `feed.reset(change)` is for an account change: it aborts every read and catch-up, forgets every position, calls each sink's `clear()`, reads each subscription in full and resets the stream with `TabAttachment.reset(change)`, so nothing an earlier account read paints. Each tab calls it from its transport's account-change announcement, which reaches every tab of the origin, with the generation that announcement carries, the same string in every tab. The feed compares `change` only for equality, never orders it, and passes it to no other tab. Tabs resetting for one change share one connection of the shared worker's stream, and a reset for a newer change supersedes one still opening, so a request sent under the earlier account reaches no tab.
 - `feed.onDelivered(listener)` is called after each frame the feed took, on whichever path it arrived, with the frame itself, and returns the unsubscribe. A frame `onFrame` threw on or returned `false` for never reaches it, and a listener that throws is reported with `reportError`.
-- `onWire` gets every `listening` frame's `wire`, in any feed format. A `listening` frame of another feed format stops the feed applying frames until one of its own format arrives, with no read and no reconnect, so the page shows its reload banner instead of reading in a loop.
+- `onWire` gets every `listening` frame's `wire`, in any feed format: the version of the server's API, such as `3.4`, which `@cplieger/httpwire`'s `parseApiVersion` and `apiVersionServes` compare with the client's own. A `listening` frame of another feed format stops the feed applying frames until one of its own format arrives, with no read and no reconnect, so the page shows its reload banner instead of reading in a loop.
 
 `@cplieger/sse/feed/worker` is the `SharedWorker` script `stream` opens, so an app whose stream carries only the feed writes no worker. The app lists it as a `Classic` entry of `go/webbundle` and reads its served URL through `BUNDLE_URLS`:
 

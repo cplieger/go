@@ -219,7 +219,7 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "sentList", "noDetail", "ENDPOINTS",
+	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "sentList", "ENDPOINTS",
 	tsConditionalSpec, tsNotModified,
 }
 
@@ -596,12 +596,12 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 	for i := range ti.Fields {
 		f := &ti.Fields[i]
 		at := fmt.Sprintf("wiregen: endpoint %s %s field %s.%s", e.Name, role, label, f.GoName)
-		arg := argField{name: f.WireName, tsType: f.TSType, doc: f.Doc, optional: f.optionalIn()}
+		arg := argField{name: f.WireName, tsType: engine.requestForms().tsType(f), doc: f.Doc, optional: f.optionalIn()}
 		scalar := f
 		switch {
 		case f.Kind == kindSlice:
 			scalar = f.Elem
-			arg.tsType, arg.list, arg.check = f.Elem.TSType, true, f.Bounds
+			arg.tsType, arg.list, arg.check = engine.requestForms().tsType(f.Elem), true, f.Bounds
 			if f.Elem.Kind == kindTime {
 				arg.elem = f.Elem.checkedBounds()
 			}
@@ -649,7 +649,6 @@ type clientState struct {
 	unsendable  bool
 	sentList    bool
 	withDetail  bool // a client function decodes a typed detail
-	noDetail    bool // a client function's codes declare no detail
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -744,9 +743,6 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	if len(details) > 0 {
 		g.emitDetailNarrowing(w, details, st.withDetail)
 	}
-	if st.noDetail {
-		w.WriteString(noDetailFunc)
-	}
 	w.WriteString(body.String())
 	g.emitEndpointsMap(w)
 	g.emitClientConstants(w)
@@ -826,7 +822,6 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	st.functions = true
 	st.notModified = st.notModified || e.validator
 	st.withDetail = st.withDetail || detailed(e.Errors)
-	st.noDetail = st.noDetail || !detailed(e.Errors)
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
@@ -868,8 +863,6 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	if detailed(e.Errors) {
 		plain = "Detailed<" + plain + ">"
 		request = "withDetail(" + request + ")"
-	} else {
-		request = "noDetail(" + request + ")"
 	}
 	returns := plain
 	if e.validator {
@@ -1517,9 +1510,10 @@ var detailIdents = []string{"ErrorDetails", "DetailArm", "Detailed", "withDetail
 // emitDetailNarrowing writes ErrorDetails, each detailed code's type; the
 // Detailed result type, whose http arm carries detail as its code's type;
 // and withDetail, which decodes an http failure's detail with its
-// ERROR_CODES entry's decoder and answers decode when it does not hold or
-// the code declares no detail, only when a client function calls it, as
-// noUnusedLocals refuses it unused.
+// ERROR_CODES entry's decoder and answers decode when it does not hold, only
+// when a client function calls it, as noUnusedLocals refuses it unused. A
+// detail on a code that declares none stays in the envelope alone, since a
+// later version of the API may give the code one.
 func (g *generator) emitDetailNarrowing(w *strings.Builder, details []errorRef, withDetail bool) {
 	w.WriteString("/** Each error code's typed detail, for the codes that declare one. */\n")
 	w.WriteString("export interface ErrorDetails {\n")
@@ -1544,30 +1538,14 @@ const withDetailFunc = `async function withDetail<R>(answer: globalThis.Promise<
     ? (ERROR_CODES as globalThis.Record<string, { readonly detail?: (d: unknown) => unknown }>)[v.code]
     : undefined;
   const raw = v.envelope?.detail;
-  if (entry === undefined || raw === undefined) {
+  if (entry?.detail === undefined || raw === undefined) {
     return r as unknown as Detailed<R>;
   }
   try {
-    if (entry.detail === undefined) {
-      throw new globalThis.TypeError("$.detail: the code declares no detail");
-    }
     return { ...r, detail: entry.detail(raw) } as unknown as Detailed<R>;
   } catch {
     return { ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as Detailed<R>;
   }
-}
-
-`
-
-// noDetailFunc answers decode for an http failure carrying a detail, which
-// a row whose codes declare none never answers: httpwire writes
-// internal_error in its place.
-const noDetailFunc = `async function noDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<R> {
-  const r = await answer;
-  const v = r as { readonly failure?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
-  return v.failure === "http" && v.envelope?.detail !== undefined
-    ? ({ ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as R)
-    : r;
 }
 
 `

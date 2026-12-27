@@ -67,7 +67,7 @@ type ListeningResult =
 const SOURCE_RE = /^[a-z][a-z0-9_]{0,31}$/;
 const KIND_RE = /^[a-z0-9_]{1,32}$/;
 const EPOCH_RE = /^[0-9a-f]{32}$/;
-const WIRE_RE = /^[0-9a-f]{16}$/;
+const WIRE_RE = /^[1-9][0-9]{0,5}\.(?:0|[1-9][0-9]{0,5})$/;
 
 /** A lowercase letter, then at most 31 lowercase letters, digits or underscores. */
 export const validSource = (name: string): boolean => SOURCE_RE.test(name);
@@ -75,7 +75,7 @@ export const validSource = (name: string): boolean => SOURCE_RE.test(name);
 export const validKind = (name: string): boolean => KIND_RE.test(name);
 /** 32 lowercase hex. */
 export const validEpoch = (epoch: string): boolean => EPOCH_RE.test(epoch);
-/** 16 lowercase hex. */
+/** The version of an API as httpwire's `Wire-Version` carries it, such as `3.4`. */
 export const validWire = (wire: string): boolean => WIRE_RE.test(wire);
 
 const refuse = (reason: string): Refused => ({ ok: false, reason });
@@ -197,7 +197,7 @@ function peekObject(o: JsonObject): PeekResult {
   if (Object.hasOwn(o, "wire")) {
     const w = member(o, "wire");
     if (typeof w !== "string" || !validWire(w)) {
-      return refuse("listening frame wire is not 16 lowercase hex");
+      return refuse("listening frame wire is no version such as 3.4");
     }
     wire = w;
   }

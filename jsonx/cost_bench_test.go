@@ -7,7 +7,7 @@ import (
 )
 
 // jsonx sells a bound on what untrusted input can cost: Classify is a total
-// inspection over raw bytes and ParseInt64 must not be made expensive by a
+// inspection over raw bytes and ParseInt must not be made expensive by a
 // hostile number. These tests pin the cost half of that contract.
 //
 // Allocation counts are not uniformly zero (a float form costs 1, a
@@ -92,10 +92,10 @@ func TestParseCostIsSizeIndependent(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%s", pName, s.name), func(t *testing.T) {
 				// Hoisted for the same reason as in the Classify test above.
 				smallInput, largeInput := s.build(small), s.build(large)
-				lo := minAllocsPerRun(20, 3, func() { _, _ = ParseInt64(smallInput, p) })
-				hi := minAllocsPerRun(20, 3, func() { _, _ = ParseInt64(largeInput, p) })
+				lo := minAllocsPerRun(20, 3, func() { _, _ = ParseInt[int64](smallInput, p) })
+				hi := minAllocsPerRun(20, 3, func() { _, _ = ParseInt[int64](largeInput, p) })
 				if lo != hi {
-					t.Errorf("ParseInt64 allocated %v at %d bytes but %v at %d bytes: "+
+					t.Errorf("ParseInt allocated %v at %d bytes but %v at %d bytes: "+
 						"parse cost must not grow with the attacker's payload",
 						lo, small, hi, large)
 				}
@@ -111,7 +111,7 @@ func TestParseCostIsSizeIndependent(t *testing.T) {
 func TestErrorStringStaysBounded(t *testing.T) {
 	p := Strict()
 	for _, n := range []int{64, 4096, 65536} {
-		_, err := ParseInt64([]byte(strings.Repeat("9", n)), p)
+		_, err := ParseInt[int64]([]byte(strings.Repeat("9", n)), p)
 		if err == nil {
 			t.Fatalf("n=%d: an overflowing digit run should be rejected", n)
 		}
@@ -143,9 +143,9 @@ func BenchmarkClassify(b *testing.B) {
 	}
 }
 
-// BenchmarkParseInt64 measures the three shipped policies against the same
+// BenchmarkParseInt measures the three shipped policies against the same
 // inputs, so a policy that quietly became the expensive one is visible.
-func BenchmarkParseInt64(b *testing.B) {
+func BenchmarkParseInt(b *testing.B) {
 	policies := map[string]Policy{
 		"tolerant_zero":     TolerantZero(),
 		"strict":            Strict(),
@@ -161,16 +161,16 @@ func BenchmarkParseInt64(b *testing.B) {
 			b.Run(fmt.Sprintf("%s/%s", pName, iName), func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					_, _ = ParseInt64(data, p)
+					_, _ = ParseInt[int64](data, p)
 				}
 			})
 		}
 	}
 }
 
-// BenchmarkParseInt64Adversarial is the number to watch. These inputs are cheap
+// BenchmarkParseIntAdversarial is the number to watch. These inputs are cheap
 // to send and are the ones a naive implementation makes expensive to reject.
-func BenchmarkParseInt64Adversarial(b *testing.B) {
+func BenchmarkParseIntAdversarial(b *testing.B) {
 	p := Strict()
 	cases := map[string][]byte{
 		"huge_exponent":     []byte(`1e999999999`),
@@ -182,7 +182,7 @@ func BenchmarkParseInt64Adversarial(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(data)))
 			for b.Loop() {
-				_, _ = ParseInt64(data, p)
+				_, _ = ParseInt[int64](data, p)
 			}
 		})
 	}

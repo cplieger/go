@@ -1,8 +1,8 @@
-# How jsonx decodes a value
+# How jsonx reads an integer
 
 This page describes the two steps of every decode, for a developer who writes a custom policy, reads the facts directly or matches the error type.
 
-`ParseInt64` first calls `Classify`, which records what the value looks like. It then applies the policy's rules to those facts, in a fixed order. The first rule that does not accept the value decides the result.
+`ParseInt` first calls `Classify`, which records what the value looks like. It then applies the policy's rules to those facts, in a fixed order. The first rule that does not accept the value decides the result.
 
 ## The facts
 
@@ -24,7 +24,7 @@ This page describes the two steps of every decode, for a developer who writes a 
 
 1. A value that is not a number goes by its `Shape` to one policy field. `ShapeEmpty` goes to `EmptyInput`, `ShapeNull` to `Null`, `ShapeEmptyString` to `EmptyString`, `ShapeMalformedString` to `MalformedString`, `ShapeNonNumericString` to `NonNumericString` and `ShapeOther` to `OtherShape`. Each of these is `Zero` or `Reject`.
 2. A number then passes `PaddedString`, `FloatForm` and `Fractional`, in that order.
-3. Last comes the range check against `MinValue` and `MaxValue`. A value outside it, or one that overflows `int64`, goes to `OutOfRange`.
+3. Last comes the range check against `MinValue` and `MaxValue`. A value outside it, or one that overflows `int64`, goes to `OutOfRange`, and so does one that the type you ask for cannot hold. `ParseInt[uint64]` reads up to `math.MaxInt64`.
 
 ## What a policy field can say
 
@@ -69,4 +69,4 @@ Three results follow from the last rule. `9007199254740993.0`, which is 2^53+1 a
 
 ## Cost
 
-An exponent with too many digits saturates, so the work stays bounded by the input length. Tests pin that the allocation count of `Classify` and `ParseInt64` does not grow with the length of the input.
+An exponent with too many digits saturates, so the work stays bounded by the input length. Tests pin that the allocation count of `Classify` and `ParseInt` does not grow with the length of the input.

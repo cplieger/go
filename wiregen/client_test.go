@@ -18,10 +18,18 @@ import (
 )
 
 // unitHTTPWire stands in for @cplieger/httpwire, which the unit tests run
-// without installing: no unit case answers an error envelope, so a call
-// means the case belongs under the integration tag.
+// without installing: no unit case answers an error envelope, so a call of
+// decodeEnvelope means the case belongs under the integration tag.
 const unitHTTPWire = `export function decodeEnvelope(): never {
   throw new Error("decodeEnvelope needs the installed @cplieger/httpwire: run this case under the integration tag");
+}
+type Version = { readonly major: number; readonly minor: number };
+export function parseApiVersion(text: string): Version | undefined {
+  const m = /^([0-9]+)\.([0-9]+)$/.exec(text);
+  return m === null ? undefined : { major: Number(m[1]), minor: Number(m[2]) };
+}
+export function apiVersionServes(server: Version, built: Version): boolean {
+  return server.major === built.major && server.minor >= built.minor;
 }
 `
 

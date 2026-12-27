@@ -1,6 +1,6 @@
 # httpcache
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpcache.svg)](https://pkg.go.dev/github.com/cplieger/go/httpcache) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpcache%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpcache/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpcache/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/httpcache/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpcache%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpcache/go.mod)
 
 httpcache makes your Go client's repeated GET requests cost less: when the server answers `304 Not Modified`, the answer comes from memory.
 
@@ -20,7 +20,7 @@ Consider [bartventer/httpcache](https://github.com/bartventer/httpcache) if you 
 ## Install
 
 ```sh
-go get github.com/cplieger/go/httpcache@latest
+go get github.com/cplieger/go/httpcache/v2@latest
 ```
 
 ## Usage
@@ -39,7 +39,7 @@ To retry as well, put httpclient's `RetryRoundTripper` beneath the cache, as its
 - On a client: `NewRoundTripper` and the `RoundTripper` it returns, configured by `Config` with its `HeldField` entries, reporting a `State`.
 - For code that reads its own answers: `New` returns a `Cache`, whose `Begin` returns one `Read` configured by `ReadConfig`, sent through a `Guard`.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpcache).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpcache/v2).
 
 ## Documentation
 

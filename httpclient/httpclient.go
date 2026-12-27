@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/proxyrule"
+	"github.com/cplieger/go/urlform"
 )
 
 // Transient is the interface an error implements to report whether it
@@ -145,7 +146,8 @@ func (e *StatusError) RetryAfter() time.Duration {
 }
 
 // RequestOrigin returns the scheme and host of the URL [GetBytes] was given,
-// as [RedirectRefusedError].Origin is spelled, and empty for a [CheckStatus]
+// as [RedirectRefusedError].Origin is spelled, "[url withheld]" for one that
+// may hide a password in what reads as its path, and empty for a [CheckStatus]
 // answer, an error built by [NewStatusError] or a nil receiver. It is a
 // method because a field would put the caller's own host in a JSON log
 // record of the error.
@@ -192,22 +194,9 @@ func newStatusError(resp *http.Response, reqURL string) *StatusError {
 func statusErrorFor(code int, retryAfter time.Duration, reqURL string) *StatusError {
 	se := NewStatusError(code, retryAfter)
 	if reqURL != "" {
-		se.origin = boxValue(redactOrigin(reqURL))
+		se.origin = boxValue(urlform.LogOrigin(reqURL))
 	}
 	return se
-}
-
-// redactOrigin returns rawURL's origin as [originOf] serializes it, the
-// userinfo, path, query and fragment dropped, so a secret in any of them never
-// renders. It is the one rendering of a request URL this package writes to a
-// log line or an error, and it shares its serializer with
-// [RedirectRefusedError].Origin so both spell one origin one way.
-func redactOrigin(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "[unparseable url]"
-	}
-	return originOf(u)
 }
 
 // ResponseTooLargeError is returned by GetBytes when the response body exceeds
@@ -376,6 +365,10 @@ const (
 
 // drainLimit caps body drain reads for connection reuse.
 const drainLimit = 64 << 10
+
+// drainTime caps the wait for a body nobody needs. A connection whose server does
+// not send the rest of an error's text in that time is not worth keeping.
+const drainTime = time.Second
 
 // redirectCap is the number of redirects a shipped policy follows by default.
 const redirectCap = 5
@@ -648,22 +641,29 @@ func IsTransient(err error) bool { return factsOf(err).transient() }
 // slog.Default(), or on [GetBytes]'s [WithLogger] for the bodies it drains,
 // and never the read error, whose text the far end writes
 // (docs/security-model.md, "Why drain errors are not logged").
+//
+// It waits for a second at most and then closes body, on HTTP/1.1 its connection
+// with it. So body's Close has to end a Read that waits, as net/http's does.
 func Drain(body io.ReadCloser) { drain(body, slog.Default()) }
 
-func drain(body io.ReadCloser, log *slog.Logger) {
+// drain reports whether it closed body because its time was over.
+func drain(body io.ReadCloser, log *slog.Logger) (closed bool) {
+	timer := time.AfterFunc(drainTime, func() { _ = body.Close() })
 	if _, err := io.CopyN(io.Discard, body, drainLimit); err != nil && !errors.Is(err, io.EOF) {
 		log.Debug("failed to drain response body")
 	}
+	return !timer.Stop()
 }
 
 // DrainClose reads remaining bytes (up to drainLimit) from rc before closing it.
-// It inherits [Drain]'s logging contract: a failed drain logs a bare Debug line
-// carrying no remote-authored text.
+// [Drain]'s time limit holds, and so does its logging contract: a failed drain logs a
+// bare Debug line carrying no remote-authored text.
 func DrainClose(rc io.ReadCloser) { drainClose(rc, slog.Default()) }
 
 func drainClose(rc io.ReadCloser, log *slog.Logger) {
-	drain(rc, log)
-	rc.Close()
+	if !drain(rc, log) {
+		rc.Close()
+	}
 }
 
 // ReadLimitedBody reads body up to limit bytes, always closes body, and returns

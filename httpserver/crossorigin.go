@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/go/urlform"
 )
 
@@ -42,8 +43,12 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // CrossOrigin serves next, refusing a write it checks that does not prove it
 // came from the app's own origin. It checks only a request whose method is not
 // GET, HEAD, OPTIONS or TRACE and that carries one of cfg.CredentialCookies,
-// or any such request when cfg.EveryWrite is set. That passes only with
-// Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins or
+// or any such request when cfg.EveryWrite is set. That passes with a bearer
+// credential and neither Sec-Fetch-Site nor Origin, which only a program sends: a
+// page cannot attach one to a request to another site without asking first, and a
+// browser that asks names its Origin. HTTP Basic is no such proof, since a browser
+// sends it again by itself. Else it passes only with Sec-Fetch-Site: same-origin or,
+// with none, one Origin that cfg.Origins or
 // cfg.Hosts admits by scheme, host and port; any other answers
 // cross_origin_refused (403) through errs (nil: WriteError). It panics when
 // cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
@@ -105,6 +110,10 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 		return len(site) == 1 && site[0] == "same-origin"
 	}
 	sent := r.Header.Values("Origin")
+	if len(sent) == 0 {
+		_, bearer := textsafe.BearerCredential(r.Header)
+		return bearer
+	}
 	if len(sent) != 1 {
 		return false
 	}

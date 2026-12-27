@@ -95,7 +95,7 @@ console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]))
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Kinds = append(tbl.Kinds, httpwire.FeedKind{Name: "__proto__", Source: "store"})
 		})
-		got, _, _ := tableExports(t, d)
+		got, _ := tableExports(t, d)
 		if src, ok := got.Kinds["__proto__"]; !ok || src != "store" || len(got.Kinds) != len(d.Kinds) {
 			t.Errorf("KINDS = %v, want every kind of %v with __proto__ an own key", got.Kinds, d.Kinds)
 		}

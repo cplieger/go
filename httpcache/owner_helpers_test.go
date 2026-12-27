@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/httpcache"
+	"github.com/cplieger/go/httpcache/v2"
 )
 
 // The owner tests are written from RFC 9110 section 13.1 (the validators a client
