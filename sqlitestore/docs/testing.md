@@ -61,6 +61,23 @@ storetest.Schema(t, db, "testdata/schema.sql")
 
 `Schema` compares the tables with a file in your repository, so that whoever reads a change sees what happens to them. Write the file with `UPDATE_GOLDEN=1 go test ./...`.
 
+## Your backups
+
+```go
+fill(t, db)                                     // a row in every table, a value in every column
+storetest.Backup(t, db, "testdata/backup.txt")
+```
+
+`Backup` makes a backup and compares what is in it with a file in your repository:
+
+```text
+notes: id, body, done
+sessions: no rows
+users: id, name, token = NULL
+```
+
+So whoever adds a column sees that it goes into the backups of your users, and asks whether it is a secret. An empty table fails the test. A column without a value reads `never filled`, because nobody can tell then what the backup makes of it. The test also fails when a rule of a table does not take what a backup changes, such as a `check` on a secret column.
+
 ## The last release
 
 Keep the live folder of your last release in the repository, with a row in every table. Close the store first, then copy its `.db` and `.db-wal` files.

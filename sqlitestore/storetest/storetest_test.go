@@ -401,6 +401,48 @@ func TestSchemaIsTheSameAfterARestore(t *testing.T) {
 	storetest.Schema(t, db, file)
 }
 
+func TestBackup(t *testing.T) {
+	part := sqlitestore.Part{Name: "app", NoBackup: []string{"seen"}, Secret: []string{"users.token"}, Steps: []sqlitestore.Step{{SQL: `
+		create table users(id integer primary key autoincrement, name text not null, token text, note text,
+			loud text generated always as (upper(name)) stored) strict;
+		create table seen(n int not null) strict;
+		create table titles(name text not null) strict;
+		create virtual table words using fts5(name, content='titles')`}}}
+	db := storetest.DB(t, part)
+	file := filepath.Join(t.TempDir(), "backup.txt")
+	fill := func(statement string) {
+		t.Helper()
+		err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, statement)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("UPDATE_GOLDEN", "1")
+	fill("insert into users(name, token) values('ann', 'secret'), ('bob', null)")
+	fill("insert into seen values(1)")
+	says(t, func(r testing.TB) { storetest.Backup(r, db, file) }, "the table titles is empty")
+	fill("insert into titles values('a')")
+	storetest.Backup(t, db, file)
+	got, err := os.ReadFile(file)
+	if want := "seen: no rows\ntitles: name\nusers: id, name, token = NULL, note never filled, loud\n"; err != nil || string(got) != want {
+		t.Errorf("the backup is written as %q (%v), want %q", got, err, want)
+	}
+	t.Setenv("UPDATE_GOLDEN", "")
+	fill("update users set note = 'x'")
+	says(t, func(r testing.TB) { storetest.Backup(r, db, file) }, "differs")
+}
+
+// A rule that does not take NULL in a secret column stops the backup.
+func TestBackupFindsARuleAgainstNull(t *testing.T) {
+	db := storetest.DB(t, sqlitestore.Part{Name: "app", Secret: []string{"a.token"}, Steps: []sqlitestore.Step{{SQL: `
+		create table a(token text check(token is not null)) strict;
+		insert into a values('secret')`}}})
+	says(t, func(r testing.TB) { storetest.Backup(r, db, filepath.Join(t.TempDir(), "x")) }, "make a backup of the filled tables")
+}
+
 func TestRowsTellsKindsApart(t *testing.T) {
 	db := storetest.DB(t, sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: `
 		create table a(x any) strict;
