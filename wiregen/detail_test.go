@@ -94,7 +94,7 @@ func TestErrorDetailDocument(t *testing.T) {
 			case has && obj(props["detail"])["$ref"] != "#/components/schemas/"+typ.Name():
 				t.Errorf("Envelope.%s.detail = %v, want %s", c, props["detail"], typ.Name())
 			case !has && mustJSON(t, props["detail"]) != `{"not":{}}`:
-				t.Errorf("Envelope.%s.detail = %v, want {"not":{}}: the code declares no detail type", c, props["detail"])
+				t.Errorf("Envelope.%s.detail = %v, want the schema no value fits: the code declares no detail type", c, props["detail"])
 			}
 		}
 	}
