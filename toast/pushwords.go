@@ -55,11 +55,21 @@ func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, 
 	return &payload.Input{
 		Raised: row.RaisedAt, Late: payload.LatePolicy(payloadLevels[k.Level], row.Locked),
 		Outer: outer, Named: named, Last: last, Fallback: fallback, Forms: s.lateForms(r.lang),
-		Origin: sub.Origin, Lang: sub.Lang, Tag: row.Subject, ID: row.ID, Binding: sub.Binding, Kind: row.Kind,
+		Origin: sub.Origin, Lang: sub.Lang, Tag: pushTag(row), ID: row.ID, Binding: sub.Binding, Kind: row.Kind,
 		Level: payloadLevels[k.Level], Action: own.action, Closes: closes, Rev: row.Rev, Badge: badge,
 		Declarative: ep.Declarative, RequireInteraction: k.Level.requireInteraction(), Silent: !d.HasAt.IsZero(),
 		Locked: row.Locked, Private: sub.Private,
 	}, nil
+}
+
+// pushTag is what a newer push of row's takes the place of on a device and
+// at its push service: the subject's last, or for a locked row only its own,
+// since each notice about an account has to arrive.
+func pushTag(row *ToastRow) string {
+	if row.Locked {
+		return row.ID
+	}
+	return row.Subject
 }
 
 func text(w rendered) payload.Text { return payload.Text{Title: w.title, Body: w.body} }

@@ -324,16 +324,20 @@ func (d *decider) putPush(id string, p Push) error {
 	return err
 }
 
-// dueSends answers the pending deliveries due now that no sender holds.
+// dueSends answers the pending deliveries due now that no sender holds, as
+// many as keep the senders' queue within batch.
 func (s *Service) dueSends(tx Tx, now time.Time) ([]DeliveryRow, error) {
 	busy := s.queue.busy()
-	rows, err := tx.DueDeliveries(dueBy(now), batch+len(busy))
+	if len(busy) >= batch {
+		return nil, nil
+	}
+	rows, err := tx.DueDeliveries(dueBy(now), batch)
 	if err != nil {
 		return nil, err
 	}
 	out := rows[:0]
 	for i := range rows {
-		if !busy[keyOf(&rows[i])] && len(out) < batch {
+		if !busy[keyOf(&rows[i])] && len(busy)+len(out) < batch {
 			out = append(out, rows[i])
 		}
 	}
@@ -342,7 +346,8 @@ func (s *Service) dueSends(tx Tx, now time.Time) ([]DeliveryRow, error) {
 
 // nextDue answers the earliest stored time the loop can act on: the time of
 // a held or offered row (actsAt); an open row's TTL end; and, while deliveries may be handed off, the next delivery no
-// sender holds and this pass did not hand off.
+// sender holds and this pass did not hand off. With the senders' queue full
+// it answers no delivery, since each send recorded wakes the loop.
 func (s *Service) nextDue(tx Tx, sendable bool, handed []DeliveryRow) (time.Time, error) {
 	var next time.Time
 	earliest := func(t time.Time) {
@@ -366,6 +371,9 @@ func (s *Service) nextDue(tx Tx, sendable bool, handed []DeliveryRow) (time.Time
 	busy := s.queue.busy()
 	for i := range handed {
 		busy[keyOf(&handed[i])] = true
+	}
+	if len(busy) >= batch {
+		return next, nil
 	}
 	rows, err := tx.DueDeliveries(farFuture, len(busy)+1)
 	if err != nil {

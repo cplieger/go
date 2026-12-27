@@ -395,20 +395,20 @@ func inPlace(row, open *ToastRow, sameKind bool) {
 }
 
 // meetOpen applies the precedence rules to the receiver's open toast on
-// the subject before a raise of k: a fold's or digest's drops the raise, a
-// locked one stands against an unlocked raise, a locked raise supersedes
-// any, so a device still owed an earlier notice gets both, and a receiver whose preferences leave k out has another
+// the subject before a raise of k: a locked raise supersedes any, so a
+// device still owed an earlier notice gets both; a fold's or digest's drops
+// the raise, a locked one stands against an unlocked raise, and a receiver whose preferences leave k out has another
 // kind's closed Resolved. It answers whether the raise replaces open in
 // place, and whether the raise is done.
 func (s *Service) meetOpen(tx Tx, k *Kind, open *ToastRow, included bool) (replace, done bool, err error) {
 	locked := k.Locked == LockedBoth
 	switch {
-	case isGatherer(s.kinds.byName[open.Kind]):
-		return false, true, &dropError{dropSubject}
-	case open.Locked && !locked:
-		return false, true, nil
 	case locked:
 		return false, false, s.endRow(tx, open, Closed, CauseSuperseded)
+	case isGatherer(s.kinds.byName[open.Kind]):
+		return false, true, &dropError{dropSubject}
+	case open.Locked:
+		return false, true, nil
 	case !included && open.Kind == k.Name:
 		return false, true, nil
 	case !included:

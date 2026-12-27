@@ -435,7 +435,7 @@ func (s *Service) buildSend(ctx context.Context, tx Tx, d *DeliveryRow) (*built,
 		return nil, err
 	}
 	b.payload = body
-	if b.topic, err = s.topic(row.Subject, sub.ID); err != nil {
+	if b.topic, err = s.topic(pushTag(&row), sub.ID); err != nil {
 		return nil, err
 	}
 	return b, nil

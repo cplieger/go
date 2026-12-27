@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"time"
 )
 
 // ReadCursor answers the stored cursor; found is false after a first start,
@@ -107,16 +108,17 @@ func (s *Service) Forget(txn Txn, account string) error {
 // are ready, so a pass with none ready writes nothing; the Update checks
 // each again before it deletes.
 func (s *Service) forgetPass(ctx context.Context) error {
+	now := s.clock.Now()
 	var ready []string
 	if err := s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
-		ready, txErr = readyToForget(tx)
+		ready, txErr = readyToForget(tx, now)
 		return txErr
 	}); err != nil || len(ready) == 0 {
 		return err
 	}
 	return s.cfg.Store.Update(ctx, func(tx Tx) error {
 		for _, a := range ready {
-			owed, err := owesLocked(tx, a)
+			owed, err := owesLocked(tx, a, now)
 			if err == nil && !owed {
 				err = tx.DeleteAccount(a)
 			}
@@ -132,7 +134,7 @@ func (s *Service) forgetPass(ctx context.Context) error {
 // delivery in the first page that holds any, reading on past pages whose
 // accounts all still owe one, so those never hide the accounts after them.
 // It answers none when no page holds one.
-func readyToForget(tx Tx) ([]string, error) {
+func readyToForget(tx Tx, now time.Time) ([]string, error) {
 	for from := ""; ; {
 		accounts, next, err := tx.Forgotten(from, batch)
 		if err != nil {
@@ -140,7 +142,7 @@ func readyToForget(tx Tx) ([]string, error) {
 		}
 		var ready []string
 		for _, a := range accounts {
-			owed, err := owesLocked(tx, a)
+			owed, err := owesLocked(tx, a, now)
 			if err != nil {
 				return nil, err
 			}
@@ -156,13 +158,13 @@ func readyToForget(tx Tx) ([]string, error) {
 
 // owesLocked reports whether a locked toast of account still has a pending
 // delivery.
-func owesLocked(tx Tx, account string) (bool, error) {
+func owesLocked(tx Tx, account string, now time.Time) (bool, error) {
 	for from := ""; ; {
 		rows, next, err := tx.ToastsOf(account, Range{From: from, Limit: batch})
 		if err != nil {
 			return false, err
 		}
-		if owed, err := pendingLocked(tx, rows); err != nil || owed {
+		if owed, err := pendingLocked(tx, rows, now); err != nil || owed {
 			return owed, err
 		}
 		if from = next; from == "" {
@@ -171,10 +173,11 @@ func owesLocked(tx Tx, account string) (bool, error) {
 	}
 }
 
-// pendingLocked reports whether a locked row of rows has a pending delivery.
-func pendingLocked(tx Tx, rows []ToastRow) (bool, error) {
+// pendingLocked reports whether a locked row of rows has a pending delivery
+// within its TTL at now: one past it is sent no more.
+func pendingLocked(tx Tx, rows []ToastRow, now time.Time) (bool, error) {
 	for i := range rows {
-		if !rows[i].Locked {
+		if end := rows[i].ExpiresAt; !rows[i].Locked || !end.IsZero() && !end.After(now) {
 			continue
 		}
 		ds, err := tx.DeliveriesOf(rows[i].ID)

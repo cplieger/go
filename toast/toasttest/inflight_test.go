@@ -2,6 +2,7 @@ package toasttest
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -200,6 +201,74 @@ func TestLockedOutlivesTheNext(t *testing.T) {
 			t.Errorf("pushes = %d, want the first notice, which the device is owed", n)
 		}
 	})
+}
+
+// TestLockedPushesStandApart gives each notice about an account a place of
+// its own at the push service and on the device, where an ordinary toast's
+// newer words take the older ones'.
+func TestLockedPushesStandApart(t *testing.T) {
+	r, f, _ := newPushRig(t)
+	r.raise(password("acc:1"))
+	r.raise(password("acc:1"))
+	r.raise(text("old"))
+	r.raise(text("new"))
+	r.h.Advance(2 * time.Minute)
+	got := f.Sent()
+	if len(got) != 4 {
+		t.Fatalf("pushes = %d, want 4", len(got))
+	}
+	tag := func(i int) any { return notification(t, got[i])["tag"] }
+	if got[0].Topic == got[1].Topic || tag(0) == tag(1) {
+		t.Errorf("two notices share topic %q and tag %v, want each its own", got[0].Topic, tag(0))
+	}
+	if got[2].Topic != got[3].Topic || tag(2) != tag(3) {
+		t.Errorf("an ordinary toast's topics %q and %q, tags %v and %v; want one of each", got[2].Topic, got[3].Topic, tag(2), tag(3))
+	}
+}
+
+func TestLockedRaiseEndsAFold(t *testing.T) {
+	r := newRig(t)
+	r.update(func(tx toast.Tx) error {
+		now := r.clock.Now()
+		return tx.PutToast(toast.ToastRow{
+			ID: "fold", Receiver: alice, Kind: testdata.KindReleaseFold, Subject: "acc:1", Route: "/", Facts: map[string]any{"n": int64(2)},
+			RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), State: toast.Open, Push: toast.Push{State: toast.PushSent},
+		})
+	})
+	r.raise(password("acc:1"))
+	if row, _ := r.open(alice, "acc:1"); row.Kind != testdata.KindPassword {
+		t.Errorf("open on the subject = %q, want the notice about the account", row.Kind)
+	}
+}
+
+// TestManyPushes sends more than one hand-off holds.
+func TestManyPushes(t *testing.T) {
+	r, f, _ := newPushRig(t)
+	many := make([]toast.Toast, 600)
+	for i := range many {
+		many[i] = toast.Toast{Kind: testdata.KindDiskFull, Subject: fmt.Sprintf("disk:/%d", i), To: toast.Role(admins), Facts: map[string]any{"volume": "/a"}}
+	}
+	r.raise(many...)
+	r.h.Advance(time.Second)
+	if n := sent(f); n != len(many) {
+		t.Errorf("pushes = %d, want %d", n, len(many))
+	}
+}
+
+// TestForgetPastTheTTL forgets an account whose last notice could not be
+// sent within its TTL, because the app's log was never read to its end.
+func TestForgetPastTheTTL(t *testing.T) {
+	r, f, _ := newPushRig(t)
+	r.h.SetHead(100)
+	r.raise(password("acc:1"))
+	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.Forget(txn, alice) })
+	if len(r.rows(alice)) == 0 {
+		t.Fatal("the account's rows went while it was owed a notice")
+	}
+	r.h.Advance(8 * 24 * time.Hour)
+	if rows := r.rows(alice); len(rows) != 0 || sent(f) != 0 {
+		t.Errorf("rows = %d after the notice's TTL with %d pushes, want the account gone", len(rows), sent(f))
+	}
 }
 
 // TestShownWhileItWaitsAtTheGate shows a toast on a page while its push
