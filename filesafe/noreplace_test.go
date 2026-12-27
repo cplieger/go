@@ -168,70 +168,71 @@ func TestRenameNoReplace_ConcurrentMovesLoseNothing(t *testing.T) {
 	})
 }
 
-// withoutRename has a filesystem that knows no rename without replacing, and calls
-// takeAway in place of the rename that frees the old name.
-func withoutRename(t *testing.T, takeAway func(root *os.Root, from, to string) error) {
-	t.Helper()
-	kernels, roots := renameat2, rootRename
-	t.Cleanup(func() { renameat2, rootRename = kernels, roots })
-	renameat2 = func(*os.File, string, *os.File, string) syscall.Errno { return syscall.EINVAL }
-	rootRename = takeAway
-}
-
-// What another program or a server does between the link and the end of a move.
+// What a server or another program does between the link and the removal.
 func TestAMoveByLinkLosesNoFile(t *testing.T) {
-	rename := rootRename
+	kernels, link := renameat2, linkat
+	t.Cleanup(func() { renameat2, linkat = kernels, link })
+	renameat2 = func(*os.File, string, *os.File, string) syscall.Errno { return syscall.EINVAL }
 	for name, c := range map[string]struct {
-		takeAway func(dir string) func(root *os.Root, from, to string) error
-		wantErr  error
+		during   func(t *testing.T, from string)
+		errno    syscall.Errno
 		from, to string
 	}{
-		"the system refuses, so nothing has moved": {func(string) func(*os.Root, string, string) error {
-			return func(*os.Root, string, string) error { return syscall.EACCES }
-		}, fs.ErrPermission, "old", ""},
-		"the server does it and says it failed": {func(dir string) func(*os.Root, string, string) error {
-			return func(*os.Root, string, string) error {
-				return errors.Join(os.Remove(filepath.Join(dir, "from")), syscall.EIO)
+		"nothing else": {func(*testing.T, string) {}, 0, "", "old"},
+		"the answer to the link was lost and it was asked again": {func(*testing.T, string) {}, syscall.EEXIST, "", "old"},
+		"somebody removed the old name": {func(t *testing.T, from string) {
+			if err := os.Remove(from); err != nil {
+				t.Error(err)
 			}
-		}, syscall.EIO, "", "old"},
-		"the server does nothing and says it failed": {func(string) func(*os.Root, string, string) error {
-			return func(*os.Root, string, string) error { return syscall.EIO }
-		}, syscall.EIO, "old", "old"},
-		"somebody else removed the old name": {func(dir string) func(*os.Root, string, string) error {
-			return func(root *os.Root, from, to string) error {
-				return errors.Join(os.Remove(filepath.Join(dir, "from")), rename(root, from, to))
+		}, 0, "", "old"},
+		"another program saved a new file there": {func(t *testing.T, from string) {
+			if err := os.Rename(put(t, from+".new", "new"), from); err != nil {
+				t.Error(err)
 			}
-		}, nil, "", "old"},
-		"another program saved a new file there": {func(dir string) func(*os.Root, string, string) error {
-			return func(root *os.Root, from, to string) error {
-				put(t, filepath.Join(dir, "new"), "new")
-				return errors.Join(os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "from")), rename(root, from, to))
-			}
-		}, nil, "new", "old"},
-		"another program saved twice": {func(dir string) func(*os.Root, string, string) error {
-			return func(root *os.Root, from, to string) error {
-				put(t, filepath.Join(dir, "new"), "new")
-				err := errors.Join(os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "from")), rename(root, from, to))
-				put(t, filepath.Join(dir, "from"), "newer")
-				return err
-			}
-		}, nil, "newer", "old"},
+		}, 0, "new", "old"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			from, to := put(t, filepath.Join(dir, "from"), "old"), filepath.Join(dir, "to")
-			withoutRename(t, c.takeAway(dir))
-			if err := RenameNoReplace(from, to); !errors.Is(err, c.wantErr) || errors.Is(err, fs.ErrExist) {
-				t.Errorf("the move = %v, want %v", err, c.wantErr)
+			linkat = func(fromDir *os.File, a string, toDir *os.File, b string) syscall.Errno {
+				if errno := link(fromDir, a, toDir, b); errno != 0 {
+					return errno
+				}
+				c.during(t, from)
+				return c.errno
+			}
+			if err := RenameNoReplace(from, to); err != nil {
+				t.Errorf("the move = %v", err)
 			}
 			wantFile(t, from, c.from)
 			wantFile(t, to, c.to)
-			entries, err := os.ReadDir(dir)
-			if want := min(len(c.from), 1) + min(len(c.to), 1); err != nil || len(entries) != want {
-				t.Errorf("%d files are left, %v, want %d and no leftover", len(entries), err, want)
-			}
 		})
 	}
+}
+
+// An old name that stays is told, and the file is under both.
+func TestAMoveByLinkTellsOfAnOldNameThatStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may remove every name")
+	}
+	kernels := renameat2
+	t.Cleanup(func() { renameat2 = kernels })
+	renameat2 = func(*os.File, string, *os.File, string) syscall.Errno { return syscall.EINVAL }
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	from, to := put(t, filepath.Join(locked, "from"), "old"), filepath.Join(dir, "to")
+	if err := os.Chmod(locked, 0o500); err != nil { //nolint:gosec // a folder nobody can write
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec // for its removal
+	if err := RenameNoReplace(from, to); !errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrExist) {
+		t.Errorf("the move = %v, want fs.ErrPermission", err)
+	}
+	wantFile(t, from, "old")
+	wantFile(t, to, "old")
 }
 
 // A FIFO where a folder is expected must not hang the call.

@@ -47,7 +47,7 @@ var causeWords = [...]struct{ name, sentence string }{
 	CauseReadOnly:     {"read_only", "The disk is mounted read-only."},
 	CauseNotDirectory: {"not_directory", "Something else stands where a folder is expected."},
 	CauseNotRegular:   {"not_regular", "Something else stands where a file is expected."},
-	CauseSymlink:      {"symlink", "This is a link, and the app does not follow it."},
+	CauseSymlink:      {"symlink", "This is a link that cannot be followed."},
 	CauseNotOwned:     {"not_owned", "It belongs to another user than expected."},
 	CauseMode:         {"mode", "The disk does not keep the permissions the app sets."},
 	CauseRaced:        {"raced", "It changed while the app opened it. Try again."},
