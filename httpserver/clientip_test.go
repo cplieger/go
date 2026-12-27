@@ -704,7 +704,7 @@ func TestResolveClientTreatsAnOverCapFieldAsInvalid(t *testing.T) {
 		{"a trusted peer's 64 X-Forwarded-For entries are walked", trustedPeer, headerOf("X-Forwarded-For", hops(64)), forwardedFrom(a("9.9.9.9"))},
 		{"a trusted peer's 65 X-Forwarded-For entries answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(65)), peerOnly},
 		{"a trusted peer's 100,001 X-Forwarded-For entries answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(100_001)), peerOnly},
-		{"65 entries over two field lines answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(33), repeatList("10.0.0.2", 32)), peerOnly},
+		{"65 entries over two field lines answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(33), repeatList("10.0.0.2, 10.0.0.3", 16)), peerOnly},
 		{"64 ignored X-Forwarded-For entries name a public address", untrustedPeer, headerOf("X-Forwarded-For", repeatList("9.9.9.9", 64)), ignored(true)},
 		{"65 ignored X-Forwarded-For entries name nothing", untrustedPeer, headerOf("X-Forwarded-For", repeatList("9.9.9.9", 65)), ignored(false)},
 		{"65 ignored X-Real-IP entries name nothing", untrustedPeer, headerOf("X-Real-IP", repeatList("9.9.9.9", 65)), ignored(false)},

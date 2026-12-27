@@ -52,7 +52,7 @@ type ClientResolution struct {
 // must hold every hop, or the missing one is the client. Only a trusted peer
 // has X-Forwarded-For read, from the right past trusted hops: a proxy appends
 // the peer it saw, so the first untrusted entry is the client; a non-address
-// entry, a hop that names itself or trusted hops only answer the peer. A field of over 64 entries, or a
+// entry, a hop that names itself (but over loopback) or trusted hops only answer the peer. A field of over 64 entries, or a
 // Forwarded element of over 16 pairs, is invalid whole and names no address.
 // X-Real-IP and Forwarded never set IP: Caddy passes a client's copy through (https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults).
 // Addresses compare unmapped, so a dual-stack IPv4 peer matches; a zone never does.

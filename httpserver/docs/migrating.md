@@ -7,7 +7,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 A proxy that sees its visitor under its own address writes that address into `X-Forwarded-For`. This happens to one in a container under rootless Podman. What stands before that entry is the visitor's own text, and `ResolveClient` took it for the client. It now answers the proxy's address.
 
 1. In a test that lets a trusted peer send its own address, such as `1.2.3.4, 10.0.0.1` from `10.0.0.1`, give the hop before it another address.
-2. If your users run two proxies on one machine, tell them to let the two speak over `127.0.0.1`. When they speak over the machine's other address, every visitor now counts as the proxy.
+2. If your users run two proxies on one machine, tell them to let the two speak over loopback, such as `127.0.0.1`. When they speak over the machine's other address, every visitor now counts as the proxy.
 
 ## One reading of host names, paths and origins
 
