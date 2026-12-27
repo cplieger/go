@@ -133,6 +133,25 @@ func TestAnUnchangedReadIsServedFromTheHeldAnswer(t *testing.T) {
 	}
 }
 
+// A body can be sent once, so a GET that has one goes out once, whatever the
+// answer.
+func TestAGetWithABodyIsSentOnce(t *testing.T) {
+	s, url := newCacheServer(t, `{}`)
+	s.set(func(s *cacheServer) { s.always304 = 1 })
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, strings.NewReader(`{"q":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := newCacheTransport(t, nil, httpcache.Config{}).RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if n := len(s.requests()); n != 1 || resp.StatusCode != http.StatusNotModified {
+		t.Errorf("the server saw %d request(s) and the caller got %d, want one and its 304", n, resp.StatusCode)
+	}
+}
+
 // A 304 names no type, and a caller that got a 200 reads one.
 func TestAServedAnswerSaysWhatItIs(t *testing.T) {
 	s, url := newCacheServer(t, `{"n":1}`)

@@ -16,9 +16,9 @@ type ReadConfig struct {
 	// Variant names what the owner keeps of an answer, such as the Go type it
 	// decodes into. Reads that differ only in Variant never serve each other.
 	Variant string
-	// Store looks the read up and keeps its answer, for a GET only: a request
-	// sent by another method is neither looked up nor kept. It is false on a
-	// cache that holds nothing.
+	// Store looks the read up and keeps its answer, for a GET without a body and
+	// without a validator of its own: any other request is neither looked up nor
+	// kept. It is false on a cache that holds nothing.
 	Store bool
 	// Resend sends a 304 nothing held may serve once more without a validator,
 	// but for one that answers a validator of the owner's.
@@ -224,7 +224,7 @@ func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Requ
 // what it held of the first request is another caller's.
 func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *revalidation) *http.Request {
 	*rv = revalidation{gen: rv.gen}
-	if r.Method != http.MethodGet || r.Body != nil && r.Body != http.NoBody || noStore(r.Header) || carriesValidator(r.Header) {
+	if r.Method != http.MethodGet || hasBody(r) || noStore(r.Header) || carriesValidator(r.Header) {
 		return unkeyed(r)
 	}
 	cred := credential(r)
@@ -236,6 +236,8 @@ func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *
 	}
 	return r.WithContext(context.WithValue(r.Context(), wireCheckKey{}, rv.check))
 }
+
+func hasBody(r *http.Request) bool { return r.Body != nil && r.Body != http.NoBody }
 
 // unkeyed is r without the [wireCheck] of a read it was prepared for before.
 func unkeyed(r *http.Request) *http.Request {

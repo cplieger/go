@@ -42,7 +42,7 @@ func NewRoundTripper(next http.RoundTripper, cfg Config) *RoundTripper {
 	return &RoundTripper{next: next, cache: New(cfg)}
 }
 
-// RoundTrip revalidates a GET carrying no validator of its own and sends every
+// RoundTrip revalidates a GET with no body and no validator of its own and sends every
 // other request through next as given. A read whose context has ended by the
 // time its answer is read keeps nothing and fails with the context's error. A
 // response a next that breaks the RoundTripper contract returns beside an error
@@ -53,7 +53,7 @@ func (t *RoundTripper) RoundTrip(orig *http.Request) (*http.Response, error) {
 	}
 	r := orig.Clone(orig.Context())
 	r.Header = canonicalHeader(orig.Header)
-	if carriesValidator(r.Header) {
+	if carriesValidator(r.Header) || hasBody(r) {
 		return t.next.RoundTrip(orig)
 	}
 	read := t.cache.Begin(ReadConfig{Variant: rawVariant, Store: true, Resend: true})

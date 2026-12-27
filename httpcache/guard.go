@@ -159,6 +159,8 @@ func (g cacheGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 		// rewritten the one it was given.
 		if resp.Request == nil || !check.matches(resp.Request, check.sent) {
 			check.diverged.Store(true)
+		} else {
+			resp.Request = r // the owner's, which has no validator to carry on
 		}
 		check.record(resp)
 	}

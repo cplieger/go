@@ -655,6 +655,17 @@ func TestANotModifiedEndsWithItsHeader(t *testing.T) {
 	}
 }
 
+// closeHook calls then once its body is closed.
+type closeHook struct {
+	io.ReadCloser
+	then func()
+}
+
+func (h *closeHook) Close() error {
+	defer h.then()
+	return h.ReadCloser.Close()
+}
+
 // unreadBody counts what is done to it.
 type unreadBody struct{ reads, closes int }
 
@@ -1415,8 +1426,8 @@ func TestOnlyTheKeyedRequestCarriesTheHeldValidator(t *testing.T) {
 			t.Fatal(err)
 		}
 		sent = append(sent, o.last().Get("If-None-Match"))
-		if got := r.Header.Get("If-None-Match"); got != "" {
-			t.Errorf("after read %d the owner's request holds %q, which its next use would take for its own", i, got)
+		if got := r.Header.Get("If-None-Match") + resp.Request.Header.Get("If-None-Match"); got != "" {
+			t.Errorf("after read %d the owner's request or its answer's holds %q, which the next use would take for its own", i, got)
 		}
 	}
 	if !slices.Equal(sent, []string{"", `"v1"`, ""}) {
@@ -1497,6 +1508,24 @@ func TestAnObserverThatChangesAnAnswerBypassesTheCache(t *testing.T) {
 			}
 			if n := len(o.requests()); n != 3 {
 				t.Errorf("the server saw %d request(s), want 3: a 304 the wire did not give is sent once more, never refused at once", n)
+			}
+		})
+		t.Run(position.name+"_a_200_made_a_304_until_it_is_closed", func(t *testing.T) {
+			o := newOrigin(`{"login":"old"}`, `"v1"`)
+			var forge atomic.Bool
+			c := newOwner(serveOrigin(t, o), position.config(answerRewrite(func(resp *http.Response) {
+				if forge.Load() && resp.StatusCode == http.StatusOK {
+					resp.StatusCode = http.StatusNotModified
+					resp.Body = &closeHook{ReadCloser: resp.Body, then: func() { resp.StatusCode = http.StatusOK }}
+				}
+			})))
+			if _, _, err := c.get(t, "/user"); err != nil {
+				t.Fatalf("Setup: %v", err)
+			}
+			o.set(func(o *origin) { o.body, o.etag = `{"login":"new"}`, "" }) // no tag, so nothing speaks against the held one
+			forge.Store(true)
+			if got, answer, _ := c.get(t, "/user"); answer.served || got.Login == "old" {
+				t.Errorf("a 200 that was a 304 until it was closed served %+v, want the held answer never served without the server's 304", got)
 			}
 		})
 		t.Run(position.name+"_a_404_made_a_200", func(t *testing.T) {

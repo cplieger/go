@@ -248,7 +248,7 @@ func readAnswer(read *httpcache.Read, resp *http.Response, err error, req ownerR
 	if limit <= 0 {
 		limit = 1 << 20
 	}
-	wire, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	wire, err := io.ReadAll(http.MaxBytesReader(nil, resp.Body, limit))
 	if err != nil {
 		return ownerAnswer{}, err
 	}

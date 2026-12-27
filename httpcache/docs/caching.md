@@ -12,12 +12,12 @@ What that saves depends on the server. A `304` carries no body, so the transfer 
 
 ## What is never kept
 
-- A request other than a GET, and a GET that carries its own `If-None-Match` or `If-Modified-Since`. These pass through as given.
+- A request other than a GET, a GET with a body, which the key does not name, and a GET that carries its own `If-None-Match` or `If-Modified-Since`. These pass through as given.
 - An answer other than a `200`. Any answer that is not kept forgets what was held for its request: an error status, a failure in transit, a body that cannot be read, and every case below.
 - An answer with no validator. An `ETag` counts only when it is one entity-tag, weak or strong, and a `Last-Modified` only when it is one HTTP date, each at most 1 KiB ([RFC 9110 section 8.8](https://www.rfc-editor.org/rfc/rfc9110#section-8.8)). A wildcard or a list replayed as `If-None-Match` would match other representations.
 - An answer whose `Cache-Control` says `no-store`, in any ASCII case. A `304` that says `no-store` serves its read from the held copy, which is then forgotten ([RFC 9111 section 5.2.2.5](https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5)).
 - A read whose request says `Cache-Control: no-store`. It is sent without a validator and its answer is not kept.
-- A read that followed a redirect. A validator names one resource's representation, so a hop leaves without one and its answer is not kept.
+- A read that followed a redirect. A validator names one resource's representation, so a hop leaves without the cache's and its answer is not kept.
 - A read whose request or answer a round tripper between the cache and the wire changed. See [Observers](#observers-and-the-guard).
 
 ## When a 304 serves the held copy
@@ -114,10 +114,10 @@ _, ended := read.Finish(ctx, err == nil)
 ```
 
 - `Send` runs the attempts: the first, and with `Resend` the one a `304` nothing held may serve forces. Your function builds the request and calls `prepare` last, after every other header is set, because `prepare` keys the request. A request with a validator of its own is not keyed, and its `304` is yours. A function that sends again, such as with a new token, calls `prepare` again, and only the last request counts: what `prepare` noted for an earlier one is dropped. When that last one is not kept, such as one with `no-store`, the held copy stays and the read counts as no miss. A `Read` is sent once: a second `Send` sends nothing and fails.
-- The request must travel through `Guard`, placed beneath every round tripper that may change a request or an answer, such as a retry round tripper or an observer. The guard adds the held copy's validator to the keyed request, right before it is sent, and leaves every other one as it is, such as a redirect hop or a write with `If-None-Match: *`. It marks an answer it did not get from the wire as given. A read that reaches no guard is never served or kept. A `RoundTripper` guards its own `next`.
+- The request must travel through `Guard`, placed beneath every round tripper that may change a request or an answer, such as a retry round tripper or an observer. The guard adds the held copy's validator to the keyed request, right before it is sent, and adds nothing to any other, such as a redirect hop or a write with `If-None-Match: *`. It marks an answer it did not get from the wire as given. A read that reaches no guard is never served or kept. A `RoundTripper` guards its own `next`.
 - `Answered` records that you read the answer in full, and reports whether `State` counts this read. Skip it when the body fails to read, so the read counts nothing.
 - `Serve` answers a `304` the held copy serves: the `304`'s header with the held fields, and a copy of the held body. For any other answer it reports false, and a `304` it refuses is yours to treat as the `304` it is.
 - `Keep` keeps what its function returns, for a `200` whose body you read in full and pass, where the wire vouches for the answer, the body you pass is the wire's byte for byte, and the answer has a validator and no `no-store`. A body that a round tripper above the guard replaced is not kept.
 - `Finish` settles the read once, whether it succeeded or not. A context ended by then fails the read, which keeps nothing, and its error is returned. A second call changes nothing and returns the first call's result.
 
-`Variant` names what you keep of an answer, such as the Go type it decodes into, so reads that differ only in what they keep never serve each other. `Store` false sends the read with no validator and keeps nothing, for a read that must not be cached; only a `GET` without a body is ever looked up or kept, so `Store` on any other request does the same. `Discarded` takes the header of an answer the read drops, a resent `304`'s, for code that tracks rate headers. It is not called for a `304` that `Guard` did not see as the answer to the keyed request.
+`Variant` names what you keep of an answer, such as the Go type it decodes into, so reads that differ only in what they keep never serve each other. `Store` false sends the read with no validator and keeps nothing, for a read that must not be cached; only a `GET` without a body is ever looked up or kept, so `Store` on any other request does the same. `Discarded` takes the header of an answer the read drops, a resent `304`'s, for code that tracks rate headers. For a stored read it is not called for a `304` that `Guard` did not see as the answer to the keyed request.
