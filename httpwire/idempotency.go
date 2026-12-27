@@ -65,7 +65,7 @@ type KeptAnswer struct {
 	// a refusal.
 	Status      int
 	Fingerprint [32]byte
-	// Credential is the digest of the kind and credential of the principal
+	// Credential is the digest of the scheme, kind and credential of the principal
 	// the first run was admitted as; an arrival under another answers
 	// idempotency_credential_changed.
 	Credential [32]byte
