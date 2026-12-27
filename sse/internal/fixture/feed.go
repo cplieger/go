@@ -284,10 +284,6 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-func isLowerHex(s string, n int) bool {
-	return len(s) == n && strings.Trim(s, "0123456789abcdef") == ""
-}
-
 // sourceLocked returns the named source, or nil.
 func (s *feedSession) sourceLocked(name string) *feedSource {
 	for _, src := range s.sources {
