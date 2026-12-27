@@ -37,6 +37,10 @@ var (
 	// path under at: one strict JSON value, decoded strictly into t, held to t's
 	// bound methods, with members t lacks admitted.
 	Answer func(t reflect.Type, body []byte, at string) []string
+	// Unfilled answers the type of an httpwire.Offers that body, an answer
+	// of type t, leaves out though it has to hold it, asked saying whether
+	// the request asked for a list's; "" for none.
+	Unfilled func(t reflect.Type, body []byte, asked bool) string
 	// Admitted answers the principal an httpwire.Admission admits, and ok
 	// false for a refusal.
 	Admitted func(adm any) (principal any, ok bool)

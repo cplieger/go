@@ -47,6 +47,7 @@ func init() {
 		}
 		return out
 	}
+	wirelink.Unfilled = unfilledBody
 	wirelink.BinderOnly = binderOnly
 	wirelink.Admitted = func(v any) (any, bool) {
 		adm, _ := v.(Admission)
@@ -61,6 +62,30 @@ func init() {
 			a.scripts[row] = h
 		}
 	}
+}
+
+// missingOffers is an Offers that an answer leaves out, in a list or not.
+type missingOffers struct {
+	t      reflect.Type
+	listed bool
+}
+
+// unfilledBody is the type of an Offers that body, an answer of type t, leaves
+// out though it has to hold it: one of a thing by itself, and with asked one
+// of a thing in a list; "" for none. It reads the finished JSON, so it needs no
+// rule of the encoder's. One that an embedded pointer promotes is passed over,
+// since the JSON does not say whether that pointer was nil.
+func unfilledBody(t reflect.Type, body []byte, asked bool) string {
+	if !holdsOffers(t) {
+		return ""
+	}
+	_, w, _ := walkAs(t, body, jsonshape.SideWrite)
+	for _, m := range w.unfilled {
+		if asked || !m.listed {
+			return m.t.String()
+		}
+	}
+	return ""
 }
 
 // answerRefusals is what the answer check refuses in body, a non-empty
