@@ -68,6 +68,8 @@ func (in *inputs) tsType(f *fieldInfo) string {
 	switch {
 	case f.Kind == kindStruct || f.mapRef():
 		return in.name(f.Ref)
+	case f.Kind == kindEnum && in.engine.gen.enums[f.Ref].open:
+		return listedName(f.RefName)
 	case f.Kind == kindSlice:
 		ts := in.elem(f.Elem)
 		if strings.HasSuffix(ts, " | null") {
@@ -181,9 +183,17 @@ func emitDecl(w *strings.Builder, ti *typeInfo, name string, in *inputs) {
 	case ti.Map != nil:
 		w.WriteString("export type " + name + " = " + ti.Map.TSType + ";\n\n")
 	case ti.Union != nil:
-		w.WriteString("export type " + name + " =")
+		if ti.Union.offers != nil && len(ti.Union.offers) == 0 {
+			w.WriteString("export type " + name + " = never[];\n\n")
+			return
+		}
+		open, end := "", ""
+		if ti.Union.offers != nil {
+			open, end = " (", "\n)[]"
+		}
+		w.WriteString("export type " + name + " =" + open)
 		writeUnionCases(w, ti, in)
-		w.WriteString(";\n\n")
+		w.WriteString(end + ";\n\n")
 	default:
 		w.WriteString("export interface " + name + " {\n")
 		for i := range ti.Fields {

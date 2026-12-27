@@ -138,11 +138,9 @@ type options struct {
 	referenceFiles  []string
 	requireJSONTags bool
 	arbitraries     bool
-	// pass is which part of a table's output this render writes; a client
-	// pass's version, wire, and the types it leaves out come from the
-	// document pass.
+	// pass is which part of a table's output this render writes; the types a
+	// client pass leaves out come from the document pass.
 	admittedOnly map[Type]bool
-	wire         string
 	pass         renderPass
 }
 
@@ -215,9 +213,6 @@ type generator struct {
 	// taken is the TS identifiers claimed before the packages load, which
 	// claimTypeIdents joins.
 	taken map[string]string
-	// wireVersion is the hash of the document this run writes, which the
-	// client holds; buildGenFiles sets it before rendering any file.
-	wireVersion string
 	// arbUsed names the helpers the arbitraries module's draws call.
 	arbUsed map[string]bool
 	Registry
@@ -229,6 +224,9 @@ type generator struct {
 type enumDef struct {
 	values []string
 	consts []string
+	// open says that an answer may carry a value values lacks, within bounds.
+	open   bool
+	bounds *bounds
 }
 
 func newGenerator(r *Registry, opts []Option) (*generator, error) {
@@ -516,18 +514,15 @@ func (r *Registry) renderPass(ctx context.Context, opts []Option) (*generator, *
 }
 
 // renderDocuments renders the document and its reference pages, those the
-// options ask for, and sets the version of the document; a client pass
-// renders none and takes the document pass's version.
+// options ask for; a client pass renders none.
 func (g *generator) renderDocuments(engine *astEngine) (doc, page, md string, err error) {
 	if g.o.pass == passClient {
-		g.wireVersion = g.o.wire
 		return "", "", "", nil
 	}
 	if len(g.o.openAPIFiles) > 0 {
 		if doc, err = g.renderOpenAPI(engine); err != nil {
 			return "", "", "", err
 		}
-		g.wireVersion = httpwire.WireVersion([]byte(doc))
 	}
 	if g.o.referenceFiles == nil {
 		return doc, "", "", nil
@@ -541,6 +536,15 @@ func (g *generator) renderDocuments(engine *astEngine) (doc, page, md string, er
 	}
 	md, err = renderMarkdown(ref)
 	return doc, page, md, err
+}
+
+// apiVersion is the version of the table's API, which the document and the
+// client carry; 1.0 in the document of a registry with no table.
+func (g *generator) apiVersion() string {
+	if g.Table == nil {
+		return httpwire.APIVersion{Major: 1}.String()
+	}
+	return g.Table.Version.String()
 }
 
 func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointArgs) ([]genFile, error) {

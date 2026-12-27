@@ -14,7 +14,7 @@ func boundsReg() *testRegistry {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Create](), wiregen.TypeRef[openapi.Item](), wiregen.TypeRef[openapi.Shared](), wiregen.TypeRef[openapi.Coded]()}
 	r.Enums = []wiregen.EnumRef{wiregen.TextEnum[openapi.Level]()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	return r
 }
 
@@ -127,7 +127,7 @@ func TestBoundsByMethod(t *testing.T) {
 func TestWideBoundsStatedExactly(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Wide]()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	doc := mustGen(t, r.openapiFile)
 	if got := prop(t, component(t, doc, "Wide"), "w"); !strings.Contains(got, `"x-max-bytes":1099511627776`) || !strings.Contains(got, `"x-min-bytes":1`) {
 		t.Errorf("Wide.w = %s, want x-min-bytes 1 and x-max-bytes 2^40", got)

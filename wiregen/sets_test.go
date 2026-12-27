@@ -14,7 +14,7 @@ import (
 func TestSetList(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Tagged]()}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	doc := mustGen(t, r.openapiFile)
 	t.Run("schema", func(t *testing.T) {
 		tagged := component(t, doc, "Tagged")

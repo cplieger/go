@@ -56,8 +56,8 @@ func TestErrorDetailDocument(t *testing.T) {
 			return ok
 		})
 		if !detailed {
-			if schema["oneOf"] != nil || schema["type"] != "object" {
-				t.Errorf("%d: schema %v, want the envelope inline, which TestEnvelopePerStatus holds", status, schema)
+			if schema["oneOf"] != nil || schema["$ref"] != "#/components/schemas/Envelope" {
+				t.Errorf("%d: schema %v, want the envelope with the status's codes", status, schema)
 			}
 			continue
 		}
