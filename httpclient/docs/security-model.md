@@ -101,12 +101,40 @@ client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, httpclient.T
 - A missing or unreadable file names the operating system's reason, such as `<setting>: cannot read the CA file: no such file or directory`. `errors.Is` matches `fs.ErrNotExist` or `fs.ErrPermission`.
 - A file holding no certificate is refused at once: `<setting>: the CA file holds no PEM certificate`, matching `ErrNoCertsInPEM`.
 
+### A connection that carries a key
+
+`CredentialTransport` builds the transport for a client that sends a key with every request:
+
+```go
+transport, err := httpclient.CredentialTransport(httpclient.CredentialConfig{
+	CAPEM:         caPEM, // nil trusts the system's certificates
+	Proxy:         proxy, // nil dials direct
+	HeaderTimeout: 30 * time.Second,
+})
+```
+
+It speaks TLS 1.2 or later. It also closes a gap in Go: with `GODEBUG=http2debug=1` in its environment, a program logs the headers of every HTTP/2 request, and your key is one of them. The transport reads that setting as the program was started with it, and then speaks HTTP/1.1 only. It does the same where it cannot read it, such as in a container without `/proc`. Do not hand the transport to `ConfigureTransport` of `golang.org/x/net/http2`, which turns HTTP/2 on again.
+
+Over plain HTTP a key can be read on the way. `CleartextCredentialRisk(url)` answers whether that is so: true for `http` to anything but this machine, a name without a dot, such as a container's, and the names a container has for its own host. It looks at the address alone, not at a proxy on the way. Write one warning at the start with it, in your own words, and name the setting and not the address.
+
 ### Test certificates
 
-The `github.com/cplieger/go/httpclient/v2/certtest` package makes throwaway self-signed CA material for tests of code that uses `CATransport`. Only `_test.go` files import it, so its certificate code never reaches a production binary.
+The `github.com/cplieger/go/httpclient/v2/certtest` package makes throwaway certificates. Only `_test.go` files import it, so its code never reaches a production binary.
 
-- `certtest.SelfSignedCA(tb)` returns a new self-signed CA certificate, PEM-encoded. Each call makes a new key, so two certificates never trust each other, which is useful to show a pin is enforced.
-- `certtest.WriteSelfSignedCA(tb)` writes the same kind of certificate to `ca.pem` under `tb.TempDir()` and returns the path.
+```go
+ca := certtest.NewCA(t)
+leaf := ca.Issue(t, nil) // a server at localhost, 127.0.0.1 and ::1
+server.TLS = &tls.Config{Certificates: []tls.Certificate{leaf.TLSCertificate()}}
+transport, err := httpclient.CATransport(ca.PEM())
+```
+
+- `ca.Issue(t, tmpl)` signs a leaf for a template of your own and fills in what it leaves at zero. For a leaf that has expired, set its `NotAfter`.
+- `ca.Sub(t)` makes an intermediate CA. A leaf it signs carries it in `Chain`, and `TLSCertificate` sends it along.
+- `WithKey` picks `ECDSA`, the default, `RSA` or `Ed25519`.
+- `CertPEM` and `KeyPEM` write certificate and key files. A key has the form `PKCS8` or, for RSA and ECDSA, `Traditional`.
+- `SelfSignedCA(t)` and `WriteSelfSignedCA(t)` give the certificate of a new CA, as bytes or as a file, where a test needs no leaf.
+
+Each call makes a new key, so two CAs never trust each other. That lets a test show that a pin holds.
 
 ## URLs in logs and errors
 

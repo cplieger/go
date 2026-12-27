@@ -131,6 +131,54 @@ A name counts as it is written: `{"NAME":"a"}` is an unknown member for a field 
 
 `DecodeJSONInto` is the mechanism behind `DecodeBody`, for an app with its own error envelope or a cap per endpoint. It returns `io.EOF` for an absent body, a `*http.MaxBytesError` for an oversized one, the read error when the body cannot be read, and a `*DecodeRefusalError` for a body it refuses. Map the result to your own status and envelope, for example 400 for a refusal, 500 for `DecodeNoDestination`, 413 for the size error, and a failed request rather than a refused body for a read error. A document whose structure is larger than these bounds allow needs its own decode: call `LimitBody`, read the body, and call `jsonx.Unmarshal` with raised `jsonx.Limits`.
 
+### Files that are sent in
+
+`MultipartParts(w, r, limits)` reads a `multipart/form-data` request part by part, as the parts arrive. It keeps none of them, in memory or on the disk, so a large file goes straight to where you write it:
+
+```go
+limits := httpserver.MultipartLimits{Fields: []string{"files"}, MaxBytes: 256 << 20, MaxParts: 25}
+for part, err := range httpserver.MultipartParts(w, r, limits) {
+	if err == nil {
+		err = save(part) // reads part to its end
+	}
+	if err != nil {
+		refuse(w, r, err)
+		return
+	}
+}
+```
+
+| `MultipartLimits` | Bounds | Default |
+| --- | --- | --- |
+| `MaxBytes` | the whole body | 32 MiB |
+| `MaxParts` | files and form values together | 1000 |
+| `Fields` | the form names a part may have | any name |
+| `StallTimeout` | how long the client may send nothing | one minute |
+
+The time counts only while a read waits for the client. A slow connection and a slow disk pass, and a client that falls silent does not. From the first read on it takes the place of the server's `ReadTimeout`.
+
+The headers of one part are held in memory while it is read, at most 10 MB of them. A form value that a file needs, such as the folder it goes to, has to stand before the file in the form, since the parts come in that order. Read such a value with `io.ReadAll(io.LimitReader(part, 4096))` or another bound of yours: only `MaxBytes` limits a single part.
+
+A form without any part is no error. Count the files if your handler needs one.
+
+A refusal is a `*MultipartError`, from the sequence or from a part's `Read`. Take it with `errors.AsType[*httpserver.MultipartError](err)` and answer by its `Reason`. Look at it before you look at the request's context, which has ended after a stall on HTTP/1 although the client still gets your answer:
+
+| `Reason` | The upload | A fitting status |
+| --- | --- | --- |
+| `MultipartNotMultipart` | is not `multipart/form-data` with a boundary of 1 to 70 characters | 400 |
+| `MultipartTooLarge` | is over `MaxBytes`, what follows the last part included | 413 |
+| `MultipartTooManyParts` | has one part more than `MaxParts` | 400 |
+| `MultipartUnexpectedField` | has a part whose name is not in `Fields` | 400 |
+| `MultipartStalled` | sent nothing for `StallTimeout` | 408 |
+| `MultipartCutOff` | could not be read to its end, such as after a lost connection | 400 |
+| `MultipartMalformed` | breaks the format, or ends before the form does | 400 |
+
+No text of these errors holds anything the client sent.
+
+An upload that is no form, or whose `Content-Length` is over `MaxBytes`, is refused before its first part. Every other refusal can come after parts you have saved already, so remove them if a part of an upload is of no use to you.
+
+Which file names are allowed is yours to decide. `part.FileName()` returns the last element of the client's path, so `../a.png` reads as `a.png`. To refuse such a name instead, read it from `part.Header`. Write the file with [`filesafe.WriteReaderInRoot`](https://pkg.go.dev/github.com/cplieger/go/filesafe#WriteReaderInRoot), which stays inside one folder.
+
 ## Methods
 
 - `MuxRefusals(mux, errs)` serves your `http.ServeMux` and answers its own refusals in your app's form: `not_found` where no route fits, and `method_not_allowed` with the `Allow` header the mux worked out. Without it, `ServeMux` answers both as plain text. Your routes, the mux's redirects and a `*` request go through untouched.

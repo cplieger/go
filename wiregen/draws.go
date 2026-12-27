@@ -196,8 +196,8 @@ func formsApart(answer, request [][]*fieldInfo, named bool, in *inputs, apart ma
 
 // drawApart reports whether answer copy a and request copy r of one field
 // draw apart, as a member or, with elem, a collection element: by presence,
-// null, a raw member's null or its case member's plan, or a reference to a
-// type in apart.
+// null, a raw member's null or its case member's plan, an open enum, or a
+// reference to a type in apart.
 func drawApart(a, r *fieldInfo, in *inputs, elem bool, apart map[Type]bool) bool {
 	switch {
 	case !elem && a.mayOmit(nil) != r.mayOmit(in), a.mayBeNull(nil, elem) != r.mayBeNull(in, elem):
@@ -206,6 +206,9 @@ func drawApart(a, r *fieldInfo, in *inputs, elem bool, apart map[Type]bool) bool
 		return r.Kind != kindRaw || !elem && a.rawNull(nil) != r.rawNull(in)
 	case a.Kind == kindStruct || a.mapRef():
 		return apart[a.Ref]
+	case a.Kind == kindEnum:
+		// A request holds only the values an open enum lists.
+		return in.engine.gen.enums[a.Ref].open
 	case a.Kind == kindSlice || a.Kind == kindMap:
 		return drawApart(a.Elem, r.Elem, in, true, apart)
 	}

@@ -102,6 +102,7 @@ const (
 	methodCount  = "Count"
 	methodSet    = "Set"
 	methodValues = "Values"
+	methodOpen   = "Open"
 	methodCases  = "Cases"
 )
 
@@ -435,7 +436,7 @@ func (b *bounds) addKeywords(s map[string]any) {
 		s["minimum"], s["maximum"] = b.min, b.max
 	}
 	if b.maxBytes > 0 {
-		s["maxLength"], s[maxBytesKeyword] = b.maxBytes, b.maxBytes
+		s[kwMaxLength], s[maxBytesKeyword] = b.maxBytes, b.maxBytes
 		if b.minBytes > 0 {
 			s[minBytesKeyword] = b.minBytes
 		}
@@ -444,7 +445,7 @@ func (b *bounds) addKeywords(s map[string]any) {
 		s[kwPattern] = b.pattern
 	}
 	if b.instant {
-		s["maxLength"], s[kwPattern] = httpwire.MaxInstantBytes, httpwire.PatternInstant
+		s[kwMaxLength], s[kwPattern] = httpwire.MaxInstantBytes, httpwire.PatternInstant
 	}
 	if b.hasCount {
 		s["minItems"], s["maxItems"] = b.minItems, b.maxItems

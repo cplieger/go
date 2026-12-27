@@ -478,6 +478,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	}
 	c.changes(ep, at)
 	c.events(ep, at)
+	c.offers(ep, at)
 	c.personActions(ep, at)
 	for _, p := range listProblems(ep) {
 		c.fail("%s: %s", at, p)
@@ -830,6 +831,9 @@ func (w listWalk) parts(t reflect.Type, bound []int) bool {
 	w[t] = true
 	if elem, ok := nullElem(t, jsonshape.SideWrite); ok {
 		return w.reaches(elem)
+	}
+	if rows, _ := offerRowsOf(t); rows != nil {
+		return slices.ContainsFunc(rows, func(r OfferRow) bool { return w.reaches(r.Holds) })
 	}
 	switch {
 	case t.Kind() == reflect.Pointer:

@@ -207,6 +207,27 @@ The observer runs on the calling goroutine, outside any lock, so concurrent call
 
 ## Backoff building blocks
 
+A loop of your own keeps a `Backoff`, a wait that doubles from `Floor` to `Cap` while something keeps failing:
+
+```go
+backoff := httpclient.Backoff{Floor: time.Second, Cap: 5 * time.Minute}
+for {
+	wait := interval
+	if err := poll(ctx); err != nil {
+		wait = backoff.Next()
+	} else {
+		backoff.Reset()
+	}
+	if err := httpclient.SleepCtx(ctx, wait); err != nil {
+		return err
+	}
+}
+```
+
+`Next` returns a random wait between half and all of the step, so that clients which failed together do not come back together. The zero value of `Backoff` goes from a second to a minute. In a test, set `Spread` to a function that returns the step, and each wait is exact.
+
+The parts it is made of:
+
 - `JitteredBackoff(d)` returns a random duration in `[d/2, d]`.
 - `SafeDouble(d)` doubles `d` and stops at the largest duration instead of overflowing.
 - `SleepCtx(ctx, d)` sleeps for `d`, or less when the context ends first, and returns `ctx.Err()`, so a context that has ended by then is always reported. A `d` of zero or less is not slept, and an ended context is still reported.

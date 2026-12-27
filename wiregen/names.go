@@ -303,18 +303,25 @@ func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) 
 			c.claim("the arbitrary of "+label, arbName(ti.Name))
 		}
 	}
+	g.claimEnumIdents(&c)
+	return errors.Join(c.errs...)
+}
+
+func (g *generator) claimEnumIdents(c *identClaims) {
 	for _, wt := range g.sortedEnums() {
 		label, name := enumLabel(wt), g.names[wt]
 		c.claim(label, name)
-		if !ts {
+		if g.o.tsDir == "" {
 			continue
 		}
 		c.claim(label, enumConstName(name))
-		if arbs {
+		if g.enums[wt].open {
+			c.claim(label, listedName(name))
+		}
+		if g.o.arbitraries {
 			c.claim("the arbitrary of "+label, arbName(name))
 		}
 	}
-	return errors.Join(c.errs...)
 }
 
 // identClaims is one TS namespace's claims, by identifier, and every
