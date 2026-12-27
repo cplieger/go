@@ -3,6 +3,7 @@ package filesafe_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -363,5 +364,44 @@ func TestCleanupStaleTempsInRoot_counts_unreadable_separately(t *testing.T) {
 	}
 	if got.Failed != 0 {
 		t.Errorf("Failed = %d, want 0: an unenterable subdir is not a failed reclaim", got.Failed)
+	}
+}
+
+// vanishCtx deletes gone at the first question after swept is reaped, so after
+// the walk listed gone and before it opens it.
+type vanishCtx struct {
+	context.Context
+	swept, gone string
+}
+
+func (c vanishCtx) Err() error {
+	if _, err := os.Lstat(c.swept); errors.Is(err, fs.ErrNotExist) {
+		_ = os.RemoveAll(c.gone)
+	}
+	return c.Context.Err()
+}
+
+func TestCleanupStaleTempsInRoot_folderDeletedMeanwhile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ctx := vanishCtx{t.Context(), stalePFXTemp(t, dir, ".atomicfile-1111111111.tmp"), filepath.Join(dir, "gone")}
+	if err := os.Mkdir(ctx.gone, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	got, err := filesafe.CleanupStaleTempsInRoot(ctx, root, time.Hour, filesafe.WithRecursive(true))
+	if err != nil {
+		t.Fatalf("CleanupStaleTempsInRoot = %v, want nil", err)
+	}
+	if _, err := os.Lstat(ctx.gone); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the folder is still there (%v): the walk did not meet a deleted one", err)
+	}
+	if want := (filesafe.SweepResult{Removed: 1}); got != want {
+		t.Errorf("result = %+v, want %+v: a deleted folder hides nothing", got, want)
 	}
 }

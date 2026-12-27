@@ -82,6 +82,10 @@ func (s *rootSweep) visit(rel string, d fs.DirEntry, walkErr error) error {
 		if rel == "." {
 			return walkErr
 		}
+		if errors.Is(walkErr, fs.ErrNotExist) {
+			// Deleted since its parent was listed, so it hides nothing.
+			return nil
+		}
 		s.logger.Debug("filesafe.CleanupStaleTempsInRoot: skipping unreadable path",
 			"path", rel, "reason", osreason.Reason(walkErr))
 		s.result.Unreadable++
