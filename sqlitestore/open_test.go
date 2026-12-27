@@ -1,11 +1,13 @@
 package sqlitestore_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -334,11 +336,11 @@ func TestOpen_oldFilesGo(t *testing.T) {
 		here bool
 	}{{29 * 24 * time.Hour, true}, {31 * 24 * time.Hour, false}} {
 		then := time.Now().Add(-tt.age)
-		if err := os.Chtimes(filepath.Join(c.Dir, "before", "files"), then, then); err != nil {
+		if err := os.Chtimes(filepath.Join(c.Dir, "before-1", "files"), then, then); err != nil {
 			t.Fatal(err)
 		}
 		closed(t, open(t, c))
-		if _, err := os.Stat(filepath.Join(c.Dir, "before", "app.db")); (err == nil) != tt.here {
+		if _, err := os.Stat(filepath.Join(c.Dir, "before-1", "app.db")); (err == nil) != tt.here {
 			t.Errorf("after %v the old file is there: %v, want %v", tt.age, err == nil, tt.here)
 		}
 	}
@@ -481,10 +483,15 @@ func TestOpen_panicInAStep(t *testing.T) {
 		if _, err := tx.QueryContext(ctx, "select 1 union all select 2"); err != nil {
 			return err
 		}
-		panic("fault")
+		panic("a stored value")
 	}})}
+	var log bytes.Buffer
+	next.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	if _, err := sqlitestore.Open(t.Context(), next); err == nil || !strings.Contains(err.Error(), "panic") {
 		t.Errorf("Open() error = %v, want one of the panic", err)
+	}
+	if got := log.String(); !strings.Contains(got, "panic_type=string") || !strings.Contains(got, "open_test.go") || strings.Contains(got, "a stored value") {
+		t.Errorf("the log has %s, want the type and the place, and never the value", got)
 	}
 	want(t, db(t, open(t, old), "app"))
 }
@@ -517,7 +524,7 @@ func TestOpen_unreadableIsNotMissing(t *testing.T) {
 }
 
 func TestOpen_namesLikeTheStoresOwn(t *testing.T) {
-	names := []string{"scratch-notes", "scratch", "before", "changing", "lock", "Notes_2"}
+	names := []string{"scratch-notes", "scratch", "before-1", "changing", "lock", "Notes_2"}
 	c := config(t)
 	for _, n := range names {
 		c.Files = append(c.Files, file(n, people...))

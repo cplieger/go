@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
 )
 
 var people = []sqlitestore.Step{{SQL: `create table people(id integer primary key autoincrement, mail text not null unique) strict;
@@ -465,5 +466,38 @@ func TestCreate_partsWithOneName(t *testing.T) {
 	c.Files[0].Parts = append(c.Files[0].Parts, sqlitestore.Part{Name: "app"})
 	if _, err := sqlitestore.Create(t.Context(), c); err == nil {
 		t.Error("Create() took two parts of one name")
+	}
+}
+
+// closing is a logger of an app that ends its store at an error.
+type closing struct {
+	slog.Handler
+	do func()
+}
+
+func (c closing) Handle(context.Context, slog.Record) error { c.do(); return nil }
+
+func TestSave_loggerThatClosesTheStore(t *testing.T) {
+	c := config(t, file("app", people...))
+	var s *sqlitestore.Set
+	told := 0
+	c.Logger = slog.New(closing{slog.NewTextHandler(io.Discard, nil), func() {
+		told++
+		if err := s.Close(context.Background()); err != nil {
+			t.Errorf("Close() in the logger error = %v", err)
+		}
+	}})
+	s = create(t, c)
+	d := db(t, s, "app")
+	defer testhook.Set(d, testhook.Hooks{Commit: func(func() error) error { return errors.New("the disk is gone") }})()
+	done := make(chan error)
+	go func() { done <- add(d, "a") }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, sqlitestore.ErrUnknown) || told != 1 {
+			t.Errorf("Save() error = %v, told %d times, want %v and once", err, told, sqlitestore.ErrUnknown)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the logger waits for the save, and the save for the logger")
 	}
 }

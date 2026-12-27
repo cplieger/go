@@ -360,7 +360,8 @@ var ErrToday = errors.New("sqlitestore: this version cannot read the file of tod
 // files takes back the two of one night. Each goes through the steps it lacks, no
 // number is given a second time, search tables are filled, and every
 // [Part.Restored] runs. The store is closed while Restore runs, a power cut leaves
-// the old files or the new ones, and [Back] returns to the old ones.
+// the old files or the new ones, and [Back] returns to the old ones, where there
+// were any.
 func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	s, err := take(ctx, c, true)
 	if err != nil {
@@ -388,9 +389,9 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	if err := enough(s.c.Dir, need); err != nil {
 		return err
 	}
-	return s.change(change{By: byRestore, Files: files}, func() error {
+	return s.change(change{By: byRestore, Files: files}, func(copies string) error {
 		for _, x := range in {
-			if err := s.bringIn(ctx, x); err != nil {
+			if err := s.bringIn(ctx, x, x.as.readable(copies)); err != nil {
 				return fmt.Errorf("sqlitestore: %s: %w", x.file.Name, err)
 			}
 		}
@@ -461,11 +462,7 @@ func (x *incoming) look(today string) error {
 	return nil
 }
 
-func (s *Set) bringIn(ctx context.Context, x *incoming) error {
-	today := ""
-	if !x.as.New && !x.as.Bad {
-		today = s.in(nextName, x.file.Name+".db")
-	}
+func (s *Set) bringIn(ctx context.Context, x *incoming, today string) error {
 	p := s.path(x.file.Name)
 	return inOrder(
 		func() error { return remove(p, walOf(p), shmOf(p)) },
