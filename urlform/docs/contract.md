@@ -100,7 +100,7 @@ An empty host or domain matches nothing, and so does a domain with an empty labe
 
 ## Links
 
-`Form.IsHTTPLink` says whether an address from a stranger can be shown as a link. It is true for an `http` or `https` URL that is written as the URL Standard writes one. Whatever a browser would have to repair is refused, not repaired. Publish `Trimmed`, never the raw string.
+`Form.IsHTTPLink` says whether an address from a stranger can be shown as a link. It is true for an `http` or `https` URL that is written as the URL Standard writes one. Whatever a browser would have to repair in its scheme, slashes, user name, host or port is refused, not repaired. Publish `Trimmed`, never the raw string.
 
 It is false for:
 
@@ -113,7 +113,7 @@ It is false for:
 
 A host with an underscore passes, although the standard does not call it valid, because every browser opens it.
 
-It does not say where a link leads. A lookalike of a known host is still a link, so match `Host` with `Domain` where the site matters.
+It does not say where a link leads. A lookalike of a known host is still a link, so match `Host` with `Domain` where the site matters. What a punycode label decodes to is not checked, and a path such as `/a/../b` is a link.
 
 `contract/link-verdicts.json` holds the cases, each derived by hand from the URL Standard. A link check in another language can run the same file, so both give one answer.
 
@@ -132,10 +132,10 @@ Both answer `[url withheld]` for a text without a scheme and a host, and for one
 
 A password can hold a `/`, `?` or `#` that nobody escaped. The authority then ends in the middle of it. In `http://bob:12/x@host/`, every parser reads the host `bob` and the port `12`, and the rest of the password is a path. The `@` behind the authority gives it away, but a path can hold an `@` of its own. `HasHiddenUserInfo` draws the line like this:
 
-- **With a port or a user name in the authority**, every `@` behind it counts, except one that starts a path segment after the first. `http://athens:3000/github.com/a/b/@v/list` stays readable. `http://nas:8080/npm/name@1.2/` does not.
+- **With a port or a user name in the authority**, every `@` behind it counts, except one that starts a path segment after the first. `http://athens:3000/github.com/a/b/@v/list` stays readable. `http://nas:8080/npm/name@1.2/` does not, nor does `http://nas:4873/@scope/name`, a registry at home: it reads exactly like the end of a password.
 - **With neither**, an `@` counts inside the first path segment, and in a query or a fragment that follows the host directly. `https://registry.example/@scope/name` and `https://cdn.example/npm/name@1.2/` stay readable.
 
-Two cases look like an ordinary path and are not found. One is a password that starts with digits, holds a slash and ends with another. The other is a token without a user name that holds two slashes, or one and then a `?` or `#`. Keep a password out of an address where you can.
+Two cases look like an ordinary path and are not found. One is a password that starts with digits, holds a slash and ends with another. The other is a token without a user name that ends with a slash, holds two of them, or holds one and then a `?` or `#`. Keep a password out of an address where you can.
 
 ## Query names and values
 
