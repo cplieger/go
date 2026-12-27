@@ -60,7 +60,7 @@ aside, err := filesafe.MoveAside(statePath, ".corrupt", 5) // state.json.corrupt
 
 With all five names taken the error matches `fs.ErrExist`, and the file stays where it is. So a program that fails at every start does not fill the disk, and the first damaged file, often the one with the most in it, is never lost.
 
-Neither call flushes. Call `SyncDir` on the folders where a crash must not undo the move. A `WriteFile` to the freed name flushes its folder anyway.
+Do not count on a flush. Call `Sync` on a file you have just written before you move it, and `SyncDir` on the folders afterwards where a crash must not undo the move. A `WriteFile` to the freed name flushes its folder anyway.
 
 ## Streaming from a reader
 

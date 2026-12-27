@@ -33,7 +33,8 @@ var ErrNoReplaceUnsupported = errors.New("filesafe: the filesystem refused to mo
 // its answer was lost. Nobody else may write the old name meanwhile: a file
 // saved there in the instant before its removal would go with it.
 //
-// It does not flush. Call SyncDir on both folders where a crash must not undo it.
+// Sync a file you have just written before you move it, and call SyncDir on both
+// folders after it where a crash must not undo the move.
 func RenameNoReplace(from, to string) error {
 	cleanFrom, err := validateAbsClean(from)
 	if err != nil {
