@@ -116,7 +116,7 @@ describe("the feed wire parsers", () => {
     await fc.assert(
       fc.property(
         listening,
-        fc.integer({ min: -(2 ** 53) + 1, max: 2 ** 53 - 1 }).filter((n) => n !== 1),
+        fc.integer({ min: -(2 ** 53) + 1, max: 2 ** 53 - 1 }).filter((n) => n !== 2),
         (l, feed) => {
           const frozen = { feed, wire: l.wire };
           expect(parseListening(encodeListening(l, feed))).toEqual({
