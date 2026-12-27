@@ -298,11 +298,13 @@ func TestRotationDirNotDurable(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := createKeyFile(t, path)
 	rot := path + ".rotation"
-	stubEnsurePrivateDirInRoot(t, func(root *os.Root, name string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-		if _, err := filesafe.EnsurePrivateDirInRoot(root, name, opts...); err != nil {
-			return filesafe.PrivateDirResult{}, err
+	stubOpenPrivateDirInRoot(t, func(root *os.Root, name string) (*os.Root, *filesafe.Reach, error) {
+		made, _, err := filesafe.OpenPrivateDirInRoot(root, name)
+		if err != nil {
+			return nil, nil, err
 		}
-		return filesafe.PrivateDirResult{}, fmt.Errorf("%s: %w", name, filesafe.ErrParentNotSynced)
+		_ = made.Close()
+		return nil, nil, fmt.Errorf("%s: %w", name, filesafe.ErrParentNotSynced)
 	})
 	if _, err := f.openRotationDir(true); !errors.Is(err, ErrNotDurable) || !errors.Is(err, filesafe.ErrParentNotSynced) {
 		t.Errorf("openRotationDir = %v, want ErrNotDurable matching filesafe.ErrParentNotSynced", err)

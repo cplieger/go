@@ -99,28 +99,28 @@ func Listen(c Config) (net.Listener, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// Judged before EnsurePrivateDir creates anything: whoever can modify the
+	// Judged before OpenPrivateDir makes anything: whoever can modify the
 	// path above the directory could redirect where it is made.
 	if err := (filesafe.Trust{}).CheckCustody(filepath.Dir(dir), false); err != nil {
 		return nil, newFileError("socket directory", err)
 	}
-	pd, err := filesafe.EnsurePrivateDir(dir, filesafe.WithLogger(logger))
+	// The chmod below goes through this root, so a swap of the directory's name
+	// after the bind cannot redirect it.
+	root, reach, err := filesafe.OpenPrivateDir(dir)
 	if err != nil {
 		return nil, newFileError("socket directory", err)
+	}
+	if reach != nil {
+		logger.Warn("ownersock: others can reach the socket's directory", "reach", reach.String())
 	}
 	// A principal that can modify the directory can unlink the socket and bind
 	// its own; one that can only read it cannot connect to the 0600 socket.
 	if err = (filesafe.Trust{}).CheckCustody(dir, true); err != nil {
+		_ = root.Close()
 		return nil, newFileError("socket directory", err)
 	}
-	// The chmod below goes through this root, opened before the lease and the
-	// bind, so a swap of the directory's name after the bind cannot redirect it.
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, newOpError("opening the socket's directory", err)
-	}
 	name := filepath.Base(path)
-	ul, own, err := bindOwn(root, path, name, pd.Reach != nil)
+	ul, own, err := bindOwn(root, path, name, reach != nil)
 	if err != nil {
 		_ = root.Close()
 		return nil, err
