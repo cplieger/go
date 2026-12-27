@@ -87,7 +87,7 @@ func TestContractPassesUnkeyedOutcomeUnknown(t *testing.T) {
 func outcomeRequest(t *testing.T) *http.Request {
 	t.Helper()
 	r := request(t, http.MethodPost, "/api/act/unkeyed", "session a")
-	r.Header.Set("Wire-Version", httpwire.WireVersion(outcomeDoc(t)))
+	r.Header.Set("Wire-Version", "1.0")
 	return r
 }
 

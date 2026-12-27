@@ -15,11 +15,11 @@ import (
 
 const referenceStyle = "body{font:16px/1.5 system-ui}h1{margin:0}"
 
-// referencePage is a page as wiregen writes one: its wire version in a meta
+// referencePage is a page as wiregen writes one: its document's digest in a meta
 // tag, one inline stylesheet, no script.
-func referencePage(version, style string) []byte {
+func referencePage(digest, style string) []byte {
 	return []byte("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" +
-		"<meta name=\"wire-version\" content=\"" + version + "\">\n<title>fixture</title>\n" +
+		"<meta name=\"document-digest\" content=\"" + digest + "\">\n<title>fixture</title>\n" +
 		"<style>" + style + "</style>\n</head>\n<body><h1>fixture</h1></body>\n</html>\n")
 }
 
@@ -61,7 +61,7 @@ func servedStyle(t *testing.T, body string) string {
 // under the Prefix, as HTML under a policy admitting only its stylesheet.
 func TestReferenceRow(t *testing.T) {
 	doc := documentDoc("/api")
-	page := referencePage(httpwire.WireVersion(doc), referenceStyle)
+	page := referencePage(httpwire.DocumentDigest(doc), referenceStyle)
 	want := bytes.Clone(page)
 	api, err := referenceNew(referenceTable("/api"), documentBindings(), doc, page)
 	if err != nil {
@@ -112,7 +112,7 @@ func TestReferenceRow(t *testing.T) {
 func TestReferenceStyleHash(t *testing.T) {
 	doc := documentDoc("")
 	for _, style := range []string{"p{color:red}", "", "a{b:c}\n/* x */"} {
-		page := referencePage(httpwire.WireVersion(doc), style)
+		page := referencePage(httpwire.DocumentDigest(doc), style)
 		api, err := referenceNew(referenceTable(""), documentBindings(), doc, page)
 		if err != nil {
 			t.Fatalf("New with stylesheet %q: %v", style, err)
@@ -121,7 +121,7 @@ func TestReferenceStyleHash(t *testing.T) {
 			t.Errorf("stylesheet %q: policy %q, want %q", style, got, stylePolicy(style))
 		}
 	}
-	page := bytes.Replace(referencePage(httpwire.WireVersion(doc), "p{}"), []byte("<style>"), []byte("<STYLE>"), 1)
+	page := bytes.Replace(referencePage(httpwire.DocumentDigest(doc), "p{}"), []byte("<style>"), []byte("<STYLE>"), 1)
 	page = bytes.Replace(page, []byte("</style>"), []byte("</Style>"), 1)
 	api, err := referenceNew(referenceTable(""), documentBindings(), doc, page)
 	if err != nil {
@@ -135,11 +135,11 @@ func TestReferenceStyleHash(t *testing.T) {
 // New refuses every reference row, option and page it cannot serve.
 func TestReferenceRefusals(t *testing.T) {
 	doc := documentDoc("")
-	good := referencePage(httpwire.WireVersion(doc), referenceStyle)
+	good := referencePage(httpwire.DocumentDigest(doc), referenceStyle)
 	const notWiregen = "the WithReference page is not one wiregen wrote: regenerate it"
 	const oneStyle = "the WithReference page is not one wiregen wrote: it must hold exactly one <style> element; regenerate it"
 	shape := `row "document.reference" serves the API reference, which only a Raw GET row at /reference answering text/html at 200 alone, not Conditional, serves, as DescriptionAdapter writes it`
-	other := httpwire.WireVersion([]byte("another document"))
+	other := httpwire.DocumentDigest(documentDoc("/other"))
 	for name, tc := range map[string]struct {
 		edit  func(*httpwire.Endpoint)
 		page  []byte
@@ -156,19 +156,19 @@ func TestReferenceRefusals(t *testing.T) {
 		"a 203 row":     {edit: func(ep *httpwire.Endpoint) { ep.Status = http.StatusNonAuthoritativeInfo }, page: good, want: shape},
 		"two media":     {edit: func(ep *httpwire.Endpoint) { ep.ContentTypes = append(ep.ContentTypes, "text/plain") }, page: good, want: shape},
 		"invalid UTF-8": {page: append(bytes.Clone(good), 0xff), want: notWiregen},
-		"no meta tag":   {page: bytes.Replace(good, []byte(`name="wire-version"`), []byte(`name="version"`), 1), want: notWiregen},
-		"a short version": {
-			page: referencePage(httpwire.WireVersion(doc)[:15], referenceStyle), want: notWiregen,
+		"no meta tag":   {page: bytes.Replace(good, []byte(`name="document-digest"`), []byte(`name="digest"`), 1), want: notWiregen},
+		"a short digest": {
+			page: referencePage(httpwire.DocumentDigest(doc)[:15], referenceStyle), want: notWiregen,
 		},
-		"an upper-case version": {
-			page: referencePage(strings.ToUpper(httpwire.WireVersion(doc)), referenceStyle), want: notWiregen,
+		"an upper-case digest": {
+			page: referencePage(strings.ToUpper(httpwire.DocumentDigest(doc)), referenceStyle), want: notWiregen,
 		},
 		"the meta tag past 4 KiB": {
 			page: append([]byte("<!doctype html>\n<!--"+strings.Repeat("x", 4096)+"-->\n"), good[len("<!doctype html>\n"):]...), want: notWiregen,
 		},
-		"another wire version": {
+		"another document": {
 			page: referencePage(other, referenceStyle),
-			want: "the WithReference page was rendered from another document (wire version " + other + "; WithSchema's is " + httpwire.WireVersion(doc) + "): regenerate both",
+			want: "the WithReference page was rendered from another document (digest " + other + "; WithSchema's is " + httpwire.DocumentDigest(doc) + "): regenerate both",
 		},
 		"no style element": {page: bytes.Replace(good, []byte("<style>"+referenceStyle+"</style>"), nil, 1), want: oneStyle},
 		"two style elements": {

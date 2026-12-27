@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 )
 
@@ -21,21 +22,23 @@ const (
 	DocumentRow   = "document.get"
 	ReferenceRow  = "document.reference"
 	APICatalogRow = "document.api_catalog"
+	VersionRow    = "document.version"
 )
 
 // DescriptionAdapter answers a fresh copy of the adapter named "document",
-// whose rows httpwire binds, each Public and Raw: DocumentRow, the OpenAPI
+// whose rows httpwire binds, each Public: DocumentRow, the OpenAPI
 // document WithSchema gives, at DocumentPath under the table's Prefix;
-// ReferenceRow, the page WithReference gives, at ReferencePath; and
+// ReferenceRow, the page WithReference gives, at ReferencePath;
 // APICatalogRow, the RFC 9727 catalog linking each of the two the table
-// mounts, at APICatalogPath. Every answer of the table also links the
+// mounts, at APICatalogPath; and VersionRow, the table's Version as JSON, at
+// VersionPath, which the client floor never refuses. Every answer of the table also links the
 // document and the reference, each when mounted.
 func DescriptionAdapter() Adapter {
 	const name = "document"
 	public := Access{Class: Public}
 	return Adapter{
 		Name:  name,
-		Areas: []Area{{Name: name, Description: "The API's own description: its OpenAPI document, its reference page and its API catalog."}},
+		Areas: []Area{{Name: name, Description: "The API's own description: its version, its OpenAPI document, its reference page and its API catalog."}},
 		Endpoints: []Endpoint{
 			{
 				Name: DocumentRow, Method: http.MethodGet, Path: DocumentPath, Adapter: name,
@@ -55,11 +58,18 @@ func DescriptionAdapter() Adapter {
 				Description: "Answers the RFC 9727 API catalog, which links this API's document and reference.",
 				Kind:        Raw, ContentTypes: []string{mediaLinkset}, Access: public,
 			},
+			{
+				Name: VersionRow, Method: http.MethodGet, Path: VersionPath, Adapter: name,
+				Summary:     "Read the API version",
+				Description: "Answers the API's version, which every other answer carries as `Wire-Version`. A program asks here before its first write, and stops when it does not fit: it fits when the first numbers are the same and the server's second number is not lower.",
+				Kind:        JSON, Response: reflect.TypeFor[VersionAnswer](), Access: public,
+			},
 		},
 		Bindings: []Binding{
 			ownRow(DocumentRow, func(b *Binding) { b.document = true }),
 			ownRow(ReferenceRow, func(b *Binding) { b.reference = true }),
 			ownRow(APICatalogRow, func(b *Binding) { b.catalog = true }),
+			versionBinding(VersionAnswer{}),
 		},
 	}
 }
@@ -80,6 +90,13 @@ func documentProblem(ep *Endpoint) string {
 		return ""
 	}
 	return fmt.Sprintf("row %q serves the API document, which only a Raw GET row at %s answering %s at 200 alone, not Conditional, serves, as DescriptionAdapter writes it", ep.Name, DocumentPath, mediaJSON)
+}
+
+func versionProblem(ep *Endpoint) string {
+	if ep.Kind == JSON && ep.Method == http.MethodGet && ep.Path == VersionPath && ep.Status == http.StatusOK && len(ep.Successes) == 0 && !ep.Held {
+		return ""
+	}
+	return fmt.Sprintf("row %q serves the API version, which only a JSON GET row at %s answering 200 alone, not Held, serves, as DescriptionAdapter writes it", ep.Name, VersionPath)
 }
 
 // documentHandler answers doc, copied so the caller's slice may change

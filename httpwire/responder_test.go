@@ -95,6 +95,7 @@ func TestTheListenerWritersCarryTheWireVersionAndEveryUnionHoldsPreRouteCodes(t 
 func changePasswordAPI(t *testing.T, prefix, path string) *httpwire.API {
 	t.Helper()
 	tb := documentTable(prefix)
+	tb.Version = httpwire.APIVersion{Major: 2}
 	tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password", http.MethodGet, path))
 	bs := append(documentBindings(), bindHandler("meta.change_password", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

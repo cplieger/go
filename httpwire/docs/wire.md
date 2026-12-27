@@ -24,7 +24,7 @@ Each header's rules are in the concept that owns it: [`Wire-Version`](concepts/w
 
 ## The document
 
-wiregen writes the OpenAPI 3.1 document from the table and its Go types. The server serves its bytes as committed, and their hash gives [the wire version](concepts/wire-version.md). Its schema keywords are:
+wiregen writes the OpenAPI 3.1 document from the table and its Go types. The server serves its bytes as committed, and `info.version` holds the table's `Version` ([the wire version](concepts/wire-version.md)). Its schema keywords are:
 
 - `type`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `enum`, `const`
 - `minimum`, `maximum`, `maxLength`, `x-min-bytes`, `x-max-bytes`, `pattern`, `minItems`, `maxItems`
@@ -35,4 +35,4 @@ Each comes from a Go method or kind: `minimum` and `maximum` from `Range` or the
 
 A success declared with no body, a 204 or a JSON operation's 202 for work not done when it answers (RFC 9110 section 15.3.3), has no `content` in the document and is sent with no `Content-Type`.
 
-A `Keyed` operation carries `x-idempotency`, the policy the binder enforces (`PolicyOf` answers it for a row): `window_s`, the row's window in whole seconds, rounded down. It is in the document's bytes, so a changed window is a new wire version. A query parameter that repeats is `type: array` with `items`, `minItems`, `maxItems`, `style: form` and `explode: true`; a client sends one `name=value` per element.
+A `Keyed` operation carries `x-idempotency`, the policy the binder enforces (`PolicyOf` answers it for a row): `window_s`, the row's window in whole seconds, rounded down. A shorter window raises the first number of the API's version. A query parameter that repeats is `type: array` with `items`, `minItems`, `maxItems`, `style: form` and `explode: true`; a client sends one `name=value` per element.
