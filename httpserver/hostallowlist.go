@@ -157,14 +157,11 @@ const (
 	hostRefusalMsg  string       = "host not allowed"
 )
 
-// WithLoopbackExempt selects whether a request from this host's own network
-// stack bypasses the allowlist: a socket peer and Host that are both loopback,
-// or a peer at the connection's own local address with that address as Host
-// (the probe of a service bound to one non-loopback address). It keeps a
-// container healthcheck or in-container client working under an allowlist of
-// browser hostnames; neither a rebinding request (the attacker's name in Host)
-// nor a remote peer can pass. False, the default, is the same as leaving it
-// out, and options are last-wins.
+// WithLoopbackExempt selects whether a request that LoopbackRequest admits
+// bypasses the allowlist. It keeps a container healthcheck or in-container
+// client working under an allowlist of browser hostnames. A service bound to one
+// address that is not loopback lists that address for its own probe. False, the
+// default, is the same as leaving it out, and options are last-wins.
 func WithLoopbackExempt(exempt bool) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.loopbackExempt = exempt }
 }
@@ -372,8 +369,8 @@ func (p *HostPolicy) Size() int {
 // Allows reports whether the request is admitted. A nil policy admits every
 // request. Any other admits a request only when its Host is in the allowlist,
 // when WithDirectHosts is on and the Host is an IP address or localhost,
-// or, when WithLoopbackExempt is on, when the request is local by
-// LoopbackRequest's rule. r.Host is the only host value consulted;
+// or, when WithLoopbackExempt is on, when LoopbackRequest admits the request.
+// r.Host is the only host value consulted;
 // X-Forwarded-Host is client-controlled and ignored. A malformed Host, a bare
 // IPv6 address included, never matches.
 func (p *HostPolicy) Allows(r *http.Request) bool {
@@ -386,7 +383,7 @@ func (p *HostPolicy) Allows(r *http.Request) bool {
 // admits applies p's rule to r whether or not p is active.
 func (p *HostPolicy) admits(r *http.Request) bool {
 	host := wireAuthority(r.Host)
-	return p.listsHost(r.Host, host) || p.loopbackExempt && localRequest(r, host)
+	return p.listsHost(r.Host, host) || p.loopbackExempt && overLoopback(r, host)
 }
 
 // listsHost reports whether p names hostport, canonicalized as canon, by its
@@ -439,37 +436,20 @@ func (p *HostPolicy) refuse(w http.ResponseWriter, r *http.Request, errs ErrorRe
 	WriteErrorBody(w, http.StatusForbidden, body)
 }
 
-// LoopbackRequest reports whether r came from this host's own network stack:
-// its socket peer is loopback and its Host names the local host, or its peer is
-// the connection's own local address and its Host is that address. Both legs
-// must hold, and each fails closed on a malformed value. It reads r.RemoteAddr,
-// r.Host and the local address http.Server records, never a forwarded header.
-// It decides admission only, for a loopback-only route. Unlike HostPolicy,
-// whose allowlist admits a remote caller sending an allowed Host such as
-// localhost, nothing outside this host can satisfy it.
+// LoopbackRequest reports whether r came over this host's loopback interface:
+// its socket peer is loopback and its Host names the local host. Both legs must
+// hold, and each fails closed on a malformed value. It reads r.RemoteAddr and
+// r.Host, never a forwarded header. It says who connected, not who asked: a
+// proxy or sidecar that dials this server over loopback passes for all its
+// clients, which only authentication tells apart.
 func LoopbackRequest(r *http.Request) bool {
-	return localRequest(r, wireAuthority(r.Host))
+	return overLoopback(r, wireAuthority(r.Host))
 }
 
-// localRequest reports whether r came from this host's own network stack and
-// names the address it reached: a loopback peer whose Host is the local host,
-// or a peer at the connection's own local address whose Host is that address
-// (the probe of a service bound to one non-loopback address). No remote peer
-// can hold the server's own address: the handshake's reply to it never leaves
-// the host. canon is wireAuthority(r.Host).
-func localRequest(r *http.Request, canon string) bool {
+// overLoopback is LoopbackRequest with canon, wireAuthority(r.Host).
+func overLoopback(r *http.Request, canon string) bool {
 	peer, ok := peerAddr(r.RemoteAddr)
-	if !ok {
-		return false
-	}
-	if peer.IsLoopback() {
-		return isLoopbackHost(canon)
-	}
-	if peer != listenerAddr(r) {
-		return false
-	}
-	host, err := netip.ParseAddr(canon)
-	return err == nil && host == peer
+	return ok && peer.IsLoopback() && isLoopbackHost(canon)
 }
 
 // isLoopbackHost reports whether a CanonicalHost-normalized value names the
@@ -499,18 +479,6 @@ func peerAddr(remoteAddr string) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return a.Unmap(), true
-}
-
-// listenerAddr is the local address http.Server records under
-// LocalAddrContextKey, or the zero Addr when there is no TCP one or it is
-// unspecified, which no peer matches.
-func listenerAddr(r *http.Request) netip.Addr {
-	ta, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
-	a := ta.AddrPort().Addr().Unmap()
-	if a.IsUnspecified() {
-		return netip.Addr{}
-	}
-	return a
 }
 
 // LogRefusal writes the Warn line Middleware writes for a refused Host, for a
