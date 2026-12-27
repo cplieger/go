@@ -18,27 +18,27 @@ type parseCase struct {
 	wantErr bool
 }
 
-// runPolicyTable asserts ParseInt64 outcomes for one policy.
+// runPolicyTable asserts ParseInt outcomes for one policy.
 func runPolicyTable(t *testing.T, p jsonx.Policy, cases []parseCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := jsonx.ParseInt64([]byte(tc.in), p)
+			got, err := jsonx.ParseInt[int64]([]byte(tc.in), p)
 			if tc.wantErr {
 				if err == nil {
-					t.Fatalf("ParseInt64(%q) error = nil, want error", tc.in)
+					t.Fatalf("ParseInt[int64](%q) error = nil, want error", tc.in)
 				}
 				if _, ok := errors.AsType[*jsonx.ParseError](err); !ok {
-					t.Fatalf("ParseInt64(%q) error = %T, want *jsonx.ParseError", tc.in, err)
+					t.Fatalf("ParseInt[int64](%q) error = %T, want *jsonx.ParseError", tc.in, err)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("ParseInt64(%q) error = %v, want nil", tc.in, err)
+				t.Fatalf("ParseInt[int64](%q) error = %v, want nil", tc.in, err)
 			}
 			if got != tc.want {
-				t.Errorf("ParseInt64(%q) = %d, want %d", tc.in, got, tc.want)
+				t.Errorf("ParseInt[int64](%q) = %d, want %d", tc.in, got, tc.want)
 			}
 		})
 	}
@@ -237,11 +237,11 @@ func TestAcceptOnValuelessGateFailsClosed(t *testing.T) {
 	p := jsonx.TolerantZero()
 	p.Null = jsonx.Accept
 	p.Fractional = jsonx.Accept
-	if _, err := jsonx.ParseInt64([]byte(`null`), p); err == nil {
-		t.Error("ParseInt64(null) with Null: Accept = nil error, want reject (fail closed)")
+	if _, err := jsonx.ParseInt[int64]([]byte(`null`), p); err == nil {
+		t.Error("ParseInt[int64](null) with Null: Accept = nil error, want reject (fail closed)")
 	}
-	if _, err := jsonx.ParseInt64([]byte(`1.5`), p); err == nil {
-		t.Error("ParseInt64(1.5) with Fractional: Accept = nil error, want reject (no truncation)")
+	if _, err := jsonx.ParseInt[int64]([]byte(`1.5`), p); err == nil {
+		t.Error("ParseInt[int64](1.5) with Fractional: Accept = nil error, want reject (no truncation)")
 	}
 }
 
@@ -273,10 +273,10 @@ func TestParseErrorTaxonomy(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := jsonx.ParseInt64([]byte(tc.in), tc.p)
+			_, err := jsonx.ParseInt[int64]([]byte(tc.in), tc.p)
 			perr, ok := errors.AsType[*jsonx.ParseError](err)
 			if !ok {
-				t.Fatalf("ParseInt64(%q) error = %v, want *jsonx.ParseError", tc.in, err)
+				t.Fatalf("ParseInt[int64](%q) error = %v, want *jsonx.ParseError", tc.in, err)
 			}
 			if perr.Reason != tc.reason {
 				t.Errorf("Reason = %q, want %q", perr.Reason, tc.reason)
@@ -295,10 +295,10 @@ func TestParseErrorFractionalReason(t *testing.T) {
 	t.Parallel()
 	p := jsonx.TolerantZero()
 	p.Fractional = jsonx.Reject
-	_, err := jsonx.ParseInt64([]byte(`1.5`), p)
+	_, err := jsonx.ParseInt[int64]([]byte(`1.5`), p)
 	perr, ok := errors.AsType[*jsonx.ParseError](err)
 	if !ok || perr.Reason != jsonx.ReasonFractional {
-		t.Fatalf("ParseInt64(1.5) error = %v, want ReasonFractional", err)
+		t.Fatalf("ParseInt[int64](1.5) error = %v, want ReasonFractional", err)
 	}
 	if !perr.Facts.Fractional || !perr.Facts.FloatForm {
 		t.Errorf("Facts = %+v, want Fractional and FloatForm set", perr.Facts)
