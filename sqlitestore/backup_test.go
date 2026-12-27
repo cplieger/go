@@ -607,3 +607,48 @@ func TestStore_hasAnIdentity(t *testing.T) {
 		t.Errorf("after the restore it is %q, want that of the backup, %q", got, first)
 	}
 }
+
+func TestRestore_twoFilesOrNone(t *testing.T) {
+	c := config(t, file("accounts", people...), file("app", people...))
+	s := create(t, c)
+	dir := t.TempDir()
+	in := func(name string) string { return filepath.Join(dir, name+".db") }
+	names := []string{"accounts", "app"}
+	for _, n := range names {
+		if err := errors.Join(add(db(t, s, n), "then"), db(t, s, n).Backup(t.Context(), in(n)), add(db(t, s, n), "today")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed(t, s)
+	both := []sqlitestore.Restoring{{File: "accounts", Backup: in("accounts")}, {File: "app", Backup: in("app")}}
+	for name, r := range map[string][]sqlitestore.Restoring{
+		"the second is of another file": {both[0], {File: "app", Backup: in("accounts")}},
+		"the second is not there":       {both[0], {File: "app", Backup: in("nobody")}},
+		"one file twice":                {both[0], both[0]},
+		"a file nobody has":             {both[0], {File: "nobody", Backup: in("app")}},
+	} {
+		if err := sqlitestore.Restore(t.Context(), c, r...); err == nil {
+			t.Errorf("%s: Restore() went well", name)
+		}
+	}
+	s = open(t, c)
+	for _, n := range names {
+		want(t, db(t, s, n), "then", "today")
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), c, both...); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	s = open(t, c)
+	for _, n := range names {
+		want(t, db(t, s, n), "then")
+	}
+	closed(t, s)
+	if err := sqlitestore.Back(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, c)
+	for _, n := range names {
+		want(t, db(t, s, n), "then", "today")
+	}
+}
