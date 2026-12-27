@@ -38,8 +38,8 @@ var (
 	ErrDamaged = errors.New("sqlitestore: the file is damaged")
 	// ErrNewer: a newer version of the app has changed the file.
 	ErrNewer = errors.New("sqlitestore: a newer version of the app wrote this file")
-	// ErrOlder: the state before the newest change is of an older version of the
-	// app, and that one goes back to it.
+	// ErrOlder: this is the state before an update, and the version of the app that
+	// wrote it goes back to it.
 	ErrOlder = errors.New("sqlitestore: an older version of the app wrote the earlier state, and only that one can go back to it")
 	// ErrEdited: a step the file has gone through reads differently now.
 	ErrEdited = errors.New("sqlitestore: a step this file has gone through was changed afterwards")

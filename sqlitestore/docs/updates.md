@@ -33,13 +33,13 @@ When a step fails, or the power goes, the copies are put back. So every file has
 
 Stored data that breaks a rule of a new step, such as a new unique index, stops the update with `ErrRule`. Nothing has changed then.
 
-A damaged or missing file is left out, and the others are updated. When its backup is restored, the backup goes through the same steps. A file of another version stops the whole update.
+A damaged or missing file is left out, and the others are updated, also when the damage shows only during the update. When its backup is restored, the backup goes through the same steps. A file of another version stops the whole update.
 
 ## An older version
 
 An older version of your app refuses a file that has more steps than it knows, or a part it does not know, with `ErrNewer`.
 
-`Back` with an empty name puts the files from before the newest change in place. The older version calls it, because it wrote them. What was saved since is not in them: a sign-in to another service that was renewed since has to be made again.
+`Back` with an empty name returns to the newest earlier state that this version can read. After an update the older version calls it, because it wrote that state. The version that made the update gets `ErrOlder`: its next start would only update again. What was saved since is not in the state: a sign-in to another service that was renewed since has to be made again.
 
 A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. A part gets the file of today when that has gone through the same steps of this part. A part that an update has changed gets nothing of it, so end every sign-in then.
 
@@ -49,8 +49,12 @@ A person or a key that was removed since would be there again. `Part.WentBack` r
 
 The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name.
 
-- What an update has replaced goes with the next change. The updated files have its rows.
-- What a restore, a `Back` or a reset has replaced stays for 30 days, or for `Config.KeepOld`. What was saved in it is nowhere else. So a person who took back the wrong backup, and then another one, still gets to where they began.
+- They stay for 30 days, or for `Config.KeepOld`, and go at the first start or change after that. So a person who took back the wrong backup, and then another one, still gets to where they began.
+- An update that damages something, and the one that repairs it the next day, leave you both states from before.
+- When an update or a restore needs room, copies of older updates go first, the oldest before the others. What a person has replaced never goes for that.
+- A state that came back is in the files again, so its copy goes.
 - A change that only brings files, such as a restore on an empty server, has replaced nothing.
+- An older state goes through the steps it lacks, as a backup does. Its own copy stays then, because a step can lose something.
+- When the clock of the machine was behind while something was replaced, the 30 days begin once it is right.
 
-These files take room on the disk, and they hold what was deleted since. Whoever wants that gone deletes the folder while your app is stopped.
+These files take room on the disk, and they hold what was deleted since. Whoever wants that gone deletes such a folder while your app is stopped, but never while the file `changing` is there: then a change is only half done, and the folder has the whole files.

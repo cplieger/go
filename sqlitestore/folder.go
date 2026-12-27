@@ -9,8 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,11 +45,22 @@ func kind(dir string) (fuse bool, err error) {
 }
 
 func room(dir string) (int64, error) {
+	if free := testhook.FreeRoom.Load(); free != nil {
+		return (*free)(), nil
+	}
 	var s unix.Statfs_t
 	if err := unix.Statfs(dir, &s); err != nil {
 		return 0, err
 	}
 	return int64(min(s.Bavail, 1<<40)) * s.Bsize, nil //nolint:gosec // bounded
+}
+
+// taken is what a file takes on the disk.
+func taken(st fs.FileInfo) int64 {
+	if sys, is := st.Sys().(*syscall.Stat_t); is {
+		return sys.Blocks * 512
+	}
+	return st.Size()
 }
 
 // enough says whether a disk has room for so many bytes.
@@ -88,6 +101,17 @@ func remove(paths ...string) error {
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return plain(err)
+		}
+	}
+	return nil
+}
+
+// unlink removes files so that the next sync of their folder makes it certain, also
+// when they are gone already and the sync after that has failed.
+func unlink(paths ...string) error {
+	for _, p := range paths {
+		if err := errors.Join(put(eof{}, p), remove(p)); err != nil {
+			return err
 		}
 	}
 	return nil
