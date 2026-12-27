@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 )
 
@@ -116,27 +117,27 @@ func TestOpenDirsInRoot_theRootItself(t *testing.T) {
 	}
 }
 
-// Another folder that takes the name after the verdict is never handed out.
-func TestOpenDirs_aFolderSwappedAfterTheVerdict(t *testing.T) {
-	parent := t.TempDir()
+// What takes the name after the verdict is never handed out, and never waited for.
+func TestOpenDirs_theNameChangesAfterTheVerdict(t *testing.T) {
+	parent, other := t.TempDir(), t.TempDir()
 	t.Cleanup(func() { holdHook = nil })
 	for form, open := range openForms(t, parent) {
 		dir := filepath.Join(parent, form)
-		holdHook = func(string) {
-			if err := errors.Join(os.Rename(dir, dir+".judged"), os.Mkdir(dir, 0o777)); err != nil {
-				t.Error(err)
+		for what, put := range map[string]func() error{
+			"another folder":           func() error { return os.Mkdir(dir, 0o777) },
+			"a link to another folder": func() error { return os.Symlink(other, dir) },
+			"a FIFO":                   func() error { return syscall.Mkfifo(dir, 0o600) },
+			"nothing":                  func() error { return nil },
+		} {
+			holdHook = func(string) {
+				if err := errors.Join(os.Remove(dir), put()); err != nil {
+					t.Error(err)
+				}
 			}
-		}
-		if held, _, err := open(form); !errors.Is(err, ErrRaced) || held != nil {
-			t.Errorf("%s = %v, %v; want ErrRaced and no folder", form, held, err)
-		}
-		holdHook = func(string) {
-			if err := os.Remove(dir); err != nil {
-				t.Error(err)
+			if held, _, err := open(form); !errors.Is(err, ErrRaced) || held != nil {
+				t.Errorf("%s with %s at the name = %v, %v; want ErrRaced and no folder", form, what, held, err)
 			}
-		}
-		if held, _, err := open(form); !errors.Is(err, ErrRaced) || held != nil {
-			t.Errorf("%s of a folder that goes = %v, %v; want ErrRaced", form, held, err)
+			_ = os.Remove(dir)
 		}
 	}
 }
