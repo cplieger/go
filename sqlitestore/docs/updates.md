@@ -24,10 +24,10 @@ To replace a table, make the new one, copy the rows, drop the old one and rename
 ## What an update does
 
 1. It looks for room on the disk.
-2. It copies every file that will change into the folder `before.new`.
+2. It copies every file that will change into a folder of its own, such as `before-7`.
 3. It runs all missing steps, one transaction for each file.
 4. It checks every link, and that each points at a table that exists.
-5. `before.new` becomes `before`, which holds what was replaced.
+5. It adds a list to the copies. From then on they are a state that you can go back to.
 
 When a step fails, or the power goes, the copies are put back. So every file has the new form or none has. Then the next start tries again.
 
@@ -47,9 +47,10 @@ A person or a key that was removed since would be there again. `Part.WentBack` r
 
 ## What a change has replaced
 
-The files that a change replaces stay in the live folder. Those of the newest change are in `before`, older ones in folders such as `before-20261227T160312Z`. `Earlier` lists them, and `Back` returns to one by its name.
+The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name.
 
 - What an update has replaced goes with the next change. The updated files have its rows.
 - What a restore, a `Back` or a reset has replaced stays for 30 days, or for `Config.KeepOld`. What was saved in it is nowhere else. So a person who took back the wrong backup, and then another one, still gets to where they began.
+- A change that only brings files, such as a restore on an empty server, has replaced nothing.
 
 These files take room on the disk, and they hold what was deleted since. Whoever wants that gone deletes the folder while your app is stopped.

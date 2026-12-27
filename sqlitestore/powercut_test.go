@@ -957,7 +957,7 @@ func (r *recording) setAside(at int, dir string) error {
 	if r.base == nil {
 		return nil
 	}
-	first := r.base.first["sqlite-live"].first["before"].first["app.db"].base
+	first := r.base.first["sqlite-live"].first["before-1"].first["app.db"].base
 	all, err := sqlitestore.Earlier(version(dir, 1))
 	if err != nil {
 		return err

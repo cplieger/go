@@ -29,6 +29,7 @@ type DB struct {
 	failed  error
 	over    bool
 	stopped chan struct{}
+	unsaid  []func() // for the log
 	n       counts
 	max     int64 // the limit of the file
 
@@ -171,6 +172,18 @@ func (d *DB) leave() {
 	}
 }
 
+// say logs what has come up. The app's logger may use the store, or close it, so
+// that is once the save has given everything back.
+func (d *DB) say() {
+	d.mu.Lock()
+	all := d.unsaid
+	d.unsaid = nil
+	d.mu.Unlock()
+	for _, log := range all {
+		log()
+	}
+}
+
 func (d *DB) failure() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -181,17 +194,13 @@ func (d *DB) failure() error {
 // rest on.
 func (d *DB) fail(cause error) error {
 	d.mu.Lock()
-	first := d.failed == nil
-	if first {
+	defer d.mu.Unlock()
+	if d.failed == nil {
 		d.failed = fmt.Errorf("%w: %w", ErrUnknown, cause)
 		close(d.stopped)
+		d.unsaid = append(d.unsaid, func() { d.log().Error("sqlitestore.save.unknown", "file", d.name, "error", cause) })
 	}
-	failed := d.failed
-	d.mu.Unlock()
-	if first { // the app's logger may ask the store
-		d.log().Error("sqlitestore.save.unknown", "file", d.name, "error", cause)
-	}
-	return failed
+	return d.failed
 }
 
 // Stopped is closed when nobody knows how a save ended. Every save and read is
@@ -228,11 +237,9 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 				}
 				if took > longSave {
 					n.long++
+					d.unsaid = append(d.unsaid, func() { d.log().Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds()) })
 				}
 			})
-			if took > longSave {
-				d.log().Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds())
-			}
 		}()
 		err = d.save(ctx, fn)
 		saved = err == nil

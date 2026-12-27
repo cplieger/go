@@ -210,6 +210,7 @@ func (d *DB) inTurn(ctx context.Context, do func() error) error {
 	if err := d.enter(); err != nil {
 		return err
 	}
+	defer d.say() // after the two below
 	defer d.leave()
 	d.count(func(n *counts) { n.waiting++ })
 	select {

@@ -10,8 +10,7 @@ sqlite-live/
   notes.db        your data
   notes.db-wal    the log: saves that are not in notes.db yet
   notes.db-shm    shared memory, made again at every start
-  before/         the files as they were before the newest update, restore or way back
-  before-.../     what a person has replaced earlier, with the time in the name
+  before-7/       the files that an update, a restore or a way back has replaced
   changing        only while files are being changed
   scratch/        only used while a backup is made
 ```

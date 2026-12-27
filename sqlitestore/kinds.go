@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"log/slog"
-	"runtime/debug"
 	"slices"
 	"sync"
+
+	"github.com/cplieger/go/slogx"
 )
 
 // Change is what a save has said it changed.
@@ -142,7 +142,7 @@ func (l *listener) run(do func([]Change), log func() *slog.Logger) {
 func call(do func([]Change), c []Change, log func() *slog.Logger) {
 	defer func() {
 		if r := recover(); r != nil {
-			log().Error("sqlitestore.listener.panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			log().LogAttrs(context.Background(), slog.LevelError, "sqlitestore.listener.panic", slogx.PanicAttrs(r)...)
 		}
 	}()
 	do(c)
