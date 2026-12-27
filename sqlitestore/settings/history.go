@@ -24,6 +24,9 @@ type ChangeRow struct {
 }
 
 func note(ctx context.Context, tx *sqlitestore.Tx, who Actor, section string, fields []string) error {
+	if len(fields) == 0 { // an offer was turned down
+		return nil
+	}
 	list, err := json.Marshal(fields) // the key of a map can have a line break
 	if err != nil {
 		return err

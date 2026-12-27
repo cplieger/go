@@ -26,7 +26,7 @@ import (
 const partName = "settings"
 
 const tables = `
-create table settings_sections(name text primary key, body text not null, tag text not null, was text not null, by text not null, who text not null, at int not null) strict, without rowid;
+create table settings_sections(name text primary key, body text not null, tag text not null, was text not null, by text not null, who text not null, at int not null, offered text) strict, without rowid;
 create table settings_secrets(section text not null, name text not null, binding int not null, text text, at int not null, primary key(section, name)) strict, without rowid;
 create table settings_changes(id integer primary key autoincrement, at int not null, who text not null, section text not null, fields text not null) strict;`
 
@@ -51,6 +51,7 @@ type Definition interface {
 	stored(ctx context.Context, q sqlitestore.Queryer) (row, error)
 	take(ctx context.Context, tx *sqlitestore.Tx, who Actor, body []byte) (taken, error)
 	same(s Secret, a, b string) (bool, error)
+	offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string) error
 	invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error)
 }
 
@@ -89,51 +90,67 @@ func (s *Settings) Part() sqlitestore.Part {
 		Name:     partName,
 		Steps:    []sqlitestore.Step{{SQL: tables}},
 		Secret:   []string{"settings_secrets.text"},
-		Restored: s.takeOver,
-		WentBack: s.takeOver,
+		Restored: func(ctx context.Context, today, tx *sqlitestore.Tx) error { return s.takeOver(ctx, today, tx, true) },
+		WentBack: func(ctx context.Context, today, tx *sqlitestore.Tx) error { return s.takeOver(ctx, today, tx, false) },
 	}
 }
 
 // takeOver runs after a restore and after going back. A page that was loaded
 // before has to load again; what belongs to this installation stays as it is
 // today; and a secret of today stays where it was given for the same.
-func (s *Settings) takeOver(ctx context.Context, today, tx *sqlitestore.Tx) error {
+func (s *Settings) takeOver(ctx context.Context, today, tx *sqlitestore.Tx, restored bool) error {
 	for _, d := range s.sections {
-		if _, err := tx.ExecContext(ctx, "update settings_sections set tag = ? where name = ?", newTag(), d.about().name); err != nil {
-			return err
-		}
-		if today == nil {
-			continue
-		}
-		if err := takeOne(ctx, today, tx, d); err != nil {
+		if err := takeOne(ctx, today, tx, d, restored); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func takeOne(ctx context.Context, today, tx *sqlitestore.Tx, d Definition) error {
-	a := d.about()
-	now, err := d.stored(ctx, today)
-	if err != nil {
-		return err
+func takeOne(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, restored bool) error {
+	_, err := tx.ExecContext(ctx, "update settings_sections set tag = ? where name = ?", newTag(), d.about().name)
+	var now row
+	if err == nil && today != nil {
+		now, err = d.stored(ctx, today)
 	}
-	if a.local && now.tag != "" {
-		now.tag = newTag()
-		if e := now.put(ctx, tx, a.name); e != nil {
-			return e
-		}
+	if err == nil && d.about().local {
+		err = takeLocal(ctx, tx, d, now, restored)
 	}
+	if err == nil && today != nil {
+		err = takeSecrets(ctx, today, tx, d, now)
+	}
+	return err
+}
+
+// takeLocal keeps what belongs to this installation. The values of a backup are only
+// offered: with a mail server of its own, whoever made the backup would get the next
+// link for a new password.
+func takeLocal(ctx context.Context, tx *sqlitestore.Tx, d Definition, now row, restored bool) error {
 	then, err := d.stored(ctx, tx)
 	if err != nil {
 		return err
 	}
-	for _, s := range a.secrets {
+	if restored && then.tag != "" {
+		return d.offer(ctx, tx, now, then.body)
+	}
+	if now.tag == "" {
+		return nil
+	}
+	now.tag = newTag()
+	return now.put(ctx, tx, d.about().name)
+}
+
+func takeSecrets(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, now row) error {
+	then, err := d.stored(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, s := range d.about().secrets {
 		same, err := d.same(s, now.body, then.body)
 		if err != nil {
 			return err
 		}
-		if err := takeSecret(ctx, today, tx, a.name, s.Name, same); err != nil {
+		if err := takeSecret(ctx, today, tx, d.about().name, s.Name, same); err != nil {
 			return err
 		}
 	}

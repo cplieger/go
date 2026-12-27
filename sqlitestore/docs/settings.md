@@ -77,7 +77,7 @@ A list of things that each have a secret, such as connections, is a table of you
 
 The settings of the backup hold, with these exceptions:
 
-- A section with `Local` belongs to this installation, such as its address. It stays as it is today if it was ever saved.
+- A section with `Local` belongs to this installation: its address, the mail server, the sign-in service, the trusted proxies. It stays as it is today. What the backup has stands in `Stored.Offered` and has no effect. Show both to an owner. The next `Set` ends the offer, whether it takes the values or not. Without this, a backup from somewhere else could send the next link for a new password through its own mail server.
 - A secret of today stays where all fields in its `For` say the same. The others have to be given again.
 
 ## Export and import
