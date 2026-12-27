@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decodeEnvelope, MAX_ENVELOPE_BYTES } from "../envelope.js";
 import { parseJSON } from "../json.js";
+import { apiVersionServes, parseApiVersion } from "../version.js";
 import {
   createFakeServer,
   serveTransportCase,
@@ -19,7 +20,6 @@ const INIT = {
 } as const;
 // "The hint": 128 random bits as unpadded base64url, whose last character holds 2 bits, or "".
 const CANONICAL_HINT = /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/;
-const WIRE = /^[0-9a-f]{16}$/;
 // Rule 1: the keys the server takes, 22 to 255 base64url characters (replay-record "The refusals").
 const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 // RFC 9110 section 5.6.7 IMF-fixdate, the HTTP-date form a sender generates.
@@ -288,7 +288,7 @@ async function send(
   }
 }
 
-// client-contract rule 4's exception: a write's 409 under another well-formed version whose
+// client-contract rule 4's exception: a write's 409 under a version that does not serve it, whose
 // envelope decodes to `wire_mismatch` is `http`. The binder answers that code before any handler
 // under every version, so its flags hold whatever the row's document says. The body is read
 // once, its read failure answered as rule 2 says.
@@ -328,16 +328,17 @@ async function choose(
   if (res.type === "opaqueredirect") {
     return { ok: false, failure: "unexpected", status: 0 };
   }
-  const wire = res.headers.get("Wire-Version");
-  if (wire !== null && WIRE.test(wire) && wire !== TRANSPORT_FIXTURE.wireVersion) {
-    call(c, calls, "onWireChanged");
-  }
-  if (write && wire !== null && WIRE.test(wire) && wire !== TRANSPORT_FIXTURE.wireVersion) {
-    return underAnotherVersion(res, status, after, aborted);
-  }
-  if (wire === null || !WIRE.test(wire) || (write && wire !== TRANSPORT_FIXTURE.wireVersion)) {
+  const server = parseApiVersion(res.headers.get("Wire-Version") ?? "");
+  const built = parseApiVersion(TRANSPORT_FIXTURE.wireVersion);
+  if (server === undefined || built === undefined) {
     await res.body?.cancel();
     return { ok: false, failure: "unexpected", status, ...after };
+  }
+  if (!apiVersionServes(server, built)) {
+    call(c, calls, "onWireChanged");
+    if (write) {
+      return underAnotherVersion(res, status, after, aborted);
+    }
   }
   seen.hint = accountHint(res.headers);
   if (status === 304) {
@@ -490,7 +491,7 @@ describe("TRANSPORT_FIXTURE", () => {
 
   // client-contract "What pins it", the arms and their order: each item a fake fetch can build.
   it("names a case for each arm a fake fetch can build", () => {
-    const wire = ["absent", "malformed", "doubled", "another"].flatMap((v) =>
+    const wire = ["absent", "malformed", "doubled", "another", "a later addition"].flatMap((v) =>
       ["read", "write"].flatMap((op) =>
         ["success", "refusal"].map((kind) => `an answer's Wire-Version (a ${op}'s ${kind}, ${v})`),
       ),
@@ -511,6 +512,7 @@ describe("TRANSPORT_FIXTURE", () => {
       "a write's JSON 409 cut under another version is truncated",
       "a write's JSON 409 under another version cancelled during its body is cancelled, sent",
       ...wire,
+      "an answer's Wire-Version (a read's success, an older server)",
       "a listed preLookup code is http with noEffect and preLookup",
       "a code the catalog does not flag is http with neither",
       "a refusal carrying upstream, detail and a wait is http",

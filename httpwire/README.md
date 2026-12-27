@@ -60,7 +60,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `New` and its `With*` options build an `API`, which serves the table. `Guard` admits each request with an `Admission` (`Admitted`, `Refuse`, `Unknown`) naming a `Principal` (`Anonymous`, `SessionPrincipal`, `KeyPrincipal`), which a handler reads with `PrincipalOf`; `ShapeGuard` and `PersonGuard` are a guard's optional parts.
 - `Catalog`, built whole by `NewCatalog` from one `Spec` set per library plus the app's own, `PlainSpecs` lifting a library's plain `errcode.Spec` set into one, `Error` with its `errcode.Field` list, `Upstream`, `Envelope` with its `EnvelopeField` list, `FieldCodes`, `DecodeEnvelope` and `Union` describe refusals, and a `Code` constant names each built-in code, such as `CodeNotFound`. Each wire code is an `errcode.Code`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
 - `Page`, `Cursor`, `Limit`, `List`, `Seal` and `Open` serve pages and handles. `WithIdempotency` with `IdempotencyOptions` and an `IdempotencyStore` (`Load` and `Confirm` over `IdempotencyKey` and `KeptAnswer`) serves `Keyed` rows, whose handler reads its `IdempotencyCall` with `Idempotency` and commits its answer with `KeepAnswer`; `IdempotencyPolicy` and `PolicyOf` give a generator a row's replay window.
-- `WireVersion` and the `Pattern*` constants describe the document.
+- `APIVersion` is the version of a table's API (`Table.Version`), which every answer carries, `ParseAPIVersion` reads one, and `VersionAnswer` is the answer of `document.version`, to which `WithAppVersion` adds the app's own. [The version of an API](docs/api-version.md) says which change raises which number. `DocumentDigest` and the `Pattern*` constants describe the document.
 - `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds and `Expect`, and `Sentinels`.
 - `jsonshape` holds how `encoding/json` selects a struct's members, picks a type's codec on each side and plans a map key, over any handle a reader names its types by (`Select`, `Members`, `Classify`, `PlanKey`), so the binder and wiregen describe one type alike; it imports only the standard library.
 - The TypeScript package decodes envelopes and instants and writes a tag's `If-Match` header, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.
@@ -81,6 +81,7 @@ Every answer the API writes carries `Wire-Version` ([Wire version](docs/concepts
 
 - [The binder](docs/binder.md) describes how a row is admitted, decoded and answered, for anyone writing handlers or a guard.
 - [The wire](docs/wire.md) describes the headers, envelope, pages, tags and document rules, for anyone writing a client.
+- [The version of an API](docs/api-version.md) says which change raises which number of `Wire-Version`, for whoever changes an API.
 - [Testing an API](docs/testing.md) covers `httpwiretest` and the TypeScript fixtures, for anyone writing handler tests.
 - [The app API layer](docs/app-api-layer.md) is the guide for an app built on httpwire: the one route table, errors and codes, keys and replay, the two ports, surfaces outside the table, and tests.
 - [Coverage of an app's API](docs/testing-coverage.md) covers how an app proves every feature its API serves is tested from outside, on both ports.

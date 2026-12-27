@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { decodeEnvelope } from "../envelope.js";
 import { createFakeServer, type GeneratedEndpoint, type RefuseOptions } from "./index.js";
 
-const WIRE = "0123456789abcdef";
+const WIRE = "3.4";
 const EPOCH = "0123456789abcdef0123456789abcdef";
 
 function isRecord(v: unknown): v is Record<string, unknown> {

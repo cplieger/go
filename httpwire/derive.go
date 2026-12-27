@@ -67,6 +67,9 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
 	}
+	if d.Version == (APIVersion{}) {
+		d.Version = APIVersion{Major: 1}
+	}
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
@@ -349,6 +352,9 @@ func (c *tableChecker) table() {
 	}
 	if _, f := scanRoute(t.Prefix, true); f != nil {
 		c.fail("Prefix %s", f)
+	}
+	if !t.Version.valid() {
+		c.fail("the table's Version %s is outside 1.0 to %d.%d", t.Version, maxVersionPart, maxVersionPart)
 	}
 	if t.MaxBody < 0 {
 		c.fail("the table's MaxBody is negative: %d", t.MaxBody)

@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// A query that parses keeps the fingerprint the binder has always given it,
-// and one url.ParseQuery refuses is its raw bytes as one field: each digest
+// A query that parses is its names and values, and one url.ParseQuery
+// refuses its raw bytes as one field, after the row and the Major: each digest
 // is SHA-256 over the length-prefixed parts fingerprint documents, worked
 // out apart from the binder.
 func TestTheFingerprintOfAQuery(t *testing.T) {
@@ -14,10 +14,10 @@ func TestTheFingerprintOfAQuery(t *testing.T) {
 		want string
 		sent sent
 	}{
-		"a query that parses":            {"4a242abf4e8157dfc7b4d60e9a221e18838e47a4d0f84a491325470d02815de6", sent{query: map[string][]string{"mode": {"a"}}}},
-		"a query url.ParseQuery refuses": {"5e01ed9b9962f34826348f371429eaefaafcc95bf600fab79d91ae94850bc951", sent{rawQuery: "mode=a&%zz"}},
+		"a query that parses":            {"834ae2a3dca1b87eba07ee9fc70c533e4752010cbcedc1b65f2d37029afeb85d", sent{query: map[string][]string{"mode": {"a"}}}},
+		"a query url.ParseQuery refuses": {"e1c78b6d25f9f6e11ce82c3d2c7350a846e810d6eec4beb2d1c64862d862bb70", sent{rawQuery: "mode=a&%zz"}},
 	} {
-		if got := fingerprint("jobs.retry", &decoded{sent: tc.sent}, nil); hex.EncodeToString(got[:]) != tc.want {
+		if got := fingerprint("jobs.retry", 3, &decoded{sent: tc.sent}, nil); hex.EncodeToString(got[:]) != tc.want {
 			t.Errorf("%s: fingerprint %x, want %s", name, got, tc.want)
 		}
 	}

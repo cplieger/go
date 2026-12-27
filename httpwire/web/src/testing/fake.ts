@@ -1,5 +1,6 @@
 import { decodeEnvelope, type EnvelopeField, type ErrorEnvelope } from "../envelope.js";
 import { REQUEST_ID_HEADER, WIRE_VERSION_HEADER } from "../headers.js";
+import { parseApiVersion } from "../version.js";
 
 /** One row of a generated client's `ENDPOINTS`. */
 export interface GeneratedEndpoint<T> {
@@ -154,7 +155,6 @@ const MAX_KINDS = 64;
 const SOURCE = /^[a-z][a-z0-9_]{0,31}$/;
 const KIND = /^[a-z0-9_]{1,32}$/;
 const EPOCH = /^[0-9a-f]{32}$/;
-const WIRE = /^[0-9a-f]{16}$/;
 // Statuses the Fetch standard answers with a null body.
 const BODILESS = new Set([204, 205, 304]);
 const ACCOUNT_EXPECT = "Account-Expect";
@@ -312,8 +312,11 @@ function checkListening(d: unknown): string | undefined {
   if (d["feed"] !== FEED_VERSION) {
     return `feed not ${FEED_VERSION}`;
   }
-  if (Object.hasOwn(d, "wire") && (typeof d["wire"] !== "string" || !WIRE.test(d["wire"]))) {
-    return "wire not 16 lowercase hex";
+  if (
+    Object.hasOwn(d, "wire") &&
+    (typeof d["wire"] !== "string" || parseApiVersion(d["wire"]) === undefined)
+  ) {
+    return "wire is no version";
   }
   const sources = d["sources"];
   if (!Array.isArray(sources)) {

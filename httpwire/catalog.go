@@ -51,7 +51,8 @@ const (
 	// CodeStaleVersion answers a write whose If-Match tag the row has moved
 	// past.
 	CodeStaleVersion errcode.Code = "stale_version"
-	// CodeWireMismatch answers a write built for another Wire-Version.
+	// CodeWireMismatch answers a write built for a version of the API this
+	// server does not serve, or a Keyed one naming none.
 	CodeWireMismatch errcode.Code = "wire_mismatch"
 	// CodeIdempotencyKeyInvalid answers an Idempotency-Key that is not one
 	// quoted string.
@@ -173,7 +174,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeIfMatchRequired:              {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
 	CodeIfMatchInvalid:               {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
 	CodeStaleVersion:                 {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag.", NoEffect: true},
-	CodeWireMismatch:                 {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
+	CodeWireMismatch:                 {Status: http.StatusConflict, Remediation: "Reload the page, or update the program: it was built for a version of the API this server does not have.", NoEffect: true},
 	CodeIdempotencyKeyInvalid:        {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
 	CodeIdempotencyKeyRequired:       {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
 	CodeIdempotencyKeyUnsupported:    {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},

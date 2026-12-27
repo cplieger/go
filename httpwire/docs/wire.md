@@ -24,7 +24,7 @@ Each header's rules are in the concept that owns it: [`Wire-Version`](concepts/w
 
 ## The document
 
-wiregen writes the OpenAPI 3.1 document from the table and its Go types. The server serves its bytes as committed, and their hash gives [the wire version](concepts/wire-version.md). Its schema keywords are:
+wiregen writes the OpenAPI 3.1 document from the table and its Go types. The server serves its bytes as committed, and `info.version` holds the table's `Version` ([the wire version](concepts/wire-version.md)). Its schema keywords are:
 
 - `type`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `enum`, `const`
 - `minimum`, `maximum`, `maxLength`, `x-min-bytes`, `x-max-bytes`, `pattern`, `minItems`, `maxItems`

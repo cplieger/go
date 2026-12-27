@@ -73,7 +73,7 @@ func TestABodiless202(t *testing.T) {
 				t.Fatalf("Derive = %v, want nil", err)
 			}
 			c.binds["jobs.start"] = tc.bind
-			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs/launch", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs/launch", `{"kind":"x"}`, "Wire-Version", "1.0"))
 			if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
 				t.Errorf("answer %d %q, want 202 with no body", rec.Code, rec.Body.String())
 			}

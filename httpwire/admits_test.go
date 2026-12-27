@@ -215,7 +215,7 @@ func TestOnlyAnOutdatedPageIsRefusedBeforeAnAdaptersDoor(t *testing.T) {
 		doorRow("door.back", http.MethodGet, "/door/back", redirects, func(ep *httpwire.Endpoint) { ep.SetsCredential = true }),
 		doorRow("door.change_password", http.MethodGet, "/.well-known/change-password", redirects),
 	), floor)
-	version := httpwire.WireVersion(apiDoc(t))
+	version := "1.0"
 	for name, tc := range map[string]struct {
 		method, path string
 		header       []string
