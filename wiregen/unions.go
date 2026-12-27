@@ -54,6 +54,9 @@ type unionInfo struct {
 	tag     string
 	payload string // "" when the union types no payload
 	cases   []unionCase
+	// offers is set for the list an httpwire.Offers is, whose members the
+	// union is of; nil for a registered Union.
+	offers []offeredCall
 }
 
 // unionCase is one tag value, its case struct ct as Cases() names it, and
@@ -73,6 +76,9 @@ type unionCase struct {
 	undrawn   map[string]string
 	value     string
 	fields    []string
+	// own is an offer's members, the tag first, which stand in place of the
+	// fields of a union type.
+	own []*fieldInfo
 }
 
 // resolveUnions attaches each registered Union to its type, recording it in
@@ -721,6 +727,9 @@ func (ti *typeInfo) field(name string) *fieldInfo {
 // caseFields returns ti's fields uc allows, the tag first, the payload as uc
 // types it in a request or an answer and a field uc requires as its copy.
 func (ti *typeInfo) caseFields(uc *unionCase, request bool) []*fieldInfo {
+	if uc.own != nil {
+		return slices.Clone(uc.own)
+	}
 	out := make([]*fieldInfo, 0, 1+len(uc.fields))
 	out = append(out, ti.field(ti.Union.tag))
 	for _, name := range uc.fields {
@@ -755,6 +764,7 @@ func (ti *typeInfo) graphFields() []*fieldInfo {
 			if uc.payload != nil {
 				out = append(out, uc.payload)
 			}
+			out = append(out, uc.own...)
 		}
 	}
 	return out
@@ -790,11 +800,30 @@ func writeUnionCases(w *strings.Builder, ti *typeInfo, in *inputs) {
 		for _, f := range fields {
 			emitInterfaceField(w, f, "      ", in)
 		}
+		if ti.Union.offers != nil {
+			writeOfferAbsent(w, ti, i)
+		}
 		w.WriteString("    }")
 	}
 }
 
+// writeOfferAbsent writes, in case i of a list of offers, the members that
+// say how its call stands and that this case never has while its other case
+// may, so that a check of either tells the two apart.
+func writeOfferAbsent(w *strings.Builder, ti *typeInfo, i int) {
+	mine, other := ti.Union.cases[i].own, ti.Union.cases[i^1].own
+	for _, name := range []string{offerBlockedFrom, offerBlocked} {
+		if !hasMember(mine, name) && hasMember(other, name) {
+			w.WriteString("      " + name + "?: undefined;\n")
+		}
+	}
+}
+
 func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
+	if ti.Union.offers != nil {
+		g.emitOffersDecoder(w, ti, used)
+		return
+	}
 	tn := ti.Name
 	path := "$." + pathName(tn)
 	used.helper("asObject")
@@ -834,6 +863,9 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 // fast-check's oneof draws only its first arbitrary at maxDepth
 // (https://fast-check.dev/docs/core-blocks/arbitraries/combiners/any/#oneof).
 func (g *generator) arbForUnion(m form, recursive func(*fieldInfo) bool, end int) string {
+	if m.ti.Union.offers != nil {
+		return g.arbForOffers(m, recursive != nil)
+	}
 	ti := m.ti
 	render := func(indent string, rec func(*fieldInfo) bool) []string {
 		out := make([]string, 0, len(ti.Union.cases))
