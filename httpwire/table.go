@@ -100,8 +100,8 @@ type Endpoint struct {
 	Kind   Kind
 
 	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
-	// naming one cookie or header scheme in Access.Schemes, beside at most
-	// one SchemeAmbient scheme.
+	// naming a cookie, header or bearer scheme in Access.Schemes, such as a
+	// session's and an API key's, beside at most one SchemeAmbient scheme.
 	Keyed   bool
 	IfMatch bool // takes If-Match naming the tag it was read at
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose

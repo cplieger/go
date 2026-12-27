@@ -511,6 +511,52 @@ func TestAKeyedRowRunsUnderAnAmbientScheme(t *testing.T) {
 	}
 }
 
+// A page with a session and a program with an API key start the same Keyed
+// row. Each has its own runs, and neither gets the other's answer under a key
+// both sent.
+func TestAKeyedRowTakesASessionAndAnAPIKey(t *testing.T) {
+	doc, err := os.ReadFile("testdata/openapi/keyed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc = editSchemes(t, doc, func(s map[string]any) { s["key"] = map[string]any{"type": "http", "scheme": "bearer"} })
+	var d map[string]any
+	if err := json.Unmarshal(doc, &d); err != nil {
+		t.Fatal(err)
+	}
+	d["paths"].(map[string]any)["/api/users/register"].(map[string]any)["post"].(map[string]any)["security"] = []any{map[string]any{"session": []any{"write"}}, map[string]any{"key": []any{"write"}}}
+	if doc, err = json.Marshal(d); err != nil {
+		t.Fatal(err)
+	}
+	api, kf, err := buildKeyedDoc(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) {
+		tb.Schemes = append(tb.Schemes, keyScheme)
+		row(tb, "users.register").Access = httpwire.Access{Class: httpwire.Scoped, Scope: "write", Schemes: []string{"session", "key"}}
+	}, doc)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	kf.api = api
+	register := func(name, key string, header ...string) *httptest.ResponseRecorder {
+		return kf.do(http.MethodPost, "/api/users/register", `{"name":"`+name+`"}`, key, header...)
+	}
+	program := []string{"Scheme", "key", "Credential", "k:1"}
+	page := register("ada", testKey("one"))
+	if page.Code != http.StatusCreated {
+		t.Fatalf("a session's write answered %d %q, want 201", page.Code, page.Body)
+	}
+	if other := register("ada", testKey("one"), program...); codeOf(t, other) != "idempotency_credential_changed" || strings.Contains(other.Body.String(), "ada") {
+		t.Errorf("an API key's write under the session's key answered %d %q, want idempotency_credential_changed and nothing of the answer", other.Code, other.Body)
+	}
+	first := register("bob", testKey("two"), program...)
+	again := register("bob", testKey("two"), program...)
+	if first.Code != http.StatusCreated || again.Body.String() != first.Body.String() {
+		t.Errorf("an API key's write answered %d %q and its replay %q", first.Code, first.Body, again.Body)
+	}
+	if back := register("ada", testKey("one")); back.Body.String() != page.Body.String() || kf.runsOf("users.register") != 2 {
+		t.Errorf("the session's replay %q after %d runs, want its own answer and two runs", back.Body, kf.runsOf("users.register"))
+	}
+}
+
 func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
