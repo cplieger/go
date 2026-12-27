@@ -313,7 +313,7 @@ mux.Handle("/api/", limit(requireKey(keys, api)))
 
 Read the credential in the same way as the handler behind it, here `requireKey`. If the two look in different places, a request can carry a key that the limiter does not see. `credential` also runs for a throttled client, so compare in constant time, as `StaticTokenVerifier` does.
 
-Clients that share an address share a window, and a full one refuses all of them, with the right key too. Behind a proxy, name it in `proxies`, or every client counts as the proxy and one stranger's wrong keys hold up everybody. A key in the query string has the same weakness: any page open in your user's browser can send wrong ones from their address.
+Clients that share an address share a window, and a full one refuses all of them, with the right key too. Behind a proxy, list every proxy on the way in `proxies` and make sure it sends `X-Forwarded-For`. If either is missing, every client counts as the proxy, and one stranger's wrong keys hold up everybody. A key in the query string has the same weakness: any page open in your user's browser can send wrong ones from their address.
 
 A throttled client gets 429 with the code `too_many_auth_failures` and a `Retry-After`, through `errs`, nil being `WriteError`. The answer is the same for a valid credential as for a wrong one, so a guesser cannot tell when a guess was right. Keep it so in your own `errs`, and leave the `Retry-After` it finds set. A nil `client` or `credential` panics when the middleware is built.
 
