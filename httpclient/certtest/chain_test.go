@@ -1,12 +1,15 @@
 package certtest_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -42,27 +45,50 @@ func ask(t *testing.T, leaf *certtest.Leaf, ca *certtest.CA) error {
 func TestIssue(t *testing.T) {
 	t.Parallel()
 	root := certtest.NewCA(t)
-	expired := &x509.Certificate{DNSNames: []string{"localhost"}, NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour)}
+	here := []net.IP{net.IPv4(127, 0, 0, 1)}
+	expired := &x509.Certificate{IPAddresses: here, NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour)}
 	for name, c := range map[string]struct {
 		leaf    *certtest.Leaf
-		trusted *certtest.CA
-		works   bool
+		refused func(error) bool
 	}{
-		"by the root":             {root.Issue(t, nil), root, true},
-		"by an intermediate":      {root.Sub(t).Issue(t, nil), root, true},
-		"by one below another":    {root.Sub(t).Sub(t, certtest.WithKey(certtest.RSA)).Issue(t, nil), root, true},
-		"an RSA key":              {root.Issue(t, nil, certtest.WithKey(certtest.RSA)), root, true},
-		"an Ed25519 key":          {root.Issue(t, nil, certtest.WithKey(certtest.Ed25519)), root, true},
-		"by a CA nobody trusts":   {certtest.NewCA(t).Issue(t, nil), root, false},
-		"expired":                 {root.Issue(t, expired), root, false},
-		"for a name that differs": {root.Issue(t, &x509.Certificate{DNSNames: []string{"other.example"}}), root, false},
+		"by the root":          {leaf: root.Issue(t, nil)},
+		"by an intermediate":   {leaf: root.Sub(t).Issue(t, nil)},
+		"by one below another": {leaf: root.Sub(t).Sub(t, certtest.WithKey(certtest.RSA)).Issue(t, nil)},
+		"with an RSA key":      {leaf: root.Issue(t, nil, certtest.WithKey(certtest.RSA))},
+		"with an Ed25519 key":  {leaf: root.Issue(t, nil, certtest.WithKey(certtest.Ed25519))},
+		"by a CA nobody trusts": {leaf: certtest.NewCA(t).Issue(t, nil), refused: func(err error) bool {
+			_, ok := errors.AsType[x509.UnknownAuthorityError](err)
+			return ok
+		}},
+		"that has expired": {leaf: root.Issue(t, expired), refused: func(err error) bool {
+			invalid, ok := errors.AsType[x509.CertificateInvalidError](err)
+			return ok && invalid.Reason == x509.Expired
+		}},
+		"for another name": {leaf: root.Issue(t, &x509.Certificate{DNSNames: []string{"other.example"}}), refused: func(err error) bool {
+			_, ok := errors.AsType[x509.HostnameError](err)
+			return ok
+		}},
 	} {
-		if err := ask(t, c.leaf, c.trusted); (err == nil) != c.works {
-			t.Errorf("a leaf %s: %v, want it accepted: %v", name, err, c.works)
+		if err := ask(t, c.leaf, root); c.refused == nil && err != nil || c.refused != nil && !c.refused(err) {
+			t.Errorf("a leaf %s: %v", name, err)
 		}
 	}
 	if expired.SerialNumber != nil || expired.KeyUsage != 0 {
 		t.Error("Issue changed the caller's template")
+	}
+}
+
+func TestSub_namesItsIssuer(t *testing.T) {
+	t.Parallel()
+	upper := certtest.NewCA(t).Sub(t)
+	lower := upper.Sub(t)
+	if !bytes.Equal(lower.Cert.AuthorityKeyId, upper.Cert.SubjectKeyId) || len(upper.Cert.SubjectKeyId) == 0 {
+		t.Errorf("the lower CA names the key %x, its issuer has %x", lower.Cert.AuthorityKeyId, upper.Cert.SubjectKeyId)
+	}
+	first, second := lower.Issue(t, nil), lower.Issue(t, nil)
+	first.Chain[0] = nil
+	if len(second.Chain) != 2 || second.Chain[0] == nil {
+		t.Error("two leaves share one chain")
 	}
 }
 
@@ -75,6 +101,9 @@ func TestKeyPEM(t *testing.T) {
 		certtest.Ed25519: func(k any) bool { _, ok := k.(ed25519.PrivateKey); return ok },
 	} {
 		leaf := ca.Sub(t).Issue(t, nil, certtest.WithKey(kind))
+		if block, _ := pem.Decode(certtest.KeyPEM(t, leaf.Key, certtest.PKCS8)); block == nil || block.Type != "PRIVATE KEY" {
+			t.Errorf("kind %d is no PKCS #8 block", kind)
+		}
 		pair, err := tls.X509KeyPair(certtest.CertPEM(append([]*x509.Certificate{leaf.Cert}, leaf.Chain...)...), certtest.KeyPEM(t, leaf.Key, certtest.PKCS8))
 		if err != nil || !is(pair.PrivateKey) || len(pair.Certificate) != 2 {
 			t.Errorf("kind %d: %v, a %T with %d certificates", kind, err, pair.PrivateKey, len(pair.Certificate))

@@ -14,8 +14,8 @@ import (
 
 // CleartextCredentialRisk reports whether a key sent to u would cross a network
 // unencrypted: u is http, and its host is neither this machine nor a name without a
-// dot, such as a container's. It is for one warning at the start, which names the
-// setting and what is sent.
+// dot, such as a container's. It looks at the address alone, not at a proxy on the way.
+// It is for one warning at the start, which names the setting and what is sent.
 func CleartextCredentialRisk(u *url.URL) bool {
 	if u == nil || !strings.EqualFold(u.Scheme, "http") {
 		return false
@@ -24,7 +24,7 @@ func CleartextCredentialRisk(u *url.URL) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return !ip.IsLoopback()
 	}
-	return strings.Contains(host, ".")
+	return strings.Contains(strings.TrimSuffix(host, "."), ".")
 }
 
 // CredentialConfig is what [CredentialTransport] can change. Its zero value works.

@@ -191,10 +191,13 @@ A loop of your own keeps a `Backoff`, a wait that doubles from `Floor` to `Cap` 
 ```go
 backoff := httpclient.Backoff{Floor: time.Second, Cap: 5 * time.Minute}
 for {
-	if err := poll(ctx); err == nil {
+	wait := interval
+	if err := poll(ctx); err != nil {
+		wait = backoff.Next()
+	} else {
 		backoff.Reset()
 	}
-	if err := httpclient.SleepCtx(ctx, backoff.Next()); err != nil {
+	if err := httpclient.SleepCtx(ctx, wait); err != nil {
 		return err
 	}
 }

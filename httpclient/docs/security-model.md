@@ -115,7 +115,7 @@ transport, err := httpclient.CredentialTransport(httpclient.CredentialConfig{
 
 It speaks TLS 1.2 or later. It also closes a gap in Go: with `GODEBUG=http2debug=1` in its environment, a program logs the headers of every HTTP/2 request, and your key is one of them. The transport reads that setting as the program was started with it, and then speaks HTTP/1.1 only. It does the same where it cannot read it, such as in a container without `/proc`.
 
-Over plain HTTP a key can be read on the way. `CleartextCredentialRisk(url)` answers whether that is so: true for `http` to anything but this machine or a name without a dot, such as a container's. Write one warning at the start with it, in your own words, and name the setting and not the address.
+Over plain HTTP a key can be read on the way. `CleartextCredentialRisk(url)` answers whether that is so: true for `http` to anything but this machine or a name without a dot, such as a container's. It looks at the address alone, not at a proxy on the way. Write one warning at the start with it, in your own words, and name the setting and not the address.
 
 ### Test certificates
 

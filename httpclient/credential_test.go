@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpclient/v2/certtest"
+	"github.com/cplieger/go/proxyrule"
 )
 
 func TestCleartextCredentialRisk(t *testing.T) {
@@ -30,6 +31,7 @@ func TestCleartextCredentialRisk(t *testing.T) {
 		"http://127.0.0.2":             false,
 		"http://[::1]:80":              false,
 		"http://[::ffff:127.0.0.1]:80": false,
+		"http://localhost.:32400":      false,
 		"http://plex:32400":            false,
 		"http:///path":                 false,
 		"unix:///run/app.sock":         false,
@@ -46,6 +48,11 @@ func TestCleartextCredentialRisk(t *testing.T) {
 	if httpclient.CleartextCredentialRisk(nil) {
 		t.Error("CleartextCredentialRisk(nil) = true, want false")
 	}
+}
+
+func isProxyRefusal(err error) bool {
+	_, ok := errors.AsType[*proxyrule.Error](err)
+	return ok
 }
 
 // keyServer answers over TLS with HTTP/2 on offer, and tells what it was asked with.
@@ -108,8 +115,8 @@ func TestCredentialTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := askWithKey(t, proxied, srv.URL); err == nil {
-		t.Error("the proxy was not asked")
+	if _, err := askWithKey(t, proxied, srv.URL); !isProxyRefusal(err) {
+		t.Errorf("with a proxy that is refused = %v, want its refusal", err)
 	}
 }
 

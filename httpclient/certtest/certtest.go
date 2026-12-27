@@ -22,6 +22,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -98,7 +99,7 @@ func (ca *CA) Issue(tb testing.TB, tmpl *x509.Certificate, opts ...Option) *Leaf
 		full.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
 	}
 	key := newKey(tb, opts)
-	return &Leaf{Cert: sign(tb, &full, ca.Cert, key.Public(), ca.Key), Key: key, Chain: ca.above}
+	return &Leaf{Cert: sign(tb, &full, ca.Cert, key.Public(), ca.Key), Key: key, Chain: slices.Clone(ca.above)}
 }
 
 // PEM is the CA's own certificate, for httpclient.CATransport or a CA file.
@@ -190,7 +191,7 @@ func WriteSelfSignedCA(tb testing.TB) string {
 
 func caTemplate(name string) *x509.Certificate {
 	return &x509.Certificate{
-		Subject:               pkix.Name{CommonName: name},
+		Subject:               pkix.Name{CommonName: name + " " + rand.Text()}, // a CA named like its issuer would seem to have signed itself
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign,
@@ -212,8 +213,10 @@ func newKey(tb testing.TB, opts []Option) crypto.Signer {
 		key, err = rsa.GenerateKey(rand.Reader, 2048)
 	case Ed25519:
 		_, key, err = ed25519.GenerateKey(rand.Reader)
-	default:
+	case ECDSA:
 		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	default:
+		tb.Fatalf("certtest: no key kind %d", o.key)
 	}
 	if err != nil {
 		tb.Fatalf("certtest: generate key: %v", err)
