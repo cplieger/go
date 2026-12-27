@@ -30,16 +30,17 @@ type FailureLimits struct {
 	// TrustWindow how long a mark lasts. Both must be positive.
 	TrustPerGroup int
 	TrustWindow   time.Duration
-	// IPv6Prefix is how many leading bits of an IPv6 address make its key,
-	// from 1 to 128; zero means 64 (RFC 6177's end-site /64).
+	// IPv6Prefix is how many leading bits of a public IPv6 address make its
+	// key, from 1 to 128; zero means 64, one subnet. A private or link-local
+	// address is its own key: neighbours share its prefix.
 	IPv6Prefix int
 }
 
 // FailureLimiter throttles clients that keep failing to authenticate, by
 // client key and across every key, and a request it throttles never moves its
 // counts. A handler asks Decide once per request and answers a throttled
-// request the same way whatever it presented. A key is the client address, an
-// IPv6 one masked to FailureLimits.IPv6Prefix bits. State is in memory,
+// request the same way whatever it presented. A key is the client address, a
+// public IPv6 one masked to FailureLimits.IPv6Prefix bits. State is in memory,
 // nothing is logged, and it is safe for concurrent use. docs/trust-checks.md
 // has the rest.
 type FailureLimiter struct {
@@ -233,16 +234,24 @@ func (f *FailureLimiter) Middleware(client func(*http.Request) netip.Addr, crede
 	}
 }
 
-// keyOf is client's key: an IPv4 address whole, an IPv6 address masked to
-// the configured prefix (Prefix drops a zone); any invalid address maps to the
-// zero Prefix, one key shared by every such client.
+// nat64 holds every IPv4 address behind a translator (RFC 6052).
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+// keyOf is client's key: an IPv4 address whole, a public IPv6 address masked
+// to the configured prefix, a private, link-local or translated one whole
+// (Prefix drops a zone); any invalid address maps to the zero Prefix, one key
+// shared by every such client.
 func (f *FailureLimiter) keyOf(client netip.Addr) netip.Prefix {
 	client = client.Unmap()
 	switch {
 	case client.Is4():
 		return netip.PrefixFrom(client, 32)
 	case client.Is6():
-		p, _ := client.Prefix(f.v6Prefix)
+		bits := f.v6Prefix
+		if client.IsPrivate() || client.IsLinkLocalUnicast() || nat64.Contains(client) {
+			bits = client.BitLen()
+		}
+		p, _ := client.Prefix(bits)
 		return p
 	}
 	return netip.Prefix{}

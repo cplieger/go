@@ -285,12 +285,12 @@ That writes `Bearer realm="myapp"`. Each parameter's value is written as a quote
 | `Global`, `GlobalWindow` | Failures every key together may make per window before keys that are not exempt are throttled. Both zero turns the global window off |
 | `MaxKeys` | How many keys' failures are held. Charging a new key past it forgets the least recently charged one, a throttled one too. With the global window off, a client with more addresses than that is never throttled |
 | `TrustPerGroup`, `TrustWindow` | How many keys one group trusts at once, and how long a mark lasts |
-| `IPv6Prefix` | Leading bits of an IPv6 address that make its key, 1 to 128. Zero means 64, RFC 6177's end-site `/64` |
+| `IPv6Prefix` | Leading bits of a public IPv6 address that make its key, 1 to 128. Zero means 64, one subnet |
 | `Now` | The clock. Nil means `time.Now`, and a test passes a fake one |
 
 Call `Decide(client, failure)` once per request, before you write anything. It answers whether the client is throttled, and for how long, from the state before this request. A throttled answer changes nothing, so a flood of throttled requests can neither fill a window nor push a key out of the held set. Answer a throttled request the same way whatever it presented. When the answer is not throttled and `failure` is true, the failure is charged to the client's key and to the global window. Asking once per request under the limiter's lock is what keeps concurrent requests from passing a full window together.
 
-A key is a client address: an IPv4 address whole, and an IPv6 address masked to `IPv6Prefix` bits. Every invalid address shares one key.
+A key is a client address: an IPv4 address whole, and a public IPv6 address masked to `IPv6Prefix` bits. A private or link-local IPv6 address is a key of its own, because the containers of one Docker network share a `/64`, and one of them with a wrong key must not use up the window of the others. An IPv4 address behind NAT64 (`64:ff9b::/96`) is one too. A host in a private network can take a new address for each guess, so only `Global` limits it. Keep `Global` on where such a host is a danger to you. Every invalid address shares one key.
 
 After a request that was not throttled succeeds, call `MarkGood(group, client)` with a group name taken from your configuration, never from the request. While its mark lasts and its own window holds no failure, a marked key is exempt from the global window. So a spray of failures across many addresses cannot lock out a caller that recently succeeded. Each group holds at most `TrustPerGroup` keys and replaces its own oldest mark, never another group's.
 
