@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpcache"
-	"github.com/cplieger/go/httpclient/v2"
 )
 
 // The owner tests are written from RFC 9110 section 13.1 (the validators a client
@@ -102,7 +101,7 @@ func serveOrigin(t *testing.T, h http.Handler) string {
 type layer func(http.RoundTripper) http.RoundTripper
 
 // ownerConfig is how a test owner is built. Its chain, from the client down, is
-// request, a one-attempt RetryRoundTripper, attempt, a Guard, and wire.
+// request, clonePerAttempt, attempt, a Guard, and wire.
 type ownerConfig struct {
 	request layer
 	attempt layer
@@ -135,11 +134,25 @@ func newOwner(base string, cfg ownerConfig) *owner {
 	if cfg.attempt != nil {
 		rt = cfg.attempt(rt)
 	}
-	rt = httpclient.NewRetryRoundTripper(rt, httpclient.TransportConfig{MaxAttempts: -1})
+	rt = clonePerAttempt{rt}
 	if cfg.request != nil {
 		rt = cfg.request(rt)
 	}
 	return &owner{cache: httpcache.New(cfg.cache), client: &http.Client{Transport: rt}, token: cfg.token, base: base}
+}
+
+// clonePerAttempt sends a copy of each request, as a round tripper that retries
+// does.
+type clonePerAttempt struct{ next http.RoundTripper }
+
+func (c clonePerAttempt) RoundTrip(r *http.Request) (*http.Response, error) {
+	return c.next.RoundTrip(r.Clone(r.Context()))
+}
+
+func (c clonePerAttempt) CloseIdleConnections() {
+	if n, ok := c.next.(interface{ CloseIdleConnections() }); ok {
+		n.CloseIdleConnections()
+	}
 }
 
 // ownerRead is one read an owner makes.
@@ -235,7 +248,7 @@ func readAnswer(read *httpcache.Read, resp *http.Response, err error, req ownerR
 	if limit <= 0 {
 		limit = 1 << 20
 	}
-	wire, err := httpclient.ReadLimitedBody(resp.Body, limit)
+	wire, err := io.ReadAll(http.MaxBytesReader(nil, resp.Body, limit))
 	if err != nil {
 		return ownerAnswer{}, err
 	}

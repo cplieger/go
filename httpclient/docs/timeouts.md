@@ -13,6 +13,7 @@ This page is for a developer deciding where to put a timeout on a call that http
 | Total budget | a context deadline, such as `context.WithTimeout` | no |
 | One attempt under `Do` | `WithAttemptTimeout(d)` | yes |
 | One attempt on the client or transport | `http.Client.Timeout` or `Transport.ResponseHeaderTimeout` | yes |
+| A pause in the middle of an answer | `StallTimeout(next, d)` around the transport | yes |
 | A bound you derive inside your own function | mark its error with `AttemptTimeout(err)` | only once marked |
 | A `net.Dialer` timeout | mark its error with `AttemptTimeout(err)` | only once marked |
 
@@ -27,6 +28,23 @@ A context deadline spans every attempt and every backoff sleep: a sleep stops wh
 ### One attempt on the client or transport
 
 net/http reports `Client.Timeout` and `ResponseHeaderTimeout` through its own timeout error. Over HTTP/1.1 that error claims to match `context.DeadlineExceeded` without carrying it, and over HTTP/2 the header timeout matches nothing, so both count as per-attempt and are retried, including by the transport's default policy. While the call's context is live, the retry round tripper and `GetBytes` mark that error of one round trip with `AttemptTimeout`, so `IsAttemptTimeout` reports true over both protocols. Return `Permanent(err)` from a `TransportConfig.CheckRetry` if you want one of them to stop the loop instead.
+
+### A pause in the middle of an answer
+
+A server can answer at once and then stop halfway. A bound on the whole attempt catches that only when it is over, and it also cuts a long answer that is still coming. `StallTimeout(next, d)` looks at the pauses instead: when one read of the body waits longer than `d`, the read fails.
+
+```go
+client := &http.Client{Transport: httpclient.StallTimeout(httpclient.Transport(), 30*time.Second)}
+```
+
+- An answer may take as long as it needs in all, as long as each read gets something in time.
+- net/http asks for gzip and unpacks it by itself, unless you set `Accept-Encoding`. One read can then wait until 32 KB are unpacked. Choose a `d` that covers 32 KB at the slowest speed you accept and leaves room. At 2 KB a second they take 16 seconds, so 30 is enough.
+- The time your code spends between two reads does not count.
+- The error is one `IsTransient` accepts, and `CauseOf` calls it `timeout`. `GetBytes` and `Do` try again. The retry round tripper has handed the answer over by then, so there your own loop does.
+- The wait for the header is not covered. Set `ResponseHeaderTimeout` for it.
+- Do not use it for a stream that is quiet by nature, such as server-sent events without a heartbeat. A connection upgraded by a `101`, such as a WebSocket, is left alone.
+
+Put it beneath `NewRetryRoundTripper`, as its base, so that it also bounds the answers that the retry reads to their end and throws away.
 
 ### Bounds httpclient cannot recognize
 

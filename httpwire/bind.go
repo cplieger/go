@@ -32,6 +32,10 @@ type Call[P, Q, B, H any] struct {
 // union, as docs/binder.md "Answers and errors" says.
 type Handler[P, Q, B, H, R any] func(context.Context, Call[P, Q, B, H]) (R, error)
 
+// NoParts is the Call of a row that declares no Params, Query, Request or
+// Headers.
+type NoParts = Call[None, None, None, None]
+
 // None is a row's type where it declares none: a P, Q, B or H the row has
 // no Params, Query, Request or Headers for, and the R of a row with no Response (a
 // 204 or a 202).
@@ -109,7 +113,7 @@ var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", b
 type Binding struct {
 	params, query, body, headers, result reflect.Type
 	// produce writes a Raw, Redirect or Stream row's answer.
-	produce func(http.ResponseWriter, *http.Request) error
+	produce func(http.ResponseWriter, *http.Request, *decoded) error
 	// run's status zero is the row's primary one.
 	run        func(context.Context, *decoded) (reply, error)
 	name       string
@@ -119,6 +123,7 @@ type Binding struct {
 	document   bool // New sets handler to WithSchema's bytes
 	reference  bool // New sets handler to WithReference's bytes
 	catalog    bool // New sets handler to the table's API catalog
+	version    bool // VersionRow's, which New binds to the table's Version
 }
 
 // decoded is a request's parts, a nil part standing for its type's zero
@@ -161,29 +166,33 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 	}
 	_, isStatus := statusBody(b.result)
 	b.run = func(ctx context.Context, d *decoded) (reply, error) {
-		var c Call[P, Q, B, H]
-		if v, ok := d.params.(P); ok {
-			c.Params = v
-		}
-		if v, ok := d.query.(Q); ok {
-			c.Query = v
-		}
-		if v, ok := d.body.(B); ok {
-			c.Body = v
-		}
-		if v, ok := d.headers.(H); ok {
-			c.Headers = v
-		}
-		c.IfMatch = d.ifMatch
-		c.Upload, c.UploadType = d.upload, d.uploadType
-		c.Limit, c.list = d.limit, d.list
-		r, err := h(ctx, c)
+		r, err := h(ctx, callOf[P, Q, B, H](d))
 		if s, ok := any(r).(statusAnswer); ok && isStatus {
 			return s.answer(), err
 		}
 		return reply{body: r}, err
 	}
 	return b
+}
+
+func callOf[P, Q, B, H any](d *decoded) Call[P, Q, B, H] {
+	var c Call[P, Q, B, H]
+	if v, ok := d.params.(P); ok {
+		c.Params = v
+	}
+	if v, ok := d.query.(Q); ok {
+		c.Query = v
+	}
+	if v, ok := d.body.(B); ok {
+		c.Body = v
+	}
+	if v, ok := d.headers.(H); ok {
+		c.Headers = v
+	}
+	c.IfMatch = d.ifMatch
+	c.Upload, c.UploadType = d.upload, d.uploadType
+	c.Limit, c.list = d.limit, d.list
+	return c
 }
 
 var errStub = errors.New("httpwire: a stub binding ran")
@@ -194,20 +203,27 @@ func stubBinding(ep *Endpoint) Binding {
 	return Binding{
 		name: ep.Name, kind: kindBinding(ep.Kind), stub: true,
 		run:     func(context.Context, *decoded) (reply, error) { return reply{}, errStub },
-		produce: func(http.ResponseWriter, *http.Request) error { panic(errStub) },
+		produce: func(http.ResponseWriter, *http.Request, *decoded) error { panic(errStub) },
 	}
 }
 
 // BindProducer binds a Raw or Redirect row to a producer that writes its
-// answer and returns the error it failed with: before anything of the
+// answer and returns the error it failed with. P, Q, B and H are the row's
+// Params, Query, Request and Headers types as Bind takes them (NoParts where
+// it has none), and c holds what the binder read and checked of them; an
+// upload is c.Upload, which r.Body reads too. Before anything of the
 // answer went out the row answers internal_error, after it the connection
 // aborts, so a client never reads a failed producer's answer as whole. A
 // body read past the row's upload cap takes priority over the producer's
 // error, answered upload_over_cap the same way: before anything went out,
 // else an abort. An answer the binder already wrote in the producer's place
 // stands.
-func BindProducer(name string, p func(w http.ResponseWriter, r *http.Request) error) Binding {
-	return Binding{name: name, kind: bindRaw, produce: p, nilHandler: p == nil}
+func BindProducer[P, Q, B, H any](name string, p func(w http.ResponseWriter, r *http.Request, c Call[P, Q, B, H]) error) Binding {
+	return Binding{
+		name: name, kind: bindRaw, nilHandler: p == nil,
+		params: reflect.TypeFor[P](), query: reflect.TypeFor[Q](), body: reflect.TypeFor[B](), headers: reflect.TypeFor[H](),
+		produce: func(w http.ResponseWriter, r *http.Request, d *decoded) error { return p(w, r, callOf[P, Q, B, H](d)) },
+	}
 }
 
 // BindStream binds a Stream row to a handler that writes the event stream.
@@ -225,11 +241,11 @@ func BindHandler(name string, h http.Handler) Binding {
 	return Binding{name: name, kind: bindHandler, produce: serve(h), nilHandler: h == nil}
 }
 
-func serve(h http.Handler) func(http.ResponseWriter, *http.Request) error {
+func serve(h http.Handler) func(http.ResponseWriter, *http.Request, *decoded) error {
 	if h == nil {
 		return nil
 	}
-	return func(w http.ResponseWriter, r *http.Request) error { h.ServeHTTP(w, r); return nil }
+	return func(w http.ResponseWriter, r *http.Request, _ *decoded) error { h.ServeHTTP(w, r); return nil }
 }
 
 func kindBinding(k Kind) bindKind {
@@ -260,7 +276,7 @@ func bodyOf(ep *Endpoint) reflect.Type {
 // cannot serve ep, "" when it can or b is none of them.
 func descriptionProblem(ep *Endpoint, b *Binding) string {
 	switch {
-	case !b.document && !b.reference && !b.catalog:
+	case !b.document && !b.reference && !b.catalog && !b.version:
 		return ""
 	case ep.Access.Class != Public:
 		return fmt.Sprintf("row %q serves the API's description, which is Public", ep.Name)
@@ -268,6 +284,8 @@ func descriptionProblem(ep *Endpoint, b *Binding) string {
 		return documentProblem(ep)
 	case b.reference:
 		return referenceProblem(ep)
+	case b.version:
+		return versionProblem(ep)
 	}
 	return apiCatalogProblem(ep)
 }
@@ -294,8 +312,8 @@ func bindingProblems(ep *Endpoint, b *Binding) []string {
 	if want := kindBinding(ep.Kind); b.kind != want {
 		return []string{fmt.Sprintf("%s is a %s row, bound with %s; bind it with %s", at, kindNames[ep.Kind], bindNames[b.kind], bindNames[want])}
 	}
-	if b.kind != bindJSON || b.stub {
-		return nil
+	if b.stub || b.kind == bindStream {
+		return nil // a stub fits any row, and an http.Handler takes no parts
 	}
 	var p []string
 	for _, part := range []struct {
@@ -310,6 +328,9 @@ func bindingProblems(ep *Endpoint, b *Binding) []string {
 		if !declares(part.got, part.want) {
 			p = append(p, fmt.Sprintf("%s: the binding's %s is %s, but the row's %s is %s", at, part.letter, part.got, part.field, typeName(part.want)))
 		}
+	}
+	if b.kind != bindJSON {
+		return p
 	}
 	if s := resultProblem(ep, b.result); s != "" {
 		p = append(p, at+": "+s)

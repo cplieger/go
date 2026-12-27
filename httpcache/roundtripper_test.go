@@ -133,6 +133,44 @@ func TestAnUnchangedReadIsServedFromTheHeldAnswer(t *testing.T) {
 	}
 }
 
+// A body can be sent once, so a GET that has one goes out once, whatever the
+// answer.
+func TestAGetWithABodyIsSentOnce(t *testing.T) {
+	s, url := newCacheServer(t, `{}`)
+	s.set(func(s *cacheServer) { s.always304 = 1 })
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, strings.NewReader(`{"q":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := newCacheTransport(t, nil, httpcache.Config{}).RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if n := len(s.requests()); n != 1 || resp.StatusCode != http.StatusNotModified {
+		t.Errorf("the server saw %d request(s) and the caller got %d, want one and its 304", n, resp.StatusCode)
+	}
+}
+
+// A 304 names no type, and a caller that got a 200 reads one.
+func TestAServedAnswerSaysWhatItIs(t *testing.T) {
+	s, url := newCacheServer(t, `{"n":1}`)
+	s.set(func(s *cacheServer) {
+		s.header.Set("Content-Type", "application/json")
+		s.header.Set("Content-Language", "de")
+	})
+	tr := newCacheTransport(t, nil, httpcache.Config{Held: []httpcache.HeldField{{Name: "Link"}}})
+	for i := range 2 {
+		_, header, _ := cacheGet(t, tr, http.MethodGet, url, nil)
+		if header.Get("Content-Type") != "application/json" || header.Get("Content-Language") != "de" {
+			t.Errorf("read %d says it is %q in %q, want application/json in de", i, header.Get("Content-Type"), header.Get("Content-Language"))
+		}
+	}
+	if tr.State().Hits != 1 {
+		t.Error("the second read was not served from the held answer, so this test shows nothing")
+	}
+}
+
 func TestEntriesAreSeparatedByCredential(t *testing.T) {
 	s, url := newCacheServer(t, `{}`)
 	tr := newCacheTransport(t, nil, httpcache.Config{})
@@ -691,7 +729,12 @@ func (b *endingBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (*endingBody) Close() error { return nil }
+func (b *endingBody) Close() error {
+	if b.cancel != nil {
+		b.cancel()
+	}
+	return nil
+}
 
 func TestAReadWhoseContextEndsAsItsAnswerIsReadKeepsNothing(t *testing.T) {
 	type cancelKey struct{}

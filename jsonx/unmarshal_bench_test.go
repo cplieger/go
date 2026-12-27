@@ -144,8 +144,8 @@ func BenchmarkUnmarshalRefusesHostileBody(b *testing.B) {
 	for b.Loop() {
 		var got any
 		err := jsonx.Unmarshal(body, &got, lim)
-		var limit *jsonx.LimitError
-		if !errors.As(err, &limit) || limit.Kind != jsonx.KindElements {
+		var limit *jsonx.Error
+		if !errors.As(err, &limit) || limit.Kind != jsonx.TooManyElements {
 			b.Fatalf("Unmarshal of the hostile body = %v, want the element bound", err)
 		}
 	}

@@ -21,6 +21,7 @@ type options struct {
 	sealer       *sealed.Sealer
 	logger       *slog.Logger
 	idem         IdempotencyOptions
+	appVersion   string
 	schema       []byte
 	reference    []byte
 	keyRateSet   bool
@@ -34,10 +35,18 @@ type feedPosition interface {
 }
 
 // WithSchema hands New the table's committed OpenAPI document, which the
-// API serves and hashes into its wire version and never reads. New
-// requires it.
+// API serves and never reads. New requires it.
 func WithSchema(doc []byte) Option {
 	return func(o *options) { o.schema, o.schemaSet = doc, true }
+}
+
+const maxAppVersion = 128
+
+// WithAppVersion gives out the app's own version, such as "v1.2.0", in
+// VersionRow's answer. Without it the answer names the API's version alone,
+// since an app's version tells a stranger which of its holes are open.
+func WithAppVersion(v string) Option {
+	return func(o *options) { o.appVersion = v }
 }
 
 // WithGuard sets the guard that admits each row's principal; nil is none,
@@ -86,9 +95,10 @@ type ClientFloor struct {
 	Below func(version string) bool
 	// Required reports whether r must carry Client-Version; a request
 	// it answers true for without one is refused. Nil requires it on no
-	// request. A present header is always checked. A Redirect row and one
-	// under /.well-known/ is never asked it, since a browser calls them by
-	// itself and sends no header of a page.
+	// request. A present header is always checked, but on VersionRow, which no
+	// floor refuses. A Redirect row and one under /.well-known/ is never
+	// asked it, since a browser calls them by itself and sends no header of a
+	// page.
 	Required func(r *http.Request) bool
 	// Message is the one line naming this server's version and the client
 	// release to install, the message of every floor refusal.

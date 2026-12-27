@@ -183,7 +183,7 @@ func newDecodeAPI(t *testing.T, doc []byte, opts ...httpwire.Option) *decodeAPI 
 			d.params = &c.Params
 			return itemOut{Name: cmp.Or(d.answer, "x")}, nil
 		}),
-		bindHandler("items.file", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		bindPartsHandler[itemParams, noQ, noB, noH]("items.file", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			d.file = true
 			w.Header().Set("Content-Type", "text/plain")
 		})),
@@ -199,7 +199,7 @@ func newDecodeAPI(t *testing.T, doc []byte, opts ...httpwire.Option) *decodeAPI 
 			d.body = &c.Body
 			return httpwire.None{}, nil
 		}),
-		bindHandler("items.import", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindPartsHandler[noP, noQ, itemBody, noH]("items.import", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d.raw, _ = io.ReadAll(r.Body)
 			w.Header().Set("Content-Type", "text/plain")
 		})),

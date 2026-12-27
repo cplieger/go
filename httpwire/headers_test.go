@@ -160,7 +160,7 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 			h.record(c.Headers)
 			return httpwire.None{}, nil
 		}),
-		"agents.file": bindHandler("agents.file", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		"agents.file": bindPartsHandler[noP, noQ, noB, agentHeaders]("agents.file", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h.recordRaw(r)
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = io.WriteString(w, "file")
@@ -182,7 +182,7 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 
 // buildHeaderAPI builds tb over doc, swap replacing the bindings it names.
 func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Binding) (*headerAPI, error) {
-	h := &headerAPI{version: httpwire.WireVersion(doc), store: newMemStore()}
+	h := &headerAPI{version: "1.0", store: newMemStore()}
 	binds := h.bindings()
 	maps.Copy(binds, swap)
 	var bs []httpwire.Binding
@@ -447,7 +447,7 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, runs := build(t)
-			version := httpwire.WireVersion(headerDoc(t))
+			version := "1.0"
 			act := func(as string) *httptest.ResponseRecorder {
 				return answer(api, keyedRequest(http.MethodPost, "/api/agent/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod", "Wire-Version", version))
 			}
@@ -608,9 +608,8 @@ func TestNewHoldsHeadersToTheBinding(t *testing.T) {
 func TestCheckHeaders(t *testing.T) {
 	text := reflect.TypeFor[sessionToken]()
 	for name, h := range map[string]reflect.Type{
-		"a struct of every value type":        reflect.TypeFor[agentHeaders](),
-		"None":                                reflect.TypeFor[httpwire.None](),
-		"a value-receiver rule on the struct": reflect.TypeFor[valueRuleHeaders](),
+		"a struct of every value type": reflect.TypeFor[agentHeaders](),
+		"None":                         reflect.TypeFor[httpwire.None](),
 	} {
 		t.Run("accepts "+name, func(t *testing.T) {
 			if err := httpwire.CheckHeaders(h); err != nil {
@@ -622,9 +621,10 @@ func TestCheckHeaders(t *testing.T) {
 		h    reflect.Type
 		want []string
 	}{
-		"an owned header in any case": {oneHeader(text, `header:"cookie"`), []string{`Headers field "Cookie" names a header httpwire or the platform owns`}},
-		"the generated client's":      {oneHeader(text, `header:"accept"`), []string{`Headers field "Accept" names a header the generated client sets`}},
-		"Client-Version":              {oneHeader(text, `header:"client-version"`), []string{`Headers field "Client-Version" names a header httpwire or the platform owns`}},
+		"a value-receiver rule on the struct": {reflect.TypeFor[valueRuleHeaders](), []string{onPart("valueRuleHeaders", "Values")}},
+		"an owned header in any case":         {oneHeader(text, `header:"cookie"`), []string{`Headers field "Cookie" names a header httpwire or the platform owns`}},
+		"the generated client's":              {oneHeader(text, `header:"accept"`), []string{`Headers field "Accept" names a header the generated client sets`}},
+		"Client-Version":                      {oneHeader(text, `header:"client-version"`), []string{`Headers field "Client-Version" names a header httpwire or the platform owns`}},
 		"a value type no header parses into": {
 			oneHeader(reflect.TypeFor[float64](), `header:"X-Thing"`),
 			[]string{`Headers field "X-Thing" is float64, outside the types a header value parses into`},
@@ -752,15 +752,14 @@ func TestHeaderFields(t *testing.T) {
 	if _, err := httpwire.HeaderFields(nil); err == nil {
 		t.Error("HeaderFields of a nil type answered no error")
 	}
-	vf, err := httpwire.HeaderFields(reflect.TypeFor[valueRuleHeaders]())
-	twin, terr := httpwire.HeaderFields(reflect.TypeFor[struct {
+	one, err := httpwire.HeaderFields(reflect.TypeFor[struct {
 		Mode jobState `header:"X-Mode"`
 	}]())
-	if err != nil || terr != nil || len(vf) != 1 || !reflect.DeepEqual(vf, twin) {
-		t.Fatalf("HeaderFields(valueRuleHeaders) = %+v, %v, want its rule-free twin's %+v, %v", vf, err, twin, terr)
+	if err != nil || len(one) != 1 {
+		t.Fatalf("HeaderFields of one header = %+v, %v, want one field", one, err)
 	}
-	if s := vf[0].Schema; vf[0].Name != "X-Mode" || !vf[0].Required || s["type"] != "string" || s["x-max-bytes"] != 16 {
-		t.Errorf("HeaderFields(valueRuleHeaders) = %+v, want X-Mode required, a string of at most 16 bytes", vf[0])
+	if s := one[0].Schema; one[0].Name != "X-Mode" || !one[0].Required || s["type"] != "string" || s["x-max-bytes"] != 16 {
+		t.Errorf("HeaderFields of one header = %+v, want X-Mode required, a string of at most 16 bytes", one[0])
 	}
 	rh := reflect.TypeFor[ruleHeaders]()
 	rcheck := httpwire.CheckHeaders(rh)

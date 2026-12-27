@@ -52,7 +52,7 @@ type ClientResolution struct {
 // must hold every hop, or the missing one is the client. Only a trusted peer
 // has X-Forwarded-For read, from the right past trusted hops: a proxy appends
 // the peer it saw, so the first untrusted entry is the client; a non-address
-// entry or trusted hops only answer the peer. A field of over 64 entries, or a
+// entry, a hop that names itself (but over loopback) or trusted hops only answer the peer. A field of over 64 entries, or a
 // Forwarded element of over 16 pairs, is invalid whole and names no address.
 // X-Real-IP and Forwarded never set IP: Caddy passes a client's copy through (https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults).
 // Addresses compare unmapped, so a dual-stack IPv4 peer matches; a zone never does.
@@ -69,7 +69,7 @@ func ResolveClient(r *http.Request, trusted ...netip.Prefix) ClientResolution {
 		res.UntrustedForwarding, res.IgnoredPublic = fwd.present(), fwd.public()
 		return res
 	}
-	if ip, ok := fwd.client(trusted); ok {
+	if ip, ok := fwd.client(peer, trusted); ok {
 		res.IP, res.Forwarded = ip, true
 	}
 	res.ForwardedHTTPS = forwardedHTTPS(r.Header)
@@ -160,15 +160,21 @@ func parseForwarding(h http.Header) forwarding {
 }
 
 // client walks X-Forwarded-For from the right for the first untrusted entry;
-// false when an entry before it is not an address alone, or there is none.
-func (f forwarding) client(trusted []netip.Prefix) (netip.Addr, bool) {
+// false when an entry before it is not an address alone or names the hop that
+// wrote it, or there is none. A proxy that saw its visitor under its own address,
+// as rootless Podman hands visitors to a container, knows no more of the visitor,
+// so what stands left of that entry is the visitor's own text. Over loopback a hop
+// names itself honestly: two proxies on one machine speak so.
+func (f forwarding) client(peer netip.Addr, trusted []netip.Prefix) (netip.Addr, bool) {
+	writer := peer
 	for _, e := range slices.Backward(f.xff) {
-		if !e.bare {
+		if !e.bare || e.addr == writer && !writer.IsLoopback() {
 			return netip.Addr{}, false
 		}
 		if !inTrusted(e.addr, trusted) {
 			return e.addr, true
 		}
+		writer = e.addr
 	}
 	return netip.Addr{}, false
 }

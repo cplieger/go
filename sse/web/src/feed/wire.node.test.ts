@@ -13,7 +13,7 @@ import {
 
 const EPOCH = "9f2c4e1a7b3d5f60819a2b3c4d5e6f70";
 const OTHER_EPOCH = "41ab0c9d8e7f6a5b4c3d2e1f00112233";
-const WIRE = "3f9a0c1d2e4b5a67";
+const WIRE = "3.4";
 
 describe("numbers read as IEEE doubles", () => {
   it("accepts 1.0 and 1e0 as the integer 1", () => {
@@ -34,7 +34,7 @@ describe("numbers read as IEEE doubles", () => {
   });
 
   it("accepts MAX_REV and refuses the next integer", () => {
-    const at = `{"feed":1,"sources":[{"source":"store","epoch":"${EPOCH}","floors":{"runs":${String(MAX_REV)}}}]}`;
+    const at = `{"feed":2,"sources":[{"source":"store","epoch":"${EPOCH}","floors":{"runs":${String(MAX_REV)}}}]}`;
     const past = at.replace(String(MAX_REV), String(MAX_REV + 1));
     expect(parseListening(at).kind).toBe("ok");
     expect(parseListening(past).kind).toBe("invalid");
@@ -60,11 +60,11 @@ describe("the 64 KiB bound counts UTF-8 bytes", () => {
   });
 
   it("measures a string member's UTF-8 bytes at the bound", () => {
-    const name = `{"feed":1,"wire":"${WIRE}","sources":[],"pad":"`;
+    const name = `{"feed":2,"wire":"${WIRE}","sources":[],"pad":"`;
     const room = MAX_FEED_FRAME_BYTES - name.length - 2;
     const at = `${name}${"\u20ac".repeat(Math.floor(room / 3))}${"a".repeat(room % 3)}"}`;
     const past = at.replace('"}', 'a"}');
-    expect(parseListening(at).frozen).toEqual({ feed: 1, wire: WIRE });
+    expect(parseListening(at).frozen).toEqual({ feed: 2, wire: WIRE });
     expect(parseListening(past).frozen).toBeNull();
   });
 });
@@ -78,7 +78,7 @@ describe("member names are read as data", () => {
   });
 
   it("reads kinds named like Object.prototype members as floors", () => {
-    const data = `{"feed":1,"sources":[{"source":"store","epoch":"${EPOCH}","floors":{"constructor":5,"__proto__":6}}]}`;
+    const data = `{"feed":2,"sources":[{"source":"store","epoch":"${EPOCH}","floors":{"constructor":5,"__proto__":6}}]}`;
     const got = parseListening(data);
     expect(got.kind).toBe("ok");
     if (got.kind === "ok") {
@@ -97,18 +97,18 @@ describe("member names are read as data", () => {
 
 describe("listening frames", () => {
   it("peeks a frame of another format without reading its other members", () => {
-    const data = `{"feed":2,"wire":"${WIRE}","sources":"not an array","next":{"x":[1]}}`;
+    const data = `{"feed":3,"wire":"${WIRE}","sources":"not an array","next":{"x":[1]}}`;
     expect(parseListening(data)).toEqual({
       kind: "other_format",
-      frozen: { feed: 2, wire: WIRE },
+      frozen: { feed: 3, wire: WIRE },
     });
   });
 
   it("reports the frozen members of an own-format frame that fails the parse", () => {
-    const data = `{"feed":1,"wire":"${WIRE}","sources":[],"lost":true}`;
+    const data = `{"feed":2,"wire":"${WIRE}","sources":[],"lost":true}`;
     expect(parseListening(data)).toMatchObject({
       kind: "invalid",
-      frozen: { feed: 1, wire: WIRE },
+      frozen: { feed: 2, wire: WIRE },
     });
   });
 
@@ -116,7 +116,7 @@ describe("listening frames", () => {
     const floors = (from: number, n: number): string =>
       Array.from({ length: n }, (_, i) => `"k${String(from + i)}":1`).join(",");
     const frame = (b: number): string =>
-      `{"feed":1,"sources":[{"source":"a","epoch":"${EPOCH}","floors":{${floors(0, 32)}}},{"source":"b","epoch":"${OTHER_EPOCH}","floors":{${floors(32, b)}}}]}`;
+      `{"feed":2,"sources":[{"source":"a","epoch":"${EPOCH}","floors":{${floors(0, 32)}}},{"source":"b","epoch":"${OTHER_EPOCH}","floors":{${floors(32, b)}}}]}`;
     expect(parseListening(frame(32)).kind).toBe("ok");
     expect(parseListening(frame(33)).kind).toBe("invalid");
   });
@@ -202,8 +202,9 @@ describe("name grammars", () => {
     expect(validKind("2".repeat(33))).toBe(false);
     expect(validEpoch(EPOCH)).toBe(true);
     expect(validEpoch(`${EPOCH}0`)).toBe(false);
-    expect(validWire(WIRE)).toBe(true);
-    expect(validWire(WIRE.toUpperCase())).toBe(false);
+    expect(validWire("999999.999999")).toBe(true);
+    expect(validWire("1000000.0")).toBe(false);
+    expect(validWire("1.1000000")).toBe(false);
   });
 
   it("refuses a name with a trailing newline", () => {

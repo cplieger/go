@@ -447,13 +447,13 @@ func walkAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, w *boundWalk,
 	}
 	w = &boundWalk{refusals: map[string]errcode.Code{}, side: side, own: err != nil}
 	if !w.walk(t, b) {
-		// The walk read no value of b; encoding/json's error alone answers,
-		// and a body it accepted is refused rather than left unchecked.
+		// The walk read no value of b, so nothing names a field; a body
+		// encoding/json accepted is refused rather than left unchecked.
 		w.out, w.refusals = nil, map[string]errcode.Code{}
 		err = cmp.Or(err, w.err)
 	}
 	if err != nil && len(w.out) == 0 {
-		w.out = []errcode.Field{{Path: jsonErrorPath(err, t), Code: errcode.FieldMalformed}}
+		w.out = []errcode.Field{{Code: errcode.FieldMalformed}}
 	}
 	if len(w.out) > 0 {
 		w.applyRefusals()
@@ -567,19 +567,6 @@ func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer, t reflect.Type, side
 		}
 	}
 	return path
-}
-
-// jsonErrorPath is where encoding/json's refusal of a t points, as the field
-// path jsonx.Fault renders: declared members only, and a map's element as
-// [*], since its key is the sender's text. It is
-// empty where t holds an interface or a type that decodes itself outside
-// jsonx's standard-library set, which jsonx.Fault does not place.
-func jsonErrorPath(err error, t reflect.Type) string {
-	f, ok := jsonx.Fault(err, t)
-	if !ok {
-		return ""
-	}
-	return f.Path(nil)
 }
 
 // typedPath joins tokens, a path into a value of type t on side, as a field
@@ -995,11 +982,11 @@ func textRuled(t reflect.Type) bool {
 }
 
 // textRules holds s, a text of type t that m reads or writes, as
-// textProblem does, then, where m is UnmarshalText, to that method of a new
+// textProblem does, but for a value an answer's open list lacks, then, where m is UnmarshalText, to that method of a new
 // t, answering the value it read and true; nil and false when no reader ran
 // or s broke a rule.
 func (w *boundWalk) textRules(t reflect.Type, m jsonshape.Method, s, path string) (any, bool) {
-	if f := textProblem(t, m, s); f != nil {
+	if f := textProblem(t, m, s); f != nil && (w.side == jsonshape.SideRead || f.Code != errcode.FieldEnum || !EnumOpen(t)) {
 		f.Path = path
 		w.fields = append(w.fields, *f)
 		return nil, false
@@ -1370,7 +1357,7 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 		key, ok := w.mapKey(plan, t.Key(), k, at)
 		if len(w.fields) > s {
 			failed = append(failed, at)
-		} else if named, may := namedPath(path, k, ok || ownKeys(plan, t.Key())); may {
+		} else if named, may := namedPath(path, k, ok || ownKeys(plan, t.Key(), w.side)); may {
 			at, order = named, k
 		}
 		if ok {
@@ -1397,10 +1384,10 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 func entryPath(path string, n int) string { return path + "[#" + strconv.Itoa(n) + "]" }
 
 // ownKeys reports whether every key of type kt that passes plan is one the
-// app itself words, a decimal or a member of Values, so a refusal may name
-// it. A key the type's own reader took is one too (mapKey).
-func ownKeys(plan jsonshape.KeyPlan, kt reflect.Type) bool {
-	return plan.Form == jsonshape.KeyDecimal || hasMethod[enumerated](kt)
+// app itself words, a decimal or a member of Values, but where an answer's
+// list is open, so a refusal may name it. A key the type's own reader took is one too (mapKey).
+func ownKeys(plan jsonshape.KeyPlan, kt reflect.Type, side jsonshape.Side) bool {
+	return plan.Form == jsonshape.KeyDecimal || hasMethod[enumerated](kt) && (side == jsonshape.SideRead || !EnumOpen(kt))
 }
 
 // understood reports whether a refusal may name k, a name of a map key of
@@ -1409,7 +1396,7 @@ func understood(kt reflect.Type, side jsonshape.Side, k string) bool {
 	w := boundWalk{side: side}
 	plan, _ := jsonshape.PlanKeyOf(kt, side)
 	_, read := w.mapKey(plan, kt, k, "a")
-	return len(w.fields) == 0 && (read || ownKeys(plan, kt))
+	return len(w.fields) == 0 && (read || ownKeys(plan, kt, side))
 }
 
 // mapEntry is one entry of a map the walk met: the name the body gave it,
@@ -1489,25 +1476,38 @@ func (w *boundWalk) number(kind jsontext.Kind, path string) {
 	w.skip()
 }
 
-// decodeProblem names a field of struct t encoding/json cannot carry on side
+// decodeProblem names what of t encoding/json cannot carry on side: a kind
+// JSON has no form for, or a field of struct t that it cannot carry
 // as it does on the other: an exported field of t or of a struct it flattens
 // with no json name and the embed option on a type that is no struct, which
 // the default Go 1.27 build carries as the struct's unknown members (a map or
-// a jsontext.Value) or refuses, and on jsonshape.SideRead a member that is,
+// a jsontext.Value) or refuses, or with a format option, and on
+// jsonshape.SideRead a member that is,
 // or is promoted through, an embedded pointer under an unexported name,
 // which decoding cannot allocate. A type with its own form on side is left
 // to its method.
 func decodeProblem(t reflect.Type, side jsonshape.Side) string {
-	if t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
+	if jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
 		return ""
 	}
+	switch t.Kind() {
+	case reflect.Struct:
+		return fieldProblem(t, side)
+	case reflect.Chan, reflect.Func, reflect.Complex64, reflect.Complex128, reflect.UnsafePointer:
+		return fmt.Sprintf("type %s is a %s, which JSON has no form for; leave its field out with json:\"-\"", t, t.Kind())
+	default:
+		return ""
+	}
+}
+
+func fieldProblem(t reflect.Type, side jsonshape.Side) string {
 	var problem string
 	members, _ := jsonshape.Select(t, func(s reflect.Type) []jsonshape.Field[reflect.Type] {
 		fs := jsonshape.Fields(s)
 		for _, f := range fs {
 			name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-			if problem == "" && f.Exported && f.Struct == nil && name == "" && hasOption(opts, "embed") {
-				problem = fmt.Sprintf("type %s has field %s with the embed option on a type that is no struct, which encoding/json versions read differently; drop the option", s, f.Name)
+			if problem == "" && f.Exported {
+				problem = tagProblem(s, f, name, opts)
 			}
 		}
 		return fs
@@ -1519,6 +1519,18 @@ func decodeProblem(t reflect.Type, side jsonshape.Side) string {
 		if p := unexportedPointerProblem(t, m); p != "" {
 			return p
 		}
+	}
+	return ""
+}
+
+// tagProblem says why encoding/json cannot carry f, an exported field of
+// struct s whose json tag gives name and opts.
+func tagProblem(s reflect.Type, f jsonshape.Field[reflect.Type], name, opts string) string {
+	switch {
+	case f.Struct == nil && name == "" && hasOption(opts, "embed"):
+		return fmt.Sprintf("type %s has field %s with the embed option on a type that is no struct, which encoding/json versions read differently; drop the option", s, f.Name)
+	case slices.ContainsFunc(strings.Split(opts, ","), func(o string) bool { return strings.HasPrefix(o, "format:") }):
+		return fmt.Sprintf("type %s has field %s with a format option, for which encoding/json refuses every value of it; give the field a type that writes that form", s, f.Name)
 	}
 	return ""
 }
@@ -1539,6 +1551,32 @@ func unexportedPointerProblem(t reflect.Type, m jsonshape.Member) string {
 		return fmt.Sprintf("type %s has member %q, which %s the embedded pointer %s to %s under an unexported name, which encoding/json cannot allocate to decode into; embed it under an exported type name, or by value", t, m.Name, how, f.Name, f.Type.Elem())
 	}
 	return ""
+}
+
+// badNameProblem is badName for a struct with no form of its own on side.
+func badNameProblem(t reflect.Type, side jsonshape.Side) string {
+	if t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
+		return ""
+	}
+	return badName(t)
+}
+
+// badName names a field of struct t, its own or a promoted one, whose json
+// tag gives a name outside encoding/json's set: one build of Go reads the
+// name up to a character it reserves, another writes the field under its Go
+// name.
+func badName(t reflect.Type) string {
+	var problem string
+	jsonshape.Select(t, func(s reflect.Type) []jsonshape.Field[reflect.Type] {
+		fs := jsonshape.Fields(s)
+		for i, f := range fs {
+			if name := f.BadName(); name != "" && problem == "" {
+				problem = fmt.Sprintf("type %s has field %s with the json name %q, which encoding/json ignores or reads in part; use letters, digits, spaces and !#$%%&()*+-./:;<=>?@[]^_{|}~", s, s.Field(i).Name, name)
+			}
+		}
+		return fs
+	})
+	return problem
 }
 
 // ambiguousProblem names the JSON members struct t drops as ambiguous,

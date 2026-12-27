@@ -144,6 +144,12 @@ type Form struct {
 	// reports it alongside the recovered host). Always false when the
 	// string did not parse.
 	HasUserInfo bool
+	// HasHiddenUserInfo records an '@' behind the authority that can be the end
+	// of a user name and password with a '/', '?', '#' or '\' in it, such as
+	// http://bob:12/x@host/, where every parser reads the host bob. It is read
+	// from the text, also where that did not parse, and is true for a mail
+	// address after "mailto:". [LogOrigin] and [LogURL] withhold such a string.
+	HasHiddenUserInfo bool
 }
 
 // Classify classifies a raw URL string into its structural Form. It
@@ -158,6 +164,12 @@ type Form struct {
 // HasTabOrNewline). This is the same hardening CPython adopted for
 // urllib.parse (CVE-2022-0391).
 func Classify(raw string) Form {
+	f, _ := classify(raw)
+	return f
+}
+
+// classify is Classify with the parse behind it, nil where there was none.
+func classify(raw string) (Form, *url.URL) {
 	f := Form{Trimmed: trimEdges(raw)}
 	if strings.ContainsAny(f.Trimmed, "\t\n\r") {
 		f.HasTabOrNewline = true
@@ -166,13 +178,16 @@ func Classify(raw string) Form {
 	f.HasBackslash = strings.Contains(f.Trimmed, `\`)
 	if f.Trimmed == "" {
 		f.Class = ClassEmpty
-		return f
+		return f, nil
 	}
 	canonical := canonicalizeSlashes(f.Trimmed)
+	// A backslash that became a slash cut a user name such as CORP\bob in two, so
+	// no '@' behind it is known to be a path's own.
+	f.HasHiddenUserInfo = hidesUserInfo(canonical) || canonical != f.Trimmed && strings.Contains(f.Trimmed, "@")
 	parsed, err := url.Parse(canonical)
 	if err != nil {
 		f.Class = ClassMalformed
-		return f
+		return f, nil
 	}
 	f.Scheme = parsed.Scheme
 	f.Port = parsed.Port()
@@ -208,13 +223,13 @@ func Classify(raw string) Form {
 			// reparse that would have separated them failed: there is no
 			// extracted reading left to report a path from.
 			f.path = ""
-			return f
+			return f, parsed
 		}
 		f.Host = asciiLower(rehost.Hostname())
 		f.HasUserInfo = rehost.User != nil
 		f.path = rehost.Path
 	}
-	return f
+	return f, parsed
 }
 
 // recoverHiddenAuthority extracts the browser's authority reading from a
@@ -274,7 +289,7 @@ func (f Form) NormalizedPath() string {
 // would return no facts at all). The delta from the spec is edge-only and
 // documented; embedded characters are never touched here.
 //
-// unicode.IsSpace is the package's ONLY Unicode-table read, which makes this
+// unicode.IsSpace is Classify's ONLY Unicode-table read, which makes this
 // the one place a Unicode revision can change what the package does; every
 // case fold here is the ASCII byte rule instead (see asciiLowerByte), which no
 // revision can move. A future Unicode bump therefore needs the White_Space set

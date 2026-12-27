@@ -215,7 +215,7 @@ func TestOnlyAnOutdatedPageIsRefusedBeforeAnAdaptersDoor(t *testing.T) {
 		doorRow("door.back", http.MethodGet, "/door/back", redirects, func(ep *httpwire.Endpoint) { ep.SetsCredential = true }),
 		doorRow("door.change_password", http.MethodGet, "/.well-known/change-password", redirects),
 	), floor)
-	version := httpwire.WireVersion(apiDoc(t))
+	version := "1.0"
 	for name, tc := range map[string]struct {
 		method, path string
 		header       []string
@@ -366,7 +366,7 @@ func TestAnAdaptersDoorAnswersItsOwnCodes(t *testing.T) {
 }
 
 func TestDeriveHoldsAnAdmittedRowToItsAdaptersDoor(t *testing.T) {
-	app := httpwire.BindProducer("auth.sso", func(http.ResponseWriter, *http.Request) error { return nil })
+	app := httpwire.BindProducer("auth.sso", func(http.ResponseWriter, *http.Request, httpwire.NoParts) error { return nil })
 	for name, tc := range map[string]struct {
 		edit func(*httpwire.Table, *httpwire.AdapterUse)
 		want string // "" derives
@@ -379,14 +379,14 @@ func TestDeriveHoldsAnAdmittedRowToItsAdaptersDoor(t *testing.T) {
 		"an adapter that does not admit": {
 			func(_ *httpwire.Table, u *httpwire.AdapterUse) {
 				u.Adapter.Endpoints[0].Kind, u.Adapter.Endpoints[0].Response = httpwire.Redirect, nil
-				u.Adapter.Bindings[0] = httpwire.BindProducer("door.act", func(http.ResponseWriter, *http.Request) error { return nil })
+				u.Adapter.Bindings[0] = httpwire.BindProducer("door.act", func(http.ResponseWriter, *http.Request, httpwire.NoParts) error { return nil })
 			},
 			`adapter "door": AdapterUse.Admits is set, and none of its rows is bound with BindHandler, so nobody would decide who may call them`,
 		},
 		"one row of two": {
 			func(_ *httpwire.Table, u *httpwire.AdapterUse) {
 				u.Adapter.Endpoints = append(u.Adapter.Endpoints, doorRow("door.back", http.MethodGet, "/door/back", redirects))
-				u.Adapter.Bindings = append(u.Adapter.Bindings, httpwire.BindProducer("door.back", func(http.ResponseWriter, *http.Request) error { return nil }))
+				u.Adapter.Bindings = append(u.Adapter.Bindings, httpwire.BindProducer("door.back", func(http.ResponseWriter, *http.Request, httpwire.NoParts) error { return nil }))
 				u.Mount = append(u.Mount, "door.back")
 			},
 			`adapter "door": BindHandler binds 1 of its 2 rows; an adapter admits all its rows itself or none`,

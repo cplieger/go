@@ -12,6 +12,13 @@ This page lists, newest first, what each breaking change of httpserver changed a
 4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
 5. Take this version and the new jsonx together. One does not build with an older version of the other.
 
+## A proxy that names itself is not believed further
+
+A proxy that sees its visitor under its own address writes that address into `X-Forwarded-For`. This happens to one in a container under rootless Podman. What stands before that entry is the visitor's own text, and `ResolveClient` took it for the client. It now answers the proxy's address.
+
+1. In a test that lets a trusted peer send its own address, such as `1.2.3.4, 10.0.0.1` from `10.0.0.1`, give the hop before it another address.
+2. If your users run two proxies on one machine, tell them to let the two speak over loopback, such as `127.0.0.1`. When they speak over the machine's other address, every visitor now counts as the proxy.
+
 ## One reading of host names, paths and origins
 
 httpserver now judges them with [urlform](../../urlform/README.md), as the other cplieger libraries do.

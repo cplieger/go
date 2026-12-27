@@ -10,6 +10,9 @@
 // where the secret enters and calls Reveal where it is sent (a header, a
 // seal, a hash).
 //
+// [IsCredentialName] says whether a name, such as a header's, names a credential,
+// for a value that came as plain text.
+//
 // Package maskedtest checks, in a caller's tests, that no field of the types
 // that hold its secrets carries one in clear, that no wire field named like
 // a credential carries text unreviewed, and that no printer output contains

@@ -67,6 +67,9 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
 	}
+	if d.Version == (APIVersion{}) {
+		d.Version = APIVersion{Major: 1}
+	}
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
@@ -349,6 +352,9 @@ func (c *tableChecker) table() {
 	}
 	if _, f := scanRoute(t.Prefix, true); f != nil {
 		c.fail("Prefix %s", f)
+	}
+	if !t.Version.valid() {
+		c.fail("the table's Version %s is outside 1.0 to %d.%d", t.Version, maxVersionPart, maxVersionPart)
 	}
 	if t.MaxBody < 0 {
 		c.fail("the table's MaxBody is negative: %d", t.MaxBody)
@@ -764,6 +770,10 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
+		if t != nil && t.Kind() == reflect.Pointer {
+			c.fail("%s: answer type %v is a pointer, whose nil would answer null, which the document does not allow; declare %v", at, t, t.Elem())
+			continue
+		}
 		if strayList(t) {
 			c.fail("%s: answer type %v carries a List its page rules do not read: a second List, one embedded through a pointer, under a JSON name or below another embedded struct, one whose members the answer's own shadow, or one in a field, slice, array, map, Null or union case; %s", at, t, strayRepair(ep))
 		}
@@ -1184,9 +1194,12 @@ func (c *tableChecker) events(ep *Endpoint, at string) {
 // event's Data walk has a visited set of its own, so an invalid type two
 // events share is reported under each.
 func (c *tableChecker) event(e *Event, ev string) {
-	if e.Data == nil || e.Data == noneType {
+	switch {
+	case e.Data == nil || e.Data == noneType:
 		c.fail("%s: no Data type", ev)
-	} else {
+	case e.Data.Kind() == reflect.Pointer:
+		c.fail("%s: Data %v is a pointer, whose nil would send null, which the document does not allow; declare %v", ev, e.Data, e.Data.Elem())
+	default:
 		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
 	}
 	if len(e.Readers.Schemes) > 0 {

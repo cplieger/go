@@ -56,7 +56,7 @@ func (a *API) handOver(ep *Endpoint, b *Binding) http.Handler {
 		aw := rowWriter(w)
 		aw.route(a, r, ep)
 		defer a.recoverRow(aw)
-		a.runOwn(aw, r, b)
+		a.runOwn(aw, r, b, &decoded{})
 	})
 }
 
