@@ -128,7 +128,8 @@ type TakeRows func(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]an
 
 // Report is what an import did.
 type Report struct {
-	// Sections were taken, Kept belong to this installation and stay as they were.
+	// Sections were taken. Kept belong to this installation and stay as they were,
+	// and the values of the file are offered.
 	Sections, Kept []string
 	// Unknown counts, by section, the fields this version does not know. The empty
 	// name has the sections and tables it does not know. No name comes from the
@@ -211,13 +212,13 @@ func parse(b []byte) (f file, err error) {
 
 func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who Actor, d Definition, body []byte) error {
 	a := d.about()
-	r, err := d.stored(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if a.local && r.tag != "" {
+	if a.local {
+		today, err := d.stored(ctx, tx)
+		if err != nil {
+			return err
+		}
 		rep.Kept = append(rep.Kept, a.name)
-		return nil
+		return d.offer(ctx, tx, today, string(body))
 	}
 	t, err := d.take(ctx, tx, who, body)
 	if err != nil {

@@ -31,8 +31,10 @@ type Section[T any] struct {
 	Check func(T) errcode.FieldErrors
 	// Secrets are kept apart from T, which never holds one.
 	Secrets []Secret
-	// Local says that the values belong to this installation, such as its address.
-	// After a restore or an import they are as they were, if they were ever saved.
+	// Local says that the values belong to this installation: its address, the mail
+	// server, the sign-in service, the trusted proxies.
+	// After a restore or an import they are as they were, and those of the file
+	// stand in [Stored.Offered] until a person has decided.
 	Local bool
 
 	seal *sealed.Sealer
@@ -48,6 +50,10 @@ type Stored[T any] struct {
 	Who string
 	// Secrets says how each one is, never what it is.
 	Secrets map[string]SecretState
+	// Offered are the values of a backup or an imported file for a section that is
+	// Local, when they differ. They have no effect. The next Set ends the offer,
+	// whether it takes them or not. Who may take them is for the app to say.
+	Offered *T
 	// Changed are the paths of the fields a Set or Change has changed. It is empty
 	// when nothing of the section had to be saved, also when a page sends the same
 	// save twice after a broken connection. Work that follows from the section
@@ -70,10 +76,11 @@ type Input[T any] struct {
 type row struct {
 	body, tag, was, by, who string
 	at                      int64
+	offered                 sql.NullString
 }
 
 func (r row) put(ctx context.Context, tx *sqlitestore.Tx, name string) error {
-	_, err := tx.ExecContext(ctx, "insert into settings_sections values(?1, ?2, ?3, ?4, ?5, ?6, ?7) on conflict do update set body=?2, tag=?3, was=?4, by=?5, who=?6, at=?7", name, r.body, r.tag, r.was, r.by, r.who, r.at)
+	_, err := tx.ExecContext(ctx, "insert into settings_sections values(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) on conflict do update set body=?2, tag=?3, was=?4, by=?5, who=?6, at=?7, offered=?8", name, r.body, r.tag, r.was, r.by, r.who, r.at, r.offered)
 	return err
 }
 
@@ -81,9 +88,9 @@ func (s *Section[T]) about() about { return about{name: s.Name, local: s.Local, 
 
 func (s *Section[T]) stored(ctx context.Context, q sqlitestore.Queryer) (row, error) {
 	r, _, err := sqlitestore.One(ctx, q, func(rows *sql.Rows) (r row, err error) {
-		err = rows.Scan(&r.body, &r.tag, &r.was, &r.by, &r.who, &r.at)
+		err = rows.Scan(&r.body, &r.tag, &r.was, &r.by, &r.who, &r.at, &r.offered)
 		return r, err
-	}, "select body, tag, was, by, who, at from settings_sections where name = ?", s.Name)
+	}, "select body, tag, was, by, who, at, offered from settings_sections where name = ?", s.Name)
 	return r, err
 }
 
@@ -108,7 +115,29 @@ func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st
 		st.At = time.UnixMilli(r.at)
 	}
 	st.Invalid = append(st.Invalid, s.check(st.Value)...)
+	if r.offered.Valid {
+		v, _, err := s.decode(r.offered.String)
+		if err != nil {
+			return st, err
+		}
+		st.Offered = &v
+	}
 	return st, nil
+}
+
+// offer lays the values of a file beside those of today, which stay.
+func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string) error {
+	a, _, e1 := s.decode(today.body)
+	b, _, e2 := s.decode(body)
+	if err := errors.Join(e1, e2); err != nil {
+		return err
+	}
+	diff, err := s.differences(a, b)
+	if err != nil {
+		return err
+	}
+	today.tag, today.offered = newTag(), sql.NullString{String: body, Valid: len(diff) > 0}
+	return today.put(ctx, tx, s.Name)
 }
 
 func (s *Section[T]) invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error) {
@@ -190,7 +219,7 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who Actor, 
 }
 
 func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
-	if len(diff) == 0 && len(todo) == 0 && r.tag != "" { // there is nothing to save
+	if len(diff) == 0 && len(todo) == 0 && r.tag != "" && !r.offered.Valid { // there is nothing to save
 		return old, nil
 	}
 	if at := s.openText(v); at != "" {
@@ -201,23 +230,8 @@ func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r
 		return old, err
 	}
 	next := row{body: string(body), tag: newTag(), was: r.tag, by: digest(who.By), who: who.Name, at: now()}
-	if e := next.put(ctx, tx, s.Name); e != nil {
-		return old, e
-	}
-	for _, c := range todo {
-		if e := c.put(ctx, tx, s.Name); e != nil {
-			return old, e
-		}
-		diff = append(diff, "secrets."+c.name)
-	}
-	kept, err := s.kept(r.body, next.body, old.Secrets, todo)
+	diff, err = s.put(ctx, tx, who, r, next, old.Secrets, diff, todo)
 	if err != nil {
-		return old, err
-	}
-	if e := note(ctx, tx, who, s.Name, append(slices.Clone(diff), kept...)); e != nil {
-		return old, e
-	}
-	if _, err = tx.Changed(ctx, partName+"."+s.Name); err != nil {
 		return old, err
 	}
 	st, err := s.read(ctx, tx, next)
@@ -229,6 +243,29 @@ func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r
 	}
 	st.Changed = diff
 	return st, nil
+}
+
+// put writes a section with its secrets and its line in the history, and returns
+// all that has changed.
+func (s *Section[T]) put(ctx context.Context, tx *sqlitestore.Tx, who Actor, before, next row, have map[string]SecretState, diff []string, todo []secretRow) ([]string, error) {
+	err := next.put(ctx, tx, s.Name)
+	for _, c := range todo {
+		if err == nil {
+			err = c.put(ctx, tx, s.Name)
+		}
+		diff = append(diff, "secrets."+c.name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	kept, err := s.kept(before.body, next.body, have, todo)
+	if err == nil {
+		err = note(ctx, tx, who, s.Name, append(slices.Clone(diff), kept...))
+	}
+	if err == nil {
+		_, err = tx.Changed(ctx, partName+"."+s.Name)
+	}
+	return diff, err
 }
 
 // kept names the secrets that go on with what they were not given for. The

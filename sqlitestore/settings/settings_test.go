@@ -331,7 +331,7 @@ func TestChange_twoSwitches(t *testing.T) {
 func TestGet_afterAnUpdate(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, `insert into settings_sections values('mail', '{"host":"a","port":0,"gone":1,"retry":{"times":9},"headers":{}}', 't', '', '', '', 1)`)
+		_, err := tx.ExecContext(ctx, `insert into settings_sections values('mail', '{"host":"a","port":0,"gone":1,"retry":{"times":9},"headers":{}}', 't', '', '', '', 1, null)`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -428,7 +428,7 @@ func TestSection_embeddedAndLists(t *testing.T) {
 func stored(t *testing.T, a *app, body string) {
 	t.Helper()
 	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, "insert or replace into settings_sections values('mail', ?, 'T', '', '', '', 1)", body)
+		_, err := tx.ExecContext(ctx, "insert or replace into settings_sections values('mail', ?, 'T', '', '', '', 1, null)", body)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -643,12 +643,17 @@ func TestRestore_whatStays(t *testing.T) {
 			if p, state := password(t, a); p != tt.wantPass || state != tt.want {
 				t.Errorf("the password is %q, %s, want %q, %s", p, state, tt.wantPass, tt.want)
 			}
-			if got := get(t, a, a.place); got.Value.URL != "https://today" || got.Tag == place.Tag {
-				t.Errorf("the address is %s with the tag of before %v, want today's and a new one", got.Value.URL, got.Tag == place.Tag)
+			got2 := get(t, a, a.place)
+			if got2.Value.URL != "https://today" || got2.Tag == place.Tag || got2.Offered == nil || got2.Offered.URL != "https://old" {
+				t.Errorf("the address is %+v, want today's with a new tag, and that of the backup offered", got2)
 			}
 			// A page from before the restore cannot save over it.
 			if _, err := set(t, a, a.place, alice, settings.Input[address]{Tag: place.Tag, Value: address{URL: "x"}}); !errors.Is(err, settings.ErrStale) {
 				t.Errorf("an old page: error = %v, want %v", err, settings.ErrStale)
+			}
+			// An owner looks at both and stays with today's.
+			if st, err := set(t, a, a.place, alice, settings.Input[address]{Tag: got2.Tag, Value: got2.Value}); err != nil || st.Offered != nil || len(st.Changed) != 0 {
+				t.Errorf("after the offer was turned down: %+v, %v", st, err)
 			}
 		})
 	}
@@ -672,8 +677,12 @@ func TestRestore_withoutToday(t *testing.T) {
 	if got := get(t, a, a.mail); got.Value.Host != "old" || got.Secrets["password"] != settings.Again {
 		t.Errorf("mail = %+v", got)
 	}
-	if got := get(t, a, a.place).Value.URL; got != "https://old" {
-		t.Errorf("the address is %q, want the one of the backup on a new machine", got)
+	got := get(t, a, a.place)
+	if got.Value.URL != "" || got.Offered == nil || got.Offered.URL != "https://old" {
+		t.Errorf("the address is %+v, want none, and that of the backup offered", got)
+	}
+	if st, err := set(t, a, a.place, alice, settings.Input[address]{Tag: got.Tag, Value: *got.Offered}); err != nil || st.Value.URL != "https://old" || st.Offered != nil {
+		t.Errorf("after an owner has taken it: %+v, %v", st, err)
 	}
 }
 
@@ -766,8 +775,8 @@ func TestExport_andImport(t *testing.T) {
 	if got := get(t, a, a.mail); got.Value.Host != "old" {
 		t.Errorf("mail = %+v", got)
 	}
-	if got := get(t, a, a.place).Value.URL; got != "https://today" {
-		t.Errorf("the address is %s, want today's", got)
+	if got := get(t, a, a.place); got.Value.URL != "https://today" || got.Offered == nil || got.Offered.URL != "https://old" {
+		t.Errorf("the address is %+v, want today's, and that of the file offered", got)
 	}
 	if fmt.Sprint(rows) != "[map[binding:7 id:git url:https://git]]" {
 		t.Errorf("rows = %v", rows)
@@ -817,7 +826,13 @@ func TestBack_secretsOfBothSides(t *testing.T) {
 	if _, err := set(t, a, a.mail, alice, withPassword(get(t, a, a.mail).Tag, "new", "today")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := set(t, a, a.place, alice, settings.Input[address]{Value: address{URL: "https://today"}}); err != nil {
+		t.Fatal(err)
+	}
 	a.between(t, func() error { return sqlitestore.Back(t.Context(), a.c) })
+	if got := get(t, a, a.place); got.Value.URL != "https://today" || got.Offered != nil {
+		t.Errorf("the address is %+v, want today's", got)
+	}
 	if p, state := password(t, a); p != "then" || state != settings.Usable || get(t, a, a.mail).Value.Host != "old" {
 		t.Errorf("the password is %q, %s, want the one of the old host", p, state)
 	}

@@ -350,60 +350,124 @@ var ErrOther = errors.New("sqlitestore: this is a backup of another file")
 // or another version of the app wrote it.
 var ErrToday = errors.New("sqlitestore: this version cannot read the file of today, and what it alone holds would be lost")
 
-// Restore puts a backup in the place of a file. The backup goes through the
-// steps it lacks, no number is given a second time, search tables are filled,
-// and every [Part.Restored] runs. The store is closed while Restore runs, a power
-// cut leaves the old file or the new one, and [Back] returns to the old one.
-func Restore(ctx context.Context, c Config, r Restoring) error {
+// Restore puts backups in the place of files, all of them or none: an app with two
+// files takes back the two of one night. Each goes through the steps it lacks, no
+// number is given a second time, search tables are filled, and every
+// [Part.Restored] runs. The store is closed while Restore runs, a power cut leaves
+// the old files or the new ones, and [Back] returns to the old ones.
+func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	s, err := take(ctx, c, true)
 	if err != nil {
 		return err
 	}
 	defer s.release()
-	i := slices.IndexFunc(c.Files, func(f File) bool { return f.Name == r.File })
+	in := make([]*incoming, 0, len(all))
+	defer func() {
+		for _, x := range in {
+			_ = x.backup.Close() // it was only read
+		}
+	}()
+	var files []changed
+	var need int64
+	for i, r := range all {
+		if slices.ContainsFunc(all[:i], func(o Restoring) bool { return o.File == r.File }) {
+			return fmt.Errorf("sqlitestore: two backups for the file %q", r.File)
+		}
+		x, err := s.receive(ctx, r)
+		if err != nil {
+			return fmt.Errorf("sqlitestore: %s: %w", r.File, err)
+		}
+		in, files, need = append(in, x), append(files, x.as), need+x.need
+	}
+	if err := enough(s.c.Dir, need); err != nil {
+		return err
+	}
+	return s.change(files, func() error {
+		for _, x := range in {
+			if err := s.bringIn(ctx, x); err != nil {
+				return fmt.Errorf("sqlitestore: %s: %w", x.file.Name, err)
+			}
+		}
+		return nil
+	})
+}
+
+// incoming is a backup that was looked at.
+type incoming struct {
+	file   File
+	backup *os.File
+	as     changed
+	known  bool  // the parts can read today's file
+	need   int64 // room for it and for the copy of today's
+}
+
+// receive looks at a backup and at the file whose place it takes. The backup stays
+// open, so that nothing takes its place before it is copied.
+func (s *Set) receive(ctx context.Context, r Restoring) (*incoming, error) {
+	i := slices.IndexFunc(s.c.Files, func(f File) bool { return f.Name == r.File })
 	if i < 0 {
-		return fmt.Errorf("sqlitestore: no file %q in this store", r.File)
-	}
-	// Looked at and copied through one handle, so that nothing takes its place
-	// in between.
-	backup, err := os.Open(r.Backup)
-	if err != nil {
-		return plain(err)
-	}
-	defer backup.Close()
-	if mark, e := markIn(backup); e != nil {
-		return e
-	} else if mark != 0 {
-		return ErrCopied
+		return nil, errors.New("no such file in this store")
 	}
 	here, bad, err := s.settled(ctx, r.File)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	why := bad
 	if here && bad == nil {
-		if ok, e := s.current(ctx, s.path(r.File), c.Files[i]); !ok {
+		if ok, e := s.current(ctx, s.path(r.File), s.c.Files[i]); !ok {
 			why = cmp.Or(e, errors.New("it has not gone through all steps of this version"))
 		}
 	}
 	if why != nil && !r.WithoutToday {
-		return fmt.Errorf("%w: %w", ErrToday, why)
+		return nil, fmt.Errorf("%w: %w", ErrToday, why)
 	}
-	return s.change([]changed{{Name: r.File, New: !here, Bad: bad != nil}}, func() error {
-		today := ""
-		if here && bad == nil {
-			today = s.in(nextName, r.File+".db")
-		}
-		p := s.path(r.File)
-		return inOrder(
-			func() error { return remove(p, walOf(p), shmOf(p)) },
-			func() error { return put(backup, p) },
-			func() error { return emptyLog(walOf(p)) },
-			func() error { return syncPath(s.c.Dir) },
-			func() error { return s.takeOver(ctx, c.Files[i], today, !r.WithoutToday) },
-			func() error { return syncPath(p) },
-		)
-	})
+	x := &incoming{file: s.c.Files[i], as: changed{Name: r.File, New: !here, Bad: bad != nil}, known: !r.WithoutToday}
+	if x.backup, err = os.Open(r.Backup); err != nil {
+		return nil, plain(err)
+	}
+	if err := x.look(s.path(r.File)); err != nil {
+		return nil, errors.Join(err, x.backup.Close())
+	}
+	return x, nil
+}
+
+func (x *incoming) look(today string) error {
+	mark, err := markIn(x.backup)
+	if err != nil {
+		return err
+	}
+	if mark != 0 {
+		return ErrCopied
+	}
+	st, err := x.backup.Stat()
+	if err != nil {
+		return plain(err)
+	}
+	x.need = st.Size()
+	if x.as.New || x.as.Bad { // then there is no copy of today's
+		return nil
+	}
+	if st, err = os.Stat(today); err != nil {
+		return plain(err)
+	}
+	x.need += st.Size()
+	return nil
+}
+
+func (s *Set) bringIn(ctx context.Context, x *incoming) error {
+	today := ""
+	if !x.as.New && !x.as.Bad {
+		today = s.in(nextName, x.file.Name+".db")
+	}
+	p := s.path(x.file.Name)
+	return inOrder(
+		func() error { return remove(p, walOf(p), shmOf(p)) },
+		func() error { return put(x.backup, p) },
+		func() error { return emptyLog(walOf(p)) },
+		func() error { return syncPath(s.c.Dir) },
+		func() error { return s.takeOver(ctx, x.file, today, x.known) },
+		func() error { return syncPath(p) },
+	)
 }
 
 // takeOver makes a restored file one of this version, with today's file at hand.

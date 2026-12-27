@@ -153,16 +153,13 @@ func TestRun_aBackupSaysWhatItIs(t *testing.T) {
 		t.Errorf("list = %+v, want what Run returned", got)
 	}
 	// It comes back, and has no trace of being a backup.
-	p, err := a.b.Path(t.Context(), x.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := a.set.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := sqlitestore.Restore(t.Context(), a.c.Store, sqlitestore.Restoring{File: "notes", Backup: p}); err != nil {
+	if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{x.Name, made[1].Name}}); err != nil {
 		t.Fatalf("Restore() error = %v", err)
 	}
+	var err error
 	if a.set, err = sqlitestore.Open(t.Context(), a.c.Store); err != nil {
 		t.Fatal(err)
 	}
@@ -224,16 +221,15 @@ func TestRun_brokenNewest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var names []string
 	for _, x := range a.run(t, backup.Nightly) {
-		p, err := a.b.Path(t.Context(), x.Name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := a.c.Store
-		c.Dir = filepath.Join(t.TempDir(), "live")
-		if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: x.File, Backup: p}); err != nil {
-			t.Errorf("tonight's backup of %s does not come back: %v", x.File, err)
-		}
+		names = append(names, x.Name)
+	}
+	if err := a.set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.b.Restore(t.Context(), backup.Choice{Names: names}); err != nil {
+		t.Errorf("tonight's backups do not come back: %v", err)
 	}
 }
 
@@ -553,8 +549,11 @@ func TestList_whatFits(t *testing.T) {
 		t.Errorf("list = %v", got)
 	}
 	for _, n := range []string{"", "..", "../" + name, "/etc/passwd", "nobody.db", "elsewhere", "other-20200101T000000Z.db"} {
-		if _, err := a.b.Path(t.Context(), n); !errors.Is(err, backup.ErrNotOurs) {
-			t.Errorf("Path(%q) error = %v, want %v", n, err, backup.ErrNotOurs)
+		if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{n}}); !errors.Is(err, backup.ErrNotOurs) {
+			t.Errorf("Restore(%q) error = %v, want %v", n, err, backup.ErrNotOurs)
+		}
+		if err := a.b.Remove(t.Context(), n); !errors.Is(err, backup.ErrNotOurs) {
+			t.Errorf("Remove(%q) error = %v, want %v", n, err, backup.ErrNotOurs)
 		}
 	}
 	if err := a.b.Remove(t.Context(), "before the holiday.db"); err != nil || len(a.list(t)) != 2 {
@@ -562,6 +561,35 @@ func TestList_whatFits(t *testing.T) {
 	}
 	if s := a.b.State(time.Now()); !s.Files["notes"].LastGood.IsZero() {
 		t.Error("the last one of the file is gone, and it still counts as good")
+	}
+}
+
+func TestRestore_whatOthersCanChange(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": {}} })
+	x := a.run(t, backup.ByHand)[0]
+	if err := a.set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name         string
+		folder, file os.FileMode
+		want         error
+	}{
+		{"nobody", 0o700, 0o600, nil},
+		{"others can read", 0o755, 0o644, nil},
+		{"others can write the file", 0o755, 0o666, backup.ErrOthersCanChange},
+		{"others can put another in its place", 0o777, 0o600, backup.ErrOthersCanChange},
+		{"everybody keeps their own", 0o777 | os.ModeSticky, 0o600, nil},
+	} {
+		if err := errors.Join(os.Chmod(a.c.Dir, tt.folder), os.Chmod(filepath.Join(a.c.Dir, x.Name), tt.file)); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{x.Name}}); !errors.Is(err, tt.want) {
+			t.Errorf("%s: error = %v, want %v", tt.name, err, tt.want)
+		}
+		if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{x.Name}, Trusted: true}); err != nil {
+			t.Errorf("%s, and trusted: error = %v", tt.name, err)
+		}
 	}
 }
 

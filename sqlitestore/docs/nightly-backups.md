@@ -55,13 +55,20 @@ A file with the name of a backup that cannot be read is in the list as `store_da
 `Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again.
 
 ```go
-path, err := backups.Path(ctx, name) // a name of the list
-if err != nil {
-    return err
-}
 // close the store
-err = sqlitestore.Restore(ctx, config, sqlitestore.Restoring{File: "notes", Backup: path})
+err := backups.Restore(ctx, backup.Choice{Names: names}) // names of the list
+// open the store again
 ```
+
+Backups of one run have the same `Made` and belong together. `Restore` takes one for each file you name, all of them or none.
+
+| Error | What it means | What your app does |
+| --- | --- | --- |
+| `backup.ErrOthersCanChange` | the rights of the file or its folder let somebody else change it | asks a person, and sets `Trusted` |
+| `sqlitestore.ErrToday` | what only today's file has would be lost, such as keys | asks a person, and sets `WithoutToday` |
+| `sqlitestore.ErrNewer` | a newer version of your app made it | says which version |
+
+Then tell the person what they have to give again: the secrets that [Settings](settings.md) calls `again`, and those of your own tables.
 
 Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
 

@@ -120,6 +120,9 @@ type Backup struct {
 	// OtherKey says that the app seals with another key now. The backup can be
 	// taken back, and every sealed secret has to be given again.
 	OtherKey bool
+	// OthersCanChange says that the rights of the file or its folder let somebody
+	// else than the app change it. [Backups.Restore] asks once then.
+	OthersCanChange bool
 	// Without is what it does not hold, "sessions" or "connections.token".
 	Without []string
 	// Rows is how many rows each table has.
@@ -219,7 +222,7 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	}
 	return Backup{
 		Name: name, File: a.File, Store: a.Store, Made: r.Run, Since: r.Since, Took: r.Took, Bytes: st.Size(), Why: r.Why, Who: r.Who,
-		Version: r.Version, KeyID: r.KeyID, OtherKey: b.c.KeyID != nil && r.KeyID != b.c.KeyID(),
+		Version: r.Version, KeyID: r.KeyID, OtherKey: b.c.KeyID != nil && r.KeyID != b.c.KeyID(), OthersCanChange: othersCanChange(dir, st),
 		Without: r.Without, Rows: r.Rows, Fits: fit(a.Fits), digest: r.Digest,
 	}, nil
 }
@@ -245,29 +248,16 @@ func damaged(p string) bool {
 	return n == 0 || err == nil && string(head) == magic
 }
 
-// Path returns where a backup of the list lies, for [sqlitestore.Restore]. A name
-// that is not in the list is [ErrNotOurs], so no caller can hand in a path.
-func (b *Backups) Path(ctx context.Context, name string) (string, error) {
-	dir, err := b.folder(false)
-	if err != nil {
-		return "", err
-	}
-	if name == "" || filepath.Base(name) != name {
-		return "", ErrNotOurs
-	}
-	if _, err := b.look(ctx, dir, name); err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, name), nil
-}
-
 // Remove deletes a backup of the list. It is gone for everybody.
 func (b *Backups) Remove(ctx context.Context, name string) error {
-	p, err := b.Path(ctx, name)
+	dir, err := b.folder(false)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil {
+	if _, err := b.find(ctx, dir, name); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, name)); err != nil {
 		return filesafe.ReduceOSError(err)
 	}
 	return b.refresh(ctx)
