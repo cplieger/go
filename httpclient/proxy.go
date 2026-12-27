@@ -52,7 +52,7 @@ func (o dialOption) applyTransport(t *http.Transport) { t.DialContext = o }
 
 // proxyView is what a proxy function gets to see of r.
 func proxyView(r *http.Request) *http.Request {
-	view := &http.Request{Method: r.Method, URL: &url.URL{Scheme: r.URL.Scheme, Host: r.URL.Host}, Header: http.Header{}}
+	view := &http.Request{Method: r.Method, URL: &url.URL{Scheme: r.URL.Scheme, Host: r.URL.Host}, Host: r.URL.Host, Header: http.Header{}}
 	return view.WithContext(r.Context())
 }
 

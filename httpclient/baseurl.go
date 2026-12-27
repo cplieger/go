@@ -54,7 +54,7 @@ func (e *BaseURLError) Error() string {
 	return "httpclient: not a base address: " + e.Advice()
 }
 
-// Advice is what to change, as a sentence without a subject for a message of your own:
+// Advice is the part of the text that says what to change, for a message of your own:
 // "the address of the server: " + e.Advice().
 func (e *BaseURLError) Advice() string { return baseURLText[e.Reason] }
 

@@ -78,8 +78,8 @@ func TestWithProxy_seesNoKey(t *testing.T) {
 	if text := fmt.Sprintf("%+v %+v", saw, saw.URL); strings.Contains(text, "k3y") || saw.Body != nil {
 		t.Errorf("the proxy function sees a key: %s", text)
 	}
-	if saw.Method != http.MethodPost || saw.URL.String() != "https://app.example:8443" || saw.Context().Value(ctxKey{}) != "mine" {
-		t.Errorf("it sees %s %s and the context's value %v, want all three", saw.Method, saw.URL, saw.Context().Value(ctxKey{}))
+	if saw.Method != http.MethodPost || saw.URL.String() != "https://app.example:8443" || saw.Host != "app.example:8443" || saw.Context().Value(ctxKey{}) != "mine" {
+		t.Errorf("it sees %s %s, the host %q and the context's value %v, want all four", saw.Method, saw.URL, saw.Host, saw.Context().Value(ctxKey{}))
 	}
 	if req.Header.Get("X-Api-Key") != "k3y" || req.URL.Path != "/hooks/k3y" {
 		t.Error("the request itself was changed")
