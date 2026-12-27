@@ -55,25 +55,27 @@ func (d *DB) Backup(ctx context.Context, to string) (err error) {
 	defer func() { err = errors.Join(err, remove(all, wanted, there)) }()
 	return inOrder(
 		func() error { return remove(left...) },
-		func() error { return d.roomFor(room, d.path, walOf(d.path)) },
+		func() error { return enoughFor(room, d.path, walOf(d.path)) },
 		func() error { return copyInto(ctx, d.path, writing, all) },
 		func() error { return d.strip(ctx, all) },
+		func() error { return enoughForUsed(ctx, room, all) },
 		// Written anew, so that no page of a row taken out is left in it.
 		func() error { return copyInto(ctx, all, scratch, wanted) },
 		func() error { return remove(all) }, // its room is needed
 		func() error { return whole(ctx, wanted, scratch) },
-		func() error { return d.roomFor(filepath.Dir(to), wanted) },
+		func() error { return enoughFor(filepath.Dir(to), wanted) },
 		func() error { return copyFile(wanted, there) },
 		func() error { return publish(there, to) },
 		func() error { return syncFolder(filepath.Dir(to)) },
 	)
 }
 
-// roomFor says whether a folder's disk can take a copy of these files. For the
-// live one that is less than a backup may need: how much stays out nobody knows
-// before.
-func (d *DB) roomFor(dir string, files ...string) error {
-	var need int64
+// spare stays free while a backup is made: on a full disk the app could not save.
+const spare = 64 << 20
+
+// enoughFor says whether a folder's disk can take a copy of these files.
+func enoughFor(dir string, files ...string) error {
+	need := int64(spare)
 	for _, p := range files {
 		st, err := os.Stat(p)
 		if err != nil {
@@ -82,6 +84,18 @@ func (d *DB) roomFor(dir string, files ...string) error {
 		need += st.Size()
 	}
 	return enough(dir, need)
+}
+
+// enoughForUsed is that for what is left in a file after rows were taken out.
+func enoughForUsed(ctx context.Context, dir, p string) error {
+	var used int64
+	err := with(ctx, p, scratch, func(c *conn) error {
+		return c.QueryRowContext(ctx, "select (page_count - freelist_count) * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&used)
+	})
+	if err != nil {
+		return err
+	}
+	return enough(dir, used+spare)
 }
 
 // with opens a file, runs do and closes it.
