@@ -155,14 +155,16 @@ for part, err := range httpserver.MultipartParts(w, r, limits) {
 | `Fields` | the form names a part may have | any name |
 | `StallTimeout` | how long the client may send nothing | one minute |
 
-The time counts only while a read waits for the client. A slow connection and a slow disk pass, and a client that falls silent does not. For the upload it takes the place of the server's `ReadTimeout`.
+The time counts only while a read waits for the client. A slow connection and a slow disk pass, and a client that falls silent does not. From the first read on it takes the place of the server's `ReadTimeout`.
 
-A refusal is a `*MultipartError`, from the sequence or from a part's `Read`. Take it with `errors.AsType[*httpserver.MultipartError](err)` and answer by its `Reason`:
+The headers of one part are held in memory while it is read, at most 10 MB of them. A form value that a file needs, such as the folder it goes to, has to stand before the file in the form, since the parts come in that order.
+
+A refusal is a `*MultipartError`, from the sequence or from a part's `Read`. Take it with `errors.AsType[*httpserver.MultipartError](err)` and answer by its `Reason`. Look at it before you look at the request's context, which has ended after a stall on HTTP/1 although the client still gets your answer:
 
 | `Reason` | The upload | A fitting status |
 | --- | --- | --- |
-| `MultipartNotMultipart` | is no form with a boundary, or was read before | 400 |
-| `MultipartTooLarge` | is over `MaxBytes` | 413 |
+| `MultipartNotMultipart` | is no multipart request with a boundary, or was read before | 400 |
+| `MultipartTooLarge` | is over `MaxBytes`, what follows the last part included | 413 |
 | `MultipartTooManyParts` | has one part more than `MaxParts` | 400 |
 | `MultipartUnexpectedField` | has a part whose name is not in `Fields` | 400 |
 | `MultipartStalled` | sent nothing for `StallTimeout` | 408 |

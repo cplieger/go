@@ -68,6 +68,9 @@ func TestMultipartParts(t *testing.T) {
 		"another field":             {body: two, limits: httpserver.MultipartLimits{Fields: []string{"file"}}, reason: httpserver.MultipartUnexpectedField},
 		"a part without a name":     {body: "--b\r\nX: y\r\n\r\nz\r\n--b--\r\n", limits: httpserver.MultipartLimits{Fields: []string{"files"}}, reason: httpserver.MultipartUnexpectedField},
 		"an empty body":             {reason: httpserver.MultipartMalformed},
+		"text after the end":        {body: two + strings.Repeat("x", 100), limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) + 100}, want: "files/a.png=first files/b.png=second"},
+		"too much after the end":    {body: two + strings.Repeat("x", 5000), limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) + 4900}, unknownLength: true, want: "files/a.png=first files/b.png=second", reason: httpserver.MultipartTooLarge},
+		"a transfer encoding":       {body: "--b\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=41 =my-secret\r\n--b--\r\n", want: "/==41 =my-secret"},
 		"text after a part":         {body: "--b\r\n\r\n\r\n--b my-secret\r\n--b--\r\n", want: "/=", reason: httpserver.MultipartMalformed},
 		"a header without its name": {body: "--b\r\nmy-secret\r\n\r\n", reason: httpserver.MultipartMalformed},
 	} {
@@ -214,6 +217,9 @@ func TestMultipartParts_time(t *testing.T) {
 						if waited := time.Since(start); uploadReason(err) != httpserver.MultipartStalled || waited != 5*time.Second {
 							t.Errorf("after %v: %v, want stalled after 5s", waited, err)
 						}
+						if ended := r.Context().Err() != nil; ended == http2 {
+							t.Errorf("after the stall the request's context has ended: %v; the page says it has on HTTP/1 only", ended)
+						}
 						w.WriteHeader(http.StatusRequestTimeout)
 					}, 0, head+"fi", "")
 					if status != http.StatusRequestTimeout || err != nil {
@@ -230,9 +236,40 @@ func TestMultipartParts_time(t *testing.T) {
 							t.Errorf("read = %v, want unexpected_field", err)
 						}
 						w.WriteHeader(http.StatusBadRequest)
+						_ = http.NewResponseController(w).Flush()
 					}, 0, head+"fi", "")
 					if waited := time.Since(start); status != http.StatusBadRequest || err != nil || waited > time.Minute+time.Second {
 						t.Errorf("answer = %d, %v after %v", status, err, waited)
+					}
+				})
+			})
+			t.Run("an answer inside the loop and a silent client", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					start := time.Now()
+					status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
+						for range httpserver.MultipartParts(w, r, httpserver.MultipartLimits{}) {
+							w.WriteHeader(http.StatusInsufficientStorage)
+							_ = http.NewResponseController(w).Flush()
+							return
+						}
+					}, 0, head+"fi", "")
+					if waited := time.Since(start); status != http.StatusInsufficientStorage || err != nil || waited > time.Minute+time.Second {
+						t.Errorf("answer = %d, %v after %v", status, err, waited)
+					}
+				})
+			})
+			t.Run("no body and a long answer", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					if status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
+						if _, err := readUpload(w, r, httpserver.MultipartLimits{}); uploadReason(err) != httpserver.MultipartMalformed {
+							t.Errorf("read = %v, want malformed", err)
+						}
+						time.Sleep(10 * time.Minute)
+						if err := r.Context().Err(); err != nil {
+							t.Errorf("the request ended while it was answered: %v", err)
+						}
+					}, 0); status != http.StatusOK || err != nil {
+						t.Errorf("answer = %d, %v", status, err)
 					}
 				})
 			})
@@ -279,7 +316,10 @@ func FuzzMultipartParts(f *testing.F) {
 				}
 				break
 			}
-			n, _ := io.Copy(io.Discard, part)
+			n, err := io.Copy(io.Discard, part)
+			if err != nil && uploadReason(err) == "" && err != io.ErrUnexpectedEOF {
+				t.Fatalf("a part's error = %v", err)
+			}
 			size += n
 			parts++
 		}

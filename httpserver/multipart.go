@@ -21,8 +21,8 @@ type MultipartLimits struct {
 	// MaxParts caps the files and the form values together. The default is 1000.
 	MaxParts int
 	// StallTimeout is how long the client may send nothing while a read waits for
-	// it. The default is a minute. For this body it takes the place of the server's
-	// ReadTimeout.
+	// it. The default is a minute. From the first read on it takes the place of the
+	// server's ReadTimeout.
 	StallTimeout time.Duration
 }
 
@@ -39,8 +39,9 @@ type MultipartReason string
 
 // The reasons a [MultipartError] holds.
 const (
-	// MultipartNotMultipart is a request whose Content-Type is no multipart form with
-	// a boundary, or whose body was read before.
+	// MultipartNotMultipart is a request whose Content-Type is neither
+	// multipart/form-data nor multipart/mixed with a boundary, or whose body was read
+	// before.
 	MultipartNotMultipart MultipartReason = "not_multipart"
 	// MultipartTooLarge is a body over MaxBytes. One whose Content-Length says so
 	// is refused before its first part.
@@ -81,18 +82,27 @@ func (e *MultipartError) Error() string { return "httpserver: " + multipartText[
 // part's Read returns, save io.ErrUnexpectedEOF where the body ends inside the part.
 // The parts before it have been handed out already. MultipartParts writes no answer.
 //
-// A part's FileName is the client's text without its folders and no more: which names
-// are allowed is the caller's to decide. A w that hides its SetReadDeadline from
+// A part's bytes are the client's, whatever Content-Transfer-Encoding it names. Its
+// FileName is the client's text without its folders and no more: which names are
+// allowed is the caller's to decide. A w that hides its SetReadDeadline from
 // [http.ResponseController], as a test's recorder does, leaves StallTimeout without
 // effect.
 func MultipartParts(w http.ResponseWriter, r *http.Request, limits MultipartLimits) iter.Seq2[*multipart.Part, error] {
 	return func(yield func(*multipart.Part, error) bool) {
 		limits = limits.withDefaults()
-		refuse := func(reason MultipartReason) { yield(nil, &MultipartError{Reason: reason}) }
 		LimitBody(w, r, limits.MaxBytes)
-		body := &multipartBody{ReadCloser: r.Body, conn: http.NewResponseController(w), stall: limits.StallTimeout}
-		defer body.leave()
+		body := &multipartBody{
+			ReadCloser: r.Body,
+			conn:       http.NewResponseController(w),
+			stall:      limits.StallTimeout,
+			http2:      r.ProtoMajor == 2,
+			ended:      r.ContentLength == 0,
+		}
 		r.Body = body
+		refuse := func(reason MultipartReason) {
+			body.boundRest()
+			yield(nil, &MultipartError{Reason: reason})
+		}
 		parts, err := r.MultipartReader()
 		if err != nil {
 			refuse(MultipartNotMultipart)
@@ -103,16 +113,12 @@ func MultipartParts(w http.ResponseWriter, r *http.Request, limits MultipartLimi
 			return
 		}
 		for n := 0; ; n++ {
-			part, err := parts.NextPart()
-			refused, isRefused := errors.AsType[*MultipartError](err)
+			part, err := nextPart(parts, body)
 			switch {
-			case err == io.EOF: //nolint:errorlint // NextPart returns it bare at the closing boundary, and wrapped where the body ends too early
+			case err == io.EOF: //nolint:errorlint // nextPart's own
 				return
-			case isRefused:
-				refuse(refused.Reason)
-				return
-			case err != nil: // its text quotes the body
-				refuse(MultipartMalformed)
+			case err != nil:
+				refuse(reasonOf(err))
 				return
 			case n == limits.MaxParts:
 				refuse(MultipartTooManyParts)
@@ -125,6 +131,28 @@ func MultipartParts(w http.ResponseWriter, r *http.Request, limits MultipartLimi
 			}
 		}
 	}
+}
+
+// nextPart returns io.EOF when both the form and the body have ended: what follows
+// the last boundary counts for the limits as well. It takes the raw part, because
+// NextPart decodes quoted-printable and that decoder's errors quote the client's text.
+func nextPart(parts *multipart.Reader, body io.Reader) (*multipart.Part, error) {
+	part, err := parts.NextRawPart()
+	if err == io.EOF { //nolint:errorlint // bare at the last boundary, and wrapped where the body ends too early
+		if _, restErr := io.Copy(io.Discard, body); restErr != nil {
+			return nil, restErr
+		}
+	}
+	return part, err
+}
+
+// reasonOf is the reason a read of the body gave, or MultipartMalformed for the
+// format's own errors, whose text quotes the body.
+func reasonOf(err error) MultipartReason {
+	if refused, ok := errors.AsType[*MultipartError](err); ok {
+		return refused.Reason
+	}
+	return MultipartMalformed
 }
 
 func (l MultipartLimits) withDefaults() MultipartLimits {
@@ -145,32 +173,38 @@ type multipartBody struct {
 	io.ReadCloser
 	conn  *http.ResponseController
 	stall time.Duration
+	http2 bool
 	ended bool
 }
 
 func (b *multipartBody) Read(p []byte) (int, error) {
 	b.wait(b.stall)
 	n, err := b.ReadCloser.Read(p)
-	if err == nil || err == io.EOF { //nolint:errorlint // a body ends with the bare io.EOF
-		b.ended = err != nil
+	switch {
+	case err == nil && b.http2:
 		// HTTP/2 ends the body when a time limit runs out between two reads, so none may
-		// be left while the caller saves what it has.
+		// be left while the caller saves what it has. HTTP/1 does not, and there
+		// boundRest's reason asks for one.
 		b.wait(0)
-		return n, err
+	case err == io.EOF: //nolint:errorlint // a body ends with the bare io.EOF
+		b.ended = true
+		b.wait(0)
+	case err != nil:
+		reason := MultipartCutOff
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			reason = MultipartTooLarge
+		} else if errors.Is(err, os.ErrDeadlineExceeded) {
+			reason = MultipartStalled
+		}
+		return n, &MultipartError{Reason: reason}
 	}
-	reason := MultipartCutOff
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		reason = MultipartTooLarge
-	} else if errors.Is(err, os.ErrDeadlineExceeded) {
-		reason = MultipartStalled
-	}
-	return n, &MultipartError{Reason: reason}
+	return n, err
 }
 
-// leave bounds how long net/http waits for the rest of a body nobody read to its end,
-// which it does before it sends the answer. After the end of the body a time limit
-// would end the request's context on HTTP/1.
-func (b *multipartBody) leave() {
+// boundRest gives a body that is not at its end a time limit: net/http waits for the
+// rest of it before it sends an answer on HTTP/1. After the end a time limit would
+// end the request's context there.
+func (b *multipartBody) boundRest() {
 	if !b.ended {
 		b.wait(b.stall)
 	}
