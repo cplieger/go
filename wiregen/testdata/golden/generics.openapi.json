@@ -7,9 +7,7 @@
           "code": {
             "type": "string"
           },
-          "detail": {
-            "enum": []
-          },
+          "detail": {},
           "fields": {
             "items": {
               "$ref": "#/components/schemas/EnvelopeField"
@@ -303,6 +301,9 @@
                         "non_canonical_path",
                         "forwarded_proto_required"
                       ]
+                    },
+                    "detail": {
+                      "enum": []
                     }
                   }
                 }
@@ -328,6 +329,9 @@
                         "auth_https_required",
                         "cross_origin_refused"
                       ]
+                    },
+                    "detail": {
+                      "enum": []
                     }
                   }
                 }
@@ -351,6 +355,9 @@
                       "enum": [
                         "not_found"
                       ]
+                    },
+                    "detail": {
+                      "enum": []
                     }
                   }
                 }
@@ -371,6 +378,9 @@
                       "enum": [
                         "method_not_allowed"
                       ]
+                    },
+                    "detail": {
+                      "enum": []
                     }
                   }
                 }
@@ -392,6 +402,9 @@
                         "internal_error",
                         "internal_not_run"
                       ]
+                    },
+                    "detail": {
+                      "enum": []
                     }
                   }
                 }

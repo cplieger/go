@@ -48,6 +48,9 @@ func Check(released, now []byte) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInput, err)
 	}
+	if len(members(wasDoc, kwErrorCodes)) == 0 && len(members(isDoc, kwErrorCodes)) > 0 {
+		return fmt.Errorf("%w: the released document explains no error code at its root, as one from before version numbers", ErrNoVersion)
+	}
 	c := &check{was: wasDoc, is: isDoc, noted: map[apiChange]bool{}}
 	c.document()
 	want := was
@@ -690,12 +693,14 @@ func refusalOf(doc, responses map[string]any, code, status string) refusal {
 	for _, media := range members(r, "content") {
 		m, _ := media.(map[string]any)
 		s := members(m, "schema")
+		narrowed := members(s, "properties")
 		if mapped := members(members(s, "discriminator"), "mapping")[code]; mapped != nil {
 			s = map[string]any{kwRef: mapped}
 		}
 		s, _ = resolve(doc, s)
 		out.body = maps.Clone(s)
 		if props := maps.Clone(members(s, "properties")); props != nil {
+			maps.Copy(props, narrowed)
 			delete(props, "code")
 			out.body["properties"] = props
 		}

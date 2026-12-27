@@ -51,7 +51,7 @@ func inputName(name string) string { return name + "Input" }
 // decoded reports whether type wt gets a decoder: an answer, the error
 // envelope among them, carries it.
 func (e *astEngine) decoded(wt Type) bool {
-	return wt == e.gen.errorEnvelope.named() || e.requestForms().used[wt][dirResponse]
+	return e.requestForms().used[wt][dirResponse]
 }
 
 // bodyType is the TS type of a request body of registered type wt; a

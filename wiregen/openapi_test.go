@@ -422,7 +422,7 @@ func TestOpenAPIOperations(t *testing.T) {
 		want := map[string]any{
 			"description": "Not Found", "x-error-codes": codes,
 			"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
-				"$ref": "#/components/schemas/Envelope", "properties": map[string]any{"code": map[string]any{"enum": codes}},
+				"$ref": "#/components/schemas/Envelope", "properties": map[string]any{"code": map[string]any{"enum": codes}, "detail": map[string]any{"enum": []any{}}},
 			}}},
 		}
 		got := operation(t, doc, "get", "/api/items/{id}")["responses"].(map[string]any)["404"]
@@ -439,9 +439,6 @@ func TestOpenAPIOperations(t *testing.T) {
 			if got := mustJSON(t, obj(root["x-error-codes"])[string(name)]); !ok || got != mustJSON(t, entry) {
 				t.Errorf("%s is explained as %s, want %s", name, got, mustJSON(t, entry))
 			}
-		}
-		if got := mustJSON(t, obj(plainEnvelope(t, root)["properties"])["detail"]); got != `{"enum":[]}` {
-			t.Errorf("the envelope's detail = %s, want an empty enum, since no code here declares one", got)
 		}
 	})
 }

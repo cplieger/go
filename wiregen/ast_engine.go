@@ -275,7 +275,7 @@ func (e *astEngine) refuseBySide(used map[Type]map[direction]bool) {
 		if used[ti.Type][dirRequest] {
 			e.refusals = append(e.refusals, ti.inRefusals(goName(ti.Type))...)
 		}
-		if used[ti.Type][dirResponse] || ti.Type == e.gen.errorEnvelope.named() {
+		if used[ti.Type][dirResponse] {
 			e.refusals = append(e.refusals, ti.outRefusals(goName(ti.Type))...)
 		}
 	}
@@ -285,7 +285,7 @@ func (e *astEngine) refuseBySide(used map[Type]map[direction]bool) {
 // in: those it is reached in from the endpoints' bodies, events and the
 // error envelope's fields, then the response form of every other type that
 // is not only an endpoint's parameters, which become parameters instead.
-// The envelope gets its component with the error responses (sharesEnvelope). The walk visits every field of each form it emits, so
+// Every error response refers to the envelope. The walk visits every field of each form it emits, so
 // every $ref resolves.
 func (e *astEngine) usedDirections() map[Type]map[direction]bool {
 	used := map[Type]map[direction]bool{}
@@ -304,9 +304,9 @@ func (e *astEngine) usedDirections() map[Type]map[direction]bool {
 	for _, ev := range e.gen.Events {
 		e.reach(used, ev.Data, dirResponse)
 	}
-	e.reachFields(used, e.gen.errorEnvelope, dirResponse)
+	e.reach(used, e.gen.errorEnvelope, dirResponse)
 	for _, wt := range e.gen.Types {
-		if len(used[wt]) == 0 && !params[wt] && wt != e.gen.errorEnvelope.named() {
+		if len(used[wt]) == 0 && !params[wt] {
 			e.reach(used, wt, dirResponse)
 		}
 	}

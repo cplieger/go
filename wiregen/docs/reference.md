@@ -20,8 +20,9 @@ One page, in this order:
 1. The title, `info.title` and `info.version`, at most 70 UTF-16 code units together, as html-validate's `long-title` counts, with the version, `Client-Version` when the table sets `ClientVersion`, and a contents list.
 2. Overview: `info.description`, left out when empty.
 3. Shared concepts: one section per `x-concepts` entry.
-4. One section per area, headed `` Area `jobs` ``: the area's description, then each operation in operation-id order, headed by its method, path and row name. An operation lists its summary, description, access, parameters, request, answers by status, idempotency, feed, reasons and errors by status and code, each error with its remediation.
-5. Shapes: one section per component, headed `` Shape `Peer` ``, with a table of its members. A nested object or array item flattens to `a.b` and `a[].b` rows.
+4. One section per area, headed `` Area `jobs` ``: the area's description, then each operation in operation-id order, headed by its method, path and row name. An operation lists its summary, description, access, parameters, request, answers by status, idempotency, feed, reasons and the codes of its errors by status, each with a link to its explanation.
+5. Errors: one table of every code the operations answer, with its status, whether it had an effect, its body and its remediation.
+6. Shapes: one section per component, headed `` Shape `Peer` ``, with a table of its members. A nested object or array item flattens to `a.b` and `a[].b` rows.
 
 ## The Markdown subset
 
@@ -60,6 +61,7 @@ A link in prose names a logical anchor, which the HTML page writes as an element
 | `concept` and the concept id in camel case, such as `conceptWireVersion` | a shared concept |
 | `area` and the area name in camel case, such as `areaJobRuns` | an area |
 | `op` and the row's TypeScript name with its first letter upper-cased, such as `opJobsList` | an operation |
+| `errors` | the table of every error code |
 | `shape` and the component name, such as `shapePeer` | a shape |
 
 A heading's slug is the one [lychee](https://github.com/lycheeverse/lychee) 0.24.2 computes when it checks fragments: the heading's text lower-cased, each letter, digit, `_` and `-` kept, each space turned into `-`, every other character dropped, and `-1`, `-2` appended to a repeat. `Generate` refuses a heading on which GitHub's anchors would differ: one holding a combining mark (write the composed form), a white-space character other than a space, or a circled letter, and one whose slug equals a generated heading's or has the form of another heading's slug with a `-<n>` suffix.
