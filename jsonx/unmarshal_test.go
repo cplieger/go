@@ -90,17 +90,18 @@ func TestARefusalSaysWhatAndWhere(t *testing.T) {
 		`{"deep":"secret\ud800"}`:           "invalid utf8 at byte 15 in deep",
 		"{\"deep\":\"a\",\"secret\xff\":1}": "invalid utf8 at byte 19",
 
-		``:                    "malformed at byte 0",
-		`{"deep":"secret}`:    "malformed at byte 16 in deep",
-		`{"deep":secret}`:     "malformed at byte 8 in deep",
-		`{"deep":"a",}`:       "malformed at byte 11", // the comma
-		"{\"deep\":\"a\tb\"}": "malformed at byte 10 in deep",
+		``:                        "malformed at byte 0",
+		`{"deep":"secret}`:        "malformed at byte 16 in deep",
+		`{"deep":secret}`:         "malformed at byte 8 in deep",
+		"{\"deep\":\"a\xff\tb\"}": "invalid utf8 at byte 10 in deep", // the tab comes after it
+		`{"deep":"a",}`:           "malformed at byte 11",            // the comma
+		"{\"deep\":\"a\tb\"}":     "malformed at byte 10 in deep",
 
 		`{"deep":"a"} secret`: "trailing data at byte 13",
 		`{"deep":"a"}{}`:      "trailing data at byte 12",
 
 		`[[[[[[[[[1]]]]]]]]]`: "too deep, over 8 at byte 8",
-		`{"items":[{"raw":[` + strings.Repeat("1,", 20) + `1]}]}`: "too many elements, over 20 at byte 53",
+		`{"items":[{"raw":[` + strings.Repeat("1,", 20) + `1]}]}`: "too many elements, over 20 at byte 52",
 	} {
 		err := jsonx.Unmarshal([]byte(in), new(doc), lim)
 		refused, ok := errors.AsType[*jsonx.Error](err)
@@ -262,5 +263,59 @@ func TestAWrongCallIsNoFaultOfTheDocument(t *testing.T) {
 		if _, refused := errors.AsType[*jsonx.Error](err); refused || !errors.Is(err, jsonx.ErrConfig) {
 			t.Errorf("%s = %v, want ErrConfig", name, err)
 		}
+	}
+}
+
+type listed struct {
+	X []int
+}
+
+type mapped struct {
+	Y map[string]int `json:"X"`
+}
+
+type listedToo struct {
+	X map[string]int
+}
+
+type foreign struct{}
+
+func (*foreign) UnmarshalJSON([]byte) error { return json.Unmarshal([]byte(`{"secret`), new(any)) }
+
+// The path follows the fields Go fills: a wrong guess would take a map's key for
+// the number of an item, or for a name.
+func TestAPathFollowsGosRuleForFields(t *testing.T) {
+	t.Parallel()
+	type extra struct {
+		N int `json:"n"`
+	}
+	for name, c := range map[string]struct {
+		into     any
+		in, want string
+	}{
+		"a tag wins over a plain name at one depth": {new(struct {
+			listed
+			mapped
+		}), `{"X":{"secret":"x"}}`, "jsonx: wrong type at byte 15 in X[*]: want number, got string"},
+		"two of a name at one depth name nothing": {new(struct {
+			listed
+			listedToo
+		}), `{"X":{"secret":1,"secret":2}}`, "jsonx: duplicate name at byte 17"},
+		"a shallower field hides a deeper one": {new(struct {
+			listed
+			X map[string]int
+		}), `{"X":{"secret":"x"}}`, "jsonx: wrong type at byte 15 in X[*]: want number, got string"},
+		"an embed option": {new(struct {
+			Extra extra `json:",embed"`
+		}), `{"n":"x"}`, "jsonx: wrong type at byte 5 in n: want number, got string"},
+		"the syntax error of another document": {new([]foreign), `[{}]`, "jsonx: wrong type at byte 1 in [0]"},
+	} {
+		if err := jsonx.Unmarshal([]byte(c.in), c.into, jsonx.Limits{}); err == nil || err.Error() != c.want {
+			t.Errorf("%s: %s\n got  %v\n want %s", name, c.in, err, c.want)
+		}
+	}
+	// A type that reads text is not asked about a null, so it counts as one.
+	if err := jsonx.Unmarshal([]byte(`[null]`), new([]netip.Addr), jsonx.Limits{RefuseNullItems: true}); err == nil {
+		t.Error("a null in a list of addresses is read, want it refused")
 	}
 }

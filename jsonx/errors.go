@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,8 +57,7 @@ type Error struct {
 	// "null". Want is "" for a type that decodes itself.
 	Want, Got string
 	path      []step
-	// Offset is the first byte of what was refused, and for TooManyElements the
-	// byte after the element that was one too many.
+	// Offset is the first byte of what was refused.
 	Offset int64
 	// Limit is the bound, for the three kinds that begin with Too.
 	Limit int
@@ -127,7 +127,9 @@ func (e *Error) Path(show func(key string) (string, bool)) string {
 
 // newError places err, the refusal of data by a decode into a root.
 func newError(data []byte, root reflect.Type, err error) *Error {
-	if se, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+	// A type's own method can return the syntax error of another document, which
+	// lies below a SemanticError.
+	if se, ok := err.(*jsontext.SyntacticError); ok { //nolint:errorlint // see above
 		e := &Error{Kind: Malformed, Offset: se.ByteOffset, path: pathTo(root, se.JSONPointer)}
 		switch {
 		case errors.Is(se, jsontext.ErrDuplicateName):
@@ -160,7 +162,8 @@ func readsPast(data []byte, offset int64) bool {
 	dec := lenient(data)
 	for dec.InputOffset() <= offset {
 		if _, err := dec.ReadToken(); err != nil {
-			return false
+			se, ok := errors.AsType[*jsontext.SyntacticError](err)
+			return ok && se.ByteOffset > offset
 		}
 	}
 	return true
@@ -171,10 +174,7 @@ func readsPast(data []byte, offset int64) bool {
 func pathTo(root reflect.Type, p jsontext.Pointer) (steps []step) {
 	t := root
 	for tok := range p.Tokens() {
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		if decodesItself(t) {
+		if t = pointee(t); decodesItself(t) {
 			return steps
 		}
 		switch t.Kind() {
@@ -197,30 +197,72 @@ func pathTo(root reflect.Type, p jsontext.Pointer) (steps []step) {
 	return steps
 }
 
-// member is the type of the field of struct t that takes the member name, the
-// shallowest where embedding gives several.
-func member(t reflect.Type, name string) (field reflect.Type, ok bool) {
-	depth := 0
-	for _, f := range reflect.VisibleFields(t) {
-		tag := f.Tag.Get("json")
-		declared, _, _ := strings.Cut(tag, ",")
-		if declared == "" {
-			declared = f.Name
+// member is the type of the field of struct t that takes the member name, by the
+// rule of encoding/json/v2: the shallowest one, of several at one depth the one
+// that a tag names so, and none where that does not settle it.
+func member(t reflect.Type, name string) (reflect.Type, bool) {
+	seen := map[reflect.Type]bool{t: true}
+	for level := []reflect.Type{t}; len(level) > 0; {
+		var tagged, plain, deeper []reflect.Type
+		for _, s := range level {
+			for f := range s.Fields() {
+				switch declared, embeds := nameOf(&f); {
+				case embeds:
+					deeper = append(deeper, pointee(f.Type))
+				case declared == name:
+					tagged = append(tagged, f.Type)
+				case declared == "" && f.Name == name:
+					plain = append(plain, f.Type)
+				}
+			}
 		}
-		if declared == name && tag != "-" && f.IsExported() && (!ok || len(f.Index) < depth) {
-			field, ok, depth = f.Type, true, len(f.Index)
+		switch {
+		case len(tagged) == 1:
+			return tagged[0], true
+		case len(tagged) == 0 && len(plain) == 1:
+			return plain[0], true
+		case len(tagged)+len(plain) > 0:
+			return nil, false
 		}
+		level = slices.DeleteFunc(deeper, func(s reflect.Type) bool {
+			again := seen[s] || s.Kind() != reflect.Struct
+			seen[s] = true
+			return again
+		})
 	}
-	return field, ok
+	return nil, false
 }
 
-var decodeMethods = []reflect.Type{
-	reflect.TypeFor[json.Unmarshaler](), reflect.TypeFor[jsonv2.UnmarshalerFrom](), reflect.TypeFor[encoding.TextUnmarshaler](),
+// nameOf is the name that f's tag gives it, "" for none, and whether f's own
+// fields stand in its place. A field that Go leaves out is named "-", which no
+// member can be.
+func nameOf(f *reflect.StructField) (name string, embeds bool) {
+	tag := f.Tag.Get("json")
+	if tag == "-" || !f.IsExported() && !f.Anonymous {
+		return "-", false
+	}
+	name, options, _ := strings.Cut(tag, ",")
+	embeds = f.Anonymous && name == "" && pointee(f.Type).Kind() == reflect.Struct
+	return name, embeds || slices.Contains(strings.Split(options, ","), "embed")
 }
+
+func pointee(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
+var (
+	jsonMethods = []reflect.Type{reflect.TypeFor[json.Unmarshaler](), reflect.TypeFor[jsonv2.UnmarshalerFrom]()}
+	textMethods = []reflect.Type{reflect.TypeFor[encoding.TextUnmarshaler]()}
+)
 
 // decodesItself reports a type that a method of its own decodes.
-func decodesItself(t reflect.Type) bool {
-	for _, m := range decodeMethods {
+func decodesItself(t reflect.Type) bool { return hasAny(t, jsonMethods) || hasAny(t, textMethods) }
+
+func hasAny(t reflect.Type, methods []reflect.Type) bool {
+	for _, m := range methods {
 		if t.Implements(m) || reflect.PointerTo(t).Implements(m) {
 			return true
 		}
@@ -233,10 +275,10 @@ const kindString = "string"
 // wantKind is the JSON kind a value of t decodes from, "" where t decodes itself
 // or takes any.
 func wantKind(t reflect.Type) string {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	if t == nil {
+		return ""
 	}
-	if t == nil || decodesItself(t) {
+	if t = pointee(t); decodesItself(t) {
 		return ""
 	}
 	switch t.Kind() {

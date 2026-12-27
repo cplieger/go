@@ -53,24 +53,30 @@ func within(data []byte, lim Limits) error {
 	}
 	dec := lenient(data)
 	for elements := 0; ; {
+		before := dec.InputOffset()
 		tok, err := dec.ReadToken()
 		if err != nil {
 			return nil //nolint:nilerr // the decode reports it
 		}
 		depth := dec.StackDepth()
 		if depth > lim.MaxDepth {
-			return &Error{Kind: TooDeep, Limit: lim.MaxDepth, Offset: dec.InputOffset() - 1}
+			return &Error{Kind: TooDeep, Limit: lim.MaxDepth, Offset: tokenAt(data, before)}
 		}
 		if counts(dec, tok.Kind()) {
 			elements++
 		}
 		if elements > lim.MaxElements {
-			return &Error{Kind: TooManyElements, Limit: lim.MaxElements, Offset: dec.InputOffset()}
+			return &Error{Kind: TooManyElements, Limit: lim.MaxElements, Offset: tokenAt(data, before)}
 		}
 		if depth == 0 {
 			return ends(data, dec.InputOffset())
 		}
 	}
+}
+
+// tokenAt is where the token after offset begins.
+func tokenAt(data []byte, offset int64) int64 {
+	return int64(len(data) - len(bytes.TrimLeft(data[offset:], jsonWhitespace+",:")))
 }
 
 // ends refuses anything but whitespace from offset on, where the value ended.
@@ -127,7 +133,7 @@ var rawNumbersNoNullItems = jsonv2.JoinUnmarshalers(rawNumbers, jsonv2.Unmarshal
 	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
 		return errors.ErrUnsupported
 	default:
-		if decodesItself(t) {
+		if hasAny(t, jsonMethods) { // a text method is not asked about a null
 			return errors.ErrUnsupported
 		}
 	}

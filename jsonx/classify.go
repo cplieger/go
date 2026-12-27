@@ -3,6 +3,7 @@ package jsonx
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -254,10 +255,10 @@ func splitDecimal(lit string) (sig string, exp int, neg bool) {
 // exponent is irrelevant: the significand carries at most len(input)
 // digits, so a saturated positive exponent always classifies as overflow
 // and a saturated negative one as fractional (or the significand was all
-// zeros and the value is exactly zero). The cap keeps the accumulation
-// below overflow even for 32-bit int while staying far above any real
-// digit count.
-const expSaturation = 1 << 27
+// zeros and the value is exactly zero). The cap keeps the accumulation and
+// the sum with a digit count below overflow, while staying above any digit
+// count that fits into memory.
+const expSaturation = math.MaxInt / 100
 
 // parseExponent evaluates a grammar-validated exponent body (an optional
 // sign, then one or more digits) with magnitude saturation.

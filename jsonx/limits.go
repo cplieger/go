@@ -39,7 +39,7 @@ type Limits struct {
 	// RefuseNullItems refuses, as [NullItem], a null in an array whose Go elements
 	// cannot be null, such as an int, where the decoder would make a 0 of it. A
 	// null member of an object is left alone, and so is an element that decodes
-	// itself.
+	// its own JSON.
 	RefuseNullItems bool
 }
 

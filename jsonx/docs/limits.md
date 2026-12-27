@@ -12,7 +12,7 @@ This page describes `Unmarshal`, for a developer who decodes an answer or a requ
 | `MaxElements` | 100,000 | Every array element and object member at every depth, also in parts your type ignores |
 | `MaxDepth` | 64 | How many objects and arrays are open at once |
 | `RefuseUnknownFields` | false | An object member that no field of your struct takes is refused. Set it for request bodies |
-| `RefuseNullItems` | false | A `null` in an array whose Go elements cannot be null is refused. Without it, Go makes a 0 or an empty value of the `null` |
+| `RefuseNullItems` | false | A `null` in an array whose Go elements cannot be null is refused, at any depth. Without it, Go makes a 0 or an empty value of the `null`. An element with an `UnmarshalJSON` of its own gets its `null` |
 
 Zero means the default, and there is no value for "no limit". A negative limit fails with `ErrConfig`. Set the limits from what the document can honestly hold, not from what your server can bear.
 
