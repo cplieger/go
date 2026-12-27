@@ -145,8 +145,6 @@ export interface Stream {
 
 /** Host-only controls over a stream; reached through streamInternals, not the public interface. */
 export interface StreamInternals {
-  /** Schedules a revalidate under the single-flight rule, as an effect would. */
-  revalidate(cause: RevalidateCause, full: boolean): void;
   /**
    * For an account change: aborts the in-flight revalidate's signal and drops its answer, a 401
    * included, as stop() does; the run stays owed for the next hello.
@@ -1372,7 +1370,6 @@ export function createStream(opts: StreamOptions): Stream {
     },
   };
   internals.set(stream, {
-    revalidate: schedule,
     abandonRun() {
       abandonRun("stream reset");
     },

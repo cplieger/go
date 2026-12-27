@@ -2,6 +2,11 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
+## A tab that threw on a frame recovers by itself
+
+1. In the shared worker, a tab whose `onFrame` throws now gets a full run of its own (`full: true`), once for each such tab. Before, the first such tab of a connection made the worker run one digest for all tabs, which left a tab behind when another one had taken the frame. Your `revalidate` in the tab must read the state whole when `ctx.full` is true, as it does after an attach.
+2. A tab that goes on throwing gets one run at a time, with the pause of a reconnect between two of them. `frame_rejected` is still reported once for each connection.
+
 ## sse builds on httpserver/v3 v3.0.0-dev.56 and jsonx/v2
 
 1. sse requires httpserver/v3 `v3.0.0-dev.56`, whose `DecodeJSONInto` names each refusal with `DecodeRefusalError`, and `github.com/cplieger/go/jsonx/v2`. Where your code reads an error from `DecodeJSONInto`, take httpserver's steps in [DecodeJSONInto names each refusal with DecodeRefusalError](../../httpserver/docs/migrating.md#decodejsoninto-names-each-refusal-with-decoderefusalerror). The digest and scope endpoints answer the same refusals as before.

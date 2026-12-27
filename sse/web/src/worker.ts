@@ -107,6 +107,15 @@ interface PortEntry {
   owedRun: boolean;
   /** A released run of this port failed; retried at the next hello or stream-level run. */
   retryRun: boolean;
+  /** The runs of its own (perPortFull) this port has not answered yet. */
+  ownRuns: number;
+  /** The tab threw on a frame while it had a run of its own open, which may have read before it. */
+  threwDuringRun: boolean;
+  /** The run due for a frame the tab threw on. */
+  recovery: ReturnType<typeof setTimeout> | null;
+  /** The runs recovery has started without stableMs between two of them, and the last one's start. */
+  recoveries: number;
+  recoveredAt: number;
 }
 
 interface Quorum {
@@ -448,6 +457,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       return;
     }
     entry.expired = true;
+    dropRecovery(entry);
     visibility.detach(entry.tabId);
     online.detach(entry.tabId);
     leaveQuorums(entry);
@@ -481,12 +491,16 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     // This run replaces a pending retry; its own failure sets retryRun again.
     entry.retryRun = false;
     const runId = ++runSeq;
+    entry.ownRuns++;
     quorums.set(runId, {
       pending: new Set([entry]),
       failures: [],
-      resolve: () => undefined,
+      resolve: () => {
+        ownRunEnded(entry);
+      },
       reject: () => {
         entry.retryRun = true;
+        ownRunEnded(entry);
       },
     });
     const state = stream.state();
@@ -503,9 +517,57 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     });
   }
 
+  function ownRunEnded(entry: PortEntry): void {
+    entry.ownRuns--;
+    if (entry.ownRuns === 0 && entry.threwDuringRun) {
+      entry.threwDuringRun = false;
+      recover(entry);
+    }
+  }
+
+  /**
+   * Gives a tab that threw on a frame a full run of its own. The profile has one version map, and
+   * another tab may have recorded the version this one missed, so a digest against the map would
+   * call this tab's state current. A tab that goes on throwing gets one run at a time, on the
+   * reconnect curve, so it cannot read the server's state in a loop.
+   */
+  function recover(entry: PortEntry): void {
+    if (entry.recovery !== null || entry.expired || entries.get(entry.port) !== entry) {
+      return;
+    }
+    if (entry.ownRuns > 0) {
+      entry.threwDuringRun = true;
+      return;
+    }
+    if (now() - entry.recoveredAt > cfg.stableMs) {
+      entry.recoveries = 0;
+    }
+    const spacing =
+      entry.recoveries === 0 ? 0 : Math.min(cfg.capMs, cfg.baseMs * 2 ** (entry.recoveries - 1));
+    entry.recovery = setTimeout(
+      () => {
+        entry.recovery = null;
+        entry.recoveries++;
+        entry.recoveredAt = now();
+        perPortFull(entry);
+      },
+      Math.max(0, entry.recoveredAt + spacing - now()),
+    );
+  }
+
+  /** A port that leaves or expires owes no recovery: repair and attach give it a full run. */
+  function dropRecovery(entry: PortEntry): void {
+    if (entry.recovery !== null) {
+      clearTimeout(entry.recovery);
+      entry.recovery = null;
+    }
+    entry.threwDuringRun = false;
+  }
+
   // A replaced member keeps its fold entry: the new port takes it over without a hidden flip.
   function remove(entry: PortEntry, cause: string, replaced = false): void {
     entries.delete(entry.port);
+    dropRecovery(entry);
     if (entry.tabId !== null) {
       if (byTab.get(entry.tabId) === entry) {
         byTab.delete(entry.tabId);
@@ -660,13 +722,13 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         return;
       }
       case "frame_failed": {
+        // A frame of an earlier connection counts too: a resumed one never sends it again.
         const generation = stream.state().generation;
-        if (message.generation !== generation || lastFrameFailed === generation) {
-          return;
+        if (lastFrameFailed !== generation) {
+          lastFrameFailed = generation;
+          emit({ kind: "frame_rejected", type: "tab", error: message.cursor });
         }
-        lastFrameFailed = generation;
-        emit({ kind: "frame_rejected", type: "tab", error: message.cursor });
-        controls.revalidate("hello", false);
+        recover(entry);
         return;
       }
     }
@@ -728,6 +790,11 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         pendingScopes: [],
         owedRun: false,
         retryRun: false,
+        ownRuns: 0,
+        threwDuringRun: false,
+        recovery: null,
+        recoveries: 0,
+        recoveredAt: 0,
       };
       entries.set(port, entry);
       port.onmessage = (event: MessageEvent) => {
