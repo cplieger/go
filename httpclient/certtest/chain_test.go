@@ -46,7 +46,7 @@ func TestIssue(t *testing.T) {
 	t.Parallel()
 	root := certtest.NewCA(t)
 	here := []net.IP{net.IPv4(127, 0, 0, 1)}
-	expired := &x509.Certificate{IPAddresses: here, NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-time.Hour)}
+	expired := &x509.Certificate{IPAddresses: here, NotAfter: time.Now().Add(-24 * time.Hour)}
 	for name, c := range map[string]struct {
 		leaf    *certtest.Leaf
 		refused func(error) bool
@@ -73,8 +73,14 @@ func TestIssue(t *testing.T) {
 			t.Errorf("a leaf %s: %v", name, err)
 		}
 	}
-	if expired.SerialNumber != nil || expired.KeyUsage != 0 {
+	if expired.SerialNumber != nil || expired.KeyUsage != 0 || !expired.NotBefore.IsZero() {
 		t.Error("Issue changed the caller's template")
+	}
+	later := root.Issue(t, &x509.Certificate{IPAddresses: here, NotBefore: time.Now().Add(24 * time.Hour)})
+	for name, cert := range map[string]*x509.Certificate{"expired": root.Issue(t, expired).Cert, "not yet valid": later.Cert} {
+		if !cert.NotBefore.Before(cert.NotAfter) {
+			t.Errorf("the certificate that is %s runs from %v to %v", name, cert.NotBefore, cert.NotAfter)
+		}
 	}
 }
 

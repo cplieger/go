@@ -228,11 +228,18 @@ func newKey(tb testing.TB, opts []Option) crypto.Signer {
 // draws the serial number tmpl leaves out.
 func sign(tb testing.TB, tmpl, parent *x509.Certificate, public crypto.PublicKey, signer crypto.Signer) *x509.Certificate {
 	tb.Helper()
-	if tmpl.NotBefore.IsZero() {
-		tmpl.NotBefore = time.Now().Add(-time.Hour)
+	from, until := tmpl.NotBefore, tmpl.NotAfter
+	if from.IsZero() {
+		if from = time.Now(); !until.IsZero() && until.Before(from) {
+			from = until
+		}
+		tmpl.NotBefore = from.Add(-time.Hour)
 	}
-	if tmpl.NotAfter.IsZero() {
-		tmpl.NotAfter = time.Now().Add(time.Hour)
+	if until.IsZero() {
+		if until = time.Now(); tmpl.NotBefore.After(until) {
+			until = tmpl.NotBefore
+		}
+		tmpl.NotAfter = until.Add(time.Hour)
 	}
 	if parent == nil {
 		parent = tmpl

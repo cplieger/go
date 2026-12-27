@@ -13,8 +13,8 @@ import (
 )
 
 // CleartextCredentialRisk reports whether a key sent to u would cross a network
-// unencrypted: u is http, and its host is neither this machine nor a name without a
-// dot, such as a container's. It looks at the address alone, not at a proxy on the way.
+// unencrypted: u is http, and its host is neither this machine, as a container names
+// it too, nor a name without a dot, such as another container's. It looks at the address alone, not at a proxy on the way.
 // It is for one warning at the start, which names the setting and what is sent.
 func CleartextCredentialRisk(u *url.URL) bool {
 	if u == nil || !strings.EqualFold(u.Scheme, "http") {
@@ -22,9 +22,10 @@ func CleartextCredentialRisk(u *url.URL) bool {
 	}
 	host := u.Hostname()
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return !ip.IsLoopback()
+		return !ip.IsLoopback() && !ip.IsUnspecified()
 	}
-	return strings.Contains(strings.TrimSuffix(host, "."), ".")
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.Contains(host, ".") && host != "host.docker.internal" && host != "host.containers.internal"
 }
 
 // CredentialConfig is what [CredentialTransport] can change. Its zero value works.
@@ -37,15 +38,16 @@ type CredentialConfig struct {
 	// HeaderTimeout bounds the wait for an answer's headers. Zero means no bound of
 	// its own.
 	HeaderTimeout time.Duration
-	// MaxIdlePerHost is how many idle connections to one host are kept. Zero means
-	// net/http's default, and below zero none.
+	// MaxIdlePerHost is how many idle HTTP/1.1 connections to one host are kept. Zero
+	// means net/http's default, and below zero none.
 	MaxIdlePerHost int
 }
 
 // CredentialTransport returns a [Transport] for requests that carry a key. It speaks
 // TLS 1.2 or later. While Go's HTTP/2 debug log is on, or cannot be ruled out, it
 // speaks HTTP/1.1 only, because that log prints every header of a request, the key
-// included. [ErrNoCertsInPEM] is its only error.
+// included. Do not turn HTTP/2 on again, as golang.org/x/net/http2's
+// ConfigureTransport does. [ErrNoCertsInPEM] is its only error.
 func CredentialTransport(cfg CredentialConfig) (*http.Transport, error) {
 	t := Transport(WithProxy(cfg.Proxy))
 	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -74,9 +76,14 @@ var http2MayLog = sync.OnceValue(func() bool {
 		return true
 	}
 	for entry := range bytes.SplitSeq(env, []byte{0}) {
-		if v, ok := bytes.CutPrefix(entry, []byte("GODEBUG=")); ok && bytes.Contains(v, []byte("http2debug=")) {
+		if v, ok := bytes.CutPrefix(entry, []byte("GODEBUG=")); ok && logsHTTP2(string(v)) {
 			return true
 		}
 	}
-	return strings.Contains(os.Getenv("GODEBUG"), "http2debug=")
+	return logsHTTP2(os.Getenv("GODEBUG"))
 })
+
+// logsHTTP2 reads a GODEBUG value as net/http's HTTP/2 does.
+func logsHTTP2(godebug string) bool {
+	return strings.Contains(godebug, "http2debug=1") || strings.Contains(godebug, "http2debug=2")
+}

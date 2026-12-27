@@ -20,22 +20,27 @@ import (
 func TestCleartextCredentialRisk(t *testing.T) {
 	t.Parallel()
 	for raw, want := range map[string]bool{
-		"http://nas.example:8989":      true,
-		"HTTP://nas.example":           true,
-		"http://192.0.2.1:32400":       true,
-		"http://[2001:db8::1]:32400":   true,
-		"http://localhost.example":     true,
-		"http://127.0.0.1.nas.example": true,
-		"https://nas.example":          false,
-		"http://localhost:32400":       false,
-		"http://127.0.0.2":             false,
-		"http://[::1]:80":              false,
-		"http://[::ffff:127.0.0.1]:80": false,
-		"http://localhost.:32400":      false,
-		"http://plex:32400":            false,
-		"http:///path":                 false,
-		"unix:///run/app.sock":         false,
-		"":                             false,
+		"http://nas.example:8989":           true,
+		"HTTP://nas.example":                true,
+		"http://192.0.2.1:32400":            true,
+		"http://[2001:db8::1]:32400":        true,
+		"http://localhost.example":          true,
+		"http://127.0.0.1.nas.example":      true,
+		"https://nas.example":               false,
+		"http://localhost:32400":            false,
+		"http://127.0.0.2":                  false,
+		"http://[::1]:80":                   false,
+		"http://[::ffff:127.0.0.1]:80":      false,
+		"http://localhost.:32400":           false,
+		"http://0.0.0.0:32400":              false,
+		"http://[::]:32400":                 false,
+		"http://Host.Docker.Internal:32400": false,
+		"http://host.containers.internal":   false,
+		"http://nas.internal":               true,
+		"http://plex:32400":                 false,
+		"http:///path":                      false,
+		"unix:///run/app.sock":              false,
+		"":                                  false,
 	} {
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -91,8 +96,12 @@ func TestCredentialTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tr.CloseIdleConnections()
-	if seen, err := askWithKey(t, tr, srv.URL); err != nil || seen != "HTTP/2.0 k3y-of-the-test" {
-		t.Errorf("the server saw %q, %v; want the key over HTTP/2", seen, err)
+	want := "HTTP/2.0 k3y-of-the-test"
+	if strings.Contains(os.Getenv("GODEBUG"), "http2debug=") {
+		want = "HTTP/1.1 k3y-of-the-test"
+	}
+	if seen, err := askWithKey(t, tr, srv.URL); err != nil || seen != want {
+		t.Errorf("the server saw %q, %v; want %q", seen, err, want)
 	}
 	if tr.ResponseHeaderTimeout != time.Minute || tr.MaxIdleConnsPerHost != 7 || tr.Proxy != nil {
 		t.Errorf("HeaderTimeout %v, MaxIdlePerHost %d, a proxy %v", tr.ResponseHeaderTimeout, tr.MaxIdleConnsPerHost, tr.Proxy != nil)

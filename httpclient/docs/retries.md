@@ -203,7 +203,7 @@ for {
 }
 ```
 
-`Next` returns a random wait between half and all of the step, so that clients which failed together do not come back together. Its zero value goes from a second to a minute. In a test, set `Spread` to a function that returns the step, and each wait is exact.
+`Next` returns a random wait between half and all of the step, so that clients which failed together do not come back together. The zero value of `Backoff` goes from a second to a minute. In a test, set `Spread` to a function that returns the step, and each wait is exact.
 
 The parts it is made of:
 
