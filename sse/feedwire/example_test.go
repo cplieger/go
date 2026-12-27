@@ -21,7 +21,7 @@ func ExampleEncodeChanged() {
 
 func ExampleEncodeListening() {
 	data, err := feedwire.EncodeListening(feedwire.Listening{
-		Wire: "3f9a0c1d2e4b5a67",
+		Wire: "3.4",
 		Sources: []feedwire.ListeningSource{{
 			Source: "store",
 			Epoch:  "9f2c4e1a7b3d5f60819a2b3c4d5e6f70",
@@ -30,16 +30,16 @@ func ExampleEncodeListening() {
 	})
 	fmt.Println(string(data), err)
 	// Output:
-	// {"feed":1,"wire":"3f9a0c1d2e4b5a67","sources":[{"source":"store","epoch":"9f2c4e1a7b3d5f60819a2b3c4d5e6f70","floors":{"budgets":1101,"runs":1230}}]} <nil>
+	// {"feed":2,"wire":"3.4","sources":[{"source":"store","epoch":"9f2c4e1a7b3d5f60819a2b3c4d5e6f70","floors":{"budgets":1101,"runs":1230}}]} <nil>
 }
 
 func ExampleDecodeListening_otherFormat() {
-	data := []byte(`{"feed":2,"wire":"3f9a0c1d2e4b5a67","views":[]}`)
+	data := []byte(`{"feed":3,"wire":"3.4","views":[]}`)
 	_, err := feedwire.DecodeListening(data)
 	frozen, _ := feedwire.PeekListening(data)
 	fmt.Println(errors.Is(err, feedwire.ErrOtherFormat), frozen.Feed, frozen.Wire)
 	// Output:
-	// true 2 3f9a0c1d2e4b5a67
+	// true 3 3.4
 }
 
 func ExampleFormatPosition() {

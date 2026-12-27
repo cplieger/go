@@ -25,7 +25,7 @@ func TestReferenceMarkdownEscaping(t *testing.T) {
 	jobs := []string{"paths", "/api/jobs", "post"}
 	refAt(d, jobs...)["summary"] = "<script>alert(1)</script>"
 	refAt(d, jobs...)["description"] = "Starts a job, see <https://x.example/a?b=1&c=2>.\n\n```sh\necho ```` x\n```"
-	refAt(d, append(jobs, "responses", "400", "x-error-codes", "bad_body")...)["remediation"] = `"><img src=x onerror=1> See https://x.example, www.example.com or admin@example.com; a|b.`
+	refAt(d, "x-error-codes", "bad_body")["remediation"] = `"><img src=x onerror=1> See https://x.example, www.example.com or admin@example.com; a|b.`
 	refAt(d, append(jobs, "parameters", "Idempotency-Key", "schema")...)["pattern"] = "a|b"
 	refAt(d, "paths", "/api/users/register", "post", "parameters", "Account-Expect")["description"] = "<style>"
 	refAt(d, "components", "schemas", "RangeUnit")["enum"] = []any{"a`|b", "javascript:x"}
@@ -37,7 +37,7 @@ func TestReferenceMarkdownEscaping(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"# \\</title\\>\\<style\\> 1.0.0\n",
+		"# \\</title\\>\\<style\\> 1.0\n",
 		"\n\\<script\\>alert(1)\\</script\\>\n",
 		"\nStarts a job, see <https://x.example/a?b=1&c=2>.\n",
 		"\n`````sh\necho ```` x\n`````\n",

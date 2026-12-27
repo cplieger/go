@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/httpcache"
+	"github.com/cplieger/go/httpcache/v2"
 )
 
 func TestConcurrentReadsKeepTheCacheConsistent(t *testing.T) {

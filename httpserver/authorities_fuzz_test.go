@@ -3,11 +3,12 @@ package httpserver
 import (
 	"slices"
 	"testing"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // FuzzNewAuthorities holds the stored origin to the grammar's fixed point: fed
-// back, it is admitted and stored unchanged, and CrossOrigin's origin parser
-// reads it as the browser serialisation of the same scheme, host and port.
+// back, it is admitted and stored unchanged, and it reads as a browser writes it.
 func FuzzNewAuthorities(f *testing.F) {
 	for _, s := range []string{
 		"https://name", "https://NAME:443", "https://name:8443/x?y", "https://[2001:DB8::0001]",
@@ -33,20 +34,8 @@ func FuzzNewAuthorities(f *testing.F) {
 		if len(r2.Aliases) != 0 || !slices.Equal(again.originList(), []string{stored}) {
 			t.Fatalf("%q stored %q, which fed back as an alias gives %v refused %v", entry, stored, again.originList(), r2.Aliases)
 		}
-		o, ok := parseOrigin(stored)
-		if !ok || o.scheme != "https" {
-			t.Fatalf("parseOrigin(%q) = %+v, %v", stored, o, ok)
-		}
-		port := ":" + o.port
-		if o.port == "443" {
-			port = ""
-		}
-		host := o.host
-		if e := again.entries[0]; e.ip.Is6() {
-			host = "[" + host + "]"
-		}
-		if "https://"+host+port != stored {
-			t.Fatalf("parseOrigin(%q) = %+v, which serialises otherwise", stored, o)
+		if o, err := urlform.ParseOrigin(stored); err != nil || o.String() != stored {
+			t.Fatalf("ParseOrigin(%q) = %v, %v, want the same text", stored, o, err)
 		}
 	})
 }

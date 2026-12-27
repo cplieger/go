@@ -2,6 +2,23 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
+## A feed's `listening` frame carries the version of the API as a number
+
+httpwire's `Wire-Version` is a number such as `3.4` from [its version numbers](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint) on, and `wire` in a `listening` frame is the same number. Take both versions in one update.
+
+1. Set `feedwire.Listening.Wire` to the table's version, `api.Table().Version.String()`, where you set `httpwire.WireVersion(doc)`. `EncodeListening` refuses any other text.
+2. In `onWire`, compare with `apiVersionServes` from `@cplieger/httpwire`, and ask for a reload only when the server no longer serves the page. A page used to ask for one after every change of the document.
+3. The feed's format is now 2 (`feedwire.Version` and `FEED_VERSION`). Regenerate the client's constants and take this module and `@cplieger/sse` at one version, else `createFeed` throws `FeedVersionMismatch`.
+4. Server and page update together. A page of the version before does not know the new form: it reads such a frame as damaged and connects again, so say in the release note that an open page has to be reloaded by hand.
+
+## A page that threw on a frame reads its state in full
+
+1. A page whose `onFrame` throws now gets a full run (`ctx.full` is true). Before, it got a digest, which can call the page's state current when the version of the missed frame was already recorded. Your `revalidate` must read the state whole when `ctx.full` is true, as it does after an attach.
+2. In the shared worker only the tabs that threw are asked, and every one of them is. Before, the first such tab of a connection made the worker run one digest for all tabs, which left a tab behind when another one had taken the frame. Your host's `revalidate(ctx, tabs)` runs as before, and `tabs` holds those tabs only.
+3. A page that goes on throwing reads on the reconnect curve, one run at a time. A run that fails or times out is retried on that curve, and the connection stays open. In the shared worker `frame_rejected` is reported at most once for each connection.
+4. A tab that answers a shared run as failed, or does not answer it in time, is asked again for its whole state. Before, the version another tab had recorded in that run could keep it behind.
+5. A tab's open run is aborted when the tab calls `reset` or `detach`, loses its worker, or when the worker gives the run up. At `revalidateTimeoutMs` it is answered as failed even where your body ignores the signal.
+
 ## sse builds on httpserver/v3 v3.0.0-dev.56 and jsonx/v2
 
 1. sse requires httpserver/v3 `v3.0.0-dev.56`, whose `DecodeJSONInto` names each refusal with `DecodeRefusalError`, and `github.com/cplieger/go/jsonx/v2`. Where your code reads an error from `DecodeJSONInto`, take httpserver's steps in [DecodeJSONInto names each refusal with DecodeRefusalError](../../httpserver/docs/migrating.md#decodejsoninto-names-each-refusal-with-decoderefusalerror). The digest and scope endpoints answer the same refusals as before.

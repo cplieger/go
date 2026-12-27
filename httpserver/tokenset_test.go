@@ -8,7 +8,16 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/masked"
 )
+
+func secrets(texts ...string) []masked.Secret {
+	all := make([]masked.Secret, len(texts))
+	for i, text := range texts {
+		all[i] = masked.NewSecret(text)
+	}
+	return all
+}
 
 func TestNewTokenSet_dropsBadEntries(t *testing.T) {
 	secret := "s3cr3t-token-value"
@@ -35,7 +44,7 @@ func TestNewTokenSet_dropsBadEntries(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			set, refused := httpserver.NewTokenSet(tc.in)
+			set, refused := httpserver.NewTokenSet(secrets(tc.in...))
 			if !slices.Equal(refused.Positions, tc.refused) {
 				t.Errorf("Positions = %v, want %v", refused.Positions, tc.refused)
 			}
@@ -56,7 +65,7 @@ func TestNewTokenSet_dropsBadEntries(t *testing.T) {
 
 func TestNewTokenSet_sinceIsUTCWholeSeconds(t *testing.T) {
 	before := time.Now().UTC().Truncate(time.Second)
-	_, refused := httpserver.NewTokenSet([]string{""})
+	_, refused := httpserver.NewTokenSet(secrets(""))
 	after := time.Now()
 	if refused.Since.Location() != time.UTC {
 		t.Errorf("Since location = %v, want UTC", refused.Since.Location())
@@ -74,7 +83,7 @@ func TestNewTokenSet_sinceIsUTCWholeSeconds(t *testing.T) {
 // the dropped values, or presenting nothing.
 func TestNewTokenSet_emptyResultRefusesEverySender(t *testing.T) {
 	in := []string{"", " padded-token", "padded-token\n"}
-	set, refused := httpserver.NewTokenSet(in)
+	set, refused := httpserver.NewTokenSet(secrets(in...))
 	if !slices.Equal(refused.Positions, []int{0, 1, 2}) {
 		t.Errorf("Positions = %v, want [0 1 2]", refused.Positions)
 	}
@@ -86,7 +95,7 @@ func TestNewTokenSet_emptyResultRefusesEverySender(t *testing.T) {
 }
 
 func TestTokenSet_Match(t *testing.T) {
-	set, refused := httpserver.NewTokenSet([]string{"alpha-token", "bravo-token", strings.Repeat("c", httpserver.MaxTokenBytes)})
+	set, refused := httpserver.NewTokenSet(secrets("alpha-token", "bravo-token", strings.Repeat("c", httpserver.MaxTokenBytes)))
 	if refused.Positions != nil {
 		t.Fatalf("Positions = %v, want none", refused.Positions)
 	}
@@ -125,7 +134,7 @@ func TestTokenSet_zeroMatchesNothing(t *testing.T) {
 }
 
 func TestTokenSet_comparesEveryDigest(t *testing.T) {
-	set, _ := httpserver.NewTokenSet([]string{"alpha-token", "", "bravo-token", "charlie-token", "delta-token"})
+	set, _ := httpserver.NewTokenSet(secrets("alpha-token", "", "bravo-token", "charlie-token", "delta-token"))
 	calls, restore := httpserver.CountDigestCompares()
 	t.Cleanup(restore)
 	for _, presented := range []string{"alpha-token", "delta-token", "no-such-token"} {
@@ -147,7 +156,7 @@ func FuzzTokenSet_matchesOnlyItsOwn(f *testing.F) {
 		f.Add(seed)
 	}
 	configured := []string{"alpha-token", "", "bravo-token"}
-	set, _ := httpserver.NewTokenSet(configured)
+	set, _ := httpserver.NewTokenSet(secrets(configured...))
 	f.Fuzz(func(t *testing.T, presented string) {
 		index, ok := set.Match(presented)
 		want := -1
@@ -174,7 +183,7 @@ func FuzzNewTokenSet_keepsEveryOtherEntry(f *testing.F) {
 	f.Add("\u00a0x", "x\u2003", "x")
 	f.Fuzz(func(t *testing.T, a, b, c string) {
 		in := []string{a, b, c}
-		set, refused := httpserver.NewTokenSet(in)
+		set, refused := httpserver.NewTokenSet(secrets(in...))
 		if !slices.IsSorted(refused.Positions) {
 			t.Fatalf("Positions = %v, want ascending", refused.Positions)
 		}

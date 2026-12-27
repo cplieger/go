@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/urlform"
 )
 
 // CanonicalHost parses a Host header value or an allowlist entry into the key
@@ -17,9 +18,7 @@ import (
 // and an IP literal in net.IP's spelling. It is idempotent, and returns "" for
 // anything that is not a well-formed RFC 3986 authority, never repairing one,
 // since a repair maps distinct wire values onto an allowed key. The fold is
-// ASCII-only: strings.ToLower maps U+212A and U+0130 to "k" and "i". ssrf's
-// numeric-IPv4 check refuses dotted hex, which this accepts as a name; the two
-// answer different questions and stay separate.
+// ASCII-only: strings.ToLower maps U+212A and U+0130 to "k" and "i".
 func CanonicalHost(hostport string) string {
 	if ip := net.ParseIP(hostport); ip != nil {
 		return ip.String() // bare IPv4/IPv6 literal
@@ -38,7 +37,7 @@ func CanonicalHost(hostport string) string {
 	if ip := net.ParseIP(host); ip != nil {
 		return ip.String() // IPv4 that carried a port or a trailing dot
 	}
-	if !validHostname(host) {
+	if urlform.CheckHostname(host) != "" {
 		return ""
 	}
 	return host
@@ -107,38 +106,12 @@ func validPort(port string) bool {
 	return n <= 65535
 }
 
-// validHostname reports whether a lowercased, port- and dot-stripped candidate
-// is an acceptable DNS name: non-empty ASCII labels of letters, digits,
-// hyphens, and underscores, each at most 63 bytes. An all-numeric dotted
-// candidate is rejected — it reaches here only because net.ParseIP refused it,
-// and an IPv4-looking string that Go will not parse (leading zeros, five
-// octets) is a configuration error, not a hostname.
-func validHostname(host string) bool {
-	nonNumeric := false
-	for label := range strings.SplitSeq(host, ".") {
-		if label == "" || len(label) > 63 {
-			return false
-		}
-		for i := range len(label) {
-			switch c := label[i]; {
-			case c >= '0' && c <= '9':
-			case c >= 'a' && c <= 'z', c == '-', c == '_':
-				nonNumeric = true
-			default:
-				return false
-			}
-		}
-	}
-	return nonNumeric
-}
-
 // HostAllowlistOption configures a HostPolicy built by ParseHostSetting.
 type HostAllowlistOption func(*hostPolicyConfig)
 
 // hostPolicyConfig holds resolved HostPolicy configuration.
 type hostPolicyConfig struct {
 	logger         *slog.Logger
-	responder      ErrorResponder
 	source         *hostSource
 	loopbackExempt bool
 	directHosts    bool
@@ -157,14 +130,11 @@ const (
 	hostRefusalMsg  string       = "host not allowed"
 )
 
-// WithLoopbackExempt selects whether a request from this host's own network
-// stack bypasses the allowlist: a socket peer and Host that are both loopback,
-// or a peer at the connection's own local address with that address as Host
-// (the probe of a service bound to one non-loopback address). It keeps a
-// container healthcheck or in-container client working under an allowlist of
-// browser hostnames; neither a rebinding request (the attacker's name in Host)
-// nor a remote peer can pass. False, the default, is the same as leaving it
-// out, and options are last-wins.
+// WithLoopbackExempt selects whether a request that LoopbackRequest admits
+// bypasses the allowlist. It keeps a container healthcheck or in-container
+// client working under an allowlist of browser hostnames. A service bound to one
+// address that is not loopback lists that address for its own probe. False, the
+// default, is the same as leaving it out, and options are last-wins.
 func WithLoopbackExempt(exempt bool) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.loopbackExempt = exempt }
 }
@@ -176,19 +146,6 @@ func WithLoopbackExempt(exempt bool) HostAllowlistOption {
 // same as leaving it out, and options are last-wins.
 func WithDirectHosts(admit bool) HostAllowlistOption {
 	return func(c *hostPolicyConfig) { c.directHosts = admit }
-}
-
-// WithHostResponder sets the ErrorResponder that writes Middleware's refusal,
-// in place of WriteError's envelope with the setting's remediation: it
-// receives 403, host_not_allowed and "host not allowed", so an application's
-// catalog writes the body, its sentence taken from HostRefusalSpecs. A nil fn
-// keeps the default.
-func WithHostResponder(fn ErrorResponder) HostAllowlistOption {
-	return func(c *hostPolicyConfig) {
-		if fn != nil {
-			c.responder = fn
-		}
-	}
 }
 
 // hostSource is the second place a policy admits hosts from.
@@ -236,7 +193,6 @@ const localhostName = "localhost"
 type HostPolicy struct {
 	allowed        map[string]struct{}
 	logger         *slog.Logger
-	responder      ErrorResponder
 	remediation    string // "" keeps CodeSpecs' sentence
 	loopbackExempt bool
 	directHosts    bool
@@ -289,7 +245,7 @@ func SplitHostSetting(value string) []string {
 // HostRefusalSpecs returns host_not_allowed's errcode.Spec, in CodeSpecs'
 // shape, with the remediation a policy ParseHostSetting builds over setting
 // and opts answers, for an application catalog that writes the refusal
-// (WithHostResponder, OpsConfig.Errors). A blank setting keeps CodeSpecs'
+// (Middleware, OpsConfig.Errors). A blank setting keeps CodeSpecs'
 // sentence.
 func HostRefusalSpecs(setting string, opts ...HostAllowlistOption) map[errcode.Code]errcode.Spec {
 	spec := codeSpecs[hostRefusalCode]
@@ -328,7 +284,6 @@ func newHostPolicy(c *hostPolicyConfig) *HostPolicy {
 	return &HostPolicy{
 		allowed:        make(map[string]struct{}),
 		logger:         c.logger,
-		responder:      c.responder,
 		loopbackExempt: c.loopbackExempt,
 		directHosts:    c.directHosts,
 		active:         true,
@@ -372,8 +327,8 @@ func (p *HostPolicy) Size() int {
 // Allows reports whether the request is admitted. A nil policy admits every
 // request. Any other admits a request only when its Host is in the allowlist,
 // when WithDirectHosts is on and the Host is an IP address or localhost,
-// or, when WithLoopbackExempt is on, when the request is local by
-// LoopbackRequest's rule. r.Host is the only host value consulted;
+// or, when WithLoopbackExempt is on, when LoopbackRequest admits the request.
+// r.Host is the only host value consulted;
 // X-Forwarded-Host is client-controlled and ignored. A malformed Host, a bare
 // IPv6 address included, never matches.
 func (p *HostPolicy) Allows(r *http.Request) bool {
@@ -386,7 +341,7 @@ func (p *HostPolicy) Allows(r *http.Request) bool {
 // admits applies p's rule to r whether or not p is active.
 func (p *HostPolicy) admits(r *http.Request) bool {
 	host := wireAuthority(r.Host)
-	return p.listsHost(r.Host, host) || p.loopbackExempt && localRequest(r, host)
+	return p.listsHost(r.Host, host) || p.loopbackExempt && overLoopback(r, host)
 }
 
 // listsHost reports whether p names hostport, canonicalized as canon, by its
@@ -394,18 +349,25 @@ func (p *HostPolicy) admits(r *http.Request) bool {
 // out WithLoopbackExempt, which admits by the socket peer rather than a name.
 func (p *HostPolicy) listsHost(hostport, canon string) bool {
 	_, ok := p.allowed[canon]
-	return ok || p.directHosts && (canon == localhostName || ipLiteralHost(hostport, canon))
+	return ok || p.directHosts && directHost(hostport, canon)
+}
+
+// directHost reports whether hostport, canonicalized as canon, is an IP
+// address or localhost, which no DNS record of a stranger answers for.
+func directHost(hostport, canon string) bool {
+	return canon == localhostName || ipLiteralHost(hostport, canon)
 }
 
 // Middleware returns the allowlist as httpserver middleware. A nil policy
 // returns the next handler unwrapped, the "off" contract RateLimiter and
 // RouteTimeout share. Any other answers a disallowed Host with 403
-// host_not_allowed through its responder (WithHostResponder), else WriteError's
-// envelope with the policy's remediation, and logs LogRefusal's line. Put it
+// host_not_allowed through errs, which gets "host not allowed" and can take its
+// sentence from HostRefusalSpecs, or for a nil errs with WriteError's envelope and
+// the policy's remediation, and logs LogRefusal's line. Put it
 // outermost among request-authorization middleware: a DNS-rebinding request
 // makes Origin and Host agree, so only the exact-Host check breaks it
 // (CWE-346).
-func (p *HostPolicy) Middleware() Middleware {
+func (p *HostPolicy) Middleware(errs ErrorResponder) Middleware {
 	if p == nil || !p.active {
 		return func(next http.Handler) http.Handler { return next }
 	}
@@ -416,7 +378,7 @@ func (p *HostPolicy) Middleware() Middleware {
 				return
 			}
 			p.LogRefusal(r)
-			p.refuse(w, r, p.responder)
+			p.refuse(w, r, errs)
 		})
 	}
 }
@@ -433,37 +395,20 @@ func (p *HostPolicy) refuse(w http.ResponseWriter, r *http.Request, errs ErrorRe
 	WriteErrorBody(w, http.StatusForbidden, body)
 }
 
-// LoopbackRequest reports whether r came from this host's own network stack:
-// its socket peer is loopback and its Host names the local host, or its peer is
-// the connection's own local address and its Host is that address. Both legs
-// must hold, and each fails closed on a malformed value. It reads r.RemoteAddr,
-// r.Host and the local address http.Server records, never a forwarded header.
-// It decides admission only, for a loopback-only route. Unlike HostPolicy,
-// whose allowlist admits a remote caller sending an allowed Host such as
-// localhost, nothing outside this host can satisfy it.
+// LoopbackRequest reports whether r came over this host's loopback interface:
+// its socket peer is loopback and its Host names the local host. Both legs must
+// hold, and each fails closed on a malformed value. It reads r.RemoteAddr and
+// r.Host, never a forwarded header. It says who connected, not who asked: a
+// proxy or sidecar that dials this server over loopback passes for all its
+// clients, which only authentication tells apart.
 func LoopbackRequest(r *http.Request) bool {
-	return localRequest(r, wireAuthority(r.Host))
+	return overLoopback(r, wireAuthority(r.Host))
 }
 
-// localRequest reports whether r came from this host's own network stack and
-// names the address it reached: a loopback peer whose Host is the local host,
-// or a peer at the connection's own local address whose Host is that address
-// (the probe of a service bound to one non-loopback address). No remote peer
-// can hold the server's own address: the handshake's reply to it never leaves
-// the host. canon is wireAuthority(r.Host).
-func localRequest(r *http.Request, canon string) bool {
+// overLoopback is LoopbackRequest with canon, wireAuthority(r.Host).
+func overLoopback(r *http.Request, canon string) bool {
 	peer, ok := peerAddr(r.RemoteAddr)
-	if !ok {
-		return false
-	}
-	if peer.IsLoopback() {
-		return isLoopbackHost(canon)
-	}
-	if peer != listenerAddr(r) {
-		return false
-	}
-	host, err := netip.ParseAddr(canon)
-	return err == nil && host == peer
+	return ok && peer.IsLoopback() && isLoopbackHost(canon)
 }
 
 // isLoopbackHost reports whether a CanonicalHost-normalized value names the
@@ -493,18 +438,6 @@ func peerAddr(remoteAddr string) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return a.Unmap(), true
-}
-
-// listenerAddr is the local address http.Server records under
-// LocalAddrContextKey, or the zero Addr when there is no TCP one or it is
-// unspecified, which no peer matches.
-func listenerAddr(r *http.Request) netip.Addr {
-	ta, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
-	a := ta.AddrPort().Addr().Unmap()
-	if a.IsUnspecified() {
-		return netip.Addr{}
-	}
-	return a
 }
 
 // LogRefusal writes the Warn line Middleware writes for a refused Host, for a

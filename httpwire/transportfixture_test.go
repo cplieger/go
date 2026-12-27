@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -598,7 +597,7 @@ func (s *transportServer) bindings() []httpwire.Binding {
 		httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[transportNudge], error) {
 			return transportStatus[transportNudge](s)
 		}),
-		httpwire.BindProducer("session.change", func(w http.ResponseWriter, r *http.Request) error {
+		httpwire.BindProducer("session.change", func(w http.ResponseWriter, r *http.Request, _ httpwire.Call[noP, noQ, transportHint, noH]) error {
 			if e := s.refusal(); e != nil {
 				s.cat.WriteError(w, r, e)
 				return nil
@@ -613,7 +612,7 @@ func (s *transportServer) bindings() []httpwire.Binding {
 			w.Header().Set("Content-Type", "application/json")
 			return json.NewEncoder(w).Encode(v)
 		}),
-		httpwire.BindProducer("files.get", func(w http.ResponseWriter, r *http.Request) error {
+		httpwire.BindProducer("files.get", func(w http.ResponseWriter, r *http.Request, _ httpwire.Call[transportID, noQ, noB, noH]) error {
 			if e := s.refusal(); e != nil {
 				s.cat.WriteError(w, r, e)
 				return nil
@@ -650,7 +649,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return api, httpwire.WireVersion(doc)
+	return api, "1.0"
 }
 
 // sendCase sends the case's request with the document's Wire-Version in
@@ -720,8 +719,6 @@ func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder,
 	return sendCase(api, c, version, nil, 0), version
 }
 
-var wireVersionGrammar = regexp.MustCompile(`^[0-9a-f]{16}$`)
-
 // notServed are the fixture's refusals the binder this file runs never
 // writes, each with why; a client still meets each from another writer.
 var notServed = map[string]string{
@@ -736,7 +733,7 @@ var notServed = map[string]string{
 // fixture's own, laid over the server's answer, so they are not compared.
 func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	f, _ := readTransport(t)
-	if !wireVersionGrammar.MatchString(f.WireVersion) {
+	if _, ok := httpwire.ParseAPIVersion(f.WireVersion); !ok {
 		t.Fatalf("the fixture's wireVersion %q is not a Wire-Version", f.WireVersion)
 	}
 	cat := newCatalog(t)

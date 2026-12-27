@@ -1,10 +1,14 @@
 # go
 
+This README may describe changes that are not released yet. For the newest stable release, follow the [README on the `main` branch](https://github.com/cplieger/go/blob/main/README.md).
+
 These are the general-purpose Go libraries the cplieger projects build on, one Go module per directory. Each module has its own version, its own tags (`<module>/vX.Y.Z`) and its own README, and you import it by its directory, with `/vN` added from major 2 (each module's README gives its exact `go get` line):
 
 ```sh
 go get github.com/cplieger/go/<module>@latest
 ```
+
+`@latest` installs the newest stable release of a module, or its newest test version while the module has no stable release.
 
 A module with a TypeScript half keeps it in `<module>/web` and publishes it to npm and JSR as `@cplieger/<module>`, at the module's version.
 
@@ -60,7 +64,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`sqlitestore`](sqlitestore) | Keeps your Go app's data in SQLite files that survive power cuts, failing disks and updates, with backups made while the app runs. |
 | [`filesafe`](filesafe) | Writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file. |
 | [`keylock`](keylock) | Gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs. |
-| [`kirocli`](kirocli) | Lets your Go app read kiro-cli's session store and find kiro-cli's data and runtime directories, with one session id check that every path passes through. |
+| [`kirocli`](kirocli) | Lets your Go app read kiro-cli's session store, find kiro-cli's data and runtime directories, and start kiro-cli's engine with faster Node.js flags. |
 | [`systembin`](systembin) | Runs the binaries baked into your Go app's container image from `/usr/bin` or `/bin`, never from a writable directory earlier on `PATH`. |
 
 ### Code generation

@@ -15,7 +15,7 @@ import (
 	"github.com/cplieger/go/sse/v3/ssetest"
 )
 
-const feedWire = "0123456789abcdef"
+const feedWire = "3.4"
 
 // newFeedSession creates a session with a logged store (runs, budgets) at rev
 // 100 and an unlogged live (queue) at rev 7, and returns its id.
@@ -30,6 +30,16 @@ func newFeedSession(t *testing.T, base string) string {
 		t.Fatalf("create session = %d %+v, want 200 with an id and the wire", status, resp)
 	}
 	return resp.ID
+}
+
+// The fixture takes no wire its own encoder refuses.
+func TestFeedSessionRefusesAWireTheEncoderRefuses(t *testing.T) {
+	_, base := fixtureServer(t)
+	for _, wire := range []string{"3.04", "1000000.0", "0123456789abcdef"} {
+		if status := post(t, base+"/control/feed/sessions", `{"wire":"`+wire+`","sources":[{"name":"store","kinds":["runs"],"rev":1}]}`, nil, nil); status != http.StatusBadRequest {
+			t.Errorf("a session with wire %q = %d, want 400", wire, status)
+		}
+	}
 }
 
 func feedControl(t *testing.T, base, id, verb, body string, out any) {
@@ -372,12 +382,12 @@ func TestFeedNewerBuildAndFormat(t *testing.T) {
 	if len(l.Sources) != 3 || l.Sources[0].Floors["zz_newer_kind"] != 1 || l.Sources[2].Source != "zz_newer_source" {
 		t.Errorf("listening = %+v, want an extra kind on store and an extra source", l)
 	}
-	feedControl(t, base, id, "format", `{"feed":2}`, nil)
+	feedControl(t, base, id, "format", `{"feed":3}`, nil)
 	ff2, _ := openFeed(t, base, id, nil)
 	data := []byte(nextFrame(t, ff2, "listening").Data)
 	frozen, err := feedwire.PeekListening(data)
-	if err != nil || frozen != (feedwire.Frozen{Feed: 2, Wire: feedWire}) {
-		t.Errorf("frozen = %+v (%v), want feed 2 and the wire", frozen, err)
+	if err != nil || frozen != (feedwire.Frozen{Feed: 3, Wire: feedWire}) {
+		t.Errorf("frozen = %+v (%v), want feed 3 and the wire", frozen, err)
 	}
 	if _, err := feedwire.DecodeListening(data); !errors.Is(err, feedwire.ErrOtherFormat) {
 		t.Errorf("decode = %v, want ErrOtherFormat", err)

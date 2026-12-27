@@ -1215,7 +1215,7 @@ func TestWithProbeLogLevel_refusedHostStillWarns(t *testing.T) {
 	if len(invalid) != 0 {
 		t.Fatalf("invalid allowlist entries: %v", invalid)
 	}
-	h := httpserver.Chain(okHandler(), httpserver.Logging(httpserver.WithLogger(l), httpserver.WithProbeLogLevel("/healthz")), policy.Middleware())
+	h := httpserver.Chain(okHandler(), httpserver.Logging(httpserver.WithLogger(l), httpserver.WithProbeLogLevel("/healthz")), policy.Middleware(nil))
 	if rec := serve(h, http.MethodGet, "/healthz", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("a probe from a host outside the allowlist = %d, want 403", rec.Code)
 	}

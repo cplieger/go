@@ -1,4 +1,4 @@
-/** The header every answer carries the API's wire version in; a write naming another answers `wire_mismatch`. */
+/** The header every answer carries the API's version in; a write built for a version the API does not serve answers `wire_mismatch`. */
 export const WIRE_VERSION_HEADER = "Wire-Version";
 /**
  * The header a client sends as `?1` on a read it starts on its own, such as the change feed's

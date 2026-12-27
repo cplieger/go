@@ -221,7 +221,7 @@ func TestAMarkSetBeforeTheRowIsDropped(t *testing.T) {
 	c, calls, rec := auditCase(t, session, notOwned)
 	c.opts["guard"] = httpwire.WithGuard(markingGuard{auditingGuard{calls: calls, rec: rec}, rec.Header()})
 	catalog := c.tb.Catalog
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		catalog.WriteError(discardWriter{http.Header{}}, r, &httpwire.Error{Code: codeNotOwned, Message: "discarded"})
 		catalog.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "another caller started the job"})
 		return nil
@@ -282,7 +282,7 @@ func TestADiscardedRefusalLeavesNoMark(t *testing.T) {
 func TestTheHeldLastByteCarriesNoMark(t *testing.T) {
 	c, calls, rec := auditCase(t, session, notOwned)
 	catalog := c.tb.Catalog
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Length", "2")
 		_, _ = w.Write([]byte("PK"))
@@ -415,7 +415,7 @@ func TestEveryBoundaryMeetsTheMarksRule(t *testing.T) {
 			t.Run(fx.name+" "+b.name, func(t *testing.T) {
 				c, calls, rec := auditCase(t, session, notOwned)
 				catalog := c.tb.Catalog
-				c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+				c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 					if b.before != nil {
 						b.before(w)
 					}

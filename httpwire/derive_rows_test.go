@@ -55,24 +55,36 @@ type listByPointer struct {
 	*httpwire.List[job]
 }
 
-// Derive refuses an answer reaching List through a pointer, since the
-// bounds a page is held to read the value itself.
+// namedJob is a pointer under a name of its own.
+type namedJob *job
+
+// Derive refuses an answer that is a pointer, whose nil would answer null,
+// and one reaching List through a pointer, since the bounds a page is held
+// to read the value itself.
 func TestDeriveRefusesAPointerAnswer(t *testing.T) {
-	for name, typ := range map[string]reflect.Type{
-		"an embedded pointer":       reflect.TypeFor[listByPointer](),
-		"a pointer to a List":       reflect.TypeFor[*httpwire.List[job]](),
-		"a pointer to a plain type": nil,
+	const null = "is a pointer, whose nil would answer null, which the document does not allow; declare "
+	for name, tc := range map[string]struct {
+		typ  reflect.Type
+		want string
+	}{
+		"an embedded pointer":       {reflect.TypeFor[listByPointer](), "embedded through a pointer"},
+		"a pointer to a List":       {reflect.TypeFor[*httpwire.List[job]](), null + "httpwire.List["},
+		"a pointer to a plain type": {reflect.TypeFor[*job](), null + "httpwire_test.job"},
+		"a named pointer":           {reflect.TypeFor[namedJob](), null + "httpwire_test.job"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tb := fixtureTable(t)
-			if typ != nil {
-				row(tb, "job.get").Response = typ
-			} else {
-				row(tb, "job.get").Response = reflect.TypeFor[*job]()
-			}
-			_, err := httpwire.Derive(described(tb), guardCodes)
-			if refused := err != nil && strings.Contains(err.Error(), "pointer"); refused != (typ != nil) {
-				t.Errorf("Derive = %v, want a pointer refusal %v", err, typ != nil)
+			for part, set := range map[string]func(*httpwire.Endpoint){
+				"the first answer": func(ep *httpwire.Endpoint) { ep.Response = tc.typ },
+				"a further answer": func(ep *httpwire.Endpoint) {
+					ep.Response, ep.Status = nil, http.StatusNoContent
+					ep.Successes = []httpwire.Success{{Status: http.StatusOK, Response: tc.typ}}
+				},
+			} {
+				tb := fixtureTable(t)
+				set(row(tb, "job.get"))
+				if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("%s: Derive = %v, want a refusal holding %q", part, err, tc.want)
+				}
 			}
 		})
 	}

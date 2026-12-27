@@ -183,7 +183,7 @@ func newDecodeAPI(t *testing.T, doc []byte, opts ...httpwire.Option) *decodeAPI 
 			d.params = &c.Params
 			return itemOut{Name: cmp.Or(d.answer, "x")}, nil
 		}),
-		bindHandler("items.file", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		bindPartsHandler[itemParams, noQ, noB, noH]("items.file", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			d.file = true
 			w.Header().Set("Content-Type", "text/plain")
 		})),
@@ -199,7 +199,7 @@ func newDecodeAPI(t *testing.T, doc []byte, opts ...httpwire.Option) *decodeAPI 
 			d.body = &c.Body
 			return httpwire.None{}, nil
 		}),
-		bindHandler("items.import", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindPartsHandler[noP, noQ, itemBody, noH]("items.import", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d.raw, _ = io.ReadAll(r.Body)
 			w.Header().Set("Content-Type", "text/plain")
 		})),
@@ -288,7 +288,7 @@ func TestDecodeQuery(t *testing.T) {
 	}{
 		"a required key missing":      {"kind=book", []string{"limit=required"}},
 		"a key given twice":           {"limit=5&limit=6", []string{"limit=malformed"}},
-		"an unknown key":              {"limit=5&zz=1", []string{"zz=unknown"}},
+		"an unknown key":              {"limit=5&zz=1", nil},
 		"a leading zero":              {"limit=05", []string{"limit=malformed"}},
 		"a plus sign":                 {"limit=+5", []string{"limit=malformed"}},
 		"an empty value":              {"limit=", []string{"limit=malformed"}},
@@ -303,7 +303,7 @@ func TestDecodeQuery(t *testing.T) {
 		"a text its type refuses":     {"limit=5&keys=A", []string{"keys=key_list"}},
 		"a text over its Bytes":       {"limit=5&keys=" + strings.Repeat("a", 33), []string{"keys=key_list"}},
 		"a query that does not parse": {"limit=5;x", nil},
-		"each fault at once":          {"limit=0&flag=no&zz=1", []string{"flag=malformed", "limit=range", "zz=unknown"}},
+		"each fault at once":          {"limit=0&flag=no&zz=1", []string{"flag=malformed", "limit=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
@@ -382,7 +382,7 @@ func TestDecodeBody(t *testing.T) {
 		"not JSON":                           {"{", nil},
 		"two values":                         {validItem + " {}", nil},
 		"not an object":                      {"[]", nil},
-		"an unknown field":                   {withItem(t, "zz", "1"), []string{"zz=unknown"}},
+		"an unknown field":                   {withItem(t, "zz", "1"), []string{}},
 		"a required field sent as null":      {withItem(t, "name", "null"), []string{"name=required"}},
 		"a required field missing":           {withItem(t, "name", ""), []string{"name=required"}},
 		"a string a byte over its Bytes":     {withItem(t, "name", `"abcdefghi"`), []string{"name=range"}},
@@ -392,8 +392,8 @@ func TestDecodeBody(t *testing.T) {
 		"a ,string integer off its grammar":  {withItem(t, "copies", `"5x"`), []string{"copies=malformed"}},
 		"a ,string integer over Range":       {withItem(t, "copies", `"101"`), []string{"copies=range"}},
 		"a ,string integer past int64":       {withItem(t, "copies", `"99999999999999999999"`), []string{"copies=range"}},
-		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots[x]=malformed"}},
-		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots[-0]=malformed"}},
+		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots[#1]=malformed"}},
+		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots[#2]=malformed"}},
 		"an integer a unit over Range":       {withItem(t, "size", "9007199254740993"), []string{"size=range"}},
 		"a fraction under integer":           {withItem(t, "n", "1.5"), []string{"n=malformed"}},
 		"an integer below Range":             {withItem(t, "n", "0"), []string{"n=range"}},
@@ -406,7 +406,7 @@ func TestDecodeBody(t *testing.T) {
 		"a value its own decoder refuses":    {withItem(t, "even", "3"), []string{"even=malformed"}},
 		"an int8 past its range":             {withItem(t, "small", "128"), []string{"small=range"}},
 		"a text over its Bytes":              {withItem(t, "keys", `"`+strings.Repeat("a", 33)+`"`), []string{"keys=key_list"}},
-		"a name in another letter case":      {strings.Replace(validItem, `"name"`, `"NAME"`, 1), []string{"NAME=unknown", "name=required"}},
+		"a name in another letter case":      {strings.Replace(validItem, `"name"`, `"NAME"`, 1), []string{"name=required"}},
 		"each fault at once":                 {`{"name":"abcdefghi","kind":"tape","n":0,"copies":"5","size":0,"tags":[],"shape":{"type":"square","side":1}}`, []string{"kind=enum", "n=range", "name=range", "tags=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -660,7 +660,6 @@ func TestDecodeHoldsBoundsAnyDocumentLacks(t *testing.T) {
 		"Count":                       {"tags", "[]", "tags=range"},
 		"a null under a Count from 1": {"tags", "null", "tags=required"},
 		"an item's Bytes":             {"tags", `["abcdefghi"]`, "tags[0]=range"},
-		"an unknown field":            {"zz", "1", "zz=unknown"},
 		"an int8 past its kind":       {"small", "300", "small=range"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -671,6 +670,12 @@ func TestDecodeHoldsBoundsAnyDocumentLacks(t *testing.T) {
 			}
 		})
 	}
+	t.Run("an unknown field", func(t *testing.T) {
+		rec := serve(newDecodeAPI(t, plain).api, http.MethodPost, "/api/items/put", withItem(t, "zz", "1"))
+		if env := envelopeOf(t, rec); env.Code != "invalid_body" || len(env.Fields) != 0 || strings.Contains(rec.Body.String(), "zz") {
+			t.Errorf("answer %d %s, want invalid_body that does not repeat the name", rec.Code, rec.Body)
+		}
+	})
 	t.Run("a query value's Range", func(t *testing.T) {
 		d := newDecodeAPI(t, plain)
 		rec := serve(d.api, http.MethodGet, "/api/items/all?limit=101", "")
@@ -829,10 +834,10 @@ func TestBinderFieldPaths(t *testing.T) {
 		"not one JSON value":                  {method: http.MethodPost, body: "[1]{}", code: "bad_body"},
 		"a member out of the segment grammar": {method: http.MethodPost, body: `{"q-key":1}`, code: "invalid_body"},
 		"a camelCase member keeps its case":   {method: http.MethodPost, body: `{"expirationTime":0}`, code: "invalid_body", want: []string{"expirationTime=range"}},
-		"a map key as an element":             {method: http.MethodPost, body: `{"custom":{"host.x":1}}`, code: "invalid_body", want: []string{"custom[host.x]=malformed"}},
-		"a key that cannot be an element":     {method: http.MethodPost, body: `{"custom":{"a]b":1}}`, code: "invalid_body", want: []string{"custom=malformed"}},
-		"an invalid-UTF-8 key":                {method: http.MethodPost, body: "{\"custom\":{\"\xff\":\"x\"}}", code: "bad_body", want: []string{"custom=malformed"}},
-		"a dotted key named twice":            {method: http.MethodPost, body: `{"custom":{"host.x":"a","host.x":"b"}}`, code: "bad_body", want: []string{"custom[host.x]=malformed"}},
+		"a map key as an element":             {method: http.MethodPost, body: `{"custom":{"host.x":1}}`, code: "invalid_body", want: []string{"custom[#1]=malformed"}},
+		"a key that cannot be an element":     {method: http.MethodPost, body: `{"custom":{"a]b":1}}`, code: "invalid_body", want: []string{"custom[#1]=malformed"}},
+		"an invalid-UTF-8 key":                {method: http.MethodPost, body: "{\"custom\":{\"\xff\":\"x\"}}", code: "bad_body", want: []string{"custom[#1]=malformed"}},
+		"a dotted key named twice":            {method: http.MethodPost, body: `{"custom":{"host.x":"a","host.x":"b"}}`, code: "bad_body", want: []string{"custom[#2]=malformed"}},
 		"a 1,199-byte path":                   {method: http.MethodPost, body: nested("a", 599, `{"a":5}`), code: "invalid_body", want: []string{deep + "=malformed"}},
 		"a path over 4096 bytes beside a short one": {
 			method: http.MethodPost, body: `{"n":0,"child":` + nested("child", 820, `{"n":0}`) + "}", code: "invalid_body", want: []string{"n=range"},

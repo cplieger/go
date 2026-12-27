@@ -3,12 +3,13 @@ package httpserver
 import (
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/urlform"
 )
 
 // CrossOriginConfig names the writes CrossOrigin checks and the origins a
@@ -42,8 +43,12 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // CrossOrigin serves next, refusing a write it checks that does not prove it
 // came from the app's own origin. It checks only a request whose method is not
 // GET, HEAD, OPTIONS or TRACE and that carries one of cfg.CredentialCookies,
-// or any such request when cfg.EveryWrite is set. That passes only with
-// Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins or
+// or any such request when cfg.EveryWrite is set. That passes with a bearer
+// credential and neither Sec-Fetch-Site nor Origin, which only a program sends: a
+// page cannot attach one to a request to another site without asking first, and a
+// browser that asks names its Origin. HTTP Basic is no such proof, since a browser
+// sends it again by itself. Else it passes only with Sec-Fetch-Site: same-origin or,
+// with none, one Origin that cfg.Origins or
 // cfg.Hosts admits by scheme, host and port; any other answers
 // cross_origin_refused (403) through errs (nil: WriteError). It panics when
 // cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
@@ -105,59 +110,35 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 		return len(site) == 1 && site[0] == "same-origin"
 	}
 	sent := r.Header.Values("Origin")
+	if len(sent) == 0 {
+		_, bearer := textsafe.BearerCredential(r.Header)
+		return bearer
+	}
 	if len(sent) != 1 {
 		return false
 	}
-	got, ok := parseOrigin(sent[0])
-	if !ok {
+	got, err := urlform.ParseOrigin(sent[0])
+	if err != nil {
 		return false
 	}
 	if origins != nil {
 		for _, s := range origins() {
-			if want, ok := parseOrigin(s); ok && want == got {
+			if want, bad := urlform.ParseOrigin(s); bad == nil && want == got {
 				return true
 			}
 		}
 	}
-	own, ownOK := requestOrigin(r)
-	return ownOK && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
+	own, err := requestOrigin(r)
+	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
 }
 
 // requestOrigin is the origin r was sent to, its scheme read from r.TLS. A
 // TLS-terminating proxy makes it http, which needs no match: a browser with
 // Fetch Metadata sends Sec-Fetch-Site to an https URL.
-func requestOrigin(r *http.Request) (origin, bool) {
+func requestOrigin(r *http.Request) (urlform.Origin, error) {
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	return parseOrigin(scheme + "://" + r.Host)
-}
-
-// origin is a serialized origin, its scheme and host in lower case (ASCII only
-// on the host) and a missing http or https port filled in as 80 or 443.
-type origin struct{ scheme, host, port string }
-
-// parseOrigin reads s as scheme://host[:port] and nothing more: a userinfo,
-// path, query, fragment or percent-escape, none of which a browser's Origin
-// carries, makes it no origin.
-func parseOrigin(s string) (origin, bool) {
-	_, authority, ok := strings.Cut(s, "://")
-	if !ok || strings.ContainsAny(authority, "/?#@%") {
-		return origin{}, false
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return origin{}, false
-	}
-	o := origin{scheme: u.Scheme, host: lowerASCIIString(u.Hostname()), port: u.Port()}
-	if o.port == "" {
-		switch o.scheme {
-		case "http":
-			o.port = "80"
-		case "https":
-			o.port = "443"
-		}
-	}
-	return o, true
+	return urlform.ParseOrigin(scheme + "://" + r.Host)
 }

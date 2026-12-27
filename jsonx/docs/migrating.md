@@ -2,6 +2,33 @@
 
 This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff jsonx/<your version>..jsonx/<new version> -- jsonx/docs/migrating.md` in a clone of cplieger/go, such as `git diff jsonx/v1.2.0-dev.6..jsonx/v1.2.0-dev.8 -- jsonx/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## Unmarshal reads by the rules of encoding/json/v2
+
+`Unmarshal` now decodes with Go's own `encoding/json/v2`, one error type takes the place of nine names, and the reader for a stream is gone because Go has one.
+
+1. **A name counts as it is written.** A field tagged `id` no longer takes `ID`, and nothing says so. Decode each answer you recorded with `json.Unmarshal` and with `jsonx.Unmarshal`, and compare the two values. Correct the tag of each field that only the second leaves empty.
+2. Search your structs for what `encoding/json/v2` reads differently: a `time.Duration`, a `,string` on a text or a bool, base64 with line breaks in it, an array of another length and a tag with a mistake are refused. [Reading a whole document](limits.md#rules) lists the rules.
+3. `A` and `a` in one object are two names now. If you read a part again with the old `encoding/json`, which puts both into one field, move that read to `encoding/json/v2`.
+4. Replace `OffsetError`, `LimitError`, `ValueError`, `ConfigError`, `DecodeFault` and `Fault` with `*jsonx.Error`, and a comparison with a sentinel with its `Kind`:
+
+   | Before | Now |
+   | --- | --- |
+   | `ErrMalformed` | `Malformed` |
+   | `ErrInvalidUTF8` | `InvalidUTF8` |
+   | `ErrDuplicateKey` | `DuplicateName` |
+   | `ErrTrailingData` | `TrailingData` |
+   | `ErrUnknownField` | `UnknownField` |
+   | `ErrWrongKind`, a `*ValueError` | `WrongType` |
+   | `ErrLimit` with `KindBytes`, `KindElements`, `KindDepth` | `TooLong`, `TooManyElements`, `TooDeep` |
+   | `ErrInvalidLimits`, `ErrNoDestination` | `ErrConfig` |
+
+5. `Offset` is an `int64` and points at the first byte of what was refused. It was the byte after a value its type refused.
+6. Where you called `Fault` on an error of `encoding/json`, decode with `jsonx.Unmarshal` instead. Its error says the same without a second call.
+7. Replace `ParseInt64(data, p)` with `ParseInt[int64](data, p)`, or name the type you need and drop the conversion.
+8. Replace `Decoder` with `encoding/json/jsontext`. [Reading a stream](limits.md#reading-a-stream) shows a long list. Where you only capped a list, decode the whole answer with `Unmarshal`: `MaxElements` counts every element and member of the document, so it takes the place of the budget. A cap on one list alone becomes a look at its length afterwards. With `jsontext` you count the items and bound the bytes yourself.
+9. Replace `Preflight` with `jsontext.Value(data).IsValid()`, or with `Unmarshal` if you need the place. Both also refuse broken text, and both let `A` beside `a` pass, so step 3 holds. `IsValid` has no limit on the size, as `Preflight` had none, and `Unmarshal` applies its own.
+10. If an answer can hold a `null` in a list of numbers, texts or objects, set `RefuseNullItems` and delete your own check.
+
 ## Upgrading to v2: import github.com/cplieger/go/jsonx/v2
 
 The change below that wraps `Unmarshal`'s decode failures breaks code that asserts on their type, so jsonx moved to a new major version and its module path is now `github.com/cplieger/go/jsonx/v2`. The package is still named `jsonx`, so call sites keep their `jsonx.` prefix. The v1 versions stay published; none of them gets these changes.
@@ -25,7 +52,7 @@ A failure of `Unmarshal`'s decode, such as a type mismatch, now comes back wrapp
 1. Where you log or forward the failure, call `jsonx.Fault(err, reflect.TypeFor[T]())` with the type you decoded into, with or without its pointers, and log `f.Class`, `f.Offset` and `f.Path(nil)`, or `f.Error()`. Keep your own fallback for a false answer, which must not quote `err`.
 2. Where you named map keys in the path, pass `Path` a hook that answers the text for a key, or false to end the path there. Without a hook a key renders as `[*]`.
 3. Delete your own kind-word, field-path and pointer-path helpers.
-4. If you decode with `encoding/json` or `Unmarshal` and placed a failure of a type with its own JSON or text decode method, such as a `time.Time` that does not parse, keep that handling: `encoding/json` returns that method's error bare, with no field, so `Fault` answers false. [A time.Time that does not parse](capped-decoding.md#a-timetime-that-does-not-parse) says why.
+4. If you decode with `encoding/json` or `Unmarshal` and placed a failure of a type with its own JSON or text decode method, such as a `time.Time` that does not parse, keep that handling: `encoding/json` returns that method's error bare, with no field, so `Fault` answers false.
 
 ## Upgrading to v1.2.0-dev.8
 
@@ -78,7 +105,7 @@ Nothing breaks. `errors.Is` still matches each sentinel, and the error text is u
 build constraints exclude all Go files in .../encoding/json/jsontext
 ```
 
-Drop `nojsonv2` from `GOEXPERIMENT` to build jsonx. There is no build tag or fallback path that keeps the old behaviour, because a counting pass on the `encoding/json` tokenizer allocates a Go value for every token it reads, including every string value it never looks at. [How capped decoding works](capped-decoding-internals.md#why-the-counting-pass-runs-on-jsontext) explains the choice.
+Drop `nojsonv2` from `GOEXPERIMENT` to build jsonx. There is no build tag or fallback path that keeps the old behaviour, because a counting pass on the `encoding/json` tokenizer allocates a Go value for every token it reads, including every string value it never looks at. How capped decoding works explains the choice.
 
 ### Unmarshal refuses invalid Unicode text and follows the destination for repeated keys
 

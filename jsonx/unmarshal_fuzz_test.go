@@ -1,116 +1,66 @@
 package jsonx_test
 
 import (
-	"bytes"
-	"encoding/json"
-	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/jsonx/v2"
 )
 
-// FuzzUnmarshalNeverLooserThanUnmarshal pins the containment that makes
-// Unmarshal safe as a replacement for json.Unmarshal on an untrusted body:
-// anything it accepts is valid whole-input JSON, valid UTF-8 with no lone
-// surrogate as encoding/json/v2's default options read it, and decodes to the
-// value a stdlib UseNumber decoder produces; anything it refuses leaves the
-// destination untouched.
-func FuzzUnmarshalNeverLooserThanUnmarshal(f *testing.F) {
-	for _, seed := range []string{
-		`null`, `1`, `"s"`, `{}`, `[]`, `true`,
-		`{"a":1}`, `{"a":1,"b":2}`, `[1,2,3]`, `[{},{}]`, `{"items":[{},{}]}`,
-		`{"a":{"b":{"c":[1,2]}}}`, `{"id":9007199254740993}`, `{"big":1e1000}`,
-		`{"a":1,"A":2}`, `{"a":1} {"b":2}`, `{"a":1}[]`, `{"a":1}x`, `{"a":1,`,
-		`[[[[[[1]]]]]]`, "{\"a\xff\":1}", ` {"a":1} `, ``, `   `,
-		"[\"a\xffb\"]", `["\ud800"]`, `["\udc00"]`, `["\ud800\u0041"]`, `["\ud83d\ude00"]`,
-		`["\ufffe"]`, `{"\ufdd0":1}`, `["\ud83f\udfff"]`, "[\"\uFFFF\"]", "[\"\U0010FFFE\"]",
-	} {
-		f.Add([]byte(seed))
-	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		lim := jsonx.Limits{MaxBytes: 1 << 20, MaxElements: 1 << 16, MaxDepth: 256}
+var itemPath = regexp.MustCompile(`^(\[[0-9]+\])*$`)
 
-		var got any
-		if err := jsonx.Unmarshal(data, &got, lim); err != nil {
-			dst := pair{A: 9, B: 9}
-			if jsonx.Unmarshal(data, &dst, lim) == nil {
-				t.Fatalf("Unmarshal refused %q once and accepted it again", data)
+// FuzzUnmarshal holds Unmarshal to encoding/json/v2 within the limits: it reads
+// what that reads, to the same value, and refuses what that refuses, with a place
+// inside the document and a text that repeats nothing of it.
+func FuzzUnmarshal(f *testing.F) {
+	for _, s := range []string{
+		`{"items":[{"n":1,"tags":["a"],"map":{"k":1}}],"deep":"x"}`, `{"items":[{"n":"x"}]}`, `{"a":1,"a":2}`, "\"\xff\"", `"\ud800"`,
+		`[1,2`, `{} {}`, `[[1],{"secret":1,"secret":2}]`, `["{\"secret\":\"x\"}"]`, `["{\"7\":1,\"7\":2}"]`, `{"items":[{"hosts":{"k":{"ports":[1,300]}}}]}`, `{"items":[{"addr":"::1%x"}]}`, `null`, ` `, `[[[[[[[[[[1]]]]]]]]]]`,
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		// Lists declare no name, so whatever else stands in a path is the document's.
+		for _, lists := range []any{new([1][]int), new([]carrier)} {
+			refused, _ := errors.AsType[*jsonx.Error](jsonx.Unmarshal([]byte(in), lists, jsonx.Limits{}))
+			if refused != nil && !itemPath.MatchString(refused.Path(func(key string) (string, bool) { return "KEY " + key, true })) {
+				t.Fatalf("%q fails in %q, want items alone", in, refused.Path(nil))
 			}
-			if dst != (pair{A: 9, B: 9}) {
-				t.Fatalf("a refusal of %q left the destination %+v, want {A:9 B:9}", data, dst)
+		}
+		var got, want doc
+		err := jsonx.Unmarshal([]byte(in), &got, jsonx.Limits{})
+		// The number in an any differs on purpose.
+		wantErr := jsonv2.Unmarshal([]byte(in), &want)
+		for i := range got.Items {
+			got.Items[i].Any = nil
+		}
+		for i := range want.Items {
+			want.Items[i].Any = nil
+		}
+		refused, ok := errors.AsType[*jsonx.Error](err)
+		switch {
+		case err == nil && wantErr == nil:
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%q reads as %+v, encoding/json/v2 reads %+v", in, got, want)
 			}
 			return
+		case err == nil:
+			t.Fatalf("%q is read, encoding/json/v2 refuses it: %v", in, wantErr)
+		case !ok:
+			t.Fatalf("%q fails with a %T, want an *Error", in, err)
+		case wantErr == nil && !strings.HasPrefix(string(refused.Kind), "too_"):
+			t.Fatalf("%q fails with %v, encoding/json/v2 reads it", in, err)
+		case refused.Offset < 0 || refused.Offset > int64(len(in)):
+			t.Fatalf("%q fails at byte %d, outside its %d bytes", in, refused.Offset, len(in))
 		}
-
-		if !json.Valid(data) {
-			t.Fatalf("Unmarshal accepted %q but json.Valid rejects it", data)
-		}
-		if !jsontext.Value(data).IsValid() {
-			t.Fatalf("Unmarshal accepted %q but jsontext's default options refuse it", data)
-		}
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.UseNumber()
-		var want any
-		if err := dec.Decode(&want); err != nil {
-			t.Fatalf("reference decode of accepted %q = %v, want nil", data, err)
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("Unmarshal(%q) = %#v, want the stdlib UseNumber value %#v", data, got, want)
-		}
-	})
-}
-
-// fuzzForm is the destination FuzzRefuseUnknownFieldsAsEncodingJSON decodes
-// into: struct members at several depths, through every container a struct
-// can sit in, beside a map and an any whose members are never unknown.
-type fuzzForm struct {
-	embeddedBase
-	Name  string                  `json:"name"`
-	Inner struct{ B, C int }      `json:"inner"`
-	Ptr   *pair                   `json:"ptr"`
-	List  []pair                  `json:"list"`
-	Two   [2]pair                 `json:"two"`
-	ByKey map[string]pair         `json:"by_key"`
-	Free  map[string]any          `json:"free"`
-	Any   any                     `json:"any"`
-	Raw   json.RawMessage         `json:"raw"`
-	Deep  struct{ Pairs []*pair } `json:"deep"`
-	Dot   int                     `json:"a·b"`
-}
-
-// FuzzRefuseUnknownFieldsAsEncodingJSON pins RefuseUnknownFields to
-// encoding/json's DisallowUnknownFields on one destination: a body Unmarshal
-// accepts without the field, it accepts with the field exactly when the
-// stdlib decoder accepts it, and a refusal is ErrUnknownField.
-func FuzzRefuseUnknownFieldsAsEncodingJSON(f *testing.F) {
-	for _, seed := range []string{
-		`{}`, `{"name":"a"}`, `{"intall":"a"}`, `{"NAME":"a"}`, `{"ID":1}`, `{"id":1}`,
-		`{"inner":{"B":1,"zz":2}}`, `{"ptr":{"a":1,"zz":2}}`, `{"list":[{"a":1},{"zz":1}]}`,
-		`{"two":[{},{},{"zz":1}]}`, `{"two":[{},{"zz":1}]}`, `{"by_key":{"k":{"zz":1}}}`,
-		`{"free":{"zz":{"yy":1}}}`, `{"any":{"zz":1}}`, `{"raw":{"zz":1}}`,
-		`{"deep":{"Pairs":[null,{"zz":1}]}}`, `{"zz":null}`, `{"name":"a","inner":{"c":1}}`,
-		`{"a·b":1}`, `{"A·B":1}`, `{"Dot":1}`,
-	} {
-		f.Add([]byte(seed))
-	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		lim := jsonx.Limits{MaxBytes: 1 << 20, MaxElements: 1 << 16, MaxDepth: 256}
-		if jsonx.Unmarshal(data, new(fuzzForm), lim) != nil {
-			return
-		}
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.UseNumber()
-		dec.DisallowUnknownFields()
-		stdErr := dec.Decode(new(fuzzForm))
-		lim.RefuseUnknownFields = true
-		err := jsonx.Unmarshal(data, new(fuzzForm), lim)
-		if (err == nil) != (stdErr == nil) {
-			t.Fatalf("Unmarshal(%q) under RefuseUnknownFields = %v, encoding/json DisallowUnknownFields = %v", data, err, stdErr)
-		}
-		if err != nil && !errors.Is(err, jsonx.ErrUnknownField) {
-			t.Fatalf("Unmarshal(%q) under RefuseUnknownFields = %v, want ErrUnknownField", data, err)
+		for _, r := range refused.Path(nil) {
+			if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzN0123456789[].*", r) {
+				t.Fatalf("%q fails in %q, which no type declares", in, refused.Path(nil))
+			}
 		}
 	})
 }

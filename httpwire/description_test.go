@@ -43,7 +43,7 @@ func linkTable(t *testing.T, document, reference bool) (*httpwire.API, error) {
 	}
 	if reference {
 		rows = append(rows, httpwire.ReferenceRow)
-		opts = append(opts, httpwire.WithReference(referencePage(httpwire.WireVersion(doc), referenceStyle)))
+		opts = append(opts, httpwire.WithReference(referencePage(httpwire.DocumentDigest(doc), referenceStyle)))
 	}
 	if rows != nil {
 		tb.Adapters = []httpwire.AdapterUse{descriptionUse(rows...)}
@@ -141,7 +141,7 @@ func TestDescriptionRowsPublic(t *testing.T) {
 		tb, bs := catalogTable("/api", true, true)
 		descriptionRow(t, tb, row).Access = session
 		doc := documentDoc("/api")
-		_, err := referenceNew(tb, bs, doc, referencePage(httpwire.WireVersion(doc), referenceStyle))
+		_, err := referenceNew(tb, bs, doc, referencePage(httpwire.DocumentDigest(doc), referenceStyle))
 		if want := "httpwire: row \"" + row + "\" serves the API's description, which is Public"; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("New with %s a Session row = %v, want %q", row, err, want)
 		}
@@ -169,7 +169,7 @@ func catalogNew(t *testing.T, prefix string, document, reference bool) (*httpwir
 	doc := documentDoc(prefix)
 	var page []byte
 	if reference {
-		page = referencePage(httpwire.WireVersion(doc), referenceStyle)
+		page = referencePage(httpwire.DocumentDigest(doc), referenceStyle)
 	}
 	return referenceNew(tb, bs, doc, page)
 }
@@ -252,26 +252,33 @@ func TestAPICatalog(t *testing.T) {
 }
 
 // DescriptionAdapter answers the adapter named document, describing its
-// area, with the three rows at their paths, each Public and Raw, and each
+// area, with its four rows at their paths, each Public, and each
 // call a copy of its own.
 func TestDescriptionAdapter(t *testing.T) {
 	d := httpwire.DescriptionAdapter()
 	if d.Name != "document" || len(d.Areas) != 1 || d.Areas[0].Name != "document" || d.Areas[0].Description == "" {
 		t.Errorf("adapter %q with areas %+v, want document describing area document", d.Name, d.Areas)
 	}
-	want := []struct{ name, path, media string }{
+	want := []struct {
+		name, path, media string // no media is JSON
+	}{
 		{"document.get", "/openapi.json", "application/json"},
 		{"document.reference", "/reference", "text/html"},
 		{"document.api_catalog", "/.well-known/api-catalog", "application/linkset+json"},
+		{"document.version", "/version", ""},
 	}
 	if len(d.Endpoints) != len(want) || len(d.Bindings) != len(want) {
 		t.Fatalf("%d rows and %d bindings, want %d of each", len(d.Endpoints), len(d.Bindings), len(want))
 	}
 	for i, w := range want {
 		ep := d.Endpoints[i]
-		if ep.Name != w.name || ep.Path != w.path || ep.Method != http.MethodGet || ep.Kind != httpwire.Raw || ep.Adapter != "document" ||
-			ep.Access.Class != httpwire.Public || !slices.Equal(ep.ContentTypes, []string{w.media}) || ep.Summary == "" || ep.Description == "" {
-			t.Errorf("row %d = %+v, want %s at GET %s answering %s, Public and Raw", i, ep, w.name, w.path, w.media)
+		kind, media := httpwire.JSON, []string(nil)
+		if w.media != "" {
+			kind, media = httpwire.Raw, []string{w.media}
+		}
+		if ep.Name != w.name || ep.Path != w.path || ep.Method != http.MethodGet || ep.Kind != kind || ep.Adapter != "document" ||
+			ep.Access.Class != httpwire.Public || !slices.Equal(ep.ContentTypes, media) || ep.Summary == "" || ep.Description == "" {
+			t.Errorf("row %d = %+v, want %s at GET %s answering %q, Public", i, ep, w.name, w.path, w.media)
 		}
 	}
 	d.Endpoints[0].Path = "/edited"

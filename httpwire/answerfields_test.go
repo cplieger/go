@@ -603,7 +603,7 @@ func answerPaths() map[string]answerPath {
 			status: http.StatusForbidden, body: bodyHolds(`"host_not_allowed"`),
 			fields: with(refusal, map[string]string{"Wire-Version": once, "Account-Hint": ""}),
 			exact: func(*testing.T) map[string]string {
-				return map[string]string{"Wire-Version": httpwire.WireVersion(documentDoc("/b"))}
+				return map[string]string{"Wire-Version": "1.0"}
 			},
 		},
 		"a handler's refusal keeping its Allow and WWW-Authenticate": {

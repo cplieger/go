@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/masked"
 )
 
 // MaxTokenBytes bounds a token TokenSet holds or matches. A presented value
@@ -40,11 +42,12 @@ type TokenSetRefusals struct {
 // (dropped, never trimmed), one CheckFieldValue refuses, and a repeat of an
 // earlier token, which would make the index ambiguous. A dropped token refuses
 // only its holder. A set left with no token refuses every value.
-func NewTokenSet(tokens []string) (TokenSet, TokenSetRefusals) {
+func NewTokenSet(tokens []masked.Secret) (TokenSet, TokenSetRefusals) {
 	refusals := TokenSetRefusals{Since: utcSecond(time.Now())}
 	var set TokenSet
 	seen := make(map[[sha256.Size]byte]struct{}, len(tokens))
-	for i, token := range tokens {
+	for i := range tokens {
+		token := tokens[i].Reveal()
 		d := sha256.Sum256([]byte(token))
 		if _, dup := seen[d]; dup || !matchableToken(token) {
 			refusals.Positions = append(refusals.Positions, i)

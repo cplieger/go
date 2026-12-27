@@ -52,7 +52,7 @@ func derive(t *testing.T, tbl *httpwire.Table) *httpwire.Table {
 
 // fixtureInfo is the fixture document's info.
 func fixtureInfo() wiregen.OpenAPIInfo {
-	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
+	return wiregen.OpenAPIInfo{Title: "Fixture"}
 }
 
 // refFiles writes a table's reference pages under dir.
@@ -170,8 +170,11 @@ func errorCodesOf(op map[string]any) map[string]int {
 	codes := map[string]int{}
 	for key, resp := range obj(op["responses"]) {
 		status, _ := strconv.Atoi(key)
-		for code := range obj(obj(resp)["x-error-codes"]) {
-			codes[code] = status
+		listed, _ := obj(resp)["x-error-codes"].([]any)
+		for _, c := range listed {
+			if code, ok := c.(string); ok {
+				codes[code] = status
+			}
 		}
 	}
 	return codes
@@ -332,27 +335,25 @@ func TestTableUnionIsDerives(t *testing.T) {
 func TestTableErrorCodesEntries(t *testing.T) {
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
+	entries := obj(doc["x-error-codes"])
 	for _, ep := range tableRows(d) {
-		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
-			for code, entry := range obj(obj(resp)["x-error-codes"]) {
-				s, ok := d.Catalog.Lookup(errcode.Code(code))
-				want := map[string]any{"status": float64(s.Status), "no_effect": s.NoEffect, "remediation": s.Remediation}
-				if d.Catalog.PreLookup(errcode.Code(code)) {
-					want["pre_lookup"] = true
-				}
-				if !ok || !reflect.DeepEqual(entry, want) {
-					t.Errorf("%s %s x-error-codes[%s] = %v, want %v", ep.Name, key, code, entry, want)
-				}
+		for code, status := range errorCodesOf(operationOf(doc, &ep)) {
+			s, ok := d.Catalog.Lookup(errcode.Code(code))
+			want := map[string]any{"status": float64(s.Status), "no_effect": s.NoEffect, "remediation": s.Remediation}
+			if d.Catalog.PreLookup(errcode.Code(code)) {
+				want["pre_lookup"] = true
+			}
+			if !ok || status != s.Status || !reflect.DeepEqual(entries[code], want) {
+				t.Errorf("%s answers %s at %d, explained as %v, want %v", ep.Name, code, status, entries[code], want)
 			}
 		}
 	}
-	start := operationOf(doc, &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })])
-	entry := obj(obj(obj(start["responses"])["409"])["x-error-codes"])["job_running"]
+	entry := entries["job_running"]
 	if want := map[string]any{"status": float64(409), "no_effect": true, "remediation": table.JobRunningRemediation}; !reflect.DeepEqual(entry, want) {
 		t.Errorf("jobs.start 409 job_running = %v, want %v", entry, want)
 	}
 	// The guard's code is the fixture's PreLookup one (table.Catalog).
-	entry = obj(obj(obj(start["responses"])["401"])["x-error-codes"])["auth_required"]
+	entry = entries["auth_required"]
 	if want := map[string]any{"status": float64(401), "no_effect": true, "pre_lookup": true, "remediation": "Sign in, then retry."}; !reflect.DeepEqual(entry, want) {
 		t.Errorf("jobs.start 401 auth_required = %v, want %v", entry, want)
 	}
@@ -422,34 +423,22 @@ func TestTableStreamEvents(t *testing.T) {
 	})
 }
 
-// plainEnvelope is the first inline error envelope of doc's operations, by
-// path and status.
+// plainEnvelope is the component of the error envelope, which every status
+// whose codes declare no detail refers to.
 func plainEnvelope(t *testing.T, doc map[string]any) map[string]any {
 	t.Helper()
-	paths := obj(doc["paths"])
-	for _, path := range slices.Sorted(maps.Keys(paths)) {
-		for _, op := range obj(paths[path]) {
-			responses := obj(obj(op)["responses"])
-			for _, status := range slices.Sorted(maps.Keys(responses)) {
-				s := obj(obj(obj(obj(responses[status])["content"])["application/json"])["schema"])
-				if status >= "400" && s["type"] == "object" {
-					return s
-				}
-			}
-		}
+	env := obj(obj(obj(doc["components"])["schemas"])["Envelope"])
+	if env["type"] != "object" {
+		t.Fatalf("components.schemas.Envelope = %v, want the error envelope", env)
 	}
-	t.Fatal("no operation answers an inline error envelope")
-	return nil
+	return env
 }
 
-// TestTableEnvelopeSchema: each error response carries the envelope inline,
-// which no component repeats, with httpwire's own types as components.
+// TestTableEnvelopeSchema: the envelope is one component with httpwire's own
+// types beside it, which each error response refers to with its codes.
 func TestTableEnvelopeSchema(t *testing.T) {
 	doc := tableDoc(t, derivedTable(t))
 	schemas := obj(obj(doc["components"])["schemas"])
-	if schemas["Envelope"] != nil {
-		t.Errorf("components.schemas.Envelope = %v, want none: no schema references it", schemas["Envelope"])
-	}
 	env := plainEnvelope(t, doc)
 	required := func(s map[string]any) []string {
 		var out []string
@@ -685,9 +674,9 @@ func TestRowHeaders(t *testing.T) {
 		cases = append(cases, refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)})
 	}
 	cases = append(cases,
-		refusal{name: "Accept as a transport header", want: `"Accept" names a header the transport sets`, edit: headers(`header:"Accept"`)},
+		refusal{name: "Accept as a transport header", want: `Headers field "Accept" names a header the generated client sets`, edit: headers(`header:"Accept"`)},
 		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
-		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
+		refusal{name: "no TS argument", want: `header "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
 		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
 		refusal{name: "a uint64 header", want: `Headers field "X-Count" is uint64, outside the types a header value parses into`, edit: typedHeader(reflect.TypeFor[uint64](), `header:"X-Count"`)},
 		refusal{name: "a wide integer header", want: `Headers field "X-Wide" is integers.Wide, whose Range 0 to 9223372036854775807 passes the ±(2^53 - 1)`, edit: typedHeader(reflect.TypeFor[integers.Wide](), `header:"X-Wide"`)},

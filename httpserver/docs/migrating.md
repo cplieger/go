@@ -2,6 +2,71 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## A request body is read by the rules of encoding/json/v2
+
+`DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.
+
+1. **A member counts as it is written.** `{"Name":"x"}` is an unknown member for a field tagged `name`, where it filled the field before. Search your page and your scripts for bodies they write by hand. A generated client sends the right names already. In a map and in a part you keep as `json.RawMessage`, `A` and `a` are two names now. If you read such a part again with the old `encoding/json`, which puts both into one field, move that read to `encoding/json/v2`.
+2. Look through the structs you decode into for what is refused now: a `time.Duration`, the option `,string` on a text or a bool, base64 with line breaks in it, and an array of another length. A tag on a field that is not exported, or two fields with one name, refuses every body, an empty object too. [The rules](../../jsonx/docs/limits.md#rules) have the list. Decode one body into each struct in a test.
+3. If you read a `*json.UnmarshalTypeError` out of a `DecodeValueRefused`, stop. `Unwrap` answers the error of a type's own decode method or what Go says of the value, and nothing where the JSON kind did not fit.
+4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
+5. Take this version together with jsonx `v2.0.0-dev.3`. One does not build with an older version of the other. If your app uses httpwire, take `v1.0.0-dev.107` or later in the same step, and any other library of yours that calls jsonx in a version made for it.
+
+## Refusals in your app's own form, and secrets as masked.Secret
+
+1. `HostPolicy.Middleware` takes your `ErrorResponder`: `policy.Middleware(errs)`, or `policy.Middleware(nil)` for the standard envelope. Delete `WithHostResponder` and pass its function there.
+2. `MethodNotAllowed(errs, allowed...)` returns a handler. Replace a handler of yours that called `MethodNotAllowed(w, r, ...)` with it, or call `.ServeHTTP(w, r)` on it. `RequireMethod` takes `errs` as its third argument, and `nil` keeps the standard envelope.
+3. `NewStaticTokenVerifier` takes a `masked.Secret` and `NewTokenSet` a `[]masked.Secret`. Pass the value your configuration holds and delete the call to `Reveal`. Wrap a plain string with `masked.NewSecret`.
+4. If you wrapped `http.ServeMux` to answer its 404 and 405 in your own form, use `MuxRefusals(mux, errs)`.
+5. If you read `ClassifyBind` to warn about an open port, use `ExposedBind(addr)`. An address nobody can read counts as exposed.
+6. `CrossOrigin` and the gates now pass a write that carries `Authorization: Bearer` and neither `Sec-Fetch-Site` nor `Origin`. Rewrite a test that expects such a write to be refused. If a proxy in front adds a key of its own to the requests of a signed-in browser, make sure that it passes `Sec-Fetch-Site` and `Origin` on, as proxies do unless told otherwise.
+
+## A proxy that names itself is not believed further
+
+A proxy that sees its visitor under its own address writes that address into `X-Forwarded-For`. This happens to one in a container under rootless Podman. What stands before that entry is the visitor's own text, and `ResolveClient` took it for the client. It now answers the proxy's address.
+
+1. In a test that lets a trusted peer send its own address, such as `1.2.3.4, 10.0.0.1` from `10.0.0.1`, give the hop before it another address.
+2. If your users run two proxies on one machine, tell them to let the two speak over loopback, such as `127.0.0.1`. When they speak over the machine's other address, every visitor now counts as the proxy.
+
+## One reading of host names, paths and origins
+
+httpserver now judges them with [urlform](../../urlform/README.md), as the other cplieger libraries do.
+
+1. A host name whose label starts or ends with a hyphen, such as `sonarr-`, whose last label is a number, such as `web.1`, or that has more than 253 bytes is no host name any more. `CanonicalHost` answers `""` for it, a list entry is refused and named at start, and a request that sends it as `Host` gets 403. A browser reads the second kind as an IPv4 address. Tell your users to rename the service, or to reach it by its address.
+2. An entry of `CrossOriginConfig.Origins` is an `http` or `https` origin. One with another scheme, such as `capacitor://localhost`, matches nothing any more. Write it as a browser sends it: no dot at the end of the host, no empty port and none with a leading zero, a name that step 1 accepts, and a non-ASCII name in punycode. Nothing names a wrong entry, and a page opened as `http://nas.lan.` can no longer save. One closing slash is accepted, so an app can drop its own trimming.
+
+## Only a loopback caller is local
+
+`LoopbackRequest`, `LoopbackOnly` and `WithLoopbackExempt` no longer admit a caller that arrives under the connection's own address with that address as its `Host`. Rootless Podman can hand on the visitors of a published port in this way. A stranger could then reach a loopback-only route, and an app whose host list is empty.
+
+1. Call a loopback-only route from inside the container at `127.0.0.1`, `::1` or `localhost`. If your listener binds one address that is not loopback, bind loopback as well.
+2. If your app binds one address that is not loopback and its healthcheck asks that address, tell your users to add the address to the host list. Without it, the healthcheck gets 403 with `host_not_allowed`. This does not concern the operations port, which answers every IP address.
+3. Rewrite any test that expects a request from the listener's own address to pass.
+
+## A trusted proxy can be a whole network
+
+`NewTrustedProxies` now accepts a network, such as `172.18.0.0/16`, where it refused every entry that named more than one address. A network never covers the addresses under which Docker or Podman can hand on a stranger: the default gateways and the host's own. One of these is trusted when it is entered by itself. A refused entry no longer switches off the others. With no entry, no proxy is trusted, as before. [Trusted proxies](listener.md#trusted-proxies) has the rules.
+
+`ParseCIDRs` is gone, because it does not know the host and would take a network with those addresses in it.
+
+1. Replace `ParseCIDRs(entries)` with `NewTrustedProxies(ctx, entries, logger)`. It returns the positions it refused, counted from zero as before. Where you passed the prefixes, pass `trusted.Live()...`, read anew for each request, and give the access log `WithClientIPFunc` instead of `WithClientIP`. The set ends with `ctx`.
+2. Change the text of your setting. It can say: "The address of your proxy, or its network, such as 172.18.0.0/16. Every machine in that network can claim to be any visitor. Leave it empty if you have no proxy." Remove a sentence that forbids a network or the gateway. Tell your operators to look through the setting before they update: a network that was refused until now counts from this version on.
+3. Rewrite any test that expects a refusal for a network or a gateway, or an empty `Live()` beside a refused entry. `proxy`, `0.0.0.0/0` and `::/64` are still refused.
+4. If your app shows the conditions `trusted_proxies_refused` and `trusted_proxies_unverifiable` in its own words, say that only the refused entry, or only the networks, count for nothing now.
+5. Where your app asks whether a caller is direct, for example before the first account exists, refuse a request with `ForwardingSeen`. Every header a proxy writes sets it, an empty one too, where `UntrustedForwarding` misses `X-Forwarded-Proto`, `Via` and an empty header. It proves nothing when it is false, so keep asking `ForwarderCheck` or for a token.
+6. If you decide something by `PeerTrusted` alone, look at `ForwardingSeen` too: in a trusted network the proxy's neighbours are trusted peers that call for themselves.
+
+`LoopbackOnly` and `ProxiedRequest` use the same list of headers, so they now also refuse a request with an empty forwarding header, any other `X-Forwarded-` header, `Via` or a client address header of a content delivery network. On the plain port, a client that arrives under one of the host's own addresses no longer reaches a surface. A client on the same host, such as a health check or another app with host networking, uses `127.0.0.1` or the HTTPS port.
+
+## The ops listener answers IP addresses
+
+The ops listener now answers every IP address and `localhost` with nothing in `OpsConfig.Hosts` or `OpsConfig.HostPolicy`. Before, it refused an address unless it was listed or the request came from the host itself, so a Kubernetes probe, which calls a pod by its address, got 403. A name still needs its entry ([The ops listener's host check](server.md#the-ops-listeners-host-check)). If your app relied on the old answer:
+
+1. Rewrite any test that expects 403 `host_not_allowed` from the ops listener for an IP address. Use a name, such as `rebind.example`.
+2. Remove the text that tells the operator to list an address for the ops listener. An entry that is there stays harmless. Keep it where the same setting also serves a product port.
+3. If the port must stay closed to another machine, bind `Addr` to `127.0.0.1` or publish it on no other network. A `Host` check never did that, since a program sends any `Host` it likes.
+4. Drop `WithDirectHosts(true)` and `WithLoopbackExempt(true)` from a policy that only `OpsConfig.HostPolicy` returns. They change nothing there.
+
 ## httpserver builds for Linux only
 
 httpserver supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
@@ -158,8 +223,8 @@ This release adds the [two-port listener](listener.md): an HTTPS port under a lo
 
 1. Remove `WithHSTS` from every `SecurityHeaders` call. `SecurityHeaders` no longer sends `Strict-Transport-Security` at all. Pass the `HSTS` policy as `GateConfig.HSTS` to `HTTPSGate` and `HTTPGate`, which send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto: https`. A gate is not built from a policy whose `MaxAge` is under one year.
 2. Fill in every host allowlist you parse with `ParseHostList`. A policy it returns now checks whatever its entries, so an allowlist that was nil or all blank, which admitted every `Host`, now admits only what its options admit, such as IP literals with `WithIPLiteralHosts`. A nil `*HostPolicy` still lets every request pass.
-3. List in `OpsConfig.Hosts` every name or address a scraper reaches the ops listener by. With no `Hosts` and no `HostPolicy`, the ops listener no longer answers every `Host`: it answers only a request from the host's own network stack, as `LoopbackRequest` decides one, so the image's healthcheck on `127.0.0.1` still passes.
-4. Make every trusted-proxy entry one address. `ParseCIDRs` now refuses an entry naming more than one address, such as `10.0.0.0/8` or `::ffff:10.0.0.0/104`, by its index, so an app that trusted a subnet trusts none of it until the entry names the proxy's own address. On the listener, `NewTrustedProxies` also refuses an entry equal to one of the host's default gateway addresses, and while any entry is refused no proxy is trusted.
+3. List in `OpsConfig.Hosts` every name or address a scraper reaches the ops listener by. A later version needs only the names, as [The ops listener answers IP addresses](#the-ops-listener-answers-ip-addresses) says. With no `Hosts` and no `HostPolicy`, the ops listener no longer answers every `Host`: it answers only a request from the host's own network stack, as `LoopbackRequest` decides one, so the image's healthcheck on `127.0.0.1` still passes.
+4. Make every trusted-proxy entry one address. A later version accepts a network again and drops `ParseCIDRs`, as [A trusted proxy can be a whole network](#a-trusted-proxy-can-be-a-whole-network) says. `ParseCIDRs` now refuses an entry naming more than one address, such as `10.0.0.0/8` or `::ffff:10.0.0.0/104`, by its index, so an app that trusted a subnet trusts none of it until the entry names the proxy's own address. On the listener, `NewTrustedProxies` also refuses an entry equal to one of the host's default gateway addresses, and while any entry is refused no proxy is trusted.
 5. On the listener, remove your own `SecurityHeaders` and `CrossOrigin` calls from each product port and put `Logging` and `Recoverer` directly above the gate, with nothing between them and the gate. Middleware that only adds a context value goes above `Logging` ([What each port answers](listener.md#what-each-port-answers) says why). Pass the `SecurityHeaders` options as `GateConfig.Security`, and your credential cookie names, credential query parameter names and `EveryWrite` as `GateConfig.CredentialNames`. The gates build `CrossOrigin` from the authority list, so its origins become the list's: an origin not in the list no longer passes a cookie-authenticated write, and a cookie name your `CredentialNames` starts returning between settings saves is checked from the next save on.
 6. On the listener, declare each protocol surface in `GateConfig.Surfaces` with its own `Refuse`, which must write an error your protocol's clients treat as a failure, and set neither `Referrer-Policy` nor `Cache-Control` in the surface's handler or `Refuse`. A surface's clients on a private address reach it over plain HTTP, and a write or a body on its path is refused 403.
 

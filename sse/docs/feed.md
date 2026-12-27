@@ -19,7 +19,7 @@ data: {"source":"store","epoch":"9f2c4e1a7b3d5f60819a2b3c4d5e6f70","rev":1234,"k
 
 ```text
 event: listening
-data: {"feed":1,"wire":"3f9a0c1d2e4b5a67","sources":[{"source":"store","epoch":"9f2c4e1a7b3d5f60819a2b3c4d5e6f70","floors":{"budgets":1101,"runs":1230}}]}
+data: {"feed":2,"wire":"3.4","sources":[{"source":"store","epoch":"9f2c4e1a7b3d5f60819a2b3c4d5e6f70","floors":{"budgets":1101,"runs":1230}}]}
 ```
 
 When a source gets a new epoch inside one process (its file was replaced and reopened), the server publishes a `listening` frame naming only that source, with no `wire`, before any frame of the new epoch. That frame has an id, so a resume replays it.
@@ -50,7 +50,7 @@ This is enough because each page's seed at revision R is taken before that page'
 6. **Sources with no log.** A burst of frames in one `coalesceMs` window gives each marked subscription one full read.
 7. **Failure.** A catch-up that may succeed if sent again (`retry`) is sent again on the stream's reconnect curve, 500 ms doubling to 30 s with full jitter by default. Frames during that wait only mark the source's subscriptions, those with no watermark included, and a `listening` frame of the source ends it at once. A refused one reads its subscriptions again in full. A 401 is the stream's `auth_lost`, not the feed's.
 8. **Untrusted frames.** Every feed frame is parsed strictly. A kind or source this build does not know is dropped and the rest applied, because a newer server build may name it. A `listening` frame of another feed format stops the client applying feed frames until a frame of its own format arrives, with no read and no reconnect. A frame that fails the parse, or a `changed` frame on another epoch, is lost track: the client forgets its floors, calls `reconnect()` once, and the new connection's `listening` frame checks every subscription. That frame, which carries `wire`, ends the episode even when the new view no longer holds a source; a later bad frame calls `reconnect()` again.
-9. **Wire version.** Every `listening` frame's `wire`, in any format, goes to `onWire`, so a page that only listens learns of a new build at its next connection.
+9. **Wire version.** Every `listening` frame's `wire`, in any format, goes to `onWire`. It is the version of the server's API as `Wire-Version` carries it, so a page that only listens learns at its next connection whether the server still serves it.
 10. **A source the view loses.** A connection's `listening` frame, the one that carries `wire`, names every source of that connection's view. Each declared source it omits loses its epoch and floors, its catch-up in flight is aborted and applies nothing, every read of its subscriptions is aborted through that read's signal, and each of its sinks is told to `clear()`. Its subscriptions then wait with no position, and the next `listening` frame that names the source reads each in full. A connection's frame that names a known source under a new epoch loses it the same way, since the new view may withhold rows read under the old one, then reads each of its subscriptions in full at once. A `listening` frame without `wire` changes only the sources it lists.
 
 A subscription is **reading** from the call to its sink's `read` until the promise it returned settles, and nothing else ends it. Frames during the read only mark the subscription, so it never has two reads in flight, and `reread()` does nothing then. At the settling, the read's position is checked once against the floor. A `seed` call after the read settled or was aborted changes nothing. A read that rejects, throws or settles with no seed has failed, whatever it seeded: its next full read waits on the stream's reconnect curve, a `listening` frame of its source or the screen's `reread()` retries it at once, and a read that settles with a seed resets the curve.
@@ -104,6 +104,6 @@ An app whose stream also carries its own events, or whose `revalidate` has work 
 
 ## The lockstep rule
 
-A change to any frame member or to the header changes, in one pull request of this repository: `feedwire`, the fixtures, `feedwire.Version`, and the TypeScript parser with its `FEED_VERSION`. No member is added inside a version. In every format, `listening` keeps a required top-level `feed` integer and an optional top-level `wire` of 16 lowercase hex, so a client of one format can read the server's version from a frame of another.
+A change to any frame member or to the header changes, in one pull request of this repository: `feedwire`, the fixtures, `feedwire.Version`, and the TypeScript parser with its `FEED_VERSION`. No member is added inside a version. In every format from 2 on, `listening` keeps a required top-level `feed` integer and an optional top-level `wire` holding the version of the server's API, such as `3.4`, so a client of one format can read the server's version from a frame of another.
 
 An app pins the encoder through `go.mod` and the parser through `package.json`. `createFeed` throws `FeedVersionMismatch` when the app's generated `FEED_VERSION` is not the package's, so a build that pairs two formats fails its first test that creates a feed.

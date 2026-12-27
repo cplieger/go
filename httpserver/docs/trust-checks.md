@@ -4,9 +4,9 @@ This page is for a developer deciding what a request may claim about itself. It 
 
 ## What a refused setting entry tells you
 
-Three functions on this page read a list an operator wrote: `ParseHostSetting` takes `ALLOWED_HOSTS` or another host setting, and `ListenOps` runs it on `OpsConfig.Hosts`, `ParseCIDRs` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one reports a refused entry by where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
+Three functions on this page read a list an operator wrote: `ParseHostSetting` takes `ALLOWED_HOSTS` or another host setting, and `ListenOps` runs it on `OpsConfig.Hosts`, `NewTrustedProxies` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one reports a refused entry by where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
 
-All three count from zero, as a Go index does: `ParseHostSetting` returns indexes into each slice you passed in `HostSettingRefusals`, `ParseCIDRs` returns indexes into the slice you passed, and `NewTokenSet` returns indexes into the slice you passed in `TokenSetRefusals`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2, provided you kept the empty fields and their order, as `SplitHostSetting` does.
+All three count from zero, as a Go index does: `ParseHostSetting` returns indexes into each slice you passed in `HostSettingRefusals`, `NewTrustedProxies` returns indexes into the slice you passed, and `NewTokenSet` returns indexes into the slice you passed in `TokenSetRefusals`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2, provided you kept the empty fields and their order, as `SplitHostSetting` does.
 
 An index addresses the slice you passed and nothing else. If you filtered, reordered or deduplicated entries before parsing, keep your own map back to the line the operator wrote. The parser cannot recover a field that never reached it.
 
@@ -15,7 +15,7 @@ Add one when you write a position for a person to read, so `b` above reads as en
 The guarantee covers these three functions and nothing else this package writes:
 
 - `ParseHostSetting` on `ALLOWED_HOSTS` or another host setting, and the Warn line `ListenOps` logs for `OpsConfig.Hosts`.
-- `ParseCIDRs` on `TRUSTED_PROXIES`.
+- `NewTrustedProxies` on `TRUSTED_PROXIES`.
 - `NewTokenSet` on its credential list.
 
 ## Client IP
@@ -26,7 +26,7 @@ With no trusted prefixes, or when the direct peer is outside them, it ignores `X
 
 Behind a trusted proxy it reads `X-Forwarded-For` from right to left, skipping each trusted hop, and answers the first untrusted entry. That is the correct reading when a proxy appends the peer it saw, as Caddy and most reverse proxies do. The leftmost entry is whatever the client sent.
 
-`X-Forwarded-For` is read as an RFC 9110 list. Every field line is joined into one value, each entry is trimmed of spaces and tabs only, and empty entries are skipped. An entry that is not an address on its own, such as one with a port, quotes or a zone, stops the walk and the peer is answered.
+`X-Forwarded-For` is read as an RFC 9110 list. Every field line is joined into one value, each entry is trimmed of spaces and tabs only, and empty entries are skipped. An entry that is not an address on its own, such as one with a port, quotes or a zone, stops the walk and the peer is answered. So does an entry that is the address of the very hop that wrote it, but for loopback: that proxy saw its visitor under its own address and knows no more of them ([Trusted proxies](listener.md#trusted-proxies)).
 
 Each forwarding header is read up to 64 entries, counted across its field lines, which is far more hops than any real proxy chain has. A header holding more entries, or a `Forwarded` element holding more than 16 parameters, is invalid as a whole and is never read in part. Parsing costs time in proportion to the header's length, however many entries it holds, so `http.Server`'s `MaxHeaderBytes` is what bounds it. From a trusted proxy, an invalid `X-Forwarded-For` answers the peer. From any other peer, an invalid header sets `UntrustedForwarding` and names no address.
 
@@ -42,25 +42,31 @@ The answer is a `ClientResolution`:
 | --- | --- |
 | `IP` | The client address |
 | `Peer` | The socket peer, unmapped unless it carries a zone, or the zero address when `r.RemoteAddr` is not an IP |
-| `PeerTrusted` | The peer is inside the trusted set, whether or not it forwarded a client. `Forwarded` implies it and `UntrustedForwarding` excludes it |
+| `PeerTrusted` | The peer is inside the trusted set, whether or not it forwarded a client. In a trusted network that is the proxy and every other machine too. `Forwarded` implies it and `UntrustedForwarding` excludes it |
 | `Forwarded` | `IP` came from `X-Forwarded-For` sent by a trusted peer. When false, `IP` is the peer |
+| `ForwardingSeen` | The request carried a header a proxy writes, an empty one too, whoever sent it: `Forwarded`, any `X-Forwarded-` header, `X-Real-IP`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `X-Client-IP` or `Fastly-Client-IP`. False proves nothing: nginx adds no header by default, and a TCP tunnel never does |
 | `UntrustedForwarding` | A peer outside the trusted set sent a `Forwarded`, `X-Forwarded-For` or `X-Real-IP` holding at least one non-empty entry, which was ignored |
 | `IgnoredPublic` | One of those ignored headers named a public address, as `go/ssrf`'s `IsPublicAddr` judges one: globally routable unicast, so private (RFC 1918, RFC 4193), shared (RFC 6598), loopback, link-local and documentation addresses are not public |
 | `ForwardedHTTPS` | A trusted peer sent exactly one `X-Forwarded-Proto` field holding the one token `https`, in any ASCII case. A list such as `https, http`, a repeated field, an empty value or an untrusted peer reads as plain, and `Forwarded: proto=` is not read. A listed proxy must overwrite the client's field, as Caddy does, not append to it |
 
-Use it to decide whether a request is local. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` tells that proxy apart from a direct client, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
+Use it to decide whether a request is local. Never take a caller for a direct one when `ForwardingSeen` is true. When it is false, still ask [`ForwarderCheck`](#forwarders-in-front-of-the-host) or for a token before you give a first caller an account. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` marks the machines whose headers you may believe, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
 
 For `IgnoredPublic`, an `X-Forwarded-For` or `X-Real-IP` entry names an address even when quoted, bracketed or followed by a port. A `Forwarded` element counts only when it follows RFC 7239 exactly. Its `name=value` pairs are joined by `;` with no spaces, and each name appears once. A `for` value with a port or an IPv6 address must be in quotes.
 
 `ClientIP(r, trusted...)` returns `ResolveClient`'s `IP` as text, for a log line or a rate-limit key. An IPv4-mapped peer reads as its IPv4 address unless it carries a zone, which it keeps, and a `RemoteAddr` that is not an IP reads as `invalid IP`.
 
-`ParseCIDRs(entries)` turns an operator list of proxy addresses into that trusted set. Each entry names one address: a bare IP becomes a `/32` or `/128` prefix, a `/32` or `/128` CIDR is kept, and an IPv4-mapped entry becomes its IPv4 prefix. An entry naming more than one address, such as `10.0.0.0/8`, is refused, so a container network's subnet is never trusted. Blank entries are skipped. Refused and malformed entries, zoned addresses included, come back as their zero-based indexes into the list, ascending, so a strict caller can reject them and a lenient one can log the indexes and use the rest.
+`NewTrustedProxies(ctx, entries, logger)` turns your operator's list of proxies into that trusted set and returns the positions it refused. An entry is an address, such as `172.18.0.9`, or a network, such as `172.18.0.0/16`. [Trusted proxies](listener.md#trusted-proxies) says what a network covers and what it leaves out. Read the set anew for each request:
 
-An app on the [two-port listener](listener.md) keeps its trusted set in a `TrustedProxies`, which also refuses an entry equal to one of the host's default gateway addresses and re-checks every entry when the host's routes change; [Trusted proxies](listener.md#trusted-proxies) has the details.
+```go
+trusted, refused := httpserver.NewTrustedProxies(ctx, entries, logger)
+client := httpserver.ResolveClient(r, trusted.Live()...)
+```
+
+For the access log, pass `WithClientIPFunc` a function that calls `ClientIP(r, trusted.Live()...)`. The set works on one port as well as on the two-port listener. It ends with `ctx` or `Close`.
 
 ### Moving from v3
 
-- `ParseCIDRs` returns `[]netip.Prefix`, and `ClientIP` and `WithClientIP` take `netip.Prefix` values.
+- `ClientIP` and `WithClientIP` take `netip.Prefix` values.
 - `ClientIP` falls back to the unmapped peer address: `::ffff:10.0.0.1` reads `10.0.0.1`, a zoned `::ffff:10.0.0.1%eth0` keeps its form, and an unparseable `RemoteAddr` reads `invalid IP` instead of coming back as written.
 - `ClientIP` skips empty `X-Forwarded-For` entries, so `203.0.113.9,` and `203.0.113.9,,10.0.0.2` answer `203.0.113.9` where v3 answered the peer. It trims only spaces and tabs, so an entry padded with other whitespace now answers the peer.
 - `ClientIP` reads at most 64 `X-Forwarded-For` entries. A longer header answers the peer, where v3 walked it whole.
@@ -70,12 +76,11 @@ An app on the [two-port listener](listener.md) keeps its trusted set in a `Trust
 A DNS rebinding attack starts on a page the attacker controls. The page's own hostname is made to resolve to your service's address, so the victim's browser sends requests to your service with the attacker's name in `Host`. The allowlist refuses any request whose `Host` you did not list, which breaks the attack. It is listed as CWE-346.
 
 - `ParseHostSetting(setting, entries, opts...)` parses the allowlist an operator wrote in `setting`, such as `ALLOWED_HOSTS` or a settings document's `server.allowed_hosts`, into an immutable `*HostPolicy`. An environment variable goes through `SplitHostSetting(value)` first, which splits it on commas and trims whitespace and invisible characters from each entry's edges, as `ListenAddr` trims an address. A caller that holds a list passes its entries as they are, and both get the same policy. The call never fails. An entry no `Host` can match, such as one with a scheme, a path or a CIDR prefix, is dropped and the policy stays active: the second return, `HostSettingRefusals`, holds each dropped entry's position in `Setting` and the instant the call ran in `Since`, in UTC to the second. Report it at start, as one `host_setting_refused` condition per position from `ConditionCodes()`, its id `setting.<n>` or `source.<n>`, or, in an app with no API, one Warn line naming the setting and the positions, and keep serving. A blank setting name keeps `CodeSpecs`' sentence in the refusal.
-- `(*HostPolicy).Middleware()` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. The answer's remediation names the setting: `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.` A nil policy returns the handler unwrapped.
+- `(*HostPolicy).Middleware(errs)` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. The answer's remediation names the setting: `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.` A nil policy returns the handler unwrapped. With an `errs` of your own the refusal goes through it. Give your app's catalog the sentence that names the setting with `HostRefusalSpecs(setting, opts...)`, which returns `host_not_allowed`'s `errcode.Spec` in `CodeSpecs`' shape, as in `httpwire.PlainSpecs(httpserver.HostRefusalSpecs("ALLOWED_HOSTS"))`. A blank setting keeps `CodeSpecs`' sentence.
 - `(*HostPolicy).Allows(r)` is the same decision for one request. `Active()` and `Size()` describe the policy, for startup logs.
 - `(*HostPolicy).LogRefusal(r)` writes the same Warn line for a caller that admits by its own rule and writes its own refusal, so the refusal is logged once in one shape. It uses the policy's logger. A policy with none, a zero-value policy and a nil policy log through `slog.Default` as it is at that moment.
-- `WithHostResponder(fn)` writes the refusal through your `ErrorResponder` instead of `WriteError`. It receives 403, `host_not_allowed` and `host not allowed`, and the status and code are the same on every listener. Give your app's catalog the sentence that names the setting with `HostRefusalSpecs(setting, opts...)`, which returns `host_not_allowed`'s `errcode.Spec` in `CodeSpecs`' shape, as in `httpwire.PlainSpecs(httpserver.HostRefusalSpecs("ALLOWED_HOSTS"))`. A blank setting keeps `CodeSpecs`' sentence.
 - `WithHostSource(place, entries)` admits hosts from a second place the operator sets beside the setting, such as a public URL saved in the app's Settings. Use it only when your app has such a place. The refusal then names both: `Add this request's host name to ALLOWED_HOSTS or the public URL in Settings, or use a host name they list.` An entry there that no `Host` can match is dropped too, and its position in `entries` comes back in `HostSettingRefusals.Source`. A blank `place` keeps the sentence that names the setting alone. Pass the same option to `HostRefusalSpecs`, which reads only `place`.
-- `WithLoopbackExempt(true)` admits a request from this host's own network stack, described below.
+- `WithLoopbackExempt(true)` admits a request that came over loopback, described below.
 - `WithDirectHosts(true)` admits a request whose `Host` is an IP address or `localhost`, described below.
 - `WithHostAllowlistLogger(logger)` sends the refusal line to `logger`. Nil, the default, means `slog.Default()` as it is when the refusal is logged, so a policy parsed before the app installs its logger still logs through it. Pass a logger with a discarding handler to silence it.
 
@@ -87,7 +92,7 @@ Place the middleware before any cross-origin or CSRF check. A rebinding request 
 
 `CanonicalHost(hostport)` is the strict canonicalizer that both the entries and each request's `Host` go through. It lowercases ASCII only, drops the port and the brackets, allows at most one trailing FQDN dot and normalizes IP literals so different spellings of one address compare equal. It returns `""` for anything malformed.
 
-A name is ASCII labels of letters, digits, hyphens and underscores (Docker Compose service names carry underscores), each at most 63 bytes, with an optional `:port` up to 65535. An IPv6 literal takes a port only in brackets, and brackets hold only IPv6. Refused shapes include a second port, an empty label, an all-numeric dotted value that is not an IPv4 address (`127.0.0.001`, `0177.0.0.1`, which HTTP clients read differently) and a zoned IPv6 address.
+A name is ASCII labels of letters, digits, hyphens and underscores (Docker Compose service names carry underscores), with an optional `:port` up to 65535. Each label is at most 63 bytes and neither starts nor ends with a hyphen. The whole name is at most 253 bytes. An IPv6 literal takes a port only in brackets, and brackets hold only IPv6. Refused shapes include a second port, an empty label, a name whose last label is a number, and a zoned IPv6 address. A browser takes `web.1`, `127.0.0.001` or `a.0x1f` for an IPv4 address, and HTTP clients read `0177.0.0.1` differently.
 
 The lowercasing stops at ASCII on purpose. `strings.ToLower` maps U+212A and U+0130 to `k` and `i`, which would let a non-ASCII name canonicalize onto an allowlisted ASCII one. Configure a non-ASCII name as its Punycode A-label, because matching is byte-exact.
 
@@ -101,12 +106,11 @@ On the [two-port listener](listener.md), the product ports' policy comes from `N
 
 ### The loopback exemption
 
-`WithLoopbackExempt(true)` keeps a container healthcheck or an in-container client working under an allowlist meant for browsers. It admits a request in two cases:
+`WithLoopbackExempt(true)` keeps a container healthcheck or an in-container client working under an allowlist meant for browsers. It admits a request when the socket peer and the `Host` are both loopback, the rule of `LoopbackRequest`. A rebinding attack cannot reach it, because the attack's `Host` is the attacker's name.
 
-- The socket peer and the `Host` are both loopback.
-- The socket peer is the connection's own local address, and the `Host` is that address as an IP literal. A service bound to one non-loopback address, such as `192.0.2.10:9190`, is probed this way, so its own probe passes without the address in the allowlist. A zoned IPv6 link-local bind and a listener that is not TCP are not covered. `CanonicalHost` refuses a zoned address, so no allowlist entry can name one: use `WithDirectHosts` for such a bind.
+A service bound to one address that is not loopback, such as `192.0.2.10:9190`, is probed at that address. List the address, or its own healthcheck gets 403. An IPv6 address with a zone cannot be listed, so use `WithDirectHosts` for such a bind. The peer alone does not show that the caller is local: rootless Podman can hand on the visitors of a published port under the container's own address.
 
-A rebinding attack cannot reach it, because the attack's `Host` is the attacker's name. A remote client cannot forge it: a remote peer is not loopback, and it cannot connect from the server's own address, because the reply to that address never leaves the host. That holds for a listener that receives only traffic addressed to this host. A transparent (`IP_TRANSPARENT`) listener, or a PROXY-protocol wrapper that reports the header's addresses, makes the local address a value the client or proxy chose, so do not use the exemption or `LoopbackOnly` behind one. `false` means the same as leaving the option out, and options resolve last-wins, so you can pass a computed flag without branching.
+Behind a PROXY-protocol wrapper that reports the header's addresses, the peer is a value the proxy wrote, so do not use the exemption or `LoopbackOnly` there. `false` means the same as leaving the option out, and options resolve last-wins, so you can pass a computed flag without branching.
 
 ### Direct hosts
 
@@ -139,27 +143,28 @@ It checks a request only when both of these hold:
 - its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`
 - `EveryWrite` is true, or it carries a cookie that `CredentialCookies` names. The name matches in any ASCII case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
 
-A checked request passes in three cases:
+A checked request passes in one of these cases:
 
 - it has one `Sec-Fetch-Site`, and its value is `same-origin`
-- it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
+- it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, IPv6 addresses by value, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
 - it has no `Sec-Fetch-Site` and one `Origin`, equal in the same way to the request's own origin, and `Hosts` lists the request's `Host`. The request's own origin is `https` when the request arrived over TLS and `http` otherwise, with the host and port of `Host`.
+- it has neither `Sec-Fetch-Site` nor `Origin`, and carries a key as `Authorization: Bearer`. No page can make a browser send that. A page cannot attach such a key to a request to another site without asking first, and a browser that asks names the page's `Origin`. HTTP Basic does not count, since a browser sends it again by itself. A proxy that adds a key of its own to a browser's requests has to pass both headers on, which proxies do unless told otherwise. Without them such a request looks like a program's.
 
-Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header. An `Origin` with a path, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
+Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header and no such key. An `Origin` with a path beyond one closing slash, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
 
-`CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `scheme://host[:port]`, and an entry in another form matches nothing.
+`CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `http://` or `https://` with a host and an optional port, and one slash may close it. An entry in another form matches nothing.
 
-A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback address such as localhost or 127.0.0.1. A write to an app reached over plain HTTP, such as `http://192.0.2.10:8080` on a LAN, therefore passes only by `Origin`, through `Origins()` or `Hosts`. With both left nil, every such write is refused.
+A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback address such as localhost or 127.0.0.1. A write to an app reached over plain HTTP, such as `http://192.0.2.10:8080` on a LAN, and without a key of its own, therefore passes only by `Origin`, through `Origins()` or `Hosts`. With both left nil, every such write is refused.
 
 `Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostSetting` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address or `localhost` and the policy was built with `WithDirectHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
 
 With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 
-Set `EveryWrite` when a browser can prove who it is without a cookie. A browser sends HTTP Basic credentials it has cached, and a TLS client certificate, on a request that another site's page starts. A server that trusts its network, such as one bound only to the LAN, is reached from any page the browser on that network loads. With `EveryWrite` true, every write must prove its origin as above, cookie or not, so a script or command-line client that writes to the app needs to send an `Origin` that passes. `CredentialCookies` may then be empty, and no request is matched against it. An app served over plain HTTP on a LAN sets `EveryWrite` and passes its host allowlist as `Hosts`, or lists in `Origins` every address the browser uses for it:
+Set `EveryWrite` when a browser can prove who it is without a cookie. A browser sends HTTP Basic credentials it has cached, and a TLS client certificate, on a request that another site's page starts. A server that trusts its network, such as one bound only to the LAN, is reached from any page the browser on that network loads. With `EveryWrite` true, every write must prove its origin as above, cookie or not, so a script or command-line client that writes to the app sends a bearer key, or an `Origin` that passes. `CredentialCookies` may then be empty, and no request is matched against it. An app served over plain HTTP on a LAN sets `EveryWrite` and passes its host allowlist as `Hosts`, or lists in `Origins` every address the browser uses for it:
 
 ```go
 api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
-	Hosts:      hostPolicy, // the *HostPolicy whose Middleware() runs outside
+	Hosts:      hostPolicy, // the *HostPolicy whose Middleware runs outside
 	EveryWrite: true,
 })
 ```
@@ -172,15 +177,15 @@ Wrap every route that changes state in it. It never checks a `GET`, so a route t
 
 `LoopbackOnly(opts...)` admits a request only when `LoopbackRequest` passes and `ProxiedRequest` finds no forwarding header. Every other request is answered 403 with the standard error envelope and the code `loopback_only`. `WithLoopbackError(code, msg)` sets your own code and message, and `WithLoopbackResponder(fn)` renders the refusal yourself, for an envelope your clients already depend on or a refusal you want to log, as the matching options do for `RateLimiter`.
 
-`LoopbackRequest(r)` reports whether a request is local, by the same two cases as the exemption above. Either check failing refuses. It reads `r.RemoteAddr`, `r.Host` and the connection's local address that `http.Server` records, and nothing else, so forwarded headers never admit or refuse a request. A handler called without a server has no local address, so only the loopback case can pass there. The `Host` check accepts every spelling `CanonicalHost` collapses: `localhost` in any case, `127.0.0.0/8` and `::1`, with an optional port or trailing dot.
+`LoopbackRequest(r)` reports whether a request came over loopback: the socket peer and the `Host` are both loopback. Either check failing refuses. It reads `r.RemoteAddr` and `r.Host` and nothing else, so forwarded headers never admit or refuse a request. A caller that arrives under the container's own address is refused, because rootless Podman can hand on strangers under it. The `Host` check accepts every spelling `CanonicalHost` collapses: `localhost` in any case, `127.0.0.0/8` and `::1`, with an optional port or trailing dot.
 
-`ProxiedRequest(h)` reports whether the headers show that a proxy forwarded the request or a browser sent it. The set is `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-Ip`, `Sec-Fetch-Site` and `Origin`. A missing header proves nothing. Use it directly when your app has its own admission chain and cannot take the middleware whole.
+`ProxiedRequest(h)` reports whether the headers show that a proxy forwarded the request or a browser sent it. The set is the headers of `ForwardingSeen`, empty ones too, and `Sec-Fetch-Site` and `Origin` with a value. A missing header proves nothing. Use it directly when your app has its own admission chain and cannot take the middleware whole.
 
 ### Why the middleware also checks forwarding headers
 
-A normal in-container command-line client sends none of those headers. Their presence points to a browser or a proxy, so `LoopbackOnly` refuses the request. Host networking or a shared network namespace puts a reverse proxy on the server's own network stack. Both nginx and Apache then rewrite `Host` to their upstream address by default, whether that is loopback or the server's bound address, which passes the `Host` check, and the proxy itself passes the peer check. Apache also adds `X-Forwarded-For` by default, so the header check refuses it. nginx adds no forwarding header by default, so only a browser's `Origin` or `Sec-Fetch-Site` tells its requests apart.
+A normal in-container command-line client sends none of those headers. Their presence points to a browser or a proxy, so `LoopbackOnly` refuses the request. Host networking or a shared network namespace puts a reverse proxy on the server's own network stack. Both nginx and Apache then rewrite `Host` to their upstream address by default. When that is loopback it passes the `Host` check, and the proxy itself passes the peer check. Apache also adds `X-Forwarded-For` by default, so the header check refuses it. nginx adds no forwarding header by default, so only a browser's `Origin` or `Sec-Fetch-Site` tells its requests apart.
 
-The check has a limit. It admits a same-host proxy that sends none of these headers, which is nginx's default for any client that is not a browser, because nothing then tells it apart from an in-container caller. Only authentication closes that gap.
+The check has a limit. It admits a proxy that dials the app over loopback and sends none of these headers, because nothing then tells it apart from an in-container caller. That can be nginx on the same host with its defaults, for any client that is not a browser, a sidecar in the same Kubernetes pod, or a container runtime that relays a published port over loopback. Only authentication closes that gap.
 
 This is a different question from `HostPolicy`. The allowlist asks whether the `Host` is one the operator named, so it admits a remote client sending `Host: localhost` when the operator lists that name. `LoopbackOnly` asks whether the request came from inside.
 
@@ -212,24 +217,19 @@ The check reads Linux's `/proc/net/route` and `/proc/net/ipv6_route` and the hos
 
 `ClassifyBindHost(host)` classifies a bare host with no port and never returns `BindInvalid`. It is the fallback for a bind value that has no port. `BindClass.String()` returns `invalid`, `loopback` or `exposed` for a log attribute.
 
-What to do with an invalid address is your app's decision. Three ways to handle it:
+`ExposedBind(addr)` is the answer for the warning. It takes a `host:port` or a host alone, and what it cannot read counts as exposed, because a warning too many is better than an open door nobody hears of:
 
 ```go
-// Warn only on a definite exposure: an unparseable address fails at Listen anyway.
-if httpserver.ClassifyBind(addr) == httpserver.BindExposed { warn() }
-
-// Warn on anything not loopback: a spurious warning beats an unflagged open endpoint.
-if httpserver.ClassifyBind(addr) != httpserver.BindLoopback { warn() }
-
-// Read a portless value such as 127.0.0.1 as a bare host.
-class := httpserver.ClassifyBind(addr)
-if class == httpserver.BindInvalid { class = httpserver.ClassifyBindHost(addr) }
-if class != httpserver.BindLoopback { warn() }
+if password == "" && httpserver.ExposedBind(addr) {
+	slog.Warn("anybody who reaches LISTEN_ADDR can use this service, since no password is set")
+}
 ```
+
+Let the warning name the setting and not its value.
 
 ## One static credential
 
-`NewStaticTokenVerifier(configured)` builds a verifier once, at startup, from the single operator-configured secret that guards an endpoint. That can be an API key, a bearer token, or a basic-auth user or password. `Verify(presented)` reports a match in constant time and is safe for concurrent use.
+`NewStaticTokenVerifier(configured)` builds a verifier once, at startup, from the single operator-configured secret that guards an endpoint, a [`masked.Secret`](../../masked/README.md). That can be an API key, a bearer token, or a basic-auth user or password. `Verify(presented)` reports a match in constant time and is safe for concurrent use.
 
 The configured secret is hashed with SHA-256 once, at construction. `Verify` hashes the presented value and compares the two fixed-length digests with `subtle.ConstantTimeCompare`. So no call's timing varies with the secret's length or content.
 
@@ -239,7 +239,7 @@ This checks one shared secret, not user identities. Per-user credentials, passwo
 
 ## Several static credentials
 
-`NewTokenSet(tokens)` builds a `TokenSet` from secrets your operator configures, one per caller, for an endpoint where each caller holds its own. `Match(presented)` reports the index in `tokens` of the secret that matched, so your app can tell which caller it is, and is safe for concurrent use.
+`NewTokenSet(tokens)` builds a `TokenSet` from the `masked.Secret` values your operator configures, one per caller, for an endpoint where each caller holds its own. `Match(presented)` reports the index in `tokens` of the secret that matched, so your app can tell which caller it is, and is safe for concurrent use.
 
 Each secret is hashed with SHA-256 once, at construction. `Match` hashes the presented value once and compares it with every kept digest, with no early exit, so the time taken depends only on how many secrets the set holds. A presented value longer than `MaxTokenBytes` (512) answers no match without being hashed. The zero `TokenSet` matches nothing.
 
@@ -285,12 +285,12 @@ That writes `Bearer realm="myapp"`. Each parameter's value is written as a quote
 | `Global`, `GlobalWindow` | Failures every key together may make per window before keys that are not exempt are throttled. Both zero turns the global window off |
 | `MaxKeys` | How many keys' failures are held. Charging a new key past it forgets the least recently charged one, a throttled one too. With the global window off, a client with more addresses than that is never throttled |
 | `TrustPerGroup`, `TrustWindow` | How many keys one group trusts at once, and how long a mark lasts |
-| `IPv6Prefix` | Leading bits of an IPv6 address that make its key, 1 to 128. Zero means 64, RFC 6177's end-site `/64` |
+| `IPv6Prefix` | Leading bits of a public IPv6 address that make its key, 1 to 128. Zero means 64, one subnet |
 | `Now` | The clock. Nil means `time.Now`, and a test passes a fake one |
 
 Call `Decide(client, failure)` once per request, before you write anything. It answers whether the client is throttled, and for how long, from the state before this request. A throttled answer changes nothing, so a flood of throttled requests can neither fill a window nor push a key out of the held set. Answer a throttled request the same way whatever it presented. When the answer is not throttled and `failure` is true, the failure is charged to the client's key and to the global window. Asking once per request under the limiter's lock is what keeps concurrent requests from passing a full window together.
 
-A key is a client address: an IPv4 address whole, and an IPv6 address masked to `IPv6Prefix` bits. Every invalid address shares one key.
+A key is a client address: an IPv4 address whole, and a public IPv6 address masked to `IPv6Prefix` bits. A private or link-local IPv6 address is a key of its own, because the containers of one Docker network share a `/64`, and one of them with a wrong key must not use up the window of the others. An IPv4 address behind NAT64 (`64:ff9b::/96`) is one too. A host in a private network can take a new address for each guess, so only `Global` limits it. Keep `Global` on where such a host is a danger to you. Every invalid address shares one key.
 
 After a request that was not throttled succeeds, call `MarkGood(group, client)` with a group name taken from your configuration, never from the request. While its mark lasts and its own window holds no failure, a marked key is exempt from the global window. So a spray of failures across many addresses cannot lock out a caller that recently succeeded. Each group holds at most `TrustPerGroup` keys and replaces its own oldest mark, never another group's.
 

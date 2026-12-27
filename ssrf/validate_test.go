@@ -264,15 +264,10 @@ func TestValidateURL_rejects_noncanonical_ipv4(t *testing.T) {
 	}
 }
 
-// endsInNumber implements WHATWG's "ends in a number" checker, which decides
-// whether a name's rightmost label makes the whole name an IPv4 address rather
-// than a domain. It replaced isNumericLabel, whose cases are carried over here.
-//
-// The two spec details worth pinning, because both differ from the old helper:
-// "0x" ALONE qualifies (the spec says "zero or more ASCII hex digits", so the
-// hex tail may be empty), and a digit-LEADING label that is not fully numeric
-// does not qualify, which is what keeps a private zone like "svc.3internal"
-// resolvable.
+// A name whose last label is a number is an IPv4 address to a browser, never a
+// domain (WHATWG URL Standard, "ends in a number checker"). "0x" alone is one,
+// since the hex tail may be empty. A label that only starts with a digit is
+// none, which keeps a private zone like "svc.3internal" resolvable.
 func TestEndsInNumber(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -280,7 +275,6 @@ func TestEndsInNumber(t *testing.T) {
 		label string
 		want  bool
 	}{
-		{"empty label", "", false},
 		{"decimal", "127", true},
 		{"single digit", "1", true},
 		{"oversized inet_aton part", "16962", true},
@@ -296,8 +290,9 @@ func TestEndsInNumber(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := endsInNumber(tc.label); got != tc.want {
-				t.Errorf("endsInNumber(%q) = %v, want %v", tc.label, got, tc.want)
+			verr := hostValidationError("svc." + tc.label)
+			if got := verr != nil && verr.Kind == KindNonPublicIP; got != tc.want || !tc.want && verr != nil {
+				t.Errorf("svc.%s: refused as %v, want an IPv4 encoding: %v", tc.label, verr, tc.want)
 			}
 		})
 	}

@@ -178,21 +178,27 @@ type sessionRequest struct {
 	Sources []sourceRequest `json:"sources"`
 }
 
+// validWire is the encoder's own verdict on wire.
+func validWire(wire string) bool {
+	_, err := feedwire.EncodeListening(feedwire.Listening{Wire: wire})
+	return err == nil
+}
+
 type sessionResponse struct {
 	ID   string `json:"id"`
 	Wire string `json:"wire"`
 }
 
 // handleCreate starts a session. A source marked pending is declared but not
-// started: the start-source control starts it. An empty wire is drawn at random.
+// started: the start-source control starts it. An empty wire is 1.0.
 func (fr *feedRegistry) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var req sessionRequest
 	if !decodeControl(w, r, &req) {
 		return
 	}
 	sources, err := newFeedSources(req.Sources)
-	if err == nil && req.Wire != "" && !isLowerHex(req.Wire, 16) {
-		err = errors.New("wire must be 16 lowercase hex")
+	if err == nil && req.Wire != "" && !validWire(req.Wire) {
+		err = errors.New("wire must be a version such as 3.4")
 	}
 	if err != nil {
 		httpserver.WriteError(w, r, http.StatusBadRequest, "control_invalid", err.Error())
@@ -200,7 +206,7 @@ func (fr *feedRegistry) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	wire := req.Wire
 	if wire == "" {
-		wire = randomHex(8)
+		wire = "1.0"
 	}
 	hubOpts := append([]sse.Option{
 		sse.WithReplay(feedReplay), sse.WithReplayTTL(fixtureReplayTTL), sse.WithClientBuffer(fixtureClientBuffer),
@@ -276,10 +282,6 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
 	return hex.EncodeToString(b)
-}
-
-func isLowerHex(s string, n int) bool {
-	return len(s) == n && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 // sourceLocked returns the named source, or nil.

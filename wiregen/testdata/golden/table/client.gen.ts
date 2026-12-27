@@ -53,25 +53,14 @@ async function withDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<
     ? (ERROR_CODES as globalThis.Record<string, { readonly detail?: (d: unknown) => unknown }>)[v.code]
     : undefined;
   const raw = v.envelope?.detail;
-  if (entry === undefined || raw === undefined) {
+  if (entry?.detail === undefined || raw === undefined) {
     return r as unknown as Detailed<R>;
   }
   try {
-    if (entry.detail === undefined) {
-      throw new globalThis.TypeError("$.detail: the code declares no detail");
-    }
     return { ...r, detail: entry.detail(raw) } as unknown as Detailed<R>;
   } catch {
     return { ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as Detailed<R>;
   }
-}
-
-async function noDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<R> {
-  const r = await answer;
-  const v = r as { readonly failure?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
-  return v.failure === "http" && v.envelope?.detail !== undefined
-    ? ({ ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as R)
-    : r;
 }
 
 const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
@@ -172,7 +161,7 @@ export const coversGetEndpoint = {
 export function coversGet(args: CoversGetArgs, ifNoneMatch?: undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200>>;
 export function coversGet(args: CoversGetArgs, ifNoneMatch: string | undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified>;
 export function coversGet(args: CoversGetArgs, ifNoneMatch?: string, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified> {
-  return noDetail(clientRequest<globalThis.Blob, CoversGetError, 200>(buildSpec(() => coversGetEndpoint.request(args, ifNoneMatch)), coversGetEndpoint.decode, opts));
+  return clientRequest<globalThis.Blob, CoversGetError, 200>(buildSpec(() => coversGetEndpoint.request(args, ifNoneMatch)), coversGetEndpoint.decode, opts);
 }
 
 const documentApiCatalogCodes = ["http11_required", "idempotency_key_unsupported", "upgrade_required", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
@@ -219,7 +208,7 @@ export const documentApiCatalogEndpoint = {
  * Answers the RFC 9727 API catalog, which links this API's document and reference.
  */
 export function documentApiCatalog(opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, DocumentApiCatalogError, 200>> {
-  return noDetail(clientRequest<globalThis.Blob, DocumentApiCatalogError, 200>(buildSpec(() => documentApiCatalogEndpoint.request()), documentApiCatalogEndpoint.decode, opts));
+  return clientRequest<globalThis.Blob, DocumentApiCatalogError, 200>(buildSpec(() => documentApiCatalogEndpoint.request()), documentApiCatalogEndpoint.decode, opts);
 }
 
 const eventsStreamCodes = ["idempotency_key_unsupported", "upgrade_required", "auth_required", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
@@ -312,7 +301,7 @@ export const filesGetEndpoint = {
  * Reads a stored file.
  */
 export function filesGet(args: FilesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, FilesGetError, 200>> {
-  return noDetail(clientRequest<globalThis.Blob, FilesGetError, 200>(buildSpec(() => filesGetEndpoint.request(args)), filesGetEndpoint.decode, opts));
+  return clientRequest<globalThis.Blob, FilesGetError, 200>(buildSpec(() => filesGetEndpoint.request(args)), filesGetEndpoint.decode, opts);
 }
 
 export interface JobsStartArgs {
@@ -420,7 +409,7 @@ export const notesGetEndpoint = {
  * Reads one note.
  */
 export function notesGet(args: NotesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesGetError, 200>> {
-  return noDetail(clientRequest<Note, NotesGetError, 200>(buildSpec(() => notesGetEndpoint.request(args)), notesGetEndpoint.decode, opts));
+  return clientRequest<Note, NotesGetError, 200>(buildSpec(() => notesGetEndpoint.request(args)), notesGetEndpoint.decode, opts);
 }
 
 export interface UsersRegisterArgs {
@@ -476,7 +465,7 @@ export const usersRegisterEndpoint = {
  * Registers a user, or answers the one already registered.
  */
 export function usersRegister(args: UsersRegisterArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<User, UsersRegisterError, 201 | 200>> {
-  return noDetail(clientRequest<User, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request(args)), usersRegisterEndpoint.decode, opts));
+  return clientRequest<User, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request(args)), usersRegisterEndpoint.decode, opts);
 }
 
 /** Every endpoint's descriptor, keyed by its name. */
@@ -519,13 +508,13 @@ export const ERROR_CODES = {
   "invalid_body": { status: 400, remediation: "Fix the fields the error names, then send the request again.", noEffect: true, preLookup: false },
   "idempotency_key_invalid": { status: 400, remediation: "Send the key as a quoted string: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
   "idempotency_key_required": { status: 400, remediation: "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".", noEffect: true, preLookup: true },
-  "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", noEffect: true, preLookup: false },
+  "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request, or by this program before it was updated. Read what the first request did; then correct the request and resend it under its own key, or use a new key only for a different action.", noEffect: true, preLookup: false },
   "idempotency_in_flight": { status: 409, remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", noEffect: true, preLookup: false },
   "idempotency_store_full": { status: 503, remediation: "Retry after earlier requests on this account finish.", noEffect: true, preLookup: true },
   "idempotency_credential_changed": { status: 409, remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", noEffect: true, preLookup: false },
   "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry.", noEffect: true, preLookup: false },
   "outcome_unknown": { status: 502, remediation: "The request may have run. Read its result before you send it again.", noEffect: false, preLookup: false },
-  "wire_mismatch": { status: 409, remediation: "Reload the client: the server's API changed since it loaded.", noEffect: true, preLookup: true },
+  "wire_mismatch": { status: 409, remediation: "Reload the page, or update the program: it was built for a version of the API this server does not have.", noEffect: true, preLookup: true },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone.", noEffect: false, preLookup: false },
 } as const;
 
@@ -542,8 +531,8 @@ export const CHANGES = {
   "notes.get": ["notes"],
 } as const;
 
-/** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "84ffb57c4118a67a";
+/** The version of the API this client was built for, which the transport compares with each answer's Wire-Version. */
+export const WIRE_VERSION = "1.0";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
-export const FEED_VERSION = 1;
+export const FEED_VERSION = 2;

@@ -15,11 +15,11 @@ import (
 
 // ProtocolSurface is a path a protocol's clients poll over plain HTTP with a
 // query-parameter credential, such as a Torznab feed. HTTPGate serves its
-// bodyless GET and HEAD to a loopback or private peer that is no default
-// gateway and refuses every other through Refuse. Refuse must write an error
-// the protocol's clients treat as a failure, never an empty result, and must
-// not set Referrer-Policy or Cache-Control, which the gates set on every
-// answer under Prefix.
+// bodyless GET and HEAD to a loopback or private peer that is none of the
+// host's relay addresses (TrustedProxies) and refuses every other through
+// Refuse. Refuse must write an error the protocol's clients treat as a failure,
+// never an empty result, and must not set Referrer-Policy or Cache-Control,
+// which the gates set on every answer under Prefix.
 type ProtocolSurface struct {
 	Refuse      func(w http.ResponseWriter, r *http.Request, code errcode.Code) // required by HTTPGate; writes the protocol's own error
 	Prefix      string                                                          // an escaped path other than "/", clean both escaped and decoded
@@ -79,7 +79,7 @@ func prefixProblem(p string) string {
 		return `Prefix "/" matches no path`
 	case path.Clean(p) != p || !decodesClean(p):
 		return "Prefix is not a clean path, escaped or decoded"
-	case escapesSeparator(p):
+	case strings.Contains(lowerASCIIString(p), "%2f"), strings.Contains(lowerASCIIString(p), "%5c"):
 		return `Prefix holds an encoded "/" or "\"`
 	}
 	return ""
@@ -131,12 +131,12 @@ func surfaceHeaderMatch(ss []ProtocolSurface, u *url.URL) bool {
 }
 
 // admittedPeer reports whether a direct peer may reach a surface: loopback or
-// private, and none of t's default gateways. Nobody is admitted while the
-// gateway set is unreadable or its watch is lost.
+// private, and none of t's relays, under which a stranger can arrive. Nobody is
+// admitted while the relays are unreadable or their watch is lost.
 func admittedPeer(peer netip.Addr, t *TrustedProxies) bool {
-	gws, readable := t.gateways()
+	relays, readable := t.relays()
 	peer = peer.Unmap()
-	return readable && (peer.IsLoopback() || peer.IsPrivate()) && !slices.Contains(gws, peer)
+	return readable && (peer.IsLoopback() || peer.IsPrivate()) && !slices.Contains(relays, peer)
 }
 
 // surfaceServes reports whether r carries no credential but s's own: no

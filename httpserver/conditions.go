@@ -32,11 +32,11 @@ func ConditionCodes() health.Codes {
 		},
 		{
 			Name: "trusted_proxies_refused", Subject: "trusted_proxy", Level: health.LevelProblem,
-			Meaning: "A trusted proxy entry is malformed, a range or a default gateway address, so no proxy is trusted.",
+			Meaning: "A trusted proxy entry is not an address or a network, or names everybody, so it counts for nothing. The others do.",
 		},
 		{
 			Name: "trusted_proxies_unverifiable", Level: health.LevelProblem,
-			Meaning: "The default gateway addresses cannot be read or watched, so no proxy is trusted.",
+			Meaning: "The host's routes and addresses cannot be read or watched, so no trusted network counts. Single addresses do.",
 		},
 		{
 			Name: "host_list_refused", Subject: "host_entry", Level: health.LevelWarning,

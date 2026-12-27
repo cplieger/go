@@ -57,7 +57,7 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 		h := w.Header()
 		takeOver(h)
 		if s := owner(served, r); s != nil {
-			cat, version, l = s.api.table.Catalog, s.api.version, s.api.logger
+			cat, version, l = s.api.table.Catalog, s.api.version.String(), s.api.logger
 		}
 		if r != nil {
 			r = withLogger(withoutMark(r), l)

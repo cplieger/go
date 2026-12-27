@@ -112,6 +112,29 @@ type KeySecret struct {
 	Key string `json:"key"`
 }
 
+// DoorTicket is an answer only a row its adapter admits gives, so no fixture
+// row names it.
+type DoorTicket struct {
+	Seat DoorSeat `json:"seat"`
+	Row  DoorRow  `json:"row"`
+}
+
+// DoorSeat is a part of DoorTicket, a type of its own in each output.
+type DoorSeat struct {
+	Number SortColumn `json:"number"`
+}
+
+// DoorPlan holds DoorRow and is reached by no row.
+type DoorPlan struct {
+	Rows []DoorRow `json:"rows"`
+}
+
+// DoorRow is an enum of DoorTicket and DoorPlan alone.
+type DoorRow string
+
+// Values lists the rows.
+func (DoorRow) Values() []string { return []string{"front", "back"} }
+
 // NoteChanged is the stream's event data.
 type NoteChanged struct {
 	ID string `json:"id"`

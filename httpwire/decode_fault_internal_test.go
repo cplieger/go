@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire/jsonshape"
@@ -47,11 +46,11 @@ type faultDoc struct {
 	U      uint                   `json:"u"`
 }
 
-// faultDoc holds types that decode themselves (faultOwn, Null), so
-// jsonx.Fault places none of encoding/json's refusals of it: jsonErrorPath
-// is empty for each, and the walk names each field of the binder's 400
-// itself, a number encoding/json refuses for its kind or size included.
-func TestJSONErrorPathIsTheFaultPath(t *testing.T) {
+// The walk names the field of a body encoding/json refuses, below a type
+// that decodes itself too, a number refused for its kind or size included.
+// Below an interface nothing names one: any JSON value fits it, and only
+// encoding/json sees a number past a float64.
+func TestTheWalkNamesWhatEncodingJSONRefuses(t *testing.T) {
 	ty := reflect.TypeFor[faultDoc]()
 	for body, field := range map[string]string{
 		`{"n":"x"}`:                     "n",
@@ -62,13 +61,13 @@ func TestJSONErrorPathIsTheFaultPath(t *testing.T) {
 		`{"leaf":{"n":"x"}}`:            "leaf.n",
 		`{"list":[{},{"n":"x"}]}`:       "list[1].n",
 		`{"list":{"n":1}}`:              "list",
-		`{"by_name":{"k":{"n":"x"}}}`:   "by_name[k].n",
-		`{"by_name":{"a.b":{"n":"x"}}}`: "by_name[a.b].n",
-		`{"flat":{"a.b":"x"}}`:          "flat[a.b]",
+		`{"by_name":{"k":{"n":"x"}}}`:   "by_name[#1].n",
+		`{"by_name":{"a.b":{"n":"x"}}}`: "by_name[#1].n",
+		`{"flat":{"a.b":"x"}}`:          "flat[#1]",
 		`{"ptr":{"n":"x"}}`:             "ptr.n",
 		`{"arr":[{},{"n":"x"}]}`:        "arr[1].n",
 		`{"own":{"x":"s"}}`:             "own",
-		`{"nested":{"k":[{"n":"x"}]}}`:  "nested[k][0].n",
+		`{"nested":{"k":[{"n":"x"}]}}`:  "nested[#1][0].n",
 		`{"int_key":{"7":{"n":"x"}}}`:   "int_key[7].n",
 		`{"null":{"n":"x"}}`:            "null.n",
 		`"x"`:                           "",
@@ -76,9 +75,6 @@ func TestJSONErrorPathIsTheFaultPath(t *testing.T) {
 		err := json.Unmarshal([]byte(body), new(faultDoc))
 		if err == nil {
 			t.Fatalf("%s: encoding/json accepted it", body)
-		}
-		if got := jsonErrorPath(err, ty); got != "" {
-			t.Errorf("%s: jsonErrorPath %q, want none", body, got)
 		}
 		if got := malformedPaths(ty, body); !slices.Equal(got, []string{field}) {
 			t.Errorf("%s: malformed %q, want [%q]", body, got, field)
@@ -103,7 +99,7 @@ func TestTheWalkReadsNumbersAsEncodingJSON(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), new(faultNums)); err != nil {
 			t.Fatalf("%s: encoding/json answered %v", body, err)
 		}
-		if _, refused, _ := decodeAs(ty, []byte(body), jsonshape.SideRead); len(refused) != 0 {
+		if _, refused := decodeAs(ty, []byte(body), jsonshape.SideRead); len(refused) != 0 {
 			t.Errorf("%s: refused %v, want none: encoding/json reads it", body, refused)
 		}
 	}
@@ -117,7 +113,7 @@ func TestTheWalkReadsNumbersAsEncodingJSON(t *testing.T) {
 // malformedPaths are the paths decodeAs refuses as malformed in body, read
 // as a t.
 func malformedPaths(t reflect.Type, body string) []string {
-	_, refused, _ := decodeAs(t, []byte(body), jsonshape.SideRead)
+	_, refused := decodeAs(t, []byte(body), jsonshape.SideRead)
 	var paths []string
 	for _, f := range refused {
 		if f.Code == errcode.FieldMalformed {
@@ -127,27 +123,7 @@ func malformedPaths(t reflect.Type, body string) []string {
 	return paths
 }
 
-// jsonx.Fault places encoding/json's refusal of a type that holds no type
-// decoding itself: declared members, indexes and a key holding "." whole,
-// and a map whose values hold members ends the path.
-func TestJSONErrorPathPlacesASelfContainedType(t *testing.T) {
-	ty := reflect.TypeFor[faultPlain]()
-	for body, want := range map[string]string{
-		`{"n":"x"}`:                     "n",
-		`{"n":1.5}`:                     "n",
-		`{"leaf":{"n":"x"}}`:            "leaf.n",
-		`{"list":[{},{"n":"x"}]}`:       "list[1].n",
-		`{"by_name":{"a.b":{"n":"x"}}}`: "by_name",
-		`{"flat":{"a.b":"x"}}`:          "flat[a.b]",
-	} {
-		if got := jsonErrorPath(json.Unmarshal([]byte(body), new(faultPlain)), ty); got != want {
-			t.Errorf("%s: jsonErrorPath %q, want %q", body, got, want)
-		}
-	}
-}
-
-// faultPlain holds no type that decodes itself, so jsonx.Fault places
-// encoding/json's refusal of it.
+// faultPlain holds no type that decodes itself.
 type faultPlain struct {
 	ByName map[string]faultLeaf `json:"by_name"`
 	Flat   map[string]int       `json:"flat"`
@@ -156,20 +132,26 @@ type faultPlain struct {
 	N      int                  `json:"n"`
 }
 
-// A refusal under a map key of 4,000 dots, in a value with members, is
-// placed within the bound: no split of the dotted key is tried. The path
-// ends at the map, whose values hold the refused member.
-func TestJSONErrorPathOfAManyDotKeyIsBounded(t *testing.T) {
+// A map's key is the sender's text, so the path names the entry by its
+// place, however many dots the key holds.
+func TestTheWalkNamesWhatEncodingJSONRefusesInAPlainType(t *testing.T) {
+	ty := reflect.TypeFor[faultPlain]()
 	key := strings.Repeat("a.", 4000) + "a"
-	err := json.Unmarshal([]byte(`{"by_name":{"`+key+`":{"n":"x"}}}`), new(faultPlain))
-	done := make(chan string, 1)
-	go func() { done <- jsonErrorPath(err, reflect.TypeFor[faultPlain]()) }()
-	select {
-	case got := <-done:
-		if got != "by_name" {
-			t.Errorf("jsonErrorPath %.80q, want by_name", got)
+	for body, want := range map[string]string{
+		`{"n":"x"}`:                             "n",
+		`{"n":1.5}`:                             "n",
+		`{"leaf":{"n":"x"}}`:                    "leaf.n",
+		`{"list":[{},{"n":"x"}]}`:               "list[1].n",
+		`{"by_name":{"a.b":{"n":"x"}}}`:         "by_name[#1].n",
+		`{"by_name":{"` + key + `":{"n":"x"}}}`: "by_name[#1].n",
+		`{"flat":{"a.b":"x"}}`:                  "flat[#1]",
+	} {
+		// The walk's own members are optional here: only the refusals count.
+		if err := json.Unmarshal([]byte(body), new(faultPlain)); err == nil {
+			t.Fatalf("%.60s: encoding/json accepted it", body)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no path within 10 s")
+		if got := malformedPaths(ty, body); !slices.Equal(got, []string{want}) {
+			t.Errorf("%.60s: malformed %q, want [%q]", body, got, want)
+		}
 	}
 }

@@ -16,8 +16,8 @@ import {
 import { FEED_VERSION } from "./version.js";
 import { parseListening } from "./wire.js";
 
-const W1 = "0123456789abcdef";
-const W2 = "fedcba9876543210";
+const W1 = "3.4";
+const W2 = "4.0";
 
 /** Folds the frames in order from nothing retained. */
 const fold = (...frames: readonly Frame[]): Frame | null =>

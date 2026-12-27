@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -25,7 +26,7 @@ type payload struct {
 func TestRequireMethod_match(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
-	if !httpserver.RequireMethod(rr, req, http.MethodPost) {
+	if !httpserver.RequireMethod(rr, req, nil, http.MethodPost) {
 		t.Error("RequireMethod = false, want true on match")
 	}
 	if rr.Body.Len() != 0 {
@@ -36,7 +37,7 @@ func TestRequireMethod_match(t *testing.T) {
 func TestRequireMethod_mismatch(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	if httpserver.RequireMethod(rr, req, http.MethodPost) {
+	if httpserver.RequireMethod(rr, req, nil, http.MethodPost) {
 		t.Error("RequireMethod = true, want false on mismatch")
 	}
 	if rr.Code != http.StatusMethodNotAllowed {
@@ -81,7 +82,7 @@ func TestRequireMethod_singleMethodResponseIsByteIdentical(t *testing.T) {
 			rr := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodOptions, "/", nil)
 			req = req.WithContext(httpserver.WithRequestID(req.Context(), "rid-1"))
-			if httpserver.RequireMethod(rr, req, tc.required) {
+			if httpserver.RequireMethod(rr, req, nil, tc.required) {
 				t.Fatalf("RequireMethod = true, want false (OPTIONS vs %q)", tc.required)
 			}
 			allow, ok := rr.Header()["Allow"]
@@ -112,7 +113,7 @@ func TestRequireMethod_singleMethodResponseIsByteIdentical(t *testing.T) {
 func TestMethodNotAllowed_multiMethodAllow(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodHead, "/beat/x", nil)
-	httpserver.MethodNotAllowed(rr, req, http.MethodGet, http.MethodPost)
+	httpserver.MethodNotAllowed(nil, http.MethodGet, http.MethodPost).ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Errorf("code = %d, want 405", rr.Code)
@@ -135,7 +136,7 @@ func TestMethodNotAllowed_multiMethodAllow(t *testing.T) {
 func TestMethodNotAllowed_noMethodsStillSetsEmptyAllow(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/disabled", nil)
-	httpserver.MethodNotAllowed(rr, req)
+	httpserver.MethodNotAllowed(nil).ServeHTTP(rr, req)
 
 	values, ok := rr.Header()["Allow"]
 	if !ok {
@@ -146,6 +147,34 @@ func TestMethodNotAllowed_noMethodsStillSetsEmptyAllow(t *testing.T) {
 	}
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Errorf("code = %d, want 405", rr.Code)
+	}
+}
+
+// Both hand the refusal to the app's own writer, with the Allow header already set.
+func TestAMethodRefusalInTheAppsOwnForm(t *testing.T) {
+	for name, refuse := range map[string]func(errs httpserver.ErrorResponder, w http.ResponseWriter, r *http.Request){
+		"MethodNotAllowed": func(errs httpserver.ErrorResponder, w http.ResponseWriter, r *http.Request) {
+			httpserver.MethodNotAllowed(errs, http.MethodPost).ServeHTTP(w, r)
+		},
+		"RequireMethod": func(errs httpserver.ErrorResponder, w http.ResponseWriter, r *http.Request) {
+			if httpserver.RequireMethod(w, r, errs, http.MethodPost) {
+				t.Error("RequireMethod = true for another method")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			rec := httptest.NewRecorder()
+			refuse(func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
+				calls++
+				if status != http.StatusMethodNotAllowed || code != "method_not_allowed" || msg != "method not allowed" || w.Header().Get("Allow") != "POST" {
+					t.Errorf("the writer gets %d, %q, %q, Allow %q", status, code, msg, w.Header().Get("Allow"))
+				}
+			}, rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			if calls != 1 || rec.Body.Len() != 0 {
+				t.Errorf("the writer was called %d times, and %q was written beside it", calls, rec.Body)
+			}
+		})
 	}
 }
 
@@ -484,7 +513,7 @@ func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 		{decodeBoth[payload], "lone surrogate", `{"name":"a\ud800b"}`, httpserver.DecodeInvalidText},
 		{decodeBoth[map[string]string], "invalid UTF-8 in a member name", "{\"a\xffb\":\"v\"}", httpserver.DecodeInvalidText},
 		{decodeBoth[map[string]string], "lone surrogate in a member name", `{"a\udfffb":"v"}`, httpserver.DecodeInvalidText},
-		{decodeBoth[payload], "struct field named twice in different case", `{"name":"a","Name":"b"}`, httpserver.DecodeRepeatedMember},
+		{decodeBoth[payload], "struct field named twice", `{"name":"a","name":"b"}`, httpserver.DecodeRepeatedMember},
 		{decodeBoth[map[string]string], "map key repeated", `{"a":"1","a":"2"}`, httpserver.DecodeRepeatedMember},
 		{decodeBoth[[]int], "more than 100,000 elements", zeroArray(100_001), httpserver.DecodeOverLimit},
 		{decodeBoth[any], "nesting deeper than 64", nestedArrays(65), httpserver.DecodeOverLimit},
@@ -530,16 +559,13 @@ func TestDecodeJSONInto_admitsNoncharacters(t *testing.T) {
 	}
 }
 
-// A malformed body is malformed, and a value of the wrong type keeps
-// encoding/json's error inside its value_refused refusal.
+// A malformed body is malformed, and a value of the wrong type is refused as one.
 func TestDecodeJSONInto_malformedAndWrongTypeReachTheCaller(t *testing.T) {
 	if _, err := decodeOverWire[payload](t, `{"name":}`, httpserver.MaxJSONBody); reasonOf(err) != httpserver.DecodeMalformed {
 		t.Errorf("malformed body: err = %v, want reason malformed", err)
 	}
-	if _, err := decodeOverWire[payload](t, `{"name":1}`, httpserver.MaxJSONBody); err == nil {
-		t.Errorf("number into a string field: err = nil, want a *json.UnmarshalTypeError")
-	} else if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
-		t.Errorf("number into a string field: err = %v (%T), want a *json.UnmarshalTypeError", err, err)
+	if _, err := decodeOverWire[payload](t, `{"name":1}`, httpserver.MaxJSONBody); reasonOf(err) != httpserver.DecodeValueRefused {
+		t.Errorf("number into a string field: err = %v, want reason value_refused", err)
 	}
 }
 
@@ -658,6 +684,7 @@ func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
 		body   string
 	}{
 		{decodeBoth[payload], "at the top level", `{"name":"a","intall":true}`},
+		{decodeBoth[payload], "in another case", `{"NAME":"a"}`},
 		{decodeBoth[nested], "in a nested object", `{"inner":{"name":"a","nickname":"b"}}`},
 	}
 	for _, tc := range cases {
@@ -670,14 +697,6 @@ func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
 				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
 			}
 		})
-	}
-}
-
-// A struct field is matched case-insensitively, as encoding/json matches it.
-func TestDecodeJSONInto_matchesAMemberInAnotherCase(t *testing.T) {
-	got, err := decodeOverWire[payload](t, `{"NAME":"a"}`, httpserver.MaxJSONBody)
-	if err != nil || got.Name != "a" {
-		t.Errorf("DecodeJSONInto = %+v, %v; want {Name:a} and nil", got, err)
 	}
 }
 

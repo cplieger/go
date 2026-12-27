@@ -50,8 +50,17 @@ func ParseIdempotencyKey(v string) (string, bool) {
 // CheckBodyAs answers the refusals the binder's typed stage finds in body
 // for a request of type t.
 func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
-	_, refused, _ := decodeAs(t, body, jsonshape.SideRead)
+	_, refused := decodeAs(t, body, jsonshape.SideRead)
 	return refused
+}
+
+// StrictFaultAs answers the refusal the binder's wire stage finds in body for
+// a request of type t, or none.
+func StrictFaultAs(t reflect.Type, body []byte) []errcode.Field {
+	if f := strictJSON(body, t, jsonshape.SideRead); f != nil {
+		return []errcode.Field{*f}
+	}
+	return nil
 }
 
 // CheckAnswerAs answers the refusals the answer check finds in body, held
@@ -69,7 +78,7 @@ func AnswerTypeProblems(t reflect.Type) []string { return answerProblems(t, newV
 // DecodeBodyAs answers the value the binder's typed stage decodes from body
 // for a request of type t, or its refusals.
 func DecodeBodyAs(t reflect.Type, body []byte) (any, []errcode.Field) {
-	v, refused, _ := decodeAs(t, body, jsonshape.SideRead)
+	v, refused := decodeAs(t, body, jsonshape.SideRead)
 	return v, refused
 }
 

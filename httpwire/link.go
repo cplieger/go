@@ -15,7 +15,7 @@ import (
 func init() {
 	wirelink.Inspect = func(v any) wirelink.Built {
 		a, _ := v.(*API)
-		return wirelink.Built{Guard: a.o.guard, Version: a.version}
+		return wirelink.Built{Guard: a.o.guard, Version: a.version.String()}
 	}
 	wirelink.OwnerProblems = func(v any) []error {
 		o, _ := v.(*Owner)
@@ -71,6 +71,6 @@ func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
 	if f := wireJSON(body, t, jsonshape.SideWrite); f != nil {
 		return []errcode.Field{*f}
 	}
-	_, refused, _ := decodeAs(t, body, jsonshape.SideWrite)
+	_, refused := decodeAs(t, body, jsonshape.SideWrite)
 	return refused
 }

@@ -19,7 +19,8 @@ var errNotKept = errors.New("body not kept")
 // RoundTripper is an [http.RoundTripper] that revalidates the GET requests
 // it carries, with a [Cache] of its own. A served answer reaches the caller as a
 // 200 with the held body, the 304's headers but its Content-Length and
-// Content-Encoding, and the held fields. It is safe for concurrent use. The
+// Content-Encoding, and the held fields, Content-Type and Content-Language always
+// among them. It is safe for concurrent use. The
 // zero RoundTripper is not usable; build one with NewRoundTripper.
 type RoundTripper struct {
 	next  http.RoundTripper
@@ -37,10 +38,11 @@ func NewRoundTripper(next http.RoundTripper, cfg Config) *RoundTripper {
 	if next == nil {
 		next = direct
 	}
+	cfg.Held = append(slices.Clone(cfg.Held), HeldField{Name: "Content-Type"}, HeldField{Name: "Content-Language"})
 	return &RoundTripper{next: next, cache: New(cfg)}
 }
 
-// RoundTrip revalidates a GET carrying no validator of its own and sends every
+// RoundTrip revalidates a GET with no body and no validator of its own and sends every
 // other request through next as given. A read whose context has ended by the
 // time its answer is read keeps nothing and fails with the context's error. A
 // response a next that breaks the RoundTripper contract returns beside an error
@@ -51,7 +53,7 @@ func (t *RoundTripper) RoundTrip(orig *http.Request) (*http.Response, error) {
 	}
 	r := orig.Clone(orig.Context())
 	r.Header = canonicalHeader(orig.Header)
-	if carriesValidator(r.Header) {
+	if carriesValidator(r.Header) || hasBody(r) {
 		return t.next.RoundTrip(orig)
 	}
 	read := t.cache.Begin(ReadConfig{Variant: rawVariant, Store: true, Resend: true})

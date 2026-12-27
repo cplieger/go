@@ -19,6 +19,7 @@ var provenanceTrusted = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8:a::/48"),
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("::ffff:172.16.0.0/108"),
+	netip.MustParsePrefix("127.0.0.0/8"),
 }
 
 type provenanceCase struct {
@@ -57,6 +58,18 @@ var provenanceCases = []provenanceCase{
 	{
 		name: "trusted hops only answer the peer", remote: "10.0.0.1:4000", xff: "10.0.0.3, 10.0.0.2",
 		ip: "10.0.0.1", peer: "10.0.0.1",
+	},
+	{
+		name: "a proxy that names itself knows no more of its visitor", remote: "10.0.0.1:4000", xff: "8.8.8.8, 10.0.0.1",
+		ip: "10.0.0.1", peer: "10.0.0.1",
+	},
+	{
+		name: "a front proxy that names itself", remote: "10.0.0.1:4000", xff: "8.8.8.8, 10.0.0.2, 10.0.0.2",
+		ip: "10.0.0.1", peer: "10.0.0.1",
+	},
+	{
+		name: "two proxies that take turns are two hops", remote: "10.0.0.1:4000", xff: "192.168.1.20, 10.0.0.1, 10.0.0.2",
+		ip: "192.168.1.20", peer: "10.0.0.1", forwarded: true,
 	},
 	{
 		name: "a malformed boundary entry answers the peer", remote: "10.0.0.1:4000", xff: "192.168.1.20, junk",
@@ -342,6 +355,7 @@ func TestResolveClientReportsProvenance(t *testing.T) {
 				Forwarded:           tc.forwarded,
 				UntrustedForwarding: tc.untrusted,
 				IgnoredPublic:       tc.pub,
+				ForwardingSeen:      len(tc.request().Header) > 0,
 			}
 			if got := httpserver.ResolveClient(tc.request(), provenanceTrusted...); got != want {
 				t.Errorf("ResolveClient = %+v, want %+v", got, want)
@@ -359,10 +373,40 @@ func TestResolveClientWithNoTrustedSetIgnoresEveryHeader(t *testing.T) {
 		IP:                  netip.MustParseAddr("10.0.0.1"),
 		Peer:                netip.MustParseAddr("10.0.0.1"),
 		UntrustedForwarding: true,
+		ForwardingSeen:      true,
 		IgnoredPublic:       true,
 	}
 	if got := httpserver.ResolveClient(r); got != want {
 		t.Errorf("ResolveClient = %+v, want %+v", got, want)
+	}
+}
+
+// A caller is direct only without any header a proxy writes, an empty one too,
+// from a trusted peer as from another.
+func TestResolveClientSeesEveryForwardingHeader(t *testing.T) {
+	t.Parallel()
+	trusted := netip.MustParsePrefix("10.0.0.1/32")
+	seen := func(peer string, h http.Header) bool {
+		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		r.RemoteAddr, r.Header = peer, h
+		return httpserver.ResolveClient(r, trusted).ForwardingSeen
+	}
+	for _, peer := range []string{"10.0.0.1:4000", "192.0.2.7:4000"} {
+		for _, name := range []string{
+			"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Forwarded-Ssl", "X-Real-IP", "Via",
+			"CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "Fastly-Client-IP",
+		} {
+			for _, value := range []string{"", "x"} {
+				h := http.Header{}
+				h.Set(name, value)
+				if !seen(peer, h) {
+					t.Errorf("%s: %q from %s is not seen", name, value, peer)
+				}
+			}
+		}
+		if h := (http.Header{"Origin": {"https://a.example"}, "Sec-Fetch-Site": {"same-origin"}, "User-Agent": {"x"}}); seen(peer, h) {
+			t.Errorf("a browser's own headers from %s count as a proxy's", peer)
+		}
 	}
 }
 
@@ -506,7 +550,11 @@ func derivedResolution(remote string, f httpserver.ForwardingFields, trusted []n
 		}
 		return res
 	}
+	hops := append(slices.Clone(f.XFF), httpserver.ListEntry{Addr: peer})
 	for i := len(f.XFF) - 1; i >= 0 && f.XFF[i].Bare; i-- {
+		if itself := hops[i].Addr == hops[i+1].Addr; itself && !hops[i].Addr.IsLoopback() {
+			break
+		}
 		if !isTrusted(f.XFF[i].Addr) {
 			res.IP, res.Forwarded = f.XFF[i].Addr, true
 			break
@@ -522,6 +570,7 @@ func TestResolveClientAgreesWithItsParse(t *testing.T) {
 			t.Parallel()
 			r := tc.request()
 			want := derivedResolution(tc.remote, httpserver.ParseForwarding(r.Header), provenanceTrusted)
+			want.ForwardingSeen = len(r.Header) > 0
 			if got := httpserver.ResolveClient(r, provenanceTrusted...); got != want {
 				t.Errorf("ResolveClient = %+v, derived from its parse %+v", got, want)
 			}
@@ -637,13 +686,16 @@ func TestResolveClientTreatsAnOverCapFieldAsInvalid(t *testing.T) {
 	const trustedPeer, untrustedPeer = "10.0.0.1:4000", "192.168.1.50:4000"
 	a := netip.MustParseAddr
 	forwardedFrom := func(client netip.Addr) httpserver.ClientResolution {
-		return httpserver.ClientResolution{IP: client, Peer: a("10.0.0.1"), PeerTrusted: true, Forwarded: true}
+		return httpserver.ClientResolution{IP: client, Peer: a("10.0.0.1"), PeerTrusted: true, Forwarded: true, ForwardingSeen: true}
 	}
-	peerOnly := httpserver.ClientResolution{IP: a("10.0.0.1"), Peer: a("10.0.0.1"), PeerTrusted: true}
+	peerOnly := httpserver.ClientResolution{IP: a("10.0.0.1"), Peer: a("10.0.0.1"), PeerTrusted: true, ForwardingSeen: true}
 	ignored := func(public bool) httpserver.ClientResolution {
-		return httpserver.ClientResolution{IP: a("192.168.1.50"), Peer: a("192.168.1.50"), UntrustedForwarding: true, IgnoredPublic: public}
+		return httpserver.ClientResolution{IP: a("192.168.1.50"), Peer: a("192.168.1.50"), UntrustedForwarding: true, ForwardingSeen: true, IgnoredPublic: public}
 	}
-	hops := func(n int) string { return "9.9.9.9, " + repeatList("10.0.0.2", n-1) }
+	// No hop names itself, so the two addresses take turns.
+	hops := func(n int) string {
+		return "9.9.9.9, " + repeatList("10.0.0.2, 10.0.0.3", (n-1)/2) + strings.Repeat(", 10.0.0.2", (n-1)%2)
+	}
 	cases := []struct {
 		name   string
 		remote string
@@ -653,7 +705,7 @@ func TestResolveClientTreatsAnOverCapFieldAsInvalid(t *testing.T) {
 		{"a trusted peer's 64 X-Forwarded-For entries are walked", trustedPeer, headerOf("X-Forwarded-For", hops(64)), forwardedFrom(a("9.9.9.9"))},
 		{"a trusted peer's 65 X-Forwarded-For entries answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(65)), peerOnly},
 		{"a trusted peer's 100,001 X-Forwarded-For entries answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(100_001)), peerOnly},
-		{"65 entries over two field lines answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(33), repeatList("10.0.0.2", 32)), peerOnly},
+		{"65 entries over two field lines answer the peer", trustedPeer, headerOf("X-Forwarded-For", hops(33), repeatList("10.0.0.2, 10.0.0.3", 16)), peerOnly},
 		{"64 ignored X-Forwarded-For entries name a public address", untrustedPeer, headerOf("X-Forwarded-For", repeatList("9.9.9.9", 64)), ignored(true)},
 		{"65 ignored X-Forwarded-For entries name nothing", untrustedPeer, headerOf("X-Forwarded-For", repeatList("9.9.9.9", 65)), ignored(false)},
 		{"65 ignored X-Real-IP entries name nothing", untrustedPeer, headerOf("X-Real-IP", repeatList("9.9.9.9", 65)), ignored(false)},
@@ -736,7 +788,7 @@ func TestParseForwardingQuotedTokenMatchesUnquoted(t *testing.T) {
 // combination of these peers, headers and trust sets, mapped spellings included.
 func TestClientIPMatchesResolveClient(t *testing.T) {
 	t.Parallel()
-	mappedSet, _ := httpserver.ParseCIDRs([]string{"::ffff:10.0.0.1", "2001:db8:a::1"})
+	mappedSet, _ := httpserver.ParseProxies([]string{"::ffff:10.0.0.1", "2001:db8:a::1"})
 	trustSets := [][]netip.Prefix{
 		nil,
 		{netip.MustParsePrefix("10.0.0.0/8")},
@@ -773,5 +825,16 @@ func TestClientIPMatchesResolveClient(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Two proxies on one machine reach each other over loopback, where each names
+// the other by the address it has itself.
+func TestResolveClientFollowsProxiesOnOneMachine(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	r.RemoteAddr = "127.0.0.1:4000"
+	r.Header.Set("X-Forwarded-For", "203.0.113.7, 127.0.0.1")
+	if got := httpserver.ClientIP(r, netip.MustParsePrefix("127.0.0.1/32")); got != "203.0.113.7" {
+		t.Errorf("ClientIP = %s, want 203.0.113.7, the visitor of the front proxy", got)
 	}
 }

@@ -21,7 +21,9 @@ const chars = (alphabet: string, min: number, max: number): fc.Arbitrary<string>
 const source = fc.tuple(fc.constantFrom(...lower), chars(nameChars, 0, 31)).map(([a, b]) => a + b);
 const kind = chars(nameChars, 1, 32);
 const epoch = chars(hex, 32, 32);
-const wire = chars(hex, 16, 16);
+const wire = fc
+  .tuple(fc.integer({ min: 1, max: 999_999 }), fc.integer({ min: 0, max: 999_999 }))
+  .map(([major, minor]) => `${String(major)}.${String(minor)}`);
 const rev = fc.integer({ min: 1, max: MAX_REV });
 
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -104,7 +106,7 @@ describe("the feed wire parsers", () => {
   it("parse a listening frame written as the Go encoder writes it back to its value", async () => {
     await fc.assert(
       fc.property(listening, (l) => {
-        const frozen = { feed: 1, wire: l.wire };
+        const frozen = { feed: 2, wire: l.wire };
         expect(parseListening(encodeListening(l))).toEqual({ kind: "ok", frozen, listening: l });
       }),
     );
@@ -114,7 +116,7 @@ describe("the feed wire parsers", () => {
     await fc.assert(
       fc.property(
         listening,
-        fc.integer({ min: -(2 ** 53) + 1, max: 2 ** 53 - 1 }).filter((n) => n !== 1),
+        fc.integer({ min: -(2 ** 53) + 1, max: 2 ** 53 - 1 }).filter((n) => n !== 2),
         (l, feed) => {
           const frozen = { feed, wire: l.wire };
           expect(parseListening(encodeListening(l, feed))).toEqual({

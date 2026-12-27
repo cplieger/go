@@ -289,16 +289,10 @@ func instantParts() []instantPart {
 		body("promoted codec", `"stamp":%s`, "stamp", func(b *instantBody) time.Time { return b.Stamp.Time }),
 		body("promoted text codec", `"tied":%s`, "tied", func(b *instantBody) time.Time { return b.Tied.Time }),
 		body("list item", `"list":[`+valid+`,%s]`, "list[1]", func(b *instantBody) time.Time { return b.List[1] }),
-		body("map value", `"values":{"k":%s}`, "values[k]", func(b *instantBody) time.Time { return b.Values["k"] }),
+		body("map value", `"values":{"k":%s}`, "values[#1]", func(b *instantBody) time.Time { return b.Values["k"] }),
 		{"map key", func(text string) *http.Request {
 			return request(http.MethodPost, "/api/body", `{"at":`+valid+`,"counts":{"`+text+`":7},"inner":{"at":`+valid+`}}`)
-		}, http.StatusBadRequest, "invalid_body", func(text string) string {
-			if text == "" {
-				// An empty name is no element in errcode's path grammar.
-				return "counts"
-			}
-			return "counts[" + text + "]"
-		}, func(a *instantAPI) time.Time {
+		}, http.StatusBadRequest, "invalid_body", fixedPath("counts[#1]"), func(a *instantAPI) time.Time {
 			for k, n := range a.body.Counts {
 				if n == 7 {
 					return k
@@ -449,11 +443,11 @@ func TestTheAnswerCheckHoldsAnInstantToTheGrammar(t *testing.T) {
 		"ten fraction digits":       {reflect.TypeFor[time.Time](), `"2026-12-23T12:34:56.1234567891Z"`, []errcode.Field{{Code: errcode.FieldPattern}}},
 		"a promoted codec's text":   {reflect.TypeFor[stamp](), `"2026-12-23T1:34:56Z"`, []errcode.Field{{Code: errcode.FieldPattern}}},
 		"a key Go's writer writes":  {reflect.TypeFor[map[time.Time]int](), `{"` + validInstant + `":1}`, nil},
-		"a key in another spelling": {reflect.TypeFor[map[time.Time]int](), `{"2026-12-23T12:34:56,5Z":1}`, []errcode.Field{{Path: "[2026-12-23T12:34:56,5Z]", Code: errcode.FieldPattern}}},
+		"a key in another spelling": {reflect.TypeFor[map[time.Time]int](), `{"2026-12-23T12:34:56,5Z":1}`, []errcode.Field{{Path: "[#1]", Code: errcode.FieldPattern}}},
 		"a null pointer":            {reflect.TypeFor[answerTimes](), `{"maybe":null,"at":"` + validInstant + `"}`, nil},
 		"a null plain time.Time":    {reflect.TypeFor[answerTimes](), `{"maybe":null,"at":null}`, []errcode.Field{{Path: "at", Code: errcode.FieldRequired}}},
 		"a key time.Time's writer names beside a JSON writer of its own": {
-			reflect.TypeFor[map[jsonStamp]int](), `{"2026-12-23T12:34:56,5Z":1}`, []errcode.Field{{Path: "[2026-12-23T12:34:56,5Z]", Code: errcode.FieldPattern}},
+			reflect.TypeFor[map[jsonStamp]int](), `{"2026-12-23T12:34:56,5Z":1}`, []errcode.Field{{Path: "[#1]", Code: errcode.FieldPattern}},
 		},
 		"a key a text writer of its own names":     {reflect.TypeFor[map[textStamp]int](), `{"` + stampLabel + `":1}`, nil},
 		"a JSON writer of its own":                 {reflect.TypeFor[jsonStamp](), `"` + stampLabel + `"`, nil},
