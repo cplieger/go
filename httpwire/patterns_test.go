@@ -22,6 +22,7 @@ var wirePatternConstants = map[string]string{
 	"PatternJSONUint":   httpwire.PatternJSONUint,
 	"PatternJSONBool":   httpwire.PatternJSONBool,
 	"PatternHeader":     httpwire.PatternHeader,
+	"PatternAPIVersion": httpwire.PatternAPIVersion,
 	"PatternInstant":    httpwire.PatternInstant,
 }
 
@@ -55,7 +56,7 @@ func readWirePatterns(t *testing.T) map[string]wirePatternEntry {
 func TestWirePatternCorpus(t *testing.T) {
 	corpus := readWirePatterns(t)
 	if got, want := slices.Sorted(maps.Keys(corpus)), slices.Sorted(maps.Keys(wirePatternConstants)); !slices.Equal(got, want) {
-		t.Fatalf("corpus names %v, want the seven constants %v", got, want)
+		t.Fatalf("corpus names %v, want the eight constants %v", got, want)
 	}
 	for name, entry := range corpus {
 		t.Run(name, func(t *testing.T) {
