@@ -113,8 +113,6 @@ func TestClassifyBindHost(t *testing.T) {
 	}
 }
 
-// TestBindClassString pins the log-attribute rendering, including the zero
-// value: an uninitialized BindClass must read "invalid", never a safe class.
 func TestExposedBind(t *testing.T) {
 	t.Parallel()
 	for addr, want := range map[string]bool{
@@ -130,6 +128,8 @@ func TestExposedBind(t *testing.T) {
 	}
 }
 
+// TestBindClassString pins the log-attribute rendering, including the zero
+// value: an uninitialized BindClass must read "invalid", never a safe class.
 func TestBindClassString(t *testing.T) {
 	cases := []struct {
 		class httpserver.BindClass

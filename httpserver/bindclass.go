@@ -15,8 +15,7 @@ const (
 	// BindInvalid means the address does not parse as "host:port"
 	// (net.SplitHostPort rejected it: no port, stray brackets, too many
 	// colons). The zero value, so an uninitialized classification never
-	// reads as a safe loopback bind. What to do with it is app policy —
-	// see the recipes on ClassifyBind.
+	// reads as a safe loopback bind. ExposedBind counts it as exposed.
 	BindInvalid BindClass = iota
 	// BindLoopback means a loopback IP literal (127/8, ::1, 4-in-6 forms)
 	// or "localhost" under an ASCII fold. The text is read, never
@@ -44,8 +43,7 @@ func (c BindClass) String() string {
 // ClassifyBind classifies a configured listen address of the "host:port" form
 // net.Listen accepts by its host, leaving the port to net.Listen. It resolves
 // no name and repairs nothing. An address net.SplitHostPort cannot split is
-// BindInvalid, whose meaning is the caller's policy; docs/trust-checks.md
-// shows three ways to handle it.
+// BindInvalid. For a warning about an open port, use [ExposedBind].
 func ClassifyBind(addr string) BindClass {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
