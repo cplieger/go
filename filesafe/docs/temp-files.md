@@ -71,4 +71,4 @@ The policy stays with you. A failed phase is reported in the `ProbeResult`, neve
 
 The probe file is named with `TempName()`, so a probe file orphaned by a crash, or left by a directory that refuses the unlink, is reclaimed by `CleanupStaleTemps` like any other temp file.
 
-`ctx` is checked once, before anything is created. Each phase is a single filesystem call the OS does not make interruptible, and a probe that has begun always runs its own cleanup. To guard against a mount that hangs, wrap the call in your own timeout.
+`ctx` is checked once, before anything is created. Each phase is a single filesystem call the OS does not make interruptible, and a probe that has begun always runs its own cleanup. On a mount that can hang, such as a network share, use a `Prober`: it returns when `ctx` ends and never starts a second probe beside one that still hangs.

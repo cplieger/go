@@ -142,6 +142,42 @@ func TestReadPrivate(t *testing.T) {
 	}
 }
 
+func TestReadPrivate_anothersFile(t *testing.T) {
+	t.Parallel()
+	const stranger = 41234
+	dir, name, followErr := "/etc", "passwd", error(nil) // root's, which a key file may be
+	if os.Geteuid() == 0 {
+		dir, name, followErr = t.TempDir(), "key", ErrNotOwned
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(filepath.Join(dir, name), stranger, stranger); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	path := filepath.Join(dir, name)
+	for form, c := range map[string]struct {
+		read func() ([]byte, *Reach, error)
+		want error
+	}{
+		"ReadPrivate":               {func() ([]byte, *Reach, error) { return ReadPrivate(t.Context(), path, 1<<20) }, followErr},
+		"ReadPrivateInRoot":         {func() ([]byte, *Reach, error) { return ReadPrivateInRoot(t.Context(), root, name, 1<<20) }, followErr},
+		"ReadPrivate WithOwners":    {func() ([]byte, *Reach, error) { return ReadPrivate(t.Context(), path, 1<<20, WithOwners(stranger)) }, nil},
+		"ReadPrivateNoFollow":       {func() ([]byte, *Reach, error) { return ReadPrivateNoFollow(t.Context(), path, 1<<20) }, ErrNotOwned},
+		"ReadPrivateInRootNoFollow": {func() ([]byte, *Reach, error) { return ReadPrivateInRootNoFollow(t.Context(), root, name, 1<<20) }, ErrNotOwned},
+	} {
+		data, reach, err := c.read()
+		if !errors.Is(err, c.want) || (err == nil) != (len(data) > 0) || err != nil && reach != nil {
+			t.Errorf("%s of another user's file: %d bytes, %v, %v; want %v", form, len(data), reach, err, c.want)
+		}
+	}
+}
+
 func TestReach_Anyone(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

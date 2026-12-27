@@ -69,3 +69,16 @@ func TestProber(t *testing.T) {
 		t.Errorf("Probe of no directory = %v, want ErrEmptyPath", err)
 	}
 }
+
+// A Prober that runs nothing is never busy.
+func TestProber_theContextHadEnded(t *testing.T) {
+	t.Parallel()
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	var p Prober
+	for range 50 {
+		if _, err := p.Probe(ended, t.TempDir()); !errors.Is(err, context.Canceled) || errors.Is(err, ErrProbeBusy) {
+			t.Fatalf("Probe = %v, want context.Canceled and nothing about another probe", err)
+		}
+	}
+}

@@ -88,7 +88,7 @@ if err != nil {
 	return err
 }
 if reach.Anyone() {
-	logger.Warn("every user of this machine can reach the key file", "setting", "APP_KEY_FILE", "reach", reach.String())
+	logger.Warn("the key file may be open to every user of this machine", "setting", "APP_KEY_FILE", "reach", reach.String())
 }
 ```
 

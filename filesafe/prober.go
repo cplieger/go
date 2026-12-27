@@ -27,14 +27,17 @@ func (p *Prober) Probe(ctx context.Context, dir string, opts ...WriteOption) (Pr
 	return p.run(ctx, func() (ProbeResult, error) { return ProbeWritable(ctx, dir, opts...) })
 }
 
-// ProbeInRoot is [ProbeWritableInRoot] for name inside root. Closing root while a probe
-// goes on in the background ends that probe, which can then leave its temp file for
+// ProbeInRoot is [ProbeWritableInRoot] for name inside root. Root may be closed while a
+// probe goes on in the background: that probe can then leave its temp file for
 // [CleanupStaleTemps].
 func (p *Prober) ProbeInRoot(ctx context.Context, root *os.Root, name string, opts ...WriteOption) (ProbeResult, error) {
 	return p.run(ctx, func() (ProbeResult, error) { return ProbeWritableInRoot(ctx, root, name, opts...) })
 }
 
 func (p *Prober) run(ctx context.Context, probe func() (ProbeResult, error)) (ProbeResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ProbeResult{}, fmt.Errorf("filesafe: %w", err)
+	}
 	p.once.Do(func() { p.slot = make(chan struct{}, 1) })
 	select {
 	case p.slot <- struct{}{}:
