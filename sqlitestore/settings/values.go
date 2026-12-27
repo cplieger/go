@@ -23,8 +23,8 @@ func (s *Section[T]) fresh() (v T) {
 	return v
 }
 
-// decode reads a stored body. What it does not have comes from the default. A
-// field that has another type now is empty, and bad names it.
+// decode reads a stored body. What it does not have comes from the default, and so
+// does a field that has another type now: bad names it.
 func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err error) {
 	v = s.fresh()
 	if body == "" {
@@ -35,42 +35,86 @@ func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err erro
 		return v, nil, err
 	}
 	var next T // decoding into the default would bring back deleted entries of its maps
-	err = json.Unmarshal(overlay(reflect.TypeFor[T](), def, []byte(body)), &next)
-	if e, is := errors.AsType[*json.UnmarshalTypeError](err); is {
-		return next, errcode.FieldErrors{{Path: cmp.Or(e.Field, "body"), Code: errcode.FieldMalformed}}, nil
-	}
-	if err != nil {
+	if !json.Valid([]byte(body)) || json.Unmarshal(overlay(reflect.TypeFor[T](), def, []byte(body), "", &bad), &next) != nil {
 		return v, nil, fmt.Errorf("settings: section %q is no valid JSON", s.Name)
 	}
-	return next, nil, nil
+	return next, bad, nil
 }
 
 // overlay puts what is stored over the default, field by field. Only a struct has
-// fields: a list or a map is replaced whole.
-func overlay(t reflect.Type, def, stored json.RawMessage) json.RawMessage {
-	fields := fieldTypes(t)
-	var d, s map[string]json.RawMessage
-	if fields == nil || json.Unmarshal(def, &d) != nil || json.Unmarshal(stored, &s) != nil || d == nil || s == nil {
-		if isNull(stored) && !canBeNull(t) {
-			return def
+// fields: a list or a map is replaced whole. What does not fit its type any more is
+// left out, as little of it as can be, and bad gets its path.
+func overlay(t reflect.Type, def, stored json.RawMessage, at string, bad *errcode.FieldErrors) json.RawMessage {
+	var s map[string]json.RawMessage
+	if fields := fieldTypes(t); fields != nil && json.Unmarshal(stored, &s) == nil && s != nil {
+		var d map[string]json.RawMessage
+		if json.Unmarshal(def, &d) != nil || d == nil { // the default is a pointer to nothing
+			d = map[string]json.RawMessage{}
 		}
+		maps.DeleteFunc(s, func(name string, _ json.RawMessage) bool { return fields[name] == nil }) // the version has no such field any more
+		for _, name := range slices.Sorted(maps.Keys(s)) {
+			dv := d[name]
+			if dv == nil {
+				dv = empty(fields[name])
+			}
+			d[name] = overlay(fields[name], dv, s[name], below(t, at, name), bad)
+		}
+		return joined(d, def)
+	}
+	return whole(t, def, stored, at, bad)
+}
+
+// whole takes a stored value that has no fields, or what fits of it.
+func whole(t reflect.Type, def, stored json.RawMessage, at string, bad *errcode.FieldErrors) json.RawMessage {
+	if isNull(stored) && !canBeNull(t) {
+		return def
+	}
+	if fits(t, stored) {
 		return stored
 	}
-	for name, v := range s {
-		ft, is := fields[name]
-		if !is {
-			continue // the version has no such field any more
-		}
-		if dv, has := d[name]; has {
-			v = overlay(ft, dv, v)
-		}
-		d[name] = v
+	if left := entries(t, stored, at, bad); left != nil && fits(t, left) {
+		return left
 	}
-	all, err := json.Marshal(d)
+	*bad = append(*bad, errcode.Field{Path: cmp.Or(at, "body"), Code: errcode.FieldMalformed})
+	return def
+}
+
+func fits(t reflect.Type, b []byte) bool { return json.Unmarshal(b, reflect.New(t).Interface()) == nil }
+
+// entries goes through a list or a map of which some entry does not fit. One that
+// cannot even be empty goes. It is nil for whatever is neither.
+func entries(t reflect.Type, stored json.RawMessage, at string, bad *errcode.FieldErrors) json.RawMessage {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	var m map[string]json.RawMessage
+	var l []json.RawMessage
+	switch {
+	case t.Kind() == reflect.Map && json.Unmarshal(stored, &m) == nil:
+		for _, name := range slices.Sorted(maps.Keys(m)) {
+			m[name] = overlay(t.Elem(), empty(t.Elem()), m[name], below(t, at, name), bad)
+		}
+		maps.DeleteFunc(m, func(_ string, b json.RawMessage) bool { return !fits(t.Elem(), b) })
+		return joined(m, nil)
+	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && json.Unmarshal(stored, &l) == nil:
+		for i := range l {
+			l[i] = overlay(t.Elem(), empty(t.Elem()), l[i], fmt.Sprintf("%s[%d]", at, i), bad)
+		}
+		return joined(slices.DeleteFunc(l, func(b json.RawMessage) bool { return !fits(t.Elem(), b) }), nil)
+	}
+	return nil
+}
+
+func empty(t reflect.Type) json.RawMessage {
+	return joined(reflect.Zero(t).Interface(), json.RawMessage("null"))
+}
+
+func joined(v any, otherwise json.RawMessage) json.RawMessage {
+	b, err := json.Marshal(v)
 	if err != nil {
-		return stored
+		return otherwise
 	}
-	return all
+	return b
 }
 
 func isNull(b []byte) bool { return string(bytes.TrimSpace(b)) == "null" }
@@ -146,6 +190,12 @@ func fieldsOf(v any) ([]string, error) {
 	}
 	if at := find(t, "", 0, func(f reflect.StructField, _ string) bool {
 		_, how, _ := strings.Cut(f.Tag.Get("json"), ",")
+		return strings.Contains(how, "string")
+	}); at != "" {
+		return nil, fmt.Errorf("the field %q is stored as a text by an option of its tag: take \"string\" away", at)
+	}
+	if at := find(t, "", 0, func(f reflect.StructField, _ string) bool {
+		_, how, _ := strings.Cut(f.Tag.Get("json"), ",")
 		return strings.Contains(how, "omit")
 	}); at != "" {
 		return nil, fmt.Errorf("the field %q is left out when it is empty, so a chosen \"off\" would read as the default: take omitempty and omitzero away", at)
@@ -181,12 +231,9 @@ func bare(t reflect.Type) reflect.Type {
 	return t
 }
 
-// openText returns the path of a value named like a secret in a form that is only
-// known while the app runs.
+// openText returns the path of a value named like a secret. The names of fields were
+// looked at when the app started; the keys of a map are only known now.
 func (s *Section[T]) openText(v T) string {
-	if fieldTypes(reflect.TypeFor[T]()) != nil { // looked at when the app started
-		return ""
-	}
 	g, err := generic(v)
 	if err != nil {
 		return ""
@@ -231,7 +278,7 @@ func isNumber(k reflect.Kind) bool {
 
 func namedLikeASecret(name string) bool {
 	n := strings.TrimSuffix(strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(name)), "s")
-	for _, end := range []string{"password", "passwd", "passphrase", "secret", "token", "apikey", "privatekey", "credential"} {
+	for _, end := range []string{"password", "passwd", "passphrase", "secret", "token", "apikey", "privatekey", "credential", "authorization", "cookie"} {
 		if strings.HasSuffix(n, end) {
 			return true
 		}
@@ -354,9 +401,14 @@ func (s *Section[T]) same(x Secret, a, b string) (bool, error) {
 	}
 	var both [2]map[string]any
 	for i, body := range []string{a, b} {
-		v, _, err := s.decode(body)
+		v, bad, err := s.decode(body)
 		if err != nil {
 			return false, err
+		}
+		if slices.ContainsFunc(bad, func(f errcode.Field) bool {
+			return slices.ContainsFunc(x.For, func(at string) bool { return touches(f.Path, at) })
+		}) {
+			return false, nil // nobody can tell
 		}
 		g, err := generic(v)
 		if err != nil {

@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/binary"
 	"errors"
@@ -168,6 +169,56 @@ func put(from io.Reader, to string) error {
 	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
 }
 
+// readable reads a file to its end: a place the disk cannot give back shows only
+// then.
+func readable(p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		return plain(err)
+	}
+	_, err = io.Copy(io.Discard, f)
+	return errors.Join(asDamage(plain(err)), plain(f.Close()))
+}
+
+// sameBytes compares a copy with what it was made from. The system is told to
+// forget the copy first, so that the disk or the share has to give it back.
+func sameBytes(from, to string) error {
+	a, err := os.Open(from)
+	if err != nil {
+		return plain(err)
+	}
+	defer a.Close()
+	b, err := os.Open(to)
+	if err != nil {
+		return plain(err)
+	}
+	defer b.Close()
+	// Where that is not to be had, what is in memory is compared.
+	_ = unix.Fadvise(int(b.Fd()), 0, 0, unix.FADV_DONTNEED)
+	const size = 1 << 20
+	x, y := make([]byte, size), make([]byte, size)
+	for {
+		n, e1 := io.ReadFull(a, x)
+		m, e2 := io.ReadFull(b, y)
+		if e := errors.Join(notEnd(e1), notEnd(e2)); e != nil {
+			return plain(e)
+		}
+		if !bytes.Equal(x[:n], y[:m]) {
+			return errors.New("sqlitestore: the copy did not come back from its disk as it was written")
+		}
+		if n < size {
+			return nil
+		}
+	}
+}
+
+func notEnd(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil
+	}
+	return err
+}
+
 // copyFile copies a file no connection has open: closing a second handle would
 // drop SQLite's locks.
 func copyFile(from, to string) error {
@@ -207,7 +258,7 @@ func markIn(f io.ReaderAt) (int64, error) {
 	h := make([]byte, headerSize)
 	if n, err := f.ReadAt(h, 0); n < headerSize || string(h[:16]) != "SQLite format 3\x00" {
 		if err != nil && !errors.Is(err, io.EOF) {
-			return 0, plain(err)
+			return 0, asDamage(plain(err))
 		}
 		return 0, ErrDamaged
 	}
@@ -235,6 +286,8 @@ func freshLog(p string) error {
 		n, err = f.ReadAt(buf, at)
 		if err == nil || errors.Is(err, io.EOF) {
 			_, err = f.WriteAt(buf[:n], at)
+		} else {
+			err = asDamage(err)
 		}
 	}
 	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))

@@ -3,8 +3,10 @@ package sqlitestore
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"golang.org/x/sys/unix"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -27,7 +29,7 @@ var (
 	// ErrLogMissing: the app was cut off and nothing is in the log beside the
 	// file, or a copy of a running app's file was put here. The newest saves are
 	// lost, unless another program has carried the log into the file: [Confirm]
-	// takes it when a person says so.
+	// takes it without its log when a person says so.
 	ErrLogMissing = errors.New("sqlitestore: the log beside the file is missing or empty, so its newest saves are lost, or it is a copy of a running app's file")
 	// ErrDamaged: the file is no SQLite file, or SQLite cannot read it.
 	ErrDamaged = errors.New("sqlitestore: the file is damaged")
@@ -99,6 +101,20 @@ func known(err error) error {
 		return fmt.Errorf("sqlitestore: BEGIN, COMMIT, ATTACH, PRAGMA and the like, and the store's own tables, are not for a save or a read: %w", err)
 	case lib.SQLITE_CORRUPT, lib.SQLITE_NOTADB:
 		return fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
+	return err
+}
+
+// cannotRead says that the disk did not give back a part of a file.
+func cannotRead(err error) bool {
+	e, is := errors.AsType[*sqlite.Error](err)
+	return is && slices.Contains([]int{lib.SQLITE_IOERR_READ, lib.SQLITE_IOERR_SHORT_READ, lib.SQLITE_IOERR_CORRUPTFS, lib.SQLITE_IOERR_DATA}, e.Code())
+}
+
+// asDamage makes damage of a read that failed because of the disk.
+func asDamage(err error) error {
+	if errors.Is(err, unix.EIO) {
+		return fmt.Errorf("%w: the disk cannot give back a part of it: %w", ErrDamaged, err)
 	}
 	return err
 }

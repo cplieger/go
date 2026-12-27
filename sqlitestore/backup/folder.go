@@ -1,7 +1,9 @@
 package backup
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,20 +24,53 @@ const elsewhere = "elsewhere"
 
 // marker is a small file in the folder a person has chosen. A share that is not
 // mounted leaves an empty folder in its place, which takes every file and hides them
-// all when the share is back.
+// all when the share is back. Each choice adds a line with a random word, which
+// "elsewhere" has too: a folder chosen while the share was away has another one, and
+// two machines can share a folder.
 func (b *Backups) marker() string { return ".backups-of-" + b.c.App }
+
+func (b *Backups) mark(dir string) (word string, err error) {
+	word = rand.Text()
+	f, err := os.OpenFile(filepath.Join(dir, b.marker()), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec,nolintlint // the folder a person has chosen
+	if err != nil {
+		return "", filesafe.ReduceOSError(err)
+	}
+	_, err = f.WriteString("The backups of " + b.c.App + " go here. Without this file it takes the folder for one that is not mounted. " + word + "\n")
+	return word, filesafe.ReduceOSError(errors.Join(err, f.Sync(), f.Close()))
+}
+
+func (b *Backups) marked(dir, word string) error {
+	text, err := os.ReadFile(filepath.Join(dir, b.marker())) //nolint:gosec,nolintlint // the folder a person has chosen
+	if err == nil && word != "" && bytes.Contains(text, []byte(" "+word+"\n")) {
+		return nil
+	}
+	return errors.Join(ErrFolderGone, filesafe.ReduceOSError(err))
+}
+
+// From is the backups in another folder, to list them and to take one back: what a
+// person has brought from elsewhere, or what was made before they chose the folder
+// that is gone now. The folder comes from a person on the server, never from a
+// request.
+func (b *Backups) From(dir string) *Backups {
+	o := &Backups{c: b.c, turn: make(chan struct{}, 1), born: b.born, files: map[string]FileState{}, from: true}
+	o.c.Dir = dir
+	return o
+}
 
 // folder is where the backups go.
 func (b *Backups) folder(create bool) (string, error) {
+	if b.from {
+		if st, err := os.Stat(b.c.Dir); err != nil || !st.IsDir() {
+			return b.c.Dir, errors.Join(ErrFolderGone, filesafe.ReduceOSError(err))
+		}
+		return b.c.Dir, nil
+	}
 	text, err := os.ReadFile(filepath.Join(b.c.Dir, elsewhere))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", filesafe.ReduceOSError(err)
 	}
-	if dir := strings.TrimSpace(string(text)); dir != "" {
-		if _, err := os.Lstat(filepath.Join(dir, b.marker())); err != nil { //nolint:gosec,nolintlint // the folder a person has chosen
-			return dir, errors.Join(ErrFolderGone, filesafe.ReduceOSError(err))
-		}
-		return dir, nil
+	if dir, word, _ := strings.Cut(strings.TrimSpace(string(text)), "\n"); dir != "" {
+		return dir, b.marked(dir, word)
 	}
 	if create {
 		if err := os.MkdirAll(b.c.Dir, 0o700); err != nil {
@@ -86,10 +121,11 @@ func (b *Backups) MoveTo(ctx context.Context, dir string) error {
 	if err := apart(b.c.Store.Dir, dir); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, b.marker()), []byte("The backups of "+b.c.App+" go here. Without this file it takes the folder for one that is not mounted.\n"), 0o600); err != nil {
-		return filesafe.ReduceOSError(err)
+	word, err := b.mark(dir)
+	if err != nil {
+		return err
 	}
-	if _, err := filesafe.WriteFile(ctx, p, []byte(dir+"\n")); err != nil {
+	if _, err := filesafe.WriteFile(ctx, p, []byte(dir+"\n"+word+"\n")); err != nil {
 		return filesafe.ReduceOSError(err)
 	}
 	return b.refresh(ctx)

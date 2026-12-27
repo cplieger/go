@@ -72,6 +72,7 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		func() error { return whole(ctx, wanted, scratch) },
 		func() error { return enoughFor(filepath.Dir(to), wanted) },
 		func() error { return copyFile(wanted, there) },
+		func() error { return sameBytes(wanted, there) },
 		func() error { return publish(there, to) },
 		func() error { return syncFolder(filepath.Dir(to)) },
 	)
@@ -213,31 +214,35 @@ type trigger struct{ name, sql string }
 
 // strip takes out of a copy what a backup does not hold.
 func (d *DB) strip(ctx context.Context, p string) error {
-	return with(ctx, p, scratch, func(c *conn) error {
-		triggers, err := All(ctx, c, func(r *sql.Rows) (t trigger, err error) { err = r.Scan(&t.name, &t.sql); return t, err }, "select name, sql from sqlite_schema where type = 'trigger'")
-		if err != nil {
-			return err
-		}
-		search, err := searchTables(ctx, c)
-		if err != nil {
-			return err
-		}
-		stats, err := texts(ctx, c, "select name from sqlite_schema where name glob 'sqlite_stat*'")
-		if err != nil {
-			return err
-		}
-		return c.inTx(ctx, func() error {
-			for _, q := range d.stripping(triggers, search, stats) {
-				if err := c.do(ctx, q); err != nil {
-					return fmt.Errorf("sqlitestore: %.60s: %w", q, err)
-				}
+	return with(ctx, p, scratch, func(c *conn) error { return leaveOut(ctx, c, d.parts, true) })
+}
+
+// leaveOut empties what the parts keep out of a backup, and with notes also what
+// SQLite has noted about the rows.
+func leaveOut(ctx context.Context, c *conn, parts []Part, notes bool) error {
+	triggers, err := All(ctx, c, func(r *sql.Rows) (t trigger, err error) { err = r.Scan(&t.name, &t.sql); return t, err }, "select name, sql from sqlite_schema where type = 'trigger'")
+	if err != nil {
+		return err
+	}
+	search, err := searchTables(ctx, c)
+	if err != nil {
+		return err
+	}
+	stats, err := texts(ctx, c, "select name from sqlite_schema where name glob 'sqlite_stat*' and ?", notes)
+	if err != nil {
+		return err
+	}
+	return c.inTx(ctx, func() error {
+		for _, q := range stripping(parts, triggers, search, stats) {
+			if err := c.do(ctx, q); err != nil {
+				return fmt.Errorf("sqlitestore: %.60s: %w", q, err)
 			}
-			return nil
-		})
+		}
+		return nil
 	})
 }
 
-func (d *DB) stripping(triggers []trigger, search []searchTable, stats []string) (do []string) {
+func stripping(parts []Part, triggers []trigger, search []searchTable, stats []string) (do []string) {
 	for _, t := range triggers { // they would act on every row taken out
 		do = append(do, "drop trigger "+quote(t.name))
 	}
@@ -248,7 +253,7 @@ func (d *DB) stripping(triggers []trigger, search []searchTable, stats []string)
 			do = append(do, tell(t.name, "delete-all"))
 		}
 	}
-	for _, p := range d.parts {
+	for _, p := range parts {
 		do = append(do, p.leaveOut(kind)...)
 	}
 	for _, t := range triggers {
@@ -338,9 +343,9 @@ func (d *DB) Check(ctx context.Context) ([]string, error) {
 type Restoring struct {
 	File   string
 	Backup string
-	// WithoutToday goes on after [ErrToday]. Then nothing of a file of today that
-	// cannot be read is kept: keys, and whatever [Part.Restored] would take over. A
-	// person decides that. Of one that can be read it is kept all the same.
+	// WithoutToday goes on after [ErrToday]. Then a part that cannot read the file
+	// of today keeps nothing of it: keys, and whatever [Part.Restored] would take
+	// over. A person decides that.
 	WithoutToday bool
 }
 
@@ -383,7 +388,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	if err := enough(s.c.Dir, need); err != nil {
 		return err
 	}
-	return s.change(files, func() error {
+	return s.change(change{By: byRestore, Files: files}, func() error {
 		for _, x := range in {
 			if err := s.bringIn(ctx, x); err != nil {
 				return fmt.Errorf("sqlitestore: %s: %w", x.file.Name, err)
@@ -398,8 +403,8 @@ type incoming struct {
 	file   File
 	backup *os.File
 	as     changed
-	known  bool  // the parts can read today's file
-	goOn   bool  // without it, when that turns out to be wrong
+	known  bool  // this version has written today's file
+	goOn   bool  // without it, when it turns out to be damaged
 	need   int64 // room for it and for the copy of today's
 }
 
@@ -496,13 +501,15 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			func() error { return c.do(ctx, "drop table if exists sqlitestore_about") },
 			func() error { return s.run(ctx, c, f, h, false) },
 			func() error { return raise(ctx, c, before) }, // and tables
+			// Whoever made the file may not have kept to that.
+			func() error { return leaveOut(ctx, c, f.Parts, false) },
 			func() error { return refill(ctx, c) },
-			func() error { return stayWith(ctx, c, today) },
+			func() error { return stayWith(ctx, c, today, x.as.New) },
 			func() error {
 				of := func(p Part) hook { return p.Restored }
-				err := s.hooks(ctx, c, f, today, x.known, of)
+				err := s.hooks(ctx, c, f, today, of)
 				if x.goOn && errors.Is(err, ErrToday) { // damaged further in
-					err = s.hooks(ctx, c, f, "", false, of)
+					err = s.hooks(ctx, c, f, "", of)
 				}
 				return err
 			},
@@ -511,19 +518,21 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 	})
 }
 
-// stayWith gives a restored file the identity of the one whose place it takes. A
-// second machine that begins with a backup of the first is another store. Where
-// there is no file of today, the backup goes on as the store it was.
-func stayWith(ctx context.Context, c *conn, today string) error {
-	if today == "" {
-		return nil
-	}
-	var id string
-	err := with(ctx, today, reading, func(old *conn) error {
-		return old.QueryRowContext(ctx, "select id from sqlitestore_store").Scan(&id)
-	})
-	if err != nil {
-		return nil //nolint:nilerr // then it goes on as the backup's too
+// stayWith gives a restored file the identity of the one whose place it takes, or a
+// new one where there was none: a second machine that begins with a backup of the
+// first is another store. One whose file cannot be read goes on as the backup's.
+func stayWith(ctx context.Context, c *conn, today string, isNew bool) error {
+	id := rand.Text()
+	if !isNew {
+		if today == "" {
+			return nil
+		}
+		err := with(ctx, today, reading, func(old *conn) error {
+			return old.QueryRowContext(ctx, "select id from sqlitestore_store").Scan(&id)
+		})
+		if err != nil {
+			return nil //nolint:nilerr // damaged further in
+		}
 	}
 	return c.do(ctx, "update sqlitestore_store set id = ?", id)
 }
@@ -594,22 +603,40 @@ func (s *Set) numbers(ctx context.Context, today string, known bool) (n map[stri
 	return n, nil
 }
 
-// hooks lets every part take over what it has to, before the app runs.
-func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, known bool, of func(Part) hook) error {
-	if today == "" || !known {
-		return s.runHooks(ctx, c, nil, f, of)
+// hooks lets every part take over what it has to, before the app runs. A part gets
+// today's file when that has gone through just the steps the part has now.
+func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, of func(Part) hook) error {
+	if today == "" {
+		return s.runHooks(ctx, c, nil, nil, f, of)
 	}
-	return with(ctx, today, reading, func(old *conn) error { return s.runHooks(ctx, c, old, f, of) })
+	return with(ctx, today, reading, func(old *conn) error {
+		h, _, err := readParts(ctx, old)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrToday, err)
+		}
+		return s.runHooks(ctx, c, old, h, f, of)
+	})
 }
 
-func (s *Set) runHooks(ctx context.Context, c, old *conn, f File, of func(Part) hook) error {
+func (s *Set) runHooks(ctx context.Context, c, old *conn, h have, f File, of func(Part) hook) error {
+	// As in the running app, a row takes along what hangs on it. Which comes first
+	// does not matter: links looks at all of them at the end.
+	if err := c.do(ctx, "pragma foreign_keys=1"); err != nil {
+		return known(err)
+	}
 	return c.inTx(ctx, func() error {
+		if err := c.do(ctx, "pragma defer_foreign_keys=1"); err != nil {
+			return known(err)
+		}
 		for _, p := range f.Parts {
-			do := of(p)
+			do, today := of(p), old
 			if do == nil {
 				continue
 			}
-			if err := s.step(ctx, c, Step{Do: func(ctx context.Context, tx *Tx) error { return s.besideToday(ctx, old, tx, do) }}); err != nil {
+			if !h.knows(p) {
+				today = nil
+			}
+			if err := s.step(ctx, c, Step{Do: func(ctx context.Context, tx *Tx) error { return s.besideToday(ctx, today, tx, do) }}); err != nil {
 				return fmt.Errorf("sqlitestore: %s cannot take over what today's file has: %w", p.Name, err)
 			}
 		}

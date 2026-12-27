@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -460,6 +461,127 @@ func TestRun_failures(t *testing.T) {
 	a.run(t, backup.Nightly)
 	if s := a.b.State(time.Now()); len(s.Conditions) != 0 || len(a.list(t)) != 2 {
 		t.Errorf("conditions = %v, %d backups", s.Conditions, len(a.list(t)))
+	}
+}
+
+// A folder that was chosen while the share was away is that of the disk below it.
+func TestMoveTo_whileTheShareWasAway(t *testing.T) {
+	a := newApp(t, nil)
+	there := filepath.Join(t.TempDir(), "nas")
+	below, share := there+"-below", there+"-share"
+	swap := func(in, out string) {
+		t.Helper()
+		if err := errors.Join(os.Rename(there, out), os.Rename(in, there)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.Mkdir(there, 0o700), os.Mkdir(share, 0o700), a.b.MoveTo(t.Context(), there)); err != nil {
+		t.Fatal(err)
+	}
+	swap(share, below) // it is mounted
+	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
+		t.Errorf("Run() into a folder nobody has chosen: %v", err)
+	}
+	if err := a.b.MoveTo(t.Context(), there); err != nil {
+		t.Fatal(err)
+	}
+	a.run(t, backup.Nightly)
+
+	// A second machine takes the same folder, and the first goes on.
+	other := newApp(t, nil)
+	if err := other.b.MoveTo(t.Context(), there); err != nil {
+		t.Fatal(err)
+	}
+	other.run(t, backup.ByHand)
+	a.run(t, backup.ByHand)
+
+	swap(below, share) // and one night it is away
+	if _, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, backup.ErrFolderGone) {
+		t.Errorf("Run() while the share is away: error = %v, want %v", err, backup.ErrFolderGone)
+	}
+}
+
+func TestMoveTo_twoMachinesAtOnce_Concurrent(t *testing.T) {
+	a, b := newApp(t, nil), newApp(t, nil)
+	for range 20 {
+		dir := t.TempDir()
+		var both sync.WaitGroup
+		for _, x := range []*app{a, b} {
+			both.Go(func() {
+				if err := x.b.MoveTo(t.Context(), dir); err != nil && !errors.Is(err, backup.ErrFolderGone) {
+					t.Error(err)
+				}
+			})
+		}
+		both.Wait()
+		for _, x := range []*app{a, b} {
+			if _, err := x.b.List(t.Context()); err != nil {
+				t.Fatalf("List() error = %v, want both to know the folder", err)
+			}
+		}
+	}
+}
+
+func TestFrom_anotherFolder(t *testing.T) {
+	a := newApp(t, nil)
+	a.run(t, backup.ByHand)
+	gone := filepath.Join(t.TempDir(), "nas")
+	if err := errors.Join(os.Mkdir(gone, 0o700), a.b.MoveTo(t.Context(), gone), os.RemoveAll(gone)); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := a.b.List(t.Context()); !errors.Is(err, backup.ErrFolderGone) || f.Dir != gone {
+		t.Errorf("List() = %q, %v, want the folder that is gone", f.Dir, err)
+	}
+	own := a.b.From(a.c.Dir)
+	f, err := own.List(t.Context())
+	if err != nil || len(f.Backups) != 2 {
+		t.Fatalf("List() of the app's own folder = %+v, %v", f, err)
+	}
+	a.save(t, f.Backups[0].File, "insert into notes(body) values('since')")
+	if err := a.set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.Restore(t.Context(), backup.Choice{Names: []string{f.Backups[0].Name}}); err != nil {
+		t.Errorf("Restore() from it error = %v", err)
+	}
+	if _, err := a.b.From(gone).List(t.Context()); !errors.Is(err, backup.ErrFolderGone) {
+		t.Errorf("List() of a folder nobody has: error = %v", err)
+	}
+}
+
+// One that this version cannot read is no backup, and pushes out no good one.
+func TestRun_whatWasMadeCannotBeRead(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {ByHand: 1}, "accounts": {ByHand: 1}} })
+	a.run(t, backup.ByHand)
+	good := a.list(t)
+	next := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: "create table another(x int) strict"}}}
+	a.c.Store.Files = []sqlitestore.File{{Name: "notes", Parts: []sqlitestore.Part{next}}, {Name: "accounts", Parts: []sqlitestore.Part{next}}}
+	a.start(t)
+	time.Sleep(1100 * time.Millisecond) // its name has the second
+	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil || len(made) != 0 {
+		t.Errorf("Run() = %v, %v, want an error", made, err)
+	}
+	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+		t.Errorf("conditions = %v, want the failure", s.Conditions)
+	}
+	var names []string
+	for _, x := range a.list(t) {
+		names = append(names, x.Name)
+	}
+	if len(names) != 2 || names[0] != good[0].Name || names[1] != good[1].Name {
+		t.Errorf("there are %v, want the good ones, %s and %s", names, good[0].Name, good[1].Name)
+	}
+}
+
+func TestRestore_aDamagedOne(t *testing.T) {
+	a := newApp(t, nil)
+	made := a.run(t, backup.ByHand)
+	p := filepath.Join(a.c.Dir, made[0].Name)
+	if err := errors.Join(os.Truncate(p, 600), a.set.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{made[0].Name}}); !errors.Is(err, sqlitestore.ErrDamaged) {
+		t.Errorf("Restore() error = %v, want %v", err, sqlitestore.ErrDamaged)
 	}
 }
 

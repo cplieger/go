@@ -44,6 +44,9 @@ func (b *Backups) Restore(ctx context.Context, c Choice) error {
 		if err != nil {
 			return fmt.Errorf("backup: %q: %w", name, err)
 		}
+		if x.Fits == StoreDamaged {
+			return fmt.Errorf("backup: %q: %w", name, sqlitestore.ErrDamaged)
+		}
 		if x.OthersCanChange && !c.Trusted {
 			return ErrOthersCanChange
 		}

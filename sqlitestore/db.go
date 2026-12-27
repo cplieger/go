@@ -56,18 +56,25 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	} else if !here {
 		return nil, ErrMissing
 	}
-	if err := s.usable(f.Name, p); err != nil {
+	mark, err := s.usable(f.Name, p)
+	if err != nil {
 		return nil, err
 	}
-	if err := inOrder(
-		func() error { return freshLog(walOf(p)) },
+	log := freshLog
+	if mark == 0 {
+		// The file holds everything. What lies beside it is of another one, as when a
+		// person has copied a backup over the file of an app that was cut off.
+		log = emptyLog
+	}
+	err = inOrder(
+		func() error { return log(walOf(p)) },
 		func() error { return remove(shmOf(p)) },
 		func() error { return syncPath(s.c.Dir) },
-	); err != nil {
+	)
+	if err != nil {
 		return nil, err
 	}
 	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.Logger, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
-	var err error
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -78,26 +85,26 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 }
 
 // usable looks at the mark in the file before SQLite does.
-func (s *Set) usable(name, p string) error {
-	mark, err := readMark(p)
+func (s *Set) usable(name, p string) (mark int64, err error) {
+	mark, err = readMark(p)
 	if err != nil || mark == 0 {
-		return err
+		return mark, err
 	}
 	own, err := markOf(p)
 	if err != nil {
-		return err
+		return mark, err
 	}
 	if mark != own && !s.fuse && s.moved != name {
-		return ErrCopied
+		return mark, ErrCopied
 	}
 	log, err := os.Lstat(walOf(p))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return plain(err)
+		return mark, plain(err)
 	}
-	if (err != nil || log.Size() == 0) && (s.moved != name || mark != own) {
-		return ErrLogMissing
+	if (err != nil || log.Size() == 0) && (s.moved != name || !s.logGone) {
+		return mark, ErrLogMissing
 	}
-	return nil
+	return mark, nil
 }
 
 func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {

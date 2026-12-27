@@ -49,18 +49,18 @@ func TestOpen_refusesWhatIsNotWhole(t *testing.T) {
 	})
 	t.Run("a copy a person confirms", func(t *testing.T) {
 		to := copyRunning(t, c, "app.db", "app.db-wal")
-		if err := sqlitestore.Confirm(t.Context(), to, "app"); err != nil {
+		if err := sqlitestore.Confirm(t.Context(), to, "app", false); err != nil {
 			t.Fatalf("Confirm() error = %v", err)
 		}
 		want(t, db(t, open(t, to), "app"), "a")
 	})
 	t.Run("a confirmed copy without its log", func(t *testing.T) {
-		if err := sqlitestore.Confirm(t.Context(), copyRunning(t, c, "app.db"), "app"); !errors.Is(err, sqlitestore.ErrLogMissing) {
+		if err := sqlitestore.Confirm(t.Context(), copyRunning(t, c, "app.db"), "app", false); !errors.Is(err, sqlitestore.ErrLogMissing) {
 			t.Errorf("Confirm() error = %v, want %v", err, sqlitestore.ErrLogMissing)
 		}
 	})
 	t.Run("a file of no store", func(t *testing.T) {
-		if err := sqlitestore.Confirm(t.Context(), copyRunning(t, c, "app.db"), "../app"); err == nil || errors.Is(err, sqlitestore.ErrMissing) {
+		if err := sqlitestore.Confirm(t.Context(), copyRunning(t, c, "app.db"), "../app", false); err == nil || errors.Is(err, sqlitestore.ErrMissing) {
 			t.Errorf("Confirm() error = %v, want one of the name", err)
 		}
 	})
@@ -149,10 +149,10 @@ func TestOpen_updatesAllFilesOrNone(t *testing.T) {
 			t.Errorf("the older version opens %s: %v, want %v", n, err, sqlitestore.ErrNewer)
 		}
 	}
-	if err := sqlitestore.Back(t.Context(), next); !errors.Is(err, sqlitestore.ErrOlder) {
+	if err := sqlitestore.Back(t.Context(), next, ""); !errors.Is(err, sqlitestore.ErrOlder) {
 		t.Errorf("Back() by the version that updated error = %v, want %v", err, sqlitestore.ErrOlder)
 	}
-	if err := sqlitestore.Back(t.Context(), old); err != nil {
+	if err := sqlitestore.Back(t.Context(), old, ""); err != nil {
 		t.Fatalf("Back() error = %v", err)
 	}
 	s = open(t, old)
@@ -162,7 +162,7 @@ func TestOpen_updatesAllFilesOrNone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(old.Dir, "chats.db")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the file the update brought is still there: %v", err)
 	}
-	if err := sqlitestore.Back(t.Context(), next); err != nil {
+	if err := sqlitestore.Back(t.Context(), next, ""); err != nil {
 		t.Fatalf("Back() of Back() error = %v", err)
 	}
 	want(t, db(t, open(t, next), "app"), "a", "b", "c")
@@ -300,7 +300,7 @@ func TestBack_locksOutWhoWasLockedOut(t *testing.T) {
 	g := file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})
 	next.Files = []sqlitestore.File{g}
 	closed(t, open(t, next))
-	if err := sqlitestore.Back(t.Context(), old); err != nil {
+	if err := sqlitestore.Back(t.Context(), old, ""); err != nil {
 		t.Fatalf("Back() from an update error = %v", err)
 	}
 	s = open(t, old)
@@ -316,7 +316,7 @@ func TestBack_locksOutWhoWasLockedOut(t *testing.T) {
 	if err := sqlitestore.Restore(t.Context(), old, sqlitestore.Restoring{File: "app", Backup: backup}); err != nil {
 		t.Fatal(err)
 	}
-	if err := sqlitestore.Back(t.Context(), old); err != nil {
+	if err := sqlitestore.Back(t.Context(), old, ""); err != nil {
 		t.Fatalf("Back() from a restore error = %v", err)
 	}
 	if got := fmt.Sprint(told); got != "[nothing is known owner guest]" {
@@ -395,10 +395,16 @@ func TestOpen_logCarriedInByAnotherProgram(t *testing.T) {
 	if err := why(t, killed, "app"); !errors.Is(err, sqlitestore.ErrLogMissing) {
 		t.Errorf("error = %v, want %v", err, sqlitestore.ErrLogMissing)
 	}
-	if err := sqlitestore.Confirm(t.Context(), killed, "app"); err != nil {
-		t.Errorf("Confirm() error = %v", err)
+	if err := sqlitestore.Confirm(t.Context(), killed, "app", false); !errors.Is(err, sqlitestore.ErrLogMissing) {
+		t.Errorf("Confirm() with its log error = %v, want %v", err, sqlitestore.ErrLogMissing)
 	}
-	want(t, db(t, open(t, killed), "app"), "a")
+	moved := copyRunning(t, killed, "app.db") // and then moved
+	for _, c := range []sqlitestore.Config{killed, moved} {
+		if err := sqlitestore.Confirm(t.Context(), c, "app", true); err != nil {
+			t.Errorf("Confirm() without its log error = %v", err)
+		}
+		want(t, db(t, open(t, c), "app"), "a")
+	}
 }
 
 // remark gives a file the mark it would have if an app had it open.
@@ -544,7 +550,7 @@ func TestBack_keepsAFileThatOnlyTheNewVersionHas(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed(t, s)
-	if err := sqlitestore.Back(t.Context(), next); !errors.Is(err, sqlitestore.ErrOlder) {
+	if err := sqlitestore.Back(t.Context(), next, ""); !errors.Is(err, sqlitestore.ErrOlder) {
 		t.Errorf("Back() by the version that updated error = %v, want %v", err, sqlitestore.ErrOlder)
 	}
 	want(t, db(t, open(t, next), "chats"), "a")
