@@ -8,34 +8,21 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/cplieger/go/urlform"
 )
 
-func TestRedactOrigin(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"query dropped", "https://tautulli.example/api/v2?apikey=supersecret&cmd=get_history", "https://tautulli.example"},
-		{"userinfo dropped", "https://user:hunter2@example.com/path", "https://example.com"},
-		{"username-only token dropped", "https://sk_live_abc123@prowlarr.example/1/api", "https://prowlarr.example"},
-		{"path secret dropped", "https://hooks.example/api/webhooks/1/tok3n-abc123", "https://hooks.example"},
-		{"fragment dropped", "https://example.com/p#secretfrag", "https://example.com"},
-		{"port kept", "http://127.0.0.1:8080/healthz", "http://127.0.0.1:8080"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := redactOrigin(tc.in); got != tc.want {
-				t.Errorf("redactOrigin(%q) = %q, want %q", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestRedactOrigin_unparseableYieldsPlaceholder(t *testing.T) {
-	got := redactOrigin("://\x7f-not-a-url")
-	if got != "[unparseable url]" {
-		t.Errorf("redactOrigin(bad) = %q, want %q", got, "[unparseable url]")
+// A line of a failed call and the refusal of a redirect write one place in one way.
+func TestOneOriginReadsOneWay(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"https://NAS.example:443/a", "http://nas.example:443", "http://[2001:DB8::1]:80/", "http://[fe80::1%25eth0]:8989/", "https://b\u00fccher.example"} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line, refusal := urlform.LogOrigin(raw), originOf(u); line != refusal {
+			t.Errorf("%s reads %q in a line and %q in a refusal", raw, line, refusal)
+		}
 	}
 }
 
