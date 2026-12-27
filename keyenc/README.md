@@ -86,7 +86,7 @@ name := hex.EncodeToString(sum[:])
 - `MaxComponentBytes` is the total input size, in bytes, above which `Join` returns a digest.
 - `Separator` and `Escape` are the two reserved characters, `:` and `\`.
 - `ErrHashed` and `ErrMalformed` say why `Split` refused a key.
-- `AppendField` and `FieldDigest` write a list of fields so that no two lists give the same bytes.
+- `AppendField` writes a field so that no two lists of fields give the same bytes, and `FieldDigest` is the SHA-256 of a list in that form.
 
 The TypeScript package exports the same surface as `join`, `split`, `isHashed`, `MAX_COMPONENT_BYTES`, `SEPARATOR`, `ESCAPE`, `HashedKeyError` and `MalformedKeyError`, and its `split` throws those errors. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/keyenc) and [JSR](https://jsr.io/@cplieger/keyenc/doc).
 

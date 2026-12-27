@@ -60,7 +60,7 @@ for (const part of parts) digest.update(part);
 const whole = digest.hex();
 ```
 
-It answers whether two things are the same. Do not use it for a password or a signature, because its running time depends on the data.
+It hashes the bytes you give it and adds nothing between two of them, so put a length in front of each part when a list has to stay a list. Do not use it for a password or a signature, because its running time depends on the data.
 
 ## Full documentation
 

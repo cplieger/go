@@ -33,6 +33,14 @@ func TestAppendField(t *testing.T) {
 	}
 }
 
+func TestAppendField_fromItsOwnBuffer(t *testing.T) {
+	t.Parallel()
+	buf := append(make([]byte, 0, 16), "abc"...)
+	if got := keyenc.AppendField(buf[:0], buf); string(got) != "\x03abc" {
+		t.Errorf("AppendField = %q, want the field as it was", got)
+	}
+}
+
 func TestFieldDigest(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("a", 300)
