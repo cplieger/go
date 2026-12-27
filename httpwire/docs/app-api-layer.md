@@ -399,7 +399,7 @@ A command line has its own verbs and output, which a row-per-command mapping wou
 A Go client that sends keyed writes MUST follow these steps:
 
 1. Make one key per command from a cryptographic source, such as `crypto/rand.Text`, and send it as one quoted Structured Fields string, for example `Idempotency-Key: "K7Q2..."`. Send no key on a row that is not `Keyed`.
-2. Keep the request's bytes, so any resend sends the same request.
+2. Keep the request's bytes and its `Wire-Version`, so any resend sends the same request.
 3. Resend by itself at most once, and only when no answer arrived at all: `Client.Do` returned an error and no response. The one retry stays inside the row's window and uses a fresh connection, the same credential, the same key and the same request.
 4. Never resend by itself once response headers have arrived. A later timeout while reading the body, a redirect it did not follow, and any answer, `outcome_unknown` included, end automatic retry. Report a confirmed success, a definite refusal or "may have run" by what arrived, and leave any resend to the person or client that ran the command, with the same key and request.
 5. Send on every write the version of the API the client was built for, as `Wire-Version`, from the table's `Version` or the `info.version` of an embedded `docs/openapi.json`. Read `GET /api/version` at the start, and stop when `APIVersion.Serves` says that the server does not serve this client: a write would answer `wire_mismatch` (409) until the client is rebuilt.

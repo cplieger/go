@@ -24,7 +24,7 @@ Ask one question: does everything that worked yesterday still work, and can yest
 | A new code for a case that did not exist | second |
 | Texts, examples and the order inside the document | none |
 
-Two rows of the table surprise people. A generated client checks each answer against the document it was built from, so a wider limit or a new value in an answer stops it. A type that a request and an answer share counts for both, so a new value in it raises the first number. A list that will grow, such as why a job stopped, declares [`Open`](binder.md#building-the-api) from the start: a client then takes a value it does not know and shows it as it is.
+Two rows of the table surprise people. A generated client checks each answer against the document it was built from, so a wider limit or a new value in an answer stops it. A type that a request and an answer share counts for both, so a new value in it raises the first number unless the type declares `Open`. A list that will grow, such as why a job stopped, declares [`Open`](binder.md#building-the-api) from the start: a client then takes a value it does not know and shows it as it is.
 
 A client skips an event whose name it does not know, as the browser's `EventSource` does, so a new event stops nothing.
 

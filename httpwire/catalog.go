@@ -178,7 +178,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeIdempotencyKeyInvalid:        {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
 	CodeIdempotencyKeyRequired:       {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
 	CodeIdempotencyKeyUnsupported:    {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},
-	CodeIdempotencyKeyReused:         {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
+	CodeIdempotencyKeyReused:         {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request, or by this program before it was updated. Read what the first request did; then correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
 	CodeIdempotencyInFlight:          {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
 	CodeIdempotencyStoreFull:         {Status: http.StatusServiceUnavailable, Remediation: "Retry after earlier requests on this account finish.", NoEffect: true},
 	CodeUpgradeRequired:              {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},

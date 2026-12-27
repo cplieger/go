@@ -148,7 +148,7 @@ export interface FakeServer {
 }
 
 const STREAM_ROW = "events.stream";
-const FEED_VERSION = 1;
+const FEED_VERSION = 2;
 const MAX_REV = 999_999_999_999_999;
 const MAX_FRAME = 64 * 1024;
 const MAX_KINDS = 64;

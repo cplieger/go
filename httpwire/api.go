@@ -347,13 +347,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 			e = a.typed(r, ep, d)
 		}
 		if e != nil {
-			// A version not served explains the refusal, and it is the one a
-			// client built for it can read.
-			if built, _, _ := builtFor(r.Header); ep.Keyed && !a.version.Serves(built) {
-				a.misfit(w, r, built)
-				return
-			}
-			a.table.Catalog.WriteError(w, r, e)
+			a.refuseRequest(w, r, ep, e)
 			return
 		}
 		if len(ep.Changes) > 0 {
@@ -362,6 +356,17 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 		handBody(aw, w, r, d, body, upload, limit)
 		a.run(aw, r, b, d)
 	})
+}
+
+// refuseRequest answers e, a refusal of r's bytes, or wire_mismatch to a
+// Keyed write for a version not served, which explains e and is the one
+// refusal a client built for that version reads.
+func (a *API) refuseRequest(w http.ResponseWriter, r *http.Request, ep *Endpoint, e *Error) {
+	if built, _, _ := builtFor(r.Header); ep.Keyed && !a.version.Serves(built) {
+		a.misfit(w, r, built)
+		return
+	}
+	a.table.Catalog.WriteError(w, r, e)
 }
 
 // uploadPresent refuses an upload over limit by its declared length, and

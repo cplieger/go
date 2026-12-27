@@ -64,7 +64,7 @@ var libraryCodes = map[errcode.Code]struct {
 // would start a second run (draft-ietf-httpapi-idempotency-key-header-09
 // section 2.7).
 func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
-	want := "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action."
+	want := "This key was used for a different request, or by this program before it was updated. Read what the first request did; then correct the request and resend it under its own key, or use a new key only for a different action."
 	if got, _ := newCatalog(t).Lookup("idempotency_key_reused"); got.Remediation != want {
 		t.Errorf("remediation = %q, want %q", got.Remediation, want)
 	}

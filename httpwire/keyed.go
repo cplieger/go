@@ -386,5 +386,5 @@ func (a *API) noEffect(code errcode.Code) bool {
 }
 
 func (a *API) reused(w http.ResponseWriter, r *http.Request) {
-	a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyKeyReused, Message: "this Idempotency-Key was sent with a different request"})
+	a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyKeyReused, Message: "this Idempotency-Key was sent with a different request, or for another version of this API"})
 }

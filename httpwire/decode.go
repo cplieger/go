@@ -1370,7 +1370,7 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 		key, ok := w.mapKey(plan, t.Key(), k, at)
 		if len(w.fields) > s {
 			failed = append(failed, at)
-		} else if named, may := namedPath(path, k, ok || ownKeys(plan, t.Key())); may {
+		} else if named, may := namedPath(path, k, ok || ownKeys(plan, t.Key(), w.side)); may {
 			at, order = named, k
 		}
 		if ok {
@@ -1397,10 +1397,10 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 func entryPath(path string, n int) string { return path + "[#" + strconv.Itoa(n) + "]" }
 
 // ownKeys reports whether every key of type kt that passes plan is one the
-// app itself words, a decimal or a member of a closed Values, so a refusal
-// may name it. A key the type's own reader took is one too (mapKey).
-func ownKeys(plan jsonshape.KeyPlan, kt reflect.Type) bool {
-	return plan.Form == jsonshape.KeyDecimal || hasMethod[enumerated](kt) && !EnumOpen(kt)
+// app itself words, a decimal or a member of Values, but where an answer's
+// list is open, so a refusal may name it. A key the type's own reader took is one too (mapKey).
+func ownKeys(plan jsonshape.KeyPlan, kt reflect.Type, side jsonshape.Side) bool {
+	return plan.Form == jsonshape.KeyDecimal || hasMethod[enumerated](kt) && (side == jsonshape.SideRead || !EnumOpen(kt))
 }
 
 // understood reports whether a refusal may name k, a name of a map key of
@@ -1409,7 +1409,7 @@ func understood(kt reflect.Type, side jsonshape.Side, k string) bool {
 	w := boundWalk{side: side}
 	plan, _ := jsonshape.PlanKeyOf(kt, side)
 	_, read := w.mapKey(plan, kt, k, "a")
-	return len(w.fields) == 0 && (read || ownKeys(plan, kt))
+	return len(w.fields) == 0 && (read || ownKeys(plan, kt, side))
 }
 
 // mapEntry is one entry of a map the walk met: the name the body gave it,

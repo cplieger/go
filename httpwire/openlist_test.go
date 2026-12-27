@@ -72,6 +72,9 @@ func TestAnOpenListLetsAnAnswerSayANewWord(t *testing.T) {
 			t.Errorf("a request %s is refused with %+v, want it taken: %v", sent, got, want.request)
 		}
 	}
+	if got := httpwire.CheckBodyAs(body, []byte(`{"why":"failed","each":{"stopped":7}}`)); len(got) != 1 || got[0].Path != "each[stopped]" {
+		t.Errorf("a wrong value under a listed key is refused with %+v, want it at each[stopped]", got)
+	}
 	if !httpwire.EnumOpen(reflect.TypeFor[growing]()) || httpwire.EnumOpen(reflect.TypeFor[label]()) || httpwire.EnumOpen(nil) {
 		t.Error("EnumOpen names another type than growing open")
 	}
