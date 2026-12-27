@@ -62,6 +62,7 @@ const released = `{
     "securitySchemes": {"session": {"type": "apiKey", "in": "cookie", "name": "s"}, "key": {"type": "http", "scheme": "bearer"}},
     "schemas": {
       "Job": {"type": "object", "additionalProperties": true, "required": ["id", "state", "why", "step", "shape"], "properties": {
+        "offers": {"$ref": "#/components/schemas/Offers"},
         "id": {"type": "string", "maxLength": 8, "description": "Words."},
         "state": {"type": "string", "enum": ["done", "failed"]},
         "why": {"type": "string", "maxLength": 20, "x-extensible-enum": ["stopped"]},
@@ -71,6 +72,9 @@ const released = `{
         "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
         "shape": {"$ref": "#/components/schemas/Shape"}
       }},
+      "Offers": {"type": "array", "items": {"oneOf": [{"$ref": "#/components/schemas/Offers.stop"}], "discriminator": {"propertyName": "call", "mapping": {"stop": "#/components/schemas/Offers.stop"}}, "x-extensible-one-of": true}},
+      "Offers.stop": {"type": "object", "required": ["call"], "x-offer-holds": ["modes"], "properties": {"call": {"const": "stop"}, "modes": {"type": "array", "items": {"type": "string"}}, "blocked": {"type": "string", "x-extensible-enum": ["job_done"]}}},
+      "Offers.wait": {"type": "object", "required": ["call"], "properties": {"call": {"const": "wait"}}},
       "Shape": {"oneOf": [{"$ref": "#/components/schemas/Shape.dot"}], "discriminator": {"propertyName": "kind", "mapping": {"dot": "#/components/schemas/Shape.dot"}}},
       "Shape.dot": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "dot"}}},
       "Shape.box": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "box"}}},
@@ -280,6 +284,33 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		"an answer has a new case": {change{func(t *testing.T, d object) {
 			at(t, schema(t, d, "Shape"), "discriminator", "mapping")["box"] = "#/components/schemas/Shape.box"
 		}, inPost + `the answer's field shape now has the case kind "box"`}, first, false},
+		"another call is offered": {change{func(t *testing.T, d object) {
+			at(t, schema(t, d, "Offers"), "items", "discriminator", "mapping")["wait"] = "#/components/schemas/Offers.wait"
+		}, inPost + `the answer's field offers[] now has the case call "wait"`}, second, false},
+		"a call is no longer offered": {change{func(t *testing.T, d object) {
+			at(t, schema(t, d, "Offers"), "items", "discriminator", "mapping")["wait"] = "#/components/schemas/Offers.wait"
+		}, inPost + `the answer's field offers[] no longer has the case call "wait"`}, second, true},
+		"an offer is blocked by another code": {change{func(t *testing.T, d object) {
+			field(t, d, "Offers.stop", "blocked")["x-extensible-enum"] = []any{"job_done", "job_held"}
+		}, inPost + "the words of the answer's field offers[].blocked now hold job_held"}, second, false},
+		"an open offer can lack what it had": {change{func(t *testing.T, d object) {
+			delete(schema(t, d, "Offers.stop"), "x-offer-holds")
+		}, inPost + "the answer's field offers[] can lack modes while the call is open"}, first, false},
+		"an open offer always has more": {change{func(t *testing.T, d object) {
+			delete(schema(t, d, "Offers.stop"), "x-offer-holds")
+		}, inPost + "the answer's field offers[] always has modes while the call is open"}, second, true},
+		"an offer can end now": {change{func(t *testing.T, d object) {
+			at(t, schema(t, d, "Offers.stop"), "properties")["blocked_from"] = object{"type": "string", "format": "date-time"}
+		}, inPost + `the answer's field offers[] "stop" can name a code while it is still open`}, first, false},
+		"an offer gains its first code": {change{func(t *testing.T, d object) {
+			field(t, d, "Offers.stop", "blocked")["x-extensible-enum"] = []any{}
+		}, inPost + "the words of the answer's field offers[].blocked now hold job_done"}, second, true},
+		"a plain answer has a member of that name": {change{func(t *testing.T, d object) {
+			at(t, schema(t, d, "Refused"), "properties")["blocked_from"] = object{"type": "string"}
+		}, inPost + "the refusal job_refused's field detail.blocked_from is new"}, second, false},
+		"a union is opened": {change{func(t *testing.T, d object) {
+			schema(t, d, "Shape")["x-extensible-one-of"] = true
+		}, inPost + "the answer's field shape can now have a case nobody listed"}, first, false},
 		"an answer's list holds other items": {change{func(t *testing.T, d object) { at(t, field(t, d, "Job", "tags"), "items")["type"] = "integer" }, inPost + "the answer's field tags[] is now integer, before string"}, first, false},
 		"another success status": {change{func(t *testing.T, d object) {
 			at(t, get(t, d), "responses")["204"] = object{"description": "No Content"}

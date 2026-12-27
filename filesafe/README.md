@@ -88,7 +88,7 @@ To stream content, use `WriteReader`. To write a file piece by piece, call `NewP
 ## API
 
 - Writes: `WriteFile`, `WriteReader`, `NewPendingFile` and their `*InRoot` forms.
-- Reads: `ReadBounded`, `ReadBoundedFile`, `ReadBoundedInRoot`, `OpenRegularNoFollow`, `OpenRegularInRoot`, `OpenRegularInRootNoFollow`. For keys and credentials, see [Key material and data](docs/file-modes.md#key-material-and-data).
+- Reads: `ReadBounded`, `ReadBoundedFile`, `ReadBoundedInRoot`, `OpenRegularNoFollow`, `OpenRegularInRoot`, `OpenRegularInRootNoFollow`. For keys and credentials `ReadPrivate`, `ReadPrivateInRoot`, `ReadPrivateNoFollow` and `ReadPrivateInRootNoFollow`, with `WithOwners`: see [Key material and data](docs/file-modes.md#key-material-and-data).
 - Moves that replace nothing: `RenameNoReplace` and `MoveAside` with their `*InRoot` forms, and `ErrNoReplaceUnsupported`.
 - Shared directory trees: `WalkDirInRoot`, `OpenParentInRoot`, `RemoveFileInRoot`.
 - Directory durability: `SyncDir`, `SyncDirInRoot`, for a name this package did not publish.
@@ -96,7 +96,7 @@ To stream content, use `WriteReader`. To write a file piece by piece, call `NewP
 - Keys and data: `CheckDataDir`, `EnsureDataDir`, their `*InRoot` forms and `CheckDataFile`, and `ReachOf` for a file or folder another user may own, which return a `*Reach` with its `ReachKind` and `PrincipalClass`. `CheckPrivateDir`, `CheckPrivateDirInRoot` and `CheckPrivateFile` are deprecated: they log a reach and return nil for it.
 - Custody: `Trust` with `CheckCustody` and `CheckCustodyEntry`, refusing with a `*CustodyError` (its `CustodyKind`) that matches `ErrNoCustody`.
 - Leases: `AcquireLease`, `TryLease`, `AcquireSharedLease`, `TrySharedLease`, their `*InRoot` forms for a directory you pinned yourself, and `Lease` with `Close`, `Covers` and `Reach`.
-- Temp files and checks: `CleanupStaleTemps`, `CleanupStaleTempsInRoot`, `TempName`, `IsPackageTemp`, `ProbeWritable`, `ProbeWritableInRoot`, `ValidatePath`, and `Identify` with `FileIdentity`.
+- Temp files and checks: `CleanupStaleTemps`, `CleanupStaleTempsInRoot`, `TempName`, `IsPackageTemp`, `ProbeWritable`, `ProbeWritableInRoot`, `Prober` with `ErrProbeBusy` for a disk that may hang, `ValidatePath`, and `Identify` with `FileIdentity`.
 - Options: `WithMode`, `WithDataMode`, `WithMkdirMode`, `WithMkdirAll` and `WithMaxBytes` for writes and probes (`WriteOption`), `WithRecursive` for sweeps (`SweepOption`), `WithRepairOwnedDir` and `WithOwner` for `EnsurePrivateDir` and `EnsurePrivateDirInRoot` (`PrivateDirOption`), and `WithLogger`, which all of them take (`Option`). `SyncDir` and `SyncDirInRoot` take that same `Option` under the name `SyncDirOption`, so `WithLogger` is the only option they accept.
 - Results and errors: `Result`, whose `Reach` reports a `WithMode` or `WithDataMode` write's reach, `SweepResult`, `ProbeResult` with its `ProbePhase` and `Reach`, `PrivateDirResult` with its `Reach`, `SyncDirResult`, sentinel values for `errors.Is`, `ErrInvalidArgument`, `ErrFileBusy` and `ErrModeUnsupported` among them, and `*WriteError` with its `WritePhase` for `errors.As`, beside the typed refusals carrying what each check read: `*NameError`, `*NotRegularError`, `*NotDirectoryError`, `*NotOwnedError`, `*ModeNotStoredError` and `*FileTooLargeError`, and the deprecated `*ModeTooOpenError`, which no call returns.
 - The cause in a word: `CauseOf`, which answers a `Cause` with `String` for a log field and `Describe` for a person.
