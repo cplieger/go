@@ -168,7 +168,7 @@ func TestOpenRepublishes(t *testing.T) {
 // TestOpenRepublishFails checks an open whose write of the key file it
 // found fails: filesafe could not report it durable, its temporary file
 // could not be made on a read-only filesystem (open(2) EROFS) or written
-// (write(2) ENOSPC), or its rename failed (rename(2) EIO, after which
+// (write(2) EIO), or its rename failed (rename(2) EIO, after which
 // either file may be at the path). OpenKeyFile answers ErrNotDurable
 // wrapping the cause, hands out no key and holds no lease, the path keeps
 // the bytes it held, and the next open writes the file again.
@@ -188,8 +188,8 @@ func TestOpenRepublishFails(t *testing.T) {
 			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempCreate, openRefused(name, syscall.EROFS))
 		}, []error{ErrNotDurable, syscall.EROFS}},
 		{"its write failing", func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
-			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
-		}, []error{ErrNotDurable, syscall.ENOSPC}},
+			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.EIO)
+		}, []error{ErrNotDurable, syscall.EIO}},
 		{"its rename failing", func(context.Context, *os.Root, string, []byte, ...filesafe.WriteOption) (filesafe.Result, error) {
 			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseRename, syscall.EIO)
 		}, []error{ErrNotDurable, syscall.EIO}},
@@ -418,7 +418,7 @@ const killedWriteChild = "SEALED_TEST_KILLED_WRITE"
 // cannot be caught). Only the key file and its lock file are left. The next
 // opener writes the renamed file again before it serves a key, answering
 // ErrNotDurable with the cause while that write fails, and then serves the
-// child's ring.
+// child's ring. An opener on a full disk serves that ring too.
 func TestKilledBeforeDirSync(t *testing.T) {
 	if os.Getenv(killedWriteChild) != "" {
 		killedRotate(t)
@@ -447,15 +447,23 @@ func TestKilledBeforeDirSync(t *testing.T) {
 		t.Fatalf("the path holds %+v, want the child's new key over %s\n%s", written, ids.Current, out)
 	}
 	checkEntries(t, dir, "sealing.key", "sealing.key.lock")
-	failing := true
+	failing, errno := true, syscall.EIO
 	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
 		if failing {
-			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, syscall.ENOSPC)
+			return filesafe.Result{}, filesafetest.WriteError(filesafe.PhaseTempWrite, errno)
 		}
 		return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 	})
 	f, err := OpenKeyFile(t.Context(), path)
-	checkRefusal(t, f, err, path, []error{ErrNotDurable, syscall.ENOSPC}, nil)
+	checkRefusal(t, f, err, path, []error{ErrNotDurable, syscall.EIO}, nil)
+	errno = syscall.ENOSPC
+	full := openKeyFile(t, path)
+	if got := full.Sealer().KeyIDs(); got != written {
+		t.Errorf("KeyIDs on a full disk = %+v, want the written %+v", got, written)
+	}
+	if err := full.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 	failing = false
 	w := logWrites(t)
 	if got := openKeyFile(t, path).Sealer().KeyIDs(); got != written {
