@@ -38,7 +38,7 @@ for (const body of bodies) {
 		`ok {"timing":{"kind":"linear","scale":1.5,"offset_ms":-3},"shapes":[{"type":"square","tags":["a"],"side":2}]}`,
 		`ok {"timing":{"kind":"identity"},"shapes":[]}`,
 		`ok {"timing":{"kind":"shift"},"shapes":[]}`,
-		`refused $.timing.kind: expected one of identity|shift|linear, got "other"`,
+		`refused $.timing.kind: expected one of identity|shift|linear`,
 		`ok {"timing":{"kind":"shift"},"shapes":[{"type":"circle","tags":[]}]}`,
 		"",
 	}, "\n")

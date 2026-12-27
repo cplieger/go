@@ -1,6 +1,7 @@
 package wiregen_test
 
 import (
+	"encoding/json"
 	"maps"
 	"net/http"
 	"reflect"
@@ -138,7 +139,8 @@ func detailedStatus(d *httpwire.Table, ep *httpwire.Endpoint, status int) bool {
 
 // TestActionUnresolvedDetail: a row listing httpwire's action_unresolved
 // answers it at 409 with the catalog's detail type, which the client
-// decodes by that type's decoder.
+// decodes by that type's decoder; its since is an instant, stated and
+// checked as one.
 func TestActionUnresolvedDetail(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		for i := range tbl.Endpoints {
@@ -159,6 +161,24 @@ func TestActionUnresolvedDetail(t *testing.T) {
 	conflict := obj(obj(obj(obj(obj(obj(obj(doc["paths"])["/api/jobs"])["post"])["responses"])["409"])["content"])["application/json"])["schema"]
 	if got := obj(obj(conflict)["discriminator"])["mapping"]; obj(got)[string(httpwire.CodeActionUnresolved)] == nil {
 		t.Errorf("jobs.start's 409 maps %v, want %s among them", got, httpwire.CodeActionUnresolved)
+	}
+	since := obj(obj(obj(obj(doc["components"])["schemas"])[typ.Name()])["properties"])["since"]
+	if want := map[string]any{"type": "string", "format": "date-time", "maxLength": float64(httpwire.MaxInstantBytes), "pattern": httpwire.PatternInstant}; !reflect.DeepEqual(since, want) {
+		t.Errorf("%s.since's schema is %v, want %v", typ.Name(), since, want)
+	}
+	const nine, ten = "2026-12-23T11:34:56.123456789Z", "2026-12-23T11:34:56.1234567890Z"
+	got := decodeResults(t, tableRegistry(t, d), "decode"+typ.Name(), []string{
+		`{"action_id":"a","since":"` + nine + `"}`, `{"action_id":"a","since":"` + ten + `"}`,
+	})
+	var kept struct {
+		ActionID string `json:"action_id"`
+		Since    string `json:"since"`
+	}
+	if err := json.Unmarshal([]byte(got[0]), &kept); err != nil || kept.ActionID != "a" || kept.Since != nine {
+		t.Errorf("decode%s answered %s, want action_id a and since %s whole", typ.Name(), got[0], nine)
+	}
+	if want := "$.action_unresolved.since: expected an RFC 3339 date-time as a Go server writes it"; got[1] != want {
+		t.Errorf("decode%s refused ten digits with %q, want %q", typ.Name(), got[1], want)
 	}
 	entry := `  "` + string(httpwire.CodeActionUnresolved) + `": {`
 	for line := range strings.Lines(mustGen(t, tableRegistry(t, d).clientFile)) {

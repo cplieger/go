@@ -10,14 +10,17 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 )
 
-// listRegistry is two GET endpoints taking query lists: listHolders with an
-// optional path list and kind list, needsGet with a required path list.
+// listRegistry is three GET endpoints taking query lists: listHolders with
+// an optional path list and kind list, needsGet with a required path list,
+// and tagsGet with a required list whose Count admits none.
 func listRegistry(t testing.TB) *testRegistry {
 	optional := get("list.holders", "/api/holders")
 	optional.Query = typ[client.PathsQuery]()
 	required := get("needs.get", "/api/needs")
 	required.Query = typ[client.RequiredPathsQuery]()
-	r := newEndpointRegistry(t, optional, required)
+	tags := get("tags.get", "/api/tags")
+	tags.Query = typ[client.RequiredTagsQuery]()
+	r := newEndpointRegistry(t, optional, required, tags)
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
 	return r
 }
@@ -133,19 +136,27 @@ console.log(needsGetEndpoint.request({ path: ["only"] }).path);
 // TestQueryListCountCheckedBeforeSend: request() holds a present query
 // list to its type's Count and sends nothing outside it, as the binder
 // would refuse it; an optional list left empty sends nothing and is not
-// counted, as the binder counts no absent list.
+// counted, as the binder counts no absent list. A required list sends one
+// item or more whatever its Count, since the binder refuses one with none,
+// and a list with a hole sends nothing, which qs would write as the text
+// "undefined".
 func TestQueryListCountCheckedBeforeSend(t *testing.T) {
 	r := listRegistry(t)
-	main := `import { listHoldersEndpoint, needsGetEndpoint } from "./client.gen.ts";
+	main := `import { listHoldersEndpoint, needsGetEndpoint, tagsGetEndpoint } from "./client.gen.ts";
+const holey = ["a"];
+holey.length = 2;
 console.log(listHoldersEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8", "9"] }) === undefined);
 console.log(listHoldersEndpoint.request({ kind: ["movie", "series", "movie"] }) === undefined);
 console.log(listHoldersEndpoint.request({ path: [] }) === undefined);
 console.log(needsGetEndpoint.request({ path: [] }) === undefined);
 console.log(needsGetEndpoint.request({ path: ["1", "2", "3", "4", "5", "6", "7", "8"] }) === undefined);
+console.log(tagsGetEndpoint.request({ tags: [] }) === undefined);
+console.log(tagsGetEndpoint.request({ tags: holey }) === undefined);
+console.log(tagsGetEndpoint.request({ tags: ["a"] }) === undefined);
 `
 	got := runClient(t, r, main)
-	if want := []string{"true", "true", "false", "true", "false"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("refused = %q, want %q (too long, too long, empty optional sent, empty required refused, at the top sent)", got, want)
+	if want := []string{"true", "true", "false", "true", "false", "true", "true", "false"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("refused = %q, want %q (too long, too long, empty optional sent, empty required refused, at the top sent, empty required with no Count refused, a hole refused, one item sent)", got, want)
 	}
 }
 

@@ -136,6 +136,16 @@ type RequiredPathsQuery struct {
 	Path Paths `json:"path"`
 }
 
+// Tags is a query list of at most four paths, whose Count admits none.
+type Tags []Path
+
+func (Tags) Count() (lo, hi int) { return 0, 4 }
+
+// RequiredTagsQuery takes a required Tags.
+type RequiredTagsQuery struct {
+	Tags Tags `json:"tags"`
+}
+
 // Values lists Genre's members.
 func (Genre) Values() []string {
 	return []string{string(KindMovie), string(KindSeries)}

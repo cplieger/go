@@ -26,6 +26,6 @@ export function decodeEventFrame(event: string, data: unknown): EventFrame {
     case "note_changed":
       return { event: "note_changed", data: decodeNoteChanged(data) };
     default:
-      throw new globalThis.TypeError(`unknown event ${globalThis.JSON.stringify(event)}`);
+      throw new globalThis.TypeError("$.event: unknown event name");
   }
 }

@@ -245,6 +245,7 @@ var validatorsExports = []string{
 	"Decoder", "own", "asObject", "asArray", helperReqStr, helperReqNum, helperReqBool,
 	helperReqRaw, "optStr", "optNum", "optBool", "reqOneOf", helperDecodeArray, helperDecodeRecord,
 	"checkRange", "checkBytes", "checkPattern", "checkDecimal", "checkKeys", "checkCount", "checkUnique",
+	"checkInstant", "checkInstantKeys",
 }
 
 // enumValuesIdent is the types module's one value export: every enum's

@@ -99,7 +99,9 @@ func transportSets(name string) bool {
 }
 
 // rowHeaderFields are row's Headers as httpwire describes them, refusing a
-// header the transport sets.
+// header the transport sets, and one httpwire states as an instant whose
+// type is not time.Time: it takes time.Time's text through an embedded
+// field, and wiregen plans the instant grammar for time.Time alone.
 func rowHeaderFields(row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
 	if row.Headers == nil {
 		return nil, nil
@@ -108,9 +110,21 @@ func rowHeaderFields(row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
 	if err != nil {
 		return nil, fmt.Errorf("wiregen: row %s Headers: %w", row.Name, err)
 	}
+	instant := map[string]bool{}
 	for _, f := range fields {
 		if transportSets(f.Name) {
 			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header the transport sets", row.Name, f.Name)
+		}
+		instant[f.Name] = f.Schema[kwPattern] == httpwire.PatternInstant
+	}
+	for f := range row.Headers.Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("header"), ",")
+		t := f.Type
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if instant[http.CanonicalHeaderKey(name)] && t != reflect.TypeFor[time.Time]() {
+			return nil, fmt.Errorf("wiregen: row %s Headers field %s takes time.Time's text through an embedded field, so httpwire's binder holds it to the instant grammar; use time.Time", row.Name, f.Name)
 		}
 	}
 	return fields, nil

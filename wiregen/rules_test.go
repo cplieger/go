@@ -401,7 +401,7 @@ var ruleCases = []ruleCase{
 	{
 		name: "a counted set in a query", root: typ[rules.QueryTags](), at: atQuery,
 		params: map[string]string{"query t": `{"items":` + nameSchema + `,"maxItems":3,"minItems":1,"type":"array","uniqueItems":true}`},
-		client: `checkUnique(checkCount(qry0, 1, 3, "$"), "$")`,
+		client: `checkUnique(checkCount(qryCopy0, 1, 3, "$"), "$");`,
 	},
 	{
 		name: "a bounded header", root: typ[rules.HeadersName](), at: atHeaders,

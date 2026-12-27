@@ -215,7 +215,7 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "noDetail", "ENDPOINTS",
+	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "sentList", "noDetail", "ENDPOINTS",
 	tsConditionalSpec, tsNotModified,
 }
 
@@ -332,9 +332,11 @@ func isAlnum(c byte) bool {
 
 // argField is one member of an endpoint's arguments object.
 type argField struct {
-	// check is a ,string integer's bounds, which request() checks before
-	// sending; nil for any other argument.
+	// check is the bounds request() holds the argument to before sending:
+	// a ,string integer's, a time.Time's, or a list's Count and Set; nil for
+	// none. elem is a list item's: a time.Time's, else nil.
 	check    *bounds
+	elem     *bounds
 	name     string
 	header   string // a Headers field's header name, which request() sends it as
 	tsType   string // a list's element type
@@ -395,10 +397,20 @@ func (a *endpointArgs) segmentParams() []argField {
 }
 
 // mayRefuse reports whether request() may answer no request: a formatted
-// header, a path param or a text header can refuse its argument.
+// header, a path param, a text header, a checked body and an argument it
+// checks can each refuse its value.
 func (a *endpointArgs) mayRefuse() bool {
 	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, func(f argField) bool { return f.isText() }) ||
-		a.checkBody || slices.ContainsFunc(slices.Concat(a.params, a.query), func(f argField) bool { return f.check != nil })
+		a.checkBody || slices.ContainsFunc(slices.Concat(a.params, a.query, a.headers), func(f argField) bool { return f.checks() })
+}
+
+// checks reports whether request() checks f before sending it.
+func (f *argField) checks() bool { return f.check != nil || f.elem != nil }
+
+// checkExpr is the TS expression that throws when local, f's value, a
+// scalar, fails its bounds; emitQueryCheck checks a list's items.
+func (f *argField) checkExpr(local string, used *usedIdents) string {
+	return f.check.validatorCheck(local, "\"$\"", used)
 }
 
 // isText reports whether f is a text header argument, whose value request()
@@ -470,10 +482,15 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 		if g.o.tsDir != "" && !isValidTSIdent(name) {
 			return nil, fmt.Errorf("wiregen: endpoint %s Headers field %q spells no TS argument: %q is not a TS identifier", e.Name, h.Name, name)
 		}
-		args.headers = append(args.headers, argField{
+		arg := argField{
 			name: name, header: h.Name, tsType: headerTSType(h.Schema), optional: !h.Required,
 			doc: jsDoc("", "Sent as the "+h.Name+" header."),
-		})
+		}
+		if h.Schema[kwPattern] == httpwire.PatternInstant {
+			// httpwire states a time.Time header as the date-time schema.
+			arg.check = &bounds{instant: true}
+		}
+		args.headers = append(args.headers, arg)
 	}
 	return args, nil
 }
@@ -545,7 +562,8 @@ func (a *endpointArgs) members() []argMember {
 
 // scalarFields returns wt's fields as arguments, refusing a field or list
 // element that is no URL scalar in wiregen's reading of its type, which
-// Derive takes for a TextUnmarshaler of another shape, and, on a run writing
+// Derive takes for a TextUnmarshaler of another shape, or whose text reader
+// the binder holds to a grammar the plan misses (TextRefusal), and, on a run writing
 // TS, a field whose wire name is no TS identifier, which the client's
 // arguments spell.
 func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
@@ -560,14 +578,21 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		at := fmt.Sprintf("wiregen: endpoint %s %s field %s.%s", e.Name, role, label, f.GoName)
 		arg := argField{name: f.WireName, tsType: f.TSType, doc: f.Doc, optional: f.optionalIn()}
 		scalar := f
-		if f.Kind == kindSlice {
+		switch {
+		case f.Kind == kindSlice:
 			scalar = f.Elem
 			arg.tsType, arg.list, arg.check = f.Elem.TSType, true, f.Bounds
-		} else if f.Kind == kindQuoted && f.Bounds.decimal != nil {
-			arg.check = f.Bounds
+			if f.Elem.Kind == kindTime {
+				arg.elem = f.Elem.checkedBounds()
+			}
+		case f.Kind == kindQuoted && f.Bounds.decimal != nil, f.Kind == kindTime:
+			arg.check = f.checkedBounds()
 		}
 		if !urlScalar(scalar) {
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time", at, scalar.TSType)
+		}
+		if scalar.TextRefusal != "" {
+			return nil, fmt.Errorf("%s: %s", at, scalar.TextRefusal)
 		}
 		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
@@ -602,6 +627,7 @@ type clientState struct {
 	segments    bool
 	headerText  bool
 	unsendable  bool
+	sentList    bool
 	withDetail  bool // a client function decodes a typed detail
 	noDetail    bool // a client function's codes declare no detail
 }
@@ -653,13 +679,28 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("function unsendable(check: () => unknown): boolean {\n")
 		w.WriteString("  try {\n    check();\n    return false;\n  } catch {\n    return true;\n  }\n}\n\n")
 	}
+	if st.sentList {
+		// The copy qs sends: an array (Array.from also takes an array-like or
+		// any iterable) whose every item qs writes as its text, one or more
+		// for a required list, which the binder refuses with none. Array.from
+		// reads an ordinary array's hole as undefined. isArray takes v as
+		// unknown, so the copy keeps T.
+		w.WriteString("function sentList<T>(v: readonly T[], required: boolean): T[] {\n")
+		w.WriteString("  if (!globalThis.Array.isArray(v as unknown)) {\n    throw new globalThis.TypeError(\"$: expected array\");\n  }\n")
+		w.WriteString("  const list = globalThis.Array.from(v);\n")
+		w.WriteString("  if ((required && list.length === 0) || list.some((e) => typeof e !== \"string\" && typeof e !== \"number\" && typeof e !== \"boolean\")) {\n")
+		w.WriteString("    throw new globalThis.TypeError(\"$: expected list items\");\n  }\n")
+		w.WriteString("  return list;\n")
+		w.WriteString("}\n\n")
+	}
 	w.WriteString(checks.String())
 	if st.headerText {
 		// Headers throws on a value past Latin-1, sends the rest as bytes
 		// httpwire decodes otherwise and strips an edge space (Fetch
-		// "normalize"); its PatternHeader is the declared text.
-		w.WriteString("function unsafeHeader(v: string): boolean {\n")
-		w.WriteString("  return !/^[\\x20-\\x7e]*$/.test(v) || v !== v.trim();\n")
+		// "normalize"); its PatternHeader is the declared text. A value that
+		// is no string, which only an untyped caller can pass, is refused.
+		w.WriteString("function unsafeHeader(v: unknown): boolean {\n")
+		w.WriteString("  return typeof v !== \"string\" || !/^[\\x20-\\x7e]*$/.test(v) || v !== v.trim();\n")
 		w.WriteString("}\n\n")
 	}
 	if st.segments {
@@ -668,9 +709,10 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		// wildcard: none can name the argument.
 		// A "/" or "\" is encoded as %2F or %5C, which the listener's gates
 		// refuse in front of every route. encodeURIComponent throws on a
-		// lone surrogate (ECMA-262 Encode).
-		w.WriteString("function unsafeSegment(v: string): boolean {\n")
-		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\" || v.includes(\"/\") || v.includes(\"\\\\\") || /\\p{Cs}/u.test(v);\n")
+		// lone surrogate (ECMA-262 Encode). A value that is no string, which
+		// only an untyped caller can pass, is refused.
+		w.WriteString("function unsafeSegment(v: unknown): boolean {\n")
+		w.WriteString("  return typeof v !== \"string\" || v === \"\" || v === \".\" || v === \"..\" || v.includes(\"/\") || v.includes(\"\\\\\") || /\\p{Cs}/u.test(v);\n")
 		w.WriteString("}\n\n")
 	}
 	if st.blob {
@@ -1002,10 +1044,10 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 			st.segments = true
 			w.WriteString("    if (unsafeSegment(" + local + ")) {\n      return undefined;\n    }\n")
 		}
-		emitSendCheck(w, "", p.check.validatorCheck(local, "\"$\"", st.used), p.check != nil, st)
+		emitSendCheck(w, "", p.checkExpr(local, st.used), p.checks(), st)
 	}
 	for i := range args.query {
-		emitQueryCheck(w, &args.query[i], queryLocal(i), st)
+		emitQueryCheck(w, &args.query[i], i, st)
 	}
 	emitBodyCheck(w, args, st)
 	sendsHeaders := emitSpecHeaders(w, args, st)
@@ -1056,7 +1098,7 @@ func emitSpecHeaders(w *strings.Builder, args *endpointArgs, st *clientState) bo
 	for i := range args.headers {
 		h := &args.headers[i]
 		st.headerText = st.headerText || h.isText()
-		emitHeaderArg(w, h, i)
+		emitHeaderArg(w, h, i, st)
 	}
 	if args.ifMatch {
 		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
@@ -1140,7 +1182,7 @@ func emitFormatted(w *strings.Builder, formatter, arg, header string) {
 // header from its text, an optional one only when it is an own property of
 // the arguments, as a query field is read, and not undefined. The argument
 // is read once: a getter could answer a value first and undefined after.
-func emitHeaderArg(w *strings.Builder, h *argField, i int) {
+func emitHeaderArg(w *strings.Builder, h *argField, i int, st *clientState) {
 	read := argsName + "." + h.name
 	if h.optional {
 		read = "globalThis.Object.hasOwn(" + argsName + ", \"" + h.name + "\") ? " + read + " : undefined"
@@ -1158,6 +1200,13 @@ func emitHeaderArg(w *strings.Builder, h *argField, i int) {
 			cond = local + " !== undefined && " + cond
 		}
 		w.WriteString("    if (" + cond + ") {\n      return undefined;\n    }\n")
+	}
+	if h.checks() {
+		guard := ""
+		if h.optional {
+			guard = local + " !== undefined && "
+		}
+		emitSendCheck(w, guard, h.checkExpr(local, st.used), true, st)
 	}
 	if h.optional {
 		w.WriteString("    if (" + local + " !== undefined) {\n      " + set + "\n    }\n")
@@ -1196,8 +1245,8 @@ func emitBodyCheck(w *strings.Builder, args *endpointArgs, st *clientState) {
 }
 
 // emitSendCheck writes the statement answering no request when check, a TS
-// expression that throws on a value the binder refuses, throws; guard
-// prefixes the condition, and on false nothing is written.
+// expression that throws on a value failing request()'s checks, throws;
+// guard prefixes the condition, and on false nothing is written.
 func emitSendCheck(w *strings.Builder, guard, check string, on bool, st *clientState) {
 	if !on {
 		return
@@ -1206,21 +1255,53 @@ func emitSendCheck(w *strings.Builder, guard, check string, on bool, st *clientS
 	w.WriteString("    if (" + guard + "unsendable(() => " + strings.TrimSuffix(check, ";") + ")) {\n      return undefined;\n    }\n")
 }
 
-// emitQueryCheck writes request()'s read of query argument q into local and
-// its check, for an argument with one.
-func emitQueryCheck(w *strings.Builder, q *argField, local string, st *clientState) {
-	if q.check == nil {
+// emitQueryCheck writes request()'s read of the i-th query argument q and
+// its check, for an argument with one: every list, since Derive gives each
+// a Count.
+func emitQueryCheck(w *strings.Builder, q *argField, i int, st *clientState) {
+	if !q.checks() {
 		return
 	}
+	local := queryLocal(i)
 	w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
-	guard := local + " !== undefined && "
-	if q.list && q.optional {
+	guard := ""
+	if q.optional {
+		guard = local + " !== undefined && "
+	}
+	if !q.list {
+		emitSendCheck(w, guard, q.checkExpr(local, st.used), true, st)
+		return
+	}
+	// request() checks a copy of the list, and qs sends the copy once it is
+	// checked, so a getter item is read once. The copy runs inside
+	// unsendable, so a list sentList refuses answers undefined, a required
+	// one left undefined included.
+	sent, copied := queryListLocal(i), "qryCopy"+strconv.Itoa(i)
+	st.sentList, st.unsendable = true, true
+	w.WriteString("    let " + sent + ": readonly " + q.tsType + "[] | undefined;\n")
+	w.WriteString("    if (" + guard + "unsendable(() => {\n")
+	w.WriteString("      const " + copied + " = sentList(" + local + ", " + strconv.FormatBool(!q.optional) + ");\n")
+	ind := "      "
+	if q.optional {
 		// An empty list sends no value, which the binder reads as absent
 		// and counts against no bound.
-		guard += local + ".length > 0 && "
+		w.WriteString("      if (" + copied + ".length > 0) {\n")
+		ind += "  "
 	}
-	emitSendCheck(w, guard, q.check.validatorCheck(local, "\"$\"", st.used), true, st)
+	w.WriteString(ind + q.check.validatorCheck(copied, "\"$\"", st.used) + ";\n")
+	if q.elem != nil {
+		w.WriteString(ind + "for (const e of " + copied + ") {\n" + ind + "  " + q.elem.validatorCheck("e", "\"$\"", st.used) + ";\n" + ind + "}\n")
+	}
+	if q.optional {
+		w.WriteString("      }\n")
+	}
+	w.WriteString("      " + sent + " = " + copied + ";\n")
+	w.WriteString("    })) {\n      return undefined;\n    }\n")
 }
+
+// queryListLocal names request()'s local holding the copy of the i-th
+// query argument, a list, that it checks and qs sends.
+func queryListLocal(i int) string { return "qryList" + strconv.Itoa(i) }
 
 // segmentLocal names request()'s local holding the i-th path argument;
 // arguments are read as members of args, so no argument name collides.
@@ -1245,7 +1326,10 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	for i := range args.query {
 		f := &args.query[i]
 		read := queryRead(f)
-		if f.check != nil {
+		switch {
+		case f.checks() && f.list:
+			read = queryListLocal(i)
+		case f.checks():
 			read = queryLocal(i)
 		}
 		entries = append(entries, "[\""+f.name+"\", "+read+"]")
@@ -1320,7 +1404,7 @@ func statusDispatch(successes []success, bodies []successBody) (tsType, decode s
 	if readsBody {
 		v = "v"
 	}
-	refuse := "throw new globalThis.TypeError(`$: expected status " + orList(statuses) + ", got ${status}`);"
+	refuse := "throw new globalThis.TypeError(\"$: expected status " + orList(statuses) + "\");"
 	head := "(" + v + ": unknown, status: number): " + tsType + " => {\n"
 	if len(successes) == 1 {
 		return tsType, head + "    if (status !== " + statuses[0] + ") {\n      " + refuse + "\n    }\n    return " + bodies[0].call + ";\n  }"

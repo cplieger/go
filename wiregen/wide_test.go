@@ -547,7 +547,7 @@ for (const body of ['{"0":"a","-0":"b"}', '{"0":"a","1":"b"}']) {
 }
 `
 	got := runClient(t, wideRegistry(t), main)
-	if want := []string{"$.-0: names the same integer key as another member", "ok"}; !slices.Equal(got, want) {
+	if want := []string{"$[*]: names the same integer key as another member", "ok"}; !slices.Equal(got, want) {
 		t.Errorf("checkKeys under ^-?[0-9]+$ printed %q, want %q", got, want)
 	}
 }

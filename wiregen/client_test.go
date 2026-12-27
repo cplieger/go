@@ -61,9 +61,10 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 }
 
 // TestDescriptorDecodeTakesStatus: every descriptor's decode takes the
-// answer's status beside its body and throws a TypeError naming a status
-// the endpoint does not declare, a one-status endpoint included, which the
-// transport reports as a decode failure.
+// answer's status beside its body and throws a TypeError on a status the
+// endpoint does not declare, a one-status endpoint included, which the
+// transport reports as a decode failure. The error names the statuses the
+// endpoint declares, never the one it got, a value read from the answer.
 func TestDescriptorDecodeTakesStatus(t *testing.T) {
 	r := newEndpointRegistry(t,
 		httpwire.Endpoint{Name: "notes.get", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item]()},
@@ -109,11 +110,10 @@ for (const [label, decode, v, status] of tries) {
 			}
 		})
 	}
-	for label, status := range map[string]string{"read 201": "201", "drop 200": "200", "feed 204": "204", "image 206": "206"} {
-		t.Run(label, func(t *testing.T) {
-			v := got[label]
-			if v.Threw != "TypeError" || !strings.Contains(v.Message, status) {
-				t.Errorf("decode = %+v, want a TypeError naming status %s", v, status)
+	for _, c := range []struct{ label, declared string }{{"read 201", "200"}, {"drop 200", "204"}, {"feed 204", "200"}, {"image 206", "200"}} {
+		t.Run(c.label, func(t *testing.T) {
+			if v, want := got[c.label], "$: expected status "+c.declared; v.Threw != "TypeError" || v.Message != want {
+				t.Errorf("decode = %+v, want a TypeError %q", v, want)
 			}
 		})
 	}

@@ -23,8 +23,8 @@ function buildSpec<S>(build: () => S): S | undefined {
   }
 }
 
-function unsafeSegment(v: string): boolean {
-  return v === "" || v === "." || v === ".." || v.includes("/") || v.includes("\\") || /\p{Cs}/u.test(v);
+function unsafeSegment(v: unknown): boolean {
+  return typeof v !== "string" || v === "" || v === "." || v === ".." || v.includes("/") || v.includes("\\") || /\p{Cs}/u.test(v);
 }
 
 function decodeBlob(v: unknown): globalThis.Blob {
@@ -106,7 +106,7 @@ export const authSsoEndpoint = {
   },
   decode: (_v: unknown, status: number): undefined => {
     if (status !== 303) {
-      throw new globalThis.TypeError(`$: expected status 303, got ${status}`);
+      throw new globalThis.TypeError("$: expected status 303");
     }
     return undefined;
   },
@@ -158,7 +158,7 @@ export const coversGetEndpoint = {
   request: coversGetRequest,
   decode: (v: unknown, status: number): globalThis.Blob => {
     if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+      throw new globalThis.TypeError("$: expected status 200");
     }
     return decodeBlob(v);
   },
@@ -207,7 +207,7 @@ export const documentApiCatalogEndpoint = {
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
     if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+      throw new globalThis.TypeError("$: expected status 200");
     }
     return decodeBlob(v);
   },
@@ -254,7 +254,7 @@ export const eventsStreamEndpoint = {
   },
   decode: (_v: unknown, status: number): undefined => {
     if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+      throw new globalThis.TypeError("$: expected status 200");
     }
     return undefined;
   },
@@ -300,7 +300,7 @@ export const filesGetEndpoint = {
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
     if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+      throw new globalThis.TypeError("$: expected status 200");
     }
     return decodeBlob(v);
   },
@@ -353,7 +353,7 @@ export const jobsStartEndpoint = {
   },
   decode: (v: unknown, status: number): Job => {
     if (status !== 202) {
-      throw new globalThis.TypeError(`$: expected status 202, got ${status}`);
+      throw new globalThis.TypeError("$: expected status 202");
     }
     return decodeJob(v);
   },
@@ -408,7 +408,7 @@ export const notesGetEndpoint = {
   },
   decode: (v: unknown, status: number): Note => {
     if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+      throw new globalThis.TypeError("$: expected status 200");
     }
     return decodeNote(v);
   },
@@ -465,7 +465,7 @@ export const usersRegisterEndpoint = {
       case 200:
         return decodeUser(v);
       default:
-        throw new globalThis.TypeError(`$: expected status 201 or 200, got ${status}`);
+        throw new globalThis.TypeError("$: expected status 201 or 200");
     }
   },
 } as const;

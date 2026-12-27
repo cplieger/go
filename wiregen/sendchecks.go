@@ -7,9 +7,10 @@ import (
 )
 
 // sendChecks plans the checks request() runs on a body before sending it:
-// the values TS holds as text whose range httpwire's binder checks, so a
-// value the server refuses answers invalid with nothing sent. TS's type
-// system holds every other request value to its shape.
+// the values TS holds as text whose range or grammar httpwire's binder
+// checks, a time.Time's included. A value failing one answers invalid with
+// nothing sent. TS's type system holds every other request value to its
+// shape, and the binder judges the rest.
 type sendChecks struct {
 	engine  *astEngine
 	reaches map[Type]bool // whether a registered type reaches a checked value
@@ -29,12 +30,14 @@ func holds(f *fieldInfo, ref func(Type) bool) bool {
 	switch {
 	case f.Kind == kindQuoted:
 		return f.Bounds.decimal != nil
+	case f.Kind == kindTime:
+		return true
 	case f.Kind == kindStruct || f.mapRef():
 		return ref(f.Ref)
 	case f.Kind == kindSlice:
 		return holds(f.Elem, ref)
 	case f.Kind == kindMap:
-		return f.KeyRange != nil || holds(f.Elem, ref)
+		return f.keysChecked() || holds(f.Elem, ref)
 	}
 	return false
 }
@@ -141,8 +144,8 @@ func (c *sendChecks) value(w *strings.Builder, f *fieldInfo, expr string, d int,
 	w.WriteString(ind + "  if (" + x + " !== undefined && " + x + " !== null) {\n")
 	inner := ind + "    "
 	switch {
-	case f.Kind == kindQuoted:
-		w.WriteString(inner + f.Bounds.validatorCheck(x, "\"$\"", used) + ";\n")
+	case f.Kind == kindQuoted, f.Kind == kindTime:
+		w.WriteString(inner + f.checkedBounds().validatorCheck(x, "\"$\"", used) + ";\n")
 	case f.Kind == kindStruct || f.mapRef():
 		w.WriteString(inner + c.call(f.Ref, x) + "\n")
 	case f.Kind == kindSlice:
@@ -151,7 +154,7 @@ func (c *sendChecks) value(w *strings.Builder, f *fieldInfo, expr string, d int,
 		c.value(w, f.Elem, e, d+3, used)
 		w.WriteString(inner + "}\n")
 	case f.Kind == kindMap:
-		if f.KeyRange != nil {
+		if f.keysChecked() {
 			w.WriteString(inner + f.keyCheck(x, "\"$\"", used) + ";\n")
 		}
 		if !c.checked(f.Elem) {

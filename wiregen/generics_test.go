@@ -194,7 +194,7 @@ func TestGenerics_InstanceFieldsFollowTheFieldRules(t *testing.T) {
 	want := []string{
 		`{"val":null,"kind":"slot"}`,
 		`$.slot_peer.val: expected a JSON value, got undefined`,
-		`$.slot_peer.kind: expected one of slot, got "other"`,
+		`$.slot_peer.kind: expected one of slot`,
 	}
 	for i := range want {
 		if got[i] != want[i] {

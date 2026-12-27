@@ -47,8 +47,6 @@ export const decodeChecked: Decoder<Checked> = (v) => {
       };
       return out;
     }
-    default:
-      throw new globalThis.TypeError("$.checked: unknown state " + globalThis.String(tag as unknown));
   }
 };
 

@@ -2,6 +2,54 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## request() sends a copy of each query list it checked
+
+### Source
+
+1. The client module declares `sentList`, so an endpoint whose TypeScript name is `sentList`, such as `sent.list`, is refused. Rename it before you regenerate.
+
+### Client
+
+1. `request()` reads each query list once, copies it, checks the copy and sends it, so what is checked is what is sent.
+2. `request()` answers `undefined`, and the generated function `invalid`, with nothing sent, for:
+   - a required list that is empty or `undefined`, which the binder refused as missing;
+   - a list that is not an array, or that holds an item that is not a string, number or boolean. A hole in a list was sent as the text `undefined` before.
+3. An empty optional list still sends nothing and meets no `Count`.
+
+## A decoder's error names the place, never the input's text
+
+### Client
+
+1. An error the generated decoders and validators throw names where a check failed, never a value read from the input, which can carry a secret or a forged log line. Each of these texts loses its value:
+   - `reqOneOf`, for an enum, a `wiregen:"const"` field and a union's tag: `$.a.kind: expected one of a|b, got "c"` reads `$.a.kind: expected one of a|b`.
+   - An enum list item or map value: `invalid enum value: c` reads `invalid enum value`.
+   - `decodeEventFrame`: `unknown event "c"` reads `$.event: unknown event name`.
+   - A descriptor's `decode` given a status the row does not declare: `$: expected status 200, got 202` reads `$: expected status 200`. The transport's decode failure keeps the status.
+   - `checkRange` and `checkDecimal`: `expected an integer from 0 to 255, got 256` reads `expected an integer from 0 to 255`. Text `BigInt` cannot read, which only a hand-written caller passes, reads `expected decimal integer text`.
+   - A map key reads `[*]` in every path: `$.labels.a: $.item.name: ...` reads `$.labels[*]: $.item.name: ...`, and `checkKeys` and `checkInstantKeys` name the key the same way.
+2. A test or log alert that matches one of the old texts needs the new one, and a test is better served by the outcome it needs, such as a refusal at a path, than by the text. Among the cplieger repositories that generate a client with wiregen, marotte's `static-src/wire/validators.test.ts` matches `reqOneOf`'s old text.
+
+## A time.Time crosses in one grammar, the one Go writes
+
+### Source
+
+1. Before a client's spelling of an instant changes, let any pending `Keyed` write it made finish, since its replay must carry the same bytes.
+2. This release builds on httpwire v1.0.0-dev.101. The grammar came with v1.0.0-dev.92: do the steps of its migration first ([httpwire's migration](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-timetime-crosses-in-one-grammar-the-one-go-writes)). Make every program that writes a `time.Time` your server reads write the text Go's writer gives.
+3. When a `time.Time` crosses, `validators.gen.ts` imports `parseInstant` from `@cplieger/httpwire`, so install a release of that package that exports it, 1.0.0-dev.85 or later. A registry with no `time.Time` imports nothing new.
+4. `Generate` refuses a type other than `time.Time` wherever httpwire's binder reads or writes it through a method of `time.Time`'s, promoted through embedded values, such as `struct{ time.Time }`. That covers a path or query argument, a query list's item, a header, a member, an item, a map value and a map key. A member a union holds as a `json.RawMessage` stays unchecked here, as before. httpwire's binder holds its text to the instant grammar, which wiregen plans for `time.Time` alone. Use `time.Time` or an alias of it ([What Generate refuses](type-mapping.md#what-generate-refuses)).
+5. The validators module exports `checkInstant` and `checkInstantKeys`, so a registered type's TypeScript name can no longer be either. Rename one that is.
+
+### Wire
+
+1. Every `time.Time` schema carries `maxLength` 35 and `httpwire.PatternInstant`, on requests and answers alike. A map keyed by `time.Time` publishes that schema as its `propertyNames`, and a `time.Time` header takes the date-time schema httpwire states. httpwire's binder now holds every `time.Time` to that text ([Instants](https://github.com/cplieger/go/blob/dev/httpwire/docs/binder.md#instants)).
+2. Regenerate the document, the reference and the clients, and commit them.
+3. Deploy server and client together, since `Wire-Version` moves wherever the document carries a `time.Time`.
+
+### Client
+
+1. The generated decoders check every `time.Time` an answer carries, a map key's name included, with `checkInstant`, and throw on any other text. The value they return is the text as sent, every fraction digit kept.
+2. `request()` answers `undefined`, and the generated function `invalid`, with nothing sent, for a `time.Time` that `parseInstant` refuses. That holds in a body member, list item, map value or key, union case member, path or query argument, query list item or header. The one exception is a member a union holds as a `json.RawMessage`, other than its typed payload. It stays `unknown`, and only the server checks it. `Date.prototype.toISOString()` for a year from 0 to 9999 passes, and so does Go's writer for a year from 0 to 9999 and an offset within ±23:59.
+
 ## A method with type parameters under a name wiregen reads is refused
 
 ### Source

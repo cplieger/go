@@ -42,9 +42,9 @@ func TestConst_decoderAcceptsOnlyTheLiteral(t *testing.T) {
 	})
 	want := []string{
 		`{"kind":"a","tag":"x","n":1}`,
-		`$.a.kind: expected one of a, got "b"`,
-		`$.a.tag: expected one of x, got "y"`,
-		`$.a.kind: expected one of a, got undefined`,
+		`$.a.kind: expected one of a`,
+		`$.a.tag: expected one of x`,
+		`$.a.kind: expected one of a`,
 	}
 	for i := range want {
 		if got[i] != want[i] {
