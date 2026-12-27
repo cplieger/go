@@ -2,6 +2,22 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document and the client carry the headers only the guard reads
+
+### Source
+
+1. This release builds on httpwire v1.0.0-dev.102, where a table declares the headers only its guard reads in `Table.GuardHeaders` ([httpwire's migration](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-table-declares-the-headers-only-its-guard-reads)). A table that declares none gets no new parameter and no new argument.
+2. `Derive` refuses a `Headers` field naming a header the transport sets, so `Generate` no longer does.
+
+### Wire
+
+1. A row the guard reads a declared header on lists it as a header parameter, with `x-principal-kinds` where a session and a key differ ([A table's access and headers](http-client.md#a-tables-access-and-headers)).
+2. One of httpwire's concept texts changed too, so the document, the reference and `Wire-Version` move for every table, one with no such header included. Regenerate the document, the reference and the clients, and deploy server and client together.
+
+### Client
+
+1. Each such header is an argument of the row's `request()` and of its function where it has one, so a client can drop code that set it by hand. An argument is required when every caller of the row must send the header.
+
 ## request() sends a copy of each query list it checked
 
 ### Source

@@ -685,9 +685,9 @@ func TestRowHeaders(t *testing.T) {
 		cases = append(cases, refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)})
 	}
 	cases = append(cases,
-		refusal{name: "Accept as a transport header", want: `"Accept" names a header the transport sets`, edit: headers(`header:"Accept"`)},
+		refusal{name: "Accept as a transport header", want: `Headers field "Accept" names a header the generated client sets`, edit: headers(`header:"Accept"`)},
 		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
-		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
+		refusal{name: "no TS argument", want: `header "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
 		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
 		refusal{name: "a uint64 header", want: `Headers field "X-Count" is uint64, outside the types a header value parses into`, edit: typedHeader(reflect.TypeFor[uint64](), `header:"X-Count"`)},
 		refusal{name: "a wide integer header", want: `Headers field "X-Wide" is integers.Wide, whose Range 0 to 9223372036854775807 passes the ±(2^53 - 1)`, edit: typedHeader(reflect.TypeFor[integers.Wide](), `header:"X-Wide"`)},

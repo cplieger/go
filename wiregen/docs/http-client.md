@@ -107,8 +107,9 @@ A row's fields also give its operation, its arguments and its descriptor:
 - `x-client-floor`, `Client-Version` on a table whose `ClientVersion` is set, at the document root.
 - `x-adapter`, the row's `Adapter`, on a row an adapter brought.
 - `x-topics` at the document root, each stream topic family the table's adapters declare as `{"name", "adapter"}`, in `Adapters` then declaration order; a per-receiver family's name is `name:{receiver}`.
-- header parameters, each with the schema of the value the binder parses:
+- header parameters, each with the schema of its value, which the binder parses, or the guard for its own:
   - one per field of the row's `Headers`, as `httpwire.HeaderFields` describes it: the header's canonical name, required unless the field is a pointer, `omitempty` or `omitzero`;
+  - one per header of the table's `GuardHeaders` the guard reads on the row, as `httpwire.GuardHeaderFields` describes it, with its description: required when every kind of principal the row admits must send it. On a row that admits sessions and keys and treats them differently, `x-principal-kinds` names each kind the guard reads it from, as `{"key": {"required": true}}`, and the guard ignores it from a kind left out;
   - `Idempotency-Key`, required on a `Keyed` row: an RFC 9651 String around a key of `httpwire.IdempotencyKeyMin` to `IdempotencyKeyMax` base64url characters (24 to 257 printable bytes);
   - `If-Match`, required on an `IfMatch` row: a string;
   - `If-None-Match`, optional on a `Conditional` row: printable ASCII;
@@ -118,7 +119,7 @@ A row's fields also give its operation, its arguments and its descriptor:
 
 An `IfMatch` row's function takes `ifMatch`, the tag a read answered. `request()` formats it with `ifMatchHeader` from `@cplieger/httpwire`, imported only when a row uses it, and answers `undefined` when the formatter refuses the value. The function passes that `undefined` to `clientRequest`, which answers `{ok: false, failure: "invalid", status: 0}` and sends nothing. The generated function never builds a result itself. A `Keyed` row's key is no argument: the caller passes it as `opts.key`, which the transport sends as `Idempotency-Key`. `Wire-Version` is the transport's and the client floor header a script's, so neither is an argument either.
 
-Each `Headers` field is one member of the arguments object, named from its header in camel case (`Fixture-As` is `fixtureAs`), typed `string`, `number` or `boolean` as its schema is, and optional exactly when the parameter is. `request()` sends it in the spec's `headers` under the canonical name, as its text; an optional one is read once, only when it is an own property of the arguments and not `undefined`.
+Each `Headers` field and each guard header is one member of the arguments object, named from its header in camel case (`Fixture-As` is `fixtureAs`), typed `string`, `number` or `boolean` as its schema is, and optional exactly when the parameter is. `request()` sends it in the spec's `headers` under the canonical name, as its text; an optional one is read once, only when it is an own property of the arguments and not `undefined`.
 
 A text header argument holds visible ASCII and interior spaces only (RFC 9110 section 5.5, `httpwire.PatternHeader`), so `request()` answers `undefined` for any other value, which `Headers` would refuse, send as bytes the binder reads otherwise, or strip of an edge space. A header httpwire states as an instant, a `time.Time` field, is held to `checkInstant` as well. The function also answers `invalid` when building the spec throws, as an argument's getter can.
 
@@ -154,8 +155,8 @@ Before any file is written, `Generate` also refuses, each with a named error, wh
 - two paths that differ only in placeholder names, such as `/a/{id}` on a GET row and `/a/{name}` on a DELETE row, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a content type carrying parameters, such as `text/plain; charset=utf-8`: the transport matches an answer by type and subtype alone, so a parameter would never be checked.
 - a `Params` or `Query` type that is a union or a map, and a URL argument or query list element that wiregen reads as no string, number, boolean, enum or time, such as a struct with its own `UnmarshalText`; on a run writing TypeScript, a `Query` or `Params` field whose wire name is not a valid TypeScript identifier, such as `sort-by`. A run writing only the document makes no TypeScript names, so it checks no name for TypeScript.
-- two arguments of one name, such as a query field named `body` beside a body, or a `Headers` field whose argument name, such as `id` from an `Id` header, is also a placeholder's.
-- a `Headers` field naming a header the transport sets (`Accept`, `Content-Type`, `If-None-Match`, `Idempotency-Key`, `Wire-Version`, `Account-Expect`, `Authorization`, `Proxy-Authorization`, `Cookie`), which it refuses in a spec's `headers`, and a header whose camel-case name is no TypeScript identifier, such as `2fa`.
+- two arguments of one name, such as a query field named `body` beside a body, or a `Headers` field or guard header whose argument name, such as `id` from an `Id` header, is also a placeholder's.
+- a header whose camel-case name is no TypeScript identifier, such as `2fa`.
 - a `Table` beside `Events`, a `Table` without `WithOpenAPIFiles` or `WithReferenceFiles`, and an event name of two data types.
 
 ## Transport module

@@ -84,24 +84,10 @@ func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 	return schemesByName(g.Table.Schemes), nil
 }
 
-// transportHeaders are the request headers the transport sets itself and
-// refuses in a spec's headers (docs/http-client.md "Transport module"), so
-// no row header may name one.
-var transportHeaders = []string{
-	"Accept", "Content-Type", headerIfNoneMatch, headerIdempotencyKey, headerWireVersion,
-	headerAccountExpect, "Authorization", "Proxy-Authorization", "Cookie",
-}
-
-// transportSets reports whether name is one of transportHeaders, in any
-// ASCII case (RFC 9110 section 5.1), as net/http reads a field name.
-func transportSets(name string) bool {
-	return slices.Contains(transportHeaders, http.CanonicalHeaderKey(name))
-}
-
-// rowHeaderFields are row's Headers as httpwire describes them, refusing a
-// header the transport sets, and one httpwire states as an instant whose
-// type is not time.Time: it takes time.Time's text through an embedded
-// field, and wiregen plans the instant grammar for time.Time alone.
+// rowHeaderFields are row's Headers as httpwire describes them, refusing one
+// httpwire states as an instant whose type is not time.Time: it takes
+// time.Time's text through an embedded field, and wiregen plans the instant
+// grammar for time.Time alone.
 func rowHeaderFields(row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
 	if row.Headers == nil {
 		return nil, nil
@@ -110,21 +96,9 @@ func rowHeaderFields(row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
 	if err != nil {
 		return nil, fmt.Errorf("wiregen: row %s Headers: %w", row.Name, err)
 	}
-	instant := map[string]bool{}
 	for _, f := range fields {
-		if transportSets(f.Name) {
-			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header the transport sets", row.Name, f.Name)
-		}
-		instant[f.Name] = f.Schema[kwPattern] == httpwire.PatternInstant
-	}
-	for f := range row.Headers.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("header"), ",")
-		t := f.Type
-		if t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		if instant[http.CanonicalHeaderKey(name)] && t != reflect.TypeFor[time.Time]() {
-			return nil, fmt.Errorf("wiregen: row %s Headers field %s takes time.Time's text through an embedded field, so httpwire's binder holds it to the instant grammar; use time.Time", row.Name, f.Name)
+		if f.Schema[kwPattern] == httpwire.PatternInstant && f.Type != reflect.TypeFor[time.Time]() {
+			return nil, fmt.Errorf("wiregen: row %s Headers field %q takes time.Time's text through an embedded field, so httpwire's binder holds it to the instant grammar; use time.Time", row.Name, f.Name)
 		}
 	}
 	return fields, nil
@@ -201,6 +175,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 	if err != nil {
 		return endpoint{}, err
 	}
+	guard := httpwire.GuardHeaderFields(t, row)
 	e := endpoint{
 		Name: row.Name, Method: row.Method, Path: t.Path(row), ContentTypes: row.ContentTypes, RequestTypes: row.RequestTypes,
 		Summary: row.Summary, Description: row.Description, Kind: tableKinds[row.Kind],
@@ -209,8 +184,9 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		Security:    accessSecurity(schemes, row.Access),
 		Extensions:  rowExtensions(row),
 		reasons:     row.Reasons,
-		wireHeaders: rowHeaders(t, row, headers),
+		wireHeaders: rowHeaders(t, row, headers, guard),
 		headers:     headers,
+		guard:       guard,
 		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,
@@ -393,7 +369,10 @@ var wireVersionLen = len(httpwire.WireVersion([]byte("{}")))
 
 // wireHeader is one header parameter of a row's operation.
 type wireHeader struct {
-	schema      map[string]any
+	schema map[string]any
+	// kinds is a guard header's x-principal-kinds, nil for a header every
+	// caller of the row sends alike.
+	kinds       map[string]any
 	name        string
 	description string
 	required    bool
@@ -414,16 +393,60 @@ func accountExpectHeader(setsCredential bool) wireHeader {
 	}
 }
 
+// principalKinds is h's x-principal-kinds on row: each kind the guard reads
+// it from, and whether it requires it there. It is nil on a row admitting one
+// kind and for a header the guard takes from both alike, where the
+// parameter's own required says it.
+func principalKinds(row *httpwire.Endpoint, h *httpwire.GuardHeaderField) map[string]any {
+	key, fromKey := h.Kinds[kindKey]
+	session, fromSession := h.Kinds[kindSession]
+	if row.Access.Class != httpwire.Scoped || fromKey && fromSession && key == session {
+		return nil
+	}
+	kinds := map[string]any{}
+	for kind, required := range h.Kinds {
+		kinds[kind] = map[string]any{kwRequired: required}
+	}
+	return kinds
+}
+
+// The principal kinds a guard header is read from, as httpwire words them.
+const (
+	kindKey     = "key"
+	kindSession = "session"
+)
+
+// kindsText says who sends a header of x-principal-kinds kinds, such as
+// "required from a key, ignored from a session".
+func kindsText(kinds map[string]any) string {
+	parts := make([]string, 0, 2)
+	for _, kind := range []string{kindKey, kindSession} {
+		how := "ignored"
+		if use, ok := kinds[kind].(map[string]any); ok {
+			how = "optional"
+			if use[kwRequired] == true {
+				how = "required"
+			}
+		}
+		parts = append(parts, how+" from a "+kind)
+	}
+	return strings.Join(parts, ", ")
+}
+
 // rowHeaders are row's header parameters, in document order: its Headers
-// fields, then the headers the binder reads for row's options and t's
-// ClientVersion.
-func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField) []wireHeader {
+// fields, the guard's, then the headers the binder reads for row's options
+// and t's ClientVersion.
+func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField, guard []httpwire.GuardHeaderField) []wireHeader {
 	printable := func(lo, hi int) map[string]any {
 		return map[string]any{kwType: schemaString, kwMinLength: lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
 	}
-	hs := make([]wireHeader, 0, len(fields))
+	hs := make([]wireHeader, 0, len(fields)+len(guard))
 	for _, f := range fields {
 		hs = append(hs, wireHeader{name: f.Name, required: f.Required, schema: f.Schema})
+	}
+	for i := range guard {
+		h := &guard[i]
+		hs = append(hs, wireHeader{name: h.Name, required: h.Required, schema: h.Schema, description: h.Description, kinds: principalKinds(row, h)})
 	}
 	if row.Keyed {
 		// The header holds the key as an RFC 9651 String, and a base64url
