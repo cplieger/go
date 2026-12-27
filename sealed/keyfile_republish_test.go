@@ -418,8 +418,7 @@ const killedWriteChild = "SEALED_TEST_KILLED_WRITE"
 // cannot be caught). Only the key file and its lock file are left. The next
 // opener writes the renamed file again before it serves a key, answering
 // ErrNotDurable with the cause while that write fails, and then serves the
-// child's ring. On a full disk it serves that ring too, because the sync of
-// a new change to the directory commits the rename before it.
+// child's ring. An opener on a full disk serves that ring too.
 func TestKilledBeforeDirSync(t *testing.T) {
 	if os.Getenv(killedWriteChild) != "" {
 		killedRotate(t)

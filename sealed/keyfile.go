@@ -399,41 +399,63 @@ func noRoom(err error) bool {
 	return len(found) > 0
 }
 
-// confirmFound asks the disk to confirm the key file b read, for an open
-// whose write of it had no room (full, that write's error). A sync alone
-// proves nothing: after a failed journal commit ext4 answers 0 to it and
-// refuses only the next change. So the directory's times are set first, which
-// a disk that gave up refuses and the directory's sync then has to commit,
-// with every earlier change. The file is read again last, since the one
-// synced must still be at the path.
+// confirmFound has the disk confirm the key file b read, for an open whose
+// write of it had no room (full, that write's error), then checks that the
+// path still holds that file.
 func confirmFound(ctx context.Context, root *os.Root, path string, b *keyBytes, full error) error {
-	unproven := func(err error) error {
+	err := syncFound(root, filepath.Base(path))
+	var again keyBytes
+	if err == nil {
+		again = readKeyBytes(ctx, root, keyFileAt(path))
+		err = again.err
+	}
+	switch {
+	case err != nil:
 		return keyWriteAt(path).err(ErrNotDurable, "no room to write it again", errors.Join(err, full))
+	case !os.SameFile(again.fi, b.fi) || !bytes.Equal(again.data, b.data):
+		return keyFileAt(path).err(ErrKeyFileChanged, "", nil)
+	case again.refused != nil:
+		return again.refused
 	}
-	now := time.Now()
-	if err := chtimesInRoot(root, ".", now, now); err != nil && !noRoom(err) {
-		return unproven(err)
+	return checkStillAt(root, path)
+}
+
+// syncFound syncs the key file name and its directory root. A sync alone
+// proves nothing: after a failed journal commit ext4 answers 0 to it until a
+// change has met the failure. So the directory's times are set before the
+// syncs, which then fail on a disk that gave up, and once more after them,
+// since an NFS client's directory sync asks its server nothing.
+func syncFound(root *os.Root, name string) error {
+	if err := touchDir(root); err != nil {
+		return err
 	}
-	f, fi, err := openRegularInRoot(root, filepath.Base(path))
+	f, _, err := openRegularInRoot(root, name)
 	if err != nil {
-		return unproven(err)
+		return err
 	}
 	err = syncFile(f)
 	_ = f.Close() // opened read-only: a failed close loses nothing
 	if err != nil {
-		return unproven(err)
+		return err
 	}
-	if res, err := syncDirInRoot(root, ".", discardFS); err != nil || !res.Durable {
-		return unproven(err)
+	res, err := syncDirInRoot(root, ".", discardFS)
+	if err != nil {
+		return err
 	}
-	again := readKeyBytes(ctx, root, keyFileAt(path))
-	if _, err := again.ring(); err != nil {
-		return unproven(err)
+	if !res.Durable {
+		return filesafe.ErrParentNotSynced
 	}
-	if !os.SameFile(fi, b.fi) || !os.SameFile(again.fi, b.fi) || !bytes.Equal(again.data, b.data) {
-		return keyFileAt(path).err(ErrKeyFileChanged, "", nil)
+	return touchDir(root)
+}
+
+// touchDir sets root's own times, passing over a want of room, which a disk
+// that gave up never answers.
+func touchDir(root *os.Root) error {
+	now := time.Now()
+	if err := chtimesInRoot(root, ".", now, now); err != nil && !noRoom(err) {
+		return err
 	}
-	return checkStillAt(root, path)
+	return nil
 }
 
 // checkStillAt returns nil where path's directory is still root's,
