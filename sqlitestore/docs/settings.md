@@ -43,7 +43,7 @@ err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 | `errcode.FieldErrors` | a value is not right | marks the fields |
 | an empty `Changed` | nothing of the section is new, or the page sent the same save twice after a broken connection | nothing that follows from the section |
 
-`Check` has to take the default, for example a mail server that nobody has named yet. `New` refuses a struct with `omitempty`, because a chosen "off" would then read as the default, and one with a password in the open.
+`Check` has to take the default, for example a mail server that nobody has named yet. `New` refuses a struct with `omitempty`, because a chosen "off" would then read as the default. It also refuses the option `string`, and a password in the open.
 
 A switch that saves by itself uses `Change`, which reads the section inside the save. Two people with two switches never get in each other's way.
 
@@ -67,6 +67,8 @@ A page never gets a secret. `Stored.Secrets` says how each one is:
 
 `For` names the fields a secret was given for. It is `settings.Always` for a service with one fixed address. An empty field changes nothing. `settings.Clear()` removes a secret. When a person changes the host, the password goes on with the new one, and the history says so.
 
+No value may have a name like `password`, `token` or `Authorization`. `New` looks at the names of your fields, and `Set` at the keys of your maps.
+
 A list of things that each have a secret, such as connections, is a table of your own. `Seal` and `OpenSealed` are for its column, and `Part.Secret` keeps that column out of a backup.
 
 ## After an update
@@ -74,7 +76,7 @@ A list of things that each have a secret, such as connections, is a table of you
 - A new field of a struct has its default. A list or a map is taken as it was stored, so a new field in its entries is empty.
 - A field that is gone is dropped at the next save.
 - A value that `Check` no longer takes stays, and `Stored.Invalid` names it. Stop what depends on it until a person has looked. An app that deletes by such a setting would otherwise delete by a value nobody has chosen.
-- A field that has another type now is empty, and `Stored.Invalid` names it.
+- A field that has another type now has its default, and `Stored.Invalid` names it. So does an entry of a list or a map, but it is empty. The next save of the section keeps these values, and `Changed` and the history name them.
 - A field that changes its meaning, or a section or secret with a new name, needs a step of your own on `settings_sections` and `settings_secrets`. A secret stays usable under its new name.
 
 ## After a restore
@@ -82,7 +84,7 @@ A list of things that each have a secret, such as connections, is a table of you
 The settings of the backup hold, with these exceptions:
 
 - A section with `Local` belongs to this installation: its address, the mail server, the sign-in service, the trusted proxies. It stays as it is today. What the backup has stands in `Stored.Offered` and has no effect. Show both to an owner, and let only an owner take them, after signing in once more. The next `Set` ends the offer, whether it takes the values or not. Without this, a backup from somewhere else could send the next link for a new password through its own mail server.
-- A secret of today stays where all fields in its `For` say the same. The others have to be given again.
+- A secret of today stays where all fields in its `For` say the same. The others have to be given again, also those that only the backup knows of.
 
 Going back with `sqlitestore.Back` brings the secrets of then, each with the address of then. One that a person has cleared since is there again.
 
