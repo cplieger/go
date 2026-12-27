@@ -50,7 +50,7 @@ Every write returns `(Result, error)`. [Durability and errors](durability.md) ex
 
 NFS and some other filesystems have no such rename, and on an SMB share Linux only looks first. A regular file is then moved by a hard link and the removal of its old name, since a hard link refuses a taken name as well. A folder, a symlink, or any file where there are no hard links either, is `ErrNoReplaceUnsupported`, and nothing was moved.
 
-By a link the file is never lost, but it can be left under both names: after a crash in between, or when the old name could not be removed. That error does not match `fs.ErrExist`. The old name has to be yours alone meanwhile, as a staging file or your own state file is: a file that another program saves there in the instant before the removal would go with it.
+By a link the file is never lost, but it can be left under both names: after a crash in between, or when the old name could not be removed. That error does not match `fs.ErrExist`. An NFS server whose answer was lost can also say that the name is taken although it made the link. The old name has to be yours alone meanwhile, as a staging file or your own state file is: a file that another program saves there in the instant before the removal would go with it.
 
 `MoveAside(path, suffix, limit)` is for a file your program cannot read, such as a damaged state file. It keeps the file and frees its name for a new one:
 

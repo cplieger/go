@@ -28,8 +28,9 @@ var ErrNoReplaceUnsupported = errors.New("filesafe: the filesystem refused to mo
 // and then renames.
 //
 // By a link the file is never lost, but it can be left under both names: after a
-// crash in between, or with an error that does not match fs.ErrExist when the old
-// name could not be removed. Nobody else may write the old name meanwhile: a file
+// crash in between, with an error that does not match fs.ErrExist when the old name
+// could not be removed, or with one that does when an NFS server made the link and
+// its answer was lost. Nobody else may write the old name meanwhile: a file
 // saved there in the instant before its removal would go with it.
 //
 // It does not flush. Call SyncDir on both folders where a crash must not undo it.
@@ -193,11 +194,6 @@ func moveByLink(fromDir moveDir, from string, toDir moveDir, to string, lacking 
 	}
 	switch errno := linkat(fromDir.file, oldName, toDir.file, newName); {
 	case errno == 0:
-	case errno == syscall.EEXIST:
-		// NFS answers so as well when it repeats a link whose answer was lost.
-		if there, lookErr := toDir.root.Lstat(newName); lookErr != nil || !os.SameFile(file, there) {
-			return moveErr(from, to, errno)
-		}
 	case errno == syscall.EPERM && !ownedByUs(file):
 		return moveErr(from, to, errno) // Linux lets nobody link a file of another user (protected_hardlinks)
 	case errno == syscall.EPERM, errno == syscall.EOPNOTSUPP, errno == syscall.ENOSYS, errno == syscall.EMLINK:

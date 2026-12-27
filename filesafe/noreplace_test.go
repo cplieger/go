@@ -98,6 +98,25 @@ func TestRenameNoReplaceSeesADanglingLink(t *testing.T) {
 	})
 }
 
+// A file moved to its own name, or to a second name it has already, is not lost.
+func TestRenameNoReplaceOntoItself(t *testing.T) {
+	bothWays(t, func(t *testing.T, dir string) {
+		file, second := put(t, filepath.Join(dir, "file"), "text"), filepath.Join(dir, "second")
+		if err := RenameNoReplace(file, file); !errors.Is(err, fs.ErrExist) {
+			t.Errorf("a move to its own name = %v, want fs.ErrExist", err)
+		}
+		wantFile(t, file, "text")
+		if err := os.Link(file, second); err != nil {
+			t.Fatal(err)
+		}
+		if err := RenameNoReplace(file, second); !errors.Is(err, fs.ErrExist) {
+			t.Errorf("a move to its second name = %v, want fs.ErrExist", err)
+		}
+		wantFile(t, file, "text")
+		wantFile(t, second, "text")
+	})
+}
+
 func TestRenameNoReplaceOfAFolderAndALink(t *testing.T) {
 	bothWays(t, func(t *testing.T, dir string) {
 		folder, link := filepath.Join(dir, "folder"), filepath.Join(dir, "link")
@@ -175,31 +194,27 @@ func TestAMoveByLinkLosesNoFile(t *testing.T) {
 	renameat2 = func(*os.File, string, *os.File, string) syscall.Errno { return syscall.EINVAL }
 	for name, c := range map[string]struct {
 		during   func(t *testing.T, from string)
-		errno    syscall.Errno
 		from, to string
 	}{
-		"nothing else": {func(*testing.T, string) {}, 0, "", "old"},
-		"the answer to the link was lost and it was asked again": {func(*testing.T, string) {}, syscall.EEXIST, "", "old"},
+		"nothing else": {func(*testing.T, string) {}, "", "old"},
 		"somebody removed the old name": {func(t *testing.T, from string) {
 			if err := os.Remove(from); err != nil {
 				t.Error(err)
 			}
-		}, 0, "", "old"},
+		}, "", "old"},
 		"another program saved a new file there": {func(t *testing.T, from string) {
 			if err := os.Rename(put(t, from+".new", "new"), from); err != nil {
 				t.Error(err)
 			}
-		}, 0, "new", "old"},
+		}, "new", "old"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			from, to := put(t, filepath.Join(dir, "from"), "old"), filepath.Join(dir, "to")
 			linkat = func(fromDir *os.File, a string, toDir *os.File, b string) syscall.Errno {
-				if errno := link(fromDir, a, toDir, b); errno != 0 {
-					return errno
-				}
+				errno := link(fromDir, a, toDir, b)
 				c.during(t, from)
-				return c.errno
+				return errno
 			}
 			if err := RenameNoReplace(from, to); err != nil {
 				t.Errorf("the move = %v", err)
