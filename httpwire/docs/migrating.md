@@ -8,6 +8,10 @@ Nothing to change. A `Keyed` row may now name several cookie, header or bearer s
 
 A kept answer is bound to the scheme too, so one that an app kept before the update answers `idempotency_credential_changed` to a resend after it, until its window ends.
 
+## An answer can say what can be done with a thing now
+
+Nothing changes for an API that does not use it. `Offers`, `Offer`, `OffersOf`, `OfferOf`, `ErrNotOffered`, `OfferEnds` and `AskOffers` are new, and so is `httpwiretest.Offers` ([What can be done with a thing now](binder.md#what-can-be-done-with-a-thing-now)). Generate with the wiregen version that names them.
+
 ## Derive refuses three declarations no JSON value fits
 
 ### Source
