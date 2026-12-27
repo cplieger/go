@@ -77,12 +77,13 @@ func (b *Backups) refresh(ctx context.Context) error {
 		b.stand(f.Backups)
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.gone = errors.Is(err, ErrFolderGone)
-	if err == nil && !b.warned {
+	first := err == nil && !b.looked
+	b.looked = b.looked || first
+	b.mu.Unlock()
+	if first {
 		if reach, e := filesafe.CheckDataDir(f.Dir); e == nil && reach != nil {
-			b.warned = true
-			b.c.Logger.Warn("backup.folder.reach_wide", "reach", reach.String())
+			b.c.log().Warn("backup.folder.reach_wide", "reach", reach.String())
 		}
 	}
 	return err
@@ -138,13 +139,15 @@ func (b *Backups) note(ctx context.Context, file string, made Backup, err error)
 	if err != nil && ctx.Err() != nil {
 		return
 	}
+	if err != nil {
+		b.c.log().Error("backup.failed", "file", file, "error", err)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
 	b.gone = errors.Is(err, ErrFolderGone)
 	if err != nil {
 		b.failed = now
-		b.c.Logger.Error("backup.failed", "file", file, "error", err)
 	}
 	for _, f := range b.c.Store.Files {
 		if file != "" && f.Name != file {

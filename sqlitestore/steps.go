@@ -299,7 +299,7 @@ func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 func (s *Set) guarded(do func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.c.Logger.Error("sqlitestore.step.panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			s.c.log().Error("sqlitestore.step.panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 			err = errors.New("sqlitestore: a function of the app ended in a panic, the log has it")
 		}
 	}()

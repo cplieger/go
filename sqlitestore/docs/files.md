@@ -30,6 +30,7 @@ A backup that a person copies over a file counts as it is. A log of the old file
 
 | Error | What happened | What your app does |
 | --- | --- | --- |
+| `ErrConfig` | your program names a file, a part or a secret in a way that cannot work | is a mistake of the developer |
 | `ErrLocked` | another program has the folder open | stops, and says so |
 | `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
 | `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |

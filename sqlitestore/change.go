@@ -36,7 +36,7 @@ type change struct {
 	From  string    `json:"from,omitempty"` // the folder of the state that comes back
 }
 
-const byUpdate, byRestore, byBack, byReset = "update", "restore", "back", "reset"
+const byBirth, byUpdate, byRestore, byBack, byReset = "birth", "update", "restore", "back", "reset"
 
 // changed is one file of a change. A new one has no copy. The copy of a bad one,
 // which SQLite cannot read, is a second name of the same file: it may have places
@@ -98,7 +98,7 @@ func (s *Set) change(x change, do func() error) error {
 	// It is done, and the next start does what is left. An error here would have a
 	// person do it again, and the copies would be of what is new.
 	if err := inOrder(s.unmark, s.keep); err != nil {
-		s.c.Logger.Warn("sqlitestore.before.not_kept_yet", "error", err)
+		s.c.log().Warn("sqlitestore.before.not_kept_yet", "error", err)
 	}
 	return nil
 }
@@ -207,7 +207,7 @@ func (s *Set) place(from string, f changed) error {
 // or was undone.
 func (s *Set) keep() error {
 	x, err := readList(s.in(nextName, listName))
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || err == nil && x.By == byBirth { // there was nothing before
 		return removeAll(s.in(nextName))
 	}
 	if err != nil {
@@ -215,10 +215,22 @@ func (s *Set) keep() error {
 	}
 	return inOrder(
 		func() error { return s.setAside(x.From) },
-		func() error { return syncPath(s.c.Dir) },
-		func() error { return rename(s.in(nextName), s.in(pastName)) },
-		func() error { return syncPath(s.c.Dir) },
+		func() error { return s.move(nextName, pastName) },
 	)
+}
+
+// move gives a folder another name for certain. When the sync fails the old name
+// comes back, so that the next try does it once more: no later sync proves this one,
+// and what then takes the old name would take the place of what still has it on the
+// disk.
+func (s *Set) move(from, to string) error {
+	if err := rename(s.in(from), s.in(to)); err != nil {
+		return err
+	}
+	if err := syncPath(s.c.Dir); err != nil {
+		return errors.Join(err, rename(s.in(to), s.in(from)))
+	}
+	return nil
 }
 
 // setAside makes room in the folder "before". What an update has replaced lives on
@@ -246,7 +258,7 @@ func (s *Set) setAside(from string) error {
 			return err
 		}
 		if !here && to != from { // done once more after a power cut, this would remove it
-			return rename(p, s.in(to))
+			return s.move(pastName, to)
 		}
 		to = fmt.Sprint(name, "-", n)
 	}
@@ -462,7 +474,7 @@ func (s *Set) settled(ctx context.Context, name string) (here bool, bad, err err
 	}
 	for _, is := range []error{ErrDamaged, ErrCopied, ErrLogMissing, ErrNewer} {
 		if errors.Is(err, is) || cannotRead(err) {
-			s.c.Logger.Warn("sqlitestore.file.unreadable", "file", name, "error", err)
+			s.c.log().Warn("sqlitestore.file.unreadable", "file", name, "error", err)
 			return true, err, nil
 		}
 	}

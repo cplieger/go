@@ -7,6 +7,7 @@
 package backup
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -39,13 +40,18 @@ const (
 	ByKey   Reason = "by_key"
 )
 
-// Keep is how many backups of each kind stay. 0 is none: such a backup is not made.
+// Keep is how many backups of each kind stay. 0 is the default: 7 nightly ones, 7 by
+// hand and 3 by an API key. [None] is none, and such a backup is not made.
 type Keep struct {
 	Nightly, ByHand, ByKey int
 }
 
+// None is for a kind of backup that is not made.
+const None = -1
+
 func (k Keep) of(why Reason) int {
-	return map[Reason]int{Nightly: k.Nightly, ByHand: k.ByHand, ByKey: k.ByKey}[why]
+	n := map[Reason]int{Nightly: k.Nightly, ByHand: k.ByHand, ByKey: k.ByKey}[why]
+	return max(0, cmp.Or(n, map[Reason]int{Nightly: 7, ByHand: 7, ByKey: 3}[why]))
 }
 
 // Config is what an app says about its backups.
@@ -60,14 +66,16 @@ type Config struct {
 	// Dir is the app's own folder for backups, beside the live one. It is made
 	// when it is missing.
 	Dir string
-	// Keep says how many stay, by the name of the file. A file that is not named
-	// keeps 7 nightly ones, 7 by hand and 3 by an API key.
+	// Keep says how many stay, by the name of the file, where it is not the default.
 	Keep map[string]Keep
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
-	KeyID  func() string
+	KeyID func() string
+	// Logger is what slog.Default() is at that moment when it is nil.
 	Logger *slog.Logger
 }
+
+func (c *Config) log() *slog.Logger { return cmp.Or(c.Logger, slog.Default()) }
 
 // Backups are the backups of one store.
 type Backups struct {
@@ -77,7 +85,7 @@ type Backups struct {
 
 	mu     sync.Mutex
 	gone   bool
-	warned bool
+	looked bool // once, at who can read the folder
 	files  map[string]FileState
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
@@ -92,6 +100,8 @@ var (
 	ErrRunning = errors.New("backup: one is running")
 	// ErrNotKept: no file of the store keeps backups of this kind.
 	ErrNotKept = errors.New("backup: none of this kind is kept")
+	// ErrConfig: the program describes its backups in a way that cannot work.
+	ErrConfig = errors.New("backup: the configuration is wrong")
 	// ErrFolderGone: the folder a person has chosen is not there, such as a share
 	// that is not mounted. Nothing is written elsewhere in its place.
 	ErrFolderGone = errors.New("backup: the folder for the backups is not there")
@@ -101,26 +111,19 @@ var (
 
 // New reads nothing yet, so a share that hangs does not keep the app from starting.
 func New(c Config) (*Backups, error) {
-	if c.Logger == nil {
-		c.Logger = slog.Default()
-	}
 	if c.Open == nil || c.App == "" || strings.Trim(c.App, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || !filepath.IsAbs(c.Dir) {
-		return nil, errors.New("backup: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder")
+		return nil, fmt.Errorf("%w: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder", ErrConfig)
 	}
 	for name, k := range c.Keep {
-		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == name }) || min(k.Nightly, k.ByHand, k.ByKey) < 0 {
-			return nil, fmt.Errorf("backup: Keep of %q is of no file of the store, or below 0", name)
+		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == name }) || min(k.Nightly, k.ByHand, k.ByKey) < None {
+			return nil, fmt.Errorf("%w: Keep of %q is of no file of the store, or below None", ErrConfig, name)
 		}
 	}
 	c.Keep = maps.Clone(c.Keep)
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: time.Now(), files: map[string]FileState{}}, apart(c.Store.Dir, c.Dir)
-}
-
-func (b *Backups) keep(file string) Keep {
-	if k, is := b.c.Keep[file]; is {
-		return k
+	if err := apart(c.Store.Dir, c.Dir); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
-	return Keep{Nightly: 7, ByHand: 7, ByKey: 3}
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: time.Now(), files: map[string]FileState{}}, nil
 }
 
 // Next returns when the nightly backup is due: at the hour, in the zone of now. One
@@ -129,7 +132,7 @@ func (b *Backups) keep(file string) Keep {
 // and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
 	if err := b.refresh(ctx); err != nil {
-		b.c.Logger.Warn("backup.folder.unreadable", "error", err)
+		b.c.log().Warn("backup.folder.unreadable", "error", err)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -160,7 +163,7 @@ func (b *Backups) missing(at time.Time) bool {
 }
 
 func (b *Backups) lacks(file string, at time.Time) bool {
-	return b.keep(file).Nightly > 0 && b.files[file].LastNightly.Before(at)
+	return b.c.Keep[file].of(Nightly) > 0 && b.files[file].LastNightly.Before(at)
 }
 
 // record is what stands in a backup.
@@ -184,7 +187,7 @@ type record struct {
 // [ErrRunning] beside one. When the context ends, no half file stays. An error of
 // one file does not keep the others from being saved.
 func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backup, all error) {
-	files := slices.DeleteFunc(slices.Clone(b.c.Store.Files), func(f sqlitestore.File) bool { return b.keep(f.Name).of(why) == 0 })
+	files := slices.DeleteFunc(slices.Clone(b.c.Store.Files), func(f sqlitestore.File) bool { return b.c.Keep[f.Name].of(why) == 0 })
 	if len(files) == 0 {
 		return nil, ErrNotKept
 	}
@@ -349,7 +352,7 @@ func (b *Backups) optimize(ctx context.Context, db *sqlitestore.DB, file string,
 		return
 	}
 	if err := db.Optimize(ctx); err != nil {
-		b.c.Logger.Warn("backup.optimize_failed", "file", file, "error", err)
+		b.c.log().Warn("backup.optimize_failed", "file", file, "error", err)
 	}
 }
 
@@ -397,16 +400,16 @@ func (b *Backups) thin(dir string, x Backup, have []Backup) (err error) {
 			continue
 		}
 		same := x.Why == Nightly && o.digest == x.digest && o.KeyID == x.KeyID && !o.ahead()
-		if !same && kept < b.keep(x.File).of(x.Why) {
+		if !same && kept < b.c.Keep[x.File].of(x.Why) {
 			kept++
 			continue
 		}
 		if e := os.Remove(filepath.Join(dir, o.Name)); e != nil && !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, filesafe.ReduceOSError(e))
-			b.c.Logger.Error("backup.remove_failed", "name", o.Name, "error", filesafe.ReduceOSError(e))
+			b.c.log().Error("backup.remove_failed", "name", o.Name, "error", filesafe.ReduceOSError(e))
 			continue
 		}
-		b.c.Logger.Info("backup.removed", "name", o.Name)
+		b.c.log().Info("backup.removed", "name", o.Name)
 	}
 	return err
 }

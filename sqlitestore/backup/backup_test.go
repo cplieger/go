@@ -22,6 +22,9 @@ const tables = `create table notes(id integer primary key autoincrement, body te
 create table seen(id int primary key) strict;
 create table doors(id int primary key, url text not null, key text) strict`
 
+// none is for a file that is not in the way.
+var none = backup.Keep{Nightly: backup.None, ByHand: backup.None, ByKey: backup.None}
+
 type app struct {
 	c   backup.Config
 	set *sqlitestore.Set
@@ -236,7 +239,7 @@ func TestRun_brokenNewest(t *testing.T) {
 
 func TestRun_oldOnesGo(t *testing.T) {
 	a := newApp(t, func(c *backup.Config) {
-		c.Keep = map[string]backup.Keep{"notes": {Nightly: 2, ByHand: 1, ByKey: 1}, "accounts": {}}
+		c.Keep = map[string]backup.Keep{"notes": {Nightly: 2, ByHand: 1, ByKey: 1}, "accounts": none}
 	})
 	foreign := filepath.Join(a.c.Dir, "notes-20200101T000000Z.db")
 	empty := filepath.Join(a.c.Dir, "notes-20200102T000000Z.db")
@@ -269,7 +272,7 @@ func TestRun_oldOnesGo(t *testing.T) {
 }
 
 func TestRun_twoStoresInOneFolder(t *testing.T) {
-	one := func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: 1}, "accounts": {}} }
+	one := func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: 1}, "accounts": none} }
 	a, b := newApp(t, one), newApp(t, one)
 	b.c.Dir = a.c.Dir
 	b.start(t)
@@ -297,7 +300,7 @@ func TestRun_twoStoresInOneFolder(t *testing.T) {
 
 func TestRun_aClockThatWasAhead(t *testing.T) {
 	a := newApp(t, func(c *backup.Config) {
-		c.Keep = map[string]backup.Keep{"notes": {Nightly: 2}, "accounts": {}}
+		c.Keep = map[string]backup.Keep{"notes": {Nightly: 2}, "accounts": none}
 	})
 	for range 2 {
 		a.save(t, "notes", "insert into notes(body) values('ahead')")
@@ -395,7 +398,7 @@ func TestNext_whenTheClocksChange(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {}, "accounts": {}} })
+	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": none, "accounts": none} })
 	for _, tt := range []struct {
 		now  time.Time
 		want []string // either is right
@@ -687,7 +690,7 @@ func TestList_whatFits(t *testing.T) {
 }
 
 func TestRestore_whatOthersCanChange(t *testing.T) {
-	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": {}} })
+	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
 	x := a.run(t, backup.ByHand)[0]
 	if err := a.set.Close(t.Context()); err != nil {
 		t.Fatal(err)
@@ -720,15 +723,15 @@ func TestNew_refuses(t *testing.T) {
 		"no name":               func(c *backup.Config) { c.App = "" },
 		"a name with a slash":   func(c *backup.Config) { c.App = "a/b" },
 		"a folder without root": func(c *backup.Config) { c.Dir = "backups" },
-		"a file nobody has":     func(c *backup.Config) { c.Keep = map[string]backup.Keep{"nobody": {}} },
-		"fewer than none":       func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: -1}} },
+		"a file nobody has":     func(c *backup.Config) { c.Keep = map[string]backup.Keep{"nobody": none} },
+		"fewer than none":       func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: -2}} },
 		"no store":              func(c *backup.Config) { c.Open = nil },
 		"the live folder":       func(c *backup.Config) { c.Dir = filepath.Join(c.Store.Dir, "scratch") },
 	} {
 		a := newApp(t, nil)
 		change(&a.c)
-		if _, err := backup.New(a.c); err == nil {
-			t.Errorf("New() took %s", name)
+		if _, err := backup.New(a.c); !errors.Is(err, backup.ErrConfig) {
+			t.Errorf("New() with %s: error = %v, want %v", name, err, backup.ErrConfig)
 		}
 	}
 }

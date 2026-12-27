@@ -589,3 +589,23 @@ func TestStore_folderWithSignsOfAPattern(t *testing.T) {
 		t.Errorf("Create() beside a log error = %v, want %v", err, sqlitestore.ErrExists)
 	}
 }
+
+func TestConfig_wrongInTheProgram(t *testing.T) {
+	part := func(change func(*sqlitestore.Part)) sqlitestore.Config {
+		f := file("app", people...)
+		change(&f.Parts[0])
+		return config(t, f)
+	}
+	for name, c := range map[string]sqlitestore.Config{
+		"no file":                   config(t),
+		"a name with a dot":         config(t, file("app.db", people...)),
+		"a secret without a column": part(func(p *sqlitestore.Part) { p.Secret = []string{"people"} }),
+		"a secret nobody has":       part(func(p *sqlitestore.Part) { p.Secret = []string{"people.token"} }),
+		"a table nobody has":        part(func(p *sqlitestore.Part) { p.NoBackup = []string{"seen"} }),
+		"a link to what stays out":  part(func(p *sqlitestore.Part) { p.NoBackup = []string{"people"} }),
+	} {
+		if s, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, sqlitestore.ErrConfig) {
+			t.Errorf("%s: Create() = %v, %v, want %v", name, s, err, sqlitestore.ErrConfig)
+		}
+	}
+}
