@@ -19,6 +19,7 @@ var provenanceTrusted = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8:a::/48"),
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("::ffff:172.16.0.0/108"),
+	netip.MustParsePrefix("127.0.0.0/8"),
 }
 
 type provenanceCase struct {
