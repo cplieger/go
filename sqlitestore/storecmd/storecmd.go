@@ -312,6 +312,7 @@ func (r *run) words(err error) string {
 		says string
 	}{
 		{sqlitestore.ErrLocked, app + " is running. Stop it first."},
+		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the file back there. If it is lost: take a backup back with " + withoutToday + ", or delete the log and try again."},
 		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + app + " store backups lists them."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},
 		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. Take a backup back. If you have moved it here with its log: " + app + " store confirm FILE."},
@@ -331,7 +332,7 @@ func (r *run) words(err error) string {
 		{sqlitestore.ErrDamaged, "damaged. Take a backup back: " + app + " store backups lists them."},
 	} {
 		if errors.Is(err, x.is) {
-			if today && x.is != sqlitestore.ErrToday {
+			if today && x.is != sqlitestore.ErrToday && x.is != sqlitestore.ErrLogAlone {
 				continue // why today's file cannot be read is not the question here
 			}
 			return x.says
