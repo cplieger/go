@@ -175,6 +175,9 @@ type astEngine struct {
 	// unions are the registered unions resolveUnions installed, in order.
 	unions   []*Union
 	refusals []string
+	// offers holds each struct of an httpwire.Offers met, which is planned as
+	// the list it is on the wire (planOffers).
+	offers map[Type]bool
 	// drawing is set while a union case's member is planned for its draws
 	// alone (planCaseMember): a type that would join the registry is refused.
 	drawing bool
@@ -937,6 +940,10 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 	full := goName(wt)
 
 	ti.Doc = commentToJSDoc(typeDoc(pkg, declaredName(wt)))
+	if e.offers[wt] {
+		e.planOffers(ti, st, pkg, allPkgs)
+		return ti, nil
+	}
 	e.refuseGeneric(t, valueNames)
 	c := jsonCodecs(t)
 	ti.ownReader = c.Read != jsonshape.CodecKind
@@ -1347,6 +1354,9 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo, at place) {
 	if n, ok := t.(*types.Named); ok && isNamed(n, httpwirePath, "Null") {
 		e.resolveNull(n, fi)
 		return
+	} else if ok && isNamed(n, httpwirePath, "Offers") {
+		e.resolveOffers(n, fi)
+		return
 	}
 	switch ut := t.(type) {
 	case *types.Alias:
@@ -1385,6 +1395,10 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 	}
 	ref, key, fullName, registered := e.gen.namedRef(ut)
 
+	if e.offers[ref] {
+		fi.refuse(fullName + " is what an httpwire.Offers offers, and a field holds it as a type of its own too; give one of them a type of its own")
+		return
+	}
 	if declaresPattern(ut) {
 		fi.refuse(fullName + " " + patternRefusal)
 	}

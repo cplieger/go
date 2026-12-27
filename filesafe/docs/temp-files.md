@@ -42,6 +42,18 @@ A `maxAge` of zero or less returns `ErrInvalidArgument` and sweeps nothing, so a
 
 `ProbeWritableInRoot(ctx, root, name)` runs the same probe through an `*os.Root` you already hold, with `"."` for the root itself. A name that escapes the root is refused.
 
+Both look at `ctx` before they start and then wait for the disk, however long it takes. For a disk that may hang, such as a network share, keep a `Prober`. Its `Probe` and `ProbeInRoot` return when `ctx` ends:
+
+```go
+var disk filesafe.Prober // one for each disk
+
+ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+defer cancel()
+result, err := disk.Probe(ctx, dir)
+```
+
+A probe that hangs goes on in the background, and no second one is started beside it. A call that meets it waits its turn, and returns `ErrProbeBusy` when its own `ctx` ends first. So a disk that hangs for an hour holds one goroutine and not one for each check.
+
 ```go
 type ProbeResult struct {
 	Err    error      // the failure from Phase, unwrapped to the filesystem error
@@ -59,4 +71,4 @@ The policy stays with you. A failed phase is reported in the `ProbeResult`, neve
 
 The probe file is named with `TempName()`, so a probe file orphaned by a crash, or left by a directory that refuses the unlink, is reclaimed by `CleanupStaleTemps` like any other temp file.
 
-`ctx` is checked once, before anything is created. Each phase is a single filesystem call the OS does not make interruptible, and a probe that has begun always runs its own cleanup. To guard against a mount that hangs, wrap the call in your own timeout.
+`ctx` is checked once, before anything is created. Each phase is a single filesystem call the OS does not make interruptible, and a probe that has begun always runs its own cleanup. On a mount that can hang, such as a network share, use a `Prober`: it returns when `ctx` ends and never starts a second probe beside one that still hangs.
