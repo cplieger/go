@@ -39,7 +39,7 @@ The decoders take untrusted input and refuse anything outside these bounds:
 
 ## The frozen members
 
-In every feed format, a `listening` frame is a JSON object with a required top-level `feed` member holding the format's number as a JSON integer, and an optional top-level `wire` member holding the version of the server's API, such as `3.4`. Neither member is ever renamed, retyped or moved. `PeekListening` reads only those two, so a client built for one format can still read the server's wire version from a frame written in another, and show its newer-build notice instead of failing. `DecodeListening` refuses a frame of another format with an error wrapping `ErrOtherFormat`.
+In every feed format from 2 on, a `listening` frame is a JSON object with a required top-level `feed` member holding the format's number as a JSON integer, and an optional top-level `wire` member holding the version of the server's API, such as `3.4`. Neither member is ever renamed, retyped or moved. `PeekListening` reads only those two, so a client built for one format can still read the server's wire version from a frame written in another, and show its newer-build notice instead of failing. `DecodeListening` refuses a frame of another format with an error wrapping `ErrOtherFormat`.
 
 ## The lockstep rule
 

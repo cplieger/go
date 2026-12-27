@@ -104,6 +104,6 @@ An app whose stream also carries its own events, or whose `revalidate` has work 
 
 ## The lockstep rule
 
-A change to any frame member or to the header changes, in one pull request of this repository: `feedwire`, the fixtures, `feedwire.Version`, and the TypeScript parser with its `FEED_VERSION`. No member is added inside a version. In every format, `listening` keeps a required top-level `feed` integer and an optional top-level `wire` holding the version of the server's API, such as `3.4`, so a client of one format can read the server's version from a frame of another.
+A change to any frame member or to the header changes, in one pull request of this repository: `feedwire`, the fixtures, `feedwire.Version`, and the TypeScript parser with its `FEED_VERSION`. No member is added inside a version. In every format from 2 on, `listening` keeps a required top-level `feed` integer and an optional top-level `wire` holding the version of the server's API, such as `3.4`, so a client of one format can read the server's version from a frame of another.
 
 An app pins the encoder through `go.mod` and the parser through `package.json`. `createFeed` throws `FeedVersionMismatch` when the app's generated `FEED_VERSION` is not the package's, so a build that pairs two formats fails its first test that creates a feed.

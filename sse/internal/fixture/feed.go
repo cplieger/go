@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -179,7 +178,11 @@ type sessionRequest struct {
 	Sources []sourceRequest `json:"sources"`
 }
 
-var apiVersion = regexp.MustCompile(`^[1-9][0-9]*\.[0-9]+$`)
+// validWire is the encoder's own verdict on wire.
+func validWire(wire string) bool {
+	_, err := feedwire.EncodeListening(feedwire.Listening{Wire: wire})
+	return err == nil
+}
 
 type sessionResponse struct {
 	ID   string `json:"id"`
@@ -194,7 +197,7 @@ func (fr *feedRegistry) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sources, err := newFeedSources(req.Sources)
-	if err == nil && req.Wire != "" && !apiVersion.MatchString(req.Wire) {
+	if err == nil && req.Wire != "" && !validWire(req.Wire) {
 		err = errors.New("wire must be a version such as 3.4")
 	}
 	if err != nil {

@@ -32,6 +32,16 @@ func newFeedSession(t *testing.T, base string) string {
 	return resp.ID
 }
 
+// The fixture takes no wire its own encoder refuses.
+func TestFeedSessionRefusesAWireTheEncoderRefuses(t *testing.T) {
+	_, base := fixtureServer(t)
+	for _, wire := range []string{"3.04", "1000000.0", "0123456789abcdef"} {
+		if status := post(t, base+"/control/feed/sessions", `{"wire":"`+wire+`","sources":[{"name":"store","kinds":["runs"],"rev":1}]}`, nil, nil); status != http.StatusBadRequest {
+			t.Errorf("a session with wire %q = %d, want 400", wire, status)
+		}
+	}
+}
+
 func feedControl(t *testing.T, base, id, verb, body string, out any) {
 	t.Helper()
 	status := post(t, base+"/control/feed/"+id+"/"+verb, body, nil, out)
@@ -377,7 +387,7 @@ func TestFeedNewerBuildAndFormat(t *testing.T) {
 	data := []byte(nextFrame(t, ff2, "listening").Data)
 	frozen, err := feedwire.PeekListening(data)
 	if err != nil || frozen != (feedwire.Frozen{Feed: 3, Wire: feedWire}) {
-		t.Errorf("frozen = %+v (%v), want feed 2 and the wire", frozen, err)
+		t.Errorf("frozen = %+v (%v), want feed 3 and the wire", frozen, err)
 	}
 	if _, err := feedwire.DecodeListening(data); !errors.Is(err, feedwire.ErrOtherFormat) {
 		t.Errorf("decode = %v, want ErrOtherFormat", err)
