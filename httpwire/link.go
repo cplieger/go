@@ -48,16 +48,7 @@ func init() {
 		}
 		return out
 	}
-	wirelink.Unfilled = func(t reflect.Type, body []byte, asked bool) string {
-		v := reflect.New(t)
-		if !holdsOffers(t) || json.Unmarshal(body, v.Interface()) != nil {
-			return ""
-		}
-		if o := unfilled(v.Elem(), asked); o != nil {
-			return o.String()
-		}
-		return ""
-	}
+	wirelink.Unfilled = unfilledBody
 	wirelink.BinderOnly = binderOnly
 	wirelink.Admitted = func(v any) (any, bool) {
 		adm, _ := v.(Admission)
@@ -72,6 +63,19 @@ func init() {
 			a.scripts[row] = h
 		}
 	}
+}
+
+// unfilledBody is the type of an Offers that body, an answer of type t, leaves
+// out though it has to hold it (unfilled), "" for none.
+func unfilledBody(t reflect.Type, body []byte, asked bool) string {
+	v := reflect.New(t)
+	if !holdsOffers(t) || json.Unmarshal(body, v.Interface()) != nil {
+		return ""
+	}
+	if o := unfilled(v.Elem(), asked); o != nil {
+		return o.String()
+	}
+	return ""
 }
 
 // answerRefusals is what the answer check refuses in body, a non-empty

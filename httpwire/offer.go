@@ -467,16 +467,7 @@ func heldProblem(t reflect.Type) error {
 // it, one below a list is left out unless the Query asks (AskOffers), and a
 // request and an event carry none.
 func (c *tableChecker) offers(ep *Endpoint, at string) {
-	for _, part := range []reflect.Type{ep.Request, ep.Query} {
-		if len(offersIn(part, jsonshape.SideRead)) > 0 {
-			c.fail("%s: %v holds an httpwire.Offers, which only an answer carries; give the request a type of its own", at, part)
-		}
-	}
-	for i := range ep.Events {
-		if len(offersIn(ep.Events[i].Data, jsonshape.SideWrite)) > 0 {
-			c.fail("%s: event %q holds an httpwire.Offers, which only the answer of a request carries, since an event is sent outside one", at, ep.Events[i].Name)
-		}
-	}
+	c.noOffers(ep, at)
 	listed := false
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if t == nil {
@@ -496,6 +487,20 @@ func (c *tableChecker) offers(ep *Endpoint, at string) {
 		c.fail("%s: its answer lists things with an httpwire.Offers; embed httpwire.AskOffers in its Query, and fill them only when the caller asks", at)
 	case asks && !listed:
 		c.fail("%s: its Query embeds httpwire.AskOffers and its answer lists nothing with an httpwire.Offers", at)
+	}
+}
+
+// noOffers refuses an Offers in ep's request and events.
+func (c *tableChecker) noOffers(ep *Endpoint, at string) {
+	for _, part := range []reflect.Type{ep.Request, ep.Query} {
+		if len(offersIn(part, jsonshape.SideRead)) > 0 {
+			c.fail("%s: %v holds an httpwire.Offers, which only an answer carries; give the request a type of its own", at, part)
+		}
+	}
+	for i := range ep.Events {
+		if len(offersIn(ep.Events[i].Data, jsonshape.SideWrite)) > 0 {
+			c.fail("%s: event %q holds an httpwire.Offers, which only the answer of a request carries, since an event is sent outside one", at, ep.Events[i].Name)
+		}
 	}
 }
 
@@ -609,26 +614,34 @@ func (w *fillWalk) object(v reflect.Value, listed bool) reflect.Type {
 		return w.walk(reflect.ValueOf(held), listed)
 	}
 	members := jsonshape.Members(t)
-	written := members
-	if u, ok := methodOf[unioned](t); ok {
-		tag, cases := u.Cases()
-		written = map[string]jsonshape.Member{}
-		if m, ok := members[tag]; ok {
-			value, _ := v.FieldByIndexErr(m.Path)
-			written = jsonshape.Members(cases[reflect.Indirect(value).String()])
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(written)) {
+	for _, name := range writtenMembers(v, members) {
 		// An embedded nil pointer promotes nothing.
-		m, err := v.FieldByIndexErr(members[name].Path)
-		if err != nil {
-			continue
-		}
-		if t := w.walk(m, listed); t != nil {
-			return t
+		if m, err := v.FieldByIndexErr(members[name].Path); err == nil {
+			if t := w.walk(m, listed); t != nil {
+				return t
+			}
 		}
 	}
 	return nil
+}
+
+// writtenMembers are the names of members that v, a struct with these, writes:
+// all of them, or those of the case a union takes.
+func writtenMembers(v reflect.Value, members map[string]jsonshape.Member) []string {
+	u, ok := methodOf[unioned](v.Type())
+	if !ok {
+		return slices.Sorted(maps.Keys(members))
+	}
+	tag, cases := u.Cases()
+	m, ok := members[tag]
+	if !ok {
+		return nil
+	}
+	value, err := v.FieldByIndexErr(m.Path)
+	if err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(jsonshape.Members(cases[reflect.Indirect(value).String()])))
 }
 
 var offerHolders sync.Map // reflect.Type to bool
