@@ -2,6 +2,16 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive refuses three declarations no JSON value fits
+
+### Source
+
+`Derive` refuses these in a request, an answer and an event. A call with one of them answered every request with an error, so an app whose calls work has none:
+
+1. a `json` tag with a `format:` option, for which `encoding/json` refuses every value of the field. Give the field a type that writes that form.
+2. a union whose tag member has the `,string` option. Drop the option.
+3. a channel, a function or a complex number. Leave the field out with `json:"-"`.
+
 ## An API has a version number in place of a fingerprint
 
 ### Source
