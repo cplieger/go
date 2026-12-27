@@ -393,6 +393,9 @@ func checkSpec(code errcode.Code, s Spec) error {
 		if ps := answerProblems(s.Detail, newVisits()); len(ps) > 0 {
 			return fmt.Errorf("httpwire: code %q: detail: %s", code, ps[0])
 		}
+		if holdsOffers(s.Detail) {
+			return fmt.Errorf("httpwire: code %q: detail type %s holds an httpwire.Offers, which only a success carries", code, s.Detail)
+		}
 	}
 	return checkDelay(code, s)
 }
