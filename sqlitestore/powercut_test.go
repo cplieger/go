@@ -31,7 +31,11 @@ import (
 // The power-cut tests record what a program does to its folder and open every
 // state a cut can leave. They need strace and take minutes, so they run only
 // when asked: go test -run TestPowerCut -powercut 40.
-var powercut = flag.Int("powercut", 0, "random cuts for each kind of look the disk can have, 0 leaves the power-cut tests out")
+var (
+	powercut = flag.Int("powercut", 0, "random cuts for each kind of look the disk can have, 0 leaves the power-cut tests out")
+	part     = flag.String("powercut-part", "", "run only one part of the power-cut tests, such as 2/8")
+	leaves   int // tests begun so far, in their order
+)
 
 const (
 	jobEnv   = "SQLITESTORE_JOB"
@@ -513,8 +517,25 @@ func needsStrace(t *testing.T) {
 	}
 }
 
-func TestPowerCut_create(t *testing.T) {
+// ofThisPart begins a test that is a piece of work by itself. All parts together
+// are the whole suite.
+func ofThisPart(t *testing.T) {
+	t.Helper()
 	needsStrace(t)
+	if *part == "" {
+		return
+	}
+	var i, n int
+	if _, err := fmt.Sscanf(*part, "%d/%d", &i, &n); err != nil || i < 1 || i > n {
+		t.Fatalf("-powercut-part %q is no part such as 2/8", *part)
+	}
+	if leaves++; leaves%n != i%n {
+		t.Skip("in another part")
+	}
+}
+
+func TestPowerCut_create(t *testing.T) {
+	ofThisPart(t)
 	dir := filepath.Join(t.TempDir(), "sqlite-live")
 	r, err := record(t, "create", dir, 0)
 	if err != nil {
@@ -552,7 +573,7 @@ func grown(t *testing.T) (dir string, n int) {
 }
 
 func TestPowerCut_saves(t *testing.T) {
-	needsStrace(t)
+	ofThisPart(t)
 	dir, n := grown(t)
 	r, err := record(t, "saves", dir, n)
 	if err != nil {
@@ -572,6 +593,7 @@ func TestPowerCut_update(t *testing.T) {
 	}
 	for _, what := range []string{"copies", "mark", "folder", "file"} {
 		t.Run("without the syncs of the "+what, func(t *testing.T) {
+			ofThisPart(t)
 			dir, n := grown(t)
 			r, err := record(t, "update", dir, n)
 			if err != nil {
@@ -583,6 +605,7 @@ func TestPowerCut_update(t *testing.T) {
 	// Whoever starts next may be the old version or the new one.
 	for v := 1; v <= 2; v++ {
 		t.Run(fmt.Sprint("then version ", v), func(t *testing.T) {
+			ofThisPart(t)
 			judge(t, r, func(at int, dir string) error {
 				err := holds(r, at, v, n, dir)
 				if v == 1 && errors.Is(err, sqlitestore.ErrNewer) {
@@ -617,7 +640,7 @@ func TestPowerCut_update(t *testing.T) {
 // TestPowerCut_undo cuts the power a second time, while a start puts back what
 // the first one had left half done.
 func TestPowerCut_undo(t *testing.T) {
-	needsStrace(t)
+	ofThisPart(t)
 	first, n := grown(t)
 	r, err := record(t, "update", first, n)
 	if err != nil {
@@ -647,7 +670,7 @@ func TestPowerCut_undo(t *testing.T) {
 }
 
 func TestPowerCut_back(t *testing.T) {
-	needsStrace(t)
+	ofThisPart(t)
 	dir, n := grown(t)
 	s, err := sqlitestore.Open(t.Context(), version(dir, 2))
 	if err != nil {
@@ -699,6 +722,7 @@ func TestPowerCut_deadDisk(t *testing.T) {
 }
 
 func failing(t *testing.T, job, fault, lasts string) {
+	ofThisPart(t)
 	runs, all := 0, int64(0)
 	for nth := 1; ; nth++ {
 		dir, n := filepath.Join(t.TempDir(), "sqlite-live"), 0
@@ -795,7 +819,7 @@ func (r *recording) backups(at int, dir string) error {
 }
 
 func TestPowerCut_backup(t *testing.T) {
-	needsStrace(t)
+	ofThisPart(t)
 	dir, n := grown(t)
 	saved(t, dir)
 	r, err := record(t, "backup", dir, n)
@@ -830,7 +854,7 @@ func restored(r *recording, at, n int, dir string) error {
 }
 
 func TestPowerCut_restore(t *testing.T) {
-	needsStrace(t)
+	ofThisPart(t)
 	dir, n := grown(t)
 	saved(t, dir)
 	further(t, dir, n)
@@ -856,7 +880,7 @@ func further(t *testing.T, dir string, n int) {
 // TestPowerCut_shortWrites lets the system cut a write short in the middle, as
 // it does on a full disk.
 func TestPowerCut_shortWrites(t *testing.T) {
-	needsStrace(t)
+	ofThisPart(t)
 	runs, all := 0, int64(0)
 	for limit := 3000; limit < 90_000; limit += 4973 {
 		dir, n := grown(t)
@@ -880,7 +904,7 @@ func TestPowerCut_shortWrites(t *testing.T) {
 // TestPowerCut_beside cuts the power while a backup and a reader are at work
 // beside the saves.
 func TestPowerCut_beside(t *testing.T) {
-	needsStrace(t)
+	ofThisPart(t)
 	dir, n := grown(t)
 	saved(t, dir)
 	r, err := record(t, "beside", dir, n)
@@ -935,6 +959,7 @@ func TestPowerCut_eachSync(t *testing.T) {
 	needsStrace(t)
 	for _, job := range []string{"create", "saves", "update", "backup", "restore"} {
 		t.Run(job, func(t *testing.T) {
+			ofThisPart(t)
 			dir, n := filepath.Join(t.TempDir(), "sqlite-live"), 0
 			if job != "create" {
 				dir, n = grown(t)

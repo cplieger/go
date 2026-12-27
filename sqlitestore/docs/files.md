@@ -26,7 +26,7 @@ It cannot tell when a file and its log, both copied while the app ran, are writt
 `Open` returns an error of the folder, of the lock or of an update. A single file that does not open leaves the others usable, and `Set.DB` returns why.
 
 | Error | What happened | What your app does |
-|---|---|---|
+| --- | --- | --- |
 | `ErrLocked` | another program has the folder open | stops, and says so |
 | `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
 | `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
@@ -43,7 +43,7 @@ No text of an error holds a path or a stored value. When a function of your app 
 ## Errors of a save
 
 | Error | Was it saved? | What your app does |
-|---|---|---|
+| --- | --- | --- |
 | an error of your function | no | what it meant |
 | the context's error | no | nothing |
 | `ErrFull`, `ErrBusy` | no | answers "try again later" |
