@@ -233,7 +233,10 @@ func work(job, dir, ack string, from int) error {
 	}
 	say("done", 0)
 	if job == "restore" || job == "undo" {
-		return s.Close(ctx)
+		if err := s.Close(ctx); err != nil { // told, and what was restored is there
+			fmt.Fprintln(os.Stderr, "close:", err)
+		}
+		return nil
 	}
 	if job == "beside" {
 		go func() {

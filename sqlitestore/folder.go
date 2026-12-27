@@ -90,8 +90,12 @@ func makeDir(p string) error {
 	if err != nil {
 		return err
 	}
-	if err = syncPath(up); here && !errors.Is(err, unix.EIO) { // not every folder above lets itself be opened
+	err = syncPath(up)
+	switch {
+	case here && !errors.Is(err, unix.EIO): // not every folder above lets itself be opened
 		return nil
+	case !here && err != nil: // made anew at the next try: after a failed sync a later one proves nothing
+		return errors.Join(err, remove(p))
 	}
 	return err
 }
