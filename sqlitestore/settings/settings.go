@@ -66,13 +66,18 @@ type about struct {
 
 // Settings are all sections in one file of a store.
 type Settings struct {
+	app      string
 	sections []Definition
 }
 
-// New puts the sections together. The sealer seals their secrets. A section
+// New puts the sections together. app is the app's name, "notes", which an exported
+// file has, so that no other app takes it. The sealer seals their secrets. A section
 // belongs to one store: a second store, such as that of another test, needs
 // sections of its own.
-func New(s *sealed.Sealer, sections ...Definition) (*Settings, error) {
+func New(app string, s *sealed.Sealer, sections ...Definition) (*Settings, error) {
+	if app == "" {
+		return nil, fmt.Errorf("%w: the app has no name", ErrConfig)
+	}
 	var names []string
 	for _, d := range sections {
 		if err := d.bind(s); err != nil {
@@ -84,7 +89,7 @@ func New(s *sealed.Sealer, sections ...Definition) (*Settings, error) {
 		}
 		names = append(names, n)
 	}
-	return &Settings{sections}, nil
+	return &Settings{app: app, sections: sections}, nil
 }
 
 // Part is the tables of the settings, for the app's file.
@@ -153,7 +158,9 @@ func takeSecrets(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, n
 		if err != nil {
 			return err
 		}
-		if err := takeSecret(ctx, today, tx, d.about().name, s.Name, same); err != nil {
+		// What belongs to this installation has the secrets of today and no others.
+		all := d.about().local && now.tag != ""
+		if err := takeSecret(ctx, today, tx, d.about().name, s.Name, same, all); err != nil {
 			return err
 		}
 	}
