@@ -99,9 +99,10 @@ const (
 	bindJSON bindKind = iota + 1
 	bindRaw
 	bindStream
+	bindHandler
 )
 
-var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", bindStream: "BindStream"}
+var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", bindStream: "BindStream", bindHandler: "BindHandler"}
 
 // Binding pairs a row, by name, with its handler. New checks it against
 // the row.
@@ -214,6 +215,16 @@ func BindStream(name string, h http.Handler) Binding {
 	return Binding{name: name, kind: bindStream, produce: serve(h), nilHandler: h == nil}
 }
 
+// BindHandler binds a row of an adapter, JSON or Redirect, to h, which
+// decides itself who may call it: h gets the request as it reached the API,
+// its credentials and body included, and the table's Guard is not asked. An
+// adapter binds all its rows so or none, and the table that lists it says
+// that it agrees (AdapterUse.Admits). docs/binder.md "Rows an adapter admits"
+// says what the binder still does for such a row and what h owes.
+func BindHandler(name string, h http.Handler) Binding {
+	return Binding{name: name, kind: bindHandler, produce: serve(h), nilHandler: h == nil}
+}
+
 func serve(h http.Handler) func(http.ResponseWriter, *http.Request) error {
 	if h == nil {
 		return nil
@@ -273,6 +284,12 @@ func bindingProblems(ep *Endpoint, b *Binding) []string {
 	at := fmt.Sprintf("row %q", ep.Name)
 	if p := descriptionProblem(ep, b); p != "" {
 		return []string{p}
+	}
+	if b.kind == bindHandler {
+		if ep.Adapter == "" {
+			return []string{at + " is the app's own row, which the table's Guard admits; BindHandler binds the rows of an adapter that admits them itself"}
+		}
+		return nil // Derive holds an adapter's bindings to AdapterUse.Admits
 	}
 	if want := kindBinding(ep.Kind); b.kind != want {
 		return []string{fmt.Sprintf("%s is a %s row, bound with %s; bind it with %s", at, kindNames[ep.Kind], bindNames[b.kind], bindNames[want])}

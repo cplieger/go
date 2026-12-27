@@ -86,7 +86,9 @@ type ClientFloor struct {
 	Below func(version string) bool
 	// Required reports whether r must carry Client-Version; a request
 	// it answers true for without one is refused. Nil requires it on no
-	// request. A present header is always checked.
+	// request. A present header is always checked. A Redirect row and one
+	// under /.well-known/ is never asked it, since a browser calls them by
+	// itself and sends no header of a page.
 	Required func(r *http.Request) bool
 	// Message is the one line naming this server's version and the client
 	// release to install, the message of every floor refusal.

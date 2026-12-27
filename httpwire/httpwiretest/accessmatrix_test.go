@@ -309,6 +309,33 @@ func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 	}
 }
 
+// The rows of an adapter that admits them itself never ask the guard, so the
+// matrix leaves them out and still serves the table's other rows.
+func TestAccessMatrixLeavesOutTheRowsAnAdapterAdmits(t *testing.T) {
+	tb, g := matrixTable(t), newMatrixGuard()
+	// Only the door's row takes this scheme, so the table derives with it alone.
+	tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "certificate", Kind: httpwire.SchemeMutualTLS})
+	tb.Adapters = append(tb.Adapters, httpwire.AdapterUse{Admits: true, Mount: []string{"me.enter"}, Adapter: &httpwire.Adapter{
+		Name: "door",
+		Endpoints: []httpwire.Endpoint{{
+			Name: "me.enter", Method: http.MethodPost, Path: "/me/enter", Summary: "Sign in", Description: "Signs in.",
+			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"certificate"}}, Adapter: "door",
+		}},
+		Bindings: []httpwire.Binding{httpwire.BindHandler("me.enter", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Error("the matrix called the adapter's own door")
+		}))},
+	}})
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixExpect, matrixOptions(t)...)
+	})
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix failed beside an adapter's own door: %s", s)
+	}
+	if g.served.Load() == 0 {
+		t.Error("the guard was asked nothing, want every other row served")
+	}
+}
+
 // cellOf is the index of the credential named name in matrixCredentials.
 func cellOf(t *testing.T, name string) int {
 	t.Helper()

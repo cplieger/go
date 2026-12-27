@@ -37,8 +37,8 @@ const (
 	nosniff = "nosniff"
 )
 
-// maxHeldWhole bounds an answer held whole: a Redirect's and a
-// SetsCredential row's are small by nature, and nothing spills to disk.
+// maxHeldWhole bounds an answer held whole: a Redirect's and one that sets a
+// credential are small by nature, and nothing spills to disk.
 const maxHeldWhole = 1 << 20
 
 var errHeldTooLarge = errors.New("httpwire: an answer held whole is over 1 MiB")
@@ -189,11 +189,19 @@ func (w *wireWriter) take(code int) {
 	}
 	n, declared := oneLength(h)
 	w.committed = h.Clone()
-	w.whole = w.whole || code/100 == 3
+	w.whole = w.whole || code/100 == 3 || w.admittedWhole(h)
 	if declared && !w.head && bodyAllowed(code) {
 		w.left, w.declared = n, true
 		w.over = w.whole && n > maxHeldWhole
 	}
+}
+
+// admittedWhole reports whether an admitted row's answer with header h is
+// held whole: any of its rows may set a cookie, which must not go out before
+// the handler returned, and an HTTP/1.0 client reads a broken answer's end
+// as a whole one's.
+func (w *wireWriter) admittedWhole(h http.Header) bool {
+	return w.a.table.AdmittedBy(w.ep) != "" && (len(h["Set-Cookie"]) > 0 || !w.r.ProtoAtLeast(1, 1))
 }
 
 // oneLength is the length a held answer's producer declares (takeOver
