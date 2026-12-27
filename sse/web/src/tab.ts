@@ -177,8 +177,8 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
   let lastFrameCursor: Cursor | null = null;
   /** The change of a reset the host has not confirmed: frames posted before it are dropped. */
   let fence: string | null = null;
-  /** The runs this tab has open. */
-  const runs = new Set<AbortController>();
+  /** The runs this tab has open, by id: calling one aborts its body, which answers nothing more. */
+  const runs = new Map<number, (reason: DOMException) => void>();
 
   const now = (): number => Date.now();
 
@@ -207,6 +207,7 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     if (link === null) {
       return;
     }
+    abortRuns("the worker's link ended");
     link.port.onmessage = null;
     link.port.close();
     link = null;
@@ -359,30 +360,30 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     }
   }
 
-  function runRevalidate(port: MessagePort, runId: number, ctx: PortRevalidateContext): void {
-    const controller = new AbortController();
-    let answered = false;
-    // A body that never settles is answered at the bound, so the host can ask again.
-    const reply = (message: TabToWorker): void => {
-      if (!answered && link?.port === port) {
-        port.postMessage(message);
-      }
-      answered = true;
-      clearTimeout(timer);
-      runs.delete(controller);
-    };
-    const giveUp = (reason: DOMException): void => {
-      controller.abort(reason);
-      reply({ type: "revalidate_failed", runId, cause: reason.message });
-    };
-    const timer = setTimeout(() => {
-      giveUp(new DOMException("revalidate timed out", "TimeoutError"));
-    }, runTimeoutMs);
+  function runRevalidate(runId: number, ctx: PortRevalidateContext): void {
     if (opts.revalidate === undefined) {
-      reply({ type: "revalidate_done", runId });
+      post({ type: "revalidate_done", runId });
       return;
     }
-    runs.add(controller);
+    const controller = new AbortController();
+    const retire = (reason: DOMException): void => {
+      clearTimeout(timer);
+      runs.delete(runId);
+      controller.abort(reason);
+    };
+    // A body that never settles is answered at the bound, so the host can ask again.
+    const timer = setTimeout(() => {
+      retire(new DOMException("revalidate timed out", "TimeoutError"));
+      post({ type: "revalidate_failed", runId, cause: "revalidate timed out" });
+    }, runTimeoutMs);
+    runs.set(runId, retire);
+    const reply = (message: TabToWorker): void => {
+      if (runs.get(runId) === retire) {
+        clearTimeout(timer);
+        runs.delete(runId);
+        post(message);
+      }
+    };
     let promise: Promise<void>;
     try {
       promise = Promise.resolve(
@@ -407,11 +408,13 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     );
   }
 
-  /** Aborts every run this tab has open: what they read is another account's, or for nobody. */
-  function abortRuns(reason: string): void {
-    for (const controller of runs) {
-      controller.abort(new DOMException(reason, "AbortError"));
+  /** Aborts every run this tab has open and answers their ids. */
+  function abortRuns(reason: string): number[] {
+    const open = [...runs];
+    for (const [, abort] of open) {
+      abort(new DOMException(reason, "AbortError"));
     }
+    return open.map(([runId]) => runId);
   }
 
   function onMessage(data: unknown): void {
@@ -454,7 +457,10 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
           post({ type: "revalidate_failed", runId: message.runId, cause: "stream reset" });
           return;
         }
-        runRevalidate(link.port, message.runId, message.ctx);
+        runRevalidate(message.runId, message.ctx);
+        return;
+      case "revalidate_abort":
+        runs.get(message.runId)?.(new DOMException("the host gave the run up", "AbortError"));
         return;
       case "state":
         lastState =
@@ -636,7 +642,6 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         return;
       }
       detached = true;
-      abortRuns("tab detached");
       post({ type: "detach", cause });
       abandon();
       closeProbe();
@@ -684,8 +689,12 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         return;
       }
       fence = change;
-      abortRuns("stream reset");
+      const read = abortRuns("stream reset");
       postFence();
+      // After the reset, so the failure of a shared run it abandoned ends no connection.
+      for (const runId of read) {
+        post({ type: "revalidate_failed", runId, cause: "stream reset" });
+      }
     },
     setTag(next) {
       if (next === "") {

@@ -431,9 +431,77 @@ describe("port protocol", () => {
       await settle();
       await beats(DEFAULT_TIMING.revalidateTimeoutMs / HB);
       expect(h.ofKind("revalidate_timeout")).toHaveLength(1);
-      await pass(DEFAULT_TIMING.baseMs);
+      await pass(DEFAULT_TIMING.baseMs - 1);
+      expect(runsOf(a)).toHaveLength(1);
+      await pass(1);
       expect(runsOf(a)).toEqual(["hello true", "hello true"]);
       expect(h.sf.connections).toHaveLength(1);
+    });
+
+    it("asks only the tab whose read failed again, when two tabs threw", async () => {
+      const { a, b } = await twoTabs();
+      a.send(failed("1"));
+      b.send(failed("1"));
+      await settle();
+      await answer(a);
+      await pass(DEFAULT_TIMING.baseMs);
+      await answer(b, {});
+      const read = [runsOf(a).length, runsOf(b).length];
+      await pass(2 * DEFAULT_TIMING.baseMs);
+      expect([runsOf(a).length, runsOf(b).length]).toEqual([read[0], read[1]! + 1]);
+    });
+
+    it("has every tab read in full when the connection ends during its read and the next one resumes nothing", async () => {
+      const { h, a, b } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      h.host.stream().reconnect();
+      await hello(h, { resumed: false, head: "5" });
+      // a's read is past the frames b lost, so the profile's map must not vouch for b.
+      a.send({ type: "observed", subject: { kind: "one", ref: "" }, version: "5", epoch: A });
+      await answer(a);
+      expect(runsOf(b)).toEqual(["hello true"]);
+    });
+
+    it("has every tab read in full after a reset during its read", async () => {
+      const { h, a, b } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      a.send({ type: "observed", subject: { kind: "one", ref: "" }, version: "5", epoch: A });
+      b.send({ type: "reset", change: "account-2" });
+      await hello(h, { resumed: false, head: "5" });
+      expect(runsOf(b)).toEqual(["hello true"]);
+    });
+
+    it("is not asked, and asks nobody, by a host body that wakes up after its run was given up", async () => {
+      let wake = (): void => undefined;
+      const h = track(
+        hostHarness(async (ctx, set) => {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+          await set.run(ctx);
+        }),
+      );
+      const a = rawTab(h, { tabId: "a" });
+      await hello(h, { resumed: true, head: "0" });
+      a.send(failed("1"));
+      await settle();
+      h.host.stream().stop();
+      wake();
+      await settle();
+      expect(runsOf(a)).toEqual([]);
+    });
+
+    it("is told to drop its read when the host gives the run up", async () => {
+      const { h, a } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      await beats(DEFAULT_TIMING.revalidateTimeoutMs / HB);
+      expect(h.ofKind("revalidate_timeout")).toHaveLength(1);
+      expect(a.ofType("revalidate_abort").map((m) => m.runId)).toEqual([
+        a.ofType("revalidate_run")[0]!.runId,
+      ]);
     });
 
     it("ends the session's stream when its read answers 401", async () => {
@@ -512,9 +580,9 @@ describe("port protocol", () => {
       a.send({ type: "detach", cause: "unload" });
       b.send({ type: "detach", cause: "unload" });
       await settle();
-      const bodies = h.runs.length;
+      const runs = h.ofKind("revalidate").length;
       await beats(DEFAULT_TIMING.capMs / HB);
-      expect(h.runs).toHaveLength(bodies);
+      expect(h.ofKind("revalidate")).toHaveLength(runs);
     });
 
     it("has its state read by a host that reads for its tabs", async () => {
@@ -529,6 +597,39 @@ describe("port protocol", () => {
       await beats(DEFAULT_TIMING.capMs / HB);
       expect(h.runs).toHaveLength(1);
     });
+  });
+
+  it("a reset during a shared run asks no tab before the new connection's hello", async () => {
+    const h = track(hostHarness((ctx, set) => set.run(ctx)));
+    const b = rawTab(h, { tabId: "b" });
+    const a = rawTab(h, { tabId: "a" });
+    await hello(h, { head: "3" });
+    a.send({ type: "reset", change: "account-2" });
+    await settle();
+    expect(b.ofType("revalidate_run")).toHaveLength(1);
+    expect(a.ofType("revalidate_run")).toHaveLength(1);
+    await hello(h, { head: "3" });
+    expect(b.ofType("revalidate_run")).toHaveLength(2);
+  });
+
+  it("a tab that fails a shared run is asked for its whole state, though another tab recorded the version", async () => {
+    const h = track(hostHarness((ctx, set) => set.run(ctx)));
+    const a = rawTab(h, { tabId: "a" });
+    const b = rawTab(h, { tabId: "b" });
+    await hello(h, { head: "3" });
+    const runOf = (tab: RawTab): number => tab.ofType("revalidate_run").at(-1)!.runId;
+    b.send({ type: "observed", subject: { kind: "one", ref: "" }, version: "3", epoch: A });
+    b.send({ type: "revalidate_done", runId: runOf(b) });
+    a.send({ type: "revalidate_failed", runId: runOf(a), cause: "503", status: 503 });
+    await settle();
+    vi.advanceTimersByTime(DEFAULT_TIMING.baseMs * 4);
+    await hello(h, { head: "3", resumed: true });
+    for (const tab of [a, b]) {
+      tab.send({ type: "revalidate_done", runId: runOf(tab) });
+    }
+    await settle();
+    expect(a.ofType("revalidate_run").map((m) => m.ctx.full)).toEqual([false, false, true]);
+    expect(b.ofType("revalidate_run").map((m) => m.ctx.full)).toEqual([false, false]);
   });
 
   it("attach{hadWorker: true} on a fresh host sets the queued slot's full and the first run is full; attach{hadWorker: false} does not", async () => {

@@ -23,7 +23,12 @@ import {
   fakeVisibility,
   harness,
 } from "./test-helpers/stream-harness.js";
-import { DEFAULT_TIMING, MAX_SCOPE_HEADER_BYTES, MAX_SCOPE_TOPICS } from "./timing.js";
+import {
+  DEFAULT_RETRY_MS,
+  DEFAULT_TIMING,
+  MAX_SCOPE_HEADER_BYTES,
+  MAX_SCOPE_TOPICS,
+} from "./timing.js";
 import { createVersionMap } from "./versions.js";
 import { createVisibilityManager } from "./visibility.js";
 import type { Cursor } from "./wire.js";
@@ -772,8 +777,10 @@ describe("a full run that fails stays owed", () => {
     h.versions.bind(A);
     h.runs.at(-1)!.reject(new Error("read failed"));
     await flush();
+    vi.advanceTimersByTime(DEFAULT_RETRY_MS);
+    await flush();
     h.last().push(helloFrame({ head: "2", resumed: true }));
     await flush();
-    expect(h.runs.at(-1)!.ctx.full).toBe(true);
+    expect(h.runs.map((r) => r.ctx.full)).toEqual([true, true]);
   });
 });

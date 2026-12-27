@@ -6,8 +6,9 @@ This page lists, newest first, what each release of sse asks you to change. A re
 
 1. A page whose `onFrame` throws now gets a full run (`ctx.full` is true). Before, it got a digest, which can call the page's state current when the version of the missed frame was already recorded. Your `revalidate` must read the state whole when `ctx.full` is true, as it does after an attach.
 2. In the shared worker only the tabs that threw are asked, and every one of them is. Before, the first such tab of a connection made the worker run one digest for all tabs, which left a tab behind when another one had taken the frame. Your host's `revalidate(ctx, tabs)` runs as before, and `tabs` holds those tabs only.
-3. A page that goes on throwing reads on the reconnect curve, one run at a time. A run that fails or times out is retried on that curve, and the connection stays open. `frame_rejected` is reported once for each connection.
-4. A tab's open run is aborted when it calls `reset` or `detach`, and answered as failed at `revalidateTimeoutMs` even where your body ignores the signal.
+3. A page that goes on throwing reads on the reconnect curve, one run at a time. A run that fails or times out is retried on that curve, and the connection stays open. In the shared worker `frame_rejected` is reported at most once for each connection.
+4. A tab that answers a shared run as failed, or does not answer it in time, is asked again for its whole state. Before, the version another tab had recorded in that run could keep it behind.
+5. A tab's open run is aborted when the tab calls `reset` or `detach`, loses its worker, or when the worker gives the run up. At `revalidateTimeoutMs` it is answered as failed even where your body ignores the signal.
 
 ## sse builds on httpserver/v3 v3.0.0-dev.56 and jsonx/v2
 

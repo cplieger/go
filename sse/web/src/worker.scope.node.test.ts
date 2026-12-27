@@ -316,6 +316,31 @@ describe("worker host scope", () => {
     expect(a.ofType("revalidate_run")).toEqual([]);
   });
 
+  it("a hello's own run comes before the run of a tab that failed the last one", async () => {
+    const h = hostHarness();
+    const a = tab(h, "a");
+    const b = tab(h, "b");
+    a.attach({ scope: ["run:a"] });
+    b.attach({ scope: ["run:a"] });
+    await settle();
+    await hello(h);
+    h.runs[0]!.tabs.run(h.runs[0]!.ctx).then(h.runs[0]!.resolve, h.runs[0]!.reject);
+    await settle();
+    const runId = b.ofType("revalidate_run").at(-1)!.runId;
+    b.send({ type: "revalidate_done", runId });
+    a.send({ type: "revalidate_failed", runId, cause: "503" });
+    await settle();
+    vi.advanceTimersByTime(2_000);
+    await settle();
+    await hello(h);
+    expect(h.runs.slice(1).map((r) => [r.ctx.full, r.tabs.size()])).toEqual([[false, 2]]);
+    h.runs[1]!.resolve();
+    await settle();
+    vi.advanceTimersByTime(500);
+    await settle();
+    expect(h.runs.slice(2).map((r) => [r.ctx.full, r.tabs.size()])).toEqual([[true, 1]]);
+  });
+
   it("a tab the stream is not assured of sits out a run started while offline", async () => {
     const h = hostHarness();
     const a = tab(h, "a");

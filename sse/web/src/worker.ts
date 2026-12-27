@@ -114,6 +114,8 @@ interface PortEntry {
 
 interface Quorum {
   readonly pending: Set<PortEntry>;
+  /** For a full run, the latest miss when it was posted, which it reads past; else -1. */
+  readonly readsPast: number;
   readonly failures: { readonly cause: string; readonly status: number | null }[];
   readonly resolve: () => void;
   readonly reject: (error: Error) => void;
@@ -202,13 +204,16 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
 
   const tabSet = (among: () => PortEntry[]): TabSet => ({
     run(ctx, verdict) {
+      if (ctx.signal.aborted) {
+        return Promise.reject(new Error("revalidate run aborted"));
+      }
       // A port the stream does not yet cover sits the run out and is owed its own, released at
       // coverage, so it never reads state the server is still filtering from it.
       const members: PortEntry[] = [];
       for (const entry of among()) {
         if (covered(entry)) {
           members.push(entry);
-        } else {
+        } else if (entry.missed === 0) {
           entry.owedRun = true;
         }
       }
@@ -217,12 +222,22 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       }
       const runId = ++runSeq;
       return new Promise<void>((resolve, reject) => {
-        const quorum: Quorum = { pending: new Set(members), failures: [], resolve, reject };
+        const quorum: Quorum = {
+          pending: new Set(members),
+          readsPast: ctx.full ? missSeq : -1,
+          failures: [],
+          resolve,
+          reject,
+        };
         quorums.set(runId, quorum);
         ctx.signal.addEventListener(
           "abort",
           () => {
             if (quorums.delete(runId)) {
+              for (const entry of quorum.pending) {
+                post(entry, { type: "revalidate_abort", runId });
+                miss(entry);
+              }
               reject(new Error("revalidate run aborted"));
             }
           },
@@ -251,11 +266,8 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     if (!ctx.full) {
       return opts.revalidate(ctx, tabs);
     }
-    const missed = new Map(active().flatMap((e) => (e.missed > 0 ? [[e, e.missed]] : [])));
+    const missed = new Map(owing().map((entry) => [entry, entry.missed]));
     if (controls.recovering()) {
-      if (missed.size === 0) {
-        return;
-      }
       await opts.revalidate(
         ctx,
         tabSet(() => active().filter((e) => missed.has(e))),
@@ -273,13 +285,28 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     }
   }
 
-  /** Owes the port a full run through the stream, which holds its frames until the run settles. */
+  /** The ports that missed something and may read now. */
+  function owing(): PortEntry[] {
+    return active().filter((entry) => entry.missed > 0 && covered(entry));
+  }
+
+  /**
+   * Owes the port a full run through the stream, which holds its frames until the run settles: its
+   * tab threw on a frame or did not finish a run, and the profile's version map may be past it.
+   */
   function miss(entry: PortEntry): void {
     if (entry.expired) {
       return;
     }
     entry.missed = ++missSeq;
-    controls.recover();
+    recoverCovered(entry);
+  }
+
+  /** An uncovered port waits for the scope change that covers it. */
+  function recoverCovered(entry: PortEntry): void {
+    if (entry.missed > 0 && covered(entry)) {
+      controls.recover();
+    }
   }
 
   function settleQuorum(runId: number, quorum: Quorum): void {
@@ -300,6 +327,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   function leaveQuorums(entry: PortEntry): void {
     for (const [runId, quorum] of quorums) {
       if (quorum.pending.delete(entry)) {
+        post(entry, { type: "revalidate_abort", runId });
         settleQuorum(runId, quorum);
       }
     }
@@ -346,8 +374,10 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   controls.onScope(() => {
     for (const entry of entries.values()) {
       settlePort(entry);
+      recoverCovered(entry);
     }
   });
+  controls.recoverWhile(() => owing().length > 0);
 
   function retainFrame(frame: Frame): void {
     if (opts.retain === undefined) {
@@ -513,13 +543,13 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       return;
     }
     const runId = ++runSeq;
+    entry.missed = 0;
     quorums.set(runId, {
       pending: new Set([entry]),
+      readsPast: missSeq,
       failures: [],
       resolve: () => undefined,
-      reject: () => {
-        miss(entry);
-      },
+      reject: () => undefined,
     });
     const state = stream.state();
     post(entry, {
@@ -687,6 +717,9 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
             cause: message.cause,
             status: typeof message.status === "number" ? message.status : null,
           });
+          miss(entry);
+        } else if (entry.missed <= quorum.readsPast) {
+          entry.missed = 0;
         }
         settleQuorum(message.runId, quorum);
         return;
