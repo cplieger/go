@@ -157,6 +157,26 @@ func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
 	return now
 }
 
+// Nights makes the nightly backups until the context ends, for an app that has no
+// schedule of its own. hour is asked again at least once an hour. [Backups.Run] logs
+// what fails, [Backups.State] says it, and the next try is an hour later.
+func (b *Backups) Nights(ctx context.Context, hour func() int) {
+	for {
+		wait := time.Until(b.Next(ctx, time.Now(), hour()))
+		if wait <= 0 {
+			_, _ = b.Run(ctx, Nightly, "") // told already
+			wait = time.Minute             // whatever Next says now
+		}
+		t := time.NewTimer(min(wait, time.Hour)) // a person can change the hour, and a clock can be set
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
+		}
+	}
+}
+
 // missing says whether a file has no nightly backup since at.
 func (b *Backups) missing(at time.Time) bool {
 	return slices.ContainsFunc(b.c.Store.Files, func(f sqlitestore.File) bool { return b.lacks(f.Name, at) })

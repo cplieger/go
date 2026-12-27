@@ -16,25 +16,13 @@ backups, err := backup.New(backup.Config{
 
 A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
 
-The package has no clock. Your own schedule asks it when the next backup is due:
+Then start it beside your app. It ends with the context:
 
 ```go
-for {
-    now := time.Now().In(zone)
-    wait := backups.Next(ctx, now, hour()).Sub(now)
-    if wait <= 0 {
-        _, err := backups.Run(ctx, backup.Nightly, "")
-        logIf(err)
-        continue
-    }
-    timer.Reset(min(wait, time.Hour)) // the hour or the clock can change
-    select {
-    case <-timer.C:
-    case <-ctx.Done():
-        return
-    }
-}
+go backups.Nights(ctx, func() int { return 2 }) // the hour, from your settings
 ```
+
+The hour is that of the container's clock, `TZ`. An app with a schedule of its own asks `Next` when a backup is due, at least once an hour, and calls `Run`.
 
 A night that was missed is due at once after the next start. After a failure the next try is due an hour later. A file that has its backup of this night is left out of such a try.
 

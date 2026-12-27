@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
@@ -391,6 +393,57 @@ func TestNext(t *testing.T) {
 	if s := a.b.State(made.Add(time.Minute)); len(s.Conditions) != 0 {
 		t.Errorf("right after a backup: %v", s.Conditions)
 	}
+}
+
+func TestNights_threeDays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
+		ctx, stop := context.WithCancel(t.Context())
+		var hour atomic.Int64
+		hour.Store(2)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.b.Nights(ctx, func() int { return int(hour.Load()) })
+		}()
+		made := func(want ...string) {
+			t.Helper()
+			var got []string
+			for _, x := range a.list(t) {
+				got = append(got, x.Made.In(time.Local).Format("02 15:04"))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("at %s there are %q, want %q", time.Now().Format("02 15:04"), got, want)
+			}
+		}
+		until := func(day, h, m int) { time.Sleep(time.Until(time.Date(2000, 2, day, h, m, 0, 0, time.Local))) }
+		change := func() {
+			a.save(t, "notes", "insert into notes(body) values('more')")
+		}
+		stop() // begin anew on a day of our own
+		<-done
+		until(1, 12, 0)
+		ctx, stop = context.WithCancel(t.Context())
+		done = make(chan struct{})
+		go func() {
+			defer close(done)
+			a.b.Nights(ctx, func() int { return int(hour.Load()) })
+		}()
+		change()
+		until(1, 12, 1)
+		made("01 12:00") // the night that was missed
+		change()
+		until(2, 2, 30)
+		made("02 02:00", "01 12:00")
+		change()
+		hour.Store(5)
+		until(3, 2, 30)
+		made("02 05:00", "02 02:00", "01 12:00")
+		until(3, 5, 30)
+		made("03 05:00", "02 02:00", "01 12:00") // nothing has changed since the night before
+		stop()
+		<-done
+	})
 }
 
 func TestNext_whenTheClocksChange(t *testing.T) {
