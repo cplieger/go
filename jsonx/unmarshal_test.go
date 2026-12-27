@@ -324,6 +324,21 @@ func TestAnotherDocumentsErrorHasNoPlace(t *testing.T) {
 	}
 }
 
+// strictPart reads its own part and refuses an unknown name in there.
+type strictPart struct{}
+
+func (*strictPart) UnmarshalJSON(b []byte) error {
+	return jsonv2.Unmarshal(b, new(struct{}), jsonv2.RejectUnknownMembers(true))
+}
+
+func TestAnUnknownNameOfAMethodIsItsOwn(t *testing.T) {
+	t.Parallel()
+	err := jsonx.Unmarshal([]byte(`[{"a":1}]`), new([]strictPart), jsonx.Limits{})
+	if refused, ok := errors.AsType[*jsonx.Error](err); !ok || refused.Kind != jsonx.WrongType || !errors.Is(err, jsonv2.ErrUnknownName) {
+		t.Errorf("a method that refuses a name = %v, want a wrong type over its error", err)
+	}
+}
+
 // What the pages say Go refuses, or makes a zero of.
 func TestWhatThePagesWarnOf(t *testing.T) {
 	t.Parallel()

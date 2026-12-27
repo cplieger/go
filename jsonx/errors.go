@@ -56,7 +56,8 @@ type Error struct {
 	// one the document sent: "string", "number", "object", "array", "boolean" or
 	// "null". Want is "" for a type that decodes itself.
 	Want, Got string
-	// Offset is the first byte of what was refused, -1 where a type's own method
+	// Offset is the first byte of what was refused, the closing bracket for an
+	// array of the wrong length, and -1 where a type's own method
 	// handed out an error that does not say where in the document.
 	Offset int64
 	// Limit is the bound, for the three kinds that begin with Too.
@@ -100,8 +101,9 @@ func (e *Error) Error() string {
 	return s
 }
 
-// Unwrap returns the error of a type's own decode method where that refused the
-// value, nil otherwise. Its text can quote the document.
+// Unwrap returns, for a WrongType, what a type's own decode method or Go's parser
+// said of the value, such as strconv.ErrRange, and nil where the JSON kind did not
+// fit. Its text can quote the document.
 func (e *Error) Unwrap() error {
 	if e.quoted == nil {
 		return nil
@@ -165,10 +167,10 @@ func newError(data []byte, root reflect.Type, err error) *Error {
 	}
 	e.Offset = se.ByteOffset
 	var cause error
-	switch {
-	case errors.Is(se, jsonv2.ErrUnknownName):
+	switch se.Err { //nolint:errorlint // one below it is a decode method's own
+	case jsonv2.ErrUnknownName:
 		e.Kind = UnknownField
-	case errors.Is(se, errNullItem):
+	case errNullItem:
 		e.Kind = NullItem
 	default:
 		cause = se.Err

@@ -46,7 +46,7 @@ Every refused document is an `*Error`. Its `Kind` is one of:
 | `null_item` | has a `null` in such an array, under `RefuseNullItems` |
 | `too_long`, `too_many_elements`, `too_deep` | is over a limit, which `Limit` holds |
 
-- `Offset` is the first byte of what was refused. It is -1 where a type that decodes itself failed with an error that does not say where in the document.
+- `Offset` is the first byte of what was refused, and the closing bracket for an array of the wrong length. It is -1 where a type that decodes itself failed with an error that does not say where in the document.
 - `Path` names the place by the names your types declare, such as `items[2].tags[*]`. The key of a map is text of the document and reads `[*]`. Pass `Path` a function to show the keys you know to be harmless. The path ends above a field tagged `case:ignore` and above a type that decodes itself.
 - `Want` and `Got` are the JSON kinds of a `wrong_type`, such as `number` and `string`.
 - `errors.As` finds the error of a type that decodes itself, such as a `*ParseError`. That error's own text can quote the document, so log the `*Error`.
