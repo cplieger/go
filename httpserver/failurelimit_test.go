@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -475,6 +476,12 @@ func TestFailureLimiterMiddleware_refusal(t *testing.T) {
 	if body := w.Body.String(); !strings.Contains(body, `"too_many_auth_failures"`) {
 		t.Errorf("body = %s, want the code too_many_auth_failures", body)
 	}
+	again := ask("198.51.100.1", "wrong")
+	right, wrong := strictEnvelope(t, w), strictEnvelope(t, again)
+	right.RequestID, wrong.RequestID = "", ""
+	if again.Code != w.Code || again.Header().Get("Retry-After") != "2" || !reflect.DeepEqual(right, wrong) {
+		t.Errorf("a wrong key got %d %q %+v, the right one %d %q %+v: want the same", again.Code, again.Header().Get("Retry-After"), wrong, w.Code, w.Header().Get("Retry-After"), right)
+	}
 
 	own := gate(t, f, func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
 		w.WriteHeader(status)
@@ -482,6 +489,40 @@ func TestFailureLimiterMiddleware_refusal(t *testing.T) {
 	})
 	if got := own("198.51.100.1", "right").Body.String(); got != "own too_many_auth_failures" {
 		t.Errorf("body through the app's own responder = %q", got)
+	}
+}
+
+func TestFailureLimiterMiddleware_countsOnlyWrongCredentials(t *testing.T) {
+	f, _ := newLimiter(t, knellLimits)
+	ask := gate(t, f, nil)
+	for range 50 {
+		ask("198.51.100.1", "right")
+	}
+	for i := range knellLimits.PerKey {
+		if got := ask("198.51.100.1", "wrong").Code; got != 401 {
+			t.Fatalf("wrong key %d after 50 right ones got %d, want 401", i+1, got)
+		}
+	}
+	if got := ask("198.51.100.1", "right").Code; got != 429 {
+		t.Errorf("the right key after %d wrong ones got %d, want 429", knellLimits.PerKey, got)
+	}
+}
+
+func TestFailureLimiterMiddleware_ConcurrentWrongCredentials(t *testing.T) {
+	f, _ := newLimiter(t, knellLimits)
+	ask := gate(t, f, nil)
+	var reached atomic.Int64
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Go(func() {
+			if ask("198.51.100.1", "wrong").Code == 401 {
+				reached.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := reached.Load(); got != int64(knellLimits.PerKey) {
+		t.Errorf("%d of 200 wrong keys at once reached the handler, want %d", got, knellLimits.PerKey)
 	}
 }
 

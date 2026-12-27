@@ -307,9 +307,15 @@ limit := limiter.Middleware(
     },
     nil,
 )
+
+mux.Handle("/api/", limit(requireKey(keys, api)))
 ```
 
-A throttled client gets 429 with the code `too_many_auth_failures` and a `Retry-After`, through `errs`, nil being `WriteError`. The answer is the same for a valid credential as for a wrong one, so a guesser cannot tell when a guess was right. A nil `client` or `credential` panics when the middleware is built.
+Read the credential in the same way as the handler behind it, here `requireKey`. If the two look in different places, a request can carry a key that the limiter does not see.
+
+Clients that share an address share a window, and a full one refuses all of them. Behind a proxy, name it in `proxies`, or every client counts as the proxy and one stranger's wrong keys hold up everybody.
+
+A throttled client gets 429 with the code `too_many_auth_failures` and a `Retry-After`, through `errs`, nil being `WriteError`. The answer is the same for a valid credential as for a wrong one, so a guesser cannot tell when a guess was right. Keep it so in your own `errs`, and leave the `Retry-After` it finds set. A nil `client` or `credential` panics when the middleware is built.
 
 A request that presents no credential passes to your handler and is never counted, so a health check or a browser's first request from the same address holds nobody up. Answer `presented` false as well for a route the limit does not cover. To cap how many such requests reach your log, add a `RateLimiter` with `WithRateLimitWhen`.
 

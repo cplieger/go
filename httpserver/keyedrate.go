@@ -166,6 +166,12 @@ func (l *KeyedRateLimiter) drop(b *keyBucket) {
 	heap.Remove(&l.byFull, b.index)
 }
 
+// setRetryAfter sets Retry-After to wait in whole seconds, rounded up, at
+// least 1.
+func setRetryAfter(h http.Header, wait time.Duration) {
+	h.Set("Retry-After", strconv.FormatInt(int64(max(1, (wait+time.Second-1)/time.Second)), 10))
+}
+
 // Middleware takes one token of the bucket key names for each request. A
 // request whose key answers false passes untouched; a refused one answers
 // rate_limited (429) through errs (nil: WriteError) with Retry-After in whole
@@ -185,7 +191,7 @@ func (l *KeyedRateLimiter) Middleware(key func(*http.Request) (string, bool), er
 				return
 			}
 			if wait, ok := l.Take(k); !ok {
-				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+				setRetryAfter(w.Header(), wait)
 				errs(w, r, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
 				return
 			}

@@ -2,10 +2,8 @@ package httpserver
 
 import (
 	"errors"
-	"math"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -206,10 +204,11 @@ func (f *FailureLimiter) MarkGood(group string, client netip.Addr) {
 // Middleware asks Decide once for each request that presents a credential, and
 // refuses a throttled one with too_many_auth_failures (429) through errs (nil:
 // WriteError), with Retry-After in whole seconds rounded up, at least 1. The
-// refusal is the same for a valid credential, which is what stops a guesser.
+// refusal is the same for a valid credential, and errs must keep it so.
 // client answers the address to count by. credential answers whether the
-// request presents one and whether it is valid; a request that presents none
-// passes untouched and is never counted. Neither func may be nil.
+// request presents one, read as the handler reads it, and whether it is valid;
+// a request that presents none passes untouched and is never counted. Neither
+// func may be nil.
 func (f *FailureLimiter) Middleware(client func(*http.Request) netip.Addr, credential func(*http.Request) (presented, valid bool), errs ErrorResponder) Middleware {
 	if client == nil || credential == nil {
 		panic("httpserver: FailureLimiter.Middleware with a nil func")
@@ -225,7 +224,7 @@ func (f *FailureLimiter) Middleware(client func(*http.Request) netip.Addr, crede
 				return
 			}
 			if throttled, wait := f.Decide(client(r), !valid); throttled {
-				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+				setRetryAfter(w.Header(), wait)
 				errs(w, r, http.StatusTooManyRequests, failedAuthCode, failedAuthDefaultMsg)
 				return
 			}
