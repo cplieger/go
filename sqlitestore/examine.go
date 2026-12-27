@@ -68,7 +68,7 @@ func Reset(ctx context.Context, c Config, names ...string) error {
 	for i, name := range names {
 		anew[i] = changed{Name: name, New: true}
 	}
-	return s.change(change{By: byReset, Files: files}, func() error {
+	return s.change(change{By: byReset, Files: files}, func(string) error {
 		for _, name := range names {
 			p := s.path(name)
 			if err := remove(p, walOf(p), shmOf(p)); err != nil {

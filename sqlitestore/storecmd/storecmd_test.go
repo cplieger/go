@@ -171,7 +171,7 @@ func TestRun_theWrongBackupFirst(t *testing.T) {
 		store(t, c, storecmd.Done, "What was there before stays until", "restore", name)
 	}
 	list := first(store(t, c, storecmd.Done, "by: restore  notes", "backups"))
-	if len(list) != 4 || list[2] != "before" {
+	if len(list) != 4 || list[2] != "before-2" {
 		t.Fatalf("backups lists %v, want two backups and two states", list)
 	}
 	store(t, c, storecmd.Done, "Done", "back", list[3])
