@@ -1,13 +1,18 @@
 package httpserver_test
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -384,5 +389,159 @@ func TestFailureLimiter_ConcurrentFailuresNeverPassAFullWindow(t *testing.T) {
 	wg.Wait()
 	if n := admitted.Load(); n != 10 {
 		t.Errorf("concurrent failures admitted %d, want exactly the per-key limit 10", n)
+	}
+}
+
+// gate is a FailureLimiter.Middleware in front of a handler that answers 401
+// to everything but the key "right", as an app with one static key does.
+func gate(t *testing.T, f *httpserver.FailureLimiter, errs httpserver.ErrorResponder) func(from, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	client := func(r *http.Request) netip.Addr { return netip.MustParseAddrPort(r.RemoteAddr).Addr() }
+	credential := func(r *http.Request) (presented, valid bool) {
+		key := r.Header.Get("X-Key")
+		return key != "", key == "right"
+	}
+	h := f.Middleware(client, credential, errs)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, valid := credential(r); !valid {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		_, _ = w.Write([]byte("handler"))
+	}))
+	return func(from, key string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		r.RemoteAddr = from + ":40000"
+		if key != "" {
+			r.Header.Set("X-Key", key)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+}
+
+func TestFailureLimiterMiddleware_refusesTheValidCredentialToo(t *testing.T) {
+	limits := knellLimits
+	limits.Global, limits.GlobalWindow = 0, 0
+	f, clock := newLimiter(t, limits)
+	ask := gate(t, f, nil)
+
+	codes := map[int]int{}
+	for i := range 1000 {
+		codes[ask("198.51.100.1", "guess "+strconv.Itoa(i)).Code]++
+	}
+	if codes[401] != 10 || codes[429] != 990 {
+		t.Errorf("1000 wrong keys got %v, want 10 times 401 and 990 times 429", codes)
+	}
+	if got := ask("198.51.100.1", "right").Code; got != 429 {
+		t.Errorf("the right key after them got %d, want 429: another answer tells the guesser that it is right", got)
+	}
+	if got := ask("198.51.100.2", "right").Code; got != 200 {
+		t.Errorf("another client with the right key got %d, want 200", got)
+	}
+	clock.advance(limits.PerKeyWindow)
+	if got := ask("198.51.100.1", "right").Code; got != 200 {
+		t.Errorf("the right key after the window got %d, want 200", got)
+	}
+}
+
+func TestFailureLimiterMiddleware_passesRequestsWithoutACredential(t *testing.T) {
+	f, _ := newLimiter(t, knellLimits)
+	ask := gate(t, f, nil)
+	for i := range 50 {
+		if got := ask("198.51.100.1", "").Code; got != 401 {
+			t.Fatalf("request %d without a key got %d, want the handler's 401", i+1, got)
+		}
+	}
+	if got := ask("198.51.100.1", "right").Code; got != 200 {
+		t.Errorf("the right key after 50 requests without one got %d, want 200", got)
+	}
+	for range knellLimits.PerKey {
+		ask("198.51.100.1", "wrong")
+	}
+	if got := ask("198.51.100.1", "").Code; got != 401 {
+		t.Errorf("a request without a key from a throttled client got %d, want the handler's 401", got)
+	}
+}
+
+func TestFailureLimiterMiddleware_refusal(t *testing.T) {
+	f, clock := newLimiter(t, knellLimits)
+	ask := gate(t, f, nil)
+	for range knellLimits.PerKey {
+		ask("198.51.100.1", "wrong")
+	}
+	clock.advance(knellLimits.PerKeyWindow - 1500*time.Millisecond)
+	w := ask("198.51.100.1", "right")
+	if got := w.Header().Get("Retry-After"); got != "2" {
+		t.Errorf("Retry-After = %q with 1.5 s left, want 2", got)
+	}
+	if body := w.Body.String(); !strings.Contains(body, `"too_many_auth_failures"`) {
+		t.Errorf("body = %s, want the code too_many_auth_failures", body)
+	}
+	again := ask("198.51.100.1", "wrong")
+	right, wrong := strictEnvelope(t, w), strictEnvelope(t, again)
+	right.RequestID, wrong.RequestID = "", ""
+	if again.Code != w.Code || again.Header().Get("Retry-After") != "2" || !reflect.DeepEqual(right, wrong) {
+		t.Errorf("a wrong key got %d %q %+v, the right one %d %q %+v: want the same", again.Code, again.Header().Get("Retry-After"), wrong, w.Code, w.Header().Get("Retry-After"), right)
+	}
+
+	own := gate(t, f, func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("own " + string(code)))
+	})
+	if got := own("198.51.100.1", "right").Body.String(); got != "own too_many_auth_failures" {
+		t.Errorf("body through the app's own responder = %q", got)
+	}
+}
+
+func TestFailureLimiterMiddleware_countsOnlyWrongCredentials(t *testing.T) {
+	f, _ := newLimiter(t, knellLimits)
+	ask := gate(t, f, nil)
+	for range 50 {
+		ask("198.51.100.1", "right")
+	}
+	for i := range knellLimits.PerKey {
+		if got := ask("198.51.100.1", "wrong").Code; got != 401 {
+			t.Fatalf("wrong key %d after 50 right ones got %d, want 401", i+1, got)
+		}
+	}
+	if got := ask("198.51.100.1", "right").Code; got != 429 {
+		t.Errorf("the right key after %d wrong ones got %d, want 429", knellLimits.PerKey, got)
+	}
+}
+
+func TestFailureLimiterMiddleware_ConcurrentWrongCredentials(t *testing.T) {
+	f, _ := newLimiter(t, knellLimits)
+	ask := gate(t, f, nil)
+	var reached atomic.Int64
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Go(func() {
+			if ask("198.51.100.1", "wrong").Code == 401 {
+				reached.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := reached.Load(); got != int64(knellLimits.PerKey) {
+		t.Errorf("%d of 200 wrong keys at once reached the handler, want %d", got, knellLimits.PerKey)
+	}
+}
+
+func TestFailureLimiterMiddleware_nilFuncPanics(t *testing.T) {
+	f, _ := newLimiter(t, knellLimits)
+	client := func(*http.Request) netip.Addr { return netip.Addr{} }
+	credential := func(*http.Request) (presented, valid bool) { return false, false }
+	for name, build := range map[string]func(){
+		"client":     func() { f.Middleware(nil, credential, nil) },
+		"credential": func() { f.Middleware(client, nil, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("built without a panic")
+				}
+			}()
+			build()
+		})
 	}
 }

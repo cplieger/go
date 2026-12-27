@@ -124,7 +124,7 @@ A non-positive `burst` or `interval` returns the handler unwrapped, so a configu
 
 ### Presets
 
-`FailedAuthRateLimit(when, msg, opts...)` is for a route guarded by one static credential. It throttles the requests `when` reports as presenting a failed credential, at a burst of 10 and one token every 6 seconds. It answers 429 with the code `too_many_auth_failures` and `msg`. `opts` apply after the preset's own, so `WithRateLimitResponder` renders the 429 on another content type.
+For a route guarded by one static credential, use `FailureLimiter` and its `Middleware` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)). `FailedAuthRateLimit(when, msg, opts...)` caps how many requests with a failed credential reach the handler and its log. It throttles the requests `when` reports as presenting a failed credential, at a burst of 10 and one token every 6 seconds. It answers 429 with the code `too_many_auth_failures` and `msg`. `opts` apply after the preset's own, so `WithRateLimitResponder` renders the 429 on another content type.
 
 A valid credential never takes a token, so the tuning does not need to leave room for your own senders. `msg` is yours because the credential differs per service. An empty `msg` becomes `too many failed authentication attempts`. A nil `when` throttles every request the middleware sees, for a caller that has already filtered the failed requests itself.
 
@@ -150,7 +150,7 @@ A field outside its range is an error naming it, and every such field is named i
 
 A bucket that has refilled to `Burst` is forgotten wherever it sits, since a new one would be identical, and past `MaxKeys` the least recently used bucket is dropped. Memory therefore stays bounded by `MaxKeys` under any key churn, and a key set far below it never loses its state. The buckets live in process memory, so replicas do not share them. It is safe for concurrent use.
 
-`KeyedRateLimiter` throttles requests that were admitted. To throttle failed authentication by client address, use `FailureLimiter` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)).
+`KeyedRateLimiter` throttles requests that were admitted. To throttle failed authentication by client address, use `FailureLimiter` and its `Middleware` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)).
 
 ## NoStore
 

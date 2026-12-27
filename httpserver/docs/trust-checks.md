@@ -283,7 +283,7 @@ That writes `Bearer realm="myapp"`. Each parameter's value is written as a quote
 | --- | --- |
 | `PerKey`, `PerKeyWindow` | Failures one client key may make per window before it is throttled. Both must be positive |
 | `Global`, `GlobalWindow` | Failures every key together may make per window before keys that are not exempt are throttled. Both zero turns the global window off |
-| `MaxKeys` | How many keys' failures are held. Charging a new key past it forgets the least recently charged one |
+| `MaxKeys` | How many keys' failures are held. Charging a new key past it forgets the least recently charged one, a throttled one too. With the global window off, a client with more addresses than that is never throttled |
 | `TrustPerGroup`, `TrustWindow` | How many keys one group trusts at once, and how long a mark lasts |
 | `IPv6Prefix` | Leading bits of an IPv6 address that make its key, 1 to 128. Zero means 64, RFC 6177's end-site `/64` |
 | `Now` | The clock. Nil means `time.Now`, and a test passes a fake one |
@@ -293,5 +293,32 @@ Call `Decide(client, failure)` once per request, before you write anything. It a
 A key is a client address: an IPv4 address whole, and an IPv6 address masked to `IPv6Prefix` bits. Every invalid address shares one key.
 
 After a request that was not throttled succeeds, call `MarkGood(group, client)` with a group name taken from your configuration, never from the request. While its mark lasts and its own window holds no failure, a marked key is exempt from the global window. So a spray of failures across many addresses cannot lock out a caller that recently succeeded. Each group holds at most `TrustPerGroup` keys and replaces its own oldest mark, never another group's.
+
+For a route guarded by one key or token, `Middleware(client, credential, errs)` asks `Decide` in front of your handler:
+
+```go
+keys := httpserver.NewStaticTokenVerifier(apiKey)
+
+limit := limiter.Middleware(
+    func(r *http.Request) netip.Addr { return httpserver.ResolveClient(r, proxies...).IP },
+    func(r *http.Request) (presented, valid bool) {
+        key := r.Header.Get("X-Api-Key")
+        return key != "", keys.Verify(key)
+    },
+    nil,
+)
+
+mux.Handle("/api/", limit(requireKey(keys, api)))
+```
+
+Read the credential in the same way as the handler behind it, here `requireKey`. If the two look in different places, a request can carry a key that the limiter does not see. `credential` also runs for a throttled client, so compare in constant time, as `StaticTokenVerifier` does.
+
+Clients that share an address share a window, and a full one refuses all of them, with the right key too. Behind a proxy, list every proxy on the way in `proxies` and make sure it sends `X-Forwarded-For`. If either is missing, every client counts as the proxy, and one stranger's wrong keys hold up everybody. A key in the query string has the same weakness: any page open in your user's browser can send wrong ones from their address.
+
+A throttled client gets 429 with the code `too_many_auth_failures` and a `Retry-After`, through `errs`, nil being `WriteError`. The answer is the same for a valid credential as for a wrong one, so a guesser cannot tell when a guess was right. Keep it so in your own `errs`, and leave the `Retry-After` it finds set. A nil `client` or `credential` panics when the middleware is built.
+
+A request that presents no credential passes to your handler and is never counted, so a health check or a browser's first request from the same address holds nobody up. Answer `presented` false as well for a route that never checks the credential. A route that checks it and answers false lets a guesser go on there. All clients share a `RateLimiter`'s bucket, so cap requests without a credential with one only where every real client always sends a key.
+
+Mount it outside `Logging` to keep a throttled client out of the access log. It does not call `MarkGood`, so with a global window your handler calls that itself.
 
 The limiter keeps its state in memory, so it resets at a restart and replicas do not share it. It logs nothing and returns no error after construction, so a group name never leaves it.
