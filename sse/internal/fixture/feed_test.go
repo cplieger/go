@@ -15,7 +15,7 @@ import (
 	"github.com/cplieger/go/sse/v3/ssetest"
 )
 
-const feedWire = "0123456789abcdef"
+const feedWire = "3.4"
 
 // newFeedSession creates a session with a logged store (runs, budgets) at rev
 // 100 and an unlogged live (queue) at rev 7, and returns its id.
@@ -372,11 +372,11 @@ func TestFeedNewerBuildAndFormat(t *testing.T) {
 	if len(l.Sources) != 3 || l.Sources[0].Floors["zz_newer_kind"] != 1 || l.Sources[2].Source != "zz_newer_source" {
 		t.Errorf("listening = %+v, want an extra kind on store and an extra source", l)
 	}
-	feedControl(t, base, id, "format", `{"feed":2}`, nil)
+	feedControl(t, base, id, "format", `{"feed":3}`, nil)
 	ff2, _ := openFeed(t, base, id, nil)
 	data := []byte(nextFrame(t, ff2, "listening").Data)
 	frozen, err := feedwire.PeekListening(data)
-	if err != nil || frozen != (feedwire.Frozen{Feed: 2, Wire: feedWire}) {
+	if err != nil || frozen != (feedwire.Frozen{Feed: 3, Wire: feedWire}) {
 		t.Errorf("frozen = %+v (%v), want feed 2 and the wire", frozen, err)
 	}
 	if _, err := feedwire.DecodeListening(data); !errors.Is(err, feedwire.ErrOtherFormat) {

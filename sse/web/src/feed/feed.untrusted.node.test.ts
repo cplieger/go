@@ -25,8 +25,8 @@ afterEach(() => {
 });
 
 const COALESCE = 50;
-const W1 = "3f9a0c1d2e4b5a67";
-const W2 = "0123456789abcdef";
+const W1 = "3.4";
+const W2 = "4.0";
 const E3 = "c07e5d4c3b2a19087f6e5d4c3b2a1908";
 
 const raw = (type: string, data: string): Frame => ({ type, data, id: null });
@@ -66,7 +66,7 @@ describe("rule 8: another feed format", () => {
       changed("live", E2, 9, ["queue"]),
       raw("changed", "{"),
       raw("changed", '{"store":{"rev":201}}'),
-      raw("listening", '{"feed":2,"views":[1]}'),
+      raw("listening", '{"feed":3,"views":[1]}'),
       raw("listening", "not json"),
       raw("listening", '{"sources":[]}'),
     ];

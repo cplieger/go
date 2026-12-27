@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
+## A feed's `listening` frame carries the version of the API as a number
+
+httpwire's `Wire-Version` is a number such as `3.4` from [its version numbers](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint) on, and `wire` in a `listening` frame is the same number. Take both versions in one update.
+
+1. Set `feedwire.Listening.Wire` to the table's version, `api.Table().Version.String()`, where you set `httpwire.WireVersion(doc)`. `EncodeListening` refuses any other text.
+2. In `onWire`, compare with `apiVersionServes` from `@cplieger/httpwire`, and ask for a reload only when the server no longer serves the page. A page used to ask for one after every change of the document.
+3. The feed's format is now 2 (`feedwire.Version` and `FEED_VERSION`). Regenerate the client's constants and take this module and `@cplieger/sse` at one version, else `createFeed` throws `FeedVersionMismatch`.
+4. Server and page update together. A page of the version before does not know the new form: it reads such a frame as damaged and connects again, so say in the release note that an open page has to be reloaded by hand.
+
 ## A page that threw on a frame reads its state in full
 
 1. A page whose `onFrame` throws now gets a full run (`ctx.full` is true). Before, it got a digest, which can call the page's state current when the version of the missed frame was already recorded. Your `revalidate` must read the state whole when `ctx.full` is true, as it does after an attach.

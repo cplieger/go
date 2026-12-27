@@ -107,7 +107,7 @@ interface FeedOptionsBase<R extends Record<string, unknown>> {
   readonly catchUp: CatchUp<R>;
   /** How long frames gather before one catch-up or re-read: default 50, 0 to 1,000. */
   readonly coalesceMs?: number;
-  /** Receives each listening frame's `wire`, in any feed format, before anything else is read. A throw is reported with `reportError`. */
+  /** Receives each listening frame's `wire`, the version of the server's API such as `3.4`, in any feed format, before anything else is read. A throw is reported with `reportError`. */
   readonly onWire?: (serverVersion: string) => void;
   /** A failed read's backoff curve; default `DEFAULT_TIMING`'s. */
   readonly timing?: Pick<TimingConfig, "baseMs" | "capMs">;

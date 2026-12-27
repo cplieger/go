@@ -73,7 +73,7 @@ describe("a connection's listening frame moving a known source's epoch", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-  const W = "0123456789abcdef";
+  const W = "3.4";
   const conn = (epoch: string) => listening([{ source: "store", epoch, floors: { runs: 1 } }], W);
 
   it("aborts the read in flight under the old view, clears the sink and reads again at once", () => {

@@ -6,12 +6,13 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // Version is the feed frame format. Every change to a frame member or to the
 // Feed-Position header raises it, together with the fixtures in
 // testdata/feed/cases.json and FEED_VERSION in @cplieger/sse/feed.
-const Version = 1
+const Version = 2
 
 // MaxRev is the largest revision a frame or a Feed-Position value carries: the
 // largest RFC 9651 Integer (15 digits), below 2^53 - 1 so a browser number
@@ -45,7 +46,7 @@ type ListeningSource struct {
 // Listening is the data of a listening frame. The encoder also writes the
 // frozen member "feed": Version on every frame.
 type Listening struct {
-	Wire    string            // 16 lowercase hex, or "" when the member is absent
+	Wire    string            // the API's version, such as "3.4", or "" when the member is absent
 	Sources []ListeningSource // no repeated source, at most 64 kinds in all
 }
 
@@ -97,7 +98,25 @@ func ValidKind(name string) bool {
 // ValidEpoch reports whether epoch is 32 lowercase hex.
 func ValidEpoch(epoch string) bool { return lowerHex(epoch, 32) }
 
-func validWire(wire string) bool { return lowerHex(wire, 16) }
+// validWire reports whether wire is an API's version as httpwire's
+// Wire-Version carries it: two decimals of at most six digits with no
+// leading zero, such as 3.4, the first from 1.
+func validWire(wire string) bool {
+	major, minor, _ := strings.Cut(wire, ".")
+	return versionPart(major) && major != "0" && versionPart(minor)
+}
+
+func versionPart(s string) bool {
+	if s == "" || len(s) > 6 || len(s) > 1 && s[0] == '0' {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 func lowerHex(s string, n int) bool {
 	if len(s) != n {

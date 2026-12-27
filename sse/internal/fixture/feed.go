@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,21 +179,23 @@ type sessionRequest struct {
 	Sources []sourceRequest `json:"sources"`
 }
 
+var apiVersion = regexp.MustCompile(`^[1-9][0-9]*\.[0-9]+$`)
+
 type sessionResponse struct {
 	ID   string `json:"id"`
 	Wire string `json:"wire"`
 }
 
 // handleCreate starts a session. A source marked pending is declared but not
-// started: the start-source control starts it. An empty wire is drawn at random.
+// started: the start-source control starts it. An empty wire is 1.0.
 func (fr *feedRegistry) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var req sessionRequest
 	if !decodeControl(w, r, &req) {
 		return
 	}
 	sources, err := newFeedSources(req.Sources)
-	if err == nil && req.Wire != "" && !isLowerHex(req.Wire, 16) {
-		err = errors.New("wire must be 16 lowercase hex")
+	if err == nil && req.Wire != "" && !apiVersion.MatchString(req.Wire) {
+		err = errors.New("wire must be a version such as 3.4")
 	}
 	if err != nil {
 		httpserver.WriteError(w, r, http.StatusBadRequest, "control_invalid", err.Error())
@@ -200,7 +203,7 @@ func (fr *feedRegistry) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	wire := req.Wire
 	if wire == "" {
-		wire = randomHex(8)
+		wire = "1.0"
 	}
 	hubOpts := append([]sse.Option{
 		sse.WithReplay(feedReplay), sse.WithReplayTTL(fixtureReplayTTL), sse.WithClientBuffer(fixtureClientBuffer),
