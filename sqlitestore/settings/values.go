@@ -238,23 +238,32 @@ func (s *Section[T]) openText(v T) string {
 	if err != nil {
 		return ""
 	}
-	return openIn(g, "")
+	return openIn(reflect.TypeFor[T](), g, "")
 }
 
-func openIn(v any, at string) string {
+func openIn(t reflect.Type, v any, at string) string {
 	m, _ := v.(map[string]any)
+	fields := fieldTypes(t)
 	for _, name := range slices.Sorted(maps.Keys(m)) {
-		path := strings.TrimPrefix(at+"."+name, ".")
-		if namedLikeASecret(name) && holdsText(m[name]) {
+		ft := fields[name]
+		if ft == nil {
+			ft = inside(t)
+		}
+		// The key of a struct or of another map is the name a person gave to a row,
+		// and what the row has is looked at by its own names.
+		_, deeper := m[name].(map[string]any)
+		row := deeper && ft.Kind() != reflect.Interface
+		path := below(t, at, name)
+		if namedLikeASecret(name) && holdsText(m[name]) && !row {
 			return path
 		}
-		if found := openIn(m[name], path); found != "" {
+		if found := openIn(ft, m[name], path); found != "" {
 			return found
 		}
 	}
 	list, _ := v.([]any)
 	for i, x := range list {
-		if found := openIn(x, fmt.Sprintf("%s[%d]", at, i)); found != "" {
+		if found := openIn(inside(t), x, fmt.Sprintf("%s[%d]", at, i)); found != "" {
 			return found
 		}
 	}
@@ -382,12 +391,13 @@ func touches(changed, path string) bool {
 	return in(changed, path) || in(path, changed)
 }
 
-// inside is the type of the values of a map, or one without fields.
+// inside is the type of what a map or a list has, or one without fields.
 func inside(t reflect.Type) reflect.Type {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t.Kind() == reflect.Map {
+	switch t.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Array:
 		return t.Elem()
 	}
 	return reflect.TypeFor[any]()

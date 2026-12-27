@@ -594,9 +594,53 @@ func TestSet_secretAsAKeyOfAMap(t *testing.T) {
 	for _, name := range []string{"X-Api-Key", "Authorization"} {
 		in := withPassword("", "a", "")
 		in.Value.Headers = map[string]string{"X-App": "notes", name: "abc"}
-		if _, err := set(t, a, a.mail, alice, in); err == nil || !strings.Contains(err.Error(), "headers."+name) {
+		if _, err := set(t, a, a.mail, alice, in); err == nil || !strings.Contains(err.Error(), "headers["+name+"]") {
 			t.Errorf("Set() with %s error = %v, want one that names it", name, err)
 		}
+	}
+}
+
+// What a person calls a profile is no name of a value.
+func TestSet_rowNamedLikeASecret(t *testing.T) {
+	type job struct {
+		Env   map[string]string `json:"env"`
+		Hosts []string          `json:"hosts"`
+	}
+	type jobs struct {
+		Profiles map[string]job               `json:"profiles"`
+		More     map[string]*job              `json:"more"`
+		Envs     map[string]map[string]string `json:"envs"`
+		List     []job                        `json:"list"`
+	}
+	s := &settings.Section[jobs]{Name: "jobs"}
+	a := newApp(t, sealed.NewEphemeral())
+	if _, err := settings.New(nil, s); err != nil {
+		t.Fatal(err)
+	}
+	ok, open := map[string]string{"GOPROXY": "direct"}, map[string]string{"NPM_TOKEN": "abc"}
+	for name, tt := range map[string]struct {
+		v    jobs
+		path string // of the text in the open, or none
+	}{
+		"a profile":            {jobs{Profiles: map[string]job{"with-secrets": {Env: ok, Hosts: []string{"a"}}}}, ""},
+		"one behind a pointer": {jobs{More: map[string]*job{"rotate-tokens": {Env: ok}}}, ""},
+		"a map of maps":        {jobs{Envs: map[string]map[string]string{"with-secrets": ok}}, ""},
+		"a token in it":        {jobs{Profiles: map[string]job{"with-secrets": {Env: open}}}, "profiles[with-secrets].env[NPM_TOKEN]"},
+		"a token in a list":    {jobs{List: []job{{Env: open}}}, "list[0].env[NPM_TOKEN]"},
+		"a token in a map":     {jobs{Envs: map[string]map[string]string{"small": open}}, "envs[small][NPM_TOKEN]"},
+	} {
+		_, err := set(t, a, s, alice, settings.Input[jobs]{Tag: get(t, a, s).Tag, Value: tt.v})
+		if (err == nil) != (tt.path == "") || err != nil && !strings.Contains(err.Error(), fmt.Sprintf("%q", tt.path)) {
+			t.Errorf("%s: Set() error = %v, want one of %q", name, err, tt.path)
+		}
+	}
+	// In a free form a name is always that of a value.
+	form := &settings.Section[map[string]any]{Name: "form"}
+	if _, err := settings.New(nil, form); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, a, form, alice, settings.Input[map[string]any]{Value: map[string]any{"credentials": map[string]any{"value": "abc"}}}); err == nil {
+		t.Error("Set() took a secret in an object of a free form")
 	}
 }
 
