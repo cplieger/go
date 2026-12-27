@@ -410,6 +410,7 @@ func TestBackup(t *testing.T) {
 		create table titles(name text not null) strict;
 		create virtual table words using fts5(name, content='titles');
 		create virtual table hits using fts5(body);
+		create virtual table loose using fts5(body, content='');
 		create view names as select name from users;
 		create trigger name_added instead of insert on names begin insert into users(name) values(new.name); end`}}}
 	db := storetest.DB(t, part)
@@ -426,19 +427,28 @@ func TestBackup(t *testing.T) {
 	}
 	t.Setenv("UPDATE_GOLDEN", "1")
 	fill("insert into users(name, token) values('ann', 'secret'), ('bob', null)")
-	fill("insert into seen values(1)")
 	fill("insert into keys(owner, key) values('ann', 'secret')")
 	fill("insert into hits values('text')")
-	says(t, func(r testing.TB) { storetest.Backup(r, db, file) }, "the table titles is empty")
+	fill("insert into loose(rowid, body) values(1, 'text')")
 	fill("insert into titles values('a')")
+	fill("insert into words(words) values('rebuild')")
+	says(t, func(r testing.TB) { storetest.Backup(r, db, file) }, "the table seen is empty")
+	fill("insert into seen values(1)")
 	storetest.Backup(t, db, file)
 	got, err := os.ReadFile(file)
-	if want := "hits_content: id, c0\nkeys: owner, key = NULL, shown\nseen: no rows\ntitles: name\nusers: id, name, token = NULL, note never filled, loud\n"; err != nil || string(got) != want {
+	if want := "hits_content: id, c0\nhits_docsize: id, sz\nkeys: owner, key = NULL, shown\nloose_docsize: id, sz\nseen: no rows\ntitles: name\nusers: id, name, token = NULL, note never filled, loud\nwords_docsize: no rows\n"; err != nil || string(got) != want {
 		t.Errorf("the backup is written as %q (%v), want %q", got, err, want)
 	}
 	t.Setenv("UPDATE_GOLDEN", "")
 	fill("update users set note = 'x'")
 	says(t, func(r testing.TB) { storetest.Backup(r, db, file) }, "differs")
+}
+
+// A table whose content nobody here can read is no quiet gap.
+func TestBackupNamesAVirtualTableItCannotRead(t *testing.T) {
+	t.Setenv("UPDATE_GOLDEN", "1")
+	db := storetest.DB(t, sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: "create virtual table loose using fts5(body, content='', columnsize=0)"}}})
+	says(t, func(r testing.TB) { storetest.Backup(r, db, filepath.Join(t.TempDir(), "x")) }, "the virtual table loose")
 }
 
 // A rule that does not take NULL in a secret column stops the backup.
