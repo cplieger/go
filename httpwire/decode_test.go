@@ -836,7 +836,7 @@ func TestBinderFieldPaths(t *testing.T) {
 		"a camelCase member keeps its case":   {method: http.MethodPost, body: `{"expirationTime":0}`, code: "invalid_body", want: []string{"expirationTime=range"}},
 		"a map key as an element":             {method: http.MethodPost, body: `{"custom":{"host.x":1}}`, code: "invalid_body", want: []string{"custom[#1]=malformed"}},
 		"a key that cannot be an element":     {method: http.MethodPost, body: `{"custom":{"a]b":1}}`, code: "invalid_body", want: []string{"custom[#1]=malformed"}},
-		"an invalid-UTF-8 key":                {method: http.MethodPost, body: "{\"custom\":{\"\xff\":\"x\"}}", code: "bad_body", want: []string{"custom=malformed"}},
+		"an invalid-UTF-8 key":                {method: http.MethodPost, body: "{\"custom\":{\"\xff\":\"x\"}}", code: "bad_body", want: []string{"custom[#1]=malformed"}},
 		"a dotted key named twice":            {method: http.MethodPost, body: `{"custom":{"host.x":"a","host.x":"b"}}`, code: "bad_body", want: []string{"custom[#2]=malformed"}},
 		"a 1,199-byte path":                   {method: http.MethodPost, body: nested("a", 599, `{"a":5}`), code: "invalid_body", want: []string{deep + "=malformed"}},
 		"a path over 4096 bytes beside a short one": {

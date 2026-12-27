@@ -88,6 +88,33 @@ func TestARefusalNamesAnEntryByAKeyTheAppUnderstood(t *testing.T) {
 	}
 }
 
+// oneKey is a key type whose reader reads every name as one key.
+type oneKey struct{ read bool }
+
+func (k *oneKey) UnmarshalText([]byte) error { k.read = true; return nil }
+
+func (oneKey) MarshalText() ([]byte, error) { return []byte("one"), nil }
+
+func (oneKey) MaxLength() int { return 200 }
+
+// Names a reader takes as one key are refused but for the first, each where
+// its entry stands: by the name, or by its place where the name reads as one
+// or cannot stand in a path.
+func TestALaterNameOfOneKeyIsNamedByItsEntry(t *testing.T) {
+	type body struct {
+		Notes map[oneKey]label `json:"notes,omitempty"`
+	}
+	for name, tc := range map[string]struct{ body, want string }{
+		"names":                 {`{"notes":{"b":"x","a":"x"}}`, "notes[b]=malformed"},
+		"names that are places": {`{"notes":{"#2":"x","#1":"x"}}`, "notes[#1]=malformed"},
+		"no path element":       {`{"notes":{"a":"x","b]":"x"}}`, "notes[#2]=malformed"},
+	} {
+		if got := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[body](), []byte(tc.body))); strings.Join(got, " ") != tc.want {
+			t.Errorf("%s: refused %v, want [%s]", name, got, tc.want)
+		}
+	}
+}
+
 // refusingObject is an object type whose Refusal names the values it refuses.
 type refusingObject struct {
 	Name label `json:"name"`
@@ -141,6 +168,8 @@ func TestAStrictRefusalNamesPlacesNotNames(t *testing.T) {
 		"an object where a list belongs":   {`{"tags":{"` + madeUp + `":"\ud800"}}`, "tags=malformed"},
 		"a list where a map belongs":       {`{"slots":["a","\ud800"]}`, "slots[1]=malformed"},
 		"an unknown member's own contents": {`{"` + madeUp + `":{"x":1,"x":2}}`, "=malformed"},
+		"an entry's name that is no text":  {`{"named":{"a":{"name":"x"},"` + madeUp + `\ud800":{"name":"y"}}}`, "named[#2]=malformed"},
+		"a member's name that is no text":  {`{"named":{"a":{"name":"x","` + madeUp + `\ud800":1}}}`, "named[#1]=malformed"},
 	} {
 		if got := refusedCodes(httpwire.StrictFaultAs(reflect.TypeFor[body](), []byte(tc.body))); !slices.Equal(got, []string{tc.want}) {
 			t.Errorf("%s: refused %v, want [%s]", name, got, tc.want)

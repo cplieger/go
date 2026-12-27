@@ -546,7 +546,8 @@ func readTokens(dec *jsontext.Decoder) error {
 // pointerPath converts p, a JSON Pointer into dec's open values of a t
 // crossing on side, to a field path (typedPath).
 func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer, t reflect.Type, side jsonshape.Side) string {
-	return typedPath(t, side, slices.Collect(p.Tokens()), func(level int) (list bool, n int) {
+	tokens := slices.Collect(p.Tokens())
+	path, last := typedPath(t, side, tokens, func(level int) (list bool, n int) {
 		kind, length := dec.StackIndex(level + 1)
 		// An object's length counts each name and each value, an open one
 		// included, so half of it, rounded up, is the entry at hand, and one
@@ -557,6 +558,14 @@ func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer, t reflect.Type, side
 		}
 		return kind == '[', n
 	})
+	// dec stops at the map itself for a name it cannot read as text, so the
+	// entry is the one after those it counted.
+	if kindOf(last) == reflect.Map && dec.StackDepth() == len(tokens)+1 {
+		if kind, length := dec.StackIndex(len(tokens) + 1); kind == '{' && length%2 == 0 {
+			return entryPath(path, int(length)/2+1)
+		}
+	}
+	return path
 }
 
 // jsonErrorPath is where encoding/json's refusal of a t points, as the field
@@ -578,9 +587,9 @@ func jsonErrorPath(err error, t reflect.Type) string {
 // before a name that is the sender's text: a member the struct lacks, and any
 // name where t is no struct or does not reach. at says of an open value
 // whether it is a list, and which entry of an object is open. A nil t reaches
-// nowhere.
-func typedPath(t reflect.Type, side jsonshape.Side, tokens []string, at func(level int) (list bool, n int)) string {
-	path := ""
+// nowhere. last is the type of the value the path ends at, nil where it ends
+// before the last token or no path can follow that type.
+func typedPath(t reflect.Type, side jsonshape.Side, tokens []string, at func(level int) (list bool, n int)) (path string, last reflect.Type) {
 	for i, token := range tokens {
 		t = reachable(t, side)
 		list, n := at(i)
@@ -596,12 +605,12 @@ func typedPath(t reflect.Type, side jsonshape.Side, tokens []string, at func(lev
 		default:
 			m := memberType(t, token)
 			if m == nil {
-				return path
+				return path, nil
 			}
 			path, t = memberPath(path, token), m
 		}
 	}
-	return path
+	return path, reachable(t, side)
 }
 
 // elemOf is list type t's element type, nil for any other.
@@ -1352,23 +1361,22 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 	w.read()
 	start, base := len(w.fields), len(w.segs)
 	plan, _ := jsonshape.PlanKeyOf(t.Key(), w.side)
-	mapCode, mapRefuses := w.refusals[path]
-	var same map[any][]string
+	var same map[any][]mapEntry
 	var failed []string
 	for n := 1; w.more(); n++ {
 		k := w.read().String()
 		at, order, s := entryPath(path, n), fmt.Sprintf("%010d", n), len(w.fields)
 		key, ok := w.mapKey(plan, t.Key(), k, at)
-		if ok {
-			if same == nil {
-				same = map[any][]string{}
-			}
-			same[key] = append(same[key], k)
-		}
 		if len(w.fields) > s {
 			failed = append(failed, at)
 		} else if named, may := namedPath(path, k, ok || ownKeys(plan, t.Key())); may {
 			at, order = named, k
+		}
+		if ok {
+			if same == nil {
+				same = map[any][]mapEntry{}
+			}
+			same[key] = append(same[key], mapEntry{name: k, at: at, order: order})
 		}
 		w.segs = append(w.segs, segment{key: order, start: s, end: len(w.fields)})
 		s = len(w.fields)
@@ -1376,15 +1384,8 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 		w.segs = append(w.segs, segment{key: order, group: 1, start: s, end: len(w.fields)})
 	}
 	w.read()
-	failed = append(failed, w.laterNames(path, same)...)
-	for _, at := range failed {
-		// A name that is no element is reported at the map's own path,
-		// whose Refusal is the map's.
-		if at == path && mapRefuses {
-			w.refusals[at] = mapCode
-		} else {
-			delete(w.refusals, at)
-		}
+	for _, at := range append(failed, w.laterNames(same)...) {
+		delete(w.refusals, at)
 	}
 	w.inOrder(start, base)
 }
@@ -1410,17 +1411,22 @@ func understood(kt reflect.Type, side jsonshape.Side, k string) bool {
 	return len(w.fields) == 0 && (read || ownKeys(plan, kt))
 }
 
+// mapEntry is one entry of a map the walk met: the name the body gave it,
+// the path that names it in a refusal, and its place in their order.
+type mapEntry struct{ name, at, order string }
+
 // laterNames refuses, of the names reading as one key in same, each but
 // the first in lexical order, in that order, and answers their paths.
-func (w *boundWalk) laterNames(path string, same map[any][]string) []string {
+func (w *boundWalk) laterNames(same map[any][]mapEntry) []string {
 	var out []string
-	for _, keys := range same {
-		slices.Sort(keys)
-		for _, k := range slices.Compact(keys)[1:] {
-			at, s := elementPath(path, k), len(w.fields)
-			w.add(at, errcode.FieldMalformed)
-			out = append(out, at)
-			w.segs = append(w.segs, segment{key: k, sub: 1, start: s, end: len(w.fields)})
+	for _, entries := range same {
+		slices.SortStableFunc(entries, func(a, b mapEntry) int { return strings.Compare(a.name, b.name) })
+		entries = slices.CompactFunc(entries, func(a, b mapEntry) bool { return a.name == b.name })
+		for _, e := range entries[1:] {
+			s := len(w.fields)
+			w.add(e.at, errcode.FieldMalformed)
+			out = append(out, e.at)
+			w.segs = append(w.segs, segment{key: e.order, sub: 1, start: s, end: len(w.fields)})
 		}
 	}
 	return out
