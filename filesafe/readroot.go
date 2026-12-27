@@ -11,9 +11,8 @@ import (
 // as ReadBounded does: a symlink or ".." in name never leads outside root, and
 // the open does not block on a FIFO. A caller that needs the descriptor or its
 // FileInfo opens with OpenRegularInRoot and reads with ReadBoundedFile. It
-// judges no owner: read a key or credential file as docs/file-modes.md says
-// under "Key material and data". The caller owns and closes root; a nil root
-// is ErrUnsafePath.
+// judges no owner: read a key or credential file with ReadPrivateInRoot. The
+// caller owns and closes root; a nil root is ErrUnsafePath.
 func ReadBoundedInRoot(ctx context.Context, root *os.Root, name string, maxBytes int64) ([]byte, error) {
 	if root == nil {
 		return nil, fmt.Errorf("%w: nil root", ErrUnsafePath)

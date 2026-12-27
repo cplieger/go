@@ -28,23 +28,22 @@ func socketPeerUID(c *net.UnixConn) (int, error) {
 	if credErr != nil {
 		return -1, fmt.Errorf("SO_PEERCRED: %w", credErr)
 	}
-	if int64(cred.Uid) == overflowUID() {
+	overflow, unknown := overflowUID()
+	switch {
+	case unknown != nil:
+		return -1, errOverflowUnknown
+	case int64(cred.Uid) == overflow:
 		return -1, errOverflowPeer
 	}
 	return int(cred.Uid), nil
 }
 
-// overflowUID reads /proc/sys/kernel/overflowuid at each check, so a change
-// of the setting is followed, and falls back to the kernel's default 65534
-// where that file cannot be read.
-var overflowUID = func() int64 {
+// overflowUID reads the kernel's overflow uid at each check, so a change of the
+// setting is followed.
+var overflowUID = func() (int64, error) {
 	b, err := os.ReadFile("/proc/sys/kernel/overflowuid")
 	if err != nil {
-		return 65534
+		return 0, err
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
-		return 65534
-	}
-	return n
+	return strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
 }
