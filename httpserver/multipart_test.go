@@ -289,17 +289,17 @@ func TestMultipartParts_time(t *testing.T) {
 					}
 				})
 			})
-			t.Run("a broken form and a long answer", func(t *testing.T) {
+			t.Run("a refused form that has arrived and a long answer", func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					if status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
-						if _, err := readUpload(w, r, httpserver.MultipartLimits{}); uploadReason(err) != httpserver.MultipartMalformed {
-							t.Errorf("read = %v, want malformed", err)
+						if _, err := readUpload(w, r, httpserver.MultipartLimits{Fields: []string{"file"}}); uploadReason(err) != httpserver.MultipartUnexpectedField {
+							t.Errorf("read = %v, want unexpected_field", err)
 						}
 						time.Sleep(10 * time.Minute)
 						if err := r.Context().Err(); err != nil {
 							t.Errorf("the request ended while it was answered: %v", err)
 						}
-					}, 0, uploadPart("files", "a.png", "first")+"--b\r\n"); status != http.StatusOK || err != nil {
+					}, 0, uploadPart("files", "a.png", "first")+"--b--\r\n"); status != http.StatusOK || err != nil {
 						t.Errorf("answer = %d, %v", status, err)
 					}
 				})
