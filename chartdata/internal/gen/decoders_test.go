@@ -1,10 +1,12 @@
 package gen_test
 
 import (
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -44,13 +46,18 @@ for (const name of readdirSync(dir).sort()) {
 `
 
 // resolveTS lets node run the generated modules, which import each other by
-// the .js name tsc emits: a missing .js specifier resolves to its .ts file.
-const resolveTS = `import { registerHooks } from "node:module";
+// the .js name tsc emits: a missing .js specifier resolves to its .ts file,
+// and @cplieger/httpwire, which the validators import for an instant, to
+// this repository's own (httpwireSource).
+var resolveTS = `import { registerHooks } from "node:module";
 registerHooks({
   resolve(specifier, context, nextResolve) {
     try {
       return nextResolve(specifier, context);
     } catch (err) {
+      if (err?.code === "ERR_MODULE_NOT_FOUND" && specifier === "@cplieger/httpwire") {
+        return nextResolve(` + strconv.Quote(httpwireSource()) + `, context);
+      }
       if (err?.code !== "ERR_MODULE_NOT_FOUND" || !specifier.endsWith(".js")) {
         throw err;
       }
@@ -59,6 +66,16 @@ registerHooks({
   },
 });
 `
+
+// httpwireSource is the file URL of this repository's @cplieger/httpwire
+// entry.
+func httpwireSource() string {
+	abs, err := filepath.Abs(filepath.Join("..", "..", "..", "httpwire", "web", "src", "index.ts"))
+	if err != nil {
+		panic(err)
+	}
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
+}
 
 // TestDecodersReadEveryFixture holds the fixtures to the TypeScript an app
 // decodes them with: each frame, count and read decodes, a read's as_of

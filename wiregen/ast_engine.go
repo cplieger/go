@@ -86,10 +86,19 @@ type fieldInfo struct {
 	// RefName its TS name.
 	Ref     Type
 	RefName string
+	// TextRefusal is why the generator refuses this value as a path or query
+	// argument or a query list's item, which the binder reads through
+	// UnmarshalText (instantRefusal); "" for none.
+	TextRefusal string
 	// InRefusals are why the generator refuses this field only in a type a
 	// request carries: its type's reader need not read the form the
-	// client sends, the one encoding/json writes.
+	// client sends, the one encoding/json writes, or holds it to a grammar
+	// the plan misses (instantRefusal).
 	InRefusals []string
+	// OutRefusals are why the generator refuses this field only in a type
+	// an answer carries: httpwire's binder holds what its type's writer
+	// writes to a grammar the plan misses (instantRefusal).
+	OutRefusals []string
 	// Ptrs counts the pointer levels above the value, each of which can be
 	// nil. presence.go derives every null and absence rule from it.
 	Ptrs int
@@ -223,7 +232,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	used := e.usedDirections()
 	errs := []error{unionsErr, e.checkUnionQuoting(used), e.planDraws(), e.rankEnds(), e.checkURLArguments()}
 	e.typeRules(used)
-	e.refuseUndecodable()
+	e.refuseBySide(used)
 	if len(e.refusals) > 0 {
 		slices.Sort(e.refusals)
 		errs = append(errs, fmt.Errorf("wiregen: %d reason(s) a field or type cannot cross the wire with a checked shape:\n  %s",
@@ -256,18 +265,18 @@ func (e *astEngine) resolvePending() error {
 	return nil
 }
 
-// refuseUndecodable refuses each field whose written form its reader need
-// not read back (InRefusals) in a type a request body carries: an
-// endpoint's Request type, or one it reaches. Params and Query are read
-// from URL text, which no JSON reader takes.
-func (e *astEngine) refuseUndecodable() {
-	used := map[Type]map[direction]bool{}
-	for i := range e.gen.endpoints {
-		e.reach(used, e.gen.endpoints[i].Request, dirRequest)
-	}
+// refuseBySide refuses, in each type used reaches, the reasons of the side
+// it crosses on: InRefusals where a request body carries it (an endpoint's
+// Request type, or one it reaches; Params and Query are read from URL text,
+// which no JSON reader takes), OutRefusals where an answer or the error
+// envelope does.
+func (e *astEngine) refuseBySide(used map[Type]map[direction]bool) {
 	for _, ti := range e.types {
 		if used[ti.Type][dirRequest] {
 			e.refusals = append(e.refusals, ti.inRefusals(goName(ti.Type))...)
+		}
+		if used[ti.Type][dirResponse] || ti.Type == e.gen.errorEnvelope.named() {
+			e.refusals = append(e.refusals, ti.outRefusals(goName(ti.Type))...)
 		}
 	}
 }
@@ -325,6 +334,26 @@ func (ti *typeInfo) inRefusals(name string) []string {
 	if ti.Map != nil {
 		for _, why := range ti.Map.InRefusals {
 			out = append(out, name+": "+why+", and a request carries it")
+		}
+	}
+	return out
+}
+
+// outRefusals lists why the generator refuses ti in an answer, each
+// prefixed with the field's path under name, or name alone for a named
+// map's value. A registered type with a writer of its own is refused for it
+// wherever it crosses (resolveType).
+func (ti *typeInfo) outRefusals(name string) []string {
+	var out []string
+	for i := range ti.Fields {
+		f := &ti.Fields[i]
+		for _, why := range f.OutRefusals {
+			out = append(out, name+"."+f.GoName+": "+why+", and an answer carries it")
+		}
+	}
+	if ti.Map != nil {
+		for _, why := range ti.Map.OutRefusals {
+			out = append(out, name+": "+why+", and an answer carries it")
 		}
 	}
 	return out
@@ -1397,11 +1426,18 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 
 // resolveByWriter plans unregistered named type ut, whose codecs are c, at
 // place at by its preferred writer: a text writer's string, or its
-// underlying type when its kind writes it, then its bounds.
+// underlying type when its kind writes it, then its bounds. A URL
+// argument's text reader is judged first, whatever the writer.
 func (e *astEngine) resolveByWriter(ut *types.Named, fi *fieldInfo, c jsonshape.Codecs, fullName string, at place) {
+	if why := instantRefusal(ut, jsonshape.MethodUnmarshalText); why != "" {
+		fi.TextRefusal = fullName + " " + why
+	}
 	if why := writerRefusal(ut, c, at); why != "" {
 		fi.refuse(fullName + " " + why)
 		return
+	}
+	if why := instantRefusal(ut, preferredMethod(ut, jsonshape.SideWrite)); why != "" {
+		fi.OutRefusals = append(fi.OutRefusals, fullName+" "+why)
 	}
 	if c.Write == jsonshape.CodecText {
 		fi.Kind, fi.TSType = kindString, tsString
@@ -1426,6 +1462,39 @@ func writerRefusal(t *types.Named, c jsonshape.Codecs, at place) string {
 		return "is held by value, where encoding/json may not address it, and its preferred writer " + string(m) + " needs an address; hold a pointer, or move the method to a value receiver"
 	}
 	return embeddedMethodRefusal(t, m)
+}
+
+// instantRefusal says why the generator refuses t at a place where
+// httpwire's binder reads or writes it through m, read after t's name, or
+// "": m is time.Time's, reached through embedded values alone, so the binder
+// holds t's text to the instant grammar (its isInstant), which wiregen plans
+// for time.Time alone. The places: UnmarshalText for a path or query
+// argument and a query list's item, the preferred reader of a request value,
+// the preferred writer of an answer value, and a map key's plan's method on
+// each side.
+func instantRefusal(t types.Type, m jsonshape.Method) string {
+	if m == "" || isNamed(types.Unalias(t), "time", "Time") {
+		return ""
+	}
+	sel := types.NewMethodSet(types.NewPointer(t)).Lookup(nil, string(m))
+	if sel == nil {
+		return ""
+	}
+	if _, indirect := indirectOwner(t, sel); indirect {
+		return ""
+	}
+	sig, ok := sel.Obj().Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return ""
+	}
+	recv := sig.Recv().Type()
+	if p, isPtr := recv.(*types.Pointer); isPtr {
+		recv = p.Elem()
+	}
+	if !isNamed(recv, "time", "Time") {
+		return ""
+	}
+	return "has time.Time's " + string(m) + " through an embedded field, so httpwire's binder holds its text to the instant grammar; use time.Time"
 }
 
 var httpwirePath = reflect.TypeFor[httpwire.Envelope]().PkgPath()
@@ -1652,8 +1721,12 @@ func utf8Texts(lo, hi int) int64 {
 // codecs are c, in another form than the one it writes, which the client
 // plans and sends: a text writer's output needs UnmarshalText on *t, and a
 // kind's shape needs a read by its kind or, for a string type alone,
-// UnmarshalText (plainReadRefusal).
+// UnmarshalText (plainReadRefusal). It records one too when t's preferred
+// reader is time.Time's (instantRefusal).
 func (fi *fieldInfo) needDecoder(t types.Type, c jsonshape.Codecs) {
+	if why := instantRefusal(t, preferredMethod(t, jsonshape.SideRead)); why != "" {
+		fi.InRefusals = append(fi.InRefusals, t.String()+" "+why)
+	}
 	switch c.Write {
 	case jsonshape.CodecText:
 		switch c.Read {
@@ -2042,14 +2115,14 @@ func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	e.planMapKey(ut.Key(), fi)
 }
 
-// planMapKey plans fi's key by jsonshape.PlanKey on the side wiregen
-// writes, the plan the binder holds each written name to, and holds the key
-// to httpwire's keyProblem: its written name's method is not promoted
-// through an embedded pointer or interface, and it declares only the rules
-// its form takes. A decimal key's names are checked against its kind's
-// range, narrowed by its Range; a key named by its string or text is typed
-// string, with no pattern. The binder alone plans the read side (Derive),
-// and a key with a generic text codec is refused unplanned.
+// planMapKey plans fi's key by jsonshape.PlanKey on the side wiregen writes,
+// the plan the binder holds each written name to, holding the key to
+// httpwire's keyProblem: no text method promoted through an embedded pointer
+// or interface, and only the rules its form takes. A key whose plan's method
+// on a side is time.Time's is refused on that side (instantRefusal). A
+// decimal key is checked against its kind's range narrowed by its Range; a
+// key named by its string or text is typed string, with the rules keyText
+// plans. A key with a generic text codec is refused unplanned.
 func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	if e.refuseGeneric(key, textNames) {
 		return
@@ -2062,6 +2135,14 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	if why != "" {
 		fi.Refusals = append(fi.Refusals, "map key "+key.String()+" "+why)
 		return
+	}
+	if why := instantRefusal(key, plan.Method); why != "" {
+		fi.OutRefusals = append(fi.OutRefusals, "map key "+key.String()+" "+why)
+	}
+	if read, refused := jsonshape.PlanKey(kind, iface, jsonshape.SideRead, has); refused == "" {
+		if why := instantRefusal(key, read.Method); why != "" {
+			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" "+why)
+		}
 	}
 	var b *bounds
 	if n, ok := types.Unalias(key).(*types.Named); ok {
@@ -2086,9 +2167,12 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 }
 
 // keyText plans text key type t, whose checked rules are b, as a string
-// value: a registered enum's members, or a string within its Bytes; nil
-// when t takes neither.
+// value: a time.Time's instant, a registered enum's members, or a string
+// within its Bytes; nil when t takes none.
 func (e *astEngine) keyText(t *types.Named, b *bounds) *fieldInfo {
+	if isNamed(t, "time", "Time") {
+		return &fieldInfo{Kind: kindTime, TSType: tsString}
+	}
 	ref, name, _, _ := e.gen.namedRef(t)
 	if _, enum := e.gen.enums[ref]; enum {
 		return &fieldInfo{Kind: kindEnum, TSType: name, Ref: ref, RefName: name}
@@ -2192,10 +2276,15 @@ func (fi *fieldInfo) mapRef() bool { return fi.Kind == kindMap && fi.Elem == nil
 
 // inheritRefusals carries a collection element's refusals onto its field,
 // its request refusals only when the collection has no reader of its own,
-// which reads a request whole in place of its elements.
+// which reads a request whole in place of its elements. A collection with a
+// writer of its own plans no element, so an element's answer refusals
+// always carry.
 func (fi *fieldInfo) inheritRefusals(role string, elem *fieldInfo, ownReader bool) {
 	for _, why := range elem.Refusals {
 		fi.Refusals = append(fi.Refusals, role+": "+why)
+	}
+	for _, why := range elem.OutRefusals {
+		fi.OutRefusals = append(fi.OutRefusals, role+": "+why)
 	}
 	if ownReader {
 		return

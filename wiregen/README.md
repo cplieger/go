@@ -4,13 +4,13 @@
 
 wiregen generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and your [httpwire](https://github.com/cplieger/go/tree/dev/httpwire) table, so your TypeScript front end checks every payload your Go server sends.
 
-It replaces hand-written TypeScript interfaces, type guards and API descriptions. It runs at build time on Linux only, from a short Go program, and depends on `golang.org/x/tools`, `github.com/cplieger/go/errcode`, `github.com/cplieger/go/filesafe`, `github.com/cplieger/go/httpwire` and `github.com/cplieger/go/sse/v3`. The generated client calls `@cplieger/reactive/fetch`, and imports `@cplieger/httpwire`'s `If-Match` formatter when a row takes an `If-Match`. The generated types and decoders need no npm package, and the optional property-test module needs fast-check. It is licensed under Apache-2.0.
+It replaces hand-written TypeScript interfaces, type guards and API descriptions. It runs at build time on Linux only, from a short Go program, and depends on `golang.org/x/tools`, `github.com/cplieger/go/errcode`, `github.com/cplieger/go/filesafe`, `github.com/cplieger/go/httpwire` and `github.com/cplieger/go/sse/v3`. The generated client calls `@cplieger/reactive/fetch`, and imports `@cplieger/httpwire`'s `If-Match` formatter when a row takes an `If-Match`. The generated types need no npm package. The decoders need `@cplieger/httpwire` only when a `time.Time` crosses, for its `parseInstant`, and the optional property-test module needs fast-check. It is licensed under Apache-2.0.
 
 ## Why use it
 
 It suits a Go server that sends JSON or Server-Sent Events to a TypeScript client, where both sides must agree on every field.
 
-- Each decoder checks every field and throws a `TypeError` naming the JSON path, such as `$.user.id: expected number, got string`.
+- Each decoder checks every field and throws a `TypeError` naming the JSON path, such as `$.user.id: expected number, got string`, and never the value it refused.
 - Optional fields, `null` values and field names follow `encoding/json`, including `omitempty`, `omitzero`, embedded structs and `[]byte` as base64.
 - A field whose JSON shape cannot be checked, such as an `any` or a `time.Duration`, fails generation instead of becoming `unknown`.
 - Go doc comments become JSDoc, enum members come from the type's `Values()` and union cases from its `Cases()`, the methods httpwire's binder reads, and bound methods become schema and decoder checks.

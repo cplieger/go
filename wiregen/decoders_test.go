@@ -260,12 +260,12 @@ func TestIntegerDecoders(t *testing.T) {
 			{"uint32 below zero", with("u32", "-1"), "$.counts.u32: expected an integer from 0 to 4294967295"},
 			{"uint32 at its top", with("u32", "4294967295"), "ok"},
 			{"uint8 at 255", with("u8", "255"), "ok"},
-			{"uint8 at 256", with("u8", "256"), "expected an integer from 0 to 255, got 256"},
+			{"uint8 at 256", with("u8", "256"), "expected an integer from 0 to 255"},
 			{"int8 at -128", with("i8", "-128"), "ok"},
-			{"int8 at -129", with("i8", "-129"), "expected an integer from -128 to 127, got -129"},
+			{"int8 at -129", with("i8", "-129"), "expected an integer from -128 to 127"},
 			{"Range at 3", with("small", "3"), "ok"},
-			{"Range at 4", with("small", "4"), "expected an integer from -3 to 3, got 4"},
-			{"Range at -4", with("small", "-4"), "expected an integer from -3 to 3, got -4"},
+			{"Range at 4", with("small", "4"), "expected an integer from -3 to 3"},
+			{"Range at -4", with("small", "-4"), "expected an integer from -3 to 3"},
 			{"float fraction", with("f", "2.25"), "ok"},
 			{"nested at int32 max", with("inner", `{"n":2147483647}`), "ok"},
 			{"nested past int32 max", with("inner", `{"n":2147483648}`), "expected an integer from -2147483648 to 2147483647"},
@@ -273,7 +273,7 @@ func TestIntegerDecoders(t *testing.T) {
 			{"element at 2^53", with("list", "[9007199254740992]"), "expected an integer"},
 			{"element fraction", with("list", "[0.5]"), "expected an integer"},
 			{"map value at 255", with("values", `{"a":255}`), "ok"},
-			{"map value at 256", with("values", `{"a":256}`), "expected an integer from 0 to 255, got 256"},
+			{"map value at 256", with("values", `{"a":256}`), "expected an integer from 0 to 255"},
 		}
 		bodies := make([]string, 0, len(cases))
 		for _, c := range cases {

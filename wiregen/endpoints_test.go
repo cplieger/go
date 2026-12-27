@@ -228,15 +228,15 @@ func TestKindsEmit(t *testing.T) {
 	out := mustGen(t, r.clientFile)
 	for _, want := range []string{
 		"  decode: (v: unknown, status: number): Item => {\n" +
-			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
+			"    if (status !== 200) {\n      throw new globalThis.TypeError(\"$: expected status 200\");\n    }\n" +
 			"    return decodeItem(v);\n  },\n",
 		"export function itemsGet(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, ItemsGetError, 200>> {\n  return noDetail(clientRequest<Item, ItemsGetError, 200>(buildSpec(() => itemsGetEndpoint.request()), itemsGetEndpoint.decode, opts));\n}",
 		"  decode: (v: unknown, status: number): Item[] => {\n" +
-			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
+			"    if (status !== 200) {\n      throw new globalThis.TypeError(\"$: expected status 200\");\n    }\n" +
 			"    return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n  },\n",
 		"import { decodeArray } from \"./validators.gen.js\";",
 		"  decode: (_v: unknown, status: number): undefined => {\n" +
-			"    if (status !== 204) {\n      throw new globalThis.TypeError(`$: expected status 204, got ${status}`);\n    }\n" +
+			"    if (status !== 204) {\n      throw new globalThis.TypeError(\"$: expected status 204\");\n    }\n" +
 			"    return undefined;\n  },\n",
 		"globalThis.Promise<ClientResult<undefined, ItemsDeleteError, 204>>",
 		"      answers: { 200: { body: \"bytes\", types: [\"text/vtt\"] } },\n",
@@ -307,7 +307,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"    switch (status) {\n" +
 			"      case 201:\n        return decodeJob(v);\n" +
 			"      case 200:\n        return decodeJob(v);\n" +
-			"      default:\n        throw new globalThis.TypeError(`$: expected status 201 or 200, got ${status}`);\n" +
+			"      default:\n        throw new globalThis.TypeError(\"$: expected status 201 or 200\");\n" +
 			"    }\n  },\n",
 		"export function usersRegister(opts?: ClientOpts): globalThis.Promise<ClientResult<Job, UsersRegisterError, 201 | 200>> {\n" +
 			"  return noDetail(clientRequest<Job, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request()), usersRegisterEndpoint.decode, opts));\n}",
@@ -315,21 +315,21 @@ func TestSuccessesEmit(t *testing.T) {
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodePosition(v);\n" +
 			"      case 204:\n        return undefined;\n" +
-			"      default:\n        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);\n" +
+			"      default:\n        throw new globalThis.TypeError(\"$: expected status 200 or 204\");\n" +
 			"    }\n  },\n",
 		"globalThis.Promise<ClientResult<Position | undefined, EventsWaitError, 200 | 204>>",
 		"  decode: (v: unknown, status: number): undefined | Item => {\n" +
 			"    switch (status) {\n" +
 			"      case 204:\n        return undefined;\n" +
 			"      case 200:\n        return decodeItem(v);\n" +
-			"      default:\n        throw new globalThis.TypeError(`$: expected status 204 or 200, got ${status}`);\n" +
+			"      default:\n        throw new globalThis.TypeError(\"$: expected status 204 or 200\");\n" +
 			"    }\n  },\n",
 		"globalThis.Promise<ClientResult<undefined | Item, ItemsTouchError, 204 | 200>>",
 		"  decode: (v: unknown, status: number): globalThis.Blob | undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodeBlob(v);\n" +
 			"      case 204:\n        return undefined;\n" +
-			"      default:\n        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);\n" +
+			"      default:\n        throw new globalThis.TypeError(\"$: expected status 200 or 204\");\n" +
 			"    }\n  },\n",
 		"function decodeBlob(v: unknown): globalThis.Blob {",
 		"globalThis.Promise<ClientResult<globalThis.Blob | undefined, ItemsThumbError, 200 | 204>>",
@@ -339,7 +339,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"    switch (status) {\n" +
 			"      case 303:\n        return undefined;\n" +
 			"      case 307:\n        return undefined;\n" +
-			"      default:\n        throw new globalThis.TypeError(`$: expected status 303 or 307, got ${status}`);\n" +
+			"      default:\n        throw new globalThis.TypeError(\"$: expected status 303 or 307\");\n" +
 			"    }\n  },\n",
 		"export const sessionSignOutEndpoint = {",
 	} {

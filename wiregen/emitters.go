@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/jsonx/v2"
 )
 
@@ -256,8 +257,10 @@ func (g *generator) emitDecoder(w *strings.Builder, ti *typeInfo, used *usedIden
 }
 
 // emitMapDecoder writes a named map type's decoder: each value decoded with
-// the value's decoder, null read as {}, as encoding/json writes a nil map. No
-// bound applies to a map (bounds.misfit), so none is checked.
+// the value's decoder and checked by its bounds, a decimal key checked by
+// checkKeys and an instant key by checkInstantKeys (keyCheck), null read as
+// {}, as encoding/json writes a nil map. The map takes no bound itself
+// (bounds.misfit).
 func (g *generator) emitMapDecoder(w *strings.Builder, ti *typeInfo, tn, path string, used *usedIdents) {
 	used.helper(helperDecodeRecord)
 	used.typeRef(tn)
@@ -414,7 +417,7 @@ func (g *generator) emitOptionalField(w *strings.Builder, f *fieldInfo, path str
 // wire name and type-level path: a mapping's element decoder keeps its
 // (obj, key, path) contract by being called through a synthesized single-key
 // object carrying the real wire name, so its error messages locate the actual
-// field (decodeArray/decodeRecord prefix the element index/key themselves).
+// field (decodeArray prefixes the element's index and decodeRecord [*]).
 func (g *generator) elemDecoderExpr(elem *fieldInfo, wn, path string, used *usedIdents) string {
 	dec := g.elemDecode(elem, wn, path, used)
 	if b := elem.checkedBounds(); b != nil {
@@ -452,7 +455,7 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		constName := enumConstName(elem.RefName)
 		used.enumUse(elem.RefName)
 		used.typeRef(elem.RefName)
-		return "(v) => { const s = v as string; if (!" + constName + ".includes(s as never)) throw new globalThis.TypeError(\"invalid enum value: \" + s); return s as " + elem.RefName + "; }"
+		return "(v) => { const s = v as string; if (!" + constName + ".includes(s as never)) throw new globalThis.TypeError(\"invalid enum value\"); return s as " + elem.RefName + "; }"
 	case kindBytes:
 		check := "if (typeof v !== \"string\") throw new globalThis.TypeError(\"expected string\"); return v; }"
 		if elem.nullable() {
@@ -1153,7 +1156,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 		lit := "\"" + tsStringLiteral(ev.Name) + "\""
 		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + decoderName(g.nameOfType(ev.Data)) + "(data) };\n")
 	}
-	w.WriteString("    default:\n      throw new globalThis.TypeError(`unknown event ${globalThis.JSON.stringify(event)}`);\n")
+	w.WriteString("    default:\n      throw new globalThis.TypeError(\"$.event: unknown event name\");\n")
 	w.WriteString("  }\n")
 	w.WriteString("}\n")
 }
@@ -1172,11 +1175,41 @@ func (g *generator) generateConstants(w *strings.Builder) {
 // --- validators module generation (library-owned) ---
 
 // generateValidators writes the validators module: the runtime helpers and
-// the Decoder<T> alias the generated decoders import. Its content does not
-// depend on the registry.
-func generateValidators(w *strings.Builder) {
+// the Decoder<T> alias the generated decoders import. Its content depends on
+// the registry only through instants, whether a time.Time crosses
+// (carriesInstant): then it also holds the instant checks, which read with
+// @cplieger/httpwire's parseInstant, so a registry with none needs no
+// @cplieger/httpwire.
+func generateValidators(w *strings.Builder, instants bool) {
 	w.WriteString(headerComment)
+	if instants {
+		w.WriteString("import { parseInstant } from \"@cplieger/httpwire\";\n\n")
+	}
 	w.WriteString(validatorsBody)
+	if instants {
+		w.WriteString(instantValidators)
+	}
+}
+
+// carriesInstant reports whether a time.Time crosses: a planned type's
+// field, item, map value or map key, or a row's header httpwire states as
+// an instant.
+func (g *generator) carriesInstant(engine *astEngine) bool {
+	var holds func(f *fieldInfo) bool
+	holds = func(f *fieldInfo) bool {
+		return f != nil && (f.Kind == kindTime || f.instantKeys() || holds(f.Elem))
+	}
+	for _, ti := range engine.types {
+		if slices.ContainsFunc(ti.graphFields(), holds) {
+			return true
+		}
+	}
+	for i := range g.endpoints {
+		if slices.ContainsFunc(g.endpoints[i].headers, func(h httpwire.HeaderField) bool { return h.Schema[kwPattern] == httpwire.PatternInstant }) {
+			return true
+		}
+	}
+	return false
 }
 
 // validatorsBody is the validators module's TypeScript, the contract
@@ -1292,7 +1325,8 @@ export function reqRaw(o: globalThis.Record<string, unknown>, key: string, path 
   return v;
 }
 
-/** Required string with a fixed enum membership check. */
+/** Required string from a fixed set. The error names the set, never the
+ *  value it refused. */
 export function reqOneOf<T extends string>(
   o: globalThis.Record<string, unknown>,
   key: string,
@@ -1301,14 +1335,15 @@ export function reqOneOf<T extends string>(
 ): T {
   const v = own(o, key);
   if (typeof v !== "string" || !(vals as readonly string[]).includes(v)) {
-    fail(` + "`${path}.${key}`" + `, ` + "`expected one of ${vals.join(\"|\")}, got ${globalThis.JSON.stringify(v)}`" + `);
+    fail(` + "`${path}.${key}`" + `, ` + "`expected one of ${vals.join(\"|\")}`" + `);
   }
   return v as T;
 }
 
-/** Decodes an array of T using the given per-element decoder. The
- *  per-element path is the parent path + "[i]" so error messages
- *  locate the offending entry. */
+/** Decodes an array of T using the given per-element decoder. A
+ *  TypeError decode throws is thrown again with the entry's path, the
+ *  parent path + "[i]", before its message, which must name a place and
+ *  never the input's own text, as every generated decoder's does. */
 export function decodeArray<T>(v: unknown, decode: Decoder<T>, path = "$"): T[] {
   const arr = asArray(v, path);
   return arr.map((el, i) => {
@@ -1324,8 +1359,9 @@ export function decodeArray<T>(v: unknown, decode: Decoder<T>, path = "$"): T[] 
 }
 
 /** Decodes a Record<string, T> by iterating own keys and applying
- *  decode to each value. Error messages include the key. Every key,
- *  "__proto__" included, becomes an own property. */
+ *  decode to each value, as decodeArray does an entry. A key is input,
+ *  so the error path names it [*]. Every key, "__proto__" included,
+ *  becomes an own property. */
 export function decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): globalThis.Record<string, T> {
   const o = asObject(v, path);
   return globalThis.Object.fromEntries(
@@ -1334,7 +1370,7 @@ export function decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): glo
         return [k, decode(val)];
       } catch (e) {
         if (e instanceof globalThis.TypeError) {
-          throw new globalThis.TypeError(` + "`${path}.${k}: ${e.message}`" + `, { cause: e });
+          throw new globalThis.TypeError(` + "`${path}[*]: ${e.message}`" + `, { cause: e });
         }
         throw e;
       }
@@ -1345,7 +1381,7 @@ export function decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): glo
 /** Checks v is an integer from lo to hi. */
 export function checkRange(v: number, lo: number, hi: number, path = "$"): number {
   if (!globalThis.Number.isSafeInteger(v) || v < lo || v > hi) {
-    fail(path, ` + "`expected an integer from ${globalThis.String(lo)} to ${globalThis.String(hi)}, got ${globalThis.String(v)}`" + `);
+    fail(path, ` + "`expected an integer from ${globalThis.String(lo)} to ${globalThis.String(hi)}`" + `);
   }
   return v;
 }
@@ -1379,22 +1415,29 @@ export function checkPattern<T extends string>(s: T, pattern: string, path = "$"
 
 /** Checks s, decimal text checkPattern already matched, names an integer
  *  from lo to hi, given as decimal text: a 64-bit integer passes the
- *  numbers a JavaScript number holds exactly. */
+ *  numbers a JavaScript number holds exactly. Text BigInt cannot read
+ *  fails with a fixed message, since BigInt's own quotes the text. */
 export function checkDecimal<T extends string>(s: T, lo: string, hi: string, path = "$"): T {
-  const n = globalThis.BigInt(s);
+  let n: bigint;
+  try {
+    n = globalThis.BigInt(s);
+  } catch {
+    fail(path, "expected decimal integer text");
+  }
   if (n < globalThis.BigInt(lo) || n > globalThis.BigInt(hi)) {
-    fail(path, ` + "`expected an integer from ${lo} to ${hi}, got ${s}`" + `);
+    fail(path, ` + "`expected an integer from ${lo} to ${hi}`" + `);
   }
   return s;
 }
 
 /** Checks each of o's keys matches pattern and names an integer from lo
  *  to hi, given as decimal text, and that no two keys name one integer,
- *  which encoding/json would read into one entry ("0" and "-0"). */
+ *  which encoding/json would read into one entry ("0" and "-0"). A key
+ *  is input, so the error path names it [*]. */
 export function checkKeys<T extends object>(o: T, pattern: string, lo: string, hi: string, path = "$"): T {
   const seen = new globalThis.Set<bigint>();
   for (const k of globalThis.Object.keys(o)) {
-    const at = ` + "`${path}.${k}`" + `;
+    const at = ` + "`${path}[*]`" + `;
     const n = globalThis.BigInt(checkDecimal(checkPattern(k, pattern, at), lo, hi, at));
     // Generated decoders validate canonical decimal keys above, so distinct
     // keys name distinct integers; a hand-written decoder may pass a looser
@@ -1425,5 +1468,30 @@ export function checkUnique<A extends readonly unknown[]>(a: A, path = "$"): A {
     seen.add(v);
   });
   return a;
+}
+`
+
+// instantValidators are the validators module's instant checks, which
+// generateValidators adds when a time.Time crosses.
+const instantValidators = `
+/** Checks s is an instant as a Go server writes it, the text parseInstant
+ *  reads (httpwire's PatternInstant), and returns s whole, every fraction
+ *  digit kept. */
+export function checkInstant<T extends string>(s: T, path = "$"): T {
+  try {
+    parseInstant(s);
+  } catch {
+    fail(path, "expected an RFC 3339 date-time as a Go server writes it");
+  }
+  return s;
+}
+
+/** Checks each of o's keys is an instant (checkInstant). A key is input,
+ *  so the error path names it [*]. */
+export function checkInstantKeys<T extends object>(o: T, path = "$"): T {
+  for (const k of globalThis.Object.keys(o)) {
+    checkInstant(k, ` + "`${path}[*]`" + `);
+  }
+  return o;
 }
 `

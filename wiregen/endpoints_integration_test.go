@@ -231,7 +231,7 @@ func TestClientAgainstTransport(t *testing.T) {
 		`rows [["admin.users",[200]],["events.stream",[200]],["events.wait",[200,204]],["items.delete",[204]],["items.get",[200]],["items.poster",[200]],` +
 			`["items.thumbnail",[200,204]],["list.holders",[200]],["list.items",[200]],["oidc.callback",[302]],["start.job",[202]],["users.register",[201,200]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
-		`frame.unknown "unknown event \"nope\""`,
+		`frame.unknown "$.event: unknown event name"`,
 		`frame.bad "$.tick.at: expected number, got string"`,
 		"",
 	}, "\n")

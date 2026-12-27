@@ -549,7 +549,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	case kindBytes:
 		return map[string]any{kwType: schemaString, kwEncoding: "base64"}
 	case kindTime:
-		return map[string]any{kwType: schemaString, kwFormat: "date-time"}
+		s = map[string]any{kwType: schemaString, kwFormat: "date-time"}
 	case kindSlice:
 		s = map[string]any{kwType: schemaArray, kwItems: b.elemSchema(f.Elem, d)}
 	case kindMap:
@@ -557,10 +557,13 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 			return b.ref(f.Ref, d)
 		}
 		s = map[string]any{kwType: schemaObject, kwAddlProps: b.elemSchema(f.Elem, d)}
-		if r := f.KeyRange; r != nil {
+		switch {
+		case f.KeyRange != nil:
 			// encoding/json writes an integer key as its decimal text, and
 			// reads back only that.
 			s["propertyNames"] = map[string]any{kwPattern: f.KeyPattern}
+		case f.instantKeys():
+			s["propertyNames"] = b.valueSchema(f.KeyText, d)
 		}
 	default:
 		s = map[string]any{kwType: scalarTypes[f.Kind]}

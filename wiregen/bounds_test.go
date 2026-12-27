@@ -107,7 +107,7 @@ func TestBoundsByMethod(t *testing.T) {
 			{"no files", body(), "expected 1 to 3 items, got 0"},
 			{"null files", strings.Replace(body("a"), `"files":["a"]`, `"files":null`, 1), "$.create.files: expected array, got null"},
 			{"four files", body("a", "b", "c", "d"), "expected 1 to 3 items, got 4"},
-			{"limit over", strings.Replace(body("a"), `"limit":1`, `"limit":501`, 1), "expected an integer from 1 to 500, got 501"},
+			{"limit over", strings.Replace(body("a"), `"limit":1`, `"limit":501`, 1), "expected an integer from 1 to 500"},
 			{"limit fraction", strings.Replace(body("a"), `"limit":1`, `"limit":1.5`, 1), "expected an integer from 1 to 500"},
 		}
 		bodies := make([]string, 0, len(cases))

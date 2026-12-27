@@ -38,8 +38,8 @@ console.log("ok " + JSON.stringify(decodeSettings(JSON.parse('{"theme":"dark","n
 		`ok {}`,
 		`ok {}`,
 		`refused $.labels: expected object, got array`,
-		`refused $.labels.a: $.item.name: expected string, got undefined`,
-		`refused $.labels.a: $.item: expected object, got null`,
+		`refused $.labels[*]: $.item.name: expected string, got undefined`,
+		`refused $.labels[*]: $.item: expected object, got null`,
 		`ok {"theme":"dark","n":[1]}`,
 		"",
 	}, "\n")

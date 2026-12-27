@@ -18,7 +18,9 @@ import (
 // httpwire's binder reads, each fit to the form the value crosses in; the
 // schema keywords and the generated validator checks read them. pattern is
 // never an app's: only the ,string option sets it, to one of httpwire's
-// fixed patterns.
+// fixed patterns. instant marks a time.Time's text, which declares no rule:
+// httpwire.PatternInstant within httpwire.MaxInstantBytes, which the
+// validators read with parseInstant.
 type bounds struct {
 	// decimal is a ,string integer's lowest and highest value as decimal
 	// text, which a uint64's top needs; nil for any other field.
@@ -34,6 +36,7 @@ type bounds struct {
 	// unique marks a set: Set() true, whose order and repeats carry no
 	// meaning, so the binder sorts and deduplicates it.
 	unique  bool
+	instant bool
 	members int64
 }
 
@@ -440,6 +443,9 @@ func (b *bounds) addKeywords(s map[string]any) {
 	if b.pattern != "" {
 		s[kwPattern] = b.pattern
 	}
+	if b.instant {
+		s["maxLength"], s[kwPattern] = httpwire.MaxInstantBytes, httpwire.PatternInstant
+	}
 	if b.hasCount {
 		s["minItems"], s["maxItems"] = b.minItems, b.maxItems
 	}
@@ -465,10 +471,14 @@ func setMembersRefusal(elem types.Type) string {
 	return ""
 }
 
-// checkedBounds is the bounds the schema and the decoder check: an integer's
-// declared Range narrowed to its IntRange, or that range when it declares
-// none. Every other field's Bounds is returned as is.
+// checkedBounds is the bounds the schema and the decoder check: a
+// time.Time's instant text, and an integer's declared Range narrowed to its
+// IntRange, or that range when it declares none. Every other field's Bounds
+// is returned as is.
 func (fi *fieldInfo) checkedBounds() *bounds {
+	if fi.Kind == kindTime {
+		return &bounds{instant: true}
+	}
 	r := fi.IntRange
 	if r == nil || (fi.Kind != kindInt && fi.Kind != kindUint) {
 		return fi.Bounds
@@ -565,6 +575,10 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 		used.helper("checkPattern")
 		expr = "checkPattern(" + expr + ", " + jsString(b.pattern) + ", " + path + ")"
 	}
+	if b.instant {
+		used.helper("checkInstant")
+		expr = "checkInstant(" + expr + ", " + path + ")"
+	}
 	if b.decimal != nil {
 		used.helper("checkDecimal")
 		expr = "checkDecimal(" + expr + ", \"" + b.decimal[0] + "\", \"" + b.decimal[1] + "\", " + path + ")"
@@ -584,9 +598,13 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 // encoding/json decodes null to an empty collection, below a lower bound.
 func (b *bounds) refusesNull() bool { return b != nil && b.hasCount && b.minItems >= 1 }
 
-// keyCheck wraps expr, fi's decoded map, in the check of its integer keys,
-// at path; expr as is for a map whose keys are strings.
+// keyCheck wraps expr, fi's decoded map, in the check of its integer or
+// instant keys, at path; expr as is for a map whose keys are strings.
 func (fi *fieldInfo) keyCheck(expr, path string, used *usedIdents) string {
+	if fi.instantKeys() {
+		used.helper("checkInstantKeys")
+		return "checkInstantKeys(" + expr + ", " + path + ")"
+	}
 	r := fi.KeyRange
 	if r == nil {
 		return expr
@@ -594,3 +612,11 @@ func (fi *fieldInfo) keyCheck(expr, path string, used *usedIdents) string {
 	used.helper("checkKeys")
 	return "checkKeys(" + expr + ", " + jsString(fi.KeyPattern) + ", \"" + r[0] + "\", \"" + r[1] + "\", " + path + ")"
 }
+
+// keysChecked reports whether fi is a map whose keys' names a check reads:
+// integer keys or instant keys.
+func (fi *fieldInfo) keysChecked() bool { return fi.KeyRange != nil || fi.instantKeys() }
+
+// instantKeys reports whether fi is a map keyed by time.Time, whose names
+// are instants.
+func (fi *fieldInfo) instantKeys() bool { return fi.KeyText != nil && fi.KeyText.Kind == kindTime }

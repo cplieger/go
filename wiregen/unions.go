@@ -622,7 +622,7 @@ func (e *astEngine) typedPayload(raw *fieldInfo, pt Type) *fieldInfo {
 		// A registered named map is referenced as one, its Elem nil.
 		f.Kind = kindMap
 	}
-	f.Elem, f.Bounds, f.Refusals, f.InRefusals = nil, nil, nil, nil
+	f.Elem, f.Bounds, f.Refusals, f.InRefusals, f.OutRefusals = nil, nil, nil, nil, nil
 	// A json.RawMessage can be null twice over: encoding/json writes its nil
 	// as null, which an omit option drops, and writes bytes holding null, such
 	// as a request null decoded into it, which no omit option sees. The nil is
@@ -823,10 +823,7 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 		}
 		w.WriteString("    }\n")
 	}
-	w.WriteString("    default:\n")
-	// A double-quoted literal, not a template: path and the tag are escaped
-	// for double quotes only, so a backtick or "${" in an override stays data.
-	w.WriteString("      throw new globalThis.TypeError(\"" + path + ": unknown " + tsStringLiteral(ti.Union.tag) + " \" + globalThis.String(tag as unknown));\n")
+	// No default: reqOneOf refused every tag no case names.
 	w.WriteString("  }\n")
 	w.WriteString("};\n\n")
 }

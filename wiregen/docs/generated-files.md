@@ -67,7 +67,9 @@ The library's ordinary `go test` then fails when its fixture table and its commi
 
 The decoders import their checks by name from `validators.gen.ts`, which wiregen writes on every run, so it always matches the decoders and you never edit it. Your own hand-written decoders may import and build on the same helpers.
 
-A failed check throws a `TypeError` whose message starts with the JSON path, such as `$.user.id: expected number, got string`. `decodeArray` and `decodeRecord` add the element index or key to the path. The module exports:
+A failed check throws a `TypeError` whose message starts with the JSON path, such as `$.user.id: expected number, got string`. It names where the check failed, the schema's own members or bounds and the type it found. It never names the input's own text: a refused enum value, union tag, event name, number, status or key is left out.
+
+`decodeArray` adds the element's index to the path, and `decodeRecord` adds `[*]`, since a key is input. Each passes on the message its decoder throws, so a decoder of your own that they run must name a place and never the value it refused. The module exports:
 
 - `type Decoder<T> = (v: unknown) => T`
 - `own(o: globalThis.Record<string, unknown>, key: string): unknown`, reading only an own property, so an inherited `constructor` or `toString` reads as `undefined`
@@ -80,6 +82,8 @@ A failed check throws a `TypeError` whose message starts with the JSON path, suc
 - `decodeArray<T>(v: unknown, decode: Decoder<T>, path = "$"): T[]`
 - `decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): globalThis.Record<string, T>`, whose every key, `__proto__` included, is an own property
 - `checkRange(v: number, lo, hi, path = "$")`, `checkBytes(s: string, lo, hi, path = "$")`, `checkPattern(s: string, pattern, path = "$")`, `checkDecimal(s: string, lo: string, hi: string, path = "$")`, `checkKeys(o: object, pattern, lo: string, hi: string, path = "$")` `checkCount(a: readonly T[], lo, hi, path = "$")` and `checkUnique(a: readonly T[], path = "$")`, each returning its value or throwing. `checkDecimal` and `checkKeys` take their bounds as decimal text, so a 64-bit bound is exact; `checkKeys` also refuses two keys naming one integer, such as `"0"` and `"-0"`
+- `checkInstant(s: string, path = "$")`, which holds a `time.Time`'s text to what `parseInstant` from `@cplieger/httpwire` reads and returns the text whole, every fraction digit kept
+- `checkInstantKeys(o: object, path = "$")`, which holds each of `o`'s keys to the same and returns `o`. The module holds these two, and its import of `@cplieger/httpwire`, only when a `time.Time` crosses in the registry, so its decoders then need that package. The client imports it too when a row takes an `If-Match`
 
 ## Events module
 

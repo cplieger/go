@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,17 +28,22 @@ const hooksFile = "hooks.mjs"
 
 // tsResolveHooks lets node run TS sources whose imports name the .js file
 // tsc emits, as @cplieger/httpwire's and the generated client's do: a
-// missing .js specifier resolves to its .ts file. Node refuses to strip the
-// types of a file under node_modules
+// missing .js specifier resolves to its .ts file. A project with no
+// installed @cplieger/httpwire, which generated validators import when a
+// time.Time crosses, reads the repository's own (httpwireSource). Node
+// refuses to strip the types of a file under node_modules
 // (https://nodejs.org/api/typescript.html#type-stripping-in-dependencies),
 // where the installed package's sources sit, so the load hook strips them.
-const tsResolveHooks = `import { registerHooks, stripTypeScriptTypes } from "node:module";
+var tsResolveHooks = `import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { readFileSync } from "node:fs";
 registerHooks({
   resolve(specifier, context, nextResolve) {
     try {
       return nextResolve(specifier, context);
     } catch (err) {
+      if (err?.code === "ERR_MODULE_NOT_FOUND" && specifier === "@cplieger/httpwire") {
+        return nextResolve(` + strconv.Quote(httpwireSource()) + `, context);
+      }
       if (err?.code !== "ERR_MODULE_NOT_FOUND" || !specifier.endsWith(".js")) {
         throw err;
       }
@@ -52,6 +59,17 @@ registerHooks({
   },
 });
 `
+
+// httpwireSource is the file URL of this repository's own @cplieger/httpwire
+// source entry, which the unit tests' resolve hook loads in place of the
+// package. The integration tests run the npm release _ts installs.
+func httpwireSource() string {
+	abs, err := filepath.Abs(filepath.Join("..", "httpwire", "web", "src", "index.ts"))
+	if err != nil {
+		panic(err)
+	}
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
+}
 
 // transportFiles are the testdata transports a test writes into a project.
 var transportFiles = []string{"api-client.ts", "fetch-client.ts"}
