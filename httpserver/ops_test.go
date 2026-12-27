@@ -987,23 +987,6 @@ func TestListenOpsEmptyHostsStillChecks(t *testing.T) {
 	}
 }
 
-// ownIPv4 is one of this host's non-loopback IPv4 addresses, skipping the
-// test when it has none.
-func ownIPv4(t *testing.T) string {
-	t.Helper()
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Skipf("no interface addresses: %v", err)
-	}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && n.IP.To4() != nil {
-			return n.IP.String()
-		}
-	}
-	t.Skip("this host has no non-loopback IPv4 address")
-	return ""
-}
-
 // opsMarker is a credential a miswired setting left in a cancellation cause,
 // the shape no message and no log line may carry.
 const opsMarker = "hunter2-cred-7f3a91"
