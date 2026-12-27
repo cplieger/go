@@ -26,7 +26,13 @@ const scratchName = "scratch"
 // go on. It holds every table. Rows of the tables in [Part.NoBackup] are left
 // out, and columns in [Part.Secret] are NULL. The file has its name only when it
 // is whole, checked and on the disk, and its folder has to exist.
-func (d *DB) Backup(ctx context.Context, to string) (err error) {
+func (d *DB) Backup(ctx context.Context, to string) error { return d.BackupWith(ctx, to, nil) }
+
+// BackupWith is [DB.Backup] with a word about the backup in it, for [Look]. about
+// is called with the path of the finished copy, and with q to read it, before the
+// backup has its name. The copy has nothing in it that stays out. An error of
+// about ends the backup, and nothing is left of it.
+func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.Context, path string, q Queryer) (string, error)) (err error) {
 	if !filepath.IsAbs(to) {
 		return errors.New("sqlitestore: a backup needs an absolute path")
 	}
@@ -60,11 +66,25 @@ func (d *DB) Backup(ctx context.Context, to string) (err error) {
 		// Written anew, so that no page of a row taken out is left in it.
 		func() error { return copyInto(ctx, all, scratch, wanted) },
 		func() error { return remove(all) }, // its room is needed
+		func() error { return putAbout(ctx, wanted, about) },
 		func() error { return whole(ctx, wanted, scratch) },
 		func() error { return copyFile(wanted, there) },
 		func() error { return rename(there, to) },
 		func() error { return syncFolder(filepath.Dir(to)) },
 	)
+}
+
+func putAbout(ctx context.Context, p string, about func(ctx context.Context, path string, q Queryer) (string, error)) error {
+	if about == nil {
+		return nil
+	}
+	return with(ctx, p, scratch, func(c *conn) error {
+		text, err := about(ctx, p, c)
+		if err != nil {
+			return err
+		}
+		return c.do(ctx, "create table sqlitestore_about(text text not null) strict; insert into sqlitestore_about values(?1)", text)
+	})
 }
 
 // with opens a file, runs do and closes it.
@@ -376,6 +396,7 @@ func (s *Set) takeOver(ctx context.Context, f File, today string, known bool) er
 		return inOrder(
 			func() error { return sound(ctx, c) },
 			func() error { return raise(ctx, c, before) }, // a step can add rows
+			func() error { return c.do(ctx, "drop table if exists sqlitestore_about") },
 			func() error { return s.run(ctx, c, f, h, false) },
 			func() error { return raise(ctx, c, before) }, // and tables
 			func() error { return refill(ctx, c) },
@@ -486,18 +507,4 @@ func (s *Set) besideToday(ctx context.Context, old *conn, tx *Tx, do hook) error
 		return fmt.Errorf("%w: %w", ErrToday, e)
 	}
 	return err
-}
-
-// LeavesOut says what a backup leaves out of a table: all its rows, or the values
-// of some columns. It is for a library that writes rows elsewhere.
-func (d *DB) LeavesOut(table string) (rows bool, columns []string) {
-	for _, p := range d.parts {
-		rows = rows || slices.Contains(p.NoBackup, table)
-		for _, s := range p.Secret {
-			if t, col, _ := strings.Cut(s, "."); t == table {
-				columns = append(columns, col)
-			}
-		}
-	}
-	return rows, columns
 }
