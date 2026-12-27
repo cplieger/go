@@ -32,4 +32,4 @@ Use `Part.Restored` for what only today's file has: keys to other services, or w
 
 When the file of today is damaged, or has not gone through the steps of this version, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on.
 
-A power cut during `Restore` leaves the old files or the new ones, never one of each.
+When `Restore` returns an error, the old files are in place. A power cut during `Restore` leaves the old files or the new ones, never one of each. If the disk also fails while the old files are put back, the next start leaves all files old or all files new.

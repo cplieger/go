@@ -154,10 +154,13 @@ func publish(from, to string) error {
 	return err
 }
 
-// put writes from into the file at to, which is made when it is not there, and
-// syncs it.
+// put writes from into a new file at to and syncs it. One that is there goes first:
+// when the sync of its folder has failed, no later one makes its name certain.
 func put(from io.Reader, to string) error {
-	f, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err := remove(to); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return plain(err)
 	}
@@ -215,14 +218,16 @@ func markIn(f io.ReaderAt) (int64, error) {
 // sync the system can show bytes that never reached the disk, and SQLite would
 // take them for saved.
 func freshLog(p string) error {
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
+	st, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && st.Size() == 0 { // that it is empty has to be certain too
+		return emptyLog(p)
+	}
 	if err != nil {
 		return plain(err)
 	}
-	st, err := f.Stat()
-	if err == nil && st.Size() == 0 { // that it is empty has to be certain too
-		_, err = f.WriteAt(make([]byte, 512), 0)
-		err = errors.Join(plain(err), plain(f.Sync()), plain(f.Truncate(0)))
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		return plain(err)
 	}
 	buf := make([]byte, 1<<20)
 	for at := int64(0); err == nil && at < st.Size(); at += int64(len(buf)) {
@@ -235,7 +240,7 @@ func freshLog(p string) error {
 	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
 }
 
-// emptyLog throws away what the log holds.
+// emptyLog puts an empty log in the place of what is there.
 func emptyLog(p string) error { return put(eof{}, p) }
 
 type eof struct{}

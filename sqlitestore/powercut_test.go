@@ -352,7 +352,8 @@ func record(t *testing.T, job, dir string, from int, inject ...string) (*recordi
 	if err := r.same(top); err != nil {
 		t.Fatalf("%s: %v\n%s", job, err, said.String())
 	}
-	if runErr != nil && job != "saves" && job != "beside" {
+	asKilled := (job == "saves" || job == "beside") && runErr != nil && strings.Contains(runErr.Error(), "killed")
+	if runErr != nil && !asKilled {
 		return r, fmt.Errorf("%w: %s", runErr, said.String())
 	}
 	return r, nil
@@ -703,7 +704,7 @@ func TestPowerCut_back(t *testing.T) {
 // for, whatever a later one answers.
 func TestPowerCut_failingDisk(t *testing.T) {
 	needsStrace(t)
-	for _, job := range []string{"create", "saves", "update", "back", "backup", "restore"} {
+	for _, job := range []string{"create", "saves", "moved", "update", "back", "backup", "restore"} {
 		for _, fault := range []string{"fsync:error=EIO", "fdatasync:error=EIO", "pwrite64:error=ENOSPC", "pwrite64:error=EIO", "ftruncate:error=EIO", "write:error=ENOSPC", "renameat:error=EIO", "unlinkat:error=EIO"} {
 			t.Run(job+"/"+fault, func(t *testing.T) { failing(t, job, fault, "") })
 		}
@@ -742,8 +743,23 @@ func failing(t *testing.T, job, fault, lasts string) {
 		if job == "restore" {
 			further(t, dir, n)
 		}
-		r, err := record(t, job, dir, n, fmt.Sprint(fault, ":when=", nth, lasts))
+		does := job
+		if job == "moved" { // after an orderly end, and without the logs
+			does = "saves"
+			closed(t, open(t, version(dir, 1)))
+			logs, err := filepath.Glob(filepath.Join(dir, "*.db-wal"))
+			for _, p := range logs {
+				err = errors.Join(err, os.Remove(p))
+			}
+			if err != nil || len(logs) != 2 {
+				t.Fatal("the logs left behind:", logs, err)
+			}
+		}
+		r, err := record(t, does, dir, n, fmt.Sprint(fault, ":when=", nth, lasts))
 		if r.hit == 0 {
+			if err != nil {
+				t.Errorf("without a failing call: %v", err)
+			}
 			break
 		}
 		// The fault can hit a write of Go's own runtime, which ends the program.

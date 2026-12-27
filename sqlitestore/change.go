@@ -75,18 +75,22 @@ func (s *Set) change(files []changed, do func() error) error {
 	if err != nil { // no file was touched
 		return errors.Join(err, s.disarm())
 	}
-	if err = do(); err == nil {
-		err = syncPath(s.c.Dir)
-	}
-	if err != nil {
-		return errors.Join(err, s.undo())
-	}
-	return inOrder(
+	err = inOrder(
+		do,
+		func() error { return syncPath(s.c.Dir) },
 		func() error { return put(bytes.NewReader(list[1:]), s.in(nextName, listName)) },
 		func() error { return syncPath(s.in(nextName)) },
-		s.disarm,
-		s.keep,
+		func() error { return s.turn(off) },
 	)
+	if err != nil {
+		return errors.Join(err, s.putBack(files))
+	}
+	// It is done, and the next start does what is left. An error here would have a
+	// person do it again, and the copies would be of what is new.
+	if err := inOrder(s.unmark, s.keep); err != nil {
+		s.c.Logger.Warn("sqlitestore.before.not_kept_yet", "error", err)
+	}
+	return nil
 }
 
 // copy copies a file with its log. The log is empty, except beside a bad file.
@@ -126,15 +130,14 @@ func (s *Set) disarm() error {
 	if here, err := exists(s.in(markName)); err != nil || !here {
 		return err
 	}
-	return inOrder(
-		func() error { return s.turn(off) },
-		func() error { return remove(s.in(markName)) },
-		func() error { return syncPath(s.c.Dir) },
-	)
+	return inOrder(func() error { return s.turn(off) }, s.unmark)
 }
 
-// undo puts the copies back when a change was cut short. Doing it twice changes
-// nothing.
+func (s *Set) unmark() error {
+	return inOrder(func() error { return remove(s.in(markName)) }, func() error { return syncPath(s.c.Dir) })
+}
+
+// undo ends a change that was cut short.
 func (s *Set) undo() error {
 	files, err := readList(s.in(markName))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -143,11 +146,18 @@ func (s *Set) undo() error {
 	if err != nil {
 		return err
 	}
-	if len(files) > 0 {
-		// The system can show a mark whose sync has failed.
-		if err := s.turn(holds); err != nil {
-			return err
-		}
+	if len(files) == 0 { // no file was touched, or all is done
+		return s.disarm()
+	}
+	return s.putBack(files)
+}
+
+// putBack puts the copies in the place of the files. Doing it twice changes
+// nothing.
+func (s *Set) putBack(files []changed) error {
+	// The system can show a mark whose sync has failed.
+	if err := s.turn(holds); err != nil {
+		return err
 	}
 	for _, f := range files { // all of them, before the first is touched
 		if here, err := exists(s.in(nextName, f.Name+".db")); err != nil || !here && !f.New {
@@ -161,17 +171,10 @@ func (s *Set) undo() error {
 	}
 	return inOrder(
 		func() error { return syncPath(s.c.Dir) },
-		func() error {
-			if len(files) == 0 { // done, only the mark was left
-				return nil
-			}
-			// These copies are no state to go back to, and must not become one when
-			// the list comes back.
-			return inOrder(
-				func() error { return remove(s.in(nextName, listName)) },
-				func() error { return syncPath(s.in(nextName)) },
-			)
-		},
+		// These copies are no state to go back to, and must not become one when the
+		// list comes back.
+		func() error { return remove(s.in(nextName, listName)) },
+		func() error { return syncPath(s.in(nextName)) },
 		s.disarm,
 	)
 }
@@ -354,6 +357,9 @@ func (s *Set) settled(ctx context.Context, name string) (here bool, bad, err err
 // into it. Only a person can know that it is no copy of a running app. A log has
 // to come along when a file is moved. The store is closed while Confirm runs.
 func Confirm(ctx context.Context, c Config, name string) error {
+	if !slices.ContainsFunc(c.Files, func(f File) bool { return f.Name == name }) {
+		return fmt.Errorf("sqlitestore: no file %q in this store", name)
+	}
 	s, err := take(ctx, c, false)
 	if err != nil {
 		return err
