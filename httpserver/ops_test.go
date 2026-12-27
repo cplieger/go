@@ -323,7 +323,7 @@ func TestListenOpsTimeouts(t *testing.T) {
 
 func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 	c := opsConfig("127.0.0.1:0")
-	c.Hosts = []string{"ops.example", "192.0.2.10"}
+	c.Hosts = []string{"ops.example"}
 	o := listenOps(t, c)
 	stop := runOps(t, o)
 	addr := o.Addr().String()
@@ -342,8 +342,8 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 		"readyz by HEAD":            {method: http.MethodHead, path: "/readyz", status: 200},
 		"metrics by HEAD":           {method: http.MethodHead, path: "/metrics", status: 200},
 		"a configured host":         {method: http.MethodGet, path: "/metrics", host: "ops.example:" + port, status: 200, body: "metrics page"},
-		"a configured IP literal":   {method: http.MethodGet, path: "/metrics", host: "192.0.2.10:" + port, status: 200, body: "metrics page"},
-		"an unlisted IP literal":    {method: http.MethodGet, path: "/metrics", host: "198.51.100.7", status: 403, code: "host_not_allowed"},
+		"an IP address":             {method: http.MethodGet, path: "/metrics", host: "198.51.100.7", status: 200, body: "metrics page"},
+		"a name without a dot":      {method: http.MethodGet, path: "/metrics", host: "exporter:" + port, status: 200, body: "metrics page"},
 		"localhost from loopback":   {method: http.MethodGet, path: "/healthz", host: "localhost:" + port, status: 200, body: "healthy"},
 		"::1 from loopback":         {method: http.MethodGet, path: "/healthz", host: "[::1]:" + port, status: 200, body: "healthy"},
 		"a foreign host":            {method: http.MethodGet, path: "/healthz", host: "rebind.example", status: 403, code: "host_not_allowed"},
@@ -957,8 +957,9 @@ func declNames(d ast.Decl) []string {
 	return nil
 }
 
-// An ops listener with no Hosts still checks Host, whether Hosts is nil or
-// empty: it refuses a name and an IP literal, and answers a loopback probe.
+// An ops listener with no Hosts, nil or empty, answers what reaches it on a
+// machine or a container network, an IP address or a name without a dot, and
+// refuses every name with one, which is all a rebinding page can stand under.
 func TestListenOpsEmptyHostsStillChecks(t *testing.T) {
 	for name, hosts := range map[string][]string{"nil": nil, "empty": {}, "blank": {" "}} {
 		t.Run(name, func(t *testing.T) {
@@ -968,10 +969,18 @@ func TestListenOpsEmptyHostsStillChecks(t *testing.T) {
 			stop := runOps(t, o)
 			addr := o.Addr().String()
 			_, port, _ := net.SplitHostPort(addr)
-			wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
-			wantOpsAnswer(t, addr, "192.0.2.10", http.StatusForbidden)
-			wantOpsAnswer(t, addr, "localhost:"+port, http.StatusOK)
-			wantOpsAnswer(t, addr, "127.0.0.1", http.StatusOK)
+			for _, host := range []string{
+				"localhost:" + port, "127.0.0.1", "192.0.2.10", "192.0.2.10:" + port, "[2001:db8::1]", "[2001:db8::1]:" + port,
+				"[fe80::1%25eth0]:" + port, "exporter", "exporter:" + port, "my_app-1:" + port, "EXPORTER",
+			} {
+				wantOpsAnswer(t, addr, host, http.StatusOK)
+			}
+			for _, host := range []string{
+				"rebind.example", "rebind.example:" + port, "rebind.example.", "exporter.monitoring.svc:" + port, "exporter.", "exporter.:" + port,
+				"192.0.2.10.rebind.example", "0300.0.2.10", "3221225994", "exporter:99999", "2001:db8::1",
+			} {
+				wantOpsAnswer(t, addr, host, http.StatusForbidden)
+			}
 			_ = stop()
 		})
 	}

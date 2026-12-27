@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## The ops listener answers addresses and names without a dot
+
+The ops listener now answers every IP address and every name without a dot, such as `exporter:9095`, with nothing in `OpsConfig.Hosts` or `OpsConfig.HostPolicy`. Before, it refused them unless they were listed or the request came from the host itself, so a Kubernetes probe and a scraper with a container's name got 403. A name with a dot still needs its entry ([The ops listener's host check](server.md#the-ops-listeners-host-check)). If your app relied on the old answer:
+
+1. Rewrite any test that expects 403 `host_not_allowed` from the ops listener for an address or a name without a dot. Use a name with a dot, such as `rebind.example`.
+2. Remove the text that tells the operator to list such an address or name for the ops listener. An entry that is there stays harmless. Keep it where the same setting also serves a product port.
+3. If the port must stay closed to another machine, bind `Addr` to `127.0.0.1` or publish it on no other network. A `Host` check never did that, since a program sends any `Host` it likes.
+4. Drop `WithDirectHosts(true)` and `WithLoopbackExempt(true)` from a policy that only `OpsConfig.HostPolicy` returns. They change nothing there.
+
 ## httpserver builds for Linux only
 
 httpserver supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
