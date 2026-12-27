@@ -53,6 +53,18 @@ items, err := httpclient.Do(ctx, func(ctx context.Context) ([]Item, error) {
 }, httpclient.WithMaxAttempts(4), httpclient.WithLabel("fetch items"))
 ```
 
+Read the address of a server from a setting:
+
+```go
+base, err := httpclient.ParseBaseURL(setting, httpclient.AllowPlaintext()) // http and https
+if err != nil {
+    return err // says what to change, never shows the address
+}
+url := base.JoinPath("api", "v3", "series").String()
+```
+
+[Addresses from a setting](docs/base-addresses.md) lists what it refuses.
+
 Turn a response status into an error. Only a 2xx returns nil:
 
 ```go
@@ -75,6 +87,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Backoff and Retry-After: `JitteredBackoff`, `SafeDouble`, `SleepCtx`, `ParseRetryAfter` with its 60-second `RetryAfterCap`, and `ParseRetryAfterResponse`, which keeps the raw value.
 - Classification: `IsTransient`, `Permanent` and `IsPermanent`, `MarkTransient`, `AttemptTimeout` and `IsAttemptTimeout`, `IsRetryableStatus`, `CauseOf` with its `Cause` names, the `Transient` and `RetryAfterHint` interfaces.
 - Status and errors: `CheckStatus`, the `StatusError` type with its `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` sentinels, and the `ResponseTooLargeError` type.
+- Addresses from a setting: `ParseBaseURL` with its option `AllowPlaintext` and its `BaseURLError`, whose `Reason` is a `BaseURLReason`.
 - Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, `WithSchemes` and `WithNext` among them, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
 - Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`.
 - TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate. `CertPool` builds the same roots for the `RootCAs` of a `tls.Config` of your own. `ReadCAFile` reads the CA file a setting names, with errors that never show its path. The `certtest` package makes CA certificates for tests.

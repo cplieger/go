@@ -1,0 +1,118 @@
+package httpclient_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/httpclient/v2"
+)
+
+func TestParseBaseURL(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"https://nas.example":                  "https://nas.example",
+		"https://nas.example/":                 "https://nas.example",
+		"HTTPS://NAS.Example:443/":             "https://nas.example",
+		"http://nas.example:80":                "http://nas.example",
+		"http://nas.example:443":               "http://nas.example:443",
+		"http://my_sonarr:8989":                "http://my_sonarr:8989",
+		"http://192.0.2.10:8989/sonarr/":       "http://192.0.2.10:8989/sonarr",
+		"http://[2001:DB8:0::1]:8989/a/b":      "http://[2001:db8::1]:8989/a/b",
+		"http://[fe80::1%25eth0]:8989":         "http://[fe80::1%25eth0]:8989",
+		"https://nas.example/a%20b":            "https://nas.example/a%20b",
+		"https://nas.example/npm/@scope":       "https://nas.example/npm/@scope",
+		"https://xn--bcher-kva.example/Sonarr": "https://xn--bcher-kva.example/Sonarr",
+	} {
+		got, err := httpclient.ParseBaseURL(in, httpclient.AllowPlaintext())
+		if err != nil || got.String() != want {
+			t.Errorf("ParseBaseURL(%q) = %v, %v; want %s", in, got, err, want)
+			continue
+		}
+		if joined := got.JoinPath("api", "v3").String(); joined != want+"/api/v3" {
+			t.Errorf("a path joined to %q = %s, want %s/api/v3", in, joined, want)
+		}
+		if again, err := httpclient.ParseBaseURL(got.String(), httpclient.AllowPlaintext()); err != nil || *again != *got {
+			t.Errorf("ParseBaseURL of its own answer %s = %v, %v", got, again, err)
+		}
+	}
+}
+
+func TestParseBaseURLNamesTheFault(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]httpclient.BaseURLReason{
+		"":                                  httpclient.BaseURLMalformed,
+		"secret.example":                    httpclient.BaseURLMalformed,
+		"secret.example/sonarr":             httpclient.BaseURLMalformed,
+		"192.0.2.10:8989":                   httpclient.BaseURLMalformed,
+		" https://secret.example":           httpclient.BaseURLMalformed,
+		"https://secret.example\n":          httpclient.BaseURLMalformed,
+		"https://s\tecret.example":          httpclient.BaseURLMalformed,
+		"https://secr\u00e9t.example":       httpclient.BaseURLMalformed,
+		"https:secret.example":              httpclient.BaseURLMalformed,
+		"https:///secret":                   httpclient.BaseURLMalformed,
+		"https://":                          httpclient.BaseURLMalformed,
+		"https://secret.example:x":          httpclient.BaseURLMalformed,
+		`https:\\secret.example`:            httpclient.BaseURLMalformed,
+		"secret:8989":                       httpclient.BaseURLScheme,
+		"ftp://secret.example":              httpclient.BaseURLScheme,
+		"unix:///secret.sock":               httpclient.BaseURLScheme,
+		"http://secret.example":             httpclient.BaseURLPlaintext,
+		"https://bob:secret@nas.example":    httpclient.BaseURLUserInfo,
+		"https://@secret.example":           httpclient.BaseURLUserInfo,
+		"https://bob:12/secret@nas.example": httpclient.BaseURLUserInfo,
+		"https://bob:p/secret@nas.example":  httpclient.BaseURLUserInfo,
+		"https://bob:1#secret@nas.example":  httpclient.BaseURLUserInfo,
+		"https://secret.":                   httpclient.BaseURLHost,
+		"https://-secret":                   httpclient.BaseURLHost,
+		"https://secret.1":                  httpclient.BaseURLHost,
+		"https://:443":                      httpclient.BaseURLHost,
+		"https://secret.example:":           httpclient.BaseURLPort,
+		"https://secret.example:0":          httpclient.BaseURLPort,
+		"https://secret.example:0443":       httpclient.BaseURLPort,
+		"https://secret.example:65536":      httpclient.BaseURLPort,
+		"https://secret.example?":           httpclient.BaseURLQuery,
+		"https://secret.example/?apikey=1":  httpclient.BaseURLQuery,
+		"https://secret.example/#":          httpclient.BaseURLQuery,
+		"https://secret.example//":          httpclient.BaseURLPath,
+		"https://secret.example/a//b":       httpclient.BaseURLPath,
+		"https://secret.example/a/..":       httpclient.BaseURLPath,
+		"https://secret.example/./a":        httpclient.BaseURLPath,
+		"https://secret.example/%2e%2e/a":   httpclient.BaseURLPath,
+		"https://secret.example/a%2Fb":      httpclient.BaseURLPath,
+		`https://secret.example/a\b`:        httpclient.BaseURLPath,
+	} {
+		got, err := httpclient.ParseBaseURL(in)
+		refused, ok := errors.AsType[*httpclient.BaseURLError](err)
+		if !ok || got != nil || refused.Reason != want {
+			t.Errorf("ParseBaseURL(%q) = %v, %v; want the reason %s", in, got, err, want)
+			continue
+		}
+		if text := err.Error(); strings.Contains(text, "secret") || strings.HasSuffix(text, ": ") {
+			t.Errorf("ParseBaseURL(%q) says %q, want what to change without the address", in, text)
+		}
+	}
+}
+
+// FuzzParseBaseURL holds that an address it takes is one a request can be made
+// of, in one form, at the place the setting names.
+func FuzzParseBaseURL(f *testing.F) {
+	for _, s := range []string{"https://nas.example/a", "http://[::1]:80/", "https://a/%41", "https://a:1/@b/c@d", "https://A.b:0443//"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		base, err := httpclient.ParseBaseURL(raw, httpclient.AllowPlaintext())
+		if err != nil {
+			if _, ok := errors.AsType[*httpclient.BaseURLError](err); !ok || base != nil {
+				t.Fatalf("ParseBaseURL(%q) = %v, %v", raw, base, err)
+			}
+			return
+		}
+		if base.User != nil || base.Hostname() == "" || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || strings.HasSuffix(base.Path, "/") {
+			t.Fatalf("ParseBaseURL(%q) = %#v", raw, base)
+		}
+		if again, err := httpclient.ParseBaseURL(base.String(), httpclient.AllowPlaintext()); err != nil || *again != *base {
+			t.Fatalf("ParseBaseURL(%q) = %s, and of that %v, %v", raw, base, again, err)
+		}
+	})
+}

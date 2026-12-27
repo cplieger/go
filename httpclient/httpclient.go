@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/proxyrule"
+	"github.com/cplieger/go/urlform"
 )
 
 // Transient is the interface an error implements to report whether it
@@ -145,7 +146,8 @@ func (e *StatusError) RetryAfter() time.Duration {
 }
 
 // RequestOrigin returns the scheme and host of the URL [GetBytes] was given,
-// as [RedirectRefusedError].Origin is spelled, and empty for a [CheckStatus]
+// as [RedirectRefusedError].Origin is spelled, "[url withheld]" for one that
+// may hide a password in what reads as its path, and empty for a [CheckStatus]
 // answer, an error built by [NewStatusError] or a nil receiver. It is a
 // method because a field would put the caller's own host in a JSON log
 // record of the error.
@@ -192,22 +194,9 @@ func newStatusError(resp *http.Response, reqURL string) *StatusError {
 func statusErrorFor(code int, retryAfter time.Duration, reqURL string) *StatusError {
 	se := NewStatusError(code, retryAfter)
 	if reqURL != "" {
-		se.origin = boxValue(redactOrigin(reqURL))
+		se.origin = boxValue(urlform.LogOrigin(reqURL))
 	}
 	return se
-}
-
-// redactOrigin returns rawURL's origin as [originOf] serializes it, the
-// userinfo, path, query and fragment dropped, so a secret in any of them never
-// renders. It is the one rendering of a request URL this package writes to a
-// log line or an error, and it shares its serializer with
-// [RedirectRefusedError].Origin so both spell one origin one way.
-func redactOrigin(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "[unparseable url]"
-	}
-	return originOf(u)
 }
 
 // ResponseTooLargeError is returned by GetBytes when the response body exceeds

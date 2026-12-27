@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## An address that cannot be shown reads [url withheld]
+
+The log lines of `GetBytes` and `StatusError.RequestOrigin` say `[url withheld]` where they said `[unparseable url]`, and also for an address that may hide a password in what reads as its path.
+
+1. If a log query, an alert or a test looks for `[unparseable url]`, look for `[url withheld]`.
+
 ## A redirect that stays in place keeps the Host too
 
 `WithSameOrigin(true)`, `WithSameHost(true)` and `DefaultRedirectPolicy` also compare the `Host` a hop would send with the one the original request sent, and a hook cannot change what they compare with.
