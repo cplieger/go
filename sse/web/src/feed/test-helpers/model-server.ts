@@ -25,7 +25,7 @@ interface ModelRow {
 type ModelRows = Readonly<Record<ModelKind, ModelRow>>;
 
 const SIGNAL_KINDS: ReadonlySet<string> = new Set(["settings"]);
-const WIRE = "0123456789abcdef";
+const WIRE = "3.4";
 const PAGE = 2;
 const QUEUE_KEYS = ["q", "r", "s"];
 

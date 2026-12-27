@@ -14,7 +14,7 @@ var (
 	genSource = rapid.StringMatching(`[a-z][a-z0-9_]{0,31}`)
 	genKind   = rapid.StringMatching(`[a-z0-9_]{1,32}`)
 	genEpoch  = rapid.StringMatching(`[0-9a-f]{32}`)
-	genWire   = rapid.OneOf(rapid.Just(""), rapid.StringMatching(`[0-9a-f]{16}`))
+	genWire   = rapid.OneOf(rapid.Just(""), rapid.StringMatching(`[1-9][0-9]{0,5}\.(0|[1-9][0-9]{0,5})`))
 	genRev    = rapid.Uint64Range(1, MaxRev)
 )
 
