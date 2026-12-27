@@ -267,7 +267,7 @@ func (g *generator) claimIdents() (map[string]string, error) {
 	if len(g.Events) > 0 {
 		c.claim("the events module", eventsIdents...)
 	}
-	if len(g.endpoints) > 0 {
+	if g.writesClient() {
 		c.claim("the client module", clientReserved...)
 		c.claim("the client module", g.clientConstants()...)
 	}

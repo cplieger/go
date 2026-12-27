@@ -4,7 +4,7 @@ This page is for a developer whose front end calls a Go JSON API. It shows how t
 
 ## Generating from an httpwire table
 
-`Registry.Table` takes the table `httpwire.Derive` answers, the one the server's `httpwire.New` binds, so the generator and the binder read one derivation. `Generate` leaves it unchanged and turns each row into one operation and, for a `JSON` or `Raw` row, one client function:
+`Registry.Table` takes the table `httpwire.Derive` answers, the one the server's `httpwire.New` binds, so the generator and the binder read one derivation. `Generate` leaves it unchanged and turns each row into one operation and, for a `JSON` or `Raw` row, one client function. A row that its adapter admits itself (`httpwire.AdapterUse.Admits`) becomes an operation alone, and the TypeScript files leave it out ([A table's access and headers](#a-tables-access-and-headers)). A row gives:
 
 - its name, method, `Summary` and `Description` as the row states them, and its path as `table.Path(row)` answers it, the path `httpwire.New` serves (the table's `Prefix` then the row's `Path`, or a `/.well-known/` row's own `Path`); `Params`, `Query` and `Request` as the types of the row's `reflect.Type`s.
 - its successes: the row's primary, `Status` and `Response`, then each of the row's `Successes` in order. A slice response of a named element type is a JSON array of that element; a slice of pointers (`[]*T`) types, decodes and documents each element as `T` or `null`, as `encoding/json` writes a nil element.
@@ -12,7 +12,7 @@ This page is for a developer whose front end calls a Go JSON API. It shows how t
 - its errors: the row's derived `Errors`, in their order, each at its catalog status, its entry `{"status", "no_effect", "remediation"}` from `Catalog.Lookup`, with `"pre_lookup": true` added where `Catalog.PreLookup` flags the code and `"adapter"` naming the adapter whose code set gave it (`Catalog.Adapter`), in that status's response, at `responses["<status>"]["x-error-codes"]["<code>"]`. `Derive` refuses a code the catalog lacks.
 - a stream row's `Events`, each its own: `responses["200"].content["text/event-stream"]["x-events"]` lists that row's events, and the events module every row's. One event name on two rows must carry one data type.
 
-Every error body is `httpwire.Envelope`, and every type a row names joins the document and the TypeScript files as if listed in `Types`. A registry with a `Table` sets no `Events`, and needs `WithOpenAPIFiles` and `WithReferenceFiles` ([The API reference](reference.md)), since `httpwire.New` requires the document, serves it and hashes it into the client's `WIRE_VERSION`. The security schemes are the table's typed `Schemes` its rows name. [A table's access and headers](#a-tables-access-and-headers) and [A table's client constants](#a-tables-client-constants) list what else a row adds.
+Every error body is `httpwire.Envelope`, and every type a row names joins the document and the TypeScript files as if listed in `Types`, but for a type that only rows an adapter admits reach, which joins the document alone. A registry with a `Table` sets no `Events`, and needs `WithOpenAPIFiles` and `WithReferenceFiles` ([The API reference](reference.md)), since `httpwire.New` requires the document, serves it and hashes it into the client's `WIRE_VERSION`. The security schemes are the table's typed `Schemes` its rows name. [A table's access and headers](#a-tables-access-and-headers) and [A table's client constants](#a-tables-client-constants) list what else a row adds.
 
 An app serving two tables on two listeners, such as its product API under `/api` and a root operations table with `/healthz` and `/metrics`, runs `Generate` once per table, each with its own TS directory and document, and passes each server its own document: a document lists only its table's rows, and `httpwire.New` serves and hashes the one it is given. The document has no `servers`, so each path is relative to where the document is served (OAS 3.1, [OpenAPI Object](https://spec.openapis.org/oas/v3.1.0#openapi-object)), and the TypeScript client calls same-origin paths.
 
@@ -31,7 +31,7 @@ A table that serves its own document mounts `document.get` from `httpwire.Descri
 
 ## The generated client
 
-`client.gen.ts` holds, for each endpoint, under its TypeScript name (`notesGet` below):
+`client.gen.ts` holds `WIRE_VERSION`, the version of the document written beside it, and for each endpoint, under its TypeScript name (`notesGet` below):
 
 - `NotesGetArgs`, a readonly interface of its path parameters, query fields, `body` and the formatted header arguments a row's fields give it. `body` is the `Request` type, or a `Blob` on a row with `RequestTypes`, which also takes `bodyType`, one of those media types, when it lists more than one. A parameter or query field keeps its field's JSDoc.
 - `NotesGetError`, the union of its error codes.
@@ -106,6 +106,7 @@ A row's fields also give its operation, its arguments and its descriptor:
 - `x-reasons` `{"<code>": {"listed": [...], "open"?: true}}` from `Reasons`, and in the client `export interface NotesSaveReasons { readonly <code>: "a" | "b"; }`, an open set's type ending `| (string & {})`, so it takes any string while an editor still offers the listed ones.
 - `x-client-floor`, `Client-Version` on a table whose `ClientVersion` is set, at the document root.
 - `x-adapter`, the row's `Adapter`, on a row an adapter brought.
+- `x-admitted-by`, the adapter's name, on a row whose adapter decides itself who may call it (`httpwire.AdapterUse.Admits`). The document and the reference state such a row like any other. The TypeScript files leave it out, with every type and enum that only such rows reach, a registered one included, since the adapter's library has a client of its own. That client sends the app's `WIRE_VERSION`, which `client.gen.ts` exports also where every row is such a one. Its `Account-Expect` parameter says that the adapter reads the header, and never requires it.
 - `x-topics` at the document root, each stream topic family the table's adapters declare as `{"name", "adapter"}`, in `Adapters` then declaration order; a per-receiver family's name is `name:{receiver}`.
 - header parameters, each with the schema of its value, which the binder parses, or the guard for its own:
   - one per field of the row's `Headers`, as `httpwire.HeaderFields` describes it: the header's canonical name, required unless the field is a pointer, `omitempty` or `omitzero`;
@@ -114,7 +115,7 @@ A row's fields also give its operation, its arguments and its descriptor:
   - `If-Match`, required on an `IfMatch` row: a string;
   - `If-None-Match`, optional on a `Conditional` row: printable ASCII;
   - `Wire-Version` on every write, 16 printable bytes: required on a `Keyed` row, since the binder refuses a `Keyed` write naming none, and optional on the others;
-  - `Account-Expect` on every write: an RFC 9651 String of the account the request was built for, required on a `SetsCredential` row's write and otherwise read when a signed-in session writes, its description saying so;
+  - `Account-Expect` on every write: an RFC 9651 String of the account the request was built for, required on a write to a `SetsCredential` row that no adapter admits and otherwise read when a signed-in session writes, its description saying so;
   - `Client-Version` on a table whose `ClientVersion` is set: optional on every row.
 
 An `IfMatch` row's function takes `ifMatch`, the tag a read answered. `request()` formats it with `ifMatchHeader` from `@cplieger/httpwire`, imported only when a row uses it, and answers `undefined` when the formatter refuses the value. The function passes that `undefined` to `clientRequest`, which answers `{ok: false, failure: "invalid", status: 0}` and sends nothing. The generated function never builds a result itself. A `Keyed` row's key is no argument: the caller passes it as `opts.key`, which the transport sends as `Idempotency-Key`. `Wire-Version` is the transport's and the client floor header a script's, so neither is an argument either.
@@ -139,7 +140,7 @@ In the client, `ErrorDetails` maps each such code to its TypeScript type, and th
 
 After `ENDPOINTS`, a table's client exports, each `as const`:
 
-- `ERROR_CODES`: each code of every row's union once, with its catalog `status` and `remediation` and its `noEffect` and `preLookup` flags, the `no_effect` and `pre_lookup` of its `x-error-codes` entry, and `detail`, its detail type's decoder, on a code that declares one ([Typed error detail](#typed-error-detail)); `unsupported_media_type` at 415 is among them on any row taking a body. It is `@cplieger/httpwire/testing`'s `ErrorCodeSpec` record, from which `createFakeServer` answers its envelopes.
+- `ERROR_CODES`: each code of the union of every row in the client once, with its catalog `status` and `remediation` and its `noEffect` and `preLookup` flags, the `no_effect` and `pre_lookup` of its `x-error-codes` entry, and `detail`, its detail type's decoder, on a code that declares one ([Typed error detail](#typed-error-detail)); `unsupported_media_type` at 415 is among them on any row taking a body. It is `@cplieger/httpwire/testing`'s `ErrorCodeSpec` record, from which `createFakeServer` answers its envelopes.
 - `KINDS`: each of `Table.Kinds` to its source; `LOGGED_SOURCES`: each of `Table.Sources` with `Log`; `CHANGES`: each row with `Changes`, by row name, so a view knows which kinds to watch after a read.
 - `FEED_VERSION`: on a table whose row carries httpwire's `Feed` mark, `feedwire.Version` from the `sse/v3` module the build resolves. That row's operation carries the same value as `x-feed: {"version": N}`, so a change of frame format changes the wire version too. An app passes `FEED_VERSION` to `createFeed`, which refuses a parser of another format.
 

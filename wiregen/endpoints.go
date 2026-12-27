@@ -135,6 +135,8 @@ type endpoint struct {
 	// setsAccount is the row's SetsCredential: its answer can set or clear
 	// the session, which its spec tells the transport.
 	setsAccount bool
+	// admittedBy is the adapter that admits the row itself, "" for the guard.
+	admittedBy string
 }
 
 // securityRequirement is one OpenAPI Security Requirement Object

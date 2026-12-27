@@ -139,7 +139,7 @@ var (
 	}
 	operationMembers = []string{
 		kwDescription, "operationId", kwParameters, "requestBody", "responses", "security", "summary", "tags",
-		"x-access", "x-adapter", "x-feed", "x-idempotency", "x-person-only", "x-reasons", "x-shown-once",
+		"x-access", "x-adapter", "x-admitted-by", "x-feed", "x-idempotency", "x-person-only", "x-reasons", "x-shown-once",
 	}
 	httpMethods = []string{"delete", "get", "head", "options", "patch", "post", "put", "trace"}
 )
@@ -615,6 +615,9 @@ func (*refBuilder) rowFlags(op *refOp, m map[string]any, at string) error {
 	}
 	if a := str(m, "x-adapter"); a != "" {
 		op.Facts = append(op.Facts, refFact{"Adapter", []refInline{code(a)}})
+	}
+	if by := str(m, "x-admitted-by"); by != "" {
+		op.Facts = append(op.Facts, refFact{"Admitted by", []refInline{code(by), text(", which decides itself who may call this")}})
 	}
 	if v, ok := m["x-feed"]; ok {
 		f, err := object(v, at+"/x-feed", "version")

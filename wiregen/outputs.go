@@ -70,7 +70,7 @@ func (g *generator) outputs() ([]genFile, error) {
 		{"validators", validatorsFile, true},
 		{"events", eventsFile, len(g.Events) > 0},
 		{"constants", constantsFile, len(g.Constants) > 0},
-		{"client", clientFile, len(g.endpoints) > 0},
+		{"client", clientFile, g.writesClient()},
 		{"arbitraries", arbitrariesFile, g.o.arbitraries},
 	} {
 		if opt.on && g.o.tsDir != "" {
@@ -105,6 +105,11 @@ func (g *generator) outputs() ([]genFile, error) {
 	}
 	return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(root, tsDir) })
 }
+
+// writesClient reports whether this run writes the client module: a table
+// with rows always has one, which holds WIRE_VERSION also where adapters
+// admit every row and so no call of its own is left.
+func (g *generator) writesClient() bool { return len(g.endpoints) > 0 || g.o.pass == passClient }
 
 // refuseUnwrittenTS refuses a .gen.ts file in the TS directory that this run
 // does not write, another generator's, a hand edit or an earlier run's this
