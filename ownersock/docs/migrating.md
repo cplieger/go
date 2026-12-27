@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of ownersock that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff ownersock/<old tag>..ownersock/<new tag> -- ownersock/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## A peer is refused while the overflow uid cannot be read
+
+`ownersock` took 65534 for the kernel's overflow uid when it could not read `/proc/sys/kernel/overflowuid`. It now refuses every peer until it can, on both sides, and the server's log names the file.
+
+1. If your app runs where `/proc/sys` is hidden or masked, make that one file readable for it. A normal container has it.
+
 ## ownersock builds for Linux only
 
 ownersock supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
