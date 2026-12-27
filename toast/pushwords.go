@@ -57,7 +57,7 @@ func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, 
 		Outer: outer, Named: named, Last: last, Fallback: fallback, Forms: s.lateForms(r.lang),
 		Origin: sub.Origin, Lang: sub.Lang, Tag: row.Subject, ID: row.ID, Binding: sub.Binding, Kind: row.Kind,
 		Level: payloadLevels[k.Level], Action: own.action, Closes: closes, Rev: row.Rev, Badge: badge,
-		Declarative: ep.Declarative, RequireInteraction: k.Level.requireInteraction(), Silent: d.Replace,
+		Declarative: ep.Declarative, RequireInteraction: k.Level.requireInteraction(), Silent: !d.HasAt.IsZero(),
 		Locked: row.Locked, Private: sub.Private,
 	}, nil
 }
@@ -184,17 +184,14 @@ func appendSent(tx Tx, out []closed, row *ToastRow, sub *SubscriptionRow, by, le
 // once its delivery rows expired, a push made to the receiver's devices
 // while sub already existed at by.
 func sentTo(tx Tx, row *ToastRow, sub *SubscriptionRow, by time.Time) (bool, error) {
-	if row.Push.State != PushSent {
-		return false, nil
-	}
 	ds, err := tx.DeliveriesOf(row.ID)
 	if err != nil {
 		return false, err
 	}
 	if d, ok := deliveryTo(ds, sub.ID); ok {
-		return d.State == DeliveryAccepted, nil
+		return !d.HasAt.IsZero(), nil
 	}
-	return sub.CreatedAt.Before(by), nil
+	return row.Push.State == PushSent && sub.CreatedAt.Before(by), nil
 }
 
 // sendWords is what the pushes of one delivery pass share, read once per

@@ -43,7 +43,8 @@ func Holder(account string) Receivers {
 func Role(name string) Receivers { return Receivers{rule: RuleRole, role: name} }
 
 // Accounts names an audience the caller resolved itself. It meets every
-// kind's receiver rule.
+// kind's receiver rule but Holder's of a LockedBoth kind, whose toasts reach
+// their receiver without a read check.
 func Accounts(accounts ...string) Receivers {
 	return Receivers{accounts: slices.Clone(accounts), audience: true}
 }
@@ -239,7 +240,7 @@ func rootRelative(route string) bool {
 
 // receivers resolves to against k's receiver rule, each account once.
 func (s *Service) receivers(k *Kind, to Receivers) ([]string, error) {
-	if !to.audience && (to.rule == 0 || to.rule != k.Receivers) {
+	if own := k.Locked == LockedBoth && k.Receivers == RuleHolder; to.audience && own || !to.audience && (to.rule == 0 || to.rule != k.Receivers) {
 		return nil, &dropError{dropReceiverRule}
 	}
 	accounts := to.accounts
@@ -395,8 +396,8 @@ func inPlace(row, open *ToastRow, sameKind bool) {
 
 // meetOpen applies the precedence rules to the receiver's open toast on
 // the subject before a raise of k: a fold's or digest's drops the raise, a
-// locked one stands against an unlocked raise, a locked raise supersedes an
-// unlocked one, and a receiver whose preferences leave k out has another
+// locked one stands against an unlocked raise, a locked raise supersedes
+// any, so a device still owed an earlier notice gets both, and a receiver whose preferences leave k out has another
 // kind's closed Resolved. It answers whether the raise replaces open in
 // place, and whether the raise is done.
 func (s *Service) meetOpen(tx Tx, k *Kind, open *ToastRow, included bool) (replace, done bool, err error) {
@@ -406,7 +407,7 @@ func (s *Service) meetOpen(tx Tx, k *Kind, open *ToastRow, included bool) (repla
 		return false, true, &dropError{dropSubject}
 	case open.Locked && !locked:
 		return false, true, nil
-	case locked && !open.Locked:
+	case locked:
 		return false, false, s.endRow(tx, open, Closed, CauseSuperseded)
 	case !included && open.Kind == k.Name:
 		return false, true, nil

@@ -302,8 +302,9 @@ func (d *driver) deliver(ctx context.Context) {
 		if len(sends) == 0 {
 			return
 		}
-		for i := range sends {
-			d.s.sendOne(ctx, &sends[i])
+		d.s.queue.add(sends)
+		for row, ok := d.s.queue.take(); ok; row, ok = d.s.queue.take() {
+			d.s.sendOne(ctx, &row)
 		}
 	}
 }

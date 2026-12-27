@@ -16,7 +16,6 @@ import (
 const (
 	alice  = "alice"
 	bob    = "bob"
-	carol  = "carol"
 	admins = "admins"
 )
 

@@ -285,21 +285,21 @@ func (d *decider) targets(row *ToastRow) ([]SubscriptionRow, error) {
 	return slices.DeleteFunc(subs, func(sub SubscriptionRow) bool { return !eligible(&sub, row) }), nil
 }
 
-// putDelivery writes row's pending delivery to sub. One still pending is
-// kept, since it sends the row's newest words; one already accepted is
-// replaced by a silent push, no sooner than policy's coalescing window
-// after it.
+// putDelivery writes row's pending delivery to sub, with a fresh retry
+// budget for its newest words. One already pending keeps its time, which a
+// host may have asked for; one the subscription has accepted before is a
+// silent replacement, no sooner than policy's coalescing window after it.
 func (d *decider) putDelivery(row *ToastRow, sub *SubscriptionRow, prev []DeliveryRow) error {
-	dr := DeliveryRow{ToastID: row.ID, SubscriptionID: sub.ID, NextAt: d.now, State: DeliveryPending, Locked: row.Locked}
-	if o, ok := deliveryTo(prev, sub.ID); ok {
-		switch o.State {
-		case DeliveryPending:
-			return nil
-		case DeliveryAccepted:
-			dr.NextAt, dr.Replace = policy.CoalesceAt(o.SettledAt, d.now), true
-		case DeliveryFailed, DeliveryExpired:
-			// A settled failure gives way to a fresh pending delivery now.
-		}
+	old, _ := deliveryTo(prev, sub.ID)
+	dr := DeliveryRow{
+		ToastID: row.ID, SubscriptionID: sub.ID, State: DeliveryPending, Locked: row.Locked,
+		NextAt: d.now, HasAt: old.HasAt, Turn: old.Turn + 1,
+	}
+	if !old.HasAt.IsZero() {
+		dr.NextAt = policy.CoalesceAt(old.HasAt, d.now)
+	}
+	if old.State == DeliveryPending && old.NextAt.After(dr.NextAt) {
+		dr.NextAt = old.NextAt
 	}
 	return d.tx.PutDelivery(dr)
 }

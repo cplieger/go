@@ -38,22 +38,28 @@ func (s *Service) Close(txn Txn, subject string, cause Cause) error {
 		return err
 	}
 	for i := range rows {
-		row := &rows[i]
-		switch {
-		case stillOwed(row):
-			if err := s.expirePending(tx, row.ID); err != nil {
-				return err
-			}
-		case row.State != Open:
-		case row.Locked && cause == Muted:
-			s.refused(callClose, codeLocked)
-		default:
-			if err := s.closeIfOpen(tx, row.ID, cause.closeCause()); err != nil {
-				return err
-			}
+		if err := s.closeRow(tx, &rows[i], cause); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// closeRow closes one row of a subject the app ends. No mute ends a locked
+// row, nor what one its receiver closed still sends.
+func (s *Service) closeRow(tx Tx, row *ToastRow, cause Cause) error {
+	switch {
+	case row.Locked && cause == Muted:
+		if row.State == Open {
+			s.refused(callClose, codeLocked)
+		}
+		return nil
+	case stillOwed(row):
+		return s.expirePending(tx, row.ID)
+	case row.State != Open:
+		return nil
+	}
+	return s.closeIfOpen(tx, row.ID, cause.closeCause())
 }
 
 // stillOpen rereads a row a walk answered before its own writes, since a
@@ -159,9 +165,10 @@ func (s *Service) endRow(tx Tx, row *ToastRow, state State, cause CloseCause) er
 }
 
 // stillOwed reports whether a closed row's pending deliveries still go: a
-// locked one's, when its receiver closed it and not the app or its TTL.
+// locked one's, when its receiver or a newer one on its subject closed it,
+// and not the app or its TTL.
 func stillOwed(row *ToastRow) bool {
-	return row.Locked && (row.State == Dismissed || row.State == Seen)
+	return row.Locked && (row.State == Dismissed || row.State == Seen || row.Cause == CauseSuperseded)
 }
 
 // sendsYet reports whether row's pending deliveries may still go.

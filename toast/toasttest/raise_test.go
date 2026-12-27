@@ -91,6 +91,7 @@ func TestRaiseDrops(t *testing.T) {
 		{name: "a fact of the wrong type", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice), Facts: map[string]any{"item": 1.5}}},
 		{name: "a time for a text fact", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice), Facts: map[string]any{"item": serviceStart}}},
 		{name: "a To of another rule", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Person(alice), Facts: map[string]any{"item": "x"}}},
+		{name: "an audience for a notice to an account's holder", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindPassword, Subject: "x", To: toast.Accounts(alice)}},
 		{name: "no To", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", Facts: map[string]any{"item": "x"}}},
 		{name: "an empty account", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(""), Facts: map[string]any{"item": "x"}}},
 	}

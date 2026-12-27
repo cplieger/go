@@ -685,7 +685,7 @@ func TestSendBuiltFromAnOlderSubscriptionWaits(t *testing.T) {
 		},
 		{
 			name:   "replace",
-			change: func(_ *toast.SubscriptionRow, d *toast.DeliveryRow) { d.Replace = true },
+			change: func(_ *toast.SubscriptionRow, d *toast.DeliveryRow) { d.HasAt = serviceStart },
 			pushed: func(t *testing.T, p Push) bool { return notification(t, p)["silent"] == true },
 		},
 	}

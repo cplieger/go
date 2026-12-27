@@ -364,13 +364,14 @@ func (s *Service) appChecks(ctx context.Context, tx Tx, a *attempt) (done bool, 
 // built is a delivery's message as buildSend built it in a View, with the
 // rows it was built from.
 type built struct {
-	host                       string // the push host, whose gate the send waits at
-	binding, endpoint, lang    string
-	origin, topic              string
-	urgency                    webpush.Urgency
-	payload                    []byte
-	rev                        uint64
-	private, replace, oversize bool
+	host                    string // the push host, whose gate the send waits at
+	binding, endpoint, lang string
+	origin, topic           string
+	urgency                 webpush.Urgency
+	payload                 []byte
+	hasAt                   time.Time
+	rev                     uint64
+	private, oversize       bool
 }
 
 // builtFrom reports whether b was built from the rows a's checks read. Both
@@ -379,7 +380,7 @@ type built struct {
 func (b *built) builtFrom(a *attempt) bool {
 	return b.rev == a.row.Rev && b.binding == a.sub.Binding && b.endpoint == a.sub.Endpoint &&
 		b.lang == a.sub.Lang && b.origin == a.sub.Origin && b.private == a.sub.Private &&
-		b.replace == a.delivery.Replace
+		b.hasAt.Equal(a.delivery.HasAt)
 }
 
 // sendRows reads d's pending delivery, its toast of a known kind that
@@ -421,7 +422,7 @@ func (s *Service) buildSend(ctx context.Context, tx Tx, d *DeliveryRow) (*built,
 	}
 	b := &built{
 		host: ep.Host, rev: row.Rev, binding: sub.Binding, endpoint: sub.Endpoint,
-		lang: sub.Lang, origin: sub.Origin, private: sub.Private, replace: cur.Replace, urgency: k.Level.urgency(),
+		lang: sub.Lang, origin: sub.Origin, private: sub.Private, hasAt: cur.HasAt, urgency: k.Level.urgency(),
 	}
 	if isGatherer(k) {
 		b.urgency = webpush.UrgencyLow

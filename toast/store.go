@@ -255,12 +255,13 @@ type DeliveryRow struct {
 	NextAt         time.Time // a pending delivery's next attempt
 	SettledAt      time.Time // zero while pending
 	FirstAt        time.Time // its first attempt, which its retry budget counts from; zero before it
+	HasAt          time.Time // when the subscription last accepted this toast, in any state of the row; zero for never
 	ToastID        string
 	SubscriptionID string
 	Attempts       int
+	Turn           int // rises with each decision to send, so an answer to older words settles nothing
 	State          DeliveryState
 	Locked         bool
-	Replace        bool // the subscription already accepted this toast: the push is a silent replacement
 }
 
 // ConditionRow is one subject's presence for a condition-backed kind. The
