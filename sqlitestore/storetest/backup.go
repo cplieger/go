@@ -17,8 +17,9 @@ import (
 // no value of, or "no rows" for a table it leaves out. So whoever adds a table
 // or a column sees where the change is read that it goes into the backups. Fill
 // every table first, with a value in each column: an empty table fails the test,
-// and a column without a value is marked "never filled". Run the tests with
-// UPDATE_GOLDEN=1 to write the file.
+// and a column without a value is marked "never filled". A search table that
+// keeps its own text stands there as its table <name>_content. Run the tests
+// with UPDATE_GOLDEN=1 to write the file.
 //
 // The backup itself fails where a rule of a table does not take what a backup
 // changes, such as a check on a column that has to be NULL there.
@@ -39,7 +40,7 @@ func Backup(t testing.TB, db *sqlitestore.DB, file string) {
 	s := lookAt(t, db)
 	var out strings.Builder
 	read := func(ctx context.Context, tx *sqlitestore.Tx) error {
-		for _, table := range s.ask(t, "select name from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite\\_%' escape '\\' order by name") {
+		for _, table := range s.ask(t, "select name from pragma_table_list where schema = 'main' and (type = 'table' or type = 'shadow' and name like '%\\_content' escape '\\') and name not like 'sqlite\\_%' escape '\\' order by name") {
 			columns := s.ask(t, "select name from pragma_table_xinfo(?) order by cid", table)
 			mine, mineErr := filled(ctx, tx, table, columns)
 			theirs, theirsErr := filled(ctx, backup, table, columns)
@@ -87,10 +88,11 @@ func inBackup(table string, columns []string, mine, theirs []int) string {
 	for i, c := range columns {
 		cells[i] = c
 		switch {
-		case mine[i+1] == 0:
-			cells[i] += " never filled"
-		case theirs[i+1] == 0:
+		case theirs[i+1] > 0:
+		case mine[i+1] > 0:
 			cells[i] += " = NULL"
+		default:
+			cells[i] += " never filled"
 		}
 	}
 	return table + ": " + strings.Join(cells, ", ")

@@ -161,7 +161,7 @@ func lookAt(t testing.TB, db *sqlitestore.DB) (s look) {
 			return o, err
 		}, `select type, name, sql from sqlite_schema
 			where sql is not null and name not like 'sqlite\_%' escape '\' and name not like 'sqlitestore\_%' escape '\'
-			order by sql like 'create virtual%' desc, type = 'table' desc, type, name`)
+			order by sql like 'create virtual%' desc, type = 'table' desc, type = 'view' desc, type, name`)
 		return err
 	})
 	if err != nil {

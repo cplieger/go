@@ -76,7 +76,7 @@ sessions: no rows
 users: id, name, token = NULL
 ```
 
-So whoever adds a column sees that it goes into the backups of your users, and asks whether it is a secret. An empty table fails the test. A column without a value reads `never filled`, because nobody can tell then what the backup makes of it. The test also fails when a rule of a table does not take what a backup changes, such as a `check` on a secret column.
+So whoever adds a column sees that it goes into the backups of your users, and asks whether it is a secret. An empty table fails the test. A column without a value reads `never filled`, because nobody can tell then what the backup makes of it. The file tells whether a column has a value in the backup, not in how many rows, and it does not list the columns of a table that is left out. A search table that keeps its own text stands there as `<name>_content`. The test also fails when a rule of a table does not take what a backup changes, such as a `check` on a secret column.
 
 ## The last release
 

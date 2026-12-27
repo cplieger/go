@@ -402,12 +402,16 @@ func TestSchemaIsTheSameAfterARestore(t *testing.T) {
 }
 
 func TestBackup(t *testing.T) {
-	part := sqlitestore.Part{Name: "app", NoBackup: []string{"seen"}, Secret: []string{"users.token"}, Steps: []sqlitestore.Step{{SQL: `
+	part := sqlitestore.Part{Name: "app", NoBackup: []string{"seen"}, Secret: []string{"keys.key", "users.token"}, Steps: []sqlitestore.Step{{SQL: `
+		create table keys(owner text not null, key text, shown text generated always as (case when key is null then owner end) stored) strict;
 		create table users(id integer primary key autoincrement, name text not null, token text, note text,
 			loud text generated always as (upper(name)) stored) strict;
 		create table seen(n int not null) strict;
 		create table titles(name text not null) strict;
-		create virtual table words using fts5(name, content='titles')`}}}
+		create virtual table words using fts5(name, content='titles');
+		create virtual table hits using fts5(body);
+		create view names as select name from users;
+		create trigger name_added instead of insert on names begin insert into users(name) values(new.name); end`}}}
 	db := storetest.DB(t, part)
 	file := filepath.Join(t.TempDir(), "backup.txt")
 	fill := func(statement string) {
@@ -423,11 +427,13 @@ func TestBackup(t *testing.T) {
 	t.Setenv("UPDATE_GOLDEN", "1")
 	fill("insert into users(name, token) values('ann', 'secret'), ('bob', null)")
 	fill("insert into seen values(1)")
+	fill("insert into keys(owner, key) values('ann', 'secret')")
+	fill("insert into hits values('text')")
 	says(t, func(r testing.TB) { storetest.Backup(r, db, file) }, "the table titles is empty")
 	fill("insert into titles values('a')")
 	storetest.Backup(t, db, file)
 	got, err := os.ReadFile(file)
-	if want := "seen: no rows\ntitles: name\nusers: id, name, token = NULL, note never filled, loud\n"; err != nil || string(got) != want {
+	if want := "hits_content: id, c0\nkeys: owner, key = NULL, shown\nseen: no rows\ntitles: name\nusers: id, name, token = NULL, note never filled, loud\n"; err != nil || string(got) != want {
 		t.Errorf("the backup is written as %q (%v), want %q", got, err, want)
 	}
 	t.Setenv("UPDATE_GOLDEN", "")
@@ -438,9 +444,9 @@ func TestBackup(t *testing.T) {
 // A rule that does not take NULL in a secret column stops the backup.
 func TestBackupFindsARuleAgainstNull(t *testing.T) {
 	db := storetest.DB(t, sqlitestore.Part{Name: "app", Secret: []string{"a.token"}, Steps: []sqlitestore.Step{{SQL: `
-		create table a(token text check(token is not null)) strict;
+		create table a(token text constraint token_there check(token is not null)) strict;
 		insert into a values('secret')`}}})
-	says(t, func(r testing.TB) { storetest.Backup(r, db, filepath.Join(t.TempDir(), "x")) }, "make a backup of the filled tables")
+	says(t, func(r testing.TB) { storetest.Backup(r, db, filepath.Join(t.TempDir(), "x")) }, "token_there")
 }
 
 func TestRowsTellsKindsApart(t *testing.T) {
