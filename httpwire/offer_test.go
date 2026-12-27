@@ -366,6 +366,13 @@ type (
 		Job  json.RawMessage `json:"job,omitempty"`
 		Name *label          `json:"name,omitempty"`
 	}
+	holdsPromoted struct {
+		*Promoted
+		ID string `json:"id"`
+	}
+	Promoted struct {
+		Offers httpwire.Offers[jobOffers] `json:"offers,omitzero"`
+	}
 	// stubborn says itself, on a pointer receiver, that it is never zero.
 	stubborn struct {
 		Job offeredJob `json:"job"`
@@ -486,6 +493,7 @@ func TestUnfilledOffersAreFoundWhereTheyAreLeftOut(t *testing.T) {
 		"behind a pointer to such a struct":      {holdsHiddenAt{&hidden{}}, false, true},
 		"behind one that is nil":                 {holdsHiddenAt{}, false, false},
 		"in a null that is embedded":             {holdsNull{httpwire.Null[offeredJob]{Valid: true}}, false, true},
+		"behind an embedded pointer that is nil": {holdsPromoted{ID: "one"}, false, false},
 		"in no value of it":                      {holdsNull{}, false, false},
 	} {
 		b, err := json.Marshal(tc.body)

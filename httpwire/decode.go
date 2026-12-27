@@ -1253,7 +1253,7 @@ func (w *boundWalk) absent(f jsonMember, at string) {
 	optional := RequestMemberOptional(f.Member)
 	if w.side == jsonshape.SideWrite {
 		optional = f.MayOmitOnWrite()
-		if _, ok := exactOffers(f.t); ok {
+		if _, ok := exactOffers(f.t); ok && !f.ViaPointer {
 			w.unfilled = append(w.unfilled, missingOffers{t: f.t, listed: w.lists > 0})
 		}
 	}

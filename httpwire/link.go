@@ -72,8 +72,9 @@ type missingOffers struct {
 
 // unfilledBody is the type of an Offers that body, an answer of type t, leaves
 // out though it has to hold it: one of a thing by itself, and with asked one
-// of a thing in a list; "" for none. It reads the JSON, so it finds each one
-// the encoder left out and no other.
+// of a thing in a list; "" for none. It reads the finished JSON, so it needs no
+// rule of the encoder's. One that an embedded pointer promotes is passed over,
+// since the JSON does not say whether that pointer was nil.
 func unfilledBody(t reflect.Type, body []byte, asked bool) string {
 	if !holdsOffers(t) {
 		return ""
