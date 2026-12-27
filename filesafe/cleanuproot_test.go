@@ -388,6 +388,8 @@ func TestCleanupStaleTempsInRoot_folderDeletedMeanwhile(t *testing.T) {
 	if err := os.Mkdir(ctx.gone, 0o750); err != nil {
 		t.Fatal(err)
 	}
+	// Reaped too, and so counted, if the walk opened the folder before it went.
+	stalePFXTemp(t, ctx.gone, ".atomicfile-2222222222.tmp")
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
