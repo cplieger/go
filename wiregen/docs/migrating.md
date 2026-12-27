@@ -9,7 +9,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 1. This release builds on httpwire v1.0.0-dev.107 and sse v3.0.0-dev.46, where an API has [a version number in place of a fingerprint](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint). Take the three together.
 2. `OpenAPIInfo.Version` is removed: `info.version` is `httpwire.Table.Version`, 1.0 for a table that names none. Set the table's `Version` where you set this one.
 3. `httpwire.Derive` now refuses a union as a `Query` or `Params`, so `Generate` no longer does.
-4. The new command `cmd/apiversion` holds the version to what changed since the last release ([The version check](http-client.md#the-version-check)).
+4. The new package `apiversion` holds the version to what changed since the last release ([The version check](http-client.md#the-version-check)).
 5. An enum may declare `Open() bool`, for a list whose values will grow in answers ([An enum whose values will grow](type-mapping.md#an-enum-whose-values-will-grow)). The types file then also exports `<Name>Listed`, so another type or enum of that TypeScript name is refused.
 
 ### Wire
