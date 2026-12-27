@@ -31,8 +31,8 @@ type FailureLimits struct {
 	TrustPerGroup int
 	TrustWindow   time.Duration
 	// IPv6Prefix is how many leading bits of a public IPv6 address make its
-	// key, from 1 to 128; zero means 64 (RFC 6177's end-site /64). A private
-	// or link-local address is its own key: neighbours share its prefix.
+	// key, from 1 to 128; zero means 64, one subnet. A private or link-local
+	// address is its own key: neighbours share its prefix.
 	IPv6Prefix int
 }
 
@@ -234,10 +234,13 @@ func (f *FailureLimiter) Middleware(client func(*http.Request) netip.Addr, crede
 	}
 }
 
+// nat64 holds every IPv4 address behind a translator (RFC 6052).
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
 // keyOf is client's key: an IPv4 address whole, a public IPv6 address masked
-// to the configured prefix, a private or link-local one whole (Prefix drops a
-// zone); any invalid address maps to the zero Prefix, one key shared by every
-// such client.
+// to the configured prefix, a private, link-local or translated one whole
+// (Prefix drops a zone); any invalid address maps to the zero Prefix, one key
+// shared by every such client.
 func (f *FailureLimiter) keyOf(client netip.Addr) netip.Prefix {
 	client = client.Unmap()
 	switch {
@@ -245,7 +248,7 @@ func (f *FailureLimiter) keyOf(client netip.Addr) netip.Prefix {
 		return netip.PrefixFrom(client, 32)
 	case client.Is6():
 		bits := f.v6Prefix
-		if client.IsPrivate() || client.IsLinkLocalUnicast() {
+		if client.IsPrivate() || client.IsLinkLocalUnicast() || nat64.Contains(client) {
 			bits = client.BitLen()
 		}
 		p, _ := client.Prefix(bits)
