@@ -12,6 +12,15 @@ This page lists, newest first, what each breaking change of httpserver changed a
 4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
 5. Take this version and the new jsonx together. One does not build with an older version of the other.
 
+## Refusals in your app's own form, and secrets as masked.Secret
+
+1. `HostPolicy.Middleware` takes your `ErrorResponder`: `policy.Middleware(errs)`, or `policy.Middleware(nil)` for the standard envelope. Delete `WithHostResponder` and pass its function there.
+2. `MethodNotAllowed(errs, allowed...)` returns a handler. Replace a handler of yours that called `MethodNotAllowed(w, r, ...)` with it, or call `.ServeHTTP(w, r)` on it. `RequireMethod` takes `errs` as its third argument, and `nil` keeps the standard envelope.
+3. `NewStaticTokenVerifier` takes a `masked.Secret` and `NewTokenSet` a `[]masked.Secret`. Pass the value your configuration holds and delete the call to `Reveal`. Wrap a plain string with `masked.NewSecret`.
+4. If you wrapped `http.ServeMux` to answer its 404 and 405 in your own form, use `MuxRefusals(mux, errs)`.
+5. If you read `ClassifyBind` to warn about an open port, use `ExposedBind(addr)`. An address nobody can read counts as exposed.
+6. `CrossOrigin` and the gates now pass a write that carries `Authorization: Bearer` and neither `Sec-Fetch-Site` nor `Origin`. Rewrite a test that expects such a write to be refused. If a proxy in front adds a key of its own to the requests of a signed-in browser, make sure that it passes `Sec-Fetch-Site` and `Origin` on, as proxies do unless told otherwise.
+
 ## A proxy that names itself is not believed further
 
 A proxy that sees its visitor under its own address writes that address into `X-Forwarded-For`. This happens to one in a container under rootless Podman. What stands before that entry is the visitor's own text, and `ResolveClient` took it for the client. It now answers the proxy's address.

@@ -132,31 +132,22 @@ func TestListenOpsHostPolicyNilRefuses(t *testing.T) {
 	}
 }
 
-// A refusal is written through Errors, never the policy's own responder, and
+// A refusal is written through Errors and
 // logged through the policy's logger, as a product listener's check logs it.
 func TestListenOpsHostPolicyRefusalPath(t *testing.T) {
 	opsLog, policyLog := &captureHandler{}, &captureHandler{}
 	rr := &refusalRecorder{}
-	var policyResponder atomic.Int32
 	c := opsConfig("127.0.0.1:0")
 	c.Logger = slog.New(opsLog)
 	c.Errors = rr.respond
 	var live atomic.Pointer[httpserver.HostPolicy]
-	live.Store(hostList(t, []string{"ops.example"},
-		httpserver.WithHostAllowlistLogger(slog.New(policyLog)),
-		httpserver.WithHostResponder(func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
-			policyResponder.Add(1)
-			httpserver.WriteError(w, r, status, code, msg)
-		})))
+	live.Store(hostList(t, []string{"ops.example"}, httpserver.WithHostAllowlistLogger(slog.New(policyLog))))
 	addr := liveOps(t, c, &live)
 
 	wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
 	want := recordedRefusal{code: "host_not_allowed", host: "rebind.example", status: http.StatusForbidden}
 	if got := rr.calls(); len(got) != 1 || got[0] != want {
 		t.Errorf("Errors saw %+v, want [%+v]", got, want)
-	}
-	if n := policyResponder.Load(); n != 0 {
-		t.Errorf("the policy's own responder wrote %d refusals, want 0", n)
 	}
 	if n := hostRefusalLines(policyLog, "rebind.example"); n != 1 {
 		t.Errorf("refusal lines on the policy's logger = %d, want 1", n)

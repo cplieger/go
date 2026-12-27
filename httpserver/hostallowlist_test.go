@@ -384,7 +384,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		if len(invalid) != 0 {
 			t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 		}
-		h := p.Middleware()(ok)
+		h := p.Middleware(nil)(ok)
 		cases := []struct {
 			name, host, xfh, remoteAddr string
 			want                        int
@@ -415,7 +415,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 	t.Run("a policy from no entry is active and lists nothing", func(t *testing.T) {
 		for name, entries := range map[string][]string{"nil": nil, "all blank": {"", " "}} {
 			p, _ := httpserver.ParseHostEntries(entries)
-			h := p.Middleware()(ok)
+			h := p.Middleware(nil)(ok)
 			for _, host := range []string{"rebind.example:9848", "192.0.2.7"} {
 				if got, _ := do(h, host, "", ""); got != http.StatusForbidden {
 					t.Errorf("%s: Host %q = %d, want %d", name, host, got, http.StatusForbidden)
@@ -426,7 +426,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 
 	t.Run("a nil policy is a pass-through", func(t *testing.T) {
 		var p *httpserver.HostPolicy
-		if got, _ := do(p.Middleware()(ok), "anything.example:9848", "", ""); got != http.StatusOK {
+		if got, _ := do(p.Middleware(nil)(ok), "anything.example:9848", "", ""); got != http.StatusOK {
 			t.Errorf("nil policy rejected a request: got %d, want %d", got, http.StatusOK)
 		}
 	})
@@ -439,7 +439,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		if len(invalid) != 2 {
 			t.Errorf("want 2 invalid entry indexes, got %v", invalid)
 		}
-		h := p.Middleware()(ok)
+		h := p.Middleware(nil)(ok)
 		if got, _ := do(h, "anything.example:9848", "", ""); got != http.StatusForbidden {
 			t.Errorf("misconfigured (all-invalid) gate did not fail closed: got %d, want %d", got, http.StatusForbidden)
 		}
@@ -448,7 +448,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 	t.Run("loopback carve-out", func(t *testing.T) {
 		// A browser-facing allowlist with NO loopback entry.
 		p, _ := httpserver.ParseHostEntries([]string{"webterm.example.com"}, httpserver.WithLoopbackExempt(true))
-		h := p.Middleware()(ok)
+		h := p.Middleware(nil)(ok)
 		cases := []struct {
 			name, host, remoteAddr string
 			want                   int
@@ -497,7 +497,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				p, _ := httpserver.ParseHostEntries([]string{"webterm.example.com"}, tc.opts...)
-				h := p.Middleware()(ok)
+				h := p.Middleware(nil)(ok)
 				// The healthcheck shape: loopback peer AND loopback Host, with
 				// no loopback entry in the allowlist.
 				if got, _ := do(h, "127.0.0.1:9848", "", "127.0.0.1:5000"); got != tc.want {
@@ -520,7 +520,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 			req = req.WithContext(httpserver.WithRequestID(req.Context(), requestID))
 		}
 		rec := httptest.NewRecorder()
-		p.Middleware()(okHandler()).ServeHTTP(rec, req)
+		p.Middleware(nil)(okHandler()).ServeHTTP(rec, req)
 		return rec.Code
 	}
 	capturing := func(t *testing.T, opts ...httpserver.HostAllowlistOption) (*httpserver.HostPolicy, *captureHandler) {
@@ -702,7 +702,7 @@ func TestTheServersOwnAddressIsNotLocal(t *testing.T) {
 			t.Errorf("LoopbackRequest admits a peer at the server's own address with Host %q", host)
 		}
 		w := httptest.NewRecorder()
-		empty.Middleware()(okHandler()).ServeHTTP(w, r)
+		empty.Middleware(nil)(okHandler()).ServeHTTP(w, r)
 		if w.Code != http.StatusForbidden {
 			t.Errorf("an empty list answers %d to a peer at the server's own address with Host %q, want 403", w.Code, host)
 		}
@@ -768,7 +768,7 @@ func TestHostPolicyDirectHosts(t *testing.T) {
 	if got := p.Size(); got != 1 {
 		t.Errorf("Size() = %d, want 1: the option adds no entry", got)
 	}
-	h := p.Middleware()(okHandler())
+	h := p.Middleware(nil)(okHandler())
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := p.Allows(request(tc.host)); got != tc.want {
