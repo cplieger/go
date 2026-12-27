@@ -93,6 +93,17 @@ func remove(paths ...string) error {
 	return nil
 }
 
+// unlink removes files so that the next sync of their folder makes it certain, also
+// when they are gone already and the sync after that has failed.
+func unlink(paths ...string) error {
+	for _, p := range paths {
+		if err := errors.Join(put(eof{}, p), remove(p)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // makeDir makes a folder and those above it, and makes each certain in the one
 // above. One that is there can be from a start that was cut short before that.
 func makeDir(p string) error {

@@ -49,7 +49,7 @@ A person or a key that was removed since would be there again. `Part.WentBack` r
 
 The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name.
 
-- What an update has replaced goes with the next change. The updated files have its rows.
+- What an update has replaced goes with the next update. The updated files have its rows.
 - What a restore, a `Back` or a reset has replaced stays for 30 days, or for `Config.KeepOld`. What was saved in it is nowhere else. So a person who took back the wrong backup, and then another one, still gets to where they began.
 - A change that only brings files, such as a restore on an empty server, has replaced nothing.
 

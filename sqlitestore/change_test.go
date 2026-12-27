@@ -117,8 +117,8 @@ func TestBack_whatANewerVersionSavedStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	holdsNow(t, next, "weeks of work")
-	if got := earlier(t, next); len(got) != 1 || got[0].By != "back" {
-		t.Errorf("Earlier() = %+v, want no copy of the update any more", got)
+	if got := earlier(t, next); len(got) != 2 || got[0].By != "back" || got[1].By != "update" {
+		t.Errorf("Earlier() = %+v, want what this has replaced, and the update's until the next one", got)
 	}
 }
 
@@ -346,7 +346,7 @@ func TestOpen_besideAStateNobodyCanRead(t *testing.T) {
 	b := backupOf(t, c, "a")
 	restore(t, c, b)
 	list := filepath.Join(c.Dir, "before-1", "files")
-	if err := errors.Join(os.Remove(list), os.Symlink("files", list)); err != nil {
+	if err := errors.Join(os.WriteFile(filepath.Join(c.Dir, "before-1", "list"), nil, 0o600), os.Remove(list), os.Symlink("files", list)); err != nil {
 		t.Fatal(err)
 	}
 	holdsNow(t, c, "a")
@@ -356,5 +356,40 @@ func TestOpen_besideAStateNobodyCanRead(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(c.Dir, "before-2", "app.db")); err != nil {
 		t.Errorf("the next change has not kept its files: %v", err)
+	}
+}
+
+func TestBack_besideAFileOfANewerVersion(t *testing.T) {
+	old := config(t, file("accounts", people...), file("app", people...))
+	closed(t, create(t, old))
+	b := backupOf(t, old, "a")
+	restore(t, old, b) // of one file
+	next := old
+	next.Files = []sqlitestore.File{file("accounts", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"}), file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}
+	closed(t, open(t, next))
+	if err := sqlitestore.Back(t.Context(), old, "before-1"); !errors.Is(err, sqlitestore.ErrNewer) {
+		t.Errorf("Back() of one file alone error = %v, want %v", err, sqlitestore.ErrNewer)
+	}
+	holdsNow(t, next, "a")
+	for _, name := range []string{"", "before-1"} { // first the update, then it
+		if err := sqlitestore.Back(t.Context(), old, name); err != nil {
+			t.Fatalf("Back(%q) error = %v", name, err)
+		}
+		holdsNow(t, old, "a")
+	}
+}
+
+func TestEarlier_whatAnUpdateReplacedStaysBesideARestore(t *testing.T) {
+	old := config(t, file("accounts", people...), file("app", people...))
+	closed(t, create(t, old))
+	next := old
+	next.Files = []sqlitestore.File{file("accounts", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"}), file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}
+	closed(t, open(t, next))
+	restore(t, next, backupOf(t, next, "a"))
+	if err := sqlitestore.Restore(t.Context(), next); err != nil { // of nothing
+		t.Fatal(err)
+	}
+	if all := earlier(t, next); len(all) != 2 || all[0].By != "restore" || all[1].By != "update" {
+		t.Errorf("Earlier() = %+v, want the restore's and the update's", all)
 	}
 }
