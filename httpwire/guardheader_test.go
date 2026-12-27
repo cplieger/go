@@ -137,7 +137,7 @@ func (s *selfAPI) act(header ...string) *httptest.ResponseRecorder {
 	if slices.Contains(sent, "key") {
 		sent = append(sent, hNoExp, "1")
 	}
-	sent = append(sent, "Wire-Version", httpwire.WireVersion([]byte(`{"openapi":"3.1.0"}`)))
+	sent = append(sent, "Wire-Version", "1.0")
 	r := keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), sent...)
 	maps.Copy(r.Header, raw)
 	return answer(s.api, r)

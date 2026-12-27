@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/cplieger/go/kirocli/internal/pathless"
 )
 
 // The session store's layout: <kiro home>/sessions/<bucket>/sess_<id>/session.json, and each bucket's
@@ -47,7 +49,7 @@ func SessionDirs(sessionsDir string, id SessionID) ([]string, error) {
 	}
 	buckets, err := os.ReadDir(sessionsDir)
 	if err != nil {
-		return nil, fail("session store unreadable", err)
+		return nil, pathless.Error("session store unreadable", err)
 	}
 	var out []string
 	for _, b := range buckets {
@@ -65,7 +67,7 @@ func SessionDirs(sessionsDir string, id SessionID) ([]string, error) {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return nil, fail("session entry unreadable", err)
+			return nil, pathless.Error("session entry unreadable", err)
 		case fi.Mode()&fs.ModeSymlink != 0:
 			return nil, errLinkedSession
 		case !fi.IsDir():

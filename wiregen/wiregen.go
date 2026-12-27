@@ -138,6 +138,10 @@ type options struct {
 	referenceFiles  []string
 	requireJSONTags bool
 	arbitraries     bool
+	// pass is which part of a table's output this render writes; the types a
+	// client pass leaves out come from the document pass.
+	admittedOnly map[Type]bool
+	pass         renderPass
 }
 
 // WithTSDir makes Generate write the TS files under dir, with
@@ -209,9 +213,6 @@ type generator struct {
 	// taken is the TS identifiers claimed before the packages load, which
 	// claimTypeIdents joins.
 	taken map[string]string
-	// wireVersion is the hash of the document this run writes, which the
-	// client holds; buildGenFiles sets it before rendering any file.
-	wireVersion string
 	// arbUsed names the helpers the arbitraries module's draws call.
 	arbUsed map[string]bool
 	Registry
@@ -223,6 +224,9 @@ type generator struct {
 type enumDef struct {
 	values []string
 	consts []string
+	// open says that an answer may carry a value values lacks, within bounds.
+	open   bool
+	bounds *bounds
 }
 
 func newGenerator(r *Registry, opts []Option) (*generator, error) {
@@ -242,6 +246,14 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	g.Constants = slices.Clone(r.Constants)
 	if err := g.checkOutputs(); err != nil {
 		return nil, err
+	}
+	switch g.o.pass {
+	case passDocument:
+		// The client pass checks what only TS files carry.
+		g.o.tsDir, g.o.arbitraries = "", false
+	case passClient:
+		g.dropAdmittedOnly()
+	case passWhole:
 	}
 	if err := g.fromTable(); err != nil {
 		return nil, err
@@ -475,50 +487,70 @@ func (r *Registry) Generate(ctx context.Context, opts ...Option) error {
 	return writeFiles(ctx, g.o.tsDir, files)
 }
 
-func (r *Registry) render(ctx context.Context, opts []Option) (*generator, []genFile, error) {
+func (r *Registry) renderPass(ctx context.Context, opts []Option) (*generator, *astEngine, []genFile, error) {
 	g, err := newGenerator(r, opts)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	engine, err := newASTEngine(ctx, g)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if namesErr := g.checkTSNames(); namesErr != nil {
-		return nil, nil, namesErr
+	// The document pass reaches every type a TSNames key may name.
+	if g.o.pass != passClient {
+		if namesErr := g.checkTSNames(); namesErr != nil {
+			return nil, nil, nil, namesErr
+		}
 	}
 	if claimErr := g.claimTypeIdents(engine, g.taken); claimErr != nil {
-		return nil, nil, claimErr
+		return nil, nil, nil, claimErr
 	}
 	args, err := g.validateEndpointTypes(engine)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	files, err := g.buildGenFiles(engine, args)
-	return g, files, err
+	return g, engine, files, err
+}
+
+// renderDocuments renders the document and its reference pages, those the
+// options ask for; a client pass renders none.
+func (g *generator) renderDocuments(engine *astEngine) (doc, page, md string, err error) {
+	if g.o.pass == passClient {
+		return "", "", "", nil
+	}
+	if len(g.o.openAPIFiles) > 0 {
+		if doc, err = g.renderOpenAPI(engine); err != nil {
+			return "", "", "", err
+		}
+	}
+	if g.o.referenceFiles == nil {
+		return doc, "", "", nil
+	}
+	ref, err := buildReference([]byte(doc))
+	if err != nil {
+		return "", "", "", err
+	}
+	if page, err = renderHTML(ref); err != nil {
+		return "", "", "", err
+	}
+	md, err = renderMarkdown(ref)
+	return doc, page, md, err
+}
+
+// apiVersion is the version of the table's API, which the document and the
+// client carry; 1.0 in the document of a registry with no table.
+func (g *generator) apiVersion() string {
+	if g.Table == nil {
+		return httpwire.APIVersion{Major: 1}.String()
+	}
+	return g.Table.Version.String()
 }
 
 func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointArgs) ([]genFile, error) {
-	var doc string
-	if len(g.o.openAPIFiles) > 0 {
-		var err error
-		if doc, err = g.renderOpenAPI(engine); err != nil {
-			return nil, err
-		}
-		g.wireVersion = httpwire.WireVersion([]byte(doc))
-	}
-	var page, md string
-	if g.o.referenceFiles != nil {
-		ref, err := buildReference([]byte(doc))
-		if err != nil {
-			return nil, err
-		}
-		if page, err = renderHTML(ref); err != nil {
-			return nil, err
-		}
-		if md, err = renderMarkdown(ref); err != nil {
-			return nil, err
-		}
+	doc, page, md, err := g.renderDocuments(engine)
+	if err != nil {
+		return nil, err
 	}
 	files := slices.Clone(g.files)
 	render := map[string]func(*strings.Builder){

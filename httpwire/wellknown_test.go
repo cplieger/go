@@ -90,7 +90,7 @@ func TestWellKnownRows(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, "{}")
 		})),
-		bindHandler("meta.get", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
+		bindPartsHandler[twoParams, noQ, noB, noH]("meta.get", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
 	api, err := httpwire.New(described(tb), bs, httpwire.WithSchema(documentDoc("/api")))
 	if err != nil {
 		t.Fatalf("New: %v", err)

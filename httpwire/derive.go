@@ -67,6 +67,9 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
 	}
+	if d.Version == (APIVersion{}) {
+		d.Version = APIVersion{Major: 1}
+	}
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
@@ -182,6 +185,13 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u := &codeSet{seen: map[errcode.Code]bool{}}
 	u.add(ownCodes(ep)...)
 	write := isWrite(ep.Method)
+	if t.AdmittedBy(ep) != "" {
+		// The handler answers the rest, and Codes lists all of it.
+		u.addIf(write, CodeWireMismatch)
+		u.addIf(t.ClientVersion, CodeUpgradeRequired)
+		u.add(everyRowUnion...)
+		return u.list
+	}
 	u.addIf(ep.Request != nil, CodeUnsupportedMediaType, CodeBadBody, CodeBodyTooLarge, CodeInvalidBody)
 	u.addIf(ep.Params != nil, CodeInvalidPath)
 	u.addIf(len(ep.RequestTypes) > 0, CodeUnsupportedMediaType, CodeBadBody, CodeBodyTooLarge, CodeUploadOverCap)
@@ -343,6 +353,9 @@ func (c *tableChecker) table() {
 	if _, f := scanRoute(t.Prefix, true); f != nil {
 		c.fail("Prefix %s", f)
 	}
+	if !t.Version.valid() {
+		c.fail("the table's Version %s is outside 1.0 to %d.%d", t.Version, maxVersionPart, maxVersionPart)
+	}
 	if t.MaxBody < 0 {
 		c.fail("the table's MaxBody is negative: %d", t.MaxBody)
 	}
@@ -361,7 +374,7 @@ func (c *tableChecker) needsGuard() {
 	}
 	for i := range c.t.Endpoints {
 		// accessProblems refuses a class outside the four.
-		if ep := &c.t.Endpoints[i]; ep.Access.Class != Public && classNames[ep.Access.Class] != "" {
+		if ep := &c.t.Endpoints[i]; ep.Access.Class != Public && classNames[ep.Access.Class] != "" && c.t.AdmittedBy(ep) == "" {
 			c.fail("%s admits a %s class, which needs a guard: pass WithGuard to New, or the guard's Codes to Derive", rowAt(ep), classNames[ep.Access.Class])
 			return
 		}
@@ -454,6 +467,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)
 	c.setsCredential(ep, at)
+	c.admitted(ep, at)
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
 	}
@@ -547,7 +561,7 @@ func (c *tableChecker) verb(ep *Endpoint, at string, scanned bool) {
 	r, reserved := reservedVerbs[verb]
 	segment := strings.ReplaceAll(verb, "_", "-")
 	switch {
-	case reserved && !r.fits(ep, c.t.Catalog):
+	case reserved && c.t.AdmittedBy(ep) == "" && !r.fits(ep, c.t.Catalog):
 		c.fail("%s: verb %q is reserved for %s", at, verb, r.shape)
 	case reserved:
 	case ep.Method == http.MethodPut || ep.Method == http.MethodDelete:
@@ -756,6 +770,10 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
+		if t != nil && t.Kind() == reflect.Pointer {
+			c.fail("%s: answer type %v is a pointer, whose nil would answer null, which the document does not allow; declare %v", at, t, t.Elem())
+			continue
+		}
 		if strayList(t) {
 			c.fail("%s: answer type %v carries a List its page rules do not read: a second List, one embedded through a pointer, under a JSON name or below another embedded struct, one whose members the answer's own shadow, or one in a field, slice, array, map, Null or union case; %s", at, t, strayRepair(ep))
 		}
@@ -1071,7 +1089,7 @@ func (c *tableChecker) keyed(ep *Endpoint, at string) {
 // setsCredential refuses SetsCredential on a row whose answer the binder cannot
 // hold until its handler returns.
 func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
-	if ep.SetsCredential && (ep.Kind == JSON || ep.Kind == Stream) {
+	if ep.SetsCredential && (ep.Kind == JSON && c.t.AdmittedBy(ep) == "" || ep.Kind == Stream) {
 		c.fail("%s: SetsCredential is set only on a Raw or Redirect row, whose answer the binder holds until its handler returns", at)
 	}
 }
@@ -1176,9 +1194,12 @@ func (c *tableChecker) events(ep *Endpoint, at string) {
 // event's Data walk has a visited set of its own, so an invalid type two
 // events share is reported under each.
 func (c *tableChecker) event(e *Event, ev string) {
-	if e.Data == nil || e.Data == noneType {
+	switch {
+	case e.Data == nil || e.Data == noneType:
 		c.fail("%s: no Data type", ev)
-	} else {
+	case e.Data.Kind() == reflect.Pointer:
+		c.fail("%s: Data %v is a pointer, whose nil would send null, which the document does not allow; declare %v", ev, e.Data, e.Data.Elem())
+	default:
 		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
 	}
 	if len(e.Readers.Schemes) > 0 {
@@ -1390,6 +1411,9 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 		if _, ok := c.t.Catalog.Lookup(code); !ok {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
+	}
+	if c.t.AdmittedBy(ep) != "" {
+		return // its handler answers every code but the binder's in front
 	}
 	for _, code := range slices.Compact(slices.Sorted(slices.Values(ownCodes(ep)))) {
 		spec, _ := c.t.Catalog.Lookup(code)

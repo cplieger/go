@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -36,15 +37,10 @@ import (
 
 const schemeHTTPS = "https"
 
-// DNS presentation-form limits, RFC 1035. maxDNSName is the 255-octet wire limit
-// minus the root label's length byte and terminating zero, which is the familiar
-// 253 characters a name occupies when written down without its trailing dot.
-// A host at either bound is accepted, so no resolvable name is ever refused for
-// length; only a value that could not be a name is.
-const (
-	maxDNSName  = 253
-	maxDNSLabel = 63
-)
+// maxDNSName is RFC 1035's 255-octet wire limit minus the root label's length
+// byte and terminating zero: the 253 characters of a name written down without
+// its trailing dot.
+const maxDNSName = 253
 
 // maxRedirects is the maximum number of redirect hops a SafeRedirectPolicy
 // will follow before refusing further redirects.
@@ -500,12 +496,10 @@ func IsPublicHost(host string) bool {
 }
 
 // IsPublicAddr reports whether addr is a globally routable unicast address.
-// Rejects loopback, private (RFC 1918/RFC 4193), link-local, multicast,
-// unspecified, shared (RFC 6598 CGNAT), "this host" (0.0.0.0/8), former
-// Class E (240.0.0.0/4), non-routable documentation/benchmarking ranges
-// (RFC 5737, RFC 2544, RFC 6666, RFC 9780, RFC 4843, RFC 3849, RFC 9637,
-// RFC 9602), and embedded IPv4 inside 6to4, NAT64, Teredo, or IPv4-compatible
-// wrappers. An address with a zone is not public.
+// Of IPv6 only 2000::/3 is public, less the ranges that are kept for other
+// uses, and an IPv4 address behind NAT64 where that one is public. Of IPv4 it
+// refuses the private, reserved and special-purpose ranges.
+// docs/blocked-ranges.md lists both. An address with a zone is not public.
 func IsPublicAddr(addr netip.Addr) bool {
 	return isPublicAddr(addr)
 }
@@ -565,83 +559,25 @@ func canonicalHostError(host string) *Error {
 		return ssrfErr(KindInvalidHost, host, "URL host carries authority syntax, pass a bare host", nil)
 	}
 
-	// The DNS presentation-form limit. Checked before splitting so an
-	// attacker-sized host costs one comparison.
-	if len(host) > maxDNSName {
-		return ssrfErr(KindInvalidHost, host,
-			fmt.Sprintf("URL host exceeds %d bytes", maxDNSName), nil)
-	}
-
-	labels := strings.Split(host, ".")
-	if len(labels) < 2 {
+	if len(host) <= maxDNSName && !strings.Contains(host, ".") {
 		return ssrfErr(KindBareHostname, host, "URL points to bare hostname", nil)
 	}
-	for _, label := range labels {
-		if verr := hostLabelError(host, label); verr != nil {
-			return verr
-		}
-	}
-
-	// A name whose rightmost label is numeric is an IPv4 encoding, not a domain.
-	// This is what catches the alternate encodings netip.ParseAddr rejects but a
-	// libc resolver accepts: dotted-octal "0177.0.0.1", dotted-hex "0x7f.0.0.1",
-	// short-form "127.1", oversized inet_aton "192.168.257".
-	if endsInNumber(labels[len(labels)-1]) {
+	switch urlform.CheckHostname(host) {
+	case "":
+		return nil
+	case urlform.HostnameTooLong:
+		return ssrfErr(KindInvalidHost, host, fmt.Sprintf("URL host exceeds %d bytes", maxDNSName), nil)
+	case urlform.HostnameEmptyLabel, urlform.HostnameLabelTooLong:
+		return ssrfErr(KindInvalidHost, host, "URL host has an empty or oversized label", nil)
+	case urlform.HostnameHyphenEdge:
+		return ssrfErr(KindInvalidHost, host, "URL host has a label bounded by a hyphen", nil)
+	case urlform.HostnameNumeric:
+		// The alternate IPv4 encodings that netip.ParseAddr rejects but a libc
+		// resolver accepts: "0177.0.0.1", "0x7f.0.0.1", "127.1" and an oversized
+		// inet_aton "192.168.257".
 		return ssrfErr(KindNonPublicIP, host, "URL host is a non-canonical IP encoding", nil)
 	}
-	return nil
-}
-
-// hostLabelError returns the *Error describing why label is not a legal DNS
-// label, or nil if it is. host is carried only so [Error.Host] names the whole
-// host the caller passed rather than the fragment that failed.
-func hostLabelError(host, label string) *Error {
-	if label == "" || len(label) > maxDNSLabel {
-		return ssrfErr(KindInvalidHost, host, "URL host has an empty or oversized label", nil)
-	}
-	if label[0] == '-' || label[len(label)-1] == '-' {
-		return ssrfErr(KindInvalidHost, host, "URL host has a label bounded by a hyphen", nil)
-	}
-	for i := range len(label) {
-		if !isHostLabelByte(label[i]) {
-			return ssrfErr(KindInvalidHost, host, "URL host is not a canonical DNS name", nil)
-		}
-	}
-	return nil
-}
-
-// isHostLabelByte reports whether c may appear in a DNS label.
-//
-// Letters, digits and hyphen are RFC 1034's set. Underscore is admitted as
-// WHATWG admits it, though x/net/idna's Lookup profile refuses it under
-// UseSTD3ASCIIRules. Refusing it buys nothing: it cannot map to a dot or a
-// digit or form an IP literal, and net.Resolver puts "a_b.example.com" on the
-// wire, so a Go client can reach such a host.
-func isHostLabelByte(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		(c >= '0' && c <= '9') || c == '-' || c == '_'
-}
-
-// endsInNumber reports whether a name's rightmost label makes the whole name an
-// IPv4 address rather than a domain: the label is all ASCII digits, or "0x" or
-// "0X" followed by zero or more ASCII hex digits ("4chan" stays a domain).
-// https://url.spec.whatwg.org/#ends-in-a-number-checker
-//
-// httpserver's CanonicalHost accepts dotted-hex labels such as "0x7f.0.0.1"
-// for its exact-match inbound allowlist. This outbound check must refuse them,
-// because they reach a resolver, so the two rules must not be unified.
-func endsInNumber(label string) bool {
-	if label == "" {
-		return false
-	}
-	if isDecimalDigits(label) {
-		return true
-	}
-	// "0x" alone qualifies: the spec says "zero or more ASCII hex digits".
-	if len(label) >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X') {
-		return isHexDigits(label[2:])
-	}
-	return false
+	return ssrfErr(KindInvalidHost, host, "URL host is not a canonical DNS name", nil)
 }
 
 // hostValidationError returns the SSRF *Error describing why host is not a
@@ -663,9 +599,9 @@ func hostValidationError(host string) *Error {
 
 	// Parse as IP first.
 	if addr, err := netip.ParseAddr(host); err == nil {
-		// netip.ParseAddr accepts a zone only on IPv6, and isPublicAddr would
-		// report a zoned global address public, so the zone is refused here (an
-		// IPv4 zone fails to parse, and the canonical-host gate refuses it).
+		// A zone gets a refusal of its own here. netip.ParseAddr accepts one only
+		// on IPv6 (an IPv4 zone fails to parse, and the canonical-host gate
+		// refuses it).
 		// RFC 6874 allows a zone in a URI only for link-local, and WHATWG leaves
 		// zones out of URL host parsing.
 		if addr.Zone() != "" {
@@ -681,33 +617,6 @@ func hostValidationError(host string) *Error {
 	// Not an IP literal, so the closed gate decides. Everything it does not
 	// positively recognize is refused; there is no permissive fallthrough.
 	return canonicalHostError(host)
-}
-
-// isHexDigits reports whether every rune in s is a hexadecimal digit. An empty
-// s reports true (vacuous), which is what endsInNumber wants for the bare "0x"
-// form the WHATWG rule admits.
-func isHexDigits(s string) bool {
-	for _, c := range s {
-		if !isHexDigit(c) {
-			return false
-		}
-	}
-	return true
-}
-
-// isHexDigit reports whether c is a hexadecimal digit (0-9, a-f, A-F).
-func isHexDigit(c rune) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
-// isDecimalDigits reports whether every rune in s is a decimal digit (0-9).
-func isDecimalDigits(s string) bool {
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // reasonLabels is the bounded, low-cardinality label table backing
@@ -801,26 +710,31 @@ var (
 	sixToFourRelay  = netip.MustParsePrefix("192.88.99.0/24")  // RFC 7526 deprecated 6to4 relay
 )
 
-// IPv6 ranges not globally reachable.
+// IPv6 is judged by what is public: 2000::/3, the one block that IANA gives
+// out as global unicast (its IPv6 address space registry), less the ranges
+// below, and IPv4 behind NAT64.
 var (
-	discardOnly   = netip.MustParsePrefix("100::/64")       // RFC 6666 Discard-Only
-	dummyPrefix   = netip.MustParsePrefix("100:0:0:1::/64") // RFC 9780 dummy prefix
-	orchid        = netip.MustParsePrefix("2001:10::/28")   // RFC 4843 deprecated ORCHID
-	benchmarking6 = netip.MustParsePrefix("2001:2::/48")    // RFC 5180 Benchmarking
-	documentation = netip.MustParsePrefix("2001:db8::/32")  // RFC 3849 Documentation
-	doc6New       = netip.MustParsePrefix("3fff::/20")      // RFC 9637 Documentation (2024)
-	srv6SIDs      = netip.MustParsePrefix("5f00::/16")      // RFC 9602 SRv6 SIDs (2024)
-	siteLocal     = netip.MustParsePrefix("fec0::/10")      // RFC 3879 deprecated site-local
+	globalUnicast = netip.MustParsePrefix("2000::/3")
+	ietfProto6    = netip.MustParsePrefix("2001::/23")     // RFC 2928 IETF Protocol Assignments
+	documentation = netip.MustParsePrefix("2001:db8::/32") // RFC 3849 Documentation
+	doc6New       = netip.MustParsePrefix("3fff::/20")     // RFC 9637 Documentation (2024)
+	sixBone       = netip.MustParsePrefix("3ffe::/16")     // RFC 3701, handed back in 2006
+
+	sixToFour      = netip.MustParsePrefix("2002::/16")    // RFC 3056 6to4
+	nat64Wellknown = netip.MustParsePrefix("64:ff9b::/96") // RFC 6052 NAT64
+	teredoPrefix   = netip.MustParsePrefix("2001::/32")    // RFC 4380 Teredo
 )
 
-// IPv6 transition mechanism prefixes.
-var (
-	sixToFour      = netip.MustParsePrefix("2002::/16")      // RFC 3056 6to4
-	nat64Wellknown = netip.MustParsePrefix("64:ff9b::/96")   // RFC 6052 NAT64
-	nat64Local     = netip.MustParsePrefix("64:ff9b:1::/48") // RFC 8215 local NAT64
-	teredoPrefix   = netip.MustParsePrefix("2001::/32")      // RFC 4380 Teredo
-	ipv4Compat     = netip.MustParsePrefix("::/96")          // RFC 4291 §2.5.5.1 deprecated
-)
+// ietfReachable6 are the blocks of ietfProto6 that IANA's registry marks as
+// globally reachable, less three anycast addresses that the nearest server
+// answers, often one in the own network (2001:1::1 to 2001:1::3). 192.0.0.0/24
+// holds two of them for IPv4.
+var ietfReachable6 = []netip.Prefix{
+	netip.MustParsePrefix("2001:3::/32"),     // RFC 7450 AMT
+	netip.MustParsePrefix("2001:4:112::/48"), // RFC 7535 AS112
+	netip.MustParsePrefix("2001:20::/28"),    // RFC 7343 ORCHIDv2
+	netip.MustParsePrefix("2001:30::/28"),    // RFC 9374 drone identifiers
+}
 
 // isPublicAddr returns true only for globally routable unicast addresses.
 func isPublicAddr(addr netip.Addr) bool {
@@ -833,11 +747,38 @@ func isPublicAddr(addr netip.Addr) bool {
 	// operate on the canonical IPv4 form. Without this, IPv4 prefix checks
 	// (e.g. sharedAddrSpace) would miss mapped addresses.
 	addr = addr.Unmap()
-	if isStdlibBlockedAddr(addr) || isBaseBlockedAddr(addr) || isNonRoutableRange(addr) {
-		return false
+	if addr.Is6() {
+		return isPublicV6(addr)
 	}
+	return !isStdlibBlockedAddr(addr) && !isBaseBlockedAddr(addr) && !isNonRoutableV4(addr)
+}
 
-	return embeddedIPv4IsPublic(addr)
+// isPublicV6 is isPublicAddr for an address that is neither zoned nor
+// IPv4-mapped.
+func isPublicV6(addr netip.Addr) bool {
+	if inner, n := carriedIPv4(addr); n > 0 {
+		return !slices.ContainsFunc(inner[:n], func(a netip.Addr) bool { return !isPublicAddr(a) })
+	}
+	if ietfProto6.Contains(addr) {
+		return slices.ContainsFunc(ietfReachable6, func(p netip.Prefix) bool { return p.Contains(addr) })
+	}
+	return globalUnicast.Contains(addr) &&
+		!documentation.Contains(addr) && !doc6New.Contains(addr) && !sixBone.Contains(addr)
+}
+
+// carriedIPv4 returns the n IPv4 addresses inside addr that a gateway sends its
+// packets on to.
+func carriedIPv4(addr netip.Addr) (inner [2]netip.Addr, n int) {
+	b := addr.As16()
+	switch {
+	case nat64Wellknown.Contains(addr): // RFC 6052 section 2.2: the last 32 bits
+		return [2]netip.Addr{netip.AddrFrom4([4]byte(b[12:]))}, 1
+	case sixToFour.Contains(addr): // RFC 3056 section 2: bytes 2 to 5
+		return [2]netip.Addr{netip.AddrFrom4([4]byte(b[2:6]))}, 1
+	case teredoPrefix.Contains(addr):
+		return [2]netip.Addr{teredoClientIPv4(b), teredoServerIPv4(b)}, 2
+	}
+	return inner, 0
 }
 
 // isStdlibBlockedAddr reports whether addr falls in a range the netip stdlib
@@ -862,18 +803,6 @@ func isBaseBlockedAddr(addr netip.Addr) bool {
 		reserved240.Contains(addr)
 }
 
-// isNonRoutableRange checks documentation/benchmarking/discard ranges.
-// addr must already be unmapped (callers guarantee this via isPublicAddr).
-func isNonRoutableRange(addr netip.Addr) bool {
-	if addr.Is4() {
-		return isNonRoutableV4(addr)
-	}
-	if addr.Is6() {
-		return isNonRoutableV6(addr)
-	}
-	return false
-}
-
 // isNonRoutableV4 reports whether addr is in an IPv4 documentation,
 // benchmarking, IETF-protocol-assignment, or deprecated 6to4-relay range.
 func isNonRoutableV4(addr netip.Addr) bool {
@@ -883,59 +812,6 @@ func isNonRoutableV4(addr netip.Addr) bool {
 		testNet3.Contains(addr) ||
 		benchmarking4.Contains(addr) ||
 		sixToFourRelay.Contains(addr)
-}
-
-// isNonRoutableV6 reports whether addr is in an IPv6 discard, dummy, ORCHID,
-// benchmarking, documentation, SRv6-SID, deprecated site-local, or local-NAT64
-// range.
-//
-// nat64Local (RFC 8215 64:ff9b:1::/48) is blocked outright: its RFC 6052 /48
-// IPv4-embedding offset differs from the well-known /96, so extracting bytes
-// 12-15 would risk an SSRF bypass.
-func isNonRoutableV6(addr netip.Addr) bool {
-	return discardOnly.Contains(addr) ||
-		dummyPrefix.Contains(addr) ||
-		orchid.Contains(addr) ||
-		benchmarking6.Contains(addr) ||
-		documentation.Contains(addr) ||
-		doc6New.Contains(addr) ||
-		srv6SIDs.Contains(addr) ||
-		siteLocal.Contains(addr) ||
-		nat64Local.Contains(addr)
-}
-
-// embeddedIPv4IsPublic validates IPv4 addresses embedded in IPv6 transition
-// mechanism wrappers (6to4, NAT64, Teredo, IPv4-compatible). For each wrapper
-// whose prefix contains addr, the embedded IPv4 is extracted and re-validated
-// through isPublicAddr; a wrapper whose prefix does not match contributes no
-// constraint. Byte extraction is cheap and pure, so it is done unconditionally
-// and the result is consulted only when the wrapper is active.
-func embeddedIPv4IsPublic(addr netip.Addr) bool {
-	b := addr.As16()
-	// RFC 3056: 2002:V4ADDR::/48 -- 32-bit IPv4 is bytes 2-5 (after 0x2002).
-	if !embeddedAddrIsPublic(sixToFour.Contains(addr), netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})) {
-		return false
-	}
-	// RFC 6052 sec 2.2: for the /96 well-known prefix IPv4 is the last 32 bits, bytes 12-15.
-	if !embeddedAddrIsPublic(nat64Wellknown.Contains(addr), netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})) {
-		return false
-	}
-	// RFC 4380 sec 4: bytes 4-7 = Teredo server IPv4; bytes 12-15 = client IPv4
-	// stored bitwise-inverted (see teredoClientIPv4). Both embedded IPv4s must
-	// be public for the Teredo address to be treated as public.
-	if teredoPrefix.Contains(addr) && (!isPublicAddr(teredoClientIPv4(b)) || !isPublicAddr(teredoServerIPv4(b))) {
-		return false
-	}
-	// RFC 4291 sec 2.5.5.1: deprecated IPv4-compatible ::a.b.c.d -- IPv4 is bytes 12-15.
-	// IsUnspecified guard excludes :: (all-zeros).
-	return embeddedAddrIsPublic(ipv4Compat.Contains(addr) && !addr.IsUnspecified(), netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
-}
-
-// embeddedAddrIsPublic reports whether an embedded-IPv4 constraint is
-// satisfied: when the wrapper prefix is not active the constraint holds
-// vacuously; otherwise the embedded addr must itself be public.
-func embeddedAddrIsPublic(active bool, addr netip.Addr) bool {
-	return !active || isPublicAddr(addr)
 }
 
 // teredoClientIPv4 extracts the Teredo client IPv4 (RFC 4380 sec 4, bytes
@@ -967,7 +843,8 @@ func SafeRedirectPolicy(
 // can chain their own redirect logic; when next answers nil the hop is
 // validated again, since next may rewrite req.URL, and a refusal then is the
 // same [*Error] the first check gives. next's own error is returned as it is.
-// Every hop it follows is sent without a Referer header, deleted after next.
+// Every hop it follows is sent without a Referer header, deleted before next
+// and after it.
 func (p URLPolicy) RedirectPolicy(
 	next func(req *http.Request, via []*http.Request) error,
 ) func(req *http.Request, via []*http.Request) error {
@@ -975,19 +852,24 @@ func (p URLPolicy) RedirectPolicy(
 		if err := p.judgeRedirect(req, via); err != nil {
 			return err
 		}
-		if next != nil {
-			if err := next(req, via); err != nil {
-				return err
-			}
-			if err := p.judgeRedirect(req, via); err != nil {
-				return err
-			}
+		dropReferer(req)
+		if next == nil {
+			return nil
 		}
-		// net/http set Referer before calling CheckRedirect (net/http/client.go,
-		// Client.do).
-		req.Header.Del("Referer")
-		return nil
+		err := next(req, via)
+		dropReferer(req)
+		if err != nil {
+			return err
+		}
+		return p.judgeRedirect(req, via)
 	}
+}
+
+// dropReferer deletes Referer from req, a hop net/http is about to send, in
+// every spelling a hook can write into the map. net/http set it before
+// CheckRedirect ran (net/http/client.go, Client.do).
+func dropReferer(req *http.Request) {
+	maps.DeleteFunc(req.Header, func(name string, _ []string) bool { return strings.EqualFold(name, "Referer") })
 }
 
 // judgeRedirect caps hops and validates req's target, logging a refusal.

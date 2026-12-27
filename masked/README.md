@@ -14,6 +14,7 @@ masked is built for Go services that hold credentials in memory and log, encode 
 - The text is never held in clear. A `Secret` holds an HMAC-SHA256 tag and the text encrypted with AES-256-CTR, under keys drawn at process start. A printer that walks fields by reflection, such as go-cmp, go-spew or `%v` of a holder, finds only masked bytes or an address.
 - `==` on a `Secret` does not compile. `Equal` compares two 32-byte tags in constant time. `Key()` returns the tag as a fixed-size map key, so a lookup by secret never handles the text.
 - A `Secret` has no JSON decoder: it is not a wire or storage type, so a request body cannot fill one by accident. Wrap the decoded string with `NewSecret` where it enters. Call `Reveal` where the secret is sent. A database driver or encoder that falls back to `String` or `MarshalText`, such as pgx, writes `[redacted]` rather than failing.
+- `IsCredentialName` says whether the name of a header, a variable or a query parameter names a credential, so that you keep a stranger's value out of a log too.
 - The `maskedtest` package checks your own types and printers in tests. `Unmasked` lists every field of your configuration and client types that can carry text in clear. `SecretNamed` lists every field of your wire types that is named like a credential and holds text. `Leak` reports whether an output contains a secret's text or its HMAC pad forms, as a listed set of standard-library encoders writes them.
 
 Consider a plain `string` with a custom `String` method if you only print through `fmt`. That fits when you never log, encode or dump the struct that holds it. masked adds a dependency and an encryption per value.
@@ -47,6 +48,19 @@ Key an in-memory map by `Key()`. The key is the per-process tag. Equal texts giv
 sessions := map[[32]byte]Session{}
 sessions[token.Key()] = s
 ```
+
+Keep the value of a header or a parameter out of a log line when its name says what it is:
+
+```go
+for name, value := range parameters {
+    if masked.IsCredentialName(name) { // api_key, X-Gitlab-Token, torrent_pass
+        value = "[redacted]"
+    }
+    log.Info("parameter", "name", name, "value", value)
+}
+```
+
+A name does not always tell: a bare `key` counts as harmless, although some services take one under that name. Where you hold the secret yourself, a `Secret` is the stronger guard.
 
 In your tests, check that no field of the types that hold your secrets carries one in clear and that a printer's output shows none:
 

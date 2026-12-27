@@ -391,7 +391,7 @@ func TestANilPointerHoldsNoCount(t *testing.T) {
 // makes, which two texts may share.
 func TestAKeyReadThroughUnmarshalTextIsHeldToItsType(t *testing.T) {
 	got := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[keyedByText](), []byte(`{"r":{"K1":1,"k1":2,"x":3},"l":{"a":1,"c":2}}`)))
-	want := []string{"l[c]=enum", "r[k1]=malformed", "r[x]=malformed"}
+	want := []string{"l[#2]=enum", "r[#3]=malformed", "r[k1]=malformed"}
 	if !slices.Equal(got, want) {
 		t.Errorf("refused %v, want %v", got, want)
 	}

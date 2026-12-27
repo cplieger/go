@@ -110,7 +110,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			c := newCase(t)
 			sink := &logSink{}
 			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(http.ResponseWriter, *http.Request) error { return secret })
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(http.ResponseWriter, *http.Request, httpwire.NoParts) error { return secret })
 			serveSession(c.mustBuild(t), http.MethodPost, "/api/archive/export", "")
 			return sink.all()
 		}, []string{"ERROR", "row=archive.export", "error_type=*errors.errorString"}},

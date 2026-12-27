@@ -215,14 +215,9 @@ function hintOf(r: Result): string | null {
   return m?.[1] !== undefined && /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/.test(m[1]) ? m[1] : null;
 }
 
-// The fixture's cases are written under its wireVersion and every spec here
-// goes under the generated WIRE_VERSION, so the harness renames the one to
-// the other at the fetch boundary, both ways, and leaves any other version
-// as the case wrote it.
-function renamed(h: HeadersInit | undefined, from: string, to: string): Headers {
-  const out = new Headers(h);
-  if (out.get("Wire-Version") === from) out.set("Wire-Version", to);
-  return out;
+// The table's Version is the fixture's, so its cases run as they are written.
+if (WIRE_VERSION !== TRANSPORT_FIXTURE.wireVersion) {
+  throw new Error("the fixture's wireVersion is " + TRANSPORT_FIXTURE.wireVersion + ", the table's Version " + WIRE_VERSION);
 }
 
 const calls = { onWireChanged: 0, onAuthLost: 0, reported: 0 };
@@ -248,10 +243,9 @@ for (const c of TRANSPORT_FIXTURE.cases) {
   const bodies: unknown[] = [];
   const fetchFn = (async (input: URL, init?: RequestInit) => {
     bodies.push(await bodyOf(init?.body));
-    const res = await served.fetch(input, { ...init, headers: renamed(init?.headers, WIRE_VERSION, TRANSPORT_FIXTURE.wireVersion) });
+    const res = await served.fetch(input, init);
     if (during) ctrl.abort();
-    if (res.headers.get("Wire-Version") !== TRANSPORT_FIXTURE.wireVersion) return res;
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: renamed(res.headers, TRANSPORT_FIXTURE.wireVersion, WIRE_VERSION) });
+    return res;
   }) as typeof fetch;
   useFetch(fetchFn, {
     onWireChanged: hook("onWireChanged"), onAuthLost: hook("onAuthLost"), authLostCodes: c.opts?.authLostCodes ?? [],
@@ -435,17 +429,8 @@ func TestTransportFixtureCases(t *testing.T) {
 					t.Errorf("sent body %d = %v, want the spec's %v", i, b, c.SpecBody)
 				}
 			}
-			want := c.Want
-			// The fixture's transport keeps any detail; a generated function
-			// answers decode for one on a code that declares no detail type,
-			// which httpwire's binder never writes.
-			if code, _ := want["code"].(string); c.ViaGenerated && want["failure"] == "http" && want["detail"] != nil {
-				if _, typed := d.Catalog.Detail(errcode.Code(code)); !typed {
-					want = map[string]any{"ok": false, "failure": "decode", "status": want["status"]}
-				}
-			}
-			if !reflect.DeepEqual(c.Got, want) {
-				t.Errorf("answered %v, want %v", c.Got, want)
+			if !reflect.DeepEqual(c.Got, c.Want) {
+				t.Errorf("answered %v, want %v", c.Got, c.Want)
 			}
 			if len(c.Sent) != len(c.Requests) {
 				t.Fatalf("sent %d requests, want %d", len(c.Sent), len(c.Requests))
@@ -484,7 +469,7 @@ func TestReferenceServes(t *testing.T) {
 	tbl := func() *httpwire.Table {
 		tb := hosttable.Table()
 		d := httpwire.DescriptionAdapter()
-		tb.Adapters = []httpwire.AdapterUse{{Adapter: &d, Mount: []string{httpwire.DocumentRow, httpwire.ReferenceRow}, Skip: []string{httpwire.APICatalogRow}}}
+		tb.Adapters = []httpwire.AdapterUse{{Adapter: &d, Mount: []string{httpwire.DocumentRow, httpwire.ReferenceRow, httpwire.VersionRow}, Skip: []string{httpwire.APICatalogRow}}}
 		return tb
 	}
 	d, err := httpwire.Derive(tbl(), nil)

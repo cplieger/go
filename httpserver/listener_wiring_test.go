@@ -287,16 +287,12 @@ func TestOneSaveMovesEveryReader(t *testing.T) {
 	}
 }
 
-// A trusted entry naming a range, one naming the default gateway and a host
-// list with nothing valid in it never stop a start: both ports serve, and
-// the refusals are there for the app's conditions.
+// A trusted entry that is no address, one that names everybody and a host list
+// with nothing valid in it never stop a start: both ports serve, the refusals
+// are there for the app's conditions, and the good entry counts.
 func TestStartServesWithEveryRefusedSetting(t *testing.T) {
-	gws, err := httpserver.ReadDefaultGateways()
-	if err != nil || len(gws) == 0 {
-		t.Skipf("no default gateway to name: %v %v", gws, err)
-	}
 	s := testSettings(t)
-	s.TrustedProxies = []string{"10.0.0.0/8", gws[0].String()}
+	s.TrustedProxies = []string{"proxy", "::/0", "192.0.2.9"}
 	s.PublicURLs = []string{"http://app.example", "not a url"}
 	app := runApp(t, s)
 	if !slices.Equal(app.ProxyRefused, []int{0, 1}) || !slices.Equal(app.Trusted.Refused().Positions, []int{0, 1}) {
@@ -305,8 +301,8 @@ func TestStartServesWithEveryRefusedSetting(t *testing.T) {
 	if !slices.Equal(app.HostsRefused.PublicURLs, []int{0, 1}) || app.HostsRefused.Since.IsZero() {
 		t.Errorf("host refusals %+v, want public URLs [0 1] with an instant", app.HostsRefused)
 	}
-	if len(app.Trusted.Live()) != 0 {
-		t.Errorf("Live() = %v, want no proxy trusted", app.Trusted.Live())
+	if live := app.Trusted.Live(); len(live) != 1 || live[0].Addr().String() != "192.0.2.9" {
+		t.Errorf("Live() = %v, want the good entry alone", live)
 	}
 	if got := app.send(t, http.MethodGet, app.https("/"), "").StatusCode; got != http.StatusOK {
 		t.Errorf("HTTPS port: %d, want 200", got)

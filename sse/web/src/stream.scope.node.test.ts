@@ -23,7 +23,12 @@ import {
   fakeVisibility,
   harness,
 } from "./test-helpers/stream-harness.js";
-import { MAX_SCOPE_HEADER_BYTES, MAX_SCOPE_TOPICS } from "./timing.js";
+import {
+  DEFAULT_RETRY_MS,
+  DEFAULT_TIMING,
+  MAX_SCOPE_HEADER_BYTES,
+  MAX_SCOPE_TOPICS,
+} from "./timing.js";
 import { createVersionMap } from "./versions.js";
 import { createVisibilityManager } from "./visibility.js";
 import type { Cursor } from "./wire.js";
@@ -744,27 +749,38 @@ describe("a full run that fails stays owed", () => {
     vi.useRealTimers();
   });
 
+  /** Hides the page and shows it again, which starts or queues a run. */
+  function wake(h: Harness): void {
+    h.visibility.emit("hidden");
+    h.visibility.emit("visible");
+  }
+
   it("the queued run that starts after a failed full run is full", async () => {
     const h = harness();
     await h.open({ head: "2", resumed: true });
-    const internals = streamInternals(h.stream);
-    internals.revalidate("hello", true);
+    streamInternals(h.stream).queueFull();
+    wake(h);
     expect(h.runs.at(-1)!.ctx.full).toBe(true);
-    internals.revalidate("visible", false);
+    // Past the throttle a wake queues behind the run instead of joining it.
+    vi.advanceTimersByTime(DEFAULT_TIMING.wakeThrottleMs);
+    wake(h);
     h.runs.at(-1)!.reject(new Error("read failed"));
     await flush();
-    expect(h.runs.at(-1)!.ctx.full).toBe(true);
+    expect(h.runs.map((r) => r.ctx.full)).toEqual([true, true]);
   });
 
   it("a full run that fails is retried full at the next hello, whatever a same-epoch bind does", async () => {
     const h = harness();
     await h.open({ head: "2", resumed: true });
-    streamInternals(h.stream).revalidate("hello", true);
+    streamInternals(h.stream).queueFull();
+    wake(h);
     h.versions.bind(A);
     h.runs.at(-1)!.reject(new Error("read failed"));
     await flush();
+    vi.advanceTimersByTime(DEFAULT_RETRY_MS);
+    await flush();
     h.last().push(helloFrame({ head: "2", resumed: true }));
     await flush();
-    expect(h.runs.at(-1)!.ctx.full).toBe(true);
+    expect(h.runs.map((r) => r.ctx.full)).toEqual([true, true]);
   });
 });

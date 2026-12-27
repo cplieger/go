@@ -53,6 +53,18 @@ items, err := httpclient.Do(ctx, func(ctx context.Context) ([]Item, error) {
 }, httpclient.WithMaxAttempts(4), httpclient.WithLabel("fetch items"))
 ```
 
+Read the address of a server from a setting:
+
+```go
+base, err := httpclient.ParseBaseURL(setting, httpclient.AllowPlaintext(true)) // http and https
+if err != nil {
+    return err // says what to change, never shows the address
+}
+url := base.JoinPath("api", "v3", "series").String()
+```
+
+[Addresses from a setting](docs/base-addresses.md) lists what it refuses.
+
 Turn a response status into an error. Only a 2xx returns nil:
 
 ```go
@@ -72,12 +84,14 @@ if err := httpclient.CheckStatus(resp); err != nil {
 
 - Retry: `Do[T]`, `GetBytes`, `NewRetryRoundTripper` (the `RetryRoundTripper`), `NewRetry` and `New`, with their options (`Option`, `DoOption`, `GetOption`), `TransportConfig` with its `CheckRetry`, `OnRetry` and `PrepareRetry` hooks, `ErrMaxElapsed` and `ContextWithDefaultTimeout`.
 - Observing calls: `Observer` with its `Attempt` and `Outcome` records, set through `WithObserver` or `TransportConfig.Observer`.
-- Backoff and Retry-After: `JitteredBackoff`, `SafeDouble`, `SleepCtx`, `ParseRetryAfter` with its 60-second `RetryAfterCap`, and `ParseRetryAfterResponse`, which keeps the raw value.
+- Backoff and Retry-After: `Backoff`, a wait that grows until you reset it, `JitteredBackoff`, `SafeDouble`, `SleepCtx`, `ParseRetryAfter` with its 60-second `RetryAfterCap`, and `ParseRetryAfterResponse`, which keeps the raw value.
 - Classification: `IsTransient`, `Permanent` and `IsPermanent`, `MarkTransient`, `AttemptTimeout` and `IsAttemptTimeout`, `IsRetryableStatus`, `CauseOf` with its `Cause` names, the `Transient` and `RetryAfterHint` interfaces.
 - Status and errors: `CheckStatus`, the `StatusError` type with its `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` sentinels, and the `ResponseTooLargeError` type.
+- Addresses from a setting: `ParseBaseURL` with its option `AllowPlaintext` and its `BaseURLError`, whose `Reason` is a `BaseURLReason`.
 - Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, `WithSchemes` and `WithNext` among them, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
-- Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`.
-- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate. `CertPool` builds the same roots for the `RootCAs` of a `tls.Config` of your own. `ReadCAFile` reads the CA file a setting names, with errors that never show its path. The `certtest` package makes CA certificates for tests.
+- Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`. `StallTimeout` gives up an answer that stops coming in the middle of its body.
+- TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate. `CertPool` builds the same roots for the `RootCAs` of a `tls.Config` of your own. `ReadCAFile` reads the CA file a setting names, with errors that never show its path. The `certtest` package makes CAs and the certificates they sign, for tests.
+- Keys: `CredentialTransport` with its `CredentialConfig` builds a transport that keeps a key out of Go's debug log, and `CleartextCredentialRisk` tells whether a key would cross a network unencrypted.
 - Proxy and dialer: `WithProxy` and `WithDialContext`, the `TransportOption`s that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError`. Its `Input`, a `ProxyInput`, names the setting, and its `Reason`, a `proxyrule.Reason`, names the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.

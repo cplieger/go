@@ -72,7 +72,7 @@ func TestCrossOriginRefusesUnprovenCookieWrite(t *testing.T) {
 		{"Origin with the http scheme", http.MethodPost, []string{"Origin", "http://example.com"}},
 		{"Origin on another port", http.MethodPost, []string{"Origin", "https://example.com:8443"}},
 		{"Origin of another host", http.MethodPost, []string{"Origin", "https://evil.example"}},
-		{"Origin with a path", http.MethodPost, []string{"Origin", "https://example.com/"}},
+		{"Origin with a path", http.MethodPost, []string{"Origin", "https://example.com/x"}},
 		{"Origin with userinfo", http.MethodPost, []string{"Origin", "https://user@example.com"}},
 		{"Origin with a percent-escape", http.MethodPost, []string{"Origin", "https://exa%6dple.com"}},
 		{"Origin with a non-ASCII rune lowercasing to ASCII", http.MethodPost, []string{"Origin", "https://ban\u212A.example"}},
@@ -119,6 +119,37 @@ func TestCrossOriginAdmitsProvenCookieWrite(t *testing.T) {
 			r := guardedRequest(http.MethodPost, append([]string{"Cookie", "session=abc"}, tc.header...)...)
 			if !serveGuarded(t, sessionConfig(tc.origins...), r) {
 				t.Error("refused a write that proved its origin")
+			}
+		})
+	}
+}
+
+// A program with a key sends neither of a browser's two marks. A page cannot attach
+// such a key to a request to another site, and a browser that lets one do it says
+// where it comes from.
+func TestCrossOriginAdmitsAProgramWithABearerKey(t *testing.T) {
+	for name, c := range map[string]struct {
+		header []string
+		want   bool
+	}{
+		"a key":                             {[]string{"Authorization", "Bearer abc123"}, true},
+		"a key, the scheme in another case": {[]string{"Authorization", "bearer abc123"}, true},
+		"a key from a page of another site": {[]string{"Authorization", "Bearer abc123", "Origin", "https://evil.example"}, false},
+		"a key from a page of no origin":    {[]string{"Authorization", "Bearer abc123", "Origin", "null"}, false},
+		"a key and a cross-site mark":       {[]string{"Authorization", "Bearer abc123", "Sec-Fetch-Site", "cross-site"}, false},
+		"a key and an empty mark":           {[]string{"Authorization", "Bearer abc123", "Sec-Fetch-Site", ""}, false},
+		"Basic, which a browser repeats":    {[]string{"Authorization", "Basic Ym9iOnB3"}, false},
+		"a scheme without a key":            {[]string{"Authorization", "Bearer"}, false},
+		"two keys":                          {[]string{"Authorization", "Bearer abc123", "Authorization", "Bearer abc123"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, everyWrite := range []bool{false, true} {
+				cfg := sessionConfig("https://example.com")
+				cfg.EveryWrite = everyWrite
+				r := guardedRequest(http.MethodPost, append([]string{"Cookie", "session=abc"}, c.header...)...)
+				if got := serveGuarded(t, cfg, r); got != c.want {
+					t.Errorf("with EveryWrite %v the write passes: %v, want %v", everyWrite, got, c.want)
+				}
 			}
 		})
 	}
@@ -327,7 +358,7 @@ func TestCrossOriginHostsRefusesOtherOrigin(t *testing.T) {
 		{"another listed host", self + "/api", []string{"Origin", "http://terminal.lan:8080"}},
 		{"cross-site beside the own Origin", self + "/api", []string{"Sec-Fetch-Site", "cross-site", "Origin", self}},
 		{"two Origin lines", self + "/api", []string{"Origin", self, "Origin", self}},
-		{"Origin with a path", self + "/api", []string{"Origin", self + "/"}},
+		{"Origin with a path", self + "/api", []string{"Origin", self + "/x"}},
 		{"no Origin", self + "/api", nil},
 	}
 	for _, tc := range cases {

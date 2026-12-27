@@ -52,8 +52,9 @@ console.log("ERROR_CODES detail", ERROR_CODES.arr_failure.detail.name, ERROR_COD
 // TestErrorDetailRoundTrip: the binder writes each detailed code's detail
 // and answers internal_error for one of another type; the client hands it
 // back typed by code, nothing for a bare or plain code, decode for a detail
-// that breaks its code's type, sits on a plain code (on any row) or holds an
-// unsafe integer, and refused for a code the row does not answer. A detail
+// that breaks its code's type or holds an unsafe integer, and refused for a
+// code the row does not answer. One on a plain code, on any row, leaves the
+// refusal as it is, since a later version may give the code one. A detail
 // whose text rounds to a safe integer reaches the decoder already rounded.
 func TestErrorDetailRoundTrip(t *testing.T) {
 	served := func() *httpwire.Table {
@@ -80,9 +81,9 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		read,
 		p.startJob(),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
-		httpwire.BindProducer("covers.get", notFound),
-		httpwire.BindProducer("auth.sso", notFound),
-		httpwire.BindProducer("files.get", notFound),
+		httpwire.BindProducer("covers.get", notFound[table.NoteParams]),
+		httpwire.BindProducer("auth.sso", notFound[none]),
+		httpwire.BindProducer("files.get", notFound[table.FileParams]),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 	}
 	opts := append(p.options(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)))
@@ -175,10 +176,10 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		"failure-as-lost decode ",
 		"lost-as-timeout decode ",
 		"unknown refused arr_unheard",
-		"plain-detail decode ",
+		"plain-detail http arr_down",
 		"unsafe decode ",
 		"unsafe-fraction decode ",
-		"register decode ",
+		"register http internal_error",
 		"ERROR_CODES detail " + decoder("arr_failure") + " " + decoder("arr_timeout") + " " + decoder("job_lost") + " false",
 	}, "\n") + "\n"
 	if out != wantOut {

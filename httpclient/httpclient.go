@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"net"
@@ -26,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/proxyrule"
+	"github.com/cplieger/go/urlform"
 )
 
 // Transient is the interface an error implements to report whether it
@@ -143,7 +146,8 @@ func (e *StatusError) RetryAfter() time.Duration {
 }
 
 // RequestOrigin returns the scheme and host of the URL [GetBytes] was given,
-// as [RedirectRefusedError].Origin is spelled, and empty for a [CheckStatus]
+// as [RedirectRefusedError].Origin is spelled, "[url withheld]" for one that
+// may hide a password in what reads as its path, and empty for a [CheckStatus]
 // answer, an error built by [NewStatusError] or a nil receiver. It is a
 // method because a field would put the caller's own host in a JSON log
 // record of the error.
@@ -190,22 +194,9 @@ func newStatusError(resp *http.Response, reqURL string) *StatusError {
 func statusErrorFor(code int, retryAfter time.Duration, reqURL string) *StatusError {
 	se := NewStatusError(code, retryAfter)
 	if reqURL != "" {
-		se.origin = boxValue(redactOrigin(reqURL))
+		se.origin = boxValue(urlform.LogOrigin(reqURL))
 	}
 	return se
-}
-
-// redactOrigin returns rawURL's origin as [originOf] serializes it, the
-// userinfo, path, query and fragment dropped, so a secret in any of them never
-// renders. It is the one rendering of a request URL this package writes to a
-// log line or an error, and it shares its serializer with
-// [RedirectRefusedError].Origin so both spell one origin one way.
-func redactOrigin(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "[unparseable url]"
-	}
-	return originOf(u)
 }
 
 // ResponseTooLargeError is returned by GetBytes when the response body exceeds
@@ -374,6 +365,10 @@ const (
 
 // drainLimit caps body drain reads for connection reuse.
 const drainLimit = 64 << 10
+
+// drainTime caps the wait for a body nobody needs. A connection whose server does
+// not send the rest of an error's text in that time is not worth keeping.
+const drainTime = time.Second
 
 // redirectCap is the number of redirects a shipped policy follows by default.
 const redirectCap = 5
@@ -646,22 +641,29 @@ func IsTransient(err error) bool { return factsOf(err).transient() }
 // slog.Default(), or on [GetBytes]'s [WithLogger] for the bodies it drains,
 // and never the read error, whose text the far end writes
 // (docs/security-model.md, "Why drain errors are not logged").
+//
+// It waits for a second at most and then closes body, on HTTP/1.1 its connection
+// with it. So body's Close has to end a Read that waits, as net/http's does.
 func Drain(body io.ReadCloser) { drain(body, slog.Default()) }
 
-func drain(body io.ReadCloser, log *slog.Logger) {
+// drain reports whether it closed body because its time was over.
+func drain(body io.ReadCloser, log *slog.Logger) (closed bool) {
+	timer := time.AfterFunc(drainTime, func() { _ = body.Close() })
 	if _, err := io.CopyN(io.Discard, body, drainLimit); err != nil && !errors.Is(err, io.EOF) {
 		log.Debug("failed to drain response body")
 	}
+	return !timer.Stop()
 }
 
 // DrainClose reads remaining bytes (up to drainLimit) from rc before closing it.
-// It inherits [Drain]'s logging contract: a failed drain logs a bare Debug line
-// carrying no remote-authored text.
+// [Drain]'s time limit holds, and so does its logging contract: a failed drain logs a
+// bare Debug line carrying no remote-authored text.
 func DrainClose(rc io.ReadCloser) { drainClose(rc, slog.Default()) }
 
 func drainClose(rc io.ReadCloser, log *slog.Logger) {
-	drain(rc, log)
-	rc.Close()
+	if !drain(rc, log) {
+		rc.Close()
+	}
 }
 
 // ReadLimitedBody reads body up to limit bytes, always closes body, and returns
@@ -749,10 +751,12 @@ func WithSchemes(schemes ...string) RedirectOption {
 
 // WithNext runs next, the caller's own redirect hook, on every hop the policy
 // allows. When next answers nil the policy judges the hop again, since next
-// may rewrite req.URL, and a refusal then is the same [*RedirectRefusedError]
-// the first check gives. A first-check refusal skips next, next's own error is
-// returned as it is, and Referer is deleted after next, so next cannot put it
-// back. It grants no target. A nil next means no hook; the last call wins.
+// may rewrite req, and a refusal then is the same [*RedirectRefusedError] the
+// first check gives. A next that changes the URL or the Host of the original
+// request (via[0]) gets [RedirectOtherOrigin]. A first-check refusal skips
+// next, and next's own error is returned as it is. Referer is deleted before
+// next and after it. It grants no target. A nil next means no hook; the last
+// call wins.
 func WithNext(next CheckRedirect) RedirectOption {
 	return redirectOptionFunc(func(c *redirectCfg) { c.next = next })
 }
@@ -776,6 +780,8 @@ func WithSameHost(same bool) RedirectOption {
 // http->https upgrade. When set, the origin alone decides a hop to the original
 // host, whatever [WithSameHost] or [WithAllowedHosts] say; the allowlist and
 // the downgrade rule judge other hosts, and a refusal is [RedirectOtherOrigin].
+// A hop that would send another Host than the original request is refused too,
+// as under [WithSameHost].
 func WithSameOrigin(same bool) RedirectOption {
 	return redirectOptionFunc(func(c *redirectCfg) { c.sameOrigin = same })
 }
@@ -824,7 +830,9 @@ const (
 	// allowlist, no WithSameHost(true), no WithSameOrigin(true)).
 	RedirectNotAllowed RedirectReason = iota + 1
 	// RedirectOtherOrigin means the target is neither an allowed host nor, under
-	// WithSameHost or WithSameOrigin, the original request's host or origin.
+	// WithSameHost or WithSameOrigin, the original request's host or origin, or
+	// the hop would send another Host there, or a hook changed the original
+	// request.
 	RedirectOtherOrigin
 	// RedirectDowngrade means an https->http hop to an otherwise allowed target.
 	RedirectDowngrade
@@ -1094,29 +1102,63 @@ type resolvedRedirect struct {
 }
 
 // check implements the CheckRedirect contract for a resolved policy: it
-// judges the hop, runs next and judges again, then deletes Referer from a hop
-// it follows.
+// judges the hop, runs next and judges again. The start is read before next
+// runs, and next may not change it: the hop after this one reads it anew.
 func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error {
-	if err := rp.judge(req, via); err != nil {
+	start := startOf(via)
+	if err := rp.judge(req, via, start); err != nil {
 		return err
 	}
-	if rp.next != nil {
-		if err := rp.next(req, via); err != nil {
-			return err
-		}
-		if err := rp.judge(req, via); err != nil {
-			return err
-		}
-	}
 	dropReferer(req)
-	return nil
+	if rp.next == nil {
+		return nil
+	}
+	err := rp.next(req, via)
+	dropReferer(req)
+	if err != nil {
+		return err
+	}
+	if startOf(via) != start {
+		return refuseHop(req, RedirectOtherOrigin)
+	}
+	return rp.judge(req, via, start)
+}
+
+// redirectStart is the original request's URL and Host field, zero for a hop
+// with no original request.
+type redirectStart struct {
+	host string
+	url  url.URL
+}
+
+func startOf(via []*http.Request) redirectStart {
+	if len(via) == 0 || via[0].URL == nil {
+		return redirectStart{}
+	}
+	return redirectStart{url: *via[0].URL, host: via[0].Host}
+}
+
+// destination is the origin a request goes to, and the one its Host header names
+// there: the Host field where it is set, else the URL's. One address can serve
+// several names.
+type destination struct{ to, named originKey }
+
+// destinationOf answers false with the first half set where only the Host
+// cannot be read.
+func destinationOf(u *url.URL, host string) (destination, bool) {
+	to, ok := originKeyOf(u)
+	if !ok {
+		return destination{}, false
+	}
+	named, ok := originKeyOf(&url.URL{Scheme: u.Scheme, Host: cmp.Or(host, u.Host)})
+	return destination{to: to, named: named}, ok
 }
 
 // judge caps hops, refuses a scheme WithSchemes did not list, refuses a
 // target that is neither allowlisted nor (with sameHost or sameOrigin) the
 // original request's host or origin, refuses a scheme downgrade, and (with
 // preserveMethod) refuses a method-changing hop.
-func (rp *resolvedRedirect) judge(req *http.Request, via []*http.Request) error {
+func (rp *resolvedRedirect) judge(req *http.Request, via []*http.Request, start redirectStart) error {
 	// net/http calls CheckRedirect with every request sent so far in via, so
 	// len(via) is the number of the hop being judged.
 	if len(via) > rp.maxHops {
@@ -1125,14 +1167,7 @@ func (rp *resolvedRedirect) judge(req *http.Request, via []*http.Request) error 
 	if rp.schemes != nil && (req.URL == nil || !slices.Contains(rp.schemes, asciiLower(req.URL.Scheme))) {
 		return refuseHop(req, RedirectScheme)
 	}
-	// via[0] is the original request; net/http always populates its URL, but
-	// guard against a nil URL so the policy degrades gracefully rather than
-	// panicking if invoked with a hand-built via chain.
-	var origURL *url.URL
-	if len(via) > 0 {
-		origURL = via[0].URL
-	}
-	if !rp.targetAllowed(req.URL, origURL) {
+	if !rp.targetAllowed(req, start) {
 		return refuseHop(req, RedirectOtherOrigin)
 	}
 	// Every hop so far counts: http -> https -> http is a downgrade too.
@@ -1176,30 +1211,31 @@ func effectiveMethod(method string) string {
 	return method
 }
 
-// targetAllowed reports whether target is an allowed redirect target: under
-// sameOrigin the original request's origin decides a hop to its host;
-// otherwise an exact or suffix allowlist match, or (with sameHost) the
-// original request's own host.
-func (rp *resolvedRedirect) targetAllowed(target, origURL *url.URL) bool {
-	to, ok := originKeyOf(target)
-	if !ok {
+// targetAllowed reports whether req goes to an allowed redirect target: under
+// sameOrigin the start decides a hop to its host; otherwise an exact or suffix
+// allowlist match, or (with sameHost) the start's own host. What the start
+// allows, it allows under the name it asked for.
+func (rp *resolvedRedirect) targetAllowed(req *http.Request, start redirectStart) bool {
+	hop, ok := destinationOf(req.URL, req.Host)
+	if !ok || req.URL.Opaque != "" { // net/http sends Opaque in place of the host and path
 		return false
 	}
-	from, fromOK := originKeyOf(origURL)
-	onOrigHost := fromOK && to.host == from.host
-	if rp.sameOrigin && onOrigHost {
-		return to == from
+	from, known := destinationOf(&start.url, start.host)
+	onStartHost := hop.to.host == from.to.host
+	if rp.sameOrigin && onStartHost {
+		return known && hop == from
 	}
-	if redirectAllowed(to.host, rp.allowedHosts, rp.suffixes) {
+	if redirectAllowed(hop.to.host, rp.allowedHosts, rp.suffixes) {
 		return true
 	}
-	return rp.sameHost && onOrigHost
+	return rp.sameHost && known && onStartHost && hop.named.host == from.named.host
 }
 
-// dropReferer deletes the Referer header net/http set on req, a hop it is
-// about to send, before CheckRedirect ran (net/http/client.go, Client.do).
+// dropReferer deletes Referer from req, a hop net/http is about to send, in
+// every spelling a hook can write into the map. net/http set it before
+// CheckRedirect ran (net/http/client.go, Client.do).
 func dropReferer(req *http.Request) {
-	req.Header.Del("Referer")
+	maps.DeleteFunc(req.Header, func(name string, _ []string) bool { return strings.EqualFold(name, "Referer") })
 }
 
 // isSchemeDowngrade reports whether redirecting from scheme `from` to scheme

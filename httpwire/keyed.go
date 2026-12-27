@@ -121,10 +121,12 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 
 // keyed runs a Keyed row's request under one claim per (row, key), which
 // spans the lookup and the run; an arrival meeting it answers
-// idempotency_in_flight. The request is counted until its answer's write
+// idempotency_in_flight. A request for a version this API does not serve
+// gets a kept answer and starts no run. The request is counted until its answer's write
 // returns.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
-	fp := fingerprint(ep.Name, d, scopeOf(r.Context()).guardSent)
+	built, _, _ := builtFor(r.Header) // wireCheck saw one
+	fp := fingerprint(ep.Name, built, d, scopeOf(r.Context()).guardSent)
 	if r.Context().Err() != nil {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: "the request ended before it was run"})
 		return
@@ -150,7 +152,16 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 	ev := a.lookup(r, ep, k)
 	if !ev.admit {
 		s.unclaim(hs)
+		if ev.rec.Credential == cred && ev.rec.Fingerprint == fp {
+			// The answer was written for the version the request names.
+			rowWriter(w).version = built.String()
+		}
 		a.fromLookup(w, r, cred, fp, &ev)
+		return
+	}
+	if !a.version.Serves(built) {
+		s.unclaim(hs)
+		a.misfit(w, r, built)
 		return
 	}
 	a.runClaim(w, r, &keyedRun{a: a, ep: ep, d: d, cred: cred, call: IdempotencyCall{Key: k, Fingerprint: fp, Now: ev.at, Expires: ev.at.Add((budget + ep.Window).Truncate(time.Millisecond))}}, end, run)
@@ -353,7 +364,8 @@ func cmpStatus(s int) int {
 }
 
 // replay answers a record with its status, kept headers and body; the
-// API's writer sets Wire-Version and X-Request-Id.
+// API's writer sets X-Request-Id, and Wire-Version to the version the request
+// names (keyed).
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ans *KeptAnswer) {
 	a.markKept(w, r, ans, nil)
 	writeKept(w, ans, ans.Body)
@@ -374,5 +386,5 @@ func (a *API) noEffect(code errcode.Code) bool {
 }
 
 func (a *API) reused(w http.ResponseWriter, r *http.Request) {
-	a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyKeyReused, Message: "this Idempotency-Key was sent with a different request"})
+	a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyKeyReused, Message: "this Idempotency-Key was sent with a different request, or for another version of this API"})
 }

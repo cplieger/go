@@ -3,6 +3,7 @@ package jsonx
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -101,7 +102,7 @@ const jsonWhitespace = " \t\r\n"
 // Classify inspects the raw bytes of one JSON value and returns its
 // syntactic Facts. It is total: any input, including garbage, yields a
 // classification and never a panic or an error. Callers wanting a
-// policied integer use ParseInt64; Classify is the escape hatch for
+// policied integer use ParseInt; Classify is the escape hatch for
 // consumers composing their own logic on the facts.
 func Classify(data []byte) Facts {
 	data = bytes.Trim(data, jsonWhitespace)
@@ -254,10 +255,10 @@ func splitDecimal(lit string) (sig string, exp int, neg bool) {
 // exponent is irrelevant: the significand carries at most len(input)
 // digits, so a saturated positive exponent always classifies as overflow
 // and a saturated negative one as fractional (or the significand was all
-// zeros and the value is exactly zero). The cap keeps the accumulation
-// below overflow even for 32-bit int while staying far above any real
-// digit count.
-const expSaturation = 1 << 27
+// zeros and the value is exactly zero). The cap keeps the accumulation and
+// the sum with a digit count below overflow, while staying above any digit
+// count that fits into memory.
+const expSaturation = math.MaxInt / 20
 
 // parseExponent evaluates a grammar-validated exponent body (an optional
 // sign, then one or more digits) with magnitude saturation.

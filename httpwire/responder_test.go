@@ -95,6 +95,7 @@ func TestTheListenerWritersCarryTheWireVersionAndEveryUnionHoldsPreRouteCodes(t 
 func changePasswordAPI(t *testing.T, prefix, path string) *httpwire.API {
 	t.Helper()
 	tb := documentTable(prefix)
+	tb.Version = httpwire.APIVersion{Major: 2}
 	tb.Endpoints = append(tb.Endpoints, wellKnownRow("meta.change_password", http.MethodGet, path))
 	bs := append(documentBindings(), bindHandler("meta.change_password", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -482,7 +483,7 @@ func TestAListenerRefusalOnTheRowsWriterIsTheRowsToJudge(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, calls, _ := auditCase(t, session, notOwned)
 			catalog := c.tb.Catalog
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				httpwire.ListenerResponder(catalog)(unwrappingWriter{w}, r, http.StatusTeapot, tc.code, "refused")
 				return nil
 			})

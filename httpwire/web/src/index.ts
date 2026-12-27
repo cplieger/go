@@ -17,3 +17,5 @@ export {
   WIRE_VERSION_HEADER,
 } from "./headers.js";
 export { parseInstant } from "./instant.js";
+export { apiVersionServes, parseApiVersion } from "./version.js";
+export type { ApiVersion } from "./version.js";

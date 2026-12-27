@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // This file holds the retry loop every door runs (schedule.run), the two
@@ -597,7 +599,7 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 		}
 		return !r.retry, r.wait
 	}, func(retry int, _ time.Duration) {
-		attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempt", retry, "max", cfg.maxAttempts)
+		attrs := cfg.withOperation("url", urlform.LogOrigin(reqURL), "attempt", retry, "max", cfg.maxAttempts)
 		cfg.logFailure(ctx, slog.LevelDebug, "http request failed, will retry", r.f.cause(), r.logStatus(), attrs)
 	}, obs.settle)
 	switch {
@@ -609,7 +611,7 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 		return nil, obs.finish(r.err, r.err)
 	}
 	elapsed := time.Since(start).Round(time.Millisecond)
-	attrs := cfg.withOperation("url", redactOrigin(reqURL), "attempts", cfg.maxAttempts, "elapsed", elapsed)
+	attrs := cfg.withOperation("url", urlform.LogOrigin(reqURL), "attempts", cfg.maxAttempts, "elapsed", elapsed)
 	cfg.logFailure(ctx, cfg.exhaustedLevel(), "http retries exhausted", r.f.cause(), r.logStatus(), attrs)
 	// The last attempt's Retry-After rides out on the error, so a caller running
 	// this door as one attempt (WithMaxAttempts(1)) inside its own loop can
@@ -656,7 +658,7 @@ func exhaustedText(elapsed time.Duration, cause string) string {
 // latency.
 func (c *loopConfig) logSlowUpstream(reqURL string, sent time.Time) {
 	if elapsed := time.Since(sent); elapsed > 10*time.Second {
-		attrs := c.withOperation("url", redactOrigin(reqURL), "duration", elapsed.Round(time.Millisecond))
+		attrs := c.withOperation("url", urlform.LogOrigin(reqURL), "duration", elapsed.Round(time.Millisecond))
 		c.logger.Warn("slow upstream response", attrs...)
 	}
 }

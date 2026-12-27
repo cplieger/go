@@ -15,9 +15,9 @@ import { type WorkerHost, type WorkerHostOptions, createWorkerHost } from "./wor
 
 const A = "aaaaaaaaaaaaaaaa";
 const E1 = "9f2c4e1a7b3d5f60819a2b3c4d5e6f70";
-const W1 = "0123456789abcdef";
+const W1 = "3.4";
 
-const LISTENING = `{"feed":1,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":5}}]}`;
+const LISTENING = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":5}}]}`;
 const changedData = (rev: number): string =>
   `{"source":"store","epoch":"${E1}","rev":${String(rev)},"kinds":["runs"]}`;
 
@@ -100,7 +100,7 @@ describe("createWorkerHost: retain", () => {
     await settle();
     await push(sf, "changed", changedData(10), `${A}:2`);
 
-    const retained = `{"feed":1,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":9}}]}`;
+    const retained = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":9}}]}`;
     const generation = host.stream().state().generation;
     expect(second.got.map((m) => m.type)).toEqual(["frame", "state", "frame"]);
     expect(second.got[0]).toEqual({

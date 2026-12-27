@@ -27,7 +27,7 @@ import (
 // after a prefix never reads as a whole answer.
 func TestAProducerCannotChooseACloseDelimitedAnswer(t *testing.T) {
 	c := newCase(t)
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request, _ httpwire.NoParts) error {
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Transfer-Encoding", "identity")
 		_, _ = w.Write([]byte("PK"))
@@ -52,7 +52,7 @@ func TestAnOverCapUploadIsUploadOverCapHoweverTheProducerEnds(t *testing.T) {
 			c := newCase(t)
 			bytesExport(t, c)
 			row(c.tb, "archive.export").MaxBody = 8
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				w.WriteHeader(http.StatusNoContent)
 				_, err := io.Copy(io.Discard, r.Body)
 				return end(err)
@@ -89,7 +89,7 @@ func TestAnOverCapUploadOutranksWhatFollows(t *testing.T) {
 			bytesExport(t, c)
 			row(c.tb, "archive.export").MaxBody = 8
 			catalog := c.tb.Catalog
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				return produce(catalog, w, r)
 			})
 			c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
@@ -128,7 +128,7 @@ func TestAnOverCapUploadThatReplacedTheAnswerEndsAsTheCaps(t *testing.T) {
 			c := newCase(t)
 			bytesExport(t, c)
 			row(c.tb, "archive.export").MaxBody = 8
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				w.WriteHeader(http.StatusOK)
 				data, err := io.ReadAll(r.Body)
 				_, _ = w.Write(data)
@@ -166,7 +166,7 @@ func TestAPastCapReadAfterTheAnswerStartedIsLogged(t *testing.T) {
 			bytesExport(t, c)
 			row(c.tb, "archive.export").MaxBody = 8
 			var read error
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte("PK"))
 				_ = http.NewResponseController(w).Flush()
@@ -200,7 +200,7 @@ func TestAFlushAnswersTheCapAsAWriteDoes(t *testing.T) {
 	rec := httptest.NewRecorder()
 	var atFlush int
 	var flushed bool
-	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		w.WriteHeader(http.StatusOK)
 		_, err := io.Copy(io.Discard, r.Body)
 		_ = http.NewResponseController(w).Flush()
@@ -346,7 +346,7 @@ func TestA413LeavesWhileTheBodyIsOpen(t *testing.T) {
 		c := newCase(t)
 		bytesExport(t, c)
 		row(c.tb, "archive.export").MaxBody = 8
-		c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 			w.WriteHeader(http.StatusOK)
 			_, err := io.CopyN(io.Discard, r.Body, 9)
 			_ = http.NewResponseController(w).Flush()

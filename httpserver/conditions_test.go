@@ -102,7 +102,7 @@ func TestConditionCodesAreAFreshValuePerCall(t *testing.T) {
 func TestConditionsFromProxyRefusalsPassCheck(t *testing.T) {
 	routes := &fakeRoutes{}
 	routes.set(nil, "192.0.2.1")
-	tp, _ := newTrustedProxies(t.Context(), []string{"10.0.0.5", "10.0.0.0/8", "192.0.2.1"}, trustOptions{src: routes.read})
+	tp, _ := newTrustedProxies(t.Context(), []string{"10.0.0.5", "nope", "0.0.0.0/0"}, trustOptions{src: routes.read})
 	r := tp.Refused()
 	if !slices.Equal(r.Positions, []int{1, 2}) {
 		t.Fatalf("Positions %v, want [1 2]", r.Positions)

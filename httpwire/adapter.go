@@ -59,6 +59,11 @@ type AdapterUse struct {
 	Mount []string
 	// Skip names the adapter's rows the table does not serve.
 	Skip []string
+	// Admits says that the adapter's own handlers decide who may call its
+	// rows (BindHandler), and the table's Guard does not. It is set exactly
+	// where they do, so an adapter that begins to is a Derive refusal until
+	// the app agrees.
+	Admits bool
 }
 
 // Topic is one family of stream topics an adapter grants. A fixed topic is
@@ -199,6 +204,7 @@ func (c *tableChecker) adapters() {
 		ac.selection(u)
 		ac.ownRows(a)
 		ac.bindings(a)
+		ac.admits(&u)
 		ac.topics(a, topics)
 	}
 	if c.t.Catalog != nil {
@@ -300,6 +306,27 @@ func (ac *adapterChecker) bindings(a *Adapter) {
 		if name := a.Endpoints[i].Name; !bound[name] {
 			ac.fail("%s: row %q has no binding", at, name)
 		}
+	}
+}
+
+// admits holds an adapter that binds rows with BindHandler to binding all of
+// them so, and AdapterUse.Admits to saying whether it does.
+func (ac *adapterChecker) admits(u *AdapterUse) {
+	a, own := u.Adapter, 0
+	for i := range a.Bindings {
+		if a.Bindings[i].kind == bindHandler {
+			own++
+		}
+	}
+	switch {
+	case own > 0 && own < len(a.Bindings):
+		ac.fail("adapter %q: BindHandler binds %d of its %d rows; an adapter admits all its rows itself or none", a.Name, own, len(a.Bindings))
+	case own > 0 && !u.Admits:
+		ac.fail("adapter %q: its handlers decide themselves who may call its rows, and the table's Guard is not asked; set AdapterUse.Admits to agree", a.Name)
+	case own > 0 && len(a.Specs) > 0:
+		ac.fail("adapter %q: Specs is set, and its handlers write refusals with a catalog built before Derive folds them in; give its codes to NewCatalog", a.Name)
+	case own == 0 && u.Admits:
+		ac.fail("adapter %q: AdapterUse.Admits is set, and none of its rows is bound with BindHandler, so nobody would decide who may call them", a.Name)
 	}
 }
 

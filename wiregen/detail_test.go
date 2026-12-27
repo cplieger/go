@@ -56,8 +56,8 @@ func TestErrorDetailDocument(t *testing.T) {
 			return ok
 		})
 		if !detailed {
-			if schema["oneOf"] != nil || schema["type"] != "object" {
-				t.Errorf("%d: schema %v, want the envelope inline, which TestEnvelopePerStatus holds", status, schema)
+			if schema["oneOf"] != nil || schema["$ref"] != "#/components/schemas/Envelope" {
+				t.Errorf("%d: schema %v, want the envelope with the status's codes", status, schema)
 			}
 			continue
 		}
@@ -93,8 +93,8 @@ func TestErrorDetailDocument(t *testing.T) {
 			switch typ, has := d.Catalog.Detail(c); {
 			case has && obj(props["detail"])["$ref"] != "#/components/schemas/"+typ.Name():
 				t.Errorf("Envelope.%s.detail = %v, want %s", c, props["detail"], typ.Name())
-			case !has && mustJSON(t, props["detail"]) != `{"enum":[]}`:
-				t.Errorf("Envelope.%s.detail = %v, want an empty enum: the code declares no detail type", c, props["detail"])
+			case !has && mustJSON(t, props["detail"]) != `{"not":{}}`:
+				t.Errorf("Envelope.%s.detail = %v, want the schema no value fits: the code declares no detail type", c, props["detail"])
 			}
 		}
 	}

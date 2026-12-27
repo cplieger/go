@@ -556,7 +556,7 @@ func setPrincipal(r *http.Request, p string) {
 // bindHandler binds a Raw or Redirect row to h, a producer that never
 // reports a failure.
 func bindHandler(name string, h http.Handler) httpwire.Binding {
-	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error {
+	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 		h.ServeHTTP(w, r)
 		return nil
 	})

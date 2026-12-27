@@ -12,8 +12,9 @@ import (
 // with a direct peer's plain request answered from its headers and parsed
 // length alone: 403 auth_https_required for a write, a body or a credential;
 // 400 non_canonical_path as CanonicalPaths answers it; on a protocol surface's
-// path, the chain for a loopback or private peer that is no default gateway
-// and sends no credential but the surface's own, else the surface's Refuse;
+// path, the chain for a loopback or private peer that is none of the host's
+// relay addresses and sends no credential but the surface's own, else the
+// surface's Refuse;
 // and otherwise a 308 to the matched authority-list entry at httpsPort. An
 // error is a wiring error in c or a port outside 1 to 65535.
 func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) {

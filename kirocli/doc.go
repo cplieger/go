@@ -17,5 +17,7 @@
 //
 // [Env] resolves kiro-cli's data directory and its runtime root on Linux, in the order kiro-cli tries them.
 //
+// The launch subpackage runs kiro-cli's engine with faster Node.js flags.
+//
 // Every error carries a fixed reason and at most an errno, never a path or an id, so a log line cannot leak either.
 package kirocli

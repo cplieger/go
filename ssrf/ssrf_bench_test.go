@@ -33,7 +33,7 @@ import (
 //   - IsPublicAddr is allocation-free on every address class this library
 //     distinguishes: public and blocked, v4 and v6, each RFC 1918 range, every
 //     embedded-IPv4 wrapper (6to4, NAT64, Teredo with its recursive re-check,
-//     IPv4-compatible), a zone-bearing literal, and the zero Addr. The seven
+//     the refused IPv4-compatible form), a zone-bearing literal, and the zero Addr. The seven
 //     series the tracker already watches are a sample of that set;
 //     [publicAddrClasses] is the whole of it.
 //   - The net.Dialer Control hook's ACCEPT path is allocation-free too, and no
@@ -310,13 +310,12 @@ var publicAddrClasses = map[string]netip.Addr{
 // them: IsPublicHost takes a host, and a bracketed form is refused, so it cannot
 // witness the accept path this map feeds.
 var publicHostIPLiterals = map[string]string{
-	"bare_public_v4":         "93.184.216.34",
-	"bare_public_v6":         "2606:4700:4700::1111",
-	"mapped_public_v4":       "::ffff:93.184.216.34",
-	"public_6to4_embed":      "2002:0808:0808::1",
-	"public_nat64_embed":     "64:ff9b::8.8.8.8",
-	"public_teredo":          "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
-	"public_ipv4_compatible": "::8.8.8.8",
+	"bare_public_v4":     "93.184.216.34",
+	"bare_public_v6":     "2606:4700:4700::1111",
+	"mapped_public_v4":   "::ffff:93.184.216.34",
+	"public_6to4_embed":  "2002:0808:0808::1",
+	"public_nat64_embed": "64:ff9b::8.8.8.8",
+	"public_teredo":      "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
 }
 
 // controlAcceptClasses is every address class the Control hook ADMITS, across
@@ -348,7 +347,7 @@ var payloadLadder = []int{16, 256, 4096, 65536}
 
 // legalNameLadder and legalLabelLadder span the sizes an ACCEPTED host can take
 // under the canonical-host gate: a name at most maxDNSName bytes, a label at
-// most maxDNSLabel. They exist because the accept path can no longer be fed a
+// most 63 bytes. They exist because the accept path can no longer be fed a
 // 64 KiB host, so an accept-path ladder that used payloadLadder would be
 // measuring a refusal and asserting it was an acceptance. Each still spans a
 // wide range (16 to 250 bytes, 8 to 63 bytes), which is what the flatness
@@ -584,7 +583,7 @@ func TestValidateURLCostIsIndependentOfURLSize(t *testing.T) {
 		},
 		// These two grow the HOST rather than the path, so they run on the legal
 		// ladders: the canonical-host gate bounds an accepted name at
-		// maxDNSName and a label at maxDNSLabel, and a fixture past either
+		// maxDNSName and a label at 63 bytes, and a fixture past either
 		// bound would be measuring a refusal while asserting an acceptance.
 		"accepts_hostname_with_many_labels": {
 			build:  func(n int) string { return "https://" + strings.Repeat("a.", n/2) + "com/x" },
@@ -674,7 +673,7 @@ func TestHostValidationCostIsIndependentOfHostSize(t *testing.T) {
 			build:  func(n int) string { return strings.Repeat("a.", n/2) + "com" },
 			ladder: legalNameLadder,
 		},
-		// One label up to maxDNSLabel, so the ladder spans 8 to 63 bytes in a
+		// One label up to 63 bytes, so the ladder spans 8 to 63 bytes in a
 		// single label rather than growing the name.
 		"one_long_label": {
 			build:  func(n int) string { return strings.Repeat("d", n) + ".example.com" },

@@ -2,6 +2,21 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## An address that cannot be shown reads [url withheld]
+
+The log lines of `GetBytes` and `StatusError.RequestOrigin` say `[url withheld]` where they said `[unparseable url]`, and also for an address that may hide a password in what reads as its path.
+
+1. If a log query, an alert or a test looks for `[unparseable url]`, look for `[url withheld]`.
+
+## A redirect that stays in place keeps the Host too
+
+`WithSameOrigin(true)`, `WithSameHost(true)` and `DefaultRedirectPolicy` also compare the `Host` a hop would send with the one the original request sent, and a hook cannot change what they compare with.
+
+1. If you set a `Host` on a request that differs from its URL's, a redirect to a full URL at the same address is now refused with `RedirectOtherOrigin`, because net/http drops your `Host` there. A relative `Location` is followed as before. If the server answers with full URLs, call it by its name, or, without `WithSameOrigin(true)`, list its address with `WithAllowedHosts`, which does not judge `Host`.
+2. If your hook in `WithNext` sets `req.Host`, set the `Host` the original request sent. Another value is refused on a hop that only `WithSameOrigin(true)` or `WithSameHost(true)` allows. A hop with `req.URL.Opaque` set is always refused.
+3. If your hook changes the URL or the `Host` of the original request, `via[0]`, change `req` instead. The hop is refused otherwise.
+4. If your hook reads `Referer`, read `via[len(via)-1].URL` instead. It can hold a user name and password, which net/http leaves out of the `Referer` it writes, so do not log it whole. The header is deleted before your hook runs. Code that deleted it first can go.
+
 ## WithProxy refuses a proxy scheme net/http would dial without TLS
 
 A function passed to `WithProxy` that returns a URL whose scheme is not lowercase `http`, `https`, `socks5` or `socks5h` now fails the request with a `*proxyrule.Error`. net/http talks to such a proxy unencrypted, one spelled `HTTPS` included, so the proxy's password left in clear. A URL from `ProxyFunc` needs no change. If your function builds the `url.URL` itself, write the scheme in lowercase; a URL parsed from text without a scheme, such as `//proxy.example:3128`, needs `http://` in front.
