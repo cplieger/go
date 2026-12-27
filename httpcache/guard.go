@@ -7,12 +7,12 @@ import (
 	"hash"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
-
-	"github.com/cplieger/go/httpclient/v2"
+	"time"
 )
 
 // wireCheckKey carries a stored read's [wireCheck] to [Guard].
@@ -21,7 +21,10 @@ type wireCheckKey struct{}
 // wireCheck is the request a stored read keyed, as [Guard] compares every
 // attempt and redirect hop against it, and the last answer the wire gave it.
 type wireCheck struct {
+	// header is the keyed request's, and sent that with the held entry's
+	// validator, which [Guard] alone adds: no other request carries it.
 	header   http.Header
+	sent     http.Header
 	answered http.Header
 	answer   *http.Response
 	body     *wireBody
@@ -34,7 +37,7 @@ type wireCheck struct {
 }
 
 func newWireCheck(r *http.Request) *wireCheck {
-	return &wireCheck{header: r.Header.Clone(), method: r.Method, target: r.URL.String(), host: effectiveHost(r)}
+	return &wireCheck{header: r.Header.Clone(), sent: r.Header.Clone(), method: r.Method, target: r.URL.String(), host: effectiveHost(r)}
 }
 
 // effectiveHost is the Host a request is sent with: net/http sends Request.Host
@@ -46,9 +49,10 @@ func effectiveHost(r *http.Request) string {
 	return r.URL.Host
 }
 
-func (w *wireCheck) matches(r *http.Request) bool {
+// matches reports whether r is the keyed request with header.
+func (w *wireCheck) matches(r *http.Request, header http.Header) bool {
 	return r.Method == w.method && r.URL.String() == w.target && effectiveHost(r) == w.host &&
-		maps.EqualFunc(r.Header, w.header, slices.Equal[[]string])
+		maps.EqualFunc(r.Header, header, slices.Equal[[]string])
 }
 
 // record notes resp as the wire's answer to the latest attempt, its body hashed
@@ -105,10 +109,11 @@ func (b *wireBody) Read(p []byte) (int, error) {
 }
 
 // Guard is the round tripper a [Cache.Begin] read is sent through, beneath
-// every round tripper that may change a request or an answer. A request that
-// differs from the one prepare keyed leaves without validators, and an answer it
-// did not get from next as next gave it, or that reports another request, is
-// neither served nor kept. A read that reaches no guard is never served or kept.
+// every round tripper that may change a request or an answer. It adds the held
+// entry's validator to the request prepare keyed, and leaves every other one as it
+// is. The answer to a request that differs from the keyed one, and an answer that
+// is not next's as next gave it or that reports another request, are neither
+// served nor kept. A read that reaches no guard is never served or kept.
 // A [RoundTripper] guards its own next; do not put another guard inside it.
 // A nil next dials direct, never through HTTP_PROXY or HTTPS_PROXY, as the
 // package doc describes.
@@ -120,48 +125,50 @@ func Guard(next http.RoundTripper) http.RoundTripper {
 }
 
 // direct is the one transport every nil next shares, so they share its pool.
-var direct = httpclient.Transport()
+// Its values are those of [http.DefaultTransport], which another package can
+// replace, without the proxy.
+var direct = &http.Transport{
+	DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	ForceAttemptHTTP2:     true,
+	MaxIdleConns:          100,
+	IdleConnTimeout:       90 * time.Second,
+	TLSHandshakeTimeout:   10 * time.Second,
+	ExpectContinueTimeout: time.Second,
+}
 
 type cacheGuard struct {
 	next http.RoundTripper
 }
 
-// RoundTrip strips the validators from a request that is not the keyed one,
-// because the held entry answers only for the keyed request (RFC 9110 section
-// 8.8.1).
+// RoundTrip adds the held entry's validator to the request its read keyed and to
+// no other, because the entry answers only for that one (RFC 9110 section 8.8.1).
 func (g cacheGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 	check, _ := r.Context().Value(wireCheckKey{}).(*wireCheck)
-	if check != nil {
-		if check.matches(r) {
-			resp, err := g.next.RoundTrip(r)
-			if err == nil {
-				if !sentAsKeyed(check, resp) {
-					check.diverged.Store(true)
-				}
-				check.record(resp)
-			}
-			return resp, err
-		}
-		check.diverged.Store(true)
-	}
-	if !carriesValidator(r.Header) {
+	if check == nil {
 		return g.next.RoundTrip(r)
 	}
-	stripped := r.Clone(r.Context())
-	maps.DeleteFunc(stripped.Header, func(name string, _ []string) bool { return isValidator(name) })
-	return g.next.RoundTrip(stripped)
+	if !check.matches(r, check.header) {
+		check.diverged.Store(true)
+		return g.next.RoundTrip(r)
+	}
+	keyed := r.Clone(r.Context())
+	keyed.Header = check.sent.Clone()
+	resp, err := g.next.RoundTrip(keyed)
+	if err == nil {
+		// An answer that names no request vouches for none, since next may have
+		// rewritten the one it was given.
+		if resp.Request == nil || !check.matches(resp.Request, check.sent) {
+			check.diverged.Store(true)
+		} else {
+			resp.Request = r // the owner's, which has no validator to carry on
+		}
+		check.record(resp)
+	}
+	return resp, err
 }
 
 // CloseIdleConnections closes next's idle connections where next can.
 func (g cacheGuard) CloseIdleConnections() { closeIdle(g.next) }
-
-// sentAsKeyed reports whether resp answers the request check keyed, by the
-// request resp says next sent, as net/http's Transport reports it. An answer
-// naming no request vouches for none, since next may have rewritten the one it
-// was given.
-func sentAsKeyed(check *wireCheck, resp *http.Response) bool {
-	return resp.Request != nil && check.matches(resp.Request)
-}
 
 // closeIdle closes rt's idle connections where rt has a CloseIdleConnections
 // method, as [http.Client.CloseIdleConnections] does.

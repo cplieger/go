@@ -29,10 +29,6 @@ const (
 	// entryShare is the fraction of the bound one entry may take: a larger one is
 	// not kept, so one body cannot flush every other entry.
 	entryShare = 4
-
-	// maxNotModifiedBytes bounds the body of a 304, which carries no content (RFC
-	// 9110 section 15.4.5), so only a misbehaving server reaches it.
-	maxNotModifiedBytes = 8 << 20
 )
 
 // Config configures a [Cache] or a [RoundTripper]. The zero value is
