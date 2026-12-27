@@ -7,7 +7,7 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 A function you pass to `WithProxy` gets a request that holds the method, the context, and the scheme and host. It got the whole request, with the key in its headers, its query or its path.
 
 1. If your function reads a path, a query or a header, put what it needs into the context of the request. `ProxyFunc`, `http.ProxyURL` and `http.ProxyFromEnvironment` need no change.
-2. Delete code of yours that takes a key out of the request before your function sees it.
+2. Delete code of yours that takes a key out of the address or the headers before your function sees them. The context is handed on as it is, so keep what guards a key in there.
 
 ## An address that cannot be shown reads [url withheld]
 
