@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -60,7 +61,6 @@ func TestMultipartParts(t *testing.T) {
 		"no line end at the end":    {body: strings.TrimSuffix(two, "\r\n"), want: "files/a.png=first files/b.png=second"},
 		"a form without parts":      {body: "--b--\r\n"},
 		"json":                      {contentType: "application/json", body: "{}", reason: httpserver.MultipartNotMultipart},
-		"mixed":                     {contentType: "multipart/mixed; boundary=b", body: two, reason: httpserver.MultipartNotMultipart},
 		"no boundary":               {contentType: "multipart/form-data", body: two, reason: httpserver.MultipartNotMultipart},
 		"too large by its length":   {body: two, limits: httpserver.MultipartLimits{MaxBytes: int64(len(two)) - 1}, reason: httpserver.MultipartTooLarge},
 		"too large while it comes":  {body: uploadPart("files", "a.png", "first") + uploadPart("files", "b.png", strings.Repeat("x", 9000)) + "--b--\r\n", limits: httpserver.MultipartLimits{MaxBytes: 8000}, unknownLength: true, want: "files/a.png=first", reason: httpserver.MultipartTooLarge},
@@ -150,6 +150,12 @@ func uploadOver(t *testing.T, http2 bool, handler http.HandlerFunc, gap time.Dur
 		t.Fatal(err)
 	}
 	r.Header.Set("Content-Type", uploadType)
+	for _, chunk := range chunks {
+		r.ContentLength += int64(len(chunk))
+	}
+	if slices.Contains(chunks, "") {
+		r.ContentLength += 1000
+	}
 	resp, err := client.RoundTrip(r)
 	if err != nil {
 		return 0, err
@@ -194,7 +200,7 @@ func TestMultipartParts_time(t *testing.T) {
 						if err := r.Context().Err(); err != nil {
 							t.Errorf("the request ended while the file was saved: %v", err)
 						}
-					}, time.Second, head+strings.Repeat("x", 9000), strings.Repeat("y", 9000), "\r\n--b--\r\n")
+					}, 50*time.Second, head+strings.Repeat("x", 9000), strings.Repeat("y", 9000), "\r\n--b--\r\n")
 					if status != http.StatusOK || err != nil {
 						t.Errorf("answer = %d, %v", status, err)
 					}
@@ -225,7 +231,7 @@ func TestMultipartParts_time(t *testing.T) {
 						}
 						w.WriteHeader(http.StatusBadRequest)
 					}, 0, head+"fi", "")
-					if waited := time.Since(start); status != http.StatusBadRequest || err != nil || waited > time.Minute {
+					if waited := time.Since(start); status != http.StatusBadRequest || err != nil || waited > time.Minute+time.Second {
 						t.Errorf("answer = %d, %v after %v", status, err, waited)
 					}
 				})

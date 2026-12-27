@@ -39,8 +39,8 @@ type MultipartReason string
 
 // The reasons a [MultipartError] holds.
 const (
-	// MultipartNotMultipart is a request that is no multipart/form-data, or whose
-	// body was read before.
+	// MultipartNotMultipart is a request whose Content-Type is no multipart form with
+	// a boundary, or whose body was read before.
 	MultipartNotMultipart MultipartReason = "not_multipart"
 	// MultipartTooLarge is a body over MaxBytes. One whose Content-Length says so
 	// is refused before its first part.
@@ -107,7 +107,6 @@ func MultipartParts(w http.ResponseWriter, r *http.Request, limits MultipartLimi
 			refused, isRefused := errors.AsType[*MultipartError](err)
 			switch {
 			case err == io.EOF: //nolint:errorlint // NextPart returns it bare at the closing boundary, and wrapped where the body ends too early
-				_, _ = io.Copy(io.Discard, body) // so that the connection serves the next request
 				return
 			case isRefused:
 				refuse(refused.Reason)
@@ -154,8 +153,8 @@ func (b *multipartBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err == nil || err == io.EOF { //nolint:errorlint // a body ends with the bare io.EOF
 		b.ended = err != nil
-		// A time limit left behind would run while the caller saves the file: HTTP/2
-		// then ends the body, and HTTP/1 the request's context once the body is read.
+		// HTTP/2 ends the body when a time limit runs out between two reads, so none may
+		// be left while the caller saves what it has.
 		b.wait(0)
 		return n, err
 	}
@@ -168,8 +167,9 @@ func (b *multipartBody) Read(p []byte) (int, error) {
 	return n, &MultipartError{Reason: reason}
 }
 
-// leave bounds what net/http does with a body nobody read to its end: it waits for the
-// rest before it sends the answer.
+// leave bounds how long net/http waits for the rest of a body nobody read to its end,
+// which it does before it sends the answer. After the end of the body a time limit
+// would end the request's context on HTTP/1.
 func (b *multipartBody) leave() {
 	if !b.ended {
 		b.wait(b.stall)
