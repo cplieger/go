@@ -7,12 +7,12 @@ import (
 	"hash"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
-
-	"github.com/cplieger/go/httpclient/v2"
+	"time"
 )
 
 // wireCheckKey carries a stored read's [wireCheck] to [Guard].
@@ -106,7 +106,8 @@ func (b *wireBody) Read(p []byte) (int, error) {
 
 // Guard is the round tripper a [Cache.Begin] read is sent through, beneath
 // every round tripper that may change a request or an answer. A request that
-// differs from the one prepare keyed leaves without validators, and an answer it
+// differs from the one prepare keyed leaves without validators, one prepare did
+// not key leaves as it is, and an answer it
 // did not get from next as next gave it, or that reports another request, is
 // neither served nor kept. A read that reaches no guard is never served or kept.
 // A [RoundTripper] guards its own next; do not put another guard inside it.
@@ -120,30 +121,41 @@ func Guard(next http.RoundTripper) http.RoundTripper {
 }
 
 // direct is the one transport every nil next shares, so they share its pool.
-var direct = httpclient.Transport()
+// Its values are those of [http.DefaultTransport], which another package can
+// replace, without the proxy.
+var direct = &http.Transport{
+	DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	ForceAttemptHTTP2:     true,
+	MaxIdleConns:          100,
+	IdleConnTimeout:       90 * time.Second,
+	TLSHandshakeTimeout:   10 * time.Second,
+	ExpectContinueTimeout: time.Second,
+}
 
 type cacheGuard struct {
 	next http.RoundTripper
 }
 
-// RoundTrip strips the validators from a request that is not the keyed one,
-// because the held entry answers only for the keyed request (RFC 9110 section
-// 8.8.1).
+// RoundTrip strips the validators from an attempt or a hop that is not the
+// request its read keyed, because the held entry answers only for that one (RFC
+// 9110 section 8.8.1). A request no read keyed leaves as it is, its owner's
+// conditions with it.
 func (g cacheGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 	check, _ := r.Context().Value(wireCheckKey{}).(*wireCheck)
-	if check != nil {
-		if check.matches(r) {
-			resp, err := g.next.RoundTrip(r)
-			if err == nil {
-				if !sentAsKeyed(check, resp) {
-					check.diverged.Store(true)
-				}
-				check.record(resp)
-			}
-			return resp, err
-		}
-		check.diverged.Store(true)
+	if check == nil {
+		return g.next.RoundTrip(r)
 	}
+	if check.matches(r) {
+		resp, err := g.next.RoundTrip(r)
+		if err == nil {
+			if !sentAsKeyed(check, resp) {
+				check.diverged.Store(true)
+			}
+			check.record(resp)
+		}
+		return resp, err
+	}
+	check.diverged.Store(true)
 	if !carriesValidator(r.Header) {
 		return g.next.RoundTrip(r)
 	}

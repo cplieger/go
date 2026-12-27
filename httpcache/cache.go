@@ -30,9 +30,9 @@ const (
 	// not kept, so one body cannot flush every other entry.
 	entryShare = 4
 
-	// maxNotModifiedBytes bounds the body of a 304, which carries no content (RFC
-	// 9110 section 15.4.5), so only a misbehaving server reaches it.
-	maxNotModifiedBytes = 8 << 20
+	// maxNotModifiedBytes bounds what is read of a 304's body to give its
+	// connection back. A 304 has none (RFC 9110 section 15.4.5).
+	maxNotModifiedBytes = 64 << 10
 )
 
 // Config configures a [Cache] or a [RoundTripper]. The zero value is

@@ -133,6 +133,25 @@ func TestAnUnchangedReadIsServedFromTheHeldAnswer(t *testing.T) {
 	}
 }
 
+// A 304 names no type, and a caller that got a 200 reads one.
+func TestAServedAnswerSaysWhatItIs(t *testing.T) {
+	s, url := newCacheServer(t, `{"n":1}`)
+	s.set(func(s *cacheServer) {
+		s.header.Set("Content-Type", "application/json")
+		s.header.Set("Content-Language", "de")
+	})
+	tr := newCacheTransport(t, nil, httpcache.Config{Held: []httpcache.HeldField{{Name: "Link"}}})
+	for i := range 2 {
+		_, header, _ := cacheGet(t, tr, http.MethodGet, url, nil)
+		if header.Get("Content-Type") != "application/json" || header.Get("Content-Language") != "de" {
+			t.Errorf("read %d says it is %q in %q, want application/json in de", i, header.Get("Content-Type"), header.Get("Content-Language"))
+		}
+	}
+	if tr.State().Hits != 1 {
+		t.Error("the second read was not served from the held answer, so this test shows nothing")
+	}
+}
+
 func TestEntriesAreSeparatedByCredential(t *testing.T) {
 	s, url := newCacheServer(t, `{}`)
 	tr := newCacheTransport(t, nil, httpcache.Config{})

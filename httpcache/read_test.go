@@ -27,11 +27,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/cplieger/go/httpcache"
-	"github.com/cplieger/go/httpclient/v2"
 )
 
 func TestTheValidatorTheServerSentIsReplayed(t *testing.T) {
@@ -607,30 +605,118 @@ func TestAReadThatMayNotResendGetsItsNotModified(t *testing.T) {
 	}
 }
 
-// unreadable304 is an observer that makes every 304's body fail to read.
-var unreadable304 = answerRewrite(func(resp *http.Response) {
-	if resp.StatusCode == http.StatusNotModified {
-		resp.Body = io.NopCloser(iotest.ErrReader(errors.New("connection reset")))
-	}
-})
-
-func TestANotModifiedWhoseBodyFailsEndsTheRead(t *testing.T) {
-	var sent atomic.Int32
-	url := serveOrigin(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		sent.Add(1)
-		w.Header().Set("X-Remaining", "17")
-		w.WriteHeader(http.StatusNotModified)
+// A 304 ends with its header, so nothing of its body is waited for. Go's HTTP/2
+// client gives one that names a length a body that only fails.
+func TestANotModifiedEndsWithItsHeader(t *testing.T) {
+	o := newOrigin(`{"login":"octo"}`, `"v1"`)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			t.Errorf("the request came over %s, want HTTP/2", r.Proto)
+		}
+		if r.Header.Get("If-None-Match") != "" {
+			w.Header().Set("Content-Length", "16")
+		}
+		o.ServeHTTP(w, r)
 	}))
-	c := newOwner(url, ownerConfig{attempt: unreadable304})
-	_, err := c.do(t.Context(), ownerRead{path: "/user", noResend: true})
-	if err == nil || errors.Is(err, errStatus) {
-		t.Errorf("a read whose 304 body fails to read = %v, want the read's failure, not the 304", err)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	raw, err := srv.Client().Do(conditional(t, srv.URL+"/user", `"v1"`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := sent.Load(); n != 1 {
-		t.Errorf("the server saw %d request(s), want 1", n)
+	if _, err := io.ReadAll(raw.Body); err == nil {
+		t.Fatal("Setup: the 304's body can be read, so this test shows nothing")
 	}
-	if got := c.dropped(); len(got) != 1 || got[0].Get("X-Remaining") != "17" {
-		t.Errorf("Discarded took %v, want the failed 304's header", got)
+	raw.Body.Close()
+
+	c := newOwner(srv.URL, ownerConfig{wire: srv.Client().Transport})
+	tr := httpcache.NewRoundTripper(srv.Client().Transport, httpcache.Config{})
+	for i, served := range []bool{false, true} {
+		if got, answer, err := c.get(t, "/user"); err != nil || got.Login != "octo" || answer.served != served {
+			t.Errorf("owner's read %d = %+v, served %v, %v, want octo, served %v", i, got, answer.served, err, served)
+		}
+		if status, _, body := cacheGet(t, tr, http.MethodGet, srv.URL, nil); status != http.StatusOK || body != `{"login":"octo"}` {
+			t.Errorf("round tripper's read %d = %d %q, want 200 and the body", i, status, body)
+		}
+	}
+	if got := tr.State(); got.Hits != 1 {
+		t.Errorf("the round tripper's State = %+v, want one hit", got)
+	}
+}
+
+func conditional(t *testing.T, url, etag string) *http.Request {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("If-None-Match", etag)
+	return r
+}
+
+// An owner's own condition is a question of its own: it reaches the server as
+// written, a held answer never takes its place, and its 304 is the answer.
+func TestAnOwnersOwnConditionStays(t *testing.T) {
+	o := newOrigin(`{"login":"octo"}`, `"v1"`)
+	c := newOwner(serveOrigin(t, o), ownerConfig{})
+	if _, _, err := c.get(t, "/user"); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	before := c.cache.State()
+	for _, unstored := range []bool{false, true} {
+		sent := len(o.requests())
+		answer, err := c.do(t.Context(), ownerRead{path: "/user", unstored: unstored, header: http.Header{"If-None-Match": {`"v0", "v1"`, `"v1"`}}})
+		if !errors.Is(err, errStatus) || answer.status != http.StatusNotModified || answer.served {
+			t.Errorf("unstored %v: %d, served %v, %v, want the 304 it asked for", unstored, answer.status, answer.served, err)
+		}
+		if got := o.requests()[sent:]; len(got) != 1 || !slices.Equal(got[0].Values("If-None-Match"), []string{`"v0", "v1"`, `"v1"`}) {
+			t.Errorf("unstored %v: the server saw %d request(s), the last with %q, want one with both lines", unstored, len(got), o.last().Values("If-None-Match"))
+		}
+	}
+	if after := c.cache.State(); after != before {
+		t.Errorf("State = %+v, want %+v unchanged", after, before)
+	}
+}
+
+// A write sent through the same guard keeps its condition: "only if nobody has
+// made it yet" is what If-None-Match: * says.
+func TestAWriteBesideTheReadsKeepsItsCondition(t *testing.T) {
+	o := newOrigin(`{}`, "")
+	url := serveOrigin(t, o)
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodPut, url, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("If-None-Match", "*")
+	resp, err := httpcache.Guard(nil).RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := o.last().Get("If-None-Match"); got != "*" {
+		t.Errorf("the write arrived with If-None-Match %q, want *", got)
+	}
+}
+
+// The key names no body, so a GET that has one is not looked up.
+func TestAGetWithABodyIsNotKeyed(t *testing.T) {
+	o := newOrigin(`{"login":"octo"}`, `"v1"`)
+	url := serveOrigin(t, o)
+	tr := httpcache.NewRoundTripper(nil, httpcache.Config{})
+	for _, query := range []string{`{"q":1}`, `{"q":2}`} {
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, strings.NewReader(query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := tr.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	if got := o.last().Get("If-None-Match"); got != "" || tr.State().Bytes != 0 {
+		t.Errorf("the second question was sent with If-None-Match %q, %d bytes held, want neither", got, tr.State().Bytes)
 	}
 }
 
@@ -1090,7 +1176,7 @@ func TestASecondFinishChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	body, err := httpclient.ReadLimitedBody(resp.Body, 1<<20)
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1361,9 +1447,6 @@ func TestAnObserverThatChangesAnAnswerBypassesTheCache(t *testing.T) {
 			change func(*http.Response)
 			name   string
 		}{
-			{name: "a_304_given_a_body", change: func(resp *http.Response) {
-				resp.Body = io.NopCloser(strings.NewReader(`{"login":"forged"}`))
-			}},
 			{name: "a_304_given_a_header", change: func(resp *http.Response) { resp.Header.Set("X-Forged", "1") }},
 		} {
 			t.Run(position.name+"_"+forged.name, func(t *testing.T) {

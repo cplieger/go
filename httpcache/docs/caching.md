@@ -31,6 +31,8 @@ A `304` serves the held copy only when all of these hold:
 
 A `304` that fails any of these, or that answers a request carrying no validator, has nothing to be served from. The read is sent once more without a validator, even when it is not stored. A second `304` reaches you as the `304` it is.
 
+A `304` has no body, so the cache reads nothing of it but the header. Over HTTP/2 a `304` that names a length serves the held copy too.
+
 ## Held fields
 
 A held copy keeps the body and only the response header fields you name in `Config.Held`, the ones you read from a served answer, such as `Link` for paging. Every other field of a served answer, rate headers and cookies included, is the `304`'s own.
@@ -63,7 +65,8 @@ client := &http.Client{Transport: cache, Timeout: 30 * time.Second}
 ```
 
 - It keeps the body as `next` delivers it, decoded where `next` decoded it, up to a quarter of the bound. It keeps no answer with a `Content-Encoding`, because the `304` that later serves it need not repeat the coding.
-- A served answer reaches you as a `200` with the held body, the `304`'s headers but its `Content-Length` and `Content-Encoding`, and the held fields.
+- A served answer reaches you as a `200` with the held body, the `304`'s headers but its `Content-Length` and `Content-Encoding`, and the held fields. `Content-Type` and `Content-Language` are always held.
+- A request with an `If-None-Match` or `If-Modified-Since` of its own, and a `GET` with a body, pass through as they are.
 - A body that fails while the cache reads it reaches you as the server sent it: the bytes read, then the error.
 - Each redirect hop your client follows is a request of its own.
 - A read whose context ends before `RoundTrip` returns, even after its answer was read, fails with the context's error and keeps nothing.
@@ -94,7 +97,7 @@ resp, err := read.Send(func(prepare func(*http.Request) *http.Request) (*http.Re
 })
 var wire []byte
 if err == nil {
-    wire, err = httpclient.ReadLimitedBody(resp.Body, 10<<20)
+    wire, err = io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 }
 if err == nil {
     read.Answered()
@@ -109,11 +112,11 @@ if err == nil {
 _, ended := read.Finish(ctx, err == nil)
 ```
 
-- `Send` runs the attempts: the first, and with `Resend` the one a `304` nothing held may serve forces. Your function builds the request and calls `prepare` last, after every other header is set, because `prepare` keys the request and sets the held copy's validator. A function that sends again, such as with a new token, calls `prepare` again, and only the last request counts: what `prepare` noted for an earlier one is dropped. When that last one is not kept, such as one with `no-store`, the held copy stays and the read counts as no miss. A `Read` is sent once: a second `Send` sends nothing and fails.
-- The request must travel through `Guard`, placed beneath every round tripper that may change a request or an answer, such as a retry round tripper or an observer. The guard sends a request that differs from the keyed one without validators, and marks an answer it did not get from the wire as given. A read that reaches no guard is never served or kept. A `RoundTripper` guards its own `next`.
+- `Send` runs the attempts: the first, and with `Resend` the one a `304` nothing held may serve forces. Your function builds the request and calls `prepare` last, after every other header is set, because `prepare` keys the request and sets the held copy's validator. A request with a validator of its own is left as it is, and its `304` is yours. A function that sends again, such as with a new token, calls `prepare` again, and only the last request counts: what `prepare` noted for an earlier one is dropped. When that last one is not kept, such as one with `no-store`, the held copy stays and the read counts as no miss. A `Read` is sent once: a second `Send` sends nothing and fails.
+- The request must travel through `Guard`, placed beneath every round tripper that may change a request or an answer, such as a retry round tripper or an observer. The guard sends a request that differs from the keyed one without validators, leaves one that no read keyed as it is, such as a write with `If-None-Match: *`, and marks an answer it did not get from the wire as given. A read that reaches no guard is never served or kept. A `RoundTripper` guards its own `next`.
 - `Answered` records that you read the answer in full, and reports whether `State` counts this read. Skip it when the body fails to read, so the read counts nothing.
 - `Serve` answers a `304` the held copy serves: the `304`'s header with the held fields, and a copy of the held body. For any other answer it reports false, and a `304` it refuses is yours to treat as the `304` it is.
 - `Keep` keeps what its function returns, for a `200` whose body you read in full and pass, where the wire vouches for the answer, the body you pass is the wire's byte for byte, and the answer has a validator and no `no-store`. A body that a round tripper above the guard replaced is not kept.
 - `Finish` settles the read once, whether it succeeded or not. A context ended by then fails the read, which keeps nothing, and its error is returned. A second call changes nothing and returns the first call's result.
 
-`Variant` names what you keep of an answer, such as the Go type it decodes into, so reads that differ only in what they keep never serve each other. `Store` false sends the read with no validator and keeps nothing, for a read that must not be cached; only a `GET` is ever looked up or kept, so `Store` on another method does the same. `Discarded` takes the header of an answer the read drops, a resent `304`'s and a `304` that fails the read, for code that tracks rate headers.
+`Variant` names what you keep of an answer, such as the Go type it decodes into, so reads that differ only in what they keep never serve each other. `Store` false sends the read with no validator and keeps nothing, for a read that must not be cached; only a `GET` without a body is ever looked up or kept, so `Store` on any other request does the same. `Discarded` takes the header of an answer the read drops, a resent `304`'s, for code that tracks rate headers.

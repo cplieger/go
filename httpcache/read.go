@@ -1,21 +1,18 @@
 package httpcache
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/cplieger/go/httpclient/v2"
 )
 
 // ReadConfig is what one read begins with.
 type ReadConfig struct {
-	// Discarded takes the header of an answer the read drops: a resent 304's,
-	// and a 304 that fails the read. Nil ignores them.
+	// Discarded takes the header of an answer the read drops, a resent 304's.
+	// Nil ignores it.
 	Discarded func(http.Header)
 	// Variant names what the owner keeps of an answer, such as the Go type it
 	// decodes into. Reads that differ only in Variant never serve each other.
@@ -24,7 +21,8 @@ type ReadConfig struct {
 	// sent by another method is neither looked up nor kept. It is false on a
 	// cache that holds nothing.
 	Store bool
-	// Resend sends a 304 nothing held may serve once more without a validator.
+	// Resend sends a 304 nothing held may serve once more without a validator,
+	// but for one that answers a validator of the owner's.
 	Resend bool
 }
 
@@ -54,10 +52,10 @@ func (c *Cache) Begin(cfg ReadConfig) *Read {
 // a 304 nothing held may serve forces. send builds the request, calls prepare on
 // it after every other header is set, and sends what prepare returns, beneath a
 // [Guard]. prepare keys the request and, on the first attempt, sets the held
-// entry's validator. Send answers the last attempt's response and error as send
-// returned them, a refused redirect's response beside its error included; a 304
-// whose body fails to read, with Resend unset or on the resend, fails with that
-// read's error. A read is sent once; a second Send sends nothing and fails.
+// entry's validator, where the request has none of its own. Send answers the last
+// attempt's response and error as send returned them, a refused redirect's
+// response beside its error included, and a 304 without a body. A read is sent
+// once; a second Send sends nothing and fails.
 func (r *Read) Send(send func(prepare func(*http.Request) *http.Request) (*http.Response, error)) (*http.Response, error) {
 	if r.sent {
 		return nil, errSentTwice
@@ -198,7 +196,9 @@ func (c *Cache) exchange(cfg ReadConfig, send func(func(*http.Request) *http.Req
 // resent.
 func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Request) (*http.Response, error), mode cacheMode, gen uint64, first *revalidation) (*http.Response, revalidation, error) {
 	rv := revalidation{gen: gen}
+	owns := false // the owner asks a condition of its own, which a 304 answers
 	prepare := func(r *http.Request) *http.Request {
+		owns = carriesValidator(r.Header)
 		if mode == cacheOff {
 			return r
 		}
@@ -211,24 +211,21 @@ func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Requ
 	if err != nil {
 		return resp, rv, err
 	}
-	rv.verdict, err = c.judge(&rv, resp, first == nil && cfg.Resend)
-	if err != nil {
-		cfg.Discarded(resp.Header)
-		return nil, rv, err
-	}
+	rv.verdict = c.judge(&rv, resp, first == nil && cfg.Resend && !owns)
 	return resp, rv, nil
 }
 
 // revalidate keys a stored request by its credential and variant, and in the
 // conditional mode sets the held entry's validator on it. It answers the request
 // to send, carrying the [wireCheck] [Guard] holds every attempt and hop to.
-// A request other than a GET, which [Cache.key] does not separate by method, and
-// one carrying no-store (RFC 9111 section 5.2.1.5) are left unkeyed. An owner that
+// A request other than a GET, which [Cache.key] does not separate by method, one
+// with a body, which the key leaves out, one carrying no-store (RFC 9111 section
+// 5.2.1.5) and one with a validator of its owner's are left unkeyed. An owner that
 // sends again with another credential prepares again, so rv starts anew each time:
 // what it held of the first request is another caller's.
 func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *revalidation) *http.Request {
 	*rv = revalidation{gen: rv.gen}
-	if r.Method != http.MethodGet || noStore(r.Header) {
+	if r.Method != http.MethodGet || r.Body != nil && r.Body != http.NoBody || noStore(r.Header) || carriesValidator(r.Header) {
 		return r
 	}
 	cred := credential(r)
@@ -257,24 +254,26 @@ func (c *Cache) condition(r *http.Request, rv *revalidation) {
 }
 
 // judge is the one decision of what a 304 does; any other answer is
-// [verdictNone]. It reads a 304's body in full and puts it back for the owner.
-// Only the wire's own 304, in the generation the read began in, to a validator a
-// held entry sent and naming that entry ([pageEntry.answers]) serves. Any other
-// is resent where resend allows, and refused otherwise; a body that fails to read
-// is resent likewise, and is otherwise the read's failure.
-func (c *Cache) judge(rv *revalidation, resp *http.Response, resend bool) (verdict, error) {
+// [verdictNone]. A 304 ends with its header (RFC 9110 section 15.4.5), so its
+// body is let go unread: over HTTP/2 one that names a length has a body that
+// only fails. Only the wire's own 304, in the generation the read began in, to a
+// validator a held entry sent and naming that entry ([pageEntry.answers]) serves.
+// Any other is resent where resend allows, and refused otherwise.
+func (c *Cache) judge(rv *revalidation, resp *http.Response, resend bool) verdict {
 	if resp.StatusCode != http.StatusNotModified {
-		return verdictNone, nil
+		return verdictNone
 	}
-	body, err := httpclient.ReadLimitedBody(resp.Body, maxNotModifiedBytes)
-	resp.Body = io.NopCloser(bytes.NewReader(body))
+	vouched := rv.cacheable && rv.check.vouches(resp)
+	_, _ = io.CopyN(io.Discard, resp.Body, maxNotModifiedBytes)
+	_ = resp.Body.Close()
+	resp.Body = http.NoBody
 	switch {
-	case err == nil && rv.held != nil && rv.vouched(resp, body) && rv.held.answers(c.held, resp.Header) && c.current(rv.gen):
-		return verdictServe, nil
+	case rv.held != nil && vouched && rv.held.answers(c.held, resp.Header) && c.current(rv.gen):
+		return verdictServe
 	case resend:
-		return verdictResend, nil
+		return verdictResend
 	}
-	return verdictRefuse, err
+	return verdictRefuse
 }
 
 // serve answers a 304 [judge] found the held entry serves: the live header with

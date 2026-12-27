@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each release of httpcache asks you to change. A release not listed here needs no change on your side.
 
+## A 304 is read by its header alone
+
+1. `Send` no longer fails when the body of a `304` cannot be read, and `Discarded` no longer takes the header of such a `304`. Delete code that waited for either. The `304` reaches you with an empty body.
+2. If you send a request with an `If-None-Match` or `If-Modified-Since` of your own through `Begin`, the cache no longer replaces it. Its `304` comes back to you once, without a second request.
+3. If you sent other requests through `Guard` and relied on it to remove their validators, remove them yourself. It now leaves a request that no read keyed as it is.
+4. httpcache no longer requires `httpclient`. If your code uses httpclient, name it in your own `go.mod`.
+
 ## Upgrading to v1.2.0-dev.10
 
 These changes ship in `httpcache/v1.2.0-dev.10`.
