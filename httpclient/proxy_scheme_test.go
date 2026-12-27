@@ -1,10 +1,13 @@
 package httpclient_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,5 +48,40 @@ func TestWithProxy_refusesASchemeDialedWithoutTLS(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+// A key can stand in a header, in a login, in the query and, as with a webhook, in the
+// path.
+func TestWithProxy_seesNoKey(t *testing.T) {
+	t.Parallel()
+	type ctxKey struct{}
+	var saw *http.Request
+	refused := errors.New("asked")
+	tr := httpclient.Transport(httpclient.WithProxy(func(r *http.Request) (*url.URL, error) {
+		saw = r
+		return nil, refused
+	}))
+	req, err := http.NewRequestWithContext(context.WithValue(t.Context(), ctxKey{}, "mine"), http.MethodPost,
+		"https://k3y:k3y@app.example:8443/hooks/k3y?token=k3y#k3y", strings.NewReader("k3y"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Api-Key", "k3y")
+	resp, err := tr.RoundTrip(req)
+	if err == nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, refused) || saw == nil {
+		t.Fatalf("RoundTrip = %v, want the proxy function's own error", err)
+	}
+	if text := fmt.Sprintf("%+v %+v", saw, saw.URL); strings.Contains(text, "k3y") || saw.Body != nil {
+		t.Errorf("the proxy function sees a key: %s", text)
+	}
+	if saw.Method != http.MethodPost || saw.URL.String() != "https://app.example:8443" || saw.Context().Value(ctxKey{}) != "mine" {
+		t.Errorf("it sees %s %s and the context's value %v, want all three", saw.Method, saw.URL, saw.Context().Value(ctxKey{}))
+	}
+	if req.Header.Get("X-Api-Key") != "k3y" || req.URL.Path != "/hooks/k3y" {
+		t.Error("the request itself was changed")
 	}
 }

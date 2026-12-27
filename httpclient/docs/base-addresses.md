@@ -23,7 +23,7 @@ The path stays as it is written, apart from its last slash. Hand `String()` of t
 
 ## What is refused
 
-The error is a `*BaseURLError`. Its text says what to change and never holds the address, so you can log it and show it. Its `Reason` is a word for your own sentence:
+The error is a `*BaseURLError`. Its text says what to change and never holds the address, so you can log it and show it. `Advice()` is that sentence without the name of this library in front, for a message of your own, such as `"the address of the server: " + e.Advice()`. Its `Reason` is a word for your own sentence:
 
 | `Reason` | The setting |
 | --- | --- |

@@ -22,9 +22,11 @@ type proxyOption func(*http.Request) (*url.URL, error)
 func (o proxyOption) applyTransport(t *http.Transport) { t.Proxy = o }
 
 // WithProxy sets the transport's [http.Transport.Proxy] to proxy, which
-// net/http asks before each request: a nil URL dials direct. Without it, or
-// with a nil proxy, the transport dials every host direct. [ProxyFunc]
-// builds proxy from an app's proxy settings. A URL whose scheme is not
+// net/http asks before each request: a nil URL dials direct. proxy sees the
+// request's method, its context and the scheme and host it goes to, and
+// neither the rest of the address nor a header, since a key can stand there.
+// Without it, or with a nil proxy, the transport dials every host direct.
+// [ProxyFunc] builds proxy from an app's proxy settings. A URL whose scheme is not
 // lowercase http, https, socks5 or socks5h fails the request with a
 // *[proxyrule.Error] before anything is dialed: net/http would talk to that
 // proxy without TLS, its password included.
@@ -33,7 +35,7 @@ func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
 		return proxyOption(nil)
 	}
 	return proxyOption(func(r *http.Request) (*url.URL, error) {
-		u, err := proxy(r)
+		u, err := proxy(proxyView(r))
 		if err != nil || u == nil {
 			return u, err
 		}
@@ -47,6 +49,12 @@ func WithProxy(proxy func(*http.Request) (*url.URL, error)) TransportOption {
 type dialOption func(ctx context.Context, network, addr string) (net.Conn, error)
 
 func (o dialOption) applyTransport(t *http.Transport) { t.DialContext = o }
+
+// proxyView is what a proxy function gets to see of r.
+func proxyView(r *http.Request) *http.Request {
+	view := &http.Request{Method: r.Method, URL: &url.URL{Scheme: r.URL.Scheme, Host: r.URL.Host}, Header: http.Header{}}
+	return view.WithContext(r.Context())
+}
 
 // WithDialContext sets the transport's [http.Transport.DialContext] to dial,
 // which opens every connection, a proxy's included. The builder wraps dial
