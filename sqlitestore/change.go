@@ -36,7 +36,7 @@ type change struct {
 	From  string    `json:"from,omitempty"` // the folder of the state that comes back
 }
 
-const byBirth, byUpdate, byRestore, byBack, byReset = "birth", "update", "restore", "back", "reset"
+const byBirth, byUpdate, byRestore, byBack = "birth", "update", "restore", "back"
 
 // changed is one file of a change. A new one has no copy. The copy of a bad one,
 // which SQLite cannot read, is a second name of the same file: it may have places
