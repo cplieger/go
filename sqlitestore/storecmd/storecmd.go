@@ -233,7 +233,7 @@ func (r *run) list(ctx context.Context) error {
 	for _, x := range past {
 		until := x.Until.Format(time.DateOnly)
 		if x.By == "update" {
-			until += ", or the next change"
+			until += ", or until the room is needed"
 		}
 		r.say("%s  replaced at %s by: %s  %s  stays until %s", x.Name, x.At.Format(time.DateTime+" MST"), x.By, strings.Join(x.Files, ", "), until)
 	}
