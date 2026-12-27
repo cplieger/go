@@ -1748,13 +1748,13 @@ func rootFault(seg string, prefix bool) string {
 	return ""
 }
 
-// pathWildcards checks a row's Path and answers its wildcard names in order.
 // isVersionSegment reports whether seg is a path's version, such as v1 or V2.
 func isVersionSegment(seg string) bool {
 	digits := strings.TrimLeft(seg, "vV")
 	return len(seg)-len(digits) == 1 && digits != "" && strings.Trim(digits, "0123456789") == ""
 }
 
+// pathWildcards checks a row's Path and answers its wildcard names in order.
 func pathWildcards(path string) ([]string, *routeFault) { return scanRoute(path, false) }
 
 func isIdent(s string) bool {
