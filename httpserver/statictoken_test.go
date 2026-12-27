@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/masked"
 )
 
 func TestStaticTokenVerifier(t *testing.T) {
@@ -35,7 +36,7 @@ func TestStaticTokenVerifier(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			v := httpserver.NewStaticTokenVerifier(tc.configured)
+			v := httpserver.NewStaticTokenVerifier(masked.NewSecret(tc.configured))
 			if got := v.Verify(tc.presented); got != tc.want {
 				t.Errorf("NewStaticTokenVerifier(%q).Verify(%q) = %v, want %v", tc.configured, tc.presented, got, tc.want)
 			}
@@ -52,7 +53,7 @@ func TestStaticTokenVerifier(t *testing.T) {
 	})
 
 	t.Run("reusable across calls", func(t *testing.T) {
-		v := httpserver.NewStaticTokenVerifier("s3cr3t")
+		v := httpserver.NewStaticTokenVerifier(masked.NewSecret("s3cr3t"))
 		for range 3 {
 			if !v.Verify("s3cr3t") {
 				t.Error("repeated Verify of the correct secret = false, want true")

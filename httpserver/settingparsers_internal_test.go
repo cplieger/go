@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/masked"
 )
 
 // The planted entries are assembled from parts at run time so no secret-shaped
@@ -95,7 +97,7 @@ func TestParseHostSettingRefusalsCarryNoEntryText(t *testing.T) {
 // whose every entry is a credential.
 func TestNewTokenSetRefusalsCarryNoTokenText(t *testing.T) {
 	cred := plantedCred()
-	set, refused := NewTokenSet([]string{"kept-token", " " + cred})
+	set, refused := NewTokenSet([]masked.Secret{masked.NewSecret("kept-token"), masked.NewSecret(" " + cred)})
 	if !slices.Equal(refused.Positions, []int{1}) || set.Len() != 1 {
 		t.Fatalf("NewTokenSet = %d kept, refused %v; want 1 kept, position 1 refused", set.Len(), refused.Positions)
 	}
@@ -205,7 +207,7 @@ func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	if _, refused := ParseHostSetting("ALLOWED_HOSTS", []string{"ops.example", cred}, WithHostAllowlistLogger(logger)); len(refused.Setting) != 1 {
 		t.Fatalf("ParseHostSetting refused %v, want position 1", refused.Setting)
 	}
-	if _, refused := NewTokenSet([]string{cred, cred}); !slices.Equal(refused.Positions, []int{1}) {
+	if _, refused := NewTokenSet([]masked.Secret{masked.NewSecret(cred), masked.NewSecret(cred)}); !slices.Equal(refused.Positions, []int{1}) {
 		t.Fatalf("NewTokenSet Positions = %v, want [1], the repeated token", refused.Positions)
 	}
 

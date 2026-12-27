@@ -10,18 +10,12 @@ import "encoding/json"
 // left at 0 (no partial value). They marshal as plain numbers via their
 // underlying int64; the original wire form is not round-tripped.
 
-// unmarshalInt64 is the shared UnmarshalJSON body for the field
-// types: it resets the receiver before decoding (encoding/json
-// reuses the same receiver for duplicate object keys) and assigns
-// only on success, so an error leaves the receiver at 0.
-func unmarshalInt64[T ~int64](v *T, data []byte, p Policy) error {
-	*v = 0
-	n, err := ParseInt64(data, p)
-	if err != nil {
-		return err
-	}
-	*v = T(n)
-	return nil
+// unmarshalInt is the shared UnmarshalJSON body for the field types: it resets
+// the receiver before decoding (encoding/json reuses the same receiver for
+// duplicate object keys), so an error leaves it at 0.
+func unmarshalInt[T Integer](v *T, data []byte, p Policy) (err error) {
+	*v, err = ParseInt[T](data, p)
+	return err
 }
 
 // TolerantZeroInt decodes a number-or-string integer field under the
@@ -33,7 +27,7 @@ var _ json.Unmarshaler = (*TolerantZeroInt)(nil)
 
 // UnmarshalJSON implements json.Unmarshaler under TolerantZero.
 func (v *TolerantZeroInt) UnmarshalJSON(data []byte) error {
-	return unmarshalInt64(v, data, TolerantZero())
+	return unmarshalInt(v, data, TolerantZero())
 }
 
 // StrictInt decodes a number-or-string integer field under the Strict
@@ -45,7 +39,7 @@ var _ json.Unmarshaler = (*StrictInt)(nil)
 
 // UnmarshalJSON implements json.Unmarshaler under Strict.
 func (v *StrictInt) UnmarshalJSON(data []byte) error {
-	return unmarshalInt64(v, data, Strict())
+	return unmarshalInt(v, data, Strict())
 }
 
 // StrictAbsentZeroInt decodes a number-or-string integer field under the
@@ -57,5 +51,5 @@ var _ json.Unmarshaler = (*StrictAbsentZeroInt)(nil)
 
 // UnmarshalJSON implements json.Unmarshaler under StrictAbsentZero.
 func (v *StrictAbsentZeroInt) UnmarshalJSON(data []byte) error {
-	return unmarshalInt64(v, data, StrictAbsentZero())
+	return unmarshalInt(v, data, StrictAbsentZero())
 }

@@ -30,7 +30,7 @@ This page is for a developer writing handlers on httpserver. It covers the JSON 
 
 A code that breaks that grammar, the empty code included, is neither sent nor repaired, and it never panics. The encoder sends `InvalidErrorCode`, `invalid_error_code`, in its place and logs the bad code once per process, because this runs on an error path for every request.
 
-`ErrorResponder` is the signature of `WriteError`: `func(w, r, status, code, msg)`. `WriteError` is its default. Every middleware that writes an error body takes one through an option or an argument, and so do `SPA`, `OutagePage`, `NotFound`, `CrossOrigin` and `ListenOps`. Your app's catalog can then write its own remediation, and an endpoint that does not speak JSON can render its error on its own content type. `DecodeBody`, `RequireMethod` and `MethodNotAllowed` write through `WriteError` itself.
+`ErrorResponder` is the signature of `WriteError`: `func(w, r, status, code, msg)`. `WriteError` is its default. Every middleware that writes an error body takes one through an option or an argument, and so do `SPA`, `OutagePage`, `NotFound`, `MethodNotAllowed`, `RequireMethod`, `MuxRefusals`, `CrossOrigin` and `ListenOps`. Nil means `WriteError`. Your app's catalog can then write its own remediation, and an endpoint that does not speak JSON can render its error on its own content type. `DecodeBody` writes through `WriteError` itself.
 
 ### An envelope of your own
 
@@ -177,8 +177,9 @@ Which file names are allowed is yours to decide. `part.FileName()` returns the l
 
 ## Methods
 
-- `RequireMethod(w, r, method)` writes a 405 and returns false when `r.Method` differs.
-- `MethodNotAllowed(w, r, allowed...)` writes the 405 on its own, for a route that permits several methods. The `Allow` header names the whole set, such as `GET, POST`, and the body is the standard `method_not_allowed` envelope.
+- `MuxRefusals(mux, errs)` serves your `http.ServeMux` and answers its own refusals in your app's form: `not_found` where no route fits, and `method_not_allowed` with the `Allow` header the mux worked out. Without it, `ServeMux` answers both as plain text. Your routes, the mux's redirects and a `*` request go through untouched.
+- `RequireMethod(w, r, errs, method)` writes a 405 through `errs` and returns false when `r.Method` differs.
+- `MethodNotAllowed(errs, allowed...)` is a handler that writes the 405 for every request, for a route that permits several methods. The `Allow` header names the whole set, such as `GET, POST`. Register it without a method beside the routes that name theirs, where a mux with a `/` route would hand the wrong method to that one: `mux.Handle("/healthz", httpserver.MethodNotAllowed(errs, http.MethodGet, http.MethodHead))`.
 - `SetAllow(w, allowed...)` sets only the `Allow` header, for an `OPTIONS` responder or any other place outside a 405.
 
 RFC 9110 makes `Allow` mandatory on a 405, as a comma-separated list. The value is your set joined with `", "`. Entries are kept as written, because a method token is case-sensitive. Blank entries are dropped and exact duplicates collapse. An empty set renders the empty value, which the RFC defines as "this resource allows no methods".

@@ -1,11 +1,13 @@
 package jsonx
 
+import "fmt"
+
 // Limits are the bounds [Unmarshal] applies to one whole JSON value, written
 // keyed, as in Limits{MaxElements: 10_000}. A zero field takes its
 // [DefaultLimits] value, so a caller sets only what its document contract
 // tightens, and a bound added in a later release takes its default in every
 // keyed literal and in Limits{}, where a positional literal stops compiling. A
-// negative field is a *ConfigError, and no field is ever read as unbounded.
+// negative field fails with [ErrConfig], and no field is ever read as unbounded.
 // Size them from the document CONTRACT, not from the transport cap: the gap
 // between the two is the amplification headroom these bounds remove.
 type Limits struct {
@@ -22,23 +24,23 @@ type Limits struct {
 	// expensive: {} is two bytes on the wire and a whole value once decoded,
 	// so a body of empty objects under MaxBytes allocates many times its own
 	// size through json.Unmarshal, where [Unmarshal] refuses it at element
-	// MaxElements+1. The measured cost is in docs/capped-decoding.md.
+	// MaxElements+1.
 	MaxElements int
 	// MaxDepth caps container nesting: the peak number of simultaneously open
-	// objects and arrays. Keep it far below the nesting ceiling encoding/json
-	// carries of its own, which is what buys a CLASSIFIABLE failure rather
-	// than only a smaller number: measured on go1.27.4, json.Unmarshal accepts
-	// 10,000 and refuses 10,001 with an unwrapped *json.SyntaxError no
-	// errors.Is can classify, while below that ceiling the refusal is this
-	// package's *LimitError.
+	// objects and arrays. Above 10,000 the ceiling of encoding/json/jsontext
+	// fires first, as a [Malformed] document.
 	MaxDepth int
-	// RefuseUnknownFields refuses, as [ErrUnknownField], an object member
-	// that names no field of the struct it decodes into, at any depth,
-	// judged as encoding/json's Decoder.DisallowUnknownFields judges it. A
-	// map or interface destination has no unknown members, and a type that
-	// decodes itself is not looked into. Set it in a server decoding request
-	// bodies, where a misspelt member would otherwise be dropped silently.
+	// RefuseUnknownFields refuses, as [UnknownField], an object member that names
+	// no field of the struct it decodes into, at any depth. A map or an any has no
+	// unknown members, and a type that decodes itself is not looked into. Set it
+	// in a server decoding request bodies, where a misspelt member would otherwise
+	// be dropped silently.
 	RefuseUnknownFields bool
+	// RefuseNullItems refuses, as [NullItem], a null in an array whose Go elements
+	// cannot be null, such as an int, where the decoder would make a 0 of it. A
+	// null member of an object is left alone, and so is an element that decodes
+	// its own JSON.
+	RefuseNullItems bool
 }
 
 // DefaultLimits returns bounds sized for a structured JSON API response, where
@@ -55,7 +57,7 @@ func DefaultLimits() Limits {
 }
 
 // resolve returns l with every zero bound replaced by its DefaultLimits value,
-// or the first negative bound as a ConfigError. It assigns field by field,
+// or the first negative bound as an ErrConfig. It assigns field by field,
 // with no pointer into l, so l stays on the stack and the accepting path
 // allocates nothing for it.
 func (l Limits) resolve() (Limits, error) {
@@ -71,4 +73,15 @@ func (l Limits) resolve() (Limits, error) {
 		return Limits{}, err
 	}
 	return l, nil
+}
+
+// orDefault returns n, def when n is zero, or an ErrConfig when n is negative.
+func orDefault(field string, n, def int) (int, error) {
+	switch {
+	case n < 0:
+		return 0, fmt.Errorf("%w: %s must not be negative, got %d", ErrConfig, field, n)
+	case n == 0:
+		return def, nil
+	}
+	return n, nil
 }
