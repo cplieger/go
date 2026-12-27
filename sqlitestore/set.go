@@ -25,10 +25,10 @@ type Config struct {
 	Version string
 	// Files are changed together or not at all by an update.
 	Files []File
-	// KeepOld is how long the files stay that a restore, [Back], a reset or an
-	// update has replaced, with everything that was deleted since. They go at the
-	// first start after that, those of an update also at the next change. The zero
-	// value is 30 days.
+	// KeepOld is how long the files stay that an update, a restore, [Back] or a reset
+	// has replaced, with everything that was deleted since. They go at the first start
+	// or change after that. Those of an older update go before when the room is
+	// needed. The zero value is 30 days.
 	KeepOld time.Duration
 	// Logger takes warnings and the steps of an update. Nil is what slog.Default()
 	// is at that moment.
@@ -57,6 +57,9 @@ type Set struct {
 	moved string // a file a person says was moved here
 	// logGone says that another program has carried its log into it.
 	logGone bool
+	coming  []string         // the files that the change under way makes or changes
+	left    map[string]error // the files an update had to leave out, and why
+	wrote   time.Time        // the newest write to the live files, by whatever clock
 
 	mu      sync.Mutex
 	dbs     map[string]*DB
@@ -102,7 +105,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if reach != nil {
 		c.log().Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
 	}
-	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}}
+	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
 	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, "lock"))
@@ -112,7 +115,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if err != nil {
 		return nil, plain(err)
 	}
-	if err := s.undo(); err != nil {
+	if err := inOrder(s.lastWrite, s.undo); err != nil {
 		s.release()
 		return nil, err
 	}
@@ -212,6 +215,10 @@ func (s *Set) openAll(ctx context.Context) error {
 		if s.dbs[f.Name] != nil {
 			continue
 		}
+		if err := s.left[f.Name]; err != nil {
+			s.errs[f.Name] = err
+			continue
+		}
 		d, err := s.open(ctx, f, true)
 		delete(s.errs, f.Name)
 		if err != nil {
@@ -248,13 +255,25 @@ func (s *Set) update(ctx context.Context) error {
 		}
 	}
 	s.c.log().Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
-	if err := inOrder(
-		func() error { return s.makeRoom(ctx, files) },
-		func() error {
-			return s.change(change{By: byUpdate, Files: files}, func(string) error { return s.build(ctx, files) })
-		},
-	); err != nil {
-		return err
+	for len(files) > 0 {
+		err := inOrder(
+			func() error { return s.makeRoom(ctx, files) },
+			func() error {
+				return s.change(change{By: byUpdate, Files: files}, func(string) error { return s.build(ctx, files) })
+			},
+		)
+		if err == nil {
+			break
+		}
+		// Damage that shows only now holds the others back no more than that of a file
+		// which does not open.
+		bad, is := errors.AsType[*fileError](err)
+		if !is {
+			return err
+		}
+		s.c.log().Warn("sqlitestore.update.file_left_out", "file", bad.name, "error", bad.err)
+		s.left[bad.name] = bad.err
+		files = slices.DeleteFunc(files, func(f changed) bool { return f.Name == bad.name })
 	}
 	s.c.log().Info("sqlitestore.update.done", "version", s.c.Version)
 	return s.openAll(ctx)
@@ -268,18 +287,29 @@ func (s *Set) makeRoom(ctx context.Context, files []changed) error {
 		if f.New {
 			continue
 		}
-		if err := s.dbs[f.Name].close(ctx); err != nil {
-			return err
+		if d := s.dbs[f.Name]; d != nil {
+			if err := d.close(ctx); err != nil {
+				return err
+			}
+			delete(s.dbs, f.Name)
 		}
-		delete(s.dbs, f.Name)
 		st, err := os.Stat(s.path(f.Name))
 		if err != nil {
 			return plain(err)
 		}
 		need += 2 * st.Size() // the copy, and the file written anew at worst
 	}
-	return enough(s.c.Dir, need)
+	return s.enough(need, true)
 }
+
+// fileError is damage that shows only while a file is read or changed as a whole.
+type fileError struct {
+	name string
+	err  error
+}
+
+func (e *fileError) Error() string { return "sqlitestore: " + e.name + ": " + e.err.Error() }
+func (e *fileError) Unwrap() error { return e.err }
 
 // listed says whether an open file knows of name, so that it was there before.
 // With no file open nobody can tell, and then it was.
@@ -338,10 +368,11 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 	if err == nil {
 		err = c.settle(ctx)
 	}
-	return inOrder(
-		func() error { return errors.Join(err, c.close()) },
-		func() error { return syncPath(p) },
-	)
+	err = errors.Join(err, c.close())
+	if errors.Is(err, ErrDamaged) || cannotRead(err) {
+		return &fileError{f.Name, err}
+	}
+	return inOrder(func() error { return err }, func() error { return syncPath(p) })
 }
 
 // DB returns an open file, or why it did not open.

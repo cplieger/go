@@ -157,17 +157,23 @@ func (s *Set) judge(h have, in members, f File) (behind bool, err error) {
 	return behind || len(in.all) < len(s.c.Files), err
 }
 
-// current says whether a file is just as this version leaves it.
-func (s *Set) current(ctx context.Context, p string, f File) (bool, error) {
-	var behind bool
-	err := with(ctx, p, reading, func(c *conn) error {
-		h, in, err := readParts(ctx, c)
-		if err == nil {
-			behind, err = s.judge(h, in, f)
+// current says whether a file has gone through all steps of this version, and
+// whether it is just as this version leaves it, which knows all files of its set.
+func (s *Set) current(ctx context.Context, p string, f File) (steps, whole bool, err error) {
+	err = with(ctx, p, reading, func(c *conn) error {
+		h, in, e := readParts(ctx, c)
+		if e != nil {
+			return e
 		}
-		return err
+		behind, e := s.judge(h, in, f)
+		if e == nil {
+			whole = !behind
+			behind, e = h.judge(f)
+			steps = !behind
+		}
+		return e
 	})
-	return err == nil && !behind, err
+	return steps && err == nil, whole && err == nil, err
 }
 
 func sums(steps []Step) string {
@@ -267,7 +273,10 @@ func (s *Set) note(ctx context.Context, c *conn, f File) (err error) {
 		err = errors.Join(err, c.do(ctx, "delete from sqlitestore_parts where name = ?", n))
 	}
 	for _, o := range s.c.Files {
-		err = errors.Join(err, c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name))
+		here, e := exists(s.path(o.Name))
+		if err = errors.Join(err, e); here || slices.Contains(s.coming, o.Name) { // the next start makes one that never was
+			err = errors.Join(err, c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name))
+		}
 	}
 	return err
 }

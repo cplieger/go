@@ -58,4 +58,4 @@ After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` 
 
 ## What stays of deleted rows
 
-SQLite writes over deleted rows in the file. Three places can hold them longer: the log, until later saves have filled it again; the index of a search table, until `DB.Shrink` has run; and the files that a change has replaced, for up to 30 days.
+SQLite writes over deleted rows in the file. Three places can hold them longer: the log, until later saves have filled it again; the index of a search table, until `DB.Shrink` has run; and the files that a change has replaced, until the first start or change after 30 days.

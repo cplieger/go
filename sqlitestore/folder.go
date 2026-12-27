@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,6 +44,9 @@ func kind(dir string) (fuse bool, err error) {
 }
 
 func room(dir string) (int64, error) {
+	if free := testhook.FreeRoom.Load(); free != nil {
+		return (*free)(), nil
+	}
 	var s unix.Statfs_t
 	if err := unix.Statfs(dir, &s); err != nil {
 		return 0, err

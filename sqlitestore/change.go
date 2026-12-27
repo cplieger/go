@@ -63,6 +63,10 @@ func (s *Set) change(x change, do func(copies string) error) error {
 	if err != nil {
 		return err
 	}
+	s.coming = nil
+	for _, f := range x.Files {
+		s.coming = append(s.coming, f.Name)
+	}
 	x.In = fmt.Sprint(pastName, 1)
 	if len(all) > 0 {
 		x.In = fmt.Sprint(pastName, numberOf(all[0])+1)
@@ -86,7 +90,9 @@ func (s *Set) change(x change, do func(copies string) error) error {
 		func() error { return s.turn(holds) },
 	)
 	if err != nil { // no file was touched
-		err = errors.Join(err, s.disarm())
+		if e := s.disarm(); e != nil { // the mark may hold on the disk, and then the copies are needed
+			return errors.Join(err, e)
+		}
 		s.clean()
 		return err
 	}
@@ -94,12 +100,13 @@ func (s *Set) change(x change, do func(copies string) error) error {
 		func() error { return do(copies) },
 		func() error { return syncPath(s.c.Dir) },
 		func() error { return put(bytes.NewReader(list[1:]), filepath.Join(copies, listName)) },
+		func() error { return s.date(filepath.Join(copies, listName)) },
 		func() error { return syncPath(copies) },
 		func() error { return s.turn(off) },
 	)
 	if err != nil {
 		if e := s.putBack(x); e != nil {
-			return errors.Join(err, e)
+			return fmt.Errorf("%w (undone because of: %v)", e, err) //nolint:errorlint // whoever could go on after err must not after this
 		}
 		s.clean()
 		return err
@@ -122,11 +129,82 @@ func (s *Set) copyAll(files []changed, to string) error {
 		if f.New {
 			continue
 		}
-		if err := f.copy(s.path(f.Name), filepath.Join(to, f.Name+".db")); err != nil {
+		if err := f.copy(s.path(f.Name), filepath.Join(to, f.Name+".db"), f.Bad); err != nil {
+			if e := readable(s.path(f.Name)); e != nil {
+				return &fileError{f.Name, e}
+			}
 			return err
 		}
 	}
 	return syncPath(to)
+}
+
+// date sees to it that the time a state is kept begins no earlier than the newest
+// write to the live files: a machine without a battery starts years ago, and once its
+// clock is right the state would be too old at once.
+func (s *Set) date(list string) error {
+	if !s.wrote.After(time.Now()) {
+		return nil
+	}
+	return plain(os.Chtimes(list, s.wrote, s.wrote))
+}
+
+// lastWrite notes when the live files were written last, before a start does it.
+func (s *Set) lastWrite() error {
+	all, err := list(s.c.Dir, func(name string) bool { return strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal") })
+	for _, p := range all {
+		if st, e := os.Stat(p); e == nil && st.ModTime().After(s.wrote) {
+			s.wrote = st.ModTime()
+		}
+	}
+	return err
+}
+
+// enough says whether the disk has room for a change. What an older update has
+// replaced makes room when that helps, the oldest first: with one more update the
+// newest is an older one too.
+func (s *Set) enough(need int64, update bool) error {
+	short := enough(s.c.Dir, need)
+	if !errors.Is(short, ErrNoRoom) {
+		return short
+	}
+	free, err := room(s.c.Dir)
+	if err != nil {
+		return err
+	}
+	all, _ := s.c.states()
+	all = slices.DeleteFunc(all, func(x state) bool { return x.list == nil || x.By != byUpdate })
+	if !update && len(all) > 0 {
+		all = all[1:]
+	}
+	var goes []string
+	for _, x := range slices.Backward(all) {
+		if free >= need {
+			break
+		}
+		goes, free = append(goes, x.name), free+size(s.in(x.name))
+	}
+	if free < need {
+		return short
+	}
+	for _, name := range goes {
+		s.c.log().Warn("sqlitestore.before.removed_for_room", "name", name)
+		if err := s.drop(name); err != nil {
+			return errors.Join(short, err)
+		}
+	}
+	return enough(s.c.Dir, need)
+}
+
+// size is what the files in a folder take.
+func size(dir string) (n int64) {
+	all, _ := list(dir, func(string) bool { return true })
+	for _, p := range all {
+		if st, err := os.Lstat(p); err == nil {
+			n += st.Size()
+		}
+	}
+	return n
 }
 
 // clean removes what nobody needs any more. What cannot be removed yet is no reason
@@ -139,8 +217,9 @@ func (s *Set) clean() {
 
 // copy copies a file with its log. The log is empty, except beside a bad file.
 // One that is missing stays missing: with an empty one in its place, a file that
-// has lost saves would look whole.
-func (f changed) copy(from, to string) error {
+// has lost saves would look whole. With link the file gets a second name instead,
+// where the file system has that: it needs no room and reads nothing.
+func (f changed) copy(from, to string, link bool) error {
 	both := func(do func(from, to string) error) error {
 		return inOrder(
 			func() error { return remove(to, walOf(to)) },
@@ -154,7 +233,7 @@ func (f changed) copy(from, to string) error {
 			},
 		)
 	}
-	if f.Bad && both(func(from, to string) error { return plain(os.Link(from, to)) }) == nil {
+	if link && both(func(from, to string) error { return plain(os.Link(from, to)) }) == nil {
 		return nil
 	}
 	return both(copyFile) // not every file system gives a file two names
@@ -209,7 +288,9 @@ func (s *Set) putBack(x change) error {
 		}
 	}
 	for _, f := range x.Files {
-		if err := s.place(x.In, f); err != nil {
+		// A second name is enough, since the first goes with its folder. A disk that
+		// is full by now could not take a copy.
+		if err := s.place(x.In, f, true); err != nil {
 			return fmt.Errorf("sqlitestore: a change was cut short and cannot be undone yet: %w", err)
 		}
 	}
@@ -225,14 +306,14 @@ func (s *Set) putBack(x change) error {
 
 // place puts the copy of a file where the file belongs, or removes a file that
 // has none.
-func (s *Set) place(from string, f changed) error {
+func (s *Set) place(from string, f changed, link bool) error {
 	p := s.path(f.Name)
 	if f.New {
 		return unlink(p, walOf(p), shmOf(p))
 	}
 	return inOrder(
 		func() error { return remove(shmOf(p)) },
-		func() error { return f.copy(s.in(from, f.Name+".db"), p) },
+		func() error { return f.copy(s.in(from, f.Name+".db"), p, link) },
 	)
 }
 
@@ -244,15 +325,19 @@ func (s *Set) tidy() error {
 		if x.list != nil && !x.lives && time.Until(s.c.until(x.list)) > 0 {
 			continue
 		}
-		p := s.in(x.name)
-		failed = errors.Join(failed, inOrder(
-			// Without the list first: half of it must never look like a state.
-			func() error { return remove(filepath.Join(p, listName)) },
-			func() error { return syncPath(p) },
-			func() error { return removeAll(p) },
-		))
+		failed = errors.Join(failed, s.drop(x.name))
 	}
 	return failed
+}
+
+// drop removes a state, the list first: half of one must never look like a whole.
+func (s *Set) drop(name string) error {
+	p := s.in(name)
+	return inOrder(
+		func() error { return remove(filepath.Join(p, listName)) },
+		func() error { return syncPath(p) },
+		func() error { return removeAll(p) },
+	)
 }
 
 // state is a folder with the files that one change has replaced.
@@ -260,8 +345,9 @@ type state struct {
 	change
 	name string
 	list fs.FileInfo // nil when the change was undone or never came to its end
-	// lives says that its rows are in the files as well. What was saved in a state
-	// that a person has replaced is nowhere else.
+	// lives says that all of it is in the files: a state that came back, or nothing at
+	// all, as before a birth. What an update has replaced is not, for a step can lose
+	// something, and the next one may be there to repair that.
 	lives bool
 }
 
@@ -269,7 +355,7 @@ type state struct {
 // in the error, and no reason to remove another.
 func (c *Config) states() (all []state, failed error) {
 	names, failed := pasts(c.Dir)
-	updated, back := false, map[string]bool{}
+	back := map[string]bool{}
 	for _, name := range names {
 		x := state{name: name}
 		p := filepath.Join(c.Dir, name, listName)
@@ -284,8 +370,8 @@ func (c *Config) states() (all []state, failed error) {
 		}
 		if x.list != nil {
 			nothing := !slices.ContainsFunc(x.Files, func(f changed) bool { return !f.New })
-			x.lives = back[name] || x.By == byUpdate && updated || x.By != byUpdate && nothing
-			updated, back[x.From] = updated || x.By == byUpdate, true
+			x.lives = back[name] || x.By != byUpdate && nothing
+			back[x.From] = true
 		}
 		all = append(all, x)
 	}
@@ -322,8 +408,8 @@ type Past struct {
 	Name  string // for [Back], the same for as long as it is there
 	By    string // "update", "restore", "back" or "reset"
 	Files []string
-	// At is when it was replaced, and Until when it goes at the latest: what an
-	// update has replaced goes with the next update.
+	// At is when it was replaced. It goes at the first start or change after Until;
+	// what an older update has replaced goes before when the room is needed.
 	At, Until time.Time
 }
 
@@ -373,12 +459,12 @@ func inOrder(steps ...func() error) error {
 	return nil
 }
 
-// Back returns to a state that [Earlier] lists, or with an empty name to the one
-// before the newest change. The version of the app that wrote it calls it. What was
-// saved since is not in it, and a file the change brought is gone. Every
-// [Part.WentBack] runs, and no number is given a second time. The store is closed
-// while Back runs. The state it leaves is kept in turn, so a second Back undoes the
-// first.
+// Back returns to a state that [Earlier] lists, or with an empty name to the newest
+// that this version can read. What was saved since is not in it, and a file the change
+// brought is gone. To the state before an update goes only the version that wrote it.
+// Any other goes through the steps it lacks. Every [Part.WentBack] runs, and no number
+// is given a second time. The store is closed while Back runs. The state it leaves is
+// kept in turn, so a second Back undoes the first.
 func Back(ctx context.Context, c Config, name string) error {
 	s, err := take(ctx, c, false)
 	if err != nil {
@@ -386,18 +472,14 @@ func Back(ctx context.Context, c Config, name string) error {
 	}
 	defer s.release()
 	all, failed := Earlier(s.c)
-	i := slices.IndexFunc(all, func(p Past) bool { return name == "" || p.Name == name })
-	if i < 0 {
-		return cmp.Or(failed, ErrNothingBefore)
-	}
-	past, err := readList(s.in(all[i].Name, listName))
+	name, past, err := s.choose(ctx, all, name)
 	if err != nil {
-		return err
+		return errors.Join(err, failed)
 	}
 	if err := s.othersFit(ctx, past.Files); err != nil {
 		return err
 	}
-	x := change{By: byBack, From: all[i].Name}
+	x := change{By: byBack, From: name}
 	for _, f := range past.Files {
 		here, bad, err := s.settled(ctx, f.Name)
 		if err != nil {
@@ -405,7 +487,44 @@ func Back(ctx context.Context, c Config, name string) error {
 		}
 		x.Files = append(x.Files, changed{Name: f.Name, New: !here, Bad: bad != nil})
 	}
-	return s.change(x, func(copies string) error { return s.bring(ctx, past.Files, x, copies) })
+	return s.change(x, func(copies string) error { return s.bring(ctx, past, x, copies) })
+}
+
+// choose finds the state of a name, or without one the newest that is of no newer
+// version: that one cannot be what somebody wants who runs this one.
+func (s *Set) choose(ctx context.Context, all []Past, name string) (string, change, error) {
+	none := ErrNothingBefore
+	for _, p := range all {
+		if name != "" && name != p.Name {
+			continue
+		}
+		x, err := readList(s.in(p.Name, listName))
+		if err == nil {
+			err = s.notNewer(ctx, p.Name, x.Files)
+		}
+		if name == "" && errors.Is(err, ErrNewer) {
+			none = err
+			continue
+		}
+		return p.Name, x, err
+	}
+	return "", change{}, none
+}
+
+func (s *Set) notNewer(ctx context.Context, name string, files []changed) error {
+	for _, f := range files {
+		if f.New || f.Bad {
+			continue
+		}
+		i := slices.IndexFunc(s.c.Files, func(o File) bool { return o.Name == f.Name })
+		if i < 0 {
+			return ErrNewer
+		}
+		if _, _, err := s.current(ctx, s.in(name, f.Name+".db"), s.c.Files[i]); errors.Is(err, ErrNewer) {
+			return err
+		}
+	}
+	return nil
 }
 
 // othersFit looks at the files that stay as they are: with one of another version
@@ -430,9 +549,9 @@ func (s *Set) othersFit(ctx context.Context, come []changed) error {
 
 // bring puts the files of the state before in their places. x has those of today in
 // the same order.
-func (s *Set) bring(ctx context.Context, past []changed, x change, copies string) error {
-	for n, f := range past {
-		if err := s.place(x.From, f); err != nil {
+func (s *Set) bring(ctx context.Context, past, x change, copies string) error {
+	for n, f := range past.Files {
+		if err := s.place(x.From, f, f.Bad); err != nil {
 			return err
 		}
 		if f.New || f.Bad { // a bad one was so before, and a person wants it back
@@ -442,7 +561,7 @@ func (s *Set) bring(ctx context.Context, past []changed, x change, copies string
 		if i < 0 {
 			return ErrNewer
 		}
-		if err := s.bringOne(ctx, s.c.Files[i], x.Files[n].readable(copies)); err != nil {
+		if err := s.bringOne(ctx, s.c.Files[i], x.Files[n].readable(copies), past.By == byUpdate); err != nil {
 			return err
 		}
 	}
@@ -457,11 +576,13 @@ func (f changed) readable(copies string) string {
 	return filepath.Join(copies, f.Name+".db")
 }
 
-func (s *Set) bringOne(ctx context.Context, f File, today string) error {
+func (s *Set) bringOne(ctx context.Context, f File, today string, updated bool) error {
 	p := s.path(f.Name)
-	if ok, err := s.current(ctx, p, f); err != nil {
+	_, whole, err := s.current(ctx, p, f)
+	if err != nil {
 		return err
-	} else if !ok {
+	}
+	if !whole && updated { // the next start would only update it again
 		return ErrOlder
 	}
 	before, err := s.numbers(ctx, today, false)
@@ -470,8 +591,14 @@ func (s *Set) bringOne(ctx context.Context, f File, today string) error {
 	}
 	of := func(p Part) hook { return p.WentBack }
 	return with(ctx, p, writing, func(c *conn) error {
+		h, _, err := readParts(ctx, c)
+		if err != nil {
+			return err
+		}
 		return inOrder(
-			func() error { return raise(ctx, c, before) },
+			func() error { return raise(ctx, c, before) }, // a step can add rows
+			func() error { return s.run(ctx, c, f, h, false) },
+			func() error { return raise(ctx, c, before) }, // and tables
 			func() error {
 				err := s.hooks(ctx, c, f, today, of)
 				if errors.Is(err, ErrToday) { // damaged further in
@@ -559,7 +686,7 @@ func (s *Set) tryCopy(ctx context.Context, name string) error {
 	err := inOrder(
 		func() error { return enoughFor(s.c.Dir, there...) },
 		func() error { return plain(os.Mkdir(room, 0o700)) },
-		func() error { return changed{Name: name}.copy(p, to) },
+		func() error { return changed{Name: name}.copy(p, to, false) },
 		func() error { return whole(ctx, to, scratch) },
 	)
 	return errors.Join(err, removeAll(room))
