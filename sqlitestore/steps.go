@@ -30,7 +30,8 @@ type Part struct {
 	// Restored runs after a restore, before the app does, to take over what the
 	// file of today alone has. today only reads, and has gone through the same
 	// steps as this version. It is nil when there is no file of today, or a
-	// person has gone on without it.
+	// person has gone on without it. When today's file turns out to be damaged,
+	// what was done is taken back and Restored runs again without it.
 	Restored func(ctx context.Context, today, tx *Tx) error
 	// WentBack runs after [Back] in the same way, for what must not come back,
 	// such as the sign-ins of a person who was locked out since. today is nil

@@ -22,7 +22,7 @@ var (
 func masked(sql string) string {
 	out := []byte(sql)
 	for i := 0; i < len(sql); {
-		end, inside := i+1, 0
+		var end, inside int
 		switch {
 		case strings.HasPrefix(sql[i:], "--"):
 			end = after(sql, i+2, "\n")
@@ -37,7 +37,7 @@ func masked(sql string) string {
 			end = after(sql, i+1, "]")
 			inside = i + 1
 		default:
-			i = end
+			i++
 			continue
 		}
 		last := end

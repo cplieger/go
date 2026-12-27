@@ -59,6 +59,11 @@ func TestOpen_refusesWhatIsNotWhole(t *testing.T) {
 			t.Errorf("Confirm() error = %v, want %v", err, sqlitestore.ErrLogMissing)
 		}
 	})
+	t.Run("a file of no store", func(t *testing.T) {
+		if err := sqlitestore.Confirm(t.Context(), copyRunning(t, c, "app.db"), "../app"); err == nil || errors.Is(err, sqlitestore.ErrMissing) {
+			t.Errorf("Confirm() error = %v, want one of the name", err)
+		}
+	})
 	t.Run("no database", func(t *testing.T) {
 		to := copyRunning(t, c)
 		if err := os.WriteFile(filepath.Join(to.Dir, "app.db"), []byte("something else"), 0o600); err != nil {

@@ -85,7 +85,14 @@ func (s *Set) change(files []changed, do func() error) error {
 		func() error { return put(bytes.NewReader(list[1:]), s.in(nextName, listName)) },
 		func() error { return syncPath(s.in(nextName)) },
 		s.disarm,
-		s.keep,
+		func() error {
+			// It is done, and the next start does what is left. An error here would
+			// have a person do it again, and the copies would be of what is new.
+			if err := s.keep(); err != nil {
+				s.c.Logger.Warn("sqlitestore.before.not_kept_yet", "error", err)
+			}
+			return nil
+		},
 	)
 }
 
@@ -354,6 +361,9 @@ func (s *Set) settled(ctx context.Context, name string) (here bool, bad, err err
 // into it. Only a person can know that it is no copy of a running app. A log has
 // to come along when a file is moved. The store is closed while Confirm runs.
 func Confirm(ctx context.Context, c Config, name string) error {
+	if !slices.ContainsFunc(c.Files, func(f File) bool { return f.Name == name }) {
+		return fmt.Errorf("sqlitestore: no file %q in this store", name)
+	}
 	s, err := take(ctx, c, false)
 	if err != nil {
 		return err
