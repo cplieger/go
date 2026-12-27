@@ -19,7 +19,9 @@ import (
 // Errors of [NewRetryRoundTripper] and [WitnessSend] can prove it: no connection came
 // about, or it failed before the first header was written. Over several tries it speaks
 // for all of them. After [Do] or [GetBytes] it speaks for the last try alone, and of
-// the errors of two calls joined into one it says nothing.
+// the errors of two calls joined into one it says nothing. An [http.Client] also returns
+// what your own CheckRedirect or GetBody fails with: the error of another call there
+// speaks for that call. [WithNext] takes the proof away.
 func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) == foundUnsent }
 
 // WitnessSend returns a RoundTripper over next whose errors [Unsent] can judge, for a
