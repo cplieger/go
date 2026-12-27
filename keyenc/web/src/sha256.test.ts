@@ -28,6 +28,18 @@ describe("sha256Hex", () => {
   });
 });
 
+describe("Sha256", () => {
+  // From 512 MiB on, the length in bits needs more than 32 bits. The value is sha256sum's.
+  it("counts past 512 MiB", { timeout: 120_000 }, () => {
+    const h = new Sha256();
+    const piece = new Uint8Array(16 * 1024 * 1024);
+    for (let i = 0; i < 33; i++) {
+      h.update(piece);
+    }
+    expect(h.hex()).toBe("34ee7fdbf2981413ea9fecf95748b077b97d154d100df6b88cd05433ce086f2e");
+  });
+});
+
 describe("Sha256.hex is non-consuming", () => {
   // Go's hash.Hash.Sum contract: "it does not change the underlying state".
   // This class exists to mirror Go's digest byte-for-byte, so a divergence in

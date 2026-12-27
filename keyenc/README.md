@@ -88,7 +88,7 @@ name := hex.EncodeToString(sum[:])
 - `ErrHashed` and `ErrMalformed` say why `Split` refused a key.
 - `AppendField` writes a field so that no two lists of fields give the same bytes, and `FieldDigest` is the SHA-256 of a list in that form.
 
-The TypeScript package exports the same surface as `join`, `split`, `isHashed`, `MAX_COMPONENT_BYTES`, `SEPARATOR`, `ESCAPE`, `HashedKeyError` and `MalformedKeyError`, and its `split` throws those errors. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/keyenc) and [JSR](https://jsr.io/@cplieger/keyenc/doc).
+The TypeScript package has the key functions as `join`, `split`, `isHashed`, `MAX_COMPONENT_BYTES`, `SEPARATOR`, `ESCAPE`, `HashedKeyError` and `MalformedKeyError`, and its `split` throws those errors. It has no `AppendField` or `FieldDigest`, and gives out its SHA-256 as `@cplieger/keyenc/sha256`. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/keyenc) and [JSR](https://jsr.io/@cplieger/keyenc/doc).
 
 ## Existing safe keys keep their bytes
 
