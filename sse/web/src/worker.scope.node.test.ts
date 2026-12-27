@@ -316,7 +316,7 @@ describe("worker host scope", () => {
     expect(a.ofType("revalidate_run")).toEqual([]);
   });
 
-  it("a hello's own run comes before the run of a tab that failed the last one", async () => {
+  it("a hello's own run comes before the run of a tab that failed between the connections", async () => {
     const h = hostHarness();
     const a = tab(h, "a");
     const b = tab(h, "b");
@@ -328,6 +328,9 @@ describe("worker host scope", () => {
     await settle();
     const runId = b.ofType("revalidate_run").at(-1)!.runId;
     b.send({ type: "revalidate_done", runId });
+    // Between connections no tab is covered, so a's own run waits for the next hello.
+    h.sf.connections.at(-1)!.end();
+    await settle();
     a.send({ type: "revalidate_failed", runId, cause: "503" });
     await settle();
     vi.advanceTimersByTime(2_000);
