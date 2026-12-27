@@ -404,7 +404,7 @@ func readCall(err error, expired, observed bool) failure {
 	case marked:
 		out.err = &attemptTimeoutError{Err: err, src: &source{rec: rec, at: root.at, parent: noPlace, raw: true}}
 	case tunnel && under:
-		u, _ := err.(*url.Error)
+		u, _ := bare.(*url.Error)
 		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: remark(rec.tunnelError(at), sent)}
 	case tunnel && at != noPlace:
 		out.err = out.view
@@ -438,7 +438,7 @@ func readTrip(ctx context.Context, err error, responded, unsent, left bool) fail
 	switch {
 	case unsent && !left:
 		root = c.over(&root, &sendError{Err: err})
-	case left && root.f.found&foundUnsent != 0: // a witness below a transport of the caller's
+	case left && root.f.found&foundUnsent != 0:
 		root = c.over(&root, &sendError{Err: err, left: true})
 	}
 	view := c.record().view(root.at)

@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"reflect"
+	"runtime"
+	"strings"
 	"sync/atomic"
 )
 
@@ -22,8 +25,9 @@ func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) 
 // WitnessSend returns a RoundTripper over next whose errors [Unsent] can judge, for a
 // client without retries or below a RoundTripper of your own. [NewRetryRoundTripper]
 // does the same for the transport it stands on. Only an [*http.Transport] is watched,
-// also under [StallTimeout]: over any other next it proves nothing. A nil next is a
-// [Transport]'s default.
+// also under [StallTimeout]. Over any other next the proof is that of the WitnessSend
+// below it, for all it sends with the request's context. A nil next is a [Transport]'s
+// default.
 func WitnessSend(next http.RoundTripper) http.RoundTripper {
 	if next == nil {
 		next = sharedDirect
@@ -70,46 +74,76 @@ func ownEnd(ctx context.Context, err error) error {
 	return err
 }
 
+// sendCount counts what the witnesses below one round trip saw: every send as it
+// begins, and again once it is proven that it never left.
+type sendCount struct{ begun, unsent atomic.Int32 }
+
+type sendCountKey struct{}
+
+func (c *sendCount) proven() bool {
+	unsent := c.unsent.Load()
+	return unsent > 0 && unsent == c.begun.Load()
+}
+
 // watchSend makes one round trip and reports whether its error proves the request
-// unsent. An error that proves nothing keeps no proof of another call, which the cause
+// unsent. Where it does not, the error keeps no proof of another call, which the cause
 // of a context or the request's own body can carry.
 func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, err error, unsent bool) { //nolint:revive // the error stays beside its response
 	ctx := req.Context()
-	t := netTransport(next)
-	if t == nil {
-		resp, err = next.RoundTrip(req)
-		return resp, ownEnd(ctx, err), false
+	if above, ok := ctx.Value(sendCountKey{}).(*sendCount); ok {
+		above.begun.Add(1)
+		defer func() {
+			if unsent {
+				above.unsent.Add(1)
+			}
+		}()
 	}
+	if t := netTransport(next); t != nil {
+		resp, err, unsent = watchTransport(t, next, req)
+	} else {
+		var below sendCount
+		resp, err = next.RoundTrip(req.WithContext(context.WithValue(ctx, sendCountKey{}, &below)))
+		unsent = below.proven()
+	}
+	if err == nil {
+		if resp != nil && resp.Body != nil && resp.Body != http.NoBody && resp.StatusCode != http.StatusSwitchingProtocols {
+			resp.Body = &ownBody{ReadCloser: resp.Body, ctx: req.Context}
+		}
+		return resp, nil, false
+	}
+	// A redirect's hop follows a request that a server has answered.
+	unsent = unsent && req.Response == nil
+	return resp, afterSends(ownEnd(ctx, err), !unsent), unsent
+}
+
+// watchTransport is one round trip through next, which ends at t, and whether an error
+// of it proves the request unsent.
+func watchTransport(t *http.Transport, next http.RoundTripper, req *http.Request) (*http.Response, error, bool) { //nolint:revive // as watchSend
+	ctx := req.Context()
 	var asked, connected, wrote atomic.Bool
-	resp, err = next.RoundTrip(req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+	resp, err := next.RoundTrip(req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn:          func(string) { asked.Store(true) },
 		GotConn:          func(httptrace.GotConnInfo) { connected.Store(true) },
 		WroteHeaderField: func(string, []string) { wrote.Store(true) },
 	})))
 	switch {
-	case err == nil:
-		if ctx.Done() != nil && resp.StatusCode != http.StatusSwitchingProtocols && resp.Body != http.NoBody {
-			resp.Body = &ownBody{ReadCloser: resp.Body, ctx: req.Context}
-		}
-		return resp, nil, false
 	case !asked.Load(), wrote.Load():
 		// A protocol registered with the transport asks for no connection.
+		return resp, err, false
 	case connected.Load() && (ctx.Err() != nil || req.Cancel != nil): //nolint:staticcheck // a caller may still use Cancel
 		// HTTP/2 returns from a cancelled request while its writer may still send the
 		// headers. In every other case net/http waits for its writer.
-	case req.Response != nil:
-		// A redirect's hop follows a request that a server has answered.
-	case !ownProtocols(t):
-		return resp, ownEnd(ctx, err), true
+		return resp, err, false
 	}
-	return resp, afterSends(ownEnd(ctx, err), true), false
+	return resp, err, !ownProtocols(t)
 }
 
 // ownProtocols reports whether the caller gave t a protocol of its own, which need not
 // tell the trace's hooks. It is for after a round trip, whose first one fills the map.
 func ownProtocols(t *http.Transport) bool {
-	for name := range t.TLSNextProto {
-		if name != "h2" && name != "unencrypted_http2" {
+	for _, start := range t.TLSNextProto {
+		name := runtime.FuncForPC(reflect.ValueOf(start).Pointer()).Name()
+		if !strings.HasPrefix(name, "net/http.") && !strings.HasPrefix(name, "golang.org/x/net/http2.") {
 			return true
 		}
 	}

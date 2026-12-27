@@ -186,20 +186,22 @@ func TestUnsent_theSecondDialIsRefused(t *testing.T) {
 // A protocol the caller gave the transport need not tell a trace what it sends.
 func TestUnsent_aProtocolOfTheCallers(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
-	srv.TLS = &tls.Config{NextProtos: []string{"own"}, MinVersion: tls.VersionTLS12}
-	srv.StartTLS()
-	defer srv.Close()
-	tr, ok := srv.Client().Transport.(*http.Transport)
-	if !ok {
-		t.Fatal("httptest's client has another transport")
-	}
-	tr.TLSClientConfig.NextProtos = []string{"own"}
-	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{"own": func(string, *tls.Conn) http.RoundTripper {
-		return roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("sent, and then lost") })
-	}}
-	if err := post(t.Context(), t, httpclient.WitnessSend(tr), srv.URL); err == nil || !strings.Contains(err.Error(), "then lost") || httpclient.Unsent(err) {
-		t.Errorf("%v, Unsent %v; want the protocol's own error and no proof", err, httpclient.Unsent(err))
+	for _, proto := range []string{"own", "h2"} {
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.TLS = &tls.Config{NextProtos: []string{proto}, MinVersion: tls.VersionTLS12}
+		srv.StartTLS()
+		tr, ok := srv.Client().Transport.(*http.Transport)
+		if !ok {
+			t.Fatal("httptest's client has another transport")
+		}
+		tr.TLSClientConfig.NextProtos = []string{proto}
+		tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{proto: func(string, *tls.Conn) http.RoundTripper {
+			return roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("sent, and then lost") })
+		}}
+		if err := post(t.Context(), t, httpclient.WitnessSend(tr), srv.URL); err == nil || !strings.Contains(err.Error(), "then lost") || httpclient.Unsent(err) {
+			t.Errorf("%s: %v, Unsent %v; want the protocol's own error and no proof", proto, err, httpclient.Unsent(err))
+		}
+		srv.Close()
 	}
 }
 
@@ -207,30 +209,50 @@ func TestUnsent_aProtocolOfTheCallers(t *testing.T) {
 func TestUnsent_theBodyCarriesAnothersProof(t *testing.T) {
 	t.Parallel()
 	neighbour := post(t.Context(), t, httpclient.WitnessSend(nil), deadAddress(t))
-	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2": true} {
-		started := make(chan struct{}, 2)
-		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			started <- struct{}{}
+	for name, c := range map[string]struct{ http2, answered bool }{
+		"HTTP/1.1":                       {},
+		"HTTP/2":                         {http2: true},
+		"HTTP/1.1, in the answer's body": {answered: true},
+		"HTTP/2, in the answer's body":   {http2: true, answered: true},
+	} {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c.answered {
+				w.Header().Set("Content-Length", "100")
+				_ = http.NewResponseController(w).EnableFullDuplex()
+				_, _ = io.WriteString(w, "half")
+				_ = http.NewResponseController(w).Flush()
+			}
 			_, _ = io.Copy(io.Discard, r.Body)
 		}))
-		srv.EnableHTTP2 = http2
+		srv.EnableHTTP2 = c.http2
 		srv.StartTLS()
+		own := srv.Client().Transport
+		once := httpclient.TransportConfig{MaxAttempts: -1}
 		for how, rt := range map[string]http.RoundTripper{
-			"WitnessSend": httpclient.WitnessSend(srv.Client().Transport),
-			"the retries": httpclient.NewRetryRoundTripper(srv.Client().Transport, httpclient.TransportConfig{MaxAttempts: -1}),
+			"WitnessSend":                   httpclient.WitnessSend(own),
+			"the retries":                   httpclient.NewRetryRoundTripper(own, once),
+			"WitnessSend over the caller's": httpclient.WitnessSend(roundTripFunc(own.RoundTrip)),
+			"the retries over the caller's": httpclient.NewRetryRoundTripper(roundTripFunc(own.RoundTrip), once),
+			"the caller's over WitnessSend": httpclient.WitnessSend(roundTripFunc(httpclient.WitnessSend(own).RoundTrip)),
 		} {
 			body, writer := io.Pipe()
-			go func() {
-				_, _ = io.WriteString(writer, "the first part")
-				<-started
-				_ = writer.CloseWithError(neighbour)
-			}()
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, body)
+			// A context that cannot end.
+			req, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodPost, srv.URL, body)
 			if err != nil {
 				t.Fatal(err)
 			}
+			answered := make(chan struct{})
+			go func() {
+				_, _ = io.WriteString(writer, "the first part")
+				if c.answered {
+					<-answered
+				}
+				_ = writer.CloseWithError(neighbour)
+			}()
 			resp, err := rt.RoundTrip(req)
+			close(answered)
 			if err == nil {
+				_, err = io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
 			}
 			if err == nil || httpclient.Unsent(err) {
@@ -250,15 +272,17 @@ func TestUnsent_underDo(t *testing.T) {
 	}))
 	proxy := deadAddress(t)
 	tunnel := httpclient.Transport(httpclient.WithProxy(func(*http.Request) (*url.URL, error) { return url.Parse(proxy) }))
+	proxyDown := func(err error) bool {
+		_, ok := httpclient.ProxyConnectErrorOf(err)
+		return ok
+	}
 	for name, c := range map[string]struct {
 		rt    http.RoundTripper
 		check func(error) bool
+		limit time.Duration
 	}{
-		"a connection that hangs": {hangs, httpclient.IsAttemptTimeout},
-		"a proxy that is down": {tunnel, func(err error) bool {
-			_, ok := httpclient.ProxyConnectErrorOf(err)
-			return ok
-		}},
+		"a connection that hangs": {hangs, httpclient.IsAttemptTimeout, 20 * time.Millisecond},
+		"a proxy that is down":    {tunnel, proxyDown, time.Minute},
 	} {
 		for how, rt := range map[string]http.RoundTripper{"plain": c.rt, "watched": httpclient.WitnessSend(c.rt)} {
 			tries := 0
@@ -274,9 +298,63 @@ func TestUnsent_underDo(t *testing.T) {
 					resp.Body.Close()
 				}
 				return struct{}{}, err
-			}, httpclient.WithAttemptTimeout(20*time.Millisecond), httpclient.WithBaseDelay(time.Nanosecond), httpclient.WithMaxAttempts(2))
+			}, httpclient.WithAttemptTimeout(c.limit), httpclient.WithBaseDelay(time.Nanosecond), httpclient.WithMaxAttempts(2))
 			if tries != 2 || !c.check(err) || httpclient.Unsent(err) != (how == "watched") {
 				t.Errorf("%s, %s: %d tries, %v, Unsent %v; want 2 tries and the same error as without the mark", name, how, tries, err, httpclient.Unsent(err))
+			}
+		}
+	}
+}
+
+// A dial that goes through another client fails with that client's *url.Error, which
+// then stands under the mark and not over it.
+func TestUnsent_overAnotherClientsError(t *testing.T) {
+	t.Parallel()
+	refused := &net.OpError{Op: "proxyconnect", Net: "tcp", Err: syscall.ECONNREFUSED}
+	rt := httpclient.WitnessSend(httpclient.Transport(httpclient.WithDialContext(func(context.Context, string, string) (net.Conn, error) {
+		return nil, &url.Error{Op: "Get", URL: "https://relay.example", Err: refused}
+	})))
+	_, err := httpclient.Do(t.Context(), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, post(ctx, t, rt, "http://app.example")
+	}, httpclient.WithMaxAttempts(1))
+	if _, ok := httpclient.ProxyConnectErrorOf(err); !ok || !httpclient.Unsent(err) {
+		t.Errorf("%v, a proxy's refusal %v, Unsent %v; want both", err, ok, httpclient.Unsent(err))
+	}
+}
+
+// A round tripper of the caller's that sends by itself is unsent when all it sent is.
+func TestUnsent_theCallerSendsTwice(t *testing.T) {
+	t.Parallel()
+	dead, reads := deadAddress(t), hangUp(t)
+	for name, c := range map[string]struct {
+		targets []string
+		want    bool
+	}{
+		"neither left":   {targets: []string{dead, dead}, want: true},
+		"the first left": {targets: []string{reads, dead}, want: false},
+		"the last left":  {targets: []string{dead, reads}, want: false},
+	} {
+		watched := httpclient.WitnessSend(nil)
+		twice := roundTripFunc(func(r *http.Request) (resp *http.Response, err error) {
+			for _, target := range c.targets {
+				u, parseErr := url.Parse(target)
+				if parseErr != nil {
+					return nil, parseErr
+				}
+				again := r.Clone(r.Context())
+				again.URL = u
+				if resp, err = watched.RoundTrip(again); err == nil {
+					break
+				}
+			}
+			return resp, err
+		})
+		for how, rt := range map[string]http.RoundTripper{
+			"WitnessSend": httpclient.WitnessSend(twice),
+			"the retries": httpclient.NewRetryRoundTripper(twice, httpclient.TransportConfig{MaxAttempts: -1}),
+		} {
+			if err := post(t.Context(), t, rt, "http://app.example"); err == nil || httpclient.Unsent(err) != c.want {
+				t.Errorf("%s, %s: Unsent(%v) = %v, want %v", how, name, err, httpclient.Unsent(err), c.want)
 			}
 		}
 	}
@@ -326,22 +404,37 @@ func TestCallEndedByItsNeighbour(t *testing.T) {
 		t.Fatalf("the neighbour's %v is no proof", neighbour)
 	}
 	for name, half := range map[string]bool{"before the answer": false, "in the middle of it": true} {
+		answered := make(chan struct{}, 1)
+		tell := func(rt http.RoundTripper) http.RoundTripper {
+			return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := rt.RoundTrip(r)
+				if err == nil {
+					answered <- struct{}{}
+				}
+				return resp, err
+			})
+		}
 		for how, call := range map[string]func(ctx context.Context, target string) error{
 			"WitnessSend": func(ctx context.Context, target string) error {
-				return readAll(ctx, t, httpclient.WitnessSend(nil), target)
+				return readAll(ctx, t, tell(httpclient.WitnessSend(nil)), target)
+			},
+			"WitnessSend over the caller's": func(ctx context.Context, target string) error {
+				return readAll(ctx, t, tell(httpclient.WitnessSend(roundTripFunc(httpclient.Transport().RoundTrip))), target)
 			},
 			"StallTimeout": func(ctx context.Context, target string) error {
-				err := readAll(ctx, t, httpclient.StallTimeout(nil, time.Minute), target)
+				err := readAll(ctx, t, tell(httpclient.StallTimeout(nil, time.Minute)), target)
 				if !half {
 					return ctx.Err() // it leaves the round trip's own error alone
 				}
 				return err
 			},
 			"the retries": func(ctx context.Context, target string) error {
-				return readAll(ctx, t, httpclient.NewRetryRoundTripper(nil, httpclient.TransportConfig{}), target)
+				return readAll(ctx, t, tell(httpclient.NewRetryRoundTripper(nil, httpclient.TransportConfig{})), target)
 			},
 			"GetBytes": func(ctx context.Context, target string) error {
-				_, err := httpclient.GetBytes(ctx, httpclient.New(time.Minute), target)
+				client := httpclient.New(time.Minute)
+				client.Transport = tell(client.Transport)
+				_, err := httpclient.GetBytes(ctx, client, target)
 				return err
 			},
 		} {
@@ -351,7 +444,7 @@ func TestCallEndedByItsNeighbour(t *testing.T) {
 					w.Header().Set("Content-Length", "100")
 					_, _ = io.WriteString(w, "half")
 					_ = http.NewResponseController(w).Flush()
-					time.Sleep(100 * time.Millisecond) // until the client reads the body
+					<-answered
 				}
 				cancel(neighbour)
 				<-r.Context().Done()
