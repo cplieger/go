@@ -102,8 +102,8 @@ func (e *DecodeRefusalError) Error() string {
 }
 
 // Unwrap returns, for DecodeValueRefused, the error of the type's own decode
-// method or the parser it called, which can quote the body; nil where the value
-// had another JSON kind, and for every other reason.
+// method or what Go says of the value, which can quote the body; nil where the
+// value had another JSON kind, and for every other reason.
 func (e *DecodeRefusalError) Unwrap() error { return e.cause.unwrap() }
 
 // decodeRefusal names err, jsonx.Unmarshal's own error, which is a

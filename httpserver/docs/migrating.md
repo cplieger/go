@@ -7,8 +7,8 @@ This page lists, newest first, what each breaking change of httpserver changed a
 `DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.
 
 1. **A member counts as it is written.** `{"Name":"x"}` is an unknown member for a field tagged `name`, where it filled the field before. Search your page and your scripts for bodies they write by hand. A generated client sends the right names already. In a map and in a part you keep as `json.RawMessage`, `A` and `a` are two names now. If you read such a part again with the old `encoding/json`, which puts both into one field, move that read to `encoding/json/v2`.
-2. A field of the type `time.Duration` is refused. Take an `int64`, or a type that decodes itself. A `[]byte` takes no base64 with line breaks in it, and an array takes exactly its length.
-3. If you read a `*json.UnmarshalTypeError` out of a `DecodeValueRefused`, stop. `Unwrap` answers only the error of a type's own decode method, or of the parser that read a text.
+2. Look through the structs you decode into for what is refused now: a `time.Duration`, the option `,string` on a text or a bool, base64 with line breaks in it, and an array of another length. A tag on a field that is not exported, or two fields with one name, refuses every body, an empty object too. [The rules](../../jsonx/docs/limits.md#rules) have the list. Decode one body into each struct in a test.
+3. If you read a `*json.UnmarshalTypeError` out of a `DecodeValueRefused`, stop. `Unwrap` answers the error of a type's own decode method or what Go says of the value, and nothing where the JSON kind did not fit.
 4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
 5. Take this version and the new jsonx together. One does not build with an older version of the other.
 

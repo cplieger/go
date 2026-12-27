@@ -4,6 +4,7 @@ import (
 	"encoding"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,8 @@ type (
 	small struct {
 		N int8 `json:"n"`
 	}
+	// ownDocument is a text that holds a document of its own.
+	ownDocument struct{}
 	// ownJSONX calls jsonx.Unmarshal itself, so its refusal is jsonx's type.
 	ownJSONX struct{}
 	// stamped holds a type whose parse error quotes the value.
@@ -60,6 +63,10 @@ func (*ownValue) UnmarshalJSON(b []byte) error {
 	return valueCause{text: string(b)}
 }
 func (v valueCause) Error() string { return "refused " + v.text }
+func (*ownDocument) UnmarshalText(b []byte) error {
+	return jsonv2.Unmarshal(b, new(map[string]int))
+}
+
 func (*ownJSONX) UnmarshalJSON([]byte) error {
 	return jsonx.Unmarshal([]byte(`{"a":1,"a":2}`), new(map[string]int), jsonx.Limits{})
 }
@@ -69,6 +76,7 @@ var (
 	_ encoding.TextUnmarshaler = (*ownText)(nil)
 	_ json.Unmarshaler         = (*ownValue)(nil)
 	_ json.Unmarshaler         = (*ownJSONX)(nil)
+	_ encoding.TextUnmarshaler = (*ownDocument)(nil)
 )
 
 func decodeInto(body string, v any) error {
@@ -103,6 +111,7 @@ func TestDecodeJSONInto_namesEveryRefusal(t *testing.T) {
 		{func() any { return new(small) }, "an object for a number", `  {"n":{"k":1}}`, httpserver.DecodeValueRefused, 7},
 		{func() any { return new(ownDecode) }, "a decode method's own error", ` {}`, httpserver.DecodeValueRefused, 1},
 		{func() any { return new(ownText) }, "an UnmarshalText error", `"x"`, httpserver.DecodeValueRefused, 0},
+		{func() any { return new(ownDocument) }, "an error that names a place in another document", `"{\"k\":"`, httpserver.DecodeValueRefused, -1},
 		{func() any { return new(ownJSONX) }, "a decode method's own jsonx refusal", `{}`, httpserver.DecodeValueRefused, 0},
 		{func() any { return payload{} }, "a destination that is not a pointer", `{}`, httpserver.DecodeNoDestination, -1},
 	} {
