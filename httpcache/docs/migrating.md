@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each release of httpcache asks you to change. A release not listed here needs no change on your side.
 
+## The module path ends in /v2
+
+The next section changes what `Guard` and `Send` do, so the version after `v1` is `v2`, and Go wants that at the end of the path.
+
+1. Change `github.com/cplieger/go/httpcache` to `github.com/cplieger/go/httpcache/v2` in every import, run `go get github.com/cplieger/go/httpcache/v2` with the version you take, and then `go mod tidy`. The package name stays `httpcache`.
+
 ## A 304 is read by its header alone
 
 1. `Send` no longer fails when the body of a `304` cannot be read. Delete code that waited for it. The `304` reaches you with an empty body, and `Discarded` takes its header only when the read is sent again.
