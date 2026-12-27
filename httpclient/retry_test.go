@@ -2,6 +2,7 @@ package httpclient_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -429,11 +430,17 @@ func TestDrainClose_givesUpOnABodyThatDoesNotCome(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Length", "100")
 				if c.gzip {
 					w.Header().Set("Content-Encoding", "gzip")
+					w.WriteHeader(http.StatusUnauthorized)
+					zipped := gzip.NewWriter(w)
+					_, _ = io.WriteString(zipped, "Unauth")
+					_ = zipped.Flush()
+				} else {
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = io.WriteString(w, "Unauth")
 				}
-				w.Header().Set("Content-Length", "100")
-				w.WriteHeader(http.StatusUnauthorized)
 				_ = http.NewResponseController(w).Flush()
 				<-r.Context().Done()
 			}))

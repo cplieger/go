@@ -643,15 +643,16 @@ func IsTransient(err error) bool { return factsOf(err).transient() }
 // (docs/security-model.md, "Why drain errors are not logged").
 //
 // It waits for a second at most and then closes body, on HTTP/1.1 its connection
-// with it. So body's Close has to be safe during a Read and when it is called
-// again, as net/http's is.
+// with it. So body's Close has to end a Read that waits, as net/http's does.
 func Drain(body io.ReadCloser) { drain(body, slog.Default()) }
 
-func drain(body io.ReadCloser, log *slog.Logger) {
-	defer time.AfterFunc(drainTime, func() { _ = body.Close() }).Stop()
+// drain reports whether it closed body because its time was over.
+func drain(body io.ReadCloser, log *slog.Logger) (closed bool) {
+	timer := time.AfterFunc(drainTime, func() { _ = body.Close() })
 	if _, err := io.CopyN(io.Discard, body, drainLimit); err != nil && !errors.Is(err, io.EOF) {
 		log.Debug("failed to drain response body")
 	}
+	return !timer.Stop()
 }
 
 // DrainClose reads remaining bytes (up to drainLimit) from rc before closing it.
@@ -660,8 +661,9 @@ func drain(body io.ReadCloser, log *slog.Logger) {
 func DrainClose(rc io.ReadCloser) { drainClose(rc, slog.Default()) }
 
 func drainClose(rc io.ReadCloser, log *slog.Logger) {
-	drain(rc, log)
-	rc.Close()
+	if !drain(rc, log) {
+		rc.Close()
+	}
 }
 
 // ReadLimitedBody reads body up to limit bytes, always closes body, and returns
