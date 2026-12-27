@@ -2,10 +2,10 @@ package httpwire
 
 import "slices"
 
-// The only pattern keywords a document may carry: wiregen writes them from
-// these constants, and the TS half matches each under ECMA-262's u flag, so
-// both engines give one verdict (the shared corpus at
-// web/testdata/wirepatterns.json holds them to it).
+// The only pattern keywords a document may carry beside a GuardHeader's own
+// Pattern: wiregen writes them from these constants, and the TS half matches
+// each under ECMA-262's u flag, so both engines give one verdict (the shared
+// corpus at web/testdata/wirepatterns.json holds them to it).
 const (
 	// PatternJSONString is the JSON text of a ,string string or enum.
 	PatternJSONString = `^"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"$`

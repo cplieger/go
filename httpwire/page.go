@@ -148,10 +148,13 @@ func openCursor(s *sealed.Sealer, p sealed.Purpose, value string) (direction, []
 }
 
 type scope struct {
-	api    *API
-	ep     *Endpoint
-	p      Principal
-	public bool
+	api *API
+	ep  *Endpoint
+	// guardSent holds the guard headers the request carries that the guard
+	// reads from p on ep, as sent, for a Keyed row's fingerprint.
+	guardSent map[string][]string
+	p         Principal
+	public    bool
 }
 
 type scopeKey struct{}

@@ -124,7 +124,7 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 // idempotency_in_flight. The request is counted until its answer's write
 // returns.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
-	fp := fingerprint(ep.Name, d)
+	fp := fingerprint(ep.Name, d, scopeOf(r.Context()).guardSent)
 	if r.Context().Err() != nil {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: "the request ended before it was run"})
 		return

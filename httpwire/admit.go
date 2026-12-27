@@ -17,6 +17,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	}
 	codes := slices.Clone(g.Codes(cloneAccess(ep.Access)))
 	public, holds := ep.Access.Class == Public, rowHolds(ep)
+	reads := guardReads(a.table, ep)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		adm := g.Admit(bodiless(r), ep.Name, cloneAccess(ep.Access), holds)
 		if adm.refusal != nil {
@@ -29,7 +30,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
-		s := &scope{api: a, ep: ep, p: adm.p, public: public}
+		s := &scope{api: a, ep: ep, p: adm.p, public: public, guardSent: sentGuardHeaders(r.Header, reads[adm.p.kind])}
 		if !public {
 			hintOf(r).resolve(adm.p.hint)
 			if s.p.owner = a.o.cursorOwner(adm.p); s.p.owner == "" {

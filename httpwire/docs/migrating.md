@@ -2,6 +2,20 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A table declares the headers only its guard reads
+
+### Source
+
+1. `Table.GuardHeaders` is new. An app whose guard reads a header of its own, other than a credential, declares it there with its rows, its principal kinds and whether it is required ([Headers only the guard reads](binder.md#headers-only-the-guard-reads)). An app that declares none changes nothing and keeps every fingerprint.
+2. Before you declare one, check that no handler, middleware behind the API or row's `Headers` reads the same name. The binder deletes it from the request after admission.
+3. `HeaderField` has the field's Go type as `Type`. Name the fields where you write one as a literal.
+4. `Derive` refuses `Accept` as a field of a row's `Headers`. wiregen refused it before.
+
+### Wire
+
+1. On a `Keyed` row the declared values a request carries are part of its fingerprint. Let pending `Keyed` writes that send such a header finish before you take this release, since their resend answers `idempotency_key_reused`.
+2. The document changes only once a wiregen that reads `GuardHeaderFields` writes it. Then regenerate the document, the reference and the clients, and deploy server and client together, since `Wire-Version` moves.
+
 ## A time.Time crosses in one grammar, the one Go writes
 
 ### Wire

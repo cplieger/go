@@ -248,15 +248,22 @@ func isAccountHint(s string) bool {
 }
 
 // fingerprint is SHA-256 over the row name and the request as sent: its
-// path values, query and declared headers, its If-Match tag and the JSON
-// body bytes the strict reader passed. Each part is length-prefixed. A
-// query url.ParseQuery refuses is its raw bytes as one field, which no form
-// is, so it never shares a fingerprint with a query that parses.
-func fingerprint(row string, d *decoded) [32]byte {
+// path values, query and declared headers, its If-Match tag, the JSON body
+// bytes the strict reader passed and the guard headers it carries. Each part
+// is length-prefixed. A query url.ParseQuery refuses is its raw bytes as one
+// field, which no form is, so it never shares a fingerprint with a query
+// that parses. The guard headers are a last part only when one was sent: a
+// row's path gives every request the same number of parts before it, and a
+// request with none keeps the fingerprint it had before the table declared
+// any.
+func fingerprint(row string, d *decoded, guardSent map[string][]string) [32]byte {
 	query := form(d.sent.query)
 	if d.sent.rawQuery != "" {
 		query = lengthPrefixed(d.sent.rawQuery)
 	}
 	parts := append([]string{row, query, form(d.sent.headers), string(d.jsonBody), d.ifMatch}, d.sent.path...)
+	if len(guardSent) > 0 {
+		parts = append(parts, form(guardSent))
+	}
 	return sha256.Sum256([]byte(lengthPrefixed(parts...)))
 }
