@@ -13,7 +13,7 @@ import (
 
 var (
 	errFeedMember     = errors.New("feedwire: listening frame has no integer feed member")
-	errWireMember     = errors.New("feedwire: listening frame wire is not 16 lowercase hex")
+	errWireMember     = errors.New("feedwire: listening frame wire is no version such as 3.4")
 	errListeningShape = errors.New("feedwire: listening frame members are not feed, wire and sources")
 	errSourceShape    = errors.New("feedwire: listening source members are not source, epoch and floors")
 	errSourceName     = errors.New("feedwire: listening source is not a source name")
@@ -100,8 +100,8 @@ func EncodeListening(l Listening) ([]byte, error) {
 }
 
 // PeekListening reads only the frozen members of a listening frame's data, in
-// any feed format: feed, a JSON integer within 2^53 - 1, and wire, 16 lowercase
-// hex when present. Data above 64 KiB, or not a JSON object, is refused; no
+// any feed format: feed, a JSON integer within 2^53 - 1, and wire, the version
+// of the server's API when present. Data above 64 KiB, or not a JSON object, is refused; no
 // other member is looked at.
 func PeekListening(data []byte) (Frozen, error) {
 	obj, err := frameObject(data)

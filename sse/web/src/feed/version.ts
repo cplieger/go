@@ -2,7 +2,7 @@
  * The feed frame format this package reads, equal to `feedwire.Version` at the same go-repo tag.
  * The app passes its generated `FEED_VERSION` as `FeedOptions.feedVersion`.
  */
-export const FEED_VERSION = 1;
+export const FEED_VERSION = 2;
 
 /**
  * Thrown by `createFeed` when the app's generated `FEED_VERSION` differs from this package's: the
