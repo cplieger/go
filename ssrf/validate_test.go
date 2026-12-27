@@ -264,11 +264,10 @@ func TestValidateURL_rejects_noncanonical_ipv4(t *testing.T) {
 	}
 }
 
-// A name whose last label is a number is an IPv4 address to a browser and to a
-// libc resolver, never a domain (WHATWG URL Standard, "ends in a number
-// checker"). "0x" alone is one, since the hex tail may be empty. A label that
-// only starts with a digit is none, which keeps a private zone like
-// "svc.3internal" resolvable.
+// A name whose last label is a number is an IPv4 address to a browser, never a
+// domain (WHATWG URL Standard, "ends in a number checker"). "0x" alone is one,
+// since the hex tail may be empty. A label that only starts with a digit is
+// none, which keeps a private zone like "svc.3internal" resolvable.
 func TestEndsInNumber(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
