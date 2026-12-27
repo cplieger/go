@@ -1,6 +1,7 @@
 package backup_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ type app struct {
 	c   backup.Config
 	set *sqlitestore.Set
 	b   *backup.Backups
+	log bytes.Buffer
 }
 
 func newApp(t *testing.T, change func(*backup.Config)) *app {
@@ -31,7 +33,8 @@ func newApp(t *testing.T, change func(*backup.Config)) *app {
 	data := t.TempDir()
 	part := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: tables}}, NoBackup: []string{"seen"}, Secret: []string{"doors.key"}}
 	store := sqlitestore.Config{Dir: filepath.Join(data, "sqlite-live"), Version: "1.2.3", Logger: slog.New(slog.DiscardHandler), Files: []sqlitestore.File{{Name: "notes", Parts: []sqlitestore.Part{part}}, {Name: "accounts", Parts: []sqlitestore.Part{part}}}}
-	a := &app{c: backup.Config{Store: store, App: "notes", Dir: filepath.Join(data, "backups"), KeyID: func() string { return "key-1" }, Logger: slog.New(slog.DiscardHandler)}}
+	a := &app{}
+	a.c = backup.Config{Store: store, Open: func() *sqlitestore.Set { return a.set }, App: "notes", Dir: filepath.Join(data, "backups"), KeyID: func() string { return "key-1" }, Logger: slog.New(slog.NewTextHandler(&a.log, nil))}
 	if change != nil {
 		change(&a.c)
 	}
@@ -47,11 +50,18 @@ func newApp(t *testing.T, change func(*backup.Config)) *app {
 // start is what the app does at its start.
 func (a *app) start(t *testing.T) {
 	t.Helper()
-	b, err := backup.New(t.Context(), a.c)
+	b, err := backup.New(a.c)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 	a.b = b
+}
+
+// next says when the nightly one is due, with one planned for this hour.
+func (a *app) next(t *testing.T) time.Time {
+	t.Helper()
+	now := time.Now().UTC()
+	return a.b.Next(t.Context(), now, now.Hour())
 }
 
 func (a *app) save(t *testing.T, file, query string) {
@@ -70,7 +80,7 @@ func (a *app) save(t *testing.T, file, query string) {
 
 func (a *app) run(t *testing.T, why backup.Reason) []backup.Backup {
 	t.Helper()
-	made, err := a.b.Run(t.Context(), a.set, why, "Alice")
+	made, err := a.b.Run(t.Context(), why, "Alice")
 	if err != nil {
 		t.Fatalf("Run(%s) error = %v", why, err)
 	}
@@ -86,25 +96,39 @@ func (a *app) list(t *testing.T) []backup.Backup {
 	return f.Backups
 }
 
-// older puts all backups back by some time, as if they had been made then.
+// older puts all backups back by some time, as if they had been made then, and
+// starts the app again.
 func (a *app) older(t *testing.T, by time.Duration) {
 	t.Helper()
 	all := a.list(t)
-	slices.Reverse(all) // so that none is put over one that has still to move
+	if by > 0 { // so that none is put over one that has still to move
+		slices.Reverse(all)
+	}
+	const stamp = "20060102T150405Z"
 	for _, x := range all {
+		if x.Fits == backup.StoreDamaged {
+			continue
+		}
 		p := filepath.Join(a.c.Dir, x.Name)
-		then := x.Made.Add(-by)
-		at := strings.LastIndex(x.Name, "-")
-		to := filepath.Join(a.c.Dir, x.Name[:at+1]+then.Format("20060102T150405Z")+".db")
+		start, end := x.Name[:strings.LastIndex(x.Name, "-")+1], x.Name[strings.LastIndex(x.Name, "-")+1:]
+		at, err := time.Parse(stamp+".db", end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(a.c.Dir, start+at.Add(-by).Format(stamp)+".db")
 		b, err := os.ReadFile(p)
 		if err == nil {
-			b = []byte(strings.Replace(string(b), x.Made.Format(time.RFC3339), then.Format(time.RFC3339), 1))
-			err = errors.Join(os.Remove(p), os.WriteFile(to, b, 0o600), os.Chtimes(to, then, then))
+			text := string(b)
+			for _, at := range slices.Compact([]time.Time{x.Made, x.Since}) {
+				text = strings.ReplaceAll(text, at.Format(time.RFC3339), at.Add(-by).Format(time.RFC3339))
+			}
+			err = errors.Join(os.Remove(p), os.WriteFile(to, []byte(text), 0o600))
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
+	a.start(t)
 }
 
 func TestRun_aBackupSaysWhatItIs(t *testing.T) {
@@ -147,36 +171,69 @@ func TestRun_aBackupSaysWhatItIs(t *testing.T) {
 	}
 }
 
-func TestRun_aNightWithoutAChange(t *testing.T) {
+func TestRun_nightsWithoutAChange(t *testing.T) {
 	a := newApp(t, nil)
 	a.save(t, "notes", "insert into notes(body) values('a')")
-	a.run(t, backup.Nightly)
-	a.older(t, 24*time.Hour)
-	a.save(t, "accounts", "insert into notes(body) values('b')")
-	made := a.run(t, backup.Nightly)
-	if len(made) != 1 || made[0].File != "accounts" {
-		t.Errorf("made %+v, want one of the file that has changed", made)
-	}
-	for _, x := range a.list(t) {
-		if x.File == "notes" && time.Since(x.Seen) > time.Hour {
-			t.Errorf("the one that is still right was seen at %v", x.Seen)
+	first := a.run(t, backup.Nightly)[0].Made
+	for range 3 {
+		a.older(t, 24*time.Hour)
+		first = first.Add(-24 * time.Hour)
+		a.save(t, "accounts", "insert into notes(body) values('b')")
+		if made := a.run(t, backup.Nightly); len(made) != 2 {
+			t.Fatalf("made %d, want 2", len(made))
 		}
 	}
-	a.start(t) // and that is so after a start too
-	if s := a.b.State(time.Now()); time.Since(s.Files["notes"].LastGood) > time.Hour {
-		t.Errorf("last good = %v", s.Files["notes"].LastGood)
+	var got []string
+	for _, x := range a.list(t) {
+		if x.File == "notes" {
+			got = append(got, x.Name)
+			if !x.Since.Equal(first) || time.Since(x.Made) > time.Hour {
+				t.Errorf("made %v, unchanged since %v, want tonight and %v", x.Made, x.Since, first)
+			}
+		}
 	}
-	if made := a.run(t, backup.ByHand); len(made) != 2 {
-		t.Errorf("by hand %d were made, want 2: a person has asked", len(made))
+	if len(got) != 1 || len(a.list(t)) != 5 {
+		t.Errorf("of the file that has not changed there are %v, of %d in all", got, len(a.list(t)))
+	}
+	// A person who asks gets one of their own, and the night keeps its own.
+	a.run(t, backup.ByHand)
+	if n := len(a.list(t)); n != 7 {
+		t.Errorf("after one by hand there are %d, want 7", n)
 	}
 	a.c.KeyID = func() string { return "key-2" }
-	a.start(t)
 	a.older(t, 24*time.Hour)
-	if made := a.run(t, backup.Nightly); len(made) != 2 {
-		t.Errorf("with a new key %d were made, want 2", len(made))
+	a.run(t, backup.Nightly)
+	all := a.list(t)
+	if x := all[len(all)-1]; !x.OtherKey || all[0].OtherKey || len(all) != 9 {
+		t.Errorf("with a new key there are %d, want 9 with the old ones named", len(all))
 	}
-	if x := a.list(t); !x[len(x)-1].OtherKey || x[0].OtherKey {
-		t.Error("the list does not tell which were made with another key")
+}
+
+// A newest backup that is broken does not count as good for another night.
+func TestRun_brokenNewest(t *testing.T) {
+	a := newApp(t, nil)
+	a.run(t, backup.Nightly)
+	a.older(t, 24*time.Hour)
+	for _, x := range a.list(t) {
+		f, err := os.OpenFile(filepath.Join(a.c.Dir, x.Name), os.O_RDWR, 0)
+		if err == nil {
+			_, err = f.WriteAt(make([]byte, 4096), 20480)
+			err = errors.Join(err, f.Close())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, x := range a.run(t, backup.Nightly) {
+		p, err := a.b.Path(t.Context(), x.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := a.c.Store
+		c.Dir = filepath.Join(t.TempDir(), "live")
+		if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: x.File, Backup: p}); err != nil {
+			t.Errorf("tonight's backup of %s does not come back: %v", x.File, err)
+		}
 	}
 }
 
@@ -185,7 +242,8 @@ func TestRun_oldOnesGo(t *testing.T) {
 		c.Keep = map[string]backup.Keep{"notes": {Nightly: 2, ByHand: 1, ByKey: 1}, "accounts": {}}
 	})
 	foreign := filepath.Join(a.c.Dir, "notes-20200101T000000Z.db")
-	if err := errors.Join(os.MkdirAll(a.c.Dir, 0o700), os.WriteFile(foreign, []byte("a file of another version"), 0o600)); err != nil {
+	empty := filepath.Join(a.c.Dir, "notes-20200102T000000Z.db")
+	if err := errors.Join(os.MkdirAll(a.c.Dir, 0o700), os.WriteFile(foreign, []byte("a file of another version"), 0o600), os.WriteFile(empty, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 4 {
@@ -195,57 +253,162 @@ func TestRun_oldOnesGo(t *testing.T) {
 			a.older(t, time.Hour)
 		}
 	}
-	got := map[backup.Reason]int{}
+	var got []string
 	for _, x := range a.list(t) {
-		got[x.Why]++
-		if x.File != "notes" {
-			t.Errorf("there is one of %s, which keeps none", x.File)
+		got = append(got, fmt.Sprintf("%s:%d:%s", x.Why, x.Rows["notes"], x.Fits))
+	}
+	// The newest of each kind: 12 rows by a key, 11 by hand, 10 and 7 in the night.
+	if want := "[by_key:12: by_hand:11: nightly:10: nightly:7: :0:store_damaged]"; fmt.Sprint(got) != want {
+		t.Errorf("kept = %v, want %s", got, want)
+	}
+	for _, p := range []string{foreign, empty} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("a file that a run may not remove: %v", err)
 		}
 	}
-	if fmt.Sprint(got) != "map[by_hand:1 by_key:1 nightly:2]" {
-		t.Errorf("kept = %v", got)
+	if _, err := a.b.Run(t.Context(), "strange", ""); !errors.Is(err, backup.ErrNotKept) {
+		t.Errorf("Run() for no known reason: error = %v, want %v", err, backup.ErrNotKept)
 	}
-	if _, err := os.Stat(foreign); err != nil {
-		t.Errorf("a file that is not ours: %v", err)
+}
+
+func TestRun_twoStoresInOneFolder(t *testing.T) {
+	one := func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: 1}, "accounts": {}} }
+	a, b := newApp(t, one), newApp(t, one)
+	b.c.Dir = a.c.Dir
+	b.start(t)
+	a.save(t, "notes", "insert into notes(body) values('a')")
+	for range 3 { // in the same second, as nights begin
+		a.run(t, backup.Nightly)
+		b.run(t, backup.Nightly)
 	}
-	if s := a.b.State(time.Now().Add(99 * time.Hour)); slices.Contains(s.Conditions, backup.CondLate) {
-		t.Error("late, with no hour planned")
+	got := map[string]int64{}
+	for _, x := range a.list(t) {
+		got[x.Store] += 1 + x.Rows["notes"]
+	}
+	if len(got) != 2 || len(a.list(t)) != 2 {
+		t.Errorf("%d stores in %d backups, want one of each", len(got), len(a.list(t)))
+	}
+	// One was switched off for a night: the other's backup is not its own.
+	b.older(t, 24*time.Hour)
+	a.start(t)
+	a.run(t, backup.Nightly)
+	b.start(t)
+	if next := b.next(t); next.After(time.Now()) {
+		t.Errorf("after a missed night Next() = %v, want now", next)
+	}
+}
+
+func TestRun_aClockThatWasAhead(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {Nightly: 2}, "accounts": {}}
+	})
+	for range 2 {
+		a.save(t, "notes", "insert into notes(body) values('ahead')")
+		a.run(t, backup.Nightly)
+		a.older(t, -30*24*time.Hour)
+	}
+	if next := a.next(t); next.After(time.Now()) {
+		t.Errorf("Next() = %v, want now", next)
+	}
+	for range 2 {
+		a.save(t, "notes", "insert into notes(body) values('right')")
+		a.run(t, backup.Nightly)
+		a.older(t, 24*time.Hour)
+	}
+	for _, x := range a.list(t) {
+		if x.Made.After(time.Now()) {
+			t.Errorf("one from the future has pushed out a right one: %v", x.Made)
+		}
+	}
+}
+
+func TestRun_oneFileFails(t *testing.T) {
+	a := newApp(t, nil)
+	a.run(t, backup.Nightly)
+	a.older(t, 24*time.Hour)
+	if err := a.set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a.c.Store.Dir, "notes.db"), []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if a.set, err = sqlitestore.Open(t.Context(), a.c.Store); err != nil {
+		t.Fatal(err)
+	}
+	made := 0
+	for range 3 { // every hour again
+		a.save(t, "accounts", "insert into notes(body) values('a')")
+		a.next(t)
+		x, err := a.b.Run(t.Context(), backup.Nightly, "")
+		if !errors.Is(err, sqlitestore.ErrDamaged) {
+			t.Errorf("Run() error = %v, want %v", err, sqlitestore.ErrDamaged)
+		}
+		made += len(x)
+	}
+	if made != 1 {
+		t.Errorf("the other file was saved %d times in one night, want once", made)
+	}
+	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+		t.Errorf("conditions = %v", s.Conditions)
 	}
 }
 
 func TestNext(t *testing.T) {
-	a := newApp(t, nil)
 	paris, err := time.LoadLocation("Europe/Paris")
 	if err != nil {
 		t.Skip(err)
 	}
+	a := newApp(t, nil)
+	next := func(now time.Time, hour int) time.Time { return a.b.Next(t.Context(), now, hour) }
 	now := time.Now().In(paris)
-	noon := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, paris)
-	if got := a.b.Next(noon, 2); !got.Equal(noon) {
+	if got := next(now, 2); !got.Equal(now) {
 		t.Errorf("with no backup at all Next() = %v, want now", got)
 	}
-	if s := a.b.State(noon); !slices.Contains(s.Conditions, backup.CondLate) {
-		t.Errorf("ten hours after it was planned: %v, want %s", s.Conditions, backup.CondLate)
+	if s := a.b.State(now); len(s.Conditions) != 0 {
+		t.Errorf("right after the first start: %v", s.Conditions)
 	}
-	a.run(t, backup.Nightly)
-	made := a.list(t)[0].Made.In(paris)
-	for _, tt := range []struct {
-		name string
-		now  time.Time
-		hour int
-		want time.Time
-	}{
-		{"the same evening", made.Add(time.Minute), made.Add(2 * time.Hour).Hour(), time.Date(made.Year(), made.Month(), made.Day(), made.Hour()+2, 0, 0, 0, paris)},
-		{"a night was missed", made.Add(48 * time.Hour), 2, made.Add(48 * time.Hour)},
-	} {
-		if got := a.b.Next(tt.now, tt.hour); !got.Equal(tt.want) {
-			t.Errorf("%s: Next() = %v, want %v", tt.name, got, tt.want)
+	for _, later := range []time.Duration{3 * time.Hour, 25 * time.Hour, 49 * time.Hour} { // it does not come and go
+		if s := a.b.State(now.Add(later)); fmt.Sprint(s.Conditions) != "["+backup.CondLate+"]" {
+			t.Errorf("%v later and still none: %v, want %s", later, s.Conditions, backup.CondLate)
 		}
 	}
-	// The clocks go forward on 28 March 2027, and 02:00 is not there that night.
-	a.b.Next(time.Date(2027, 3, 27, 12, 0, 0, 0, paris), 2)
-	if s := a.b.State(made); len(s.Conditions) != 0 {
+	// One by hand is no reason to leave the night out.
+	a.run(t, backup.ByHand)
+	if got := next(now, 2); !got.Equal(now) {
+		t.Errorf("after one by hand Next() = %v, want now", got)
+	}
+	made := a.run(t, backup.Nightly)[0].Made.In(paris)
+	day := func(d, hour int) time.Time {
+		return time.Date(made.Year(), made.Month(), made.Day()+d, hour, 0, 0, 0, paris)
+	}
+	if got := next(made.Add(time.Second), made.Hour()); !got.Equal(day(1, made.Hour())) {
+		t.Errorf("right after it Next() = %v, want tomorrow", got)
+	}
+	if got, now := next(day(2, 12), 2), day(2, 12); !got.Equal(now) {
+		t.Errorf("a night was missed: Next() = %v, want %v", got, now)
+	}
+	if s := a.b.State(made.Add(time.Minute)); len(s.Conditions) != 0 {
 		t.Errorf("right after a backup: %v", s.Conditions)
+	}
+}
+
+func TestNext_whenTheClocksChange(t *testing.T) {
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Skip(err)
+	}
+	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {}, "accounts": {}} })
+	for _, tt := range []struct {
+		now  time.Time
+		want []string // either is right
+	}{
+		{time.Date(2027, 3, 27, 12, 0, 0, 0, paris), []string{"2027-03-28T01:00:00+01:00", "2027-03-28T03:00:00+02:00"}},  // 02:00 is not there that night
+		{time.Date(2027, 10, 30, 12, 0, 0, 0, paris), []string{"2027-10-31T02:00:00+02:00", "2027-10-31T02:00:00+01:00"}}, // it is there twice
+	} {
+		if got := a.b.Next(t.Context(), tt.now, 2).Format(time.RFC3339); !slices.Contains(tt.want, got) {
+			t.Errorf("Next(%v) = %s, want one of %v", tt.now, got, tt.want)
+		}
 	}
 }
 
@@ -255,35 +418,43 @@ func TestRun_failures(t *testing.T) {
 	if err := a.b.MoveTo(t.Context(), filepath.Join(share, "nobody")); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("MoveTo() a folder that is not there: %v", err)
 	}
-	if err := a.b.MoveTo(t.Context(), filepath.Join(a.c.Store.Dir, "x")); err == nil {
-		t.Error("MoveTo() took a folder in the live one")
+	link := filepath.Join(share, "link")
+	if err := os.Symlink(a.c.Store.Dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{a.c.Store.Dir, link} {
+		if err := a.b.MoveTo(t.Context(), dir); err == nil {
+			t.Error("MoveTo() took the live folder")
+		}
 	}
 	there := filepath.Join(share, "backups")
 	if err := errors.Join(os.Mkdir(there, 0o700), a.b.MoveTo(t.Context(), there)); err != nil {
 		t.Fatal(err)
 	}
 	a.run(t, backup.Nightly)
-	if es, err := os.ReadDir(there); err != nil || len(es) != 2 {
-		t.Errorf("in the chosen folder: %v, %v", es, err)
+	if n := len(a.list(t)); n != 2 {
+		t.Errorf("in the chosen folder there are %d, want 2", n)
 	}
 
-	// The share is gone.
-	if err := os.Rename(there, there+"-off"); err != nil {
+	// The share is gone, and its empty folder is there.
+	if err := errors.Join(os.Rename(there, there+"-off"), os.Mkdir(there, 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	a.start(t)
 	start := time.Now()
-	if _, err := a.b.Run(t.Context(), a.set, backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
+	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("Run() error = %v, want %v", err, backup.ErrFolderGone)
 	}
 	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFolderGone+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
-	if next := a.b.Next(time.Now(), time.Now().Hour()); next.Before(start.Add(59*time.Minute)) || next.After(time.Now().Add(time.Hour)) {
+	if next := a.next(t); next.Before(start.Add(59*time.Minute)) || next.After(time.Now().Add(time.Hour)) {
 		t.Errorf("after a failure Next() = %v, want an hour later", next)
 	}
-	if es, err := os.ReadDir(a.c.Dir); err != nil || len(es) != 1 {
-		t.Errorf("something was written elsewhere: %v, %v", es, err)
+	own, e1 := os.ReadDir(a.c.Dir)
+	empty, e2 := os.ReadDir(there)
+	if err := errors.Join(e1, e2); err != nil || len(own) != 1 || len(empty) != 0 {
+		t.Errorf("something was written elsewhere: %v, %v, %v", own, empty, err)
 	}
 
 	// And back again.
@@ -300,12 +471,15 @@ func TestRun_stoppedByAPerson(t *testing.T) {
 	a := newApp(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := a.b.Run(ctx, a.set, backup.ByHand, ""); !errors.Is(err, context.Canceled) {
+	if _, err := a.b.Run(ctx, backup.ByHand, ""); !errors.Is(err, context.Canceled) {
 		t.Errorf("Run() error = %v, want %v", err, context.Canceled)
 	}
 	es, err := os.ReadDir(a.c.Dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) || len(es) != 0 {
 		t.Errorf("left behind: %v, %v", es, err)
+	}
+	if s := a.b.State(time.Now()); len(s.Conditions) != 0 {
+		t.Errorf("a person has stopped it: %v", s.Conditions)
 	}
 }
 
@@ -314,7 +488,7 @@ func TestRun_oneAtATime_Concurrent(t *testing.T) {
 	a.save(t, "notes", "with recursive n(i) as (select 1 union all select i+1 from n where i < 60000) insert into notes(body) select hex(randomblob(200)) from n")
 	done := make(chan error, 1)
 	go func() {
-		_, err := a.b.Run(context.Background(), a.set, backup.ByHand, "")
+		_, err := a.b.Run(context.Background(), backup.ByHand, "")
 		done <- err
 	}()
 	for a.b.State(time.Now()).Running == nil {
@@ -327,8 +501,11 @@ func TestRun_oneAtATime_Concurrent(t *testing.T) {
 	if s := a.b.State(time.Now()); s.Running == nil || s.Running.File != "notes" || s.Running.Since.IsZero() {
 		t.Errorf("running = %+v", s.Running)
 	}
-	if _, err := a.b.Run(t.Context(), a.set, backup.ByHand, ""); !errors.Is(err, backup.ErrRunning) {
+	if _, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, backup.ErrRunning) {
 		t.Errorf("a second Run() error = %v, want %v", err, backup.ErrRunning)
+	}
+	if made, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil || len(made) != 2 { // the night waits
+		t.Errorf("the nightly Run() made %d, %v", len(made), err)
 	}
 	if err := <-done; err != nil {
 		t.Error(err)
@@ -344,7 +521,7 @@ func TestList_whatFits(t *testing.T) {
 	name := a.list(t)[0].Name
 	older := a.c
 	older.Store.Files = []sqlitestore.File{{Name: "notes", Parts: []sqlitestore.Part{{Name: "app"}}}, a.c.Store.Files[1]}
-	b, err := backup.New(t.Context(), older)
+	b, err := backup.New(older)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,20 +529,39 @@ func TestList_whatFits(t *testing.T) {
 	if err != nil || f.Backups[0].Fits != backup.StoreNewer || f.Backups[1].Fits != "" {
 		t.Errorf("for an older version: %+v, %v", f.Backups, err)
 	}
-	good, err := os.ReadFile(filepath.Join(a.c.Dir, name))
+
+	in := func(n string) string { return filepath.Join(a.c.Dir, n) }
+	good, err := os.ReadFile(in(name))
 	if err == nil {
-		err = os.WriteFile(filepath.Join(filepath.Dir(a.c.Dir), name), good, 0o600) // right in all but its place
+		err = errors.Join(
+			os.WriteFile(filepath.Join(filepath.Dir(a.c.Dir), name), good, 0o600), // right in all but its place
+			os.WriteFile(in("notes-20200101T000000Z.db"), good[:5000], 0o600),
+			os.Rename(in(name), in("before the holiday.db")),
+			os.Symlink(in("before the holiday.db"), in("notes-20200102T000000Z.db")),
+			os.WriteFile(in("other-20200101T000000Z.db"), []byte(strings.ReplaceAll(string(good), `"app":"notes"`, `"app":"other"`)), 0o600),
+		)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"", "..", "../" + name, "/etc/passwd", "nobody.db", "elsewhere"} {
+	var got []string
+	for _, x := range a.list(t) {
+		got = append(got, fmt.Sprintf("%s %s|", x.Name, x.Fits))
+	}
+	slices.Sort(got)
+	if len(got) != 3 || got[0] != "before the holiday.db |" || got[1] != "notes-20200101T000000Z.db store_damaged|" {
+		t.Errorf("list = %v", got)
+	}
+	for _, n := range []string{"", "..", "../" + name, "/etc/passwd", "nobody.db", "elsewhere", "other-20200101T000000Z.db"} {
 		if _, err := a.b.Path(t.Context(), n); !errors.Is(err, backup.ErrNotOurs) {
 			t.Errorf("Path(%q) error = %v, want %v", n, err, backup.ErrNotOurs)
 		}
 	}
-	if err := a.b.Remove(t.Context(), name); err != nil || len(a.list(t)) != 1 {
+	if err := a.b.Remove(t.Context(), "before the holiday.db"); err != nil || len(a.list(t)) != 2 {
 		t.Errorf("after Remove(): %d, %v", len(a.list(t)), err)
+	}
+	if s := a.b.State(time.Now()); !s.Files["notes"].LastGood.IsZero() {
+		t.Error("the last one of the file is gone, and it still counts as good")
 	}
 }
 
@@ -375,10 +571,13 @@ func TestNew_refuses(t *testing.T) {
 		"a name with a slash":   func(c *backup.Config) { c.App = "a/b" },
 		"a folder without root": func(c *backup.Config) { c.Dir = "backups" },
 		"a file nobody has":     func(c *backup.Config) { c.Keep = map[string]backup.Keep{"nobody": {}} },
+		"fewer than none":       func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": {Nightly: -1}} },
+		"no store":              func(c *backup.Config) { c.Open = nil },
+		"the live folder":       func(c *backup.Config) { c.Dir = filepath.Join(c.Store.Dir, "scratch") },
 	} {
 		a := newApp(t, nil)
 		change(&a.c)
-		if _, err := backup.New(t.Context(), a.c); err == nil {
+		if _, err := backup.New(a.c); err == nil {
 			t.Errorf("New() took %s", name)
 		}
 	}

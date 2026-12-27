@@ -52,7 +52,7 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		return plain(e)
 	}
 	all, wanted := filepath.Join(room, rand.Text()), filepath.Join(room, rand.Text())
-	mine := partial + d.name + "." // no name has a dot
+	mine := partial + d.name + "." + d.in.id + "." // another app can have its backups in the same folder
 	there := filepath.Join(filepath.Dir(to), mine+rand.Text())
 	left, err := list(filepath.Dir(to), func(name string) bool { return strings.HasPrefix(name, mine) }) // of a backup that was cut short
 	if err != nil {
@@ -61,17 +61,48 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	defer func() { err = errors.Join(err, remove(all, wanted, there)) }()
 	return inOrder(
 		func() error { return remove(left...) },
+		func() error { return enoughFor(room, d.path, walOf(d.path)) },
 		func() error { return copyInto(ctx, d.path, writing, all) },
 		func() error { return d.strip(ctx, all) },
+		func() error { return enoughForUsed(ctx, room, all) },
 		// Written anew, so that no page of a row taken out is left in it.
 		func() error { return copyInto(ctx, all, scratch, wanted) },
 		func() error { return remove(all) }, // its room is needed
 		func() error { return putAbout(ctx, wanted, about) },
 		func() error { return whole(ctx, wanted, scratch) },
+		func() error { return enoughFor(filepath.Dir(to), wanted) },
 		func() error { return copyFile(wanted, there) },
-		func() error { return rename(there, to) },
+		func() error { return publish(there, to) },
 		func() error { return syncFolder(filepath.Dir(to)) },
 	)
+}
+
+// spare stays free while a backup is made: on a full disk the app could not save.
+const spare = 64 << 20
+
+// enoughFor says whether a folder's disk can take a copy of these files.
+func enoughFor(dir string, files ...string) error {
+	need := int64(spare)
+	for _, p := range files {
+		st, err := os.Stat(p)
+		if err != nil {
+			return plain(err)
+		}
+		need += st.Size()
+	}
+	return enough(dir, need)
+}
+
+// enoughForUsed is that for what is left in a file after rows were taken out.
+func enoughForUsed(ctx context.Context, dir, p string) error {
+	var used int64
+	err := with(ctx, p, scratch, func(c *conn) error {
+		return c.QueryRowContext(ctx, "select (page_count - freelist_count) * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&used)
+	})
+	if err != nil {
+		return err
+	}
+	return enough(dir, used+spare)
 }
 
 func putAbout(ctx context.Context, p string, about func(ctx context.Context, path string, q Queryer) (string, error)) error {

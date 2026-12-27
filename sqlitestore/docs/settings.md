@@ -47,6 +47,8 @@ err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 
 A switch that saves by itself uses `Change`, which reads the section inside the save. Two people with two switches never get in each other's way.
 
+Make a field a pointer when "never chosen" has to stay apart from "off": it follows your default until a person chooses. Setting it to `nil` in `Change` goes back to never chosen.
+
 A check of two sections runs in the same save, after `Set`. Return `errcode.FieldErrors` with the name of the section before each path.
 
 Read a section with `Get` where you need it. A copy in memory can show what a save has taken back.

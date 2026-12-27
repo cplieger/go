@@ -5,8 +5,9 @@ This page shows how your app makes backups every night and by a button with the 
 ## Setting it up
 
 ```go
-backups, err := backup.New(ctx, backup.Config{
+backups, err := backup.New(backup.Config{
     Store: config, // the one you open the store with
+    Open:  func() *sqlitestore.Set { return app.store() },
     App:   "notes",
     Dir:   "/data/backups",
     Keep:  map[string]backup.Keep{"archive": {Nightly: 2, ByHand: 2}},
@@ -19,41 +20,58 @@ The package has no clock. Your own schedule asks it when the next backup is due:
 
 ```go
 for {
-    timer.Reset(time.Until(backups.Next(time.Now().In(zone), 2)))
+    now := time.Now().In(zone)
+    wait := backups.Next(ctx, now, hour()).Sub(now)
+    if wait <= 0 {
+        _, err := backups.Run(ctx, backup.Nightly, "")
+        logIf(err)
+        continue
+    }
+    timer.Reset(min(wait, time.Hour)) // the hour or the clock can change
     select {
     case <-timer.C:
-        _, err := backups.Run(ctx, set, backup.Nightly, "")
-        // log err, State has it too
     case <-ctx.Done():
         return
     }
 }
 ```
 
-A night that was missed is due at once after the next start. After a failure the next try is due an hour later.
+A night that was missed is due at once after the next start. After a failure the next try is due an hour later. A file that has its backup of this night is left out of such a try.
 
 ## What a run does
 
 - It makes one file for each file of the store, `notes-20261227T010000Z.db`. The time is UTC. All files of one run have the same time.
 - It writes under a name that begins with `.partial-`. Tell your users to leave such names out of their own backup program.
-- It removes the oldest backups of the same kind when the new one is there. It never removes the newest good one, and never a file it has not made.
-- When nothing has changed since the newest backup, a nightly run makes none. The newest one counts as made tonight, and `Backup.Seen` says so.
-
-While it runs, the disk of the live folder needs room for up to two more copies of the largest file.
+- It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that.
+- When nothing has changed since the night before, the new backup takes the place of that one. So the ones you keep reach further back. `Backup.Since` says since when nothing has changed.
+- It makes no backup when the room is short, and says how much is missing. The disk of the live folder needs room for up to two more copies of the largest file.
 
 ## The list and a restore
 
-`List` reads the folder. Each backup says when, why and by whom it was made, by which version of your app, what it does not hold, and how many rows each table has. That stands in the backup itself, so the list is right after the live folder is lost.
+`List` reads the folder. Each backup says when, why and by whom it was made, by which version of your app, what it does not hold, and how many rows each table has. That stands in the backup itself, so the list is right after the live folder is lost, and after a person has given a file another name. What you hand in as `who` stands there as it is.
+
+A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
 
 `Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again.
 
-For a restore take the name from the list, close the store, and call `sqlitestore.Restore` with `backups.Path(ctx, name)`.
+```go
+path, err := backups.Path(ctx, name) // a name of the list
+if err != nil {
+    return err
+}
+// close the store
+err = sqlitestore.Restore(ctx, config, sqlitestore.Restoring{File: "notes", Backup: path})
+```
+
+Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
 
 ## Another folder
 
 `MoveTo` sends the backups to a folder a person has chosen, such as a network share. Call it when that setting changes. Your own folder keeps a small file, `elsewhere`, with the path. So your app finds its backups after it has lost the store, where the setting was.
 
-When the folder is not there, a run fails with `ErrFolderGone` and writes nothing elsewhere.
+`MoveTo` also puts a small file, `.backups-of-notes`, into the chosen folder. When it is missing, the share is not mounted. A run fails with `ErrFolderGone` then and writes nothing elsewhere.
+
+Two machines or two apps can have their backups in the same folder. Each counts and removes only its own.
 
 ## How it stands
 
@@ -61,6 +79,6 @@ When the folder is not there, a run fails with `ErrFolderGone` and writes nothin
 
 | Code | What it means |
 | --- | --- |
-| `backup_late` | the nightly backup is two hours late |
+| `backup_late` | a nightly backup is two hours late |
 | `backup_failed` | the last try has failed |
-| `backup_folder_gone` | the chosen folder is not there |
+| `backup_folder_gone` | the chosen folder was not there at the last try |

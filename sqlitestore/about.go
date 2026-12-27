@@ -26,6 +26,8 @@ func (d *DB) LeavesOut(table string) (rows bool, columns []string) {
 type About struct {
 	// File is the file of the app it is of, Version the app's that wrote it.
 	File, Version string
+	// Store is the identity of the store it is of, as [DB.Identity] has it.
+	Store string
 	// Text is what [DB.BackupWith] was given for it.
 	Text string
 	// Fits is nil when this version can take it back, and otherwise the error
@@ -55,7 +57,7 @@ func (a *About) read(ctx context.Context, q *conn, c Config) error {
 	if err != nil {
 		return err
 	}
-	a.File = in.this
+	a.File, a.Store = in.this, in.id
 	for _, p := range h {
 		a.Version = p.version
 	}
@@ -73,4 +75,14 @@ func (a *About) read(ctx context.Context, q *conn, c Config) error {
 		_, a.Fits = (&Set{c: c}).judge(h, in, c.Files[i])
 	}
 	return nil
+}
+
+// Identity is given to a file at its birth and stays through every update and
+// restore. A new store in the place of a lost one has another.
+func (d *DB) Identity() string { return d.in.id }
+
+// Optimize lets SQLite look at how the rows are spread, where that has changed, so
+// that it picks good indexes. Once a day is often enough. An update does it too.
+func (d *DB) Optimize(ctx context.Context) error {
+	return d.saveOwn(ctx, func(c *conn) error { return c.do(ctx, "pragma optimize") })
 }

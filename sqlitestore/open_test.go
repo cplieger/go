@@ -556,7 +556,8 @@ func TestStore_folderWithSignsOfAPattern(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mine, other := filepath.Join(dir, ".partial-app.X"), filepath.Join(dir, ".partial-app-cache.X")
+	id := ask(t, db(t, s, "app"), "select id from sqlitestore_store")
+	mine, other := filepath.Join(dir, ".partial-app."+id+".X"), filepath.Join(dir, ".partial-app.OTHER.X") // of the same app elsewhere
 	if err := errors.Join(os.WriteFile(mine, nil, 0o600), os.WriteFile(other, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}

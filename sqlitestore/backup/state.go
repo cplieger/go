@@ -1,19 +1,22 @@
 package backup
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/cplieger/go/filesafe"
 )
 
 // The codes of [State.Conditions].
 const (
-	// CondLate: the nightly backup is two hours late.
+	// CondLate: a nightly backup is two hours late.
 	CondLate = "backup_late"
 	// CondFailed: the last try has failed.
 	CondFailed = "backup_failed"
-	// CondFolderGone: the folder a person has chosen is not there.
+	// CondFolderGone: the folder a person has chosen was not there at the last try.
 	CondFolderGone = "backup_folder_gone"
 )
 
@@ -24,10 +27,10 @@ const late = 2 * time.Hour
 
 // FileState is how the backups of one file stand.
 type FileState struct {
-	// LastGood is when the newest good one was made or found to be still right, and
-	// Took how long that took.
-	LastGood time.Time
-	Took     time.Duration
+	// LastGood is when the newest good one was made, of any kind, and Took how long
+	// that took. LastNightly is when the last nightly one was.
+	LastGood, LastNightly time.Time
+	Took                  time.Duration
 	// LastFailed is later than LastGood while the last try has failed.
 	LastFailed time.Time
 }
@@ -46,10 +49,8 @@ type State struct {
 	Conditions []string
 }
 
-// State says how the backups stand.
+// State says how the backups stand. It reads no disk.
 func (b *Backups) State(now time.Time) State {
-	_, err := b.folder(false)
-	gone := errors.Is(err, ErrFolderGone)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := State{Files: maps.Clone(b.files), Running: b.now}
@@ -58,11 +59,68 @@ func (b *Backups) State(now time.Time) State {
 			s.Conditions = append(s.Conditions, code)
 		}
 	}
+	if b.plan != nil && now.Sub(b.born) > late { // before its start the app could make none
+		last, _ := b.plan(now.Add(-late))
+		add(b.missing(last), CondLate)
+	}
 	failed := slices.ContainsFunc(slices.Collect(maps.Values(b.files)), func(x FileState) bool { return x.LastFailed.After(x.LastGood) })
-	add(!b.due.IsZero() && now.After(b.due.Add(late)) && b.missing(b.due), CondLate)
-	add(failed && !gone, CondFailed) // the folder is where to look, not the app
-	add(gone, CondFolderGone)
+	add(failed && !b.gone, CondFailed) // the folder is where to look, not the app
+	add(b.gone, CondFolderGone)
 	return s
+}
+
+// first looks at the folder once.
+func (b *Backups) first(ctx context.Context) {
+	b.mu.Lock()
+	looked := b.looked
+	b.mu.Unlock()
+	if looked {
+		return
+	}
+	if err := b.refresh(ctx); err != nil {
+		b.c.Logger.Warn("backup.folder.unreadable", "error", err)
+	}
+}
+
+// refresh works out from the folder when the last good backups were made.
+func (b *Backups) refresh(ctx context.Context) error {
+	f, err := b.List(ctx)
+	files := b.standing(f.Backups)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.files, b.looked, b.gone = files, true, errors.Is(err, ErrFolderGone)
+	if err == nil && !b.warned {
+		if reach, e := filesafe.CheckDataDir(f.Dir); e == nil && reach != nil {
+			b.warned = true
+			b.c.Logger.Warn("backup.folder.reach_wide", "reach", reach.String())
+		}
+	}
+	return err
+}
+
+// standing is how each file stands by the backups of its own store.
+func (b *Backups) standing(all []Backup) map[string]FileState {
+	files := map[string]FileState{}
+	for _, x := range inOrder(all) { // the newest first
+		if x.Fits != "" || x.ahead() || b.strange(x) {
+			continue
+		}
+		s := files[x.File]
+		if s.LastGood.IsZero() {
+			s.LastGood, s.Took = x.Made, x.Took
+		}
+		if s.LastNightly.IsZero() && x.Why == Nightly {
+			s.LastNightly = x.Made
+		}
+		files[x.File] = s
+	}
+	return files
+}
+
+// strange says that a backup is of another machine, or of a store that is lost.
+func (b *Backups) strange(x Backup) bool {
+	db, err := b.db(x.File)
+	return err == nil && db.Identity() != x.Store
 }
 
 func (b *Backups) running(r *Running) {
@@ -71,12 +129,18 @@ func (b *Backups) running(r *Running) {
 	b.now = r
 }
 
-// note keeps how a try ended. Without a file it is one of all of them.
-func (b *Backups) note(file string, start time.Time, err error) {
+// note keeps how a try ended. Without a file it is one of all of them. A person who
+// has stopped it needs no word about a failure.
+func (b *Backups) note(ctx context.Context, file string, made Backup, err error) {
+	if err != nil && ctx.Err() != nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	now := time.Now()
+	b.gone = errors.Is(err, ErrFolderGone)
 	if err != nil {
-		b.failed = start
+		b.failed = now
 		b.c.Logger.Error("backup.failed", "file", file, "error", err)
 	}
 	for _, f := range b.c.Store.Files {
@@ -84,10 +148,13 @@ func (b *Backups) note(file string, start time.Time, err error) {
 			continue
 		}
 		s := b.files[f.Name]
-		if err == nil {
-			s.LastGood, s.Took = start, time.Since(start)
+		if err != nil {
+			s.LastFailed = now
 		} else {
-			s.LastFailed = start
+			s.LastGood, s.Took = now, made.Took
+		}
+		if err == nil && made.Why == Nightly {
+			s.LastNightly = now
 		}
 		b.files[f.Name] = s
 	}
