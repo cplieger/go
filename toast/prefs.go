@@ -150,23 +150,23 @@ func (s *Service) checkCustom(ctx context.Context, p Principal, custom map[strin
 		k, ok := s.kinds.byName[name]
 		switch {
 		case !ok || name == capKind || name != replyKind && !s.cfg.Authorize(ctx, p, name, ""):
-			*fields = append(*fields, errcode.Field{Path: memberPath(pathCustom, name), Code: errcode.FieldUnknown})
+			*fields = append(*fields, errcode.Field{Path: kindPath(name), Code: errcode.FieldUnknown})
 		case k.Locked == LockedBoth && (!sw.InApp || !sw.Browser), k.Locked == LockedInApp && !sw.InApp:
-			*fields = append(*fields, errcode.Field{Path: memberPath(pathCustom, name), Code: codeKindLocked})
+			*fields = append(*fields, errcode.Field{Path: kindPath(name), Code: codeKindLocked})
 			locked = true
 		}
 	}
 	return locked
 }
 
-// memberPath answers the path naming key under base, or base itself for a
-// key a path element cannot hold, so every field passes errcode.Field.Valid.
-func memberPath(base, key string) string {
-	if key == "" || len(key) > 128 || !utf8.ValidString(key) || strings.ContainsAny(key, "[]/") ||
-		strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
-		return base
+// kindPath answers the path naming kind under custom, or custom itself for a
+// name a path element cannot hold, so every field passes errcode.Field.Valid.
+func kindPath(kind string) string {
+	if kind == "" || len(kind) > 128 || !utf8.ValidString(kind) || strings.ContainsAny(kind, "[]/") ||
+		strings.ContainsFunc(kind, func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
+		return pathCustom
 	}
-	return base + "[" + key + "]"
+	return pathCustom + "[" + kind + "]"
 }
 
 // applyPreferences ends what a save turned off on the person's open toasts.
