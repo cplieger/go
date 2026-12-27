@@ -21,6 +21,15 @@ func TestIsCredentialName(t *testing.T) {
 		"apikey": true, "API_KEY": true, "apitoken": true, "api_token": true, "access_token": true, "auth_token": true,
 		"passkey": true, "authkey": true, "torrent_pass": true, "pass": true, "rss_key": true, "prowlarr_apikey": true,
 
+		// Odd capitals, and names that run together.
+		"APIkey": true, "passWord": true, "PassWord": true, "Password": true, "ApiToken": true, "accesskey": true, "rsskey": true, "privatekey": true,
+
+		// Form fields and signs.
+		"user[password]": true, "api_key[]": true, "password\u00a0": true, "api\u3000key": true, "db:password": true, "x/token": true,
+
+		"MYSQL_PWD": true, "X-Registry-Auth": true, "X-Amz-Signature": true, "sig": true, "jwt": true, "passcode": true, "WIFI_PSK": true,
+		"_sid": true, "connect.sid": true, "OPENAI_API_KEYS": true, "routing_key": true, "public_key": true,
+
 		// The second of its kind.
 		"password2": true, "API_KEY_2": true, "token-1": true,
 
@@ -28,9 +37,10 @@ func TestIsCredentialName(t *testing.T) {
 		"pass\u200bword": true, "access\u00adToken": true, "api\u034f_key": true, "api\U000E0100_key": true, "pass\u180eword": true,
 		"\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44": true, "API\uff3fKEY": true, "to\x00ken": true,
 
-		"sort_key": false, "primary_key": false, "public_key": false, "publicKey": false, "idempotency-key": false,
+		"sort_key": false, "primary_key": false, "idempotency-key": false,
 		"\uff53\uff4f\uff52\uff54\uff3f\uff4b\uff45\uff59": false,
 		"token_count": false, "max_tokens": false, "tokenizer": false, "password_changed_at": false, "api_key_id": false,
+		"PWD": false, "OLDPWD": false, "auth": false, "side": false, "design": false, "sort[key]": false,
 		"key": false, "monkey": false, "bypass": false, "compass": false, "mode": false, "user": false, "cookies_enabled": false,
 		"": false, "\u200b": false, "_": false, "42": false,
 	} {

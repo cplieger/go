@@ -60,7 +60,7 @@ for name, value := range parameters {
 }
 ```
 
-A name does not always tell. Where you hold the secret yourself, a `Secret` is the stronger guard.
+A name does not always tell: a bare `key` counts as harmless, although some services take one under that name. Where you hold the secret yourself, a `Secret` is the stronger guard.
 
 In your tests, check that no field of the types that hold your secrets carries one in clear and that a printer's output shows none:
 
