@@ -132,7 +132,7 @@ func (s *Set) copyAll(files []changed, to string) error {
 			continue
 		}
 		if err := f.copy(s.path(f.Name), filepath.Join(to, f.Name+".db"), f.Bad); err != nil {
-			if e := readable(s.path(f.Name)); e != nil {
+			if e := readable(s.path(f.Name)); lost(e) {
 				return &fileError{f.Name, e}
 			}
 			return err
@@ -167,7 +167,10 @@ func (s *Set) lastWrite() error {
 	if now := time.Now(); now.After(latest) {
 		latest = now
 	}
-	return errors.Join(err, plain(os.Chtimes(lock, latest, latest)))
+	if e := os.Chtimes(lock, latest, latest); e != nil { // the lock can be another user's
+		s.c.log().Warn("sqlitestore.clock.not_kept", "error", plain(e))
+	}
+	return errors.Join(err, syncPath(lock))
 }
 
 // enough says whether the disk has room for a change. What is spare makes room when
@@ -562,8 +565,11 @@ func (s *Set) othersFit(ctx context.Context, come []changed) error {
 // the same order.
 func (s *Set) bring(ctx context.Context, from string, past, x change, copies string) error {
 	for n, f := range past.Files {
+		// The state stays as it is, so it shares no file with the app. Only what nobody
+		// can read has to be shared.
+		link := f.Bad && readable(s.in(from, f.Name+".db")) != nil
 		// SQLite syncs the folder when it opens the file, and is silent when that fails.
-		if err := inOrder(func() error { return s.place(from, f, f.Bad) }, func() error { return syncPath(s.c.Dir) }); err != nil {
+		if err := inOrder(func() error { return s.place(from, f, link) }, func() error { return syncPath(s.c.Dir) }); err != nil {
 			return err
 		}
 		if f.New || f.Bad { // a bad one was so before, and a person wants it back

@@ -520,6 +520,56 @@ func TestRun_failures(t *testing.T) {
 	}
 }
 
+// The share goes after the run has looked at it, and leaves its empty folder.
+func TestRun_shareGoesInTheMiddle(t *testing.T) {
+	there := filepath.Join(t.TempDir(), "nas")
+	away := false
+	a := newApp(t, func(c *backup.Config) {
+		c.KeyID = func() string { // asked while a backup is made
+			if away {
+				away = false
+				if err := errors.Join(os.Rename(there, there+"-off"), os.Mkdir(there, 0o700)); err != nil {
+					t.Error(err)
+				}
+			}
+			return "key-1"
+		}
+	})
+	if err := errors.Join(os.Mkdir(there, 0o700), a.b.MoveTo(t.Context(), there)); err != nil {
+		t.Fatal(err)
+	}
+	away = true
+	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, backup.ErrFolderGone) || len(made) != 0 {
+		t.Errorf("Run() = %v, %v, want %v", made, err, backup.ErrFolderGone)
+	}
+	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFolderGone+"]" {
+		t.Errorf("conditions = %v", s.Conditions)
+	}
+	if left, err := os.ReadDir(there); err != nil || len(left) != 0 {
+		t.Errorf("below the share there is %v, %v", left, err)
+	}
+}
+
+// The clock is half an hour behind the last backup, and the next one fails.
+func TestState_failedWhileTheClockIsBehind(t *testing.T) {
+	a := newApp(t, nil)
+	a.run(t, backup.ByHand)
+	a.older(t, -30*time.Minute)
+	open := a.set
+	a.set = nil
+	if _, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil {
+		t.Error("Run() without a store has made a backup")
+	}
+	a.set = open
+	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+		t.Errorf("conditions = %v, want the failure", s.Conditions)
+	}
+	a.run(t, backup.ByHand)
+	if s := a.b.State(time.Now()); len(s.Conditions) != 0 {
+		t.Errorf("conditions after a good one = %v", s.Conditions)
+	}
+}
+
 // A folder that was chosen while the share was away is that of the disk below it.
 func TestMoveTo_whileTheShareWasAway(t *testing.T) {
 	a := newApp(t, nil)

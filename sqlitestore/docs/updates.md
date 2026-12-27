@@ -33,7 +33,7 @@ When a step fails, or the power goes, the copies are put back. So every file has
 
 Stored data that breaks a rule of a new step, such as a new unique index, stops the update with `ErrRule`. Nothing has changed then.
 
-A damaged or missing file is left out, and the others are updated, also when the damage shows only during the update. When its backup is restored, the backup goes through the same steps. A file of another version stops the whole update. So does a file that does not open for another reason, such as a missing permission. Files updated on different days have no common way back.
+A damaged or missing file is left out, and the others are updated, also when the damage shows only during the update. When its backup is restored, the backup goes through the same steps. A file of another version stops the whole update. So does a file that waits for `Confirm`, or one that does not open for another reason, such as a missing permission. Files updated on different days have no common way back.
 
 ## An older version
 
