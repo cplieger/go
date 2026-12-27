@@ -14,7 +14,8 @@ This page maps each job to the filesafe call that does it and lists every option
 | Put a file you cannot read out of the way and keep it | `MoveAside`, or `MoveAsideInRoot` inside a tree |
 | Read a whole file under a size cap | `ReadBounded`, or `ReadBoundedInRoot` inside a tree |
 | Read a file you opened yourself, under a size cap | `ReadBoundedFile` |
-| Read a key or credential file | [Key material and data](file-modes.md#key-material-and-data) |
+| Read a key or credential file a setting names | `ReadPrivate`, or `ReadPrivateInRoot` inside a tree ([Key material and data](file-modes.md#key-material-and-data)) |
+| Read a private file the program wrote itself | `ReadPrivateNoFollow`, or `ReadPrivateInRootNoFollow` inside a tree |
 | Open a regular file and keep its descriptor and `FileInfo` | `OpenRegularInRoot`, `OpenRegularInRootNoFollow` to refuse a symlink, `OpenRegularNoFollow` for a full path |
 | Walk a tree that other writers can modify | `WalkDirInRoot` |
 | Remove a file in such a tree | `RemoveFileInRoot` |
@@ -35,6 +36,7 @@ This page maps each job to the filesafe call that does it and lists every option
 | Hold any of those four on a directory you pinned with `os.OpenRoot` (Linux only) | `AcquireLeaseInRoot`, `TryLeaseInRoot`, `AcquireSharedLeaseInRoot`, `TrySharedLeaseInRoot` |
 | Report who besides its owner can reach the lock file a lease holds, read again at each call (not on Windows, Solaris or AIX) | `Lease.Reach` |
 | Check that a directory takes writes before relying on it | `ProbeWritable`, `ProbeWritableInRoot` |
+| Do that on a disk that may hang, such as a network share | a `Prober` |
 | Reclaim temp files left by a crash | `CleanupStaleTemps`, `CleanupStaleTempsInRoot` |
 | Flush a directory you filled through another library, so its new names survive a crash | `SyncDir`, or `SyncDirInRoot` inside a tree |
 | Name your own file so the sweeps reclaim it | `TempName`, `IsPackageTemp` |
