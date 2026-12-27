@@ -109,7 +109,7 @@ On the [two-port listener](listener.md), the product ports' policy comes from `N
 
 `WithLoopbackExempt(true)` keeps a container healthcheck or an in-container client working under an allowlist meant for browsers. It admits a request when the socket peer and the `Host` are both loopback, the rule of `LoopbackRequest`. A rebinding attack cannot reach it, because the attack's `Host` is the attacker's name.
 
-A service bound to one address that is not loopback, such as `192.0.2.10:9190`, is probed at that address. List the address, or its own healthcheck gets 403. The peer alone does not show that the caller is local: rootless Podman can hand on the visitors of a published port under the container's own address.
+A service bound to one address that is not loopback, such as `192.0.2.10:9190`, is probed at that address. List the address, or its own healthcheck gets 403. An IPv6 address with a zone cannot be listed, so use `WithDirectHosts` for such a bind. The peer alone does not show that the caller is local: rootless Podman can hand on the visitors of a published port under the container's own address.
 
 Behind a PROXY-protocol wrapper that reports the header's addresses, the peer is a value the proxy wrote, so do not use the exemption or `LoopbackOnly` there. `false` means the same as leaving the option out, and options resolve last-wins, so you can pass a computed flag without branching.
 
