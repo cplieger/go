@@ -177,16 +177,90 @@ func TestDeriveRefusesCasesOnAText(t *testing.T) {
 	})
 }
 
+// The members of a union are held to its Cases only where the struct that has
+// them has the Cases too.
+func TestDeriveRefusesAUnionTakenApart(t *testing.T) {
+	const want = "takes the members of httpwire_test.quotedTagPlain for its own and has no Cases"
+	for name, body := range map[string]reflect.Type{"by an option": reflect.TypeFor[optionUnion](), "beside another": reflect.TypeFor[twoUnions]()} {
+		runRefusals(t, map[string]refusal{
+			name + " in an answer": {edit("job.get", func(ep *httpwire.Endpoint) { ep.Response = holderOf(body) }), []string{want}},
+			name + " in a request": {edit("settings.save", func(ep *httpwire.Endpoint) { ep.Request = holderOf(body) }), []string{want}},
+		})
+	}
+}
+
+// A type that a query reads as text and an answer writes as a union is held to
+// its Cases there.
+func TestDeriveTakesAUnionThatIsATextElsewhere(t *testing.T) {
+	tb := fixtureTable(t)
+	list := row(tb, "jobs.list")
+	list.Query = reflect.TypeFor[queriedUnionQuery]()
+	row(tb, "job.get").Response = holderOf(reflect.TypeFor[queriedUnion]())
+	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
+		t.Errorf("Derive = %v", err)
+	}
+}
+
+// A tag refuses with the code of its own type.
+func TestATagAnswersItsRefusal(t *testing.T) {
+	for _, sent := range []string{`{}`, `{"kind":"b"}`} {
+		if got := httpwire.CheckBodyAs(reflect.TypeFor[refusingTag](), []byte(sent)); len(got) != 1 || got[0].Path != "kind" || got[0].Code != errcode.FieldPattern {
+			t.Errorf("%s is refused with %+v, want pattern at kind", sent, got)
+		}
+	}
+}
+
 // A union with no tag is missing a member, and one with another tag names no
 // case.
 func TestAMissingTagIsNoUnknownCase(t *testing.T) {
 	body := reflect.TypeFor[quotedTagPlain]()
-	for sent, want := range map[string]errcode.Code{`{}`: errcode.FieldRequired, `{"kind":""}`: errcode.FieldUnion, `{"kind":"b"}`: errcode.FieldUnion, `{"kind":7}`: errcode.FieldUnion} {
+	for sent, want := range map[string]errcode.Code{`{}`: errcode.FieldRequired, `{"kind":""}`: errcode.FieldUnion, `{"kind":"b"}`: errcode.FieldUnion, `{"kind":7}`: errcode.FieldUnion, `{"kind":null}`: errcode.FieldRequired} {
 		if got := httpwire.CheckBodyAs(body, []byte(sent)); len(got) != 1 || got[0].Path != "kind" || got[0].Code != want {
 			t.Errorf("%s is refused with %+v, want %s at kind", sent, got, want)
 		}
 	}
 }
+
+type (
+	optionUnion struct {
+		Shape quotedTagPlain `json:",embed"`
+		Note  string         `json:"note"`
+	}
+	twoUnions struct {
+		quotedTagPlain
+		wordedShape
+	}
+	wordedShape struct {
+		Word string `json:"word"`
+	}
+	// queriedUnion is read from a query as a text and written as a union.
+	queriedUnion struct {
+		Kind string `json:"kind"`
+		Name *label `json:"name,omitempty"`
+	}
+	queriedUnionQuery struct {
+		httpwire.Page
+
+		At queriedUnion `json:"at,omitzero"`
+	}
+	refusingTag struct {
+		Kind patternKind `json:"kind"`
+	}
+	patternKind string
+)
+
+func (wordedShape) Cases() (tag string, cases map[string]reflect.Type) {
+	return "word", namedCases("a")
+}
+
+func (queriedUnion) Cases() (tag string, cases map[string]reflect.Type) {
+	return "kind", namedCases("a")
+}
+func (*queriedUnion) UnmarshalText([]byte) error { return nil }
+func (refusingTag) Cases() (tag string, cases map[string]reflect.Type) {
+	return "kind", namedCases("a")
+}
+func (patternKind) Refusal() string { return "pattern" }
 
 type quotedTagPlain struct {
 	Kind string `json:"kind"`

@@ -1188,12 +1188,10 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 	tag, cases := u.Cases()
 	value, sent := tagValue(stash, tag)
 	ct, ok := cases[value]
-	switch {
-	case !sent:
-		w.add(memberPath(path, tag), errcode.FieldRequired)
-		return
-	case !ok:
-		w.add(memberPath(path, tag), errcode.FieldUnion)
+	if !sent || !ok {
+		at := memberPath(path, tag)
+		w.register(members[tag], at)
+		w.add(at, map[bool]errcode.Code{true: errcode.FieldUnion, false: errcode.FieldRequired}[sent])
 		return
 	}
 	own := jsonMembers(ct)
@@ -1227,10 +1225,12 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 	w.own = outer
 }
 
+// tagValue is the text of member tag, "" for a value that is none, and whether
+// it was sent: a null is a missing value, as at any other member.
 func tagValue(stash []stashed, tag string) (value string, sent bool) {
 	i, sent := slices.BinarySearchFunc(stash, tag, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
-	if !sent || len(stash[i].text) == 0 || stash[i].text[0] != '"' {
-		return "", sent
+	if !sent || jsontext.Value(stash[i].text).Kind() != '"' {
+		return "", sent && jsontext.Value(stash[i].text).Kind() != 'n'
 	}
 	s, err := jsontext.AppendUnquote(nil, stash[i].text)
 	if err != nil {
