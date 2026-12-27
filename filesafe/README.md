@@ -15,6 +15,7 @@ filesafe is built for Go services that keep state, configuration or credentials 
 - `WithMode` stages a key owner-only where the filesystem allows, drops the access-control entries it inherited, and reports who else can reach the published file, by mode bits and by POSIX.1e or NFSv4 access-control list, as a `*Reach` it also logs as a warning.
 - Every check refuses only a wrong file, such as a symlink or another user's folder, and reports who else can reach the right one as a `*Reach`. Who may reach a key or a data folder is the operator's call.
 - `Trust.CheckCustody` refuses a directory that another user could modify, or that any ancestor or symlink on the way to it lets another user redirect. It runs on Linux only.
+- `RenameNoReplace` and `MoveAside` move a file without ever replacing another, also on a network share, where a check before a plain rename could overwrite the file you wanted to save.
 - The `*InRoot` functions run through an `*os.Root`, so a symlink or `..` in a name cannot leave the directory tree.
 - Writes refuse a symlink, FIFO, socket or device node at the target path.
 - A lease lets one process at a time update a file, on a local filesystem, NFS or SMB (see [Leases](docs/leases.md) for the mount options), and frees itself when its holder exits.
@@ -87,6 +88,7 @@ To stream content, use `WriteReader`. To write a file piece by piece, call `NewP
 
 - Writes: `WriteFile`, `WriteReader`, `NewPendingFile` and their `*InRoot` forms.
 - Reads: `ReadBounded`, `ReadBoundedFile`, `ReadBoundedInRoot`, `OpenRegularNoFollow`, `OpenRegularInRoot`, `OpenRegularInRootNoFollow`. For keys and credentials, see [Key material and data](docs/file-modes.md#key-material-and-data).
+- Moves that replace nothing: `RenameNoReplace` and `MoveAside` with their `*InRoot` forms, and `ErrNoReplaceUnsupported`.
 - Shared directory trees: `WalkDirInRoot`, `OpenParentInRoot`, `RemoveFileInRoot`.
 - Directory durability: `SyncDir`, `SyncDirInRoot`, for a name this package did not publish.
 - Modes: `EnforceMode`, `EnsurePrivateDir` and `EnsurePrivateDirInRoot`, with `DirOwner` for `WithOwner`.

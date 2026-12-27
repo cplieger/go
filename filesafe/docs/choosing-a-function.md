@@ -10,6 +10,8 @@ This page maps each job to the filesafe call that does it and lists every option
 | Replace a file from an `io.Reader` | `WriteReader` |
 | Write a file piece by piece, then publish it | `NewPendingFile`, then `Commit` or `Cleanup` |
 | Do any of the three inside one directory tree, so no name can leave it | `WriteFileInRoot`, `WriteReaderInRoot`, `NewPendingFileInRoot` |
+| Move a file or a folder to a name that must be free | `RenameNoReplace`, or `RenameNoReplaceInRoot` inside a tree |
+| Put a file you cannot read out of the way and keep it | `MoveAside`, or `MoveAsideInRoot` inside a tree |
 | Read a whole file under a size cap | `ReadBounded`, or `ReadBoundedInRoot` inside a tree |
 | Read a file you opened yourself, under a size cap | `ReadBoundedFile` |
 | Read a key or credential file | [Key material and data](file-modes.md#key-material-and-data) |
@@ -41,6 +43,22 @@ This page maps each job to the filesafe call that does it and lists every option
 | Say which path, name or component a filesafe error refused | `FailedName`, or `errors.As` for `*NameError` and the other typed errors |
 
 Every write returns `(Result, error)`. [Durability and errors](durability.md) explains both values.
+
+## Moving without replacing
+
+`rename(2)` replaces a file at the new name. A look at the name before it does not help: another program can take it in between. `RenameNoReplace(from, to)` asks the kernel for a rename that refuses a taken name, and the error then matches `fs.ErrExist`. Both files stay as they were.
+
+NFS and some other filesystems have no such rename. A regular file is then moved by a hard link and the removal of its old name, since a hard link refuses a taken name as well. A crash in between leaves the file under both names. A folder, a symlink, or any file where there are no hard links either, is `ErrNoReplaceUnsupported`, and nothing was moved.
+
+`MoveAside(path, suffix, limit)` is for a file your program cannot read, such as a damaged state file. It keeps the file and frees its name for a new one:
+
+```go
+aside, err := filesafe.MoveAside(statePath, ".corrupt", 5) // state.json.corrupt, then .corrupt.1 to .corrupt.4
+```
+
+With all five names taken the error matches `fs.ErrExist`, and the file stays where it is. So a program that fails at every start does not fill the disk, and the first damaged file, often the one with the most in it, is never lost.
+
+Neither call flushes. Call `SyncDir` on the folders where a crash must not undo the move. A `WriteFile` to the freed name flushes its folder anyway.
 
 ## Streaming from a reader
 
