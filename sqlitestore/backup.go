@@ -457,7 +457,9 @@ func (s *Set) bringIn(ctx context.Context, x *incoming, today string) error {
 // takeOver makes a restored file one of this version, with today's file at hand.
 func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 	f := x.file
-	s.witness(ctx, today)
+	if err := s.witness(ctx, today); err != nil {
+		return err
+	}
 	before, err := s.numbers(ctx, today, x.known && !x.goOn)
 	if err != nil {
 		return err

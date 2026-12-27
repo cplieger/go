@@ -58,6 +58,8 @@ err = notes.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 
 One `Save` can hold thousands of rows: loop over `ExecContext`, or pass them as one JSON text to SQLite's [`json_each`](https://www.sqlite.org/json1.html#jeach). Temporary tables work too. SQLite writes over what is deleted, so delete values of several megabytes in saves of their own.
 
+A read inside a save of the same file is refused with `ErrNested`, because it would not see what the save has done. So a library that asks your app something in the middle of a save hands over the open transaction: `func(ctx context.Context, tx *sqlitestore.Tx) error`.
+
 `Open` never makes a file that was there before, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`. A file that is new in a version of your app is made by the update.
 
 ## API
