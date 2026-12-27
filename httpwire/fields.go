@@ -873,13 +873,14 @@ func unionProblem(t reflect.Type, side jsonshape.Side) string {
 	}
 	tag, cases := u.Cases()
 	members := jsonMembers(t)
-	if m, ok := members[tag]; !ok || deref(m.t).Kind() != reflect.String {
+	m, ok := members[tag]
+	switch {
+	case !ok || deref(m.t).Kind() != reflect.String:
 		return fmt.Sprintf("type %s has Cases tagged %q, which is no string member of it", t, tag)
-	} else if m.QuotedOn(side) {
+	case m.QuotedOn(side):
 		return fmt.Sprintf("type %s has Cases tagged %q under a ,string option, which writes the tag inside another string; drop the option", t, tag)
-	} else if EnumOpen(deref(m.t)) {
+	case EnumOpen(deref(m.t)):
 		return fmt.Sprintf("type %s has Cases tagged %q of type %s, whose Open lets a value name no case; give the tag a type with no Open", t, tag, deref(m.t))
-	}
 	}
 	if len(cases) == 0 {
 		return fmt.Sprintf("type %s has Cases listing no case", t)
