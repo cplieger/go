@@ -36,14 +36,11 @@ type stallTimeout struct {
 }
 
 func (s *stallTimeout) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Header.Get("Upgrade") != "" {
-		return s.next.RoundTrip(r) // the answer's body can be the connection, which the caller also writes to
-	}
 	ctx, cancel := context.WithCancel(r.Context())
 	bounded := r.WithContext(ctx)
 	resp, err := s.next.RoundTrip(bounded)
-	if err != nil || resp.Body == nil || resp.Body == http.NoBody {
-		cancel()
+	if err != nil || resp.Body == nil || resp.Body == http.NoBody || resp.StatusCode == http.StatusSwitchingProtocols {
+		cancel() // after a 101 the body is the connection, which the request no longer bounds
 	} else {
 		resp.Body = &stallBody{body: resp.Body, callerErr: r.Context().Err, cancel: cancel, d: s.d}
 	}

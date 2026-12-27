@@ -218,20 +218,58 @@ func TestStallTimeoutOfZeroAddsNothing(t *testing.T) {
 	}
 }
 
-// An upgraded connection is the caller's to write to, and quiet by nature.
-func TestStallTimeoutLeavesAnUpgradeAlone(t *testing.T) {
-	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://server.example/", http.NoBody)
-	if err != nil {
+// An upgraded connection is the caller's to write to, and quiet by nature. A
+// server that answers the same request with a plain body is bounded.
+func TestStallTimeoutLeavesAnUpgradedConnectionAlone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/plain" {
+			_, _ = io.WriteString(w, "x")
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n")
+		_ = rw.Flush()
+		line, _ := rw.ReadString('\n')
+		time.Sleep(200 * time.Millisecond) // longer than the bound
+		_, _ = rw.WriteString(line)
+		_ = rw.Flush()
+	}))
+	t.Cleanup(srv.Close)
+	ask := func(path string) *http.Response {
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Connection", "Upgrade")
+		r.Header.Set("Upgrade", "echo")
+		resp, err := httpclient.StallTimeout(srv.Client().Transport, 50*time.Millisecond).RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	upgraded := ask("/")
+	defer upgraded.Body.Close()
+	conn, ok := upgraded.Body.(io.ReadWriteCloser)
+	if !ok {
+		t.Fatalf("the body of a 101 is a %T, want the connection", upgraded.Body)
+	}
+	if _, err := io.WriteString(conn, "hello\n"); err != nil {
 		t.Fatal(err)
 	}
-	r.Header.Set("Upgrade", "websocket")
-	next := roundTripFunc(func(got *http.Request) (*http.Response, error) {
-		if got != r {
-			t.Error("a request that asks for an upgrade is changed")
-		}
-		return nil, errors.New("not asked for more")
-	})
-	if _, err := httpclient.StallTimeout(next, time.Second).RoundTrip(r); err == nil { //nolint:bodyclose // it has none
-		t.Error("want next's own answer")
+	if got, err := io.ReadAll(conn); string(got) != "hello\n" || err != nil {
+		t.Errorf("the upgraded connection answers %q, %v, want what was sent", got, err)
+	}
+	plain := ask("/plain")
+	defer plain.Body.Close()
+	if got, err := io.ReadAll(plain.Body); string(got) != "x" || httpclient.CauseOf(err) != httpclient.CauseTimeout {
+		t.Errorf("a plain answer that stalls = %q, %v, want a timeout", got, err)
 	}
 }
