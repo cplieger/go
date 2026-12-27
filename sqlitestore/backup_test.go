@@ -373,9 +373,9 @@ func TestRestore_overAFileNobodyCanRead(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := file("app", people...)
-			told := 0
+			last := "nothing"
 			f.Parts[0].Restored = func(ctx context.Context, today, _ *sqlitestore.Tx) error {
-				told++
+				last = fmt.Sprint(today != nil)
 				if today == nil {
 					return nil
 				}
@@ -397,12 +397,12 @@ func TestRestore_overAFileNobodyCanRead(t *testing.T) {
 			if err := sqlitestore.Restore(t.Context(), c, r); !errors.Is(err, sqlitestore.ErrToday) {
 				t.Fatalf("Restore() error = %v, want %v", err, sqlitestore.ErrToday)
 			}
-			r.WithoutToday, told = true, 0
+			r.WithoutToday = true
 			if err := sqlitestore.Restore(t.Context(), c, r); err != nil {
 				t.Fatalf("Restore() without the file of today error = %v", err)
 			}
-			if told != 1 {
-				t.Errorf("the part was called %d times, want 1", told)
+			if last != "false" {
+				t.Errorf("the part was called at last with today's file: %s, want without it", last)
 			}
 			s = open(t, c)
 			want(t, db(t, s, "app"), "a")
@@ -596,15 +596,61 @@ func TestStore_hasAnIdentity(t *testing.T) {
 	}
 	other := config(t, c.Files...)
 	s2 := create(t, other)
-	if got := ask(t, db(t, s2, "app"), query); got == first || got == "" {
-		t.Errorf("a second store has the identity %q, the first %q", got, first)
+	second := ask(t, db(t, s2, "app"), query)
+	if second == first || second == "" {
+		t.Errorf("a second store has the identity %q, the first %q", second, first)
 	}
 	closed(t, s2)
-	if err := sqlitestore.Restore(t.Context(), other, sqlitestore.Restoring{File: "app", Backup: to}); err != nil {
+	restore := func() string {
+		t.Helper()
+		if err := sqlitestore.Restore(t.Context(), other, sqlitestore.Restoring{File: "app", Backup: to}); err != nil {
+			t.Fatal(err)
+		}
+		s := open(t, other)
+		defer closed(t, s)
+		return ask(t, db(t, s, "app"), query)
+	}
+	if got := restore(); got != second {
+		t.Errorf("a second machine that takes a backup of the first is %q, want what it was, %q", got, second)
+	}
+	if err := os.RemoveAll(other.Dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := ask(t, db(t, open(t, other), "app"), query); got != first {
-		t.Errorf("after the restore it is %q, want that of the backup, %q", got, first)
+	if got := restore(); got != first {
+		t.Errorf("after the store was lost it is %q, want that of the backup, %q", got, first)
+	}
+}
+
+func TestRestore_withoutTodayOfOneFile(t *testing.T) {
+	var told []string
+	part := func(name string) sqlitestore.File {
+		f := file(name, people...)
+		f.Parts[0].Restored = func(_ context.Context, today, _ *sqlitestore.Tx) error {
+			told = append(told, fmt.Sprint(name, " ", today != nil))
+			return nil
+		}
+		return f
+	}
+	c := config(t, part("accounts"), part("app"))
+	s := create(t, c)
+	dir := t.TempDir()
+	var both []sqlitestore.Restoring
+	for _, n := range []string{"accounts", "app"} {
+		to := filepath.Join(dir, n)
+		if err := db(t, s, n).Backup(t.Context(), to); err != nil {
+			t.Fatal(err)
+		}
+		both = append(both, sqlitestore.Restoring{File: n, Backup: to, WithoutToday: true})
+	}
+	closed(t, s)
+	if err := os.WriteFile(filepath.Join(c.Dir, "app.db"), []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Restore(t.Context(), c, both...); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(told) != "[accounts true app false]" {
+		t.Errorf("the parts were told %v, want today's file of the one that can be read", told)
 	}
 }
 

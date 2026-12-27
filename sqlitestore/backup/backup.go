@@ -76,7 +76,6 @@ type Backups struct {
 	born time.Time
 
 	mu     sync.Mutex
-	looked bool // at the folder
 	gone   bool
 	warned bool
 	files  map[string]FileState
@@ -127,7 +126,9 @@ func (b *Backups) keep(file string) Keep {
 // hour later. Ask again at least once an hour, since a person can change the hour
 // and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
-	b.first(ctx)
+	if err := b.refresh(ctx); err != nil {
+		b.c.Logger.Warn("backup.folder.unreadable", "error", err)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	zone := now.Location()
@@ -189,7 +190,6 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 		return nil, err
 	}
 	defer func() { <-b.turn }()
-	b.first(ctx)
 	dir, err := b.folder(true)
 	var have []Backup
 	if err == nil {
@@ -199,6 +199,7 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 		b.note(ctx, "", Backup{}, err)
 		return nil, err
 	}
+	b.stand(have)
 	run := time.Now().UTC().Truncate(time.Second)
 	for _, f := range files {
 		if why == Nightly && b.done(f.Name, run) {

@@ -338,8 +338,9 @@ func (d *DB) Check(ctx context.Context) ([]string, error) {
 type Restoring struct {
 	File   string
 	Backup string
-	// WithoutToday goes on after [ErrToday]. Then nothing of today is kept: keys,
-	// and whatever [Part.Restored] would take over. A person decides that.
+	// WithoutToday goes on after [ErrToday]. Then nothing of a file of today that
+	// cannot be read is kept: keys, and whatever [Part.Restored] would take over. A
+	// person decides that. Of one that can be read it is kept all the same.
 	WithoutToday bool
 }
 
@@ -398,6 +399,7 @@ type incoming struct {
 	backup *os.File
 	as     changed
 	known  bool  // the parts can read today's file
+	goOn   bool  // without it, when that turns out to be wrong
 	need   int64 // room for it and for the copy of today's
 }
 
@@ -421,7 +423,7 @@ func (s *Set) receive(ctx context.Context, r Restoring) (*incoming, error) {
 	if why != nil && !r.WithoutToday {
 		return nil, fmt.Errorf("%w: %w", ErrToday, why)
 	}
-	x := &incoming{file: s.c.Files[i], as: changed{Name: r.File, New: !here, Bad: bad != nil}, known: !r.WithoutToday}
+	x := &incoming{file: s.c.Files[i], as: changed{Name: r.File, New: !here, Bad: bad != nil}, known: here && why == nil, goOn: r.WithoutToday}
 	if x.backup, err = os.Open(r.Backup); err != nil {
 		return nil, plain(err)
 	}
@@ -465,15 +467,15 @@ func (s *Set) bringIn(ctx context.Context, x *incoming) error {
 		func() error { return put(x.backup, p) },
 		func() error { return emptyLog(walOf(p)) },
 		func() error { return syncPath(s.c.Dir) },
-		func() error { return s.takeOver(ctx, x.file, today, x.known) },
+		func() error { return s.takeOver(ctx, x, today) },
 		func() error { return syncPath(p) },
 	)
 }
 
 // takeOver makes a restored file one of this version, with today's file at hand.
-// known is set when the parts can read that one.
-func (s *Set) takeOver(ctx context.Context, f File, today string, known bool) error {
-	before, err := s.numbers(ctx, today, known)
+func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
+	f := x.file
+	before, err := s.numbers(ctx, today, x.known && !x.goOn)
 	if err != nil {
 		return err
 	}
@@ -495,10 +497,35 @@ func (s *Set) takeOver(ctx context.Context, f File, today string, known bool) er
 			func() error { return s.run(ctx, c, f, h, false) },
 			func() error { return raise(ctx, c, before) }, // and tables
 			func() error { return refill(ctx, c) },
-			func() error { return s.hooks(ctx, c, f, today, known, func(p Part) hook { return p.Restored }) },
+			func() error { return stayWith(ctx, c, today) },
+			func() error {
+				of := func(p Part) hook { return p.Restored }
+				err := s.hooks(ctx, c, f, today, x.known, of)
+				if x.goOn && errors.Is(err, ErrToday) { // damaged further in
+					err = s.hooks(ctx, c, f, "", false, of)
+				}
+				return err
+			},
 			func() error { return c.settle(ctx) },
 		)
 	})
+}
+
+// stayWith gives a restored file the identity of the one whose place it takes. A
+// second machine that begins with a backup of the first is another store. Where
+// there is no file of today, the backup goes on as the store it was.
+func stayWith(ctx context.Context, c *conn, today string) error {
+	if today == "" {
+		return nil
+	}
+	var id string
+	err := with(ctx, today, reading, func(old *conn) error {
+		return old.QueryRowContext(ctx, "select id from sqlitestore_store").Scan(&id)
+	})
+	if err != nil {
+		return nil //nolint:nilerr // then it goes on as the backup's too
+	}
+	return c.do(ctx, "update sqlitestore_store set id = ?", id)
 }
 
 // refill makes the index of every search table again from the text it is over.

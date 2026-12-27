@@ -68,7 +68,7 @@ Backups of one run have the same `Made` and belong together. `Restore` takes one
 | `sqlitestore.ErrToday` | what only today's file has would be lost, such as keys | asks a person, and sets `WithoutToday` |
 | `sqlitestore.ErrNewer` | a newer version of your app made it | says which version |
 
-Then tell the person what they have to give again: the secrets that [Settings](settings.md) calls `again`, and those of your own tables.
+A restore replaces everything since the backup. Let only an admin start it, say what will be gone, and ask for a fresh sign-in first. Then tell the person what they have to give again: the secrets that [Settings](settings.md) calls `again`, and those of your own tables.
 
 Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
 

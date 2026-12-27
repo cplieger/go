@@ -149,7 +149,7 @@ type report struct {
 	said []string
 }
 
-func (r *report) Helper()                        {}
+func (*report) Helper()                          {}
 func (r *report) Errorf(format string, a ...any) { r.said = append(r.said, fmt.Sprintf(format, a...)) }
 func (r *report) Fatalf(format string, a ...any) { r.Errorf(format, a...); runtime.Goexit() }
 

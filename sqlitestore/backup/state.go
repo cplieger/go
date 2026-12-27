@@ -69,26 +69,16 @@ func (b *Backups) State(now time.Time) State {
 	return s
 }
 
-// first looks at the folder once.
-func (b *Backups) first(ctx context.Context) {
-	b.mu.Lock()
-	looked := b.looked
-	b.mu.Unlock()
-	if looked {
-		return
-	}
-	if err := b.refresh(ctx); err != nil {
-		b.c.Logger.Warn("backup.folder.unreadable", "error", err)
-	}
-}
-
-// refresh works out from the folder when the last good backups were made.
+// refresh works out from the folder when the last good backups were made. A person
+// can have removed some, or brought others.
 func (b *Backups) refresh(ctx context.Context) error {
 	f, err := b.List(ctx)
-	files := b.standing(f.Backups)
+	if err == nil {
+		b.stand(f.Backups)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.files, b.looked, b.gone = files, true, errors.Is(err, ErrFolderGone)
+	b.gone = errors.Is(err, ErrFolderGone)
 	if err == nil && !b.warned {
 		if reach, e := filesafe.CheckDataDir(f.Dir); e == nil && reach != nil {
 			b.warned = true
@@ -96,6 +86,19 @@ func (b *Backups) refresh(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// stand takes over how the files stand, and keeps when the last try has failed.
+func (b *Backups) stand(all []Backup) {
+	files := b.standing(all)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for name, s := range b.files {
+		x := files[name]
+		x.LastFailed = s.LastFailed
+		files[name] = x
+	}
+	b.files = files
 }
 
 // standing is how each file stands by the backups of its own store.
