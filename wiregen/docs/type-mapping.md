@@ -101,6 +101,17 @@ export const ENUM_VALUES = {
 
 A types file with no enum has no `ENUM_VALUES`.
 
+### An enum whose values will grow
+
+A type whose `Open() bool` answers true beside its `Values` is an open enum: an answer may carry a value the list lacks, which a later server added, and a request may not ([httpwire's rule](https://github.com/cplieger/go/blob/dev/httpwire/docs/binder.md)). It needs a `Bytes` method, which bounds such a value. A new value in it raises only the second number of the API's version.
+
+- The types file exports `WhyListed`, the listed values, and `Why`, which is `WhyListed | (string & {})`: any string, while an editor still offers the listed ones. An answer's member is a `Why` and a request's a `WhyListed`.
+- The decoder reads any text within the bounds. Show a value outside `ENUM_VALUES.Why` as it is, for example with the word "unknown" beside it, and never treat it as one of the others.
+- The document states an answer's list as `x-extensible-enum` with the bounds, and a request's as `enum`.
+- The arbitrary of an answer also draws one value the list lacks, so a page's test meets one. A request's draws the listed values alone.
+
+A list that a page decides by, such as a job's state, declares no `Open`.
+
 ## Bounds
 
 A type can declare its own limits through the methods httpwire's binder reads: on its value, with exactly the signature below (a Go alias of a result type matches), declared on the type or promoted through embedded values alone. Each body is one `return` of constants, which wiregen reads from source without running the code, and the server's binder calls the same methods, so each limit has one source. A method of one of these names with another signature, such as a `flag.Value`'s `Set(string) error` or a `Bytes() []byte`, is no bound.

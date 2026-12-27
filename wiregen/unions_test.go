@@ -279,7 +279,7 @@ func TestUnion_PayloadTypes(t *testing.T) {
 
 func TestUnion_PayloadOpenAPI(t *testing.T) {
 	r := commandReg()
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 	doc := mustGen(t, r.openapiFile)
 	// omitempty drops a nil payload, but a payload holding the bytes null is
 	// still written as null, so even the response component is nullable.
@@ -454,7 +454,7 @@ func TestUnion_PayloadNilWritesNull(t *testing.T) {
 				Payload:      "payload",
 				PayloadTypes: map[string]wiregen.Type{"create": wiregen.TypeRef[unions.CreateChat]()},
 			}}
-			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
+			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 			doc := mustGen(t, r.openapiFile)
 			body, err := json.Marshal(tc.value)
 			if err != nil {

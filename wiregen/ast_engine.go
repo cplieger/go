@@ -285,8 +285,7 @@ func (e *astEngine) refuseBySide(used map[Type]map[direction]bool) {
 // in: those it is reached in from the endpoints' bodies, events and the
 // error envelope's fields, then the response form of every other type that
 // is not only an endpoint's parameters, which become parameters instead.
-// The envelope itself gets no component: each error response carries its
-// schema inline. The walk visits every field of each form it emits, so
+// The envelope gets its component with the error responses (sharesEnvelope). The walk visits every field of each form it emits, so
 // every $ref resolves.
 func (e *astEngine) usedDirections() map[Type]map[direction]bool {
 	used := map[Type]map[direction]bool{}
@@ -642,12 +641,12 @@ func (e *astEngine) discoverEnums() error {
 	g := e.gen
 	var errs []error
 	for _, ref := range g.Enums {
-		values, consts, err := e.enumMembers(ref)
+		def, err := e.enumMembers(ref)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("wiregen: enum %s.%s: %w", ref.Type.PkgPath, ref.Type.Name, err))
 			continue
 		}
-		g.enums[ref.Type.named()] = enumDef{values: values, consts: consts}
+		g.enums[ref.Type.named()] = def
 	}
 	return errors.Join(errs...)
 }
@@ -678,48 +677,55 @@ func enumValues(wt Type) ([]string, error) {
 // enumMembers returns ref's members, its Values, and the Go constants of
 // exactly ref's type in its package whose wire names, each its value or
 // the name ref.Wire gives it, are among them, in declaration order.
-func (e *astEngine) enumMembers(ref EnumRef) (values, consts []string, err error) {
+func (e *astEngine) enumMembers(ref EnumRef) (def enumDef, err error) {
 	pkg := e.pkgs[ref.Type.PkgPath]
 	if pkg == nil || pkg.Types == nil {
-		return nil, nil, errors.New("package not loaded")
+		return def, errors.New("package not loaded")
 	}
 	t, err := e.enumType(pkg, ref.Type)
 	if err != nil {
-		return nil, nil, err
+		return def, err
 	}
 	if kindErr := checkEnumKind(ref, t); kindErr != nil {
-		return nil, nil, kindErr
+		return def, kindErr
 	}
 	var generic []string
 	for _, d := range genericDeclarations(t, valueNames) {
 		generic = append(generic, d.why())
 	}
 	if len(generic) > 0 {
-		return nil, nil, errors.New(strings.Join(generic, "; "))
+		return def, errors.New(strings.Join(generic, "; "))
 	}
 	if _, cases := closedSets(t); cases != nil {
-		return nil, nil, errors.New("declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds a union to, and wiregen refuses it on an enum; drop Cases, or declare the union on a struct type of its own")
+		return def, errors.New("declares Cases() (string, map[string]reflect.Type), the cases httpwire's binder holds a union to, and wiregen refuses it on an enum; drop Cases, or declare the union on a struct type of its own")
 	}
-	if values, err = enumValues(ref.Type); err != nil {
-		return nil, nil, err
+	if def.values, err = enumValues(ref.Type); err != nil {
+		return def, err
 	}
-	if why := e.enumRules(t, values); len(why) > 0 {
-		return nil, nil, errors.New(strings.Join(why, "; "))
+	b, why := e.enumRules(t, def.values)
+	if len(why) > 0 {
+		return def, errors.New(strings.Join(why, "; "))
 	}
-	consts, err = memberNames(ref, typedConsts(pkg, t), values)
-	return values, consts, err
+	if def.open = httpwire.EnumOpen(ref.Type.rt); def.open {
+		if b == nil || b.maxBytes == 0 {
+			return def, errors.New("has Open and no Bytes, which bounds a value its Values lacks; declare Bytes")
+		}
+		def.bounds = b
+	}
+	def.consts, err = memberNames(ref, typedConsts(pkg, t), def.values)
+	return def, err
 }
 
 // enumRules says why enum type t, whose members values lists, declares a
 // rule its text does not take, or lists a member its Bytes refuses or that
 // is no UTF-8 text, as httpwire's binder holds an answer's text. Each member
-// is named by its position, never its value.
-func (e *astEngine) enumRules(t types.Type, values []string) []string {
+// is named by its position, never its value. It answers t's bounds too.
+func (e *astEngine) enumRules(t types.Type, values []string) (b *bounds, why []string) {
 	n, ok := types.Unalias(t).(*types.Named)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	b, why := e.declaredBounds(n, crossText, false)
+	b, why = e.declaredBounds(n, crossText, false)
 	for i, v := range values {
 		switch {
 		case !utf8.ValidString(v):
@@ -728,7 +734,7 @@ func (e *astEngine) enumRules(t types.Type, values []string) []string {
 			why = append(why, fmt.Sprintf("has Values listing a member at position %d of %d bytes, outside its Bytes %d to %d", i, len(v), b.minBytes, b.maxBytes))
 		}
 	}
-	return why
+	return b, why
 }
 
 // enumType is the type wt names in pkg: a declared type, or an
@@ -999,9 +1005,9 @@ const (
 	roleHeaders = "Headers"
 )
 
-// checkURLArguments refuses an endpoint whose Params or Query type is a union
-// or a map: URL arguments are a plain struct's fields, which the client's
-// arguments and the document's parameters both read.
+// checkURLArguments refuses an endpoint whose Params or Query type is a map:
+// URL arguments are a plain struct's fields, which the client's arguments and
+// the document's parameters both read. Derive refuses a union there.
 func (e *astEngine) checkURLArguments() error {
 	for i := range e.gen.endpoints {
 		ep := &e.gen.endpoints[i]
@@ -1012,10 +1018,7 @@ func (e *astEngine) checkURLArguments() error {
 			if a.wt == (Type{}) {
 				continue
 			}
-			switch ti := e.byType[a.wt.named()]; {
-			case ti.Union != nil:
-				return fmt.Errorf("wiregen: endpoint %s %s type %s is a union; URL arguments are a plain struct's fields", ep.Name, a.role, a.wt.Name)
-			case ti.Map != nil:
+			if e.byType[a.wt.named()].Map != nil {
 				return fmt.Errorf("wiregen: endpoint %s %s type %s is a map; URL arguments are a plain struct's fields", ep.Name, a.role, a.wt.Name)
 			}
 		}
@@ -1653,8 +1656,13 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	}
 	if b != nil && b.unique {
 		b.members = e.setMembers(fi.Elem)
-		if b.hasCount && b.members > 0 && int64(b.minItems) > b.members {
-			why = append(why, fmt.Sprintf("declares Count of at least %d items over a set whose members take %d values, so no value fills it", b.minItems, b.members))
+		members := b.members
+		if elem := fi.Elem; elem != nil && elem.Kind == kindEnum {
+			// Whoever fills it has the listed values alone, of an open enum too.
+			members = int64(len(e.gen.enums[elem.Ref].values))
+		}
+		if b.hasCount && members > 0 && int64(b.minItems) > members {
+			why = append(why, fmt.Sprintf("declares Count of at least %d items over a set whose members take %d values, so no value fills it", b.minItems, members))
 		}
 	}
 	for _, w := range why {
@@ -1663,8 +1671,8 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 }
 
 // setMembers is the number of distinct values set member elem can take: a
-// bool's two, a registered enum's members, an integer's checked range, or
-// the texts within a string's Bytes counted to at most 2^53 - 1, which no
+// bool's two, a registered enum's values, an integer's checked range, or
+// the texts within a string's or an open enum's Bytes, at most 2^53 - 1, which no
 // Count passes; 0 for a member no set takes (setMembersRefusal).
 func (e *astEngine) setMembers(elem *fieldInfo) int64 {
 	if elem == nil || elem.Ptrs > 0 || elem.Null {
@@ -1674,7 +1682,11 @@ func (e *astEngine) setMembers(elem *fieldInfo) int64 {
 	case kindBool:
 		return 2
 	case kindEnum:
-		return int64(len(e.gen.enums[elem.Ref].values))
+		def := e.gen.enums[elem.Ref]
+		if def.open {
+			return utf8Texts(def.bounds.minBytes, def.bounds.maxBytes)
+		}
+		return int64(len(def.values))
 	case kindInt, kindUint:
 		c := elem.checkedBounds()
 		if span := c.max - c.min; span >= 0 && span < math.MaxInt64 {
@@ -1928,7 +1940,7 @@ var (
 )
 
 func readNames(codecs ...[]jsonshape.Method) map[string]bool {
-	names := map[string]bool{methodValues: true, methodCases: true, "Pattern": true}
+	names := map[string]bool{methodValues: true, methodOpen: true, methodCases: true, "Pattern": true}
 	for _, m := range ruleMethods {
 		names[m.name] = true
 	}

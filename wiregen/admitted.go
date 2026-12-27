@@ -36,7 +36,7 @@ func (r *Registry) render(ctx context.Context, opts []Option) (*generator, []gen
 		return nil, nil, err
 	}
 	g, _, client, err := r.renderPass(ctx, slices.Concat(opts, []Option{func(o *options) {
-		o.pass, o.wire, o.admittedOnly = passClient, doc.wireVersion, doc.admittedOnly(engine)
+		o.pass, o.admittedOnly = passClient, doc.admittedOnly(engine)
 	}}))
 	if err != nil {
 		return nil, nil, err

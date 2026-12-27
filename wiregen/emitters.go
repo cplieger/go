@@ -36,12 +36,35 @@ func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
 	emitStructInterfaces(w, engine)
 }
 
+// listedName is the TS type of the values an open enum lists, which is all a
+// request may send.
+func listedName(enum string) string { return enum + "Listed" }
+
+// answerForm is f as an answer carries it: an open enum is text within its
+// bounds, any other value f itself.
+func (g *generator) answerForm(f *fieldInfo) *fieldInfo {
+	if f.Kind != kindEnum || !g.enums[f.Ref].open {
+		return f
+	}
+	text := *f
+	text.Kind, text.TSType, text.Bounds = kindString, tsString, g.enums[f.Ref].bounds
+	return &text
+}
+
 // emitEnumTypes writes the `export type X = "a" | "b";` string-union aliases,
 // then ENUM_VALUES listing each one's values, sorted by name.
 func (g *generator) emitEnumTypes(w *strings.Builder) {
 	enums := g.sortedEnums()
 	for _, wt := range enums {
-		w.WriteString("export type " + g.names[wt] + " = ")
+		name := g.names[wt]
+		if g.enums[wt].open {
+			w.WriteString("/** The values " + name + " lists. An answer may carry another one, which a later server added: show it as it is. */\n")
+			w.WriteString("export type " + listedName(name) + " = ")
+			writeQuoted(w, g.enums[wt].values, " | ")
+			w.WriteString(";\n\nexport type " + name + " = " + listedName(name) + " | (string & {});\n\n")
+			continue
+		}
+		w.WriteString("export type " + name + " = ")
 		writeQuoted(w, g.enums[wt].values, " | ")
 		w.WriteString(";\n\n")
 	}
@@ -304,6 +327,7 @@ func (g *generator) emitFieldDecodes(w *strings.Builder, outType, lead string, f
 // reqExpr decodes f's present value; a required nullable f keeps null, which
 // no bound check sees.
 func (g *generator) reqExpr(f *fieldInfo, path string, used *usedIdents) string {
+	f = g.answerForm(f)
 	wn := tsStringLiteral(f.WireName)
 	decode := f.checkedBounds().validatorCheck(g.reqDecode(f, path, used), "\""+path+"."+wn+"\"", used)
 	if f.nullable() && !f.optional() {
@@ -419,6 +443,7 @@ func (g *generator) emitOptionalField(w *strings.Builder, f *fieldInfo, path str
 // object carrying the real wire name, so its error messages locate the actual
 // field (decodeArray prefixes the element's index and decodeRecord [*]).
 func (g *generator) elemDecoderExpr(elem *fieldInfo, wn, path string, used *usedIdents) string {
+	elem = g.answerForm(elem)
 	dec := g.elemDecode(elem, wn, path, used)
 	if b := elem.checkedBounds(); b != nil {
 		dec = "(v) => " + b.validatorCheck("("+dec+")(v)", "\""+path+"."+wn+"\"", used)
@@ -696,11 +721,44 @@ func (g *generator) emitEnumArbitraries(w *strings.Builder) {
 			}
 			w.WriteString("\"" + tsStringLiteral(v) + "\"")
 		}
+		if def.open {
+			w.WriteString(", \"" + tsStringLiteral(def.unlisted()) + "\"")
+		}
 		w.WriteString(");\n")
 	}
 	if emitted > 0 {
 		w.WriteString("\n")
 	}
+}
+
+// arbEnum draws a value of f's enum: any it lists and, in an answer, one an
+// open enum lacks.
+func (g *generator) arbEnum(f *fieldInfo, in *inputs) string {
+	if def := g.enums[f.Ref]; in != nil && def.open {
+		return "fc.constantFrom(" + def.listed() + ")"
+	}
+	return arbName(f.RefName)
+}
+
+// listed is an open enum's listed values as TypeScript literals, which a
+// request's draws are typed by.
+func (d *enumDef) listed() string {
+	quoted := make([]string, len(d.values))
+	for i, v := range d.values {
+		quoted[i] = "\"" + tsStringLiteral(v) + "\" as const"
+	}
+	return strings.Join(quoted, ", ")
+}
+
+// unlisted is a value an open enum's bounds take and its list lacks, or a
+// listed one where every text within the bounds is listed.
+func (d *enumDef) unlisted() string {
+	for n := max(d.bounds.minBytes, 1); n <= min(d.bounds.maxBytes, 64); n++ {
+		if v := strings.Repeat("z", n); !slices.Contains(d.values, v) {
+			return v
+		}
+	}
+	return d.values[0]
 }
 
 // emitTypeArbitraries writes every model entry inside one fc.letrec, then
@@ -937,7 +995,7 @@ func (g *generator) arbElemValue(f *fieldInfo, in *inputs) string {
 	case kindStruct:
 		return "tie(\"" + refName(f, in) + "\")"
 	case kindEnum:
-		return arbName(f.RefName)
+		return g.arbEnum(f, in)
 	case kindBytes:
 		return arbBase64
 	case kindRaw:
@@ -999,12 +1057,19 @@ func (g *generator) arbSet(f *fieldInfo, in *inputs) string {
 	case kindBool:
 		return "fc.subarray([false, true], " + lengths + ")"
 	case kindEnum:
-		values := g.enums[elem.Ref].values
+		def := g.enums[elem.Ref]
+		if def.open && in != nil {
+			return fmt.Sprintf("fc.subarray([%s], { minLength: %d, maxLength: %d })", def.listed(), lo, min(hi, len(def.values)))
+		}
+		values := def.values
+		if def.open && !slices.Contains(values, def.unlisted()) {
+			values = append(slices.Clip(values), def.unlisted())
+		}
 		quoted := make([]string, len(values))
 		for i, v := range values {
 			quoted[i] = "\"" + tsStringLiteral(v) + "\""
 		}
-		return "fc.subarray<" + elem.RefName + ">([" + strings.Join(quoted, ", ") + "], " + lengths + ")"
+		return fmt.Sprintf("fc.subarray<%s>([%s], { minLength: %d, maxLength: %d })", elem.RefName, strings.Join(quoted, ", "), lo, min(hi, len(values)))
 	case kindString:
 		g.useArbHelper(arbHelperUnrank)
 		least := 0
@@ -1123,7 +1188,8 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 
 // generateEvents writes the events module: the EventFrame union of every
 // event's name and data, EVENT_DECODERS with one decoder per name, and
-// decodeEventFrame, which decodes one frame and throws on an unknown name.
+// decodeEventFrame, which decodes one frame and answers undefined for a name
+// this client does not know, as a later server may send one.
 func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString(headerComment)
 	events := g.Events
@@ -1150,13 +1216,13 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	}
 	w.WriteString("};\n\n")
 
-	w.WriteString("export function decodeEventFrame(event: string, data: unknown): EventFrame {\n")
+	w.WriteString("export function decodeEventFrame(event: string, data: unknown): EventFrame | undefined {\n")
 	w.WriteString("  switch (event) {\n")
 	for _, ev := range events {
 		lit := "\"" + tsStringLiteral(ev.Name) + "\""
 		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + decoderName(g.nameOfType(ev.Data)) + "(data) };\n")
 	}
-	w.WriteString("    default:\n      throw new globalThis.TypeError(\"$.event: unknown event name\");\n")
+	w.WriteString("    default:\n      return undefined;\n")
 	w.WriteString("  }\n")
 	w.WriteString("}\n")
 }

@@ -30,7 +30,7 @@ func TestReadsHTTPWireFacts(t *testing.T) {
 	t.Run("x-feed on a Feed row of another name", func(t *testing.T) {
 		d := derivedTable(t, renameRow("events.stream", "changes.stream"))
 		feed := operationOf(tableDoc(t, d), rowNamed(t, d, "changes.stream"))["x-feed"]
-		if want := jsonOf(t, map[string]any{"version": feedwire.Version}); jsonOf(t, feed) != want {
+		if want := jsonOf(t, map[string]any{"version": feedwire.Version, "kinds": map[string]string{"notes": "store"}, "logged": []string{"store"}}); jsonOf(t, feed) != want {
 			t.Errorf("changes.stream's x-feed = %v, want %s", feed, want)
 		}
 	})

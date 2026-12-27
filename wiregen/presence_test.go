@@ -15,7 +15,7 @@ func presenceReg() *testRegistry {
 		wiregen.TypeRef[presence.Wire](), wiregen.TypeRef[presence.Inner](),
 		wiregen.TypeRef[presence.Inherited](), wiregen.TypeRef[presence.ProtoReq](),
 	}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "presence", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "presence"}
 	return r
 }
 
@@ -157,7 +157,7 @@ func nullableReg() *testRegistry {
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[presence.Nullable](), wiregen.TypeRef[presence.Inner](), wiregen.TypeRef[presence.Node](),
 	}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "nullable", Version: "0"}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "nullable"}
 	return r
 }
 

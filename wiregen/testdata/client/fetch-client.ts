@@ -6,7 +6,7 @@
 // is decoded, and a JSON 4xx or 5xx envelope is http or refused by the row's
 // union.
 
-import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
+import { apiVersionServes, decodeEnvelope, parseApiVersion, type ErrorEnvelope } from "@cplieger/httpwire";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -172,7 +172,7 @@ function malformed(spec: StorableSpec): boolean {
   const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
   return (
     typeof spec.wire !== "string" ||
-    !WIRE.test(spec.wire) ||
+    parseApiVersion(spec.wire) === undefined ||
     shapes.some(([s]) => !/^2\d\d$/.test(s)) ||
     (spec.ifNoneMatch !== undefined && spec.method !== "GET") ||
     (spec.replay !== undefined &&
@@ -254,10 +254,9 @@ export interface NotModified {
 let send: typeof fetch = globalThis.fetch;
 let hooks: Hooks = {};
 
-/** The Wire-Version of each well-formed answer that differed from its spec's wire, oldest first. */
+/** The Wire-Version of each answer whose version does not serve its spec's wire, oldest first. */
 export const wireChanges: string[] = [];
 
-const WIRE = /^[0-9a-f]{16}$/;
 const JSON_TYPE = "application/json";
 // RFC 9110 section 5.6.7's IMF-fixdate, the HTTP-date form a sender generates.
 const IMF_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
@@ -457,17 +456,19 @@ async function judge<T, E extends string>(
         : { ok: false, failure: src, status: 0, sent: true };
     }
   };
-  // Two Wire-Version fields reach a script as "a, b", which WIRE refuses.
+  // Two Wire-Version fields reach a script as "a, b", which is no version.
   const wire = headers.get("Wire-Version");
-  const known = wire !== null && WIRE.test(wire);
-  if (known && wire !== sentWire) {
+  const server = parseApiVersion(wire ?? "");
+  const built = parseApiVersion(sentWire);
+  const serves = server !== undefined && built !== undefined && apiVersionServes(server, built);
+  if (wire !== null && server !== undefined && !serves) {
     wireChanges.push(wire);
     report(() => hooks.onWireChanged?.(wire));
   }
-  if (!known || (!isRead(method) && wire !== sentWire)) {
+  if (server === undefined || (!isRead(method) && !serves)) {
     // Rule 4's exception: the binder answers wire_mismatch before any
     // handler under every version, so that 409 is the API's own.
-    if (known && status === 409 && essence(headers.get("Content-Type")) === JSON_TYPE) {
+    if (server !== undefined && status === 409 && essence(headers.get("Content-Type")) === JSON_TYPE) {
       const body = await read();
       if (!(body instanceof ArrayBuffer)) {
         return body;
