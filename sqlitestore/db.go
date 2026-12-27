@@ -55,7 +55,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if here, err := exists(p); err != nil {
 		return nil, err
 	} else if !here {
-		return nil, ErrMissing
+		return nil, gone(p)
 	}
 	mark, err := s.usable(f.Name, p)
 	if err != nil {
@@ -81,6 +81,18 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 		return nil, errors.Join(err, d.shut(context.WithoutCancel(ctx)))
 	}
 	return d, nil
+}
+
+// gone says whether a missing file has left its log.
+func gone(p string) error {
+	st, err := os.Stat(walOf(p))
+	if err == nil && st.Size() > 0 {
+		return fmt.Errorf("%w: %w", ErrMissing, ErrLogAlone)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return plain(err)
+	}
+	return ErrMissing
 }
 
 // usable looks at the mark in the file before SQLite does.

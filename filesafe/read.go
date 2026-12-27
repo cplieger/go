@@ -24,7 +24,7 @@ func saturateAdd(a, b int64) int64 {
 // checked before the open and the read. The open does not block on a FIFO,
 // and a non-regular file is ErrNotRegular. It follows symlinks
 // (ReadBoundedInRoot confines the lookup) and judges no owner: read a key or
-// credential file as docs/file-modes.md says under "Key material and data".
+// credential file with ReadPrivate.
 func ReadBounded(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
 	cleanPath, err := validateAbsClean(path)
 	if err != nil {

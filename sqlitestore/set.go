@@ -196,13 +196,28 @@ func Open(ctx context.Context, c Config) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.openAll(ctx); err == nil && !slices.ContainsFunc(c.Files, func(f File) bool { return !errors.Is(s.errs[f.Name], ErrMissing) }) {
-		err = ErrMissing
+	if err = s.openAll(ctx); err == nil {
+		err = s.nothing()
 	}
 	if err == nil {
 		err = s.update(ctx)
 	}
 	return s.orClose(ctx, err)
+}
+
+// nothing says whether every file is missing.
+func (s *Set) nothing() error {
+	none := ErrMissing
+	for _, f := range s.c.Files {
+		err := s.errs[f.Name]
+		if !errors.Is(err, ErrMissing) {
+			return nil
+		}
+		if errors.Is(err, ErrLogAlone) {
+			none = fmt.Errorf("sqlitestore: %s: %w", f.Name, err)
+		}
+	}
+	return none
 }
 
 func (s *Set) orClose(ctx context.Context, err error) (*Set, error) {
@@ -244,7 +259,7 @@ func (s *Set) update(ctx context.Context) error {
 		switch {
 		case d != nil && d.behind:
 			files = append(files, changed{Name: f.Name})
-		case errors.Is(s.errs[f.Name], ErrMissing) && !s.listed(f.Name):
+		case errors.Is(s.errs[f.Name], ErrMissing) && !errors.Is(s.errs[f.Name], ErrLogAlone) && !s.listed(f.Name):
 			files = append(files, changed{Name: f.Name, New: true})
 		}
 	}
@@ -270,11 +285,11 @@ func (s *Set) update(ctx context.Context) error {
 }
 
 // together says whether every file can have its part in an update. Without one of
-// another version, one that opens a moment later, or one that a person has still to
-// confirm, there would be no way back for all of them.
+// another version, one that opens a moment later, or one that a person can still
+// confirm or put back, there would be no way back for all of them.
 func (s *Set) together() error {
 	for name, err := range s.errs {
-		if !lost(err) || errors.Is(err, ErrCopied) || errors.Is(err, ErrLogMissing) {
+		if !lost(err) || errors.Is(err, ErrCopied) || errors.Is(err, ErrLogMissing) || errors.Is(err, ErrLogAlone) {
 			return fmt.Errorf("sqlitestore: nothing is updated because of %q: %w", name, err)
 		}
 	}

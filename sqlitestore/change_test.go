@@ -828,6 +828,58 @@ func TestBack_stateStaysAsItWas(t *testing.T) {
 	}
 }
 
+// Somebody has moved the file away after the app was cut off. The newest saves are only
+// in the log, and nothing may remove it but a person who says so.
+func TestRestore_logThatIsStillThere(t *testing.T) {
+	c := config(t, file("app", people...))
+	b := backupOf(t, c, "a", create)
+	s := open(t, c)
+	if err := add(db(t, s, "app"), "only in the log"); err != nil {
+		t.Fatal(err)
+	}
+	cut := copyRunning(t, c, "app.db-wal")
+	closed(t, s)
+	want := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, sqlitestore.ErrLogAlone) {
+			t.Errorf("%s error = %v, want %v", what, err, sqlitestore.ErrLogAlone)
+		}
+		if st, err := os.Stat(filepath.Join(cut.Dir, "app.db-wal")); err != nil || st.Size() == 0 {
+			t.Fatalf("after %s the log is gone: %v", what, err)
+		}
+	}
+	_, err := sqlitestore.Open(t.Context(), cut)
+	want("Open()", err)
+	from := sqlitestore.Restoring{File: "app", Backup: b}
+	err = sqlitestore.Restore(t.Context(), cut, from)
+	if !errors.Is(err, sqlitestore.ErrToday) {
+		t.Errorf("Restore() error = %v, want %v", err, sqlitestore.ErrToday)
+	}
+	want("Restore()", err)
+	from.WithoutToday = true
+	if err := sqlitestore.Restore(t.Context(), cut, from); err != nil {
+		t.Fatal(err)
+	}
+	holdsNow(t, cut, "a")
+}
+
+// Without the file that knew of it, a lost one looks like one that never was.
+func TestOpen_logOfAFileNobodyKnows(t *testing.T) {
+	one, two, three := versions(t)
+	closed(t, create(t, two))
+	log := filepath.Join(one.Dir, "chats.db-wal")
+	if err := os.WriteFile(log, []byte("saves"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := sqlitestore.Open(t.Context(), three); !errors.Is(err, sqlitestore.ErrLogAlone) {
+		t.Errorf("Open() = %v, %v, want %v", s, err, sqlitestore.ErrLogAlone)
+	}
+	if got, err := os.ReadFile(log); err != nil || string(got) != "saves" {
+		t.Errorf("the log is %q, %v", got, err)
+	}
+	holdsNow(t, two) // and nothing was updated
+}
+
 // One file is restored, another is well, and the third is lost.
 func TestRestore_oneOfThree(t *testing.T) {
 	_, two, three := versions(t)

@@ -137,7 +137,7 @@ type refBuilder struct {
 // its rendering.
 var (
 	schemaKeywords = []string{
-		kwRef, kwAddlProps, kwAnyOf, kwConst, kwEncoding, kwDefault, kwDiscrim, kwEnum, kwOpenEnum,
+		kwRef, kwAddlProps, kwAnyOf, kwConst, kwEncoding, kwDefault, kwDiscrim, kwEnum, kwOpenEnum, kwOpenUnion, kwOfferHolds,
 		kwFormat, kwItems, "maxItems", kwMaxLength, "maximum", "minItems", kwMinLength, "minimum", kwNot, kwOneOf,
 		kwPattern, kwProperties, "propertyNames", kwRequired, kwType, kwUniqueItems, maxBytesKeyword, minBytesKeyword,
 	}
