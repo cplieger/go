@@ -380,7 +380,7 @@ func TestResolveClientSeesEveryForwardingHeader(t *testing.T) {
 	}
 	for _, peer := range []string{"10.0.0.1:4000", "192.0.2.7:4000"} {
 		for _, name := range []string{
-			"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Real-IP", "Via",
+			"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Forwarded-Ssl", "X-Real-IP", "Via",
 			"CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "Fastly-Client-IP",
 		} {
 			for _, value := range []string{"", "x"} {
@@ -768,7 +768,7 @@ func TestParseForwardingQuotedTokenMatchesUnquoted(t *testing.T) {
 // combination of these peers, headers and trust sets, mapped spellings included.
 func TestClientIPMatchesResolveClient(t *testing.T) {
 	t.Parallel()
-	mappedSet, _ := httpserver.ParseCIDRs([]string{"::ffff:10.0.0.1", "2001:db8:a::1"})
+	mappedSet, _ := httpserver.ParseProxies([]string{"::ffff:10.0.0.1", "2001:db8:a::1"})
 	trustSets := [][]netip.Prefix{
 		nil,
 		{netip.MustParsePrefix("10.0.0.0/8")},

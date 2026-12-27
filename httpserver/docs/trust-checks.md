@@ -4,9 +4,9 @@ This page is for a developer deciding what a request may claim about itself. It 
 
 ## What a refused setting entry tells you
 
-Three functions on this page read a list an operator wrote: `ParseHostSetting` takes `ALLOWED_HOSTS` or another host setting, and `ListenOps` runs it on `OpsConfig.Hosts`, `ParseCIDRs` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one reports a refused entry by where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
+Three functions on this page read a list an operator wrote: `ParseHostSetting` takes `ALLOWED_HOSTS` or another host setting, and `ListenOps` runs it on `OpsConfig.Hosts`, `NewTrustedProxies` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one reports a refused entry by where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
 
-All three count from zero, as a Go index does: `ParseHostSetting` returns indexes into each slice you passed in `HostSettingRefusals`, `ParseCIDRs` returns indexes into the slice you passed, and `NewTokenSet` returns indexes into the slice you passed in `TokenSetRefusals`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2, provided you kept the empty fields and their order, as `SplitHostSetting` does.
+All three count from zero, as a Go index does: `ParseHostSetting` returns indexes into each slice you passed in `HostSettingRefusals`, `NewTrustedProxies` returns indexes into the slice you passed, and `NewTokenSet` returns indexes into the slice you passed in `TokenSetRefusals`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2, provided you kept the empty fields and their order, as `SplitHostSetting` does.
 
 An index addresses the slice you passed and nothing else. If you filtered, reordered or deduplicated entries before parsing, keep your own map back to the line the operator wrote. The parser cannot recover a field that never reached it.
 
@@ -15,7 +15,7 @@ Add one when you write a position for a person to read, so `b` above reads as en
 The guarantee covers these three functions and nothing else this package writes:
 
 - `ParseHostSetting` on `ALLOWED_HOSTS` or another host setting, and the Warn line `ListenOps` logs for `OpsConfig.Hosts`.
-- `ParseCIDRs` on `TRUSTED_PROXIES`.
+- `NewTrustedProxies` on `TRUSTED_PROXIES`.
 - `NewTokenSet` on its credential list.
 
 ## Client IP
@@ -42,26 +42,31 @@ The answer is a `ClientResolution`:
 | --- | --- |
 | `IP` | The client address |
 | `Peer` | The socket peer, unmapped unless it carries a zone, or the zero address when `r.RemoteAddr` is not an IP |
-| `PeerTrusted` | The peer is inside the trusted set, whether or not it forwarded a client. `Forwarded` implies it and `UntrustedForwarding` excludes it |
+| `PeerTrusted` | The peer is inside the trusted set, whether or not it forwarded a client. In a trusted network that is the proxy and every other machine too. `Forwarded` implies it and `UntrustedForwarding` excludes it |
 | `Forwarded` | `IP` came from `X-Forwarded-For` sent by a trusted peer. When false, `IP` is the peer |
-| `ForwardingSeen` | The request carried a header a proxy writes, an empty one too, whoever sent it: `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Proto`, `X-Real-IP`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `X-Client-IP` or `Fastly-Client-IP` |
+| `ForwardingSeen` | The request carried a header a proxy writes, an empty one too, whoever sent it: `Forwarded`, any `X-Forwarded-` header, `X-Real-IP`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `X-Client-IP` or `Fastly-Client-IP`. False proves nothing: nginx adds no header by default, and a TCP tunnel never does |
 | `UntrustedForwarding` | A peer outside the trusted set sent a `Forwarded`, `X-Forwarded-For` or `X-Real-IP` holding at least one non-empty entry, which was ignored |
 | `IgnoredPublic` | One of those ignored headers named a public address, as `go/ssrf`'s `IsPublicAddr` judges one: globally routable unicast, so private (RFC 1918, RFC 4193), shared (RFC 6598), loopback, link-local and documentation addresses are not public |
 | `ForwardedHTTPS` | A trusted peer sent exactly one `X-Forwarded-Proto` field holding the one token `https`, in any ASCII case. A list such as `https, http`, a repeated field, an empty value or an untrusted peer reads as plain, and `Forwarded: proto=` is not read. A listed proxy must overwrite the client's field, as Caddy does, not append to it |
 
-Use it to decide whether a request is local. Take a caller for a direct one only when `ForwardingSeen` is false. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` tells that proxy apart from a direct client, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
+Use it to decide whether a request is local. Never take a caller for a direct one when `ForwardingSeen` is true. When it is false, still ask [`ForwarderCheck`](#forwarders-in-front-of-the-host) or for a token before you give a first caller an account. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` marks the machines whose headers you may believe, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
 
 For `IgnoredPublic`, an `X-Forwarded-For` or `X-Real-IP` entry names an address even when quoted, bracketed or followed by a port. A `Forwarded` element counts only when it follows RFC 7239 exactly. Its `name=value` pairs are joined by `;` with no spaces, and each name appears once. A `for` value with a port or an IPv6 address must be in quotes.
 
 `ClientIP(r, trusted...)` returns `ResolveClient`'s `IP` as text, for a log line or a rate-limit key. An IPv4-mapped peer reads as its IPv4 address unless it carries a zone, which it keeps, and a `RemoteAddr` that is not an IP reads as `invalid IP`.
 
-`ParseCIDRs(entries)` turns an operator list of proxies into that trusted set. An entry is an address, such as `172.18.0.9`, or a network, such as `172.18.0.0/16`. An IPv4-mapped entry becomes its IPv4 prefix. Blank entries are skipped. Refused entries, a zoned address and `0.0.0.0/0` or `::/0` included, come back as their zero-based indexes into the list, ascending, so a strict caller can reject them and a lenient one can log the indexes and use the rest.
+`NewTrustedProxies(ctx, entries, logger)` turns your operator's list of proxies into that trusted set and returns the positions it refused. An entry is an address, such as `172.18.0.9`, or a network, such as `172.18.0.0/16`. [Trusted proxies](listener.md#trusted-proxies) says what a network covers and what it leaves out. Read the set anew for each request:
 
-Tell your operator what a network opens: every machine in it can claim to be any visitor. That passes a limit for one address, so nothing but such a limit and your log may rest on the client address. A Docker network also holds its gateway, whose address Docker gives to some visitors of a published port. `ParseCIDRs` does not know the host and cannot leave it out. Use a `TrustedProxies` for that, as [Trusted proxies](listener.md#trusted-proxies) describes. It works on one port as well.
+```go
+trusted, refused := httpserver.NewTrustedProxies(ctx, entries, logger)
+client := httpserver.ResolveClient(r, trusted.Live()...)
+```
+
+For the access log, pass `WithClientIPFunc` a function that calls `ClientIP(r, trusted.Live()...)`. The set works on one port as well as on the two-port listener. It ends with `ctx` or `Close`.
 
 ### Moving from v3
 
-- `ParseCIDRs` returns `[]netip.Prefix`, and `ClientIP` and `WithClientIP` take `netip.Prefix` values.
+- `ClientIP` and `WithClientIP` take `netip.Prefix` values.
 - `ClientIP` falls back to the unmapped peer address: `::ffff:10.0.0.1` reads `10.0.0.1`, a zoned `::ffff:10.0.0.1%eth0` keeps its form, and an unparseable `RemoteAddr` reads `invalid IP` instead of coming back as written.
 - `ClientIP` skips empty `X-Forwarded-For` entries, so `203.0.113.9,` and `203.0.113.9,,10.0.0.2` answer `203.0.113.9` where v3 answered the peer. It trims only spaces and tabs, so an entry padded with other whitespace now answers the peer.
 - `ClientIP` reads at most 64 `X-Forwarded-For` entries. A longer header answers the peer, where v3 walked it whole.

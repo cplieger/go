@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-func TestParseCIDRs(t *testing.T) {
+func TestParseProxies(t *testing.T) {
 	t.Parallel()
 	p := netip.MustParsePrefix
 	cases := []struct {
@@ -42,9 +42,9 @@ func TestParseCIDRs(t *testing.T) {
 		},
 		{
 			"an entry that names everybody is refused by index",
-			[]string{"0.0.0.0/0", "10.0.0.1", "::/0", "::ffff:0.0.0.0/96"},
-			[]netip.Prefix{p("10.0.0.1/32")},
-			[]int{0, 2, 3},
+			[]string{"0.0.0.0/0", "10.0.0.1", "::/0", "::ffff:0.0.0.0/96", "::/64", "::/1", "::ffff:0:0/80", "8000::/1"},
+			[]netip.Prefix{p("10.0.0.1/32"), p("8000::/1")},
+			[]int{0, 2, 3, 4, 5, 6},
 		},
 		{"surrounding whitespace is trimmed", []string{"  10.0.0.1/32\t"}, []netip.Prefix{p("10.0.0.1/32")}, nil},
 		{
@@ -67,7 +67,7 @@ func TestParseCIDRs(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, indexes := httpserver.ParseCIDRs(tc.in)
+			got, indexes := httpserver.ParseProxies(tc.in)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("prefixes = %v, want %v", got, tc.want)
 			}
@@ -81,11 +81,11 @@ func TestParseCIDRs(t *testing.T) {
 // A dual-stack listener delivers an IPv4 proxy's RemoteAddr as
 // "::ffff:10.0.0.7"; a parsed IPv4 entry must still trust it, or every
 // request reads as coming from the proxy.
-func TestParseCIDRsTrustsBothPeerSpellings(t *testing.T) {
+func TestParseProxiesTrustsBothPeerSpellings(t *testing.T) {
 	t.Parallel()
-	prefixes, invalid := httpserver.ParseCIDRs([]string{"10.0.0.7", "192.0.2.1", "::1", "::ffff:172.16.0.9"})
+	prefixes, invalid := httpserver.ParseProxies([]string{"10.0.0.7", "192.0.2.1", "::1", "::ffff:172.16.0.9"})
 	if len(invalid) != 0 || len(prefixes) != 4 {
-		t.Fatalf("ParseCIDRs = %v, invalid entry indexes %v; want 4 prefixes, none invalid", prefixes, invalid)
+		t.Fatalf("ParseProxies = %v, invalid entry indexes %v; want 4 prefixes, none invalid", prefixes, invalid)
 	}
 	const client = "203.0.113.9"
 	cases := []struct {

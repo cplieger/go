@@ -5,8 +5,11 @@ import (
 	"net/netip"
 )
 
-// NewTrustedProxiesStatic is a TrustedProxies over a fixed gateway set with no
-// route watch, on every OS.
+// ParseProxies is parseProxies.
+var ParseProxies = parseProxies
+
+// NewTrustedProxiesStatic is a TrustedProxies over fixed relay addresses with no
+// route watch.
 func NewTrustedProxiesStatic(entries []string, gateways []netip.Addr) *TrustedProxies {
 	t, _ := newTrustedProxies(context.Background(), entries, trustOptions{src: staticRoutes(gateways)})
 	return t

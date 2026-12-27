@@ -26,11 +26,12 @@ const (
 const routeReadBuffer = 8192
 
 // TrustedProxies is the live trusted-proxy set: the stored addresses, and the
-// stored networks without the host's default gateways, whose address Docker
-// gives to some clients of a published port. A gateway is trusted only as an entry
-// of its own. The set is rechecked at construction, on Replace and on every
-// link, address or route change the host reports. While the gateways cannot be
-// read, no network is trusted. It is safe for concurrent use.
+// stored networks without the host's relay addresses, under which a container
+// runtime can hand on the clients of a published port: the default gateways, as
+// Docker does, and the host's own, as rootless Podman does. A relay is trusted
+// only as an entry of its own. The set is rechecked at construction, on Replace
+// and on every link, address or route change the host reports. While the relays
+// cannot be read, no network is trusted. It is safe for concurrent use.
 type TrustedProxies struct {
 	live       atomic.Pointer[trustSnapshot]
 	src        routeSource
@@ -55,17 +56,20 @@ type ProxyRefusals struct {
 	RefusedSince     time.Time // when the current refusal began; zero when Positions is empty
 	UnreadableSince  time.Time // when RoutesUnreadable began; zero when it is false
 	Positions        []int     // the refused entries' zero-based positions, ascending
-	RoutesUnreadable bool      // the gateway addresses unreadable, or the route watch lost
+	RoutesUnreadable bool      // the relay addresses unreadable, or the route watch lost
 }
 
 type trustSnapshot struct {
 	live     []netip.Prefix
-	gateways []netip.Addr
+	alone    []netip.Addr // the addresses entered by themselves
+	relays   []netip.Addr
+	networks []int // the positions of the networks
+	opened   []int // the positions of the relays entered by themselves
 	refusals ProxyRefusals
 	readable bool
 }
 
-// routeSource reads the host's default gateway addresses, unmapped.
+// routeSource reads the host's relay addresses, unmapped.
 type routeSource func() ([]netip.Addr, error)
 
 // routeConn is the route watch's socket.
@@ -114,7 +118,6 @@ func newTrustedProxies(ctx context.Context, entries []string, o trustOptions) (t
 	}
 	t.mu.Lock()
 	positions := t.checkLocked()
-	t.tellLocked()
 	t.mu.Unlock()
 	if t.open == nil {
 		close(t.done)
@@ -145,7 +148,6 @@ func (t *TrustedProxies) Replace(entries []string) ([]int, error) {
 	}
 	t.entries = slices.Clone(entries)
 	positions := t.checkLocked()
-	t.tellLocked()
 	if t.sockDead {
 		select {
 		case t.kick <- struct{}{}:
@@ -156,7 +158,7 @@ func (t *TrustedProxies) Replace(entries []string) ([]int, error) {
 }
 
 // Live returns a copy of the prefixes trusted now, a network in pieces that
-// leave the default gateways out.
+// leave the relays out.
 func (t *TrustedProxies) Live() []netip.Prefix { return slices.Clone(t.live.Load().live) }
 
 // Refused returns a copy of the current refusals. Every Since is UTC, whole
@@ -167,11 +169,18 @@ func (t *TrustedProxies) Refused() ProxyRefusals {
 	return r
 }
 
-// gateways is the default gateway set the last check read, and whether it
-// could be read.
-func (t *TrustedProxies) gateways() ([]netip.Addr, bool) {
+// relays is the relay addresses the last check read, and whether it could read
+// them.
+func (t *TrustedProxies) relays() ([]netip.Addr, bool) {
 	s := t.live.Load()
-	return s.gateways, s.readable
+	return s.relays, s.readable
+}
+
+// forwarded reports whether a trusted peer hands on somebody else's request: it
+// left a trace of that, or was entered by itself and so is a proxy and nothing
+// else. Another machine in a trusted network calls for itself.
+func (s *trustSnapshot) forwarded(res *ClientResolution) bool {
+	return res.PeerTrusted && (res.ForwardingSeen || slices.Contains(s.alone, res.Peer))
 }
 
 // Close stops the route watch and returns once it has, with its socket
@@ -197,28 +206,51 @@ func (t *TrustedProxies) Close() error {
 	return nil
 }
 
-// checkLocked rechecks every stored entry against freshly read routes and
-// publishes the result.
+// checkLocked rechecks every stored entry against freshly read relays, publishes
+// the result, and logs what the entries open when that is new.
 func (t *TrustedProxies) checkLocked() []int {
-	gws, err := t.src()
+	relays, err := t.src()
 	if err != nil {
-		gws = nil
+		relays = nil
 	}
-	readable := err == nil && !t.sockDead
-	entries, positions := ParseCIDRs(t.entries)
-	var live []netip.Prefix
-	for _, p := range entries {
+	s := &trustSnapshot{relays: relays, readable: err == nil && !t.sockDead}
+	_, refused := parseProxies(t.entries)
+	for i, e := range t.entries {
+		p, ok := parseTrustedPrefix(strings.TrimSpace(e))
 		switch {
+		case !ok:
 		case p.IsSingleIP():
-			live = append(live, p)
-		case readable:
-			live = append(live, without(p, gws)...)
+			s.live, s.alone = append(s.live, p), append(s.alone, p.Addr())
+			if slices.Contains(relays, p.Addr()) {
+				s.opened = append(s.opened, i)
+			}
+		default:
+			s.networks = append(s.networks, i)
+			if s.readable {
+				s.live = append(s.live, without(p, relays)...)
+			}
 		}
 	}
 	prev := t.live.Load()
-	r := nextRefusals(prev, positions, readable, utcSecond(time.Now()))
-	t.live.Store(&trustSnapshot{refusals: r, live: live, gateways: gws, readable: readable})
-	return positions
+	s.refusals = nextRefusals(prev, refused, s.readable, utcSecond(time.Now()))
+	t.live.Store(s)
+	if prev == nil || prev.readable != s.readable || !slices.Equal(prev.networks, s.networks) || !slices.Equal(prev.opened, s.opened) {
+		t.tell(s, err)
+	}
+	return refused
+}
+
+func (t *TrustedProxies) tell(s *trustSnapshot, err error) {
+	log := orDefault(t.logger)
+	switch {
+	case err != nil:
+		log.Warn("httpserver: the host's routes and addresses cannot be read, so no trusted network counts until they can", "error", err, "positions", loggedPositions(s.networks))
+	case s.readable && len(s.networks) > 0:
+		log.Info("httpserver: a whole network is trusted as a proxy, so every machine in it can name any client", "positions", loggedPositions(s.networks))
+	}
+	if len(s.opened) > 0 {
+		log.Warn("httpserver: the default gateway or an address of this host is trusted as a proxy, so whoever reaches the app through a published port may be able to name any client", "positions", loggedPositions(s.opened))
+	}
 }
 
 // without cuts p into the prefixes that hold every address of it but these.
@@ -235,28 +267,6 @@ func without(p netip.Prefix, addrs []netip.Addr) []netip.Prefix {
 	upper, _ := netip.AddrFromSlice(b)
 	half := p.Bits() + 1
 	return append(without(netip.PrefixFrom(p.Addr(), half), addrs[i:]), without(netip.PrefixFrom(upper, half), addrs[i:])...)
-}
-
-// tellLocked logs what the stored entries open beyond one proxy: once for each
-// set, at the start and after a save.
-func (t *TrustedProxies) tellLocked() {
-	var networks, gateways []int
-	gws, _ := t.gateways()
-	for i, e := range t.entries {
-		switch p, ok := parseTrustedPrefix(strings.TrimSpace(e)); {
-		case !ok:
-		case !p.IsSingleIP():
-			networks = append(networks, i)
-		case slices.Contains(gws, p.Addr()):
-			gateways = append(gateways, i)
-		}
-	}
-	if len(networks) > 0 {
-		orDefault(t.logger).Info("httpserver: a whole network is trusted as a proxy, so every machine in it can name any client", "positions", loggedPositions(networks))
-	}
-	if len(gateways) > 0 {
-		orDefault(t.logger).Warn("httpserver: the default gateway is trusted as a proxy, so whoever reaches the app through a published port can name any client", "positions", loggedPositions(gateways))
-	}
 }
 
 // nextRefusals keeps each refusal's start from prev while it holds, and

@@ -411,8 +411,8 @@ func WithProbeLogLevel(paths ...string) LogOption {
 }
 
 // WithClientIP adds a "client_ip" attribute set to ClientIP(r, trusted...),
-// for example with ParseCIDRs's prefixes. The attribute is omitted unless this
-// option is supplied. It is resolved once per request inside the deferred
+// for a set that never changes; WithClientIPFunc reads a TrustedProxies. The
+// attribute is omitted unless this option is supplied. It is resolved once per request inside the deferred
 // access log, so skipped paths pay nothing.
 func WithClientIP(trusted ...netip.Prefix) LogOption {
 	return func(c *logConfig) {

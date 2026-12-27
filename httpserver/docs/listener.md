@@ -141,7 +141,7 @@ When a commit write reports an error and its read-back finds another file, the s
 | Field | Meaning |
 | --- | --- |
 | `Certs` | the store whose live generation the gates read. Required |
-| `Trusted` | the trusted-proxy set and the default gateways. Required |
+| `Trusted` | the trusted-proxy set and the host's relay addresses. Required |
 | `CredentialNames` | your credential names, called on each request a gate tests for a credential and once per generation for `CrossOrigin`. Required |
 | `Security` | the options of the gates' own `SecurityHeaders` step |
 | `Surfaces` | your protocol surfaces |
@@ -171,23 +171,30 @@ httpserver.ProtocolSurface{
 }
 ```
 
-On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose escaped path passes the path check and is under `Prefix` is a surface request. It reaches your routes when the client's address is loopback or private (RFC 1918 or RFC 4193) and is none of the host's default gateways, and the request carries no `Authorization` header, no cookie of yours and no credential parameter but the surface's own. Every other surface request goes to `Refuse` with `auth_https_required`, which is recorded as the request's refusal although `Refuse` answers 200. While the gateway addresses cannot be read, no client is admitted. Before the surface arm, both gates answer 400 `non_canonical_path` to a path `ServeMux` would clean, such as one with `//`, `.` or `..`. They answer the same to a segment that percent-decodes to `.`, `..` or a string holding `/` or `\`, such as `/torznab/a%2F..%2Fb`. Neither the surface's routes nor its `Refuse` see such a path. A trailing slash is canonical and stays a surface request.
+On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose escaped path passes the path check and is under `Prefix` is a surface request. It reaches your routes when the client's address is loopback or private (RFC 1918 or RFC 4193) and is none of the host's [relay addresses](#trusted-proxies), and the request carries no `Authorization` header, no cookie of yours and no credential parameter but the surface's own. Every other surface request goes to `Refuse` with `auth_https_required`, which is recorded as the request's refusal although `Refuse` answers 200. While the gateway addresses cannot be read, no client is admitted. Before the surface arm, both gates answer 400 `non_canonical_path` to a path `ServeMux` would clean, such as one with `//`, `.` or `..`. They answer the same to a segment that percent-decodes to `.`, `..` or a string holding `/` or `\`, such as `/torznab/a%2F..%2Fb`. Neither the surface's routes nor its `Refuse` see such a path. A trailing slash is canonical and stays a surface request.
 
 `Refuse` must write an error your protocol's clients treat as a failure, never an empty result; pin it with a test of your own. Neither `Refuse` nor the surface's handler may set `Referrer-Policy` or `Cache-Control`: both gates set `no-referrer` and `private, no-store` on every answer under a surface prefix, on every arm. Both gates refuse a `Prefix` that is `/`, is not a clean path escaped or decoded, or holds an encoded `/` or `\`, such as `/torznab/`, `/feed/%2e%2e` or `/torznab%2Fx`.
 
-The HTTP port's allowance for a surface holds only where each client's source address reaches the app unchanged: host networking, or published ports with Docker's userland proxy off. Otherwise every client arrives from the gateway's address and is refused, and its clients use the HTTPS port or the proxy. A client reaching the app across a network you do not trust uses the HTTPS port or a tunnel.
+The HTTP port's allowance for a surface holds only where each client's source address reaches the app unchanged: host networking, or published ports with Docker's userland proxy off. Otherwise a client arrives from a relay address and is refused, and its clients use the HTTPS port or the proxy. A client reaching the app across a network you do not trust uses the HTTPS port or a tunnel.
 
 ## Trusted proxies
 
-`NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry is an address or a network, as [`ParseCIDRs`](trust-checks.md#client-ip) reads one. A refused entry counts for nothing, and the others stay trusted. With no entry, no proxy is trusted.
+`NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry is an address or a network. Refused are a text that is neither, an address with a zone and a network that names everybody, such as `0.0.0.0/0` or `::/64`, which holds every IPv4 address in its IPv6 form. A refused entry counts for nothing, and the others stay trusted. With no entry, no proxy is trusted.
 
-A proxy in Docker has no fixed address, so your operator enters its network, such as `172.18.0.0/16`. Every machine in that network can then claim to be any visitor, and that a visitor's connection was encrypted. Say so beside the setting.
+A proxy in Docker has no fixed address, so your operator enters its network, such as `172.18.0.0/16`. Every machine in that network can then claim to be any visitor, and that a visitor's connection was encrypted. Say so beside the setting. Its machines stay clients of their own as well. A request without a header that a proxy writes is taken for the machine's own, so another app in the network can call yours over HTTPS or poll a surface. A machine entered by its address is a proxy and nothing else.
 
-**A network never covers the host's default gateway.** Docker gives the gateway's address to some visitors of a published port, for example over IPv6 when the container has none, and rootless Podman to all of them. `Live()` returns the network in pieces that leave the gateway out, so such a visitor stays a stranger. A proxy that runs on the host and not in a container reaches the app under the gateway's address too. For it, your operator enters the gateway by itself. Whoever reaches the published port can then name any client, so the port must not be open to the internet.
+**A network never covers the host's relay addresses.** A container runtime can hand on the visitors of a published port under one of them, and those are strangers:
 
-The set logs one line for the networks and one warning for a gateway, at the start and after each `Replace`. Their `positions` attribute counts from 1, while `Refused().Positions` stays zero-based.
+- Docker uses the default gateway's address for some visitors, for example over IPv6 when the container has none.
+- Rootless Podman uses the container's own address for all of them on its own networks.
 
-The set watches the host's routes and interfaces and reads the gateways again on each change. While they cannot be read, single addresses stay trusted and networks do not. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions. Its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
+`Live()` returns the network in pieces that leave the default gateways and the host's own addresses out. A proxy that runs on the host and not in a container can reach the app under one of these addresses too. For it, your operator enters that address by itself. Whoever reaches the published port may then be able to name any client, so the port must not be open to the internet.
+
+In a Docker swarm, visitors of a published port arrive from the `ingress` network. Its addresses are no relay addresses of the host, so your operator enters only the overlay network the proxy is in, never a range that holds `ingress` as well, such as `10.0.0.0/8`.
+
+The set logs one line for the networks and one warning for a relay address entered by itself, at the start and whenever that changes. Their `positions` attribute counts from 1, while `Refused().Positions` stays zero-based.
+
+The set watches the host's routes and interfaces and reads the relay addresses again on each change. While they cannot be read, single addresses stay trusted and networks do not, and a warning says so. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions. Its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
 
 ## Conditions
 

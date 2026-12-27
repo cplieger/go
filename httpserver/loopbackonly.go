@@ -3,6 +3,7 @@ package httpserver
 import (
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/cplieger/go/errcode"
 )
@@ -73,19 +74,24 @@ const (
 	loopbackRefusalMsg  string       = "this endpoint is loopback-only; call it from inside the container"
 )
 
-// forwardingHeaders are the headers a proxy or a tunnel writes into a request.
+// forwardingHeaders are the headers a proxy or a tunnel writes into a request,
+// beside every X-Forwarded one.
 var forwardingHeaders = []string{
-	"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto",
-	"X-Real-Ip", "Via", "Cf-Connecting-Ip", "True-Client-Ip", "X-Client-Ip", "Fastly-Client-Ip",
+	"Forwarded", "X-Real-Ip", "Via", "Cf-Connecting-Ip", "True-Client-Ip", "X-Client-Ip", "Fastly-Client-Ip",
 }
 
 // browserHeaders are what a page's request carries and a command line's does
 // not. Some HTTP libraries send an empty Origin, so only a value counts.
 var browserHeaders = []string{"Sec-Fetch-Site", "Origin"}
 
-// hasAny reports whether h has a field of one of these names, an empty one too.
-func hasAny(h http.Header, names []string) bool {
-	return slices.ContainsFunc(names, func(name string) bool { return len(h[name]) > 0 })
+// forwardingSeen reports whether h has a field a proxy writes, an empty one too.
+func forwardingSeen(h http.Header) bool {
+	for name := range h {
+		if strings.HasPrefix(name, "X-Forwarded-") || slices.Contains(forwardingHeaders, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ProxiedRequest reports whether h carries any evidence the request was forwarded
@@ -97,7 +103,7 @@ func hasAny(h http.Header, names []string) bool {
 // able to share the list rather than maintain a third copy. It is a positive
 // signal only — never treat a missing header as evidence of anything.
 func ProxiedRequest(h http.Header) bool {
-	return hasAny(h, forwardingHeaders) || slices.ContainsFunc(browserHeaders, func(name string) bool {
+	return forwardingSeen(h) || slices.ContainsFunc(browserHeaders, func(name string) bool {
 		return slices.ContainsFunc(h[name], func(v string) bool { return v != "" })
 	})
 }

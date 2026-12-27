@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -91,5 +92,27 @@ func TestReadDefaultGatewaysFailsClosed(t *testing.T) {
 				t.Errorf("Live() = %v, Refused() = %+v; want empty and unreadable", live, r)
 			}
 		})
+	}
+}
+
+// The host's own addresses are relays beside its gateways: rootless Podman hands
+// a published port's clients on under the container's own address.
+func TestReadRelaysHoldsTheHostsOwnAddresses(t *testing.T) {
+	relays, err := readRelays()
+	if err != nil {
+		t.Skipf("no readable routes: %v", err)
+	}
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range own {
+		p, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := slices.Contains(relays, p.Addr().Unmap()), !p.Addr().IsLoopback(); got != want {
+			t.Errorf("%s is a relay = %v, want %v", p.Addr(), got, want)
+		}
 	}
 }

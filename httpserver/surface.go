@@ -131,12 +131,12 @@ func surfaceHeaderMatch(ss []ProtocolSurface, u *url.URL) bool {
 }
 
 // admittedPeer reports whether a direct peer may reach a surface: loopback or
-// private, and none of t's default gateways. Nobody is admitted while the
-// gateway set is unreadable or its watch is lost.
+// private, and none of t's relays, under which a stranger can arrive. Nobody is
+// admitted while the relays are unreadable or their watch is lost.
 func admittedPeer(peer netip.Addr, t *TrustedProxies) bool {
-	gws, readable := t.gateways()
+	relays, readable := t.relays()
 	peer = peer.Unmap()
-	return readable && (peer.IsLoopback() || peer.IsPrivate()) && !slices.Contains(gws, peer)
+	return readable && (peer.IsLoopback() || peer.IsPrivate()) && !slices.Contains(relays, peer)
 }
 
 // surfaceServes reports whether r carries no credential but s's own: no

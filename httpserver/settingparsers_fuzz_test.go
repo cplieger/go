@@ -30,8 +30,8 @@ func FuzzSettingParserIndexesOnly(f *testing.F) {
 		entries := strings.Split(in, "\n")
 		_, hostIndexes := ParseHostEntries(entries)
 		checkIndexesOnly(t, "ParseHostEntries", entries, hostIndexes)
-		_, proxyIndexes := ParseCIDRs(entries)
-		checkIndexesOnly(t, "ParseCIDRs", entries, proxyIndexes)
+		_, proxyIndexes := parseProxies(entries)
+		checkIndexesOnly(t, "parseProxies", entries, proxyIndexes)
 	})
 }
 
@@ -57,11 +57,11 @@ func checkIndexesOnly(t *testing.T, parser string, entries []string, indexes []i
 			if CanonicalHost(s) != "" {
 				t.Fatalf("ParseHostEntries: index %d names %q, which CanonicalHost accepts", idx, s)
 			}
-		case "ParseCIDRs":
+		case "parseProxies":
 			// The entry is not quoted: a CIDR-shaped entry is the one shape a
 			// planted credential takes in this arm.
 			if _, ok := parseTrustedPrefix(s); ok {
-				t.Fatalf("ParseCIDRs: index %d names an entry parseTrustedPrefix accepts", idx)
+				t.Fatalf("parseProxies: index %d names an entry parseTrustedPrefix accepts", idx)
 			}
 		}
 	}

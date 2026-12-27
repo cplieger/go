@@ -244,7 +244,7 @@ func (t *TrustedProxies) trusts(addr string) bool {
 	return inTrusted(netip.MustParseAddr(addr), t.Live())
 }
 
-func TestTrustedProxiesNetworkLeavesTheGatewaysOut(t *testing.T) {
+func TestTrustedProxiesNetworkLeavesTheRelaysOut(t *testing.T) {
 	gws := []netip.Addr{netip.MustParseAddr("172.18.0.1"), netip.MustParseAddr("fd00:1::1"), netip.MustParseAddr("172.18.255.255")}
 	entries := []string{"172.18.0.0/16", "fd00:1::/64", "::ffff:10.9.0.0/112", "192.0.2.7/30"}
 	tp, positions := newTrustedProxies(t.Context(), entries, trustOptions{src: staticRoutes(gws)})
@@ -291,31 +291,83 @@ func TestTrustedProxiesNetworkTellsVisitorsApart(t *testing.T) {
 func TestTrustedProxiesTellsWhatAnEntryOpens(t *testing.T) {
 	const (
 		network = "level=INFO msg=\"httpserver: a whole network is trusted as a proxy, so every machine in it can name any client\" positions="
-		gateway = "level=WARN msg=\"httpserver: the default gateway is trusted as a proxy, so whoever reaches the app through a published port can name any client\" positions="
+		relay   = "level=WARN msg=\"httpserver: the default gateway or an address of this host is trusted as a proxy, so whoever reaches the app through a published port may be able to name any client\" positions="
+		unread  = "level=WARN msg=\"httpserver: the host's routes and addresses cannot be read, so no trusted network counts until they can\" error=\"no route file\" positions="
 	)
-	logs := &lockedBuffer{}
+	logs, routes := &lockedBuffer{}, &fakeRoutes{}
+	routes.set(nil, "172.18.0.1")
 	tp, _ := newTrustedProxies(t.Context(), []string{"10.0.0.5", "172.18.0.1", "nope", "10.1.0.0/16", "fd00::/64"}, trustOptions{
-		src: staticRoutes([]netip.Addr{netip.MustParseAddr("172.18.0.1")}), logger: slog.New(slog.NewTextHandler(logs, nil)),
+		src: routes.read, logger: slog.New(slog.NewTextHandler(logs, nil)),
 	})
 	if !tp.trusts("172.18.0.1") {
 		t.Error("the gateway entered by itself is not trusted")
 	}
-	for _, want := range []string{network + `"[4 5]"`, gateway + "[2]"} {
-		if n := strings.Count(logs.String(), want); n != 1 {
-			t.Errorf("%d lines %q after the start, want 1 in %q", n, want, logs)
+	seen := 0
+	said := func(when string, want ...string) {
+		t.Helper()
+		got := logs.String()[seen:]
+		seen += len(got)
+		for _, w := range want {
+			if n := strings.Count(got, w); n != 1 {
+				t.Errorf("%s: %d lines %q, want 1 in %q", when, n, w, got)
+			}
+		}
+		if n := strings.Count(got, "level="); n != len(want) {
+			t.Errorf("%s: %d lines, want %d: %q", when, n, len(want), got)
 		}
 	}
-	if _, err := tp.Replace([]string{"10.0.0.5"}); err != nil {
-		t.Fatal(err)
+	said("at the start", network+`"[4 5]"`, relay+"[2]")
+	save := func(entries ...string) {
+		t.Helper()
+		if _, err := tp.Replace(entries); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if n := strings.Count(logs.String(), "level="); n != 2 {
-		t.Errorf("%d lines after a save with one plain address, want the first 2 alone: %q", n, logs)
-	}
-	if _, err := tp.Replace([]string{"10.1.0.0/16"}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(logs.String(), network+"[1]") {
-		t.Errorf("a save with a network logs %q, want %q", logs, network+"[1]")
+	save("10.0.0.5")
+	said("one plain address saved")
+	save("10.1.0.0/16", "10.0.0.5")
+	said("a network saved", network+"[1]")
+	save("10.1.0.0/16", "10.0.0.5")
+	said("the same saved again")
+	routes.set(errors.New("no route file"))
+	tp.recheck()
+	said("the routes unreadable", unread+"[1]")
+	routes.set(nil, "10.0.0.5")
+	tp.recheck()
+	said("the entry became a relay", network+"[1]", relay+"[2]")
+	routes.set(nil, "172.18.0.1")
+	tp.recheck()
+	said("the relay moved away", network+"[1]")
+	routes.set(nil, "10.0.0.5")
+	tp.recheck()
+	said("and came back", network+"[1]", relay+"[2]")
+}
+
+// Another machine in a trusted network calls for itself. A machine entered by
+// itself is a proxy and nothing else, whatever it leaves out.
+func TestTrustedProxiesForwarded(t *testing.T) {
+	tp, _ := newTrustedProxies(t.Context(), []string{"172.18.0.0/30", "10.0.0.5"}, trustOptions{src: staticRoutes([]netip.Addr{netip.MustParseAddr("172.18.0.1")})})
+	for _, tc := range []struct {
+		peer, header string
+		want         bool
+	}{
+		{"172.18.0.0", "", false}, // a piece of the network that is one address
+		{"172.18.0.2", "", false},
+		{"172.18.0.2", "X-Forwarded-Proto", true},
+		{"172.18.0.1", "X-Forwarded-Proto", false},
+		{"10.0.0.5", "", true},
+		{"10.0.0.5", "X-Forwarded-For", true},
+		{"192.0.2.7", "X-Forwarded-For", false},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		r.RemoteAddr = tc.peer + ":4000"
+		if tc.header != "" {
+			r.Header.Set(tc.header, "x")
+		}
+		s := tp.live.Load()
+		if res := ResolveClient(r, s.live...); s.forwarded(&res) != tc.want {
+			t.Errorf("a request of %s with %q counts as forwarded = %v, want %v", tc.peer, tc.header, !tc.want, tc.want)
+		}
 	}
 }
 
@@ -365,8 +417,8 @@ func TestTrustedProxiesTrustsNoNetworkOnUnreadableRoutes(t *testing.T) {
 	if !r.RoutesUnreadable || !wholeUTCSecond(r.UnreadableSince) || r.Positions != nil {
 		t.Errorf("Refused() = %+v, want the routes unreadable since a whole UTC second", r)
 	}
-	if _, readable := tp.gateways(); readable {
-		t.Error("gateways() readable with no route file")
+	if _, readable := tp.relays(); readable {
+		t.Error("relays() readable with no route file")
 	}
 	routes.set(nil, "172.17.0.1")
 	if _, err := tp.Replace([]string{"10.0.0.5", "10.1.0.0/31"}); err != nil {
@@ -378,8 +430,8 @@ func TestTrustedProxiesTrustsNoNetworkOnUnreadableRoutes(t *testing.T) {
 	if r := tp.Refused(); r.RoutesUnreadable || !r.UnreadableSince.IsZero() {
 		t.Errorf("Refused() after a clean read = %+v, want readable", r)
 	}
-	if gws, readable := tp.gateways(); !readable || !slices.Equal(gws, []netip.Addr{netip.MustParseAddr("172.17.0.1")}) {
-		t.Errorf("gateways() = %v, %v; want 172.17.0.1, true", gws, readable)
+	if gws, readable := tp.relays(); !readable || !slices.Equal(gws, []netip.Addr{netip.MustParseAddr("172.17.0.1")}) {
+		t.Errorf("relays() = %v, %v; want 172.17.0.1, true", gws, readable)
 	}
 }
 

@@ -153,7 +153,9 @@ func TestLoopbackOnlyDefaultRefusalCarriesTheStandardEnvelope(t *testing.T) {
 }
 
 // provenanceHeaders is every header ProxiedRequest looks for.
-func provenanceHeaders() []string { return slices.Concat(forwardingHeaders, browserHeaders) }
+func provenanceHeaders() []string {
+	return slices.Concat([]string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Forwarded-Ssl"}, forwardingHeaders, browserHeaders)
+}
 
 func TestProxiedRequest(t *testing.T) {
 	t.Parallel()
@@ -167,7 +169,7 @@ func TestProxiedRequest(t *testing.T) {
 			t.Errorf("%s not detected", name)
 		}
 		h.Set(name, "")
-		if got, want := ProxiedRequest(h), slices.Contains(forwardingHeaders, name); got != want {
+		if got, want := ProxiedRequest(h), !slices.Contains(browserHeaders, name); got != want {
 			t.Errorf("an empty %s counts = %v, want %v", name, got, want)
 		}
 		h.Add(name, "value")
@@ -191,7 +193,7 @@ func TestProxyProvenanceHeaderSetMembership(t *testing.T) {
 	t.Parallel()
 	want := map[string]bool{
 		"Forwarded": true, "X-Forwarded-For": true, "X-Forwarded-Host": true,
-		"X-Forwarded-Port": true, "X-Forwarded-Proto": true, "X-Real-Ip": true,
+		"X-Forwarded-Port": true, "X-Forwarded-Proto": true, "X-Forwarded-Ssl": true, "X-Real-Ip": true,
 		"Via": true, "Cf-Connecting-Ip": true, "True-Client-Ip": true, "X-Client-Ip": true,
 		"Fastly-Client-Ip": true, "Sec-Fetch-Site": true, "Origin": true,
 	}
