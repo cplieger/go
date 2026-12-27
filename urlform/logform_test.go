@@ -49,6 +49,16 @@ func TestAnAddressInALogLine(t *testing.T) {
 		{"redis://:12#secret@nas.example/0", withheld, withheld},
 		{"https://secret@a/secret/secret@nas.example/", withheld, withheld},
 
+		{`https://CORP\bob:pa/secret@nas.example/x`, withheld, withheld},
+		{`https://CORP\bob:pa?secret@nas.example/x`, withheld, withheld},
+		{"https://bob:se@cret/secret/@nas.example/", withheld, withheld},
+		{"https://bob:12/a/@nas.example:8080/", withheld, withheld},
+		{"https://bob:12/a/@[::1]/", withheld, withheld},
+
+		// More than one host, as a database driver takes them.
+		{"mongodb://bob:secret@a:27017,b:27017/db", "mongodb://a:27017,b:27017", "mongodb://a:27017,b:27017/db"},
+		{"https://nas.example:/x", "https://nas.example", "https://nas.example/x"},
+
 		// No scheme and host.
 		{"bob:secret@nas.example/x", withheld, withheld},
 		{"nas.example/x", withheld, withheld},
@@ -114,9 +124,11 @@ func FuzzLogURL(f *testing.F) {
 		slashes, opens := strings.Count(read, "/"), strings.HasSuffix(read, "/")            // then the '@' starts a path segment
 		for _, c := range []struct {
 			login string
-			ok    bool // the page says that no line tells the rest from a path
+			ok    bool // the page says which token reads like a path
 		}{
-			{"bob:" + secret, !opens || slashes < 2},
+			{"bob:" + secret, true},
+			{"bob:se@" + secret, true},
+			{`CORP\bob:` + secret, true},
 			{secret, slashes == 0 || slashes == 1 && !opens && !strings.ContainsAny(secret, "?#")},
 		} {
 			if !c.ok {

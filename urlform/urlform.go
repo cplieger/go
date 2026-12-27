@@ -181,7 +181,9 @@ func classify(raw string) (Form, *url.URL) {
 		return f, nil
 	}
 	canonical := canonicalizeSlashes(f.Trimmed)
-	f.HasHiddenUserInfo = hidesUserInfo(canonical)
+	// A backslash that became a slash cut a user name such as CORP\bob in two, so
+	// no '@' behind it is known to be a path's own.
+	f.HasHiddenUserInfo = hidesUserInfo(canonical) || canonical != f.Trimmed && strings.Contains(f.Trimmed, "@")
 	parsed, err := url.Parse(canonical)
 	if err != nil {
 		f.Class = ClassMalformed
@@ -287,7 +289,7 @@ func (f Form) NormalizedPath() string {
 // would return no facts at all). The delta from the spec is edge-only and
 // documented; embedded characters are never touched here.
 //
-// unicode.IsSpace is the package's ONLY Unicode-table read, which makes this
+// unicode.IsSpace is Classify's ONLY Unicode-table read, which makes this
 // the one place a Unicode revision can change what the package does; every
 // case fold here is the ASCII byte rule instead (see asciiLowerByte), which no
 // revision can move. A future Unicode bump therefore needs the White_Space set

@@ -111,9 +111,11 @@ link := u.String() // what was checked, not the raw text
 
 ## API
 
-- `Classify` returns a `Form`, which holds the `Class` and the facts a browser sees: `Trimmed`, `Host`, `Scheme`, `Port`, `HasBackslash`, `HasTabOrNewline`, `HasUserInfo` and `HostUnrecoverable`.
+- `Classify` returns a `Form`, which holds the `Class` and the facts a browser sees: `Trimmed`, `Host`, `Scheme`, `Port`, `HasBackslash`, `HasTabOrNewline`, `HasUserInfo`, `HasHiddenUserInfo` and `HostUnrecoverable`.
 - `Class` is one of `ClassEmpty`, `ClassMalformed`, `ClassAbsolute`, `ClassHiddenHost`, `ClassProtocolRelative`, `ClassSchemelessHost` and `ClassRelative`.
 - `Form.NormalizedPath` returns the path a browser resolves, with dot segments removed.
+- `Form.IsHTTPLink` says whether an address can be shown as a link.
+- `LogOrigin` and `LogURL` write an address into a log line.
 - `IsASCIIHost`, `FoldHostASCII` and `Domain` with its `Matches` method check host evidence. `EqualASCIIFold` compares a string with a fixed ASCII token, such as a query parameter name.
 - `RawQueryNames` and `RawQueryPairs` walk a raw query without the parsed map.
 - `CheckSegments` returns a `SegmentReason` for an escaped path, and `IsCanonicalPath` says whether `http.ServeMux` has nothing to clean in the path of a request.
@@ -134,7 +136,7 @@ Host and token comparisons fold only the letters A to Z. `strings.ToLower` turns
 
 urlform parses with `net/url` and then applies the browser readings described above. It is not a full WHATWG parser, and it leaves these out:
 
-- IDNA and punycode mapping. A non-ASCII host stays raw so `IsASCIIHost` can refuse it.
+- IDNA and punycode mapping. A non-ASCII host stays raw so `IsASCIIHost` can refuse it, and `IsHTTPLink` accepts letters outside ASCII without a look at what a browser makes of them.
 - Percent-encoding normalization.
 - Port range checks in `Classify`. `Port` reports `99999` for `https://host:99999/x`, and the caller checks the range.
 - Host validation beyond what `net/url` accepts. `Classify` reports the host as it stands, and `CheckHostname` judges it.

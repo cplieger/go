@@ -88,7 +88,7 @@ The standard library's case functions are unsafe here. `strings.ToLower` turns U
 
 For tokens, `strings.EqualFold` accepts a KELVIN SIGN spelling of `apikey` and a LONG S spelling of `/torrents.php`. A `strings.ToLower` comparison accepts a DOTTED CAPITAL I spelling of `torrentid`. Each would hand a check a match on bytes that differ from the configured ASCII token. `EqualASCIIFold` cannot match them, because a string that is not ASCII never equals an ASCII token.
 
-The fold works on bytes, not runes. Mapping runes would turn an invalid UTF-8 byte into U+FFFD and merge distinct non-ASCII evidence into one spelling. The rule reads no Unicode table, so no Unicode release can change what it folds. The one Unicode table urlform reads is the whitespace set the edge trim uses.
+The fold works on bytes, not runes. Mapping runes would turn an invalid UTF-8 byte into U+FFFD and merge distinct non-ASCII evidence into one spelling. The rule reads no Unicode table, so no Unicode release can change what it folds. `Classify` reads one Unicode table, the whitespace set the edge trim uses. `IsHTTPLink` reads three more, for letters, marks and the characters that turn the direction of text.
 
 `Domain.Matches` refuses three readings a plain suffix test accepts:
 
@@ -110,10 +110,12 @@ It is false for:
 - any number of slashes but two after the scheme, and no scheme
 - a port above 65535
 - a host that no browser opens, such as `a.1`, that a browser rewrites, such as `0x7f.1`, or that the standard does not call valid, such as `nyaa.si.` with its dot
+- a percent sign in the host, and a sign or a digit outside ASCII there, since many of them become an ASCII one in a browser
+- a bare percent sign in the path, such as `/100%`, which `net/url` cannot parse
 
-A host with an underscore passes, although the standard does not call it valid, because every browser opens it.
+A host with an underscore passes, and so does one with two hyphens in the third and fourth place. The standard calls neither valid, but every browser opens them.
 
-It does not say where a link leads. A lookalike of a known host is still a link, so match `Host` with `Domain` where the site matters. What a punycode label decodes to is not checked, and a path such as `/a/../b` is a link.
+It does not say where a link leads. A lookalike of a known host is still a link, so match `Host` with `Domain` where the site matters. What a punycode label decodes to is not checked, and a path such as `/a/../b` or `/a b` is a link.
 
 `contract/link-verdicts.json` holds the cases, each derived by hand from the URL Standard. A link check in another language can run the same file, so both give one answer.
 
@@ -132,10 +134,13 @@ Both answer `[url withheld]` for a text without a scheme and a host, and for one
 
 A password can hold a `/`, `?` or `#` that nobody escaped. The authority then ends in the middle of it. In `http://bob:12/x@host/`, every parser reads the host `bob` and the port `12`, and the rest of the password is a path. The `@` behind the authority gives it away, but a path can hold an `@` of its own. `HasHiddenUserInfo` draws the line like this:
 
-- **With a port or a user name in the authority**, every `@` behind it counts, except one that starts a path segment after the first. `http://athens:3000/github.com/a/b/@v/list` stays readable. `http://nas:8080/npm/name@1.2/` does not, nor does `http://nas:4873/@scope/name`, a registry at home: it reads exactly like the end of a password.
-- **With neither**, an `@` counts inside the first path segment, and in a query or a fragment that follows the host directly. `https://registry.example/@scope/name` and `https://cdn.example/npm/name@1.2/` stay readable.
+- **With a port or a user name in the authority**, every `@` behind it counts, except one that starts a path segment after the first and has neither a dot nor a colon behind it in that segment. `http://athens:3000/github.com/a/b/@v/list` stays readable. `http://nas:8080/npm/name@1.2/` does not, nor does `http://nas:4873/@scope/name`, a registry at home: it reads exactly like the end of a password.
+- **With neither**, an `@` counts inside the first path segment, and in a query or a fragment that follows the host directly. `https://registry.example/@scope/name` and `https://cdn.example/npm/name@1.2/` stay readable. `https://cdn.example/name@1.2/` does not.
+- **With a backslash before the `@`**, as in the Windows user `CORP\bob`, it always counts.
 
-Two cases look like an ordinary path and are not found. One is a password that starts with digits, holds a slash and ends with another. The other is a token without a user name that ends with a slash, holds two of them, or holds one and then a `?` or `#`. Keep a password out of an address where you can.
+So an honest address is withheld at times, for example `http://ntfy:8080/t?email=a@b.example`. Write an `@` as `%40` where you build an address yourself, as `url.Values.Encode` does.
+
+Two cases look like an ordinary path and are not found. One is a password that holds a slash and ends with another, before a host without a dot, as in `http://bob:12/a/@nas/`. The other is a token without a user name that ends with a slash, holds two of them, or holds one and then a `?` or `#`. Keep a password out of an address where you can.
 
 ## Query names and values
 

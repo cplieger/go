@@ -9,15 +9,16 @@ import (
 )
 
 // IsHTTPLink reports whether an address from a stranger can be shown as a link:
-// an http or https URL written as the URL Standard writes one, with nothing in it
-// that a browser would have to repair or that makes it look like another. Publish
+// an http or https URL whose scheme, slashes, user name, host and port are as the
+// URL Standard writes them, and that nothing makes look like another. Publish
 // Trimmed and not the raw string.
 //
 // It is false for a user name (https://github.com@evil.example/), an empty one
 // included, for a backslash, a control character, a tab or a line break inside, a
-// character that turns the direction of the text, a port above 65535, and a host
-// that no browser opens or that it rewrites, such as 0x7f.1. It says nothing about
-// where the link leads: a lookalike of a known host is still a link.
+// character that turns the direction of the text, a port above 65535, a host that
+// no browser opens or that it rewrites, such as 0x7f.1, and a path that net/url
+// cannot parse. It says nothing about where the link leads: a lookalike of a known
+// host is still a link.
 //
 // contract/link-verdicts.json holds the cases, for other languages to run too.
 func (f Form) IsHTTPLink() bool {
@@ -31,7 +32,8 @@ func (f Form) IsHTTPLink() bool {
 	if _, err := strconv.ParseUint(f.Port, 10, 16); err != nil && f.Port != "" {
 		return false
 	}
-	return isLinkHost(f.Host)
+	authority, _ := cutAt(f.Trimmed[len(f.Scheme)+len("://"):], "/?#")
+	return !strings.Contains(authority, "%") && isLinkHost(f.Host)
 }
 
 // misleads reports a control character or one that turns the direction of text.
@@ -40,12 +42,15 @@ func misleads(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.B
 // isLinkHost reports a host a browser opens as it is written. net/url takes the
 // brackets off an IPv6 address and lets nothing else stand in them.
 func isLinkHost(host string) bool {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		return ip.Zone() == ""
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
 	}
-	if !IsASCIIHost(host) {
-		// Which letters a browser takes needs its tables: only what no host holds is refused.
-		return !strings.ContainsFunc(host, func(r rune) bool { return r < utf8.RuneSelf && notHostnameRune(r) && r != '.' })
-	}
-	return CheckHostname(host) == ""
+	// A browser needs its tables to say which letters a name can hold. A sign or a
+	// digit outside ASCII is refused, since many become an ASCII one there.
+	return CheckHostname(strings.Map(func(r rune) rune {
+		if r >= utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsMark(r)) {
+			return 'a'
+		}
+		return r
+	}, host)) == ""
 }

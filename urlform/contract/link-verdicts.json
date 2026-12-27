@@ -1,5 +1,5 @@
 {
-  "about": "Whether an address from a stranger can be shown as a link. Every verdict is derived by hand from the URL Standard (https://url.spec.whatwg.org/, read 27 December 2026), never from a program: link is true for an http or https URL that the standard calls valid in its scheme, slashes, user name, host and port, and that holds no control character and no bidi control. One host is let through that the standard does not call valid: one with an underscore, because every browser opens it. urlform's IsHTTPLink runs these cases, and so can a link check in another language.",
+  "about": "Whether an address from a stranger can be shown as a link. Every verdict is derived by hand from the URL Standard (https://url.spec.whatwg.org/, read 27 December 2026), never from a program: link is true for an http or https URL that the standard calls valid in its scheme, slashes, user name, host and port, and that holds no control character and no bidi control. Two kinds of host are let through that the standard does not call valid, because every browser opens them: one with an underscore, and one with two hyphens in the third and fourth place. Of a path only its percent signs are judged, and of a query nothing. urlform's IsHTTPLink runs these cases, and so can a link check in another language.",
   "cases": [
     {"in": "https://nyaa.si/view/1", "link": true, "why": "a plain link"},
     {"in": "http://nyaa.si", "link": true, "why": "no path is needed"},
@@ -17,7 +17,10 @@
     {"in": "https://nyaa.si/%E3%81%82?q=%20", "link": true, "why": "percent-encoded bytes"},
     {"in": "https://nyaa.si/\u3042", "link": true, "why": "a path outside ASCII is valid"},
     {"in": "http://localhost:3000/", "link": true, "why": "one label is a domain"},
-    {"in": "https://my_app.example/", "link": true, "why": "an underscore, the exception"},
+    {"in": "https://my_app.example/", "link": true, "why": "an underscore, an exception"},
+    {"in": "https://ab--c.example/", "link": true, "why": "hyphens in the third and fourth place, an exception"},
+    {"in": "https://nyaa.si/a/../b", "link": true, "why": "a dot segment is valid"},
+    {"in": "https://nyaa.si/?q=100%", "link": true, "why": "a query is not judged"},
 
     {"in": "", "link": false, "why": "nothing"},
     {"in": "nyaa.si/view/1", "link": false, "why": "no scheme"},
@@ -25,7 +28,7 @@
     {"in": "//nyaa.si/view/1", "link": false, "why": "the scheme is the page's"},
     {"in": "https:nyaa.si/x", "link": false, "why": "special-scheme-missing-following-solidus"},
     {"in": "https:/nyaa.si/x", "link": false, "why": "special-scheme-missing-following-solidus"},
-    {"in": "https:///nyaa.si/x", "link": false, "why": "special-authority-ignore-slashes, one slash too many"},
+    {"in": "https:///nyaa.si/x", "link": false, "why": "special-scheme-missing-following-solidus, one slash too many"},
     {"in": "https://", "link": false, "why": "host-missing"},
     {"in": "https://:443/x", "link": false, "why": "host-missing before a port"},
 
@@ -53,14 +56,23 @@
     {"in": "https://nyaa.si/a\u2066b", "link": false, "why": "a bidi isolate"},
     {"in": "https://nyaa.si/a\u200fb", "link": false, "why": "a bidi mark"},
 
+    {"in": "https://nyaa.si/100%", "link": false, "why": "invalid-URL-unit, a bare percent sign in the path"},
+
     {"in": "https://nyaa.si:65536/", "link": false, "why": "port-out-of-range"},
     {"in": "https://nyaa.si:x/", "link": false, "why": "port-invalid"},
     {"in": "https://nyaa.si:-1/", "link": false, "why": "port-invalid"},
 
-    {"in": "https://a b.example/", "link": false, "why": "domain-invalid-code-point, a space"},
-    {"in": "https://a<b.example/", "link": false, "why": "domain-invalid-code-point"},
-    {"in": "https://a|b.example/", "link": false, "why": "domain-invalid-code-point"},
-    {"in": "https://a%zz.example/", "link": false, "why": "domain-invalid-code-point, a bare percent sign"},
+    {"in": "https://a b.example/", "link": false, "why": "domain-to-ASCII, a space"},
+    {"in": "https://a<b.example/", "link": false, "why": "domain-to-ASCII, a character no host holds"},
+    {"in": "https://a|b.example/", "link": false, "why": "domain-to-ASCII, a character no host holds"},
+    {"in": "https://a%zz.example/", "link": false, "why": "a percent sign in a host"},
+    {"in": "https://b%C3%BCcher.example/", "link": false, "why": "domain-percent-encoded"},
+    {"in": "https://a%FF.example/", "link": false, "why": "a percent sign in a host, which no browser opens"},
+    {"in": "https://b\u00fccher..example/", "link": false, "why": "domain-to-ASCII, an empty label in a name outside ASCII"},
+    {"in": "https://b\u00fccher.example./", "link": false, "why": "domain-to-ASCII, the empty label of the root"},
+    {"in": "https://b\u00fccher.1/", "link": false, "why": "a last label that is a number has to be an IPv4 address"},
+    {"in": "https://\uff11\uff12\uff17.\uff10.\uff10.\uff11/", "link": false, "why": "wide digits, opens 127.0.0.1"},
+    {"in": "https://nyaa\u3002si/", "link": false, "why": "a full stop outside ASCII, opens nyaa.si"},
     {"in": "https://a..example/", "link": false, "why": "domain-to-ASCII, an empty label"},
     {"in": "https://nyaa.si./", "link": false, "why": "domain-to-ASCII, the empty label of the root"},
     {"in": "https://-a.example/", "link": false, "why": "domain-to-ASCII, a hyphen at the edge of a label"},

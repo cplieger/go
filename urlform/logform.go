@@ -51,12 +51,9 @@ func loggable(raw string) (u *url.URL, instead string) {
 }
 
 func logOrigin(u *url.URL) string {
-	host, port := u.Hostname(), u.Port()
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	if port != "" && port != defaultPort(u.Scheme) {
-		host += ":" + port
+	host := u.Host
+	if port := u.Port(); port == "" || port == defaultPort(u.Scheme) {
+		host = strings.TrimSuffix(host, ":"+port)
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: host}).String() // escapes what a line should not hold
 }
@@ -89,8 +86,8 @@ func isGitRemote(s string) bool {
 // An '@' at the start of a path segment is a path's own, as in /@scope/name and
 // /module/@v/list, and so is one inside a later segment, as in /npm/name@1.2.
 // Neither holds where the authority has a port or a user name already, which is
-// what the first half of a password looks like; only an '@' that starts a later
-// segment is let through there.
+// what the first half of a password looks like. Only an '@' that starts a later
+// segment is let through there, and only where no host seems to follow it.
 func hidesUserInfo(s string) bool {
 	rest, ok := fromAuthority(s)
 	if !ok {
@@ -99,13 +96,16 @@ func hidesUserInfo(s string) bool {
 	authority, tail := cutAt(rest, "/?#")
 	path, query := cutAt(tail, "?#")
 	login := strings.Contains(authority, "@") || strings.Contains(authority, ":") && !strings.HasSuffix(authority, "]")
-	if strings.Contains(query, "@") && (login || path == "") {
-		return true
-	}
+	return strings.Contains(query, "@") && (login || path == "") || pathHides(path, login)
+}
+
+// pathHides is hidesUserInfo for the segments of a path behind an authority that
+// has a port or a user name, or neither.
+func pathHides(path string, login bool) bool {
 	first := true
 	for segment := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
 		at := strings.LastIndexByte(segment, '@')
-		if at > 0 && (first || login) || at == 0 && first && login {
+		if at > 0 && (first || login) || at == 0 && login && (first || strings.ContainsAny(segment, ".:")) {
 			return true
 		}
 		first = false
