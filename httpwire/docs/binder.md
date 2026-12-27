@@ -190,6 +190,63 @@ A `List` handler reads its page and seals its cursors in one read of what it wal
 
 A bind derived in another read can name another state than the page read. After a concurrent write, the next page can then skip or repeat items. A handler that answers a success without opening the cursor its request sent answers `internal_error`, logged naming the row. [Pages](concepts/paging.md) gives what the client reads for each of a cursor's refusals.
 
+## What can be done with a thing now
+
+A page shows "Merge" on a pull request, or why it cannot be merged. An answer says both in `offers`, and the reason is the code that the call itself would answer, since one function of the app decides both:
+
+```go
+// mergeRule says whether p can be merged now, and what the page needs for it.
+func mergeRule(p Pull) (MergeOffer, error) {
+	if p.Archived {
+		return MergeOffer{}, &httpwire.Error{Code: "repo_archived"}
+	}
+	return MergeOffer{Methods: p.Methods}, nil
+}
+
+// PullOffers is what can be done with a pull request.
+type PullOffers struct {
+	Merge httpwire.Offer[MergeOffer]    `offer:"pulls.merge"`
+	Close httpwire.Offer[httpwire.None] `offer:"pulls.close"`
+}
+
+type Pull struct {
+	// ...
+	Offers httpwire.Offers[PullOffers] `json:"offers,omitzero"`
+}
+```
+
+The handler of `pulls.merge` runs `mergeRule` before it acts, in its own transaction. The handler of `pulls.get` fills the field with it:
+
+```go
+p.Offers, err = httpwire.OffersOf(ctx, PullOffers{
+	Merge: httpwire.OfferOf(mergeRule(p)),
+	Close: httpwire.OfferOf(closeRule(p)),
+})
+```
+
+The answer then holds one object for each call:
+
+```json
+"offers": [{"call": "pulls.merge", "methods": ["squash"]}, {"call": "pulls.close", "blocked": "repo_archived"}]
+```
+
+- **Open:** the offer has what the rule answered beside `call`. Its type is a struct, `None` where the page needs nothing, and none of its members is named `call`, `blocked`, `blocked_from`, `reason` or `detail`. It holds no thing with offers of its own.
+- **Blocked:** a rule refuses with whatever the handler would return, an `*Error` or an error of one of the row's owners, but not with `RequirePerson`'s answer: whether a key may make a call stands in the document. The offer has the code as `blocked`, and the refusal's `reason` and `detail` where it has them.
+- **Left out:** a rule answers `ErrNotOffered` for a call that would change nothing, such as taking a task that is already yours, or that never applies to this thing. An empty list says that nothing can be done. Somebody can still make such a call from a page that is a moment behind, so its handler answers it as done: `if errors.Is(err, httpwire.ErrNotOffered) { return thing, nil }`. Returned as it is, it answers `internal_error`.
+- **Not known:** a blocked offer is a known refusal and never a guess. Where the app cannot tell, the offer stays open, and its type has a member that says so.
+- **A failure:** `OffersOf` returns an error that is no refusal of the call, or one whose code is a failure of the server, such as a store that cannot be read. Return it.
+- **Until a known time:** an offer's type embeds `OfferEnds`. With `At` and `Code` set, the offer is open and says from when on the call answers which code (`blocked_from`, `blocked`), so a page can close the button by itself. Give an offer this from the start: a program that does not know `blocked_from` takes the offer for blocked, so adding it later raises the first number of the API's version.
+
+A thing answered alone always has its offers. A list has them only when the caller asks with `?offers=true`: its `Query` embeds `AskOffers`, and its handler fills them when `c.Query.Offers` is true. That holds for every list, array and map in an answer, one that is no `List` too.
+
+`Derive` refuses a tag that names no row or names one twice, a list with offers whose `Query` has no `AskOffers` or whose field has no `omitzero`, and an `AskOffers` that nothing answers. It also refuses offers in a request, in an event, which is sent outside any request, and in the answer of a row its adapter admits. An offer of a row that an adapter brings and the table skips is left out.
+
+Three mistakes show only while the app runs, each as a line at ERROR. A rule that refuses with a code its call cannot answer has its offer left out: the code is not in the row's union, or it is one the guard or the binder answers before the handler and the row does not list. So has a field that no `OfferOf` made: a call that is not offered has a rule that answers `ErrNotOffered`. And an answer whose offers nobody filled goes out without them, or answers `internal_error` where their field has no `omitzero`.
+
+The offers say nothing about what the caller may do, which the document and the session say, but for a right that hangs on the thing itself: there the rule gets the caller too. They are an answer and never the lock, so the call checks again.
+
+A Go client reads them with `Offers.Read`, which answers the struct: `Held` is what an open offer has, and `Blocked` why one is not open. [`httpwiretest.Offers`](testing.md#offers) holds each blocked offer to what its call answers.
+
 ## Person-only actions
 
 A row names its own person-only actions in `PersonActions`, each in the code grammar and at most 64 bytes, since the name travels as `person_required`'s reason. `Derive` refuses a name listed twice on one row, any `PersonActions` on a `Public` row or a GET row, which decides no person-only action, and any on a `Keyed` row that is not `PersonOnly`, since a kept answer must not depend on a decision taken inside the run. A `PersonOnly` row refuses every API key whatever its scopes, and every name it lists is the whole row's: after admission the binder asks the guard's `PersonGuard.Person(ctx, action)` for each in order until the first refusal, which is answered before the handler runs. On any other row an action, such as archiving an account, is checked by the code that knows the stored value: it calls `RequirePerson(ctx, action)` with a name the row lists, before the effect it guards. Any principal but a session then gets `person_required`, with the action as its reason, and a session gets what the guard's `PersonGuard.Person(ctx, action)` answers, nil or its step-up refusal; a name the row does not list, a `Person` error with no non-nil first `*Error`, and a `Person` answer off the row's union or holding a code only the binder answers other than `internal_error`, such as `wire_mismatch`, answer `internal_error`, logged. Before a `PersonOnly` row's handler the writer then replaces it ([Answers and errors](#answers-and-errors)). When `Person` returns a refusal the binder issued for this request, such as one `RequirePerson` answered for another action, the binder copies the saved answer and keeps whether the guard decided it, whatever the guard set on the refusal since. That copy shares the saved answer's `Detail`. `RequirePerson` says what its context must hold. The handler returns or writes the refusal as [Answers and errors](#answers-and-errors) says for a refusal the binder issued, and the guard's `RefusalAuditor` gets a copy of its own ([Refusals the guard did not decide](#refusals-the-guard-did-not-decide)). A `PersonOnly` row's refusal reaches the writer before the slot, so a code without `PreLookup` answers a failure there, a delegated issued one included ([Answers and errors](#answers-and-errors)). A row listing any action holds `person_required` and the guard's recent-auth codes in its union. `PersonOnlyDescription` is one sentence a generated document writes beside each person-only action.
