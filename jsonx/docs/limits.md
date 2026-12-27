@@ -25,6 +25,10 @@ The rules are those of `encoding/json/v2`:
 - A number in quotes does not fit an `int`, unless the tag says `,string`. Use a field type of jsonx for an API that sends both.
 - A string that is not Unicode text is refused: invalid UTF-8, or half of a surrogate pair.
 - A `time.Duration` is refused, because Go has no form for it yet. Take an `int64`, or a type of your own that decodes itself.
+- The option `,string` is for numbers. On a `string` or a `bool`, every value is refused.
+- An array takes exactly its length, and a `[4]byte` takes base64, not a list of numbers.
+- The key of a `map[int]T` is written as Go writes the number: `1`, not `01`.
+- A mistake in a struct refuses every document, an empty one too: a tag on a field that is not exported, or two fields with one name. The error below the `*Error` names the field.
 - A `[]byte` takes base64 in one line. A text with line breaks in it, as GitHub sends for a file, needs a `string` and `encoding/base64`.
 
 One thing differs: a number decoded into an `any` is a `json.Number`, because a `float64` rounds an integer above 2^53.

@@ -95,6 +95,8 @@ func TestARefusalSaysWhatAndWhere(t *testing.T) {
 		``:                        "malformed at byte 0",
 		`{"deep":"secret}`:        "malformed at byte 16 in deep",
 		`{"deep":secret}`:         "malformed at byte 8 in deep",
+		`{"deep":"\ud83d`:         "malformed at byte 9 in deep", // cut off in an emoji
+		"{\"deep\":\"\xf0\x9f":    "malformed at byte 9 in deep",
 		"{\"deep\":\"a\xff\tb\"}": "invalid utf8 at byte 10 in deep", // the tab comes after it
 		`{"deep":"a",}`:           "malformed at byte 11",            // the comma
 		"{\"deep\":\"a\tb\"}":     "malformed at byte 10 in deep",
@@ -340,6 +342,23 @@ func TestAFaultInAPartThatReadsItselfHasItsPlaceInTheWhole(t *testing.T) {
 	}
 }
 
+type (
+	quotedText struct {
+		A string `json:"a,string"`
+	}
+	quotedBool struct {
+		A bool `json:"a,string"`
+	}
+)
+
+// withFields is a new struct of int fields, for the tags go vet refuses in a type.
+func withFields(fields ...reflect.StructField) any {
+	for i := range fields {
+		fields[i].Type = reflect.TypeFor[int]()
+	}
+	return reflect.New(reflect.StructOf(fields)).Interface()
+}
+
 // What the pages say Go refuses, or makes a zero of.
 func TestWhatThePagesWarnOf(t *testing.T) {
 	t.Parallel()
@@ -353,6 +372,14 @@ func TestWhatThePagesWarnOf(t *testing.T) {
 		`{"a":[1]}`: new(struct {
 			A [2]int `json:"a"`
 		}),
+		`{"a":[1,2]}`: new(struct {
+			A [2]byte `json:"a"`
+		}),
+		`{"01":1}`:     new(map[int]int),
+		`{"a":"true"}`: new(quotedBool),
+		`{"a":"x"}`:    new(quotedText),
+		`{"b":1}`:      withFields(reflect.StructField{Name: "a", PkgPath: "x", Tag: `json:"a"`}),
+		`{"b":2}`:      withFields(reflect.StructField{Name: "A", Tag: `json:"a"`}, reflect.StructField{Name: "B", Tag: `json:"a"`}),
 	} {
 		if err := jsonx.Unmarshal([]byte(in), into, jsonx.Limits{}); err == nil {
 			t.Errorf("%s is read into %T, want it refused", in, into)

@@ -7,7 +7,7 @@ This page lists, newest first, each change of jsonx that asks you to edit your c
 `Unmarshal` now decodes with Go's own `encoding/json/v2`, one error type takes the place of nine names, and the reader for a stream is gone because Go has one.
 
 1. **A name counts as it is written.** A field tagged `id` no longer takes `ID`, and nothing says so. Decode each answer you recorded with `json.Unmarshal` and with `jsonx.Unmarshal`, and compare the two values. Correct the tag of each field that only the second leaves empty.
-2. Search your structs for what `encoding/json/v2` reads differently: a `time.Duration` is refused, a `[]byte` takes no base64 with line breaks in it, a Go array takes exactly its length, and a tag with a mistake is refused. [Reading a whole document](limits.md#rules) lists the rules.
+2. Search your structs for what `encoding/json/v2` reads differently: a `time.Duration`, a `,string` on a text or a bool, base64 with line breaks in it, an array of another length and a tag with a mistake are refused. [Reading a whole document](limits.md#rules) lists the rules.
 3. `A` and `a` in one object are two names now. If you read a part again with the old `encoding/json`, which puts both into one field, move that read to `encoding/json/v2`.
 4. Replace `OffsetError`, `LimitError`, `ValueError`, `ConfigError`, `DecodeFault` and `Fault` with `*jsonx.Error`, and a comparison with a sentinel with its `Kind`:
 

@@ -196,9 +196,11 @@ func brokenText(data []byte, root reflect.Type) *Error {
 		return nil // read to its end
 	}
 	e := &Error{Kind: Malformed, Offset: fault.ByteOffset, quoted: quote(nil, pathTo(root, dec, fault.JSONPointer))}
-	if errors.Is(fault, jsontext.ErrDuplicateName) {
+	switch _, stop := at(data, fault.ByteOffset); {
+	case errors.Is(fault, jsontext.ErrDuplicateName):
 		e.Kind = DuplicateName
-	} else if _, stop := at(data, fault.ByteOffset); stop == nil || stop.ByteOffset > fault.ByteOffset {
+	case errors.Is(fault, io.ErrUnexpectedEOF): // cut off, be it in the middle of a character
+	case stop == nil || stop.ByteOffset > fault.ByteOffset:
 		e.Kind = InvalidUTF8 // it reads on there once such text is let through
 	}
 	return e
