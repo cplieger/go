@@ -15,7 +15,7 @@
 //
 // [Classify] never errors. Every input lands in exactly one [Class], with the
 // facts a consumer needs on the returned [Form]: Host, Scheme, Port,
-// HasUserInfo, HasBackslash and HasTabOrNewline. [Form.NormalizedPath] is the
+// HasUserInfo, HasHiddenUserInfo, HasBackslash and HasTabOrNewline. [Form.NormalizedPath] is the
 // path a browser resolves, with dot segments removed. The classification
 // carries no judgment, so each consumer applies its own fail direction.
 //
@@ -29,6 +29,10 @@
 // say whether a path can leave the place it is written under, [CheckHostname]
 // says whether a name can be a host, and [ParseOrigin] and [OriginOf] give the
 // [Origin] of a page or a URL as one comparable value.
+//
+// [Form.IsHTTPLink] is the one verdict on a whole URL: whether it can be shown as
+// a link. [LogOrigin] and [LogURL] write an address into a log line without the
+// password in it.
 //
 // docs/contract.md has the full contract.
 package urlform

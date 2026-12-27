@@ -44,6 +44,7 @@ Edge trimming is wider than the spec on purpose. It also removes Unicode whitesp
 | `HasBackslash` | The trimmed string holds a backslash |
 | `HasTabOrNewline` | Preprocessing removed an embedded tab or newline |
 | `HasUserInfo` | The authority carries `user@`, the `https://trusted@evil/` spoofing form. A browser shows the host after the `@` |
+| `HasHiddenUserInfo` | An `@` behind the authority can be the end of a user name and password, as in `http://bob:12/x@host/`. [The rule](#a-password-that-hides) is below |
 | `HostUnrecoverable` | A `ClassSchemelessHost` or recoverable `ClassHiddenHost` whose authority parse failed, for example with a space before an `@` |
 
 A host with non-ASCII bytes stays unfolded in `Host`, so `IsASCIIHost` can refuse it. A host carrying evidence a browser could open but urlform cannot extract sets `HostUnrecoverable`. A check that needs host evidence treats it like a parse failure.
@@ -96,6 +97,45 @@ The fold works on bytes, not runes. Mapping runes would turn an invalid UTF-8 by
 - Empty DNS labels, such as `.nyaa.si` and `a..nyaa.si`.
 
 An empty host or domain matches nothing, and so does a domain with an empty label. It compares with the ASCII-only fold. Trimming surrounding spaces and a trailing root dot is yours, so `nyaa.si.` does not match `nyaa.si`.
+
+## Links
+
+`Form.IsHTTPLink` says whether an address from a stranger can be shown as a link. It is true for an `http` or `https` URL that is written as the URL Standard writes one. Whatever a browser would have to repair is refused, not repaired. Publish `Trimmed`, never the raw string.
+
+It is false for:
+
+- a user name, an empty one too, since `https://github.com@evil.example/` opens `evil.example`
+- a backslash, a control character, and a tab or a line break inside
+- a character that turns the direction of the text, such as U+202E, which shows `gpj.exe` as `exe.jpg`
+- any number of slashes but two after the scheme, and no scheme
+- a port above 65535
+- a host that no browser opens, such as `a.1`, that a browser rewrites, such as `0x7f.1`, or that the standard does not call valid, such as `nyaa.si.` with its dot
+
+A host with an underscore passes, although the standard does not call it valid, because every browser opens it.
+
+It does not say where a link leads. A lookalike of a known host is still a link, so match `Host` with `Domain` where the site matters.
+
+`contract/link-verdicts.json` holds the cases, each derived by hand from the URL Standard. A link check in another language can run the same file, so both give one answer.
+
+## An address in a log line
+
+| Function | Shows | Use it for |
+| --- | --- | --- |
+| `LogOrigin(raw)` | scheme, host and port | every address, and always one that a person entered |
+| `LogURL(raw)` | the path as well | an address your program built, or one from a public feed or registry |
+
+An address from a setting goes through `LogOrigin`, because the path can be the key: a webhook's address is an example. Neither function shows a user name, a password, a query or a fragment. The port is left out where the scheme means it anyway. The text holds only printable ASCII, since every other byte is escaped.
+
+Both answer `[url withheld]` for a text without a scheme and a host, and for one that may hide a password. An empty text stays empty. `LogURL` leaves the short form of a git remote as it is, such as `git@github.com:owner/repo.git`, where the user is `git`. That is the account every forge shares, so it names nobody.
+
+### A password that hides
+
+A password can hold a `/`, `?` or `#` that nobody escaped. The authority then ends in the middle of it. In `http://bob:12/x@host/`, every parser reads the host `bob` and the port `12`, and the rest of the password is a path. The `@` behind the authority gives it away, but a path can hold an `@` of its own. `HasHiddenUserInfo` draws the line like this:
+
+- **With a port or a user name in the authority**, every `@` behind it counts, except one that starts a path segment after the first. `http://athens:3000/github.com/a/b/@v/list` stays readable. `http://nas:8080/npm/name@1.2/` does not.
+- **With neither**, an `@` counts inside the first path segment, and in a query or a fragment that follows the host directly. `https://registry.example/@scope/name` and `https://cdn.example/npm/name@1.2/` stay readable.
+
+Two cases look like an ordinary path and are not found. One is a password that starts with digits, holds a slash and ends with another. The other is a token without a user name that holds two slashes, or one and then a `?` or `#`. Keep a password out of an address where you can.
 
 ## Query names and values
 
@@ -172,7 +212,7 @@ The error is an `*OriginError`. Its `Reason` is `malformed`, `trailing_dot`, `em
 
 ## No policy, no errors, bounded cost
 
-`Classify` reports facts, and the policy stays with you. A link publisher drops what it cannot vouch for. A check that gathers host evidence hides what it cannot classify. Both branch on the same classes, so they never disagree on what the string is.
+`Classify` reports facts, and apart from `IsHTTPLink` the policy stays with you. A link publisher drops what it cannot vouch for. A check that gathers host evidence hides what it cannot classify. Both branch on the same classes, so they never disagree on what the string is.
 
 Allocation is bounded and linear in the input. The number of allocations `Classify` makes does not grow with the size of the input, and unparseable input is a class, not an error.
 

@@ -8,15 +8,17 @@ Go's `net/url` and a browser can read the same URL differently. For example, a b
 
 ## Why use it
 
-urlform is built for Go programs that show untrusted URLs to people as links, that decide which site a link points to, or that check a path, a host name or an origin from a request or a setting.
+urlform is built for Go programs that show untrusted URLs to people as links, that decide which site a link points to, that write an address into a log, or that check a path, a host name or an origin from a request or a setting.
 
 - `Classify` puts every string in exactly one of seven classes and never returns an error.
 - It reports the host a browser opens for `https:/host/x`, `/\host/x` and the Go string `"https://anime\tbytes.tv"`.
 - `Domain.Matches` refuses `evilnyaa.si` and `nyaa.si.evil.example` for the domain `nyaa.si`, and `IsASCIIHost` refuses a lookalike host.
+- `IsHTTPLink` refuses `https://github.com@evil.example/`, which reads like one site and opens another. Its cases stand in a file that a check in another language can run too.
+- `LogOrigin` and `LogURL` write an address without the password in it, also for `http://bob:12/x@host/`, where every parser reads the host `bob`.
 - `RawQueryNames` finds `apikey` in `apikey=SECRET;foo=x`, a pair `url.ParseQuery` drops.
 - `CheckSegments` finds `..`, `%2e%2e` and `..%2F` in a path, and names what it found.
 - `ParseOrigin` reads `https://app.example/` and `HTTPS://App.Example:443` as the same origin.
-- It never accepts or refuses a whole URL. Your code sets the policy.
+- `IsHTTPLink` is its one verdict on a whole URL. Everything else is a fact, and your code sets the policy.
 - 29 test cases pin the browser readings, 17 of them from the browsers' shared [web-platform-tests](https://github.com/web-platform-tests/wpt).
 
 Consider [whatwg-url](https://github.com/nlnwa/whatwg-url) if you need a complete [WHATWG URL](https://url.spec.whatwg.org/) parser in Go, with canonicalization profiles. urlform does not check a URL your own program fetches. For that, consider [ssrf](https://github.com/cplieger/go/tree/main/ssrf) by the same author, which refuses private addresses and checks every address at connect time.
@@ -33,26 +35,21 @@ Decide whether to publish a link:
 
 ```go
 f := urlform.Classify(raw)
-switch f.Class {
-case urlform.ClassAbsolute:
-	if f.Scheme != "https" && f.Scheme != "http" {
-		return "", false // publish web links only
-	}
-	if f.HasUserInfo || f.HasBackslash || !validPort(f.Port) {
-		// visual-spoofing vectors, and a port a browser refuses
-		return "", false
-	}
+switch {
+case f.IsHTTPLink():
 	return f.Trimmed, true
-case urlform.ClassRelative:
+case f.Class == urlform.ClassRelative:
 	return base + f.Trimmed, true // rooted path, no host of its own
-default:
-	// ClassEmpty, ClassMalformed, ClassHiddenHost,
-	// ClassProtocolRelative and ClassSchemelessHost
-	return "", false
 }
+return "", false
 ```
 
-`validPort` is your own check. It accepts an empty `Port` or a number up to 65535, the largest port a browser accepts.
+Write an address into a log line:
+
+```go
+log.Info("webhook sent", "to", urlform.LogOrigin(setting)) // scheme, host and port
+log.Info("feed read", "from", urlform.LogURL(feed))        // the path as well, where it is no secret
+```
 
 Match the host against known domains, and refuse a host you cannot vouch for:
 
