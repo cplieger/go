@@ -219,11 +219,11 @@ Errors of auth.sso
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | `idempotency_key_unsupported`, `upgrade_required`, `non_canonical_path`, `forwarded_proto_required` |
-| 403 Forbidden | `host_not_allowed`, `loopback_only`, `auth_https_required`, `cross_origin_refused` |
-| 404 Not Found | `not_found` |
-| 405 Method Not Allowed | `method_not_allowed` |
-| 500 Internal Server Error | `internal_error`, `internal_not_run` |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `covers`
 
@@ -256,12 +256,12 @@ Errors of covers.get
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | `idempotency_key_unsupported`, `upgrade_required`, `non_canonical_path`, `forwarded_proto_required` |
-| 403 Forbidden | `host_not_allowed`, `loopback_only`, `auth_https_required`, `cross_origin_refused` |
-| 404 Not Found | `invalid_path`, `not_found` |
-| 405 Method Not Allowed | `method_not_allowed` |
-| 426 Upgrade Required | `http11_required` |
-| 500 Internal Server Error | `internal_error`, `internal_not_run` |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`invalid_path`](#errors), [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 426 Upgrade Required | [`http11_required`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `events`
 
@@ -303,13 +303,13 @@ Errors of events.stream
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | `idempotency_key_unsupported`, `upgrade_required`, `non_canonical_path`, `forwarded_proto_required` |
-| 401 Unauthorized | `auth_required` |
-| 403 Forbidden | `host_not_allowed`, `loopback_only`, `auth_https_required`, `cross_origin_refused` |
-| 404 Not Found | `not_found` |
-| 405 Method Not Allowed | `method_not_allowed` |
-| 409 Conflict | `account_mismatch` |
-| 500 Internal Server Error | `internal_error`, `internal_not_run` |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 401 Unauthorized | [`auth_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 409 Conflict | [`account_mismatch`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `files`
 
@@ -342,15 +342,15 @@ Errors of files.get
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | `idempotency_key_unsupported`, `upgrade_required`, `non_canonical_path`, `forwarded_proto_required` |
-| 401 Unauthorized | `auth_required` |
-| 403 Forbidden | `auth_forbidden`, `host_not_allowed`, `loopback_only`, `auth_https_required`, `cross_origin_refused` |
-| 404 Not Found | `invalid_path`, `not_found` |
-| 405 Method Not Allowed | `method_not_allowed` |
-| 409 Conflict | `account_mismatch` |
-| 426 Upgrade Required | `http11_required` |
-| 429 Too Many Requests | `rate_limited` |
-| 500 Internal Server Error | `internal_error`, `internal_not_run` |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 401 Unauthorized | [`auth_required`](#errors) |
+| 403 Forbidden | [`auth_forbidden`](#errors), [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`invalid_path`](#errors), [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 409 Conflict | [`account_mismatch`](#errors) |
+| 426 Upgrade Required | [`http11_required`](#errors) |
+| 429 Too Many Requests | [`rate_limited`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `jobs`
 
@@ -393,19 +393,19 @@ Errors of jobs.start
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | `bad_body`, `invalid_body`, `idempotency_key_invalid`, `idempotency_key_required`, `upgrade_required`, `non_canonical_path`, `forwarded_proto_required` |
-| 401 Unauthorized | `auth_required` |
-| 403 Forbidden | `auth_forbidden`, `host_not_allowed`, `loopback_only`, `auth_https_required`, `cross_origin_refused` |
-| 404 Not Found | `not_found` |
-| 405 Method Not Allowed | `method_not_allowed` |
-| 409 Conflict | `job_running`, `idempotency_in_flight`, `idempotency_credential_changed`, `wire_mismatch`, `account_mismatch` |
-| 413 Request Entity Too Large | `body_too_large` |
-| 415 Unsupported Media Type | `unsupported_media_type` |
-| 422 Unprocessable Entity | `idempotency_key_reused` |
-| 429 Too Many Requests | `rate_limited` |
-| 500 Internal Server Error | `internal_error`, `internal_not_run` |
-| 502 Bad Gateway | `arr_failure`, `outcome_unknown` |
-| 503 Service Unavailable | `idempotency_store_full`, `store_unavailable` |
+| 400 Bad Request | [`bad_body`](#errors), [`invalid_body`](#errors), [`idempotency_key_invalid`](#errors), [`idempotency_key_required`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 401 Unauthorized | [`auth_required`](#errors) |
+| 403 Forbidden | [`auth_forbidden`](#errors), [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 409 Conflict | [`job_running`](#errors), [`idempotency_in_flight`](#errors), [`idempotency_credential_changed`](#errors), [`wire_mismatch`](#errors), [`account_mismatch`](#errors) |
+| 413 Request Entity Too Large | [`body_too_large`](#errors) |
+| 415 Unsupported Media Type | [`unsupported_media_type`](#errors) |
+| 422 Unprocessable Entity | [`idempotency_key_reused`](#errors) |
+| 429 Too Many Requests | [`rate_limited`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
+| 502 Bad Gateway | [`arr_failure`](#errors), [`outcome_unknown`](#errors) |
+| 503 Service Unavailable | [`idempotency_store_full`](#errors), [`store_unavailable`](#errors) |
 
 ## Area `notes`
 
@@ -452,13 +452,13 @@ Errors of notes.get
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | `idempotency_key_unsupported`, `upgrade_required`, `non_canonical_path`, `forwarded_proto_required` |
-| 401 Unauthorized | `auth_required` |
-| 403 Forbidden | `host_not_allowed`, `loopback_only`, `auth_https_required`, `cross_origin_refused` |
-| 404 Not Found | `note_missing`, `invalid_path`, `not_found` |
-| 405 Method Not Allowed | `method_not_allowed` |
-| 409 Conflict | `account_mismatch` |
-| 500 Internal Server Error | `internal_error`, `internal_not_run` |
+| 400 Bad Request | [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 401 Unauthorized | [`auth_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`note_missing`](#errors), [`invalid_path`](#errors), [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 409 Conflict | [`account_mismatch`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Area `users`
 
@@ -493,14 +493,14 @@ Errors of users.register
 
 | Status | Codes |
 | --- | --- |
-| 400 Bad Request | `bad_body`, `invalid_body`, `idempotency_key_unsupported`, `upgrade_required`, `non_canonical_path`, `forwarded_proto_required` |
-| 403 Forbidden | `host_not_allowed`, `loopback_only`, `auth_https_required`, `cross_origin_refused` |
-| 404 Not Found | `not_found` |
-| 405 Method Not Allowed | `method_not_allowed` |
-| 409 Conflict | `wire_mismatch` |
-| 413 Request Entity Too Large | `body_too_large` |
-| 415 Unsupported Media Type | `unsupported_media_type` |
-| 500 Internal Server Error | `internal_error`, `internal_not_run` |
+| 400 Bad Request | [`bad_body`](#errors), [`invalid_body`](#errors), [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 409 Conflict | [`wire_mismatch`](#errors) |
+| 413 Request Entity Too Large | [`body_too_large`](#errors) |
+| 415 Unsupported Media Type | [`unsupported_media_type`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
 
 ## Errors
 
@@ -566,7 +566,7 @@ Members of Envelope
 | Member | Type | Required | Constraints |
 | --- | --- | --- | --- |
 | `code` | string | yes | |
-| `detail` | never sent | no | |
+| `detail` | any JSON value | no | |
 | `fields` | array of [`EnvelopeField`](#shape-envelopefield) | no | |
 | `message` | string | yes | |
 | `reason` | string | no | |

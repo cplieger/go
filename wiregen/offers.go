@@ -252,7 +252,7 @@ func (b *docBuilder) offersSchemas(ti *typeInfo) map[string]any {
 		return out
 	}
 	out[name] = map[string]any{kwType: schemaArray, kwItems: map[string]any{
-		kwOneOf: refs, kwDiscrim: map[string]any{"propertyName": offerCall, kwMapping: mapping}, kwOpenUnion: true,
+		kwOneOf: refs, kwDiscrim: map[string]any{kwPropertyName: offerCall, kwMapping: mapping}, kwOpenUnion: true,
 	}}
 	return out
 }

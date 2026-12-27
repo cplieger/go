@@ -127,7 +127,9 @@ type refBuilder struct {
 	page    *refPage
 	schemas map[string]any
 	schemes map[string]any
-	links   []refLink
+	// variants are the components of the codes some status tells apart.
+	variants map[string]any
+	links    []refLink
 }
 
 // The members and keywords the reference renders. Anything else in the
@@ -283,8 +285,8 @@ func buildReference(doc []byte) (*refPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &refBuilder{page: &refPage{anchors: map[string]bool{"top": true}, Digest: httpwire.DocumentDigest(doc)}}
-	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.errors, b.areas, b.shapes, b.checkLinks}
+	b := &refBuilder{variants: map[string]any{}, page: &refPage{anchors: map[string]bool{"top": true}, Digest: httpwire.DocumentDigest(doc)}}
+	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.areas, b.errors, b.shapes, b.checkLinks}
 	for _, step := range steps {
 		if err := step(root); err != nil {
 			return nil, err
@@ -826,12 +828,17 @@ func (b *refBuilder) refusal(op *refOp, r map[string]any, status int, codes []an
 		if err := b.walkSchema(mo[kwSchema], pointer(at+"/content", mediaJSON)+"/schema"); err != nil {
 			return err
 		}
+		schema, _ := mo[kwSchema].(map[string]any)
+		if d, ok := schema[kwDiscrim].(map[string]any); ok {
+			mapping, _ := d[kwMapping].(map[string]any)
+			maps.Copy(b.variants, mapping)
+		}
 	}
 	names := make([][]refInline, 0, len(codes))
 	for _, c := range codes {
-		names = append(names, []refInline{code(fmt.Sprint(c))})
+		names = append(names, []refInline{anchorLink("errors", code(fmt.Sprint(c)))})
 	}
-	op.Errors = append(op.Errors, refAnswer{Status: strconv.Itoa(status) + " " + http.StatusText(status), Body: joined(names, ", ")})
+	op.Errors = append(op.Errors, refAnswer{Status: strings.TrimSpace(strconv.Itoa(status) + " " + http.StatusText(status)), Body: joined(names, ", ")})
 	return nil
 }
 
@@ -849,11 +856,11 @@ func (b *refBuilder) errors(root map[string]any) error {
 			return err
 		}
 		row.Body = []refInline{b.conceptRefText("envelope", "the error envelope")}
-		variant := "Envelope." + c
-		if s, ok := b.schemas[variant].(map[string]any); ok {
+		if ref, ok := b.variants[c].(string); ok {
+			s, _ := b.schemas[strings.TrimPrefix(ref, componentsRef)].(map[string]any)
 			props, _ := s[kwProperties].(map[string]any)
-			if d, _ := props["detail"].(map[string]any); d[kwRef] != nil {
-				row.Body = b.typeRuns(map[string]any{kwRef: componentsRef + variant})
+			if d, _ := props[envelopeDetail].(map[string]any); d[kwRef] != nil {
+				row.Body = b.typeRuns(map[string]any{kwRef: ref})
 			}
 		}
 		b.page.Errors = append(b.page.Errors, row)
@@ -956,7 +963,7 @@ func (b *refBuilder) walkSchema(v any, at string) error {
 		return err
 	}
 	if d, ok := s[kwDiscrim]; ok {
-		dm, err := object(d, at+"/"+kwDiscrim, kwMapping, "propertyName")
+		dm, err := object(d, at+"/"+kwDiscrim, kwMapping, kwPropertyName)
 		if err != nil {
 			return err
 		}
@@ -1090,7 +1097,7 @@ func (b *refBuilder) alternatives(s map[string]any, key string) []refInline {
 	}
 	runs := append([]refInline{text("one of ")}, joined(parts, ", ")...)
 	if d, ok := s[kwDiscrim].(map[string]any); ok {
-		runs = append(runs, text(" by "), code(str(d, "propertyName")))
+		runs = append(runs, text(" by "), code(str(d, kwPropertyName)))
 	}
 	return runs
 }

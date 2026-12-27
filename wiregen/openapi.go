@@ -1,6 +1,7 @@
 package wiregen
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,27 +44,29 @@ const (
 	kwOpenEnum = "x-extensible-enum"
 	// kwOpenUnion says that an answer's oneOf may gain a case, which a client
 	// skips, and kwOfferHolds names what an offer always has while it is open.
-	kwOpenUnion   = "x-extensible-one-of"
-	kwOfferHolds  = "x-offer-holds"
-	kwAnyOf       = "anyOf"
-	kwOneOf       = "oneOf"
-	kwDiscrim     = "discriminator"
-	kwMapping     = "mapping"
-	kwMaxLength   = "maxLength"
-	kwFormat      = "format"
-	kwEncoding    = "contentEncoding"
-	kwDefault     = "default"
-	kwMinLength   = "minLength"
-	kwUniqueItems = "uniqueItems"
-	inHeader      = "header"
+	kwOpenUnion    = "x-extensible-one-of"
+	kwOfferHolds   = "x-offer-holds"
+	kwAnyOf        = "anyOf"
+	kwOneOf        = "oneOf"
+	kwDiscrim      = "discriminator"
+	kwMapping      = "mapping"
+	kwPropertyName = "propertyName"
+	kwMaxLength    = "maxLength"
+	kwFormat       = "format"
+	kwEncoding     = "contentEncoding"
+	kwDefault      = "default"
+	kwMinLength    = "minLength"
+	kwUniqueItems  = "uniqueItems"
+	inHeader       = "header"
 	// kwPrincipalKinds says which kinds of principal send a guard header.
 	kwPrincipalKinds = "x-principal-kinds"
 	// kwErrorCodes lists the codes of an error response, and explains each at
 	// the document's root.
 	kwErrorCodes = "x-error-codes"
 	kwProperties = "properties"
-	// envelopeCode is the error envelope's member that names its code.
+	// The error envelope's members that depend on its code.
 	envelopeCode    = "code"
+	envelopeDetail  = "detail"
 	schemaString    = "string"
 	schemaInteger   = "integer"
 	schemaBoolean   = "boolean"
@@ -331,7 +334,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 			}
 		}
 	}
-	if err := b.addEnvelopes(&c); err != nil {
+	if err := b.addVariants(&c); err != nil {
 		return nil, err
 	}
 	return c.schemas, nil
@@ -352,30 +355,8 @@ func (b *docBuilder) addEnums(c *components) error {
 	return nil
 }
 
-// sharesEnvelope reports whether a status answers the envelope as every code
-// without a detail type does (errorSchema).
-func (b *docBuilder) sharesEnvelope() bool {
-	if b.g.errorEnvelope == (Type{}) {
-		return false
-	}
-	for i := range b.g.endpoints {
-		for _, refs := range b.g.endpoints[i].errorsByStatus() {
-			if !detailed(refs) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// addEnvelopes files the envelope, where a response refers to it, and the
-// variant of each code detailVariants names.
-func (b *docBuilder) addEnvelopes(c *components) error {
-	if name := b.g.nameOfType(b.g.errorEnvelope); b.sharesEnvelope() && c.schemas[name] == nil {
-		if err := c.add(name, "the error envelope", b.envelopeSchema(map[string]any{kwType: schemaString}, Type{})); err != nil {
-			return err
-		}
-	}
+// addVariants files the envelope variant of each code detailVariants names.
+func (b *docBuilder) addVariants(c *components) error {
 	variants := b.g.detailVariants()
 	for _, code := range slices.Sorted(maps.Keys(variants)) {
 		if err := c.add(b.variantName(code), "error code "+string(code), b.envelopeSchema(map[string]any{kwType: schemaString, kwConst: string(code)}, variants[code])); err != nil {
@@ -421,6 +402,9 @@ func (b *docBuilder) variantName(code errcode.Code) string {
 	return b.g.names[b.g.errorEnvelope.named()] + "." + string(code)
 }
 
+// neverSent is the schema of a member no answer carries.
+func neverSent() map[string]any { return map[string]any{kwEnum: []any{}} }
+
 // envelopeSchema is the envelope's schema with code's schema codeSchema and
 // detail of type detail, or a detail no value satisfies when detail is zero:
 // httpwire answers internal_error for a detail on a code that declares none,
@@ -428,9 +412,9 @@ func (b *docBuilder) variantName(code errcode.Code) string {
 // client skips one all the same, since a later version may give the code one.
 func (b *docBuilder) envelopeSchema(codeSchema map[string]any, detail Type) map[string]any {
 	env := b.engine.byType[b.g.errorEnvelope.named()]
-	override := map[string]any{envelopeCode: codeSchema, "detail": map[string]any{kwEnum: []any{}}}
+	override := map[string]any{envelopeCode: codeSchema, envelopeDetail: neverSent()}
 	if detail != (Type{}) {
-		override["detail"] = b.ref(detail.named(), dirResponse)
+		override[envelopeDetail] = b.ref(detail.named(), dirResponse)
 	}
 	fields := make([]*fieldInfo, 0, len(env.Fields))
 	for i := range env.Fields {
@@ -537,7 +521,7 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 	}
 	out[name] = map[string]any{
 		kwOneOf:   refs,
-		kwDiscrim: map[string]any{"propertyName": ti.Union.tag, kwMapping: mapping},
+		kwDiscrim: map[string]any{kwPropertyName: ti.Union.tag, kwMapping: mapping},
 	}
 	return out
 }
@@ -838,13 +822,18 @@ func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
 		for _, er := range refs {
 			names = append(names, string(er.Code))
 		}
-		resp := map[string]any{kwDescription: http.StatusText(status), kwErrorCodes: names}
+		resp := map[string]any{kwDescription: statusText(status), kwErrorCodes: names}
 		if b.g.errorEnvelope != (Type{}) {
 			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.errorSchema(refs)}}
 		}
 		out[strconv.Itoa(status)] = resp
 	}
 	return out
+}
+
+// statusText is status's name, or for one with none its number.
+func statusText(status int) string {
+	return cmp.Or(http.StatusText(status), "Status "+strconv.Itoa(status))
 }
 
 // errorCodes is every code an operation answers, each with its catalog entry.
@@ -859,8 +848,8 @@ func (g *generator) errorCodes() map[string]any {
 }
 
 // errorSchema is the body schema of one status's errors refs: the envelope
-// with code one of refs' codes, or, where one declares a detail, the oneOf of
-// their variants.
+// with code one of refs' codes and no detail, or, where one declares a
+// detail, the oneOf of their variants.
 func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 	if !detailed(refs) {
 		codes := make([]any, 0, len(refs))
@@ -869,7 +858,7 @@ func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 		}
 		return map[string]any{
 			kwRef:        componentsRef + b.g.nameOfType(b.g.errorEnvelope),
-			kwProperties: map[string]any{envelopeCode: map[string]any{kwEnum: codes}},
+			kwProperties: map[string]any{envelopeCode: map[string]any{kwEnum: codes}, envelopeDetail: neverSent()},
 		}
 	}
 	cases := make([]any, 0, len(refs))
@@ -879,5 +868,5 @@ func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 		cases = append(cases, map[string]any{kwRef: ref})
 		mapping[string(er.Code)] = ref
 	}
-	return map[string]any{kwOneOf: cases, kwDiscrim: map[string]any{"propertyName": envelopeCode, kwMapping: mapping}}
+	return map[string]any{kwOneOf: cases, kwDiscrim: map[string]any{kwPropertyName: envelopeCode, kwMapping: mapping}}
 }

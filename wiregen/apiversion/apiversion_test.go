@@ -34,7 +34,7 @@ const released = `{
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}},
           "404": {"description": "Not Found", "x-error-codes": ["not_found"],
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope", "properties": {"code": {"enum": ["not_found"]}}}}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope", "properties": {"code": {"enum": ["not_found"]}, "detail": {"enum": []}}}}}}
         }
       }
     },
@@ -83,7 +83,7 @@ const released = `{
         "mode": {"type": "string", "enum": ["fast", "slow"]},
         "each": {"type": "object", "additionalProperties": {"type": "integer"}, "propertyNames": {"maxLength": 9}}
       }},
-      "Envelope": {"type": "object", "properties": {"code": {"type": "string"}, "detail": {"enum": []}}},
+      "Envelope": {"type": "object", "properties": {"code": {"type": "string"}, "detail": {}}},
       "Envelope.job_refused": {"type": "object", "required": ["code"], "properties": {"code": {"const": "job_refused", "type": "string"}, "detail": {"$ref": "#/components/schemas/Refused"}}},
       "Refused": {"type": "object", "required": ["job"], "properties": {"job": {"type": "string"}}}
     }
@@ -363,7 +363,7 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 			at(t, schema(t, d, "Envelope"), "properties")["message"] = object{"type": "string"}
 		}, inGet + "the refusal not_found's field message is gone"}, first, true},
 		"a refusal has a detail now": {change{func(t *testing.T, d object) {
-			at(t, schema(t, d, "Envelope"), "properties")["detail"] = object{"type": "object"}
+			at(t, get(t, d), "responses", "404", "content", "application/json", "schema", "properties")["detail"] = object{"type": "object"}
 		}, inGet + "the refusal not_found's field detail is new"}, second, false},
 		"a condition on a call with no typed sign-in": {change{func(t *testing.T, d object) {
 			post(t, d)["security"], at(t, post(t, d), "x-access")["recent_auth"] = []any{}, "step_up"
@@ -525,10 +525,11 @@ func TestCheckTellsWhatItCannotRead(t *testing.T) {
 		released, now []byte
 		want          error
 	}{
-		"no JSON released":          {[]byte("nonsense"), good, apiversion.ErrInput},
-		"no JSON now":               {good, []byte("nonsense"), apiversion.ErrInput},
-		"no version now":            {good, []byte("{}"), apiversion.ErrInput},
-		"a release before versions": {text(t, document(t), "1.0.0"), good, apiversion.ErrNoVersion},
+		"no JSON released":                 {[]byte("nonsense"), good, apiversion.ErrInput},
+		"no JSON now":                      {good, []byte("nonsense"), apiversion.ErrInput},
+		"no version now":                   {good, []byte("{}"), apiversion.ErrInput},
+		"a release that explains no error": {[]byte(strings.Replace(released, `"x-error-codes": {`, `"x-concepts": {`, 1)), good, apiversion.ErrNoVersion},
+		"a release before versions":        {text(t, document(t), "1.0.0"), good, apiversion.ErrNoVersion},
 	} {
 		if err := apiversion.Check(c.released, c.now); !errors.Is(err, c.want) {
 			t.Errorf("%s: Check = %v, want %v", name, err, c.want)
