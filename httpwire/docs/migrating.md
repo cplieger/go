@@ -16,6 +16,10 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 1. A union sent without its tag, or with a tag of `null`, answers `required` at the tag, where it answered `union`. Where the tag's type has a `Refusal`, the tag answers that code. A tag that names no case answers `union` as before.
 
+## An answer can say what can be done with a thing now
+
+Nothing changes for an API that does not use it. `Offers`, `Offer`, `OffersOf`, `OfferOf`, `ErrNotOffered`, `OfferEnds` and `AskOffers` are new, and so is `httpwiretest.Offers` ([What can be done with a thing now](binder.md#what-can-be-done-with-a-thing-now)). Generate with the wiregen version that names them.
+
 ## Derive refuses three declarations no JSON value fits
 
 ### Source

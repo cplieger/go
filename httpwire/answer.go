@@ -2,7 +2,6 @@ package httpwire
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -52,6 +51,9 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 			return
 		}
+	}
+	if t := forgotten(reflect.ValueOf(body)); t != nil {
+		a.log().ErrorContext(r.Context(), "httpwire: an answer leaves out Offers that OffersOf never filled", "row", ep.Name, "type", t.String())
 	}
 	buf, err := encodeAnswer(body)
 	if err != nil {
@@ -152,7 +154,8 @@ func (a *API) mapError(r *http.Request, m *handlerMark, ep *Endpoint, err error,
 
 // ownerError answers the first entry err matches of ep's owners, then of
 // the table's, a table-level one only for a code in ep's union; else nil,
-// with the code of a table-level entry it matched outside the union.
+// with the code of a table-level entry it matched outside the union, the one
+// of a failure of the server before any other.
 func (a *API) ownerError(ctx context.Context, m *handlerMark, ep *Endpoint, err error) (*Error, errcode.Code) {
 	var outside errcode.Code
 	for _, set := range []struct {
@@ -165,7 +168,7 @@ func (a *API) ownerError(ctx context.Context, m *handlerMark, ep *Endpoint, err 
 				switch {
 				case matched == nil:
 				case set.table && !slices.Contains(ep.Errors, oc.Code):
-					outside = cmp.Or(outside, oc.Code)
+					outside = a.table.Catalog.graver(outside, oc.Code)
 				default:
 					return a.ownerAnswer(ctx, m, ep, o, oc, matched), ""
 				}

@@ -122,6 +122,9 @@ func (l *pairList) enums() {
 		for _, c := range append([]string{wt.Name}, def.consts...) {
 			sym := Type{PkgPath: wt.PkgPath, Name: c}
 			l.add(sym, typesFile, name)
+			if def.open {
+				l.add(sym, typesFile, listedName(name))
+			}
 			l.addToAggregate(sym, typesFile, enumValuesIdent)
 		}
 		if l.g.o.arbitraries {

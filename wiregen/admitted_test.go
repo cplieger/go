@@ -47,7 +47,7 @@ func onlyTheDoor(tbl *httpwire.Table) {
 // holds the version that their libraries' clients send.
 func TestATableOfAdmittedRowsAloneHasItsVersion(t *testing.T) {
 	r := doorRegistry(t, derivedTable(t, onlyTheDoor))
-	version := httpwire.WireVersion([]byte(mustGen(t, r.openapiFile)))
+	version := "1.0"
 	client := mustGen(t, r.clientFile)
 	for _, want := range []string{`export const WIRE_VERSION = "` + version + `"`, "export const ENDPOINTS = {"} {
 		if !strings.Contains(client, want) {
@@ -69,6 +69,11 @@ func TestTheDocumentSaysWhoAdmitsARow(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s: x-admitted-by = %v, want %v", ep.Name, got, want)
+		}
+		// The adapter's handler gets the body whole, so no limit is stated.
+		_, limited := operationOf(doc, ep)["x-max-body-bytes"]
+		if takes := ep.Request != nil || len(ep.RequestTypes) > 0; limited != (takes && want == nil) {
+			t.Errorf("%s: x-max-body-bytes is stated: %v, want it only for a body the binder reads", ep.Name, limited)
 		}
 	}
 	expect := headerParams(t, doc, "/api/door/enter", "post")["Account-Expect"]
@@ -95,7 +100,7 @@ func TestTheClientLeavesOutARowItsAdapterAdmits(t *testing.T) {
 		}
 	}
 	client := mustGen(t, r.clientFile)
-	if want := `export const WIRE_VERSION = "` + httpwire.WireVersion([]byte(doc)) + `"`; !strings.Contains(client, want) {
+	if want := `export const WIRE_VERSION = "` + "1.0" + `"`; !strings.Contains(client, want) {
 		t.Errorf("the client does not hold %s, the version of the document written beside it", want)
 	}
 	types := mustGen(t, r.typesFile)

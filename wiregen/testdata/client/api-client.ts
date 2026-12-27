@@ -5,7 +5,7 @@
 // read or hook; an answer's body is the value the responder gives, an
 // envelope's encoded as JSON.
 
-import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
+import { apiVersionServes, decodeEnvelope, parseApiVersion, type ErrorEnvelope } from "@cplieger/httpwire";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -160,7 +160,7 @@ function malformed(spec: StorableSpec): boolean {
   const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
   return (
     typeof spec.wire !== "string" ||
-    !WIRE.test(spec.wire) ||
+    parseApiVersion(spec.wire) === undefined ||
     shapes.some(([s]) => !/^2\d\d$/.test(s)) ||
     (spec.ifNoneMatch !== undefined && spec.method !== "GET") ||
     (spec.replay !== undefined &&
@@ -257,7 +257,7 @@ let wireVersion: string | undefined;
 // The wire of the spec the responder is answering.
 let answering = "";
 
-/** The Wire-Version of each well-formed answer that differed from its spec's wire, oldest first. */
+/** The Wire-Version of each answer whose version does not serve its spec's wire, oldest first. */
 export const wireChanges: string[] = [];
 
 /** Makes version the Wire-Version marked() answers under, in place of the answered spec's wire. */
@@ -284,7 +284,6 @@ function essence(type: string | null): string {
   return (type ?? "").split(";")[0]!.trim().toLowerCase();
 }
 
-const WIRE = /^[0-9a-f]{16}$/;
 const JSON_TYPE = "application/json";
 // RFC 9110 section 5.6.7's IMF-fixdate, the HTTP-date form a sender generates.
 const IMF_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
@@ -335,14 +334,16 @@ export function clientRequest<T, E extends string>(
   const unexpected = { ok: false, failure: "unexpected", status: answer.status, headers, ...after } as const;
   const type = essence(headers.get("Content-Type"));
   const wire = headers.get("Wire-Version");
-  const known = wire !== null && WIRE.test(wire);
-  if (known && wire !== sentWire) {
+  const server = parseApiVersion(wire ?? "");
+  const built = parseApiVersion(sentWire);
+  const serves = server !== undefined && built !== undefined && apiVersionServes(server, built);
+  if (wire !== null && server !== undefined && !serves) {
     wireChanges.push(wire);
   }
-  if (!known || (!isRead(method) && wire !== sentWire)) {
+  if (server === undefined || (!isRead(method) && !serves)) {
     // Rule 4's exception: the binder answers wire_mismatch before any
     // handler under every version, so that 409 is the API's own.
-    const env = known && answer.status === 409 && type === JSON_TYPE ? envelopeOf(answer.body) : undefined;
+    const env = server !== undefined && answer.status === 409 && type === JSON_TYPE ? envelopeOf(answer.body) : undefined;
     return Promise.resolve(env?.code === "wire_mismatch" ? refusal<E>(spec, answer.status, headers, env, header) : unexpected);
   }
   if (answer.status === 304) {

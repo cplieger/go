@@ -54,7 +54,7 @@ type binderFeed struct{}
 func (binderFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
 
 // notFound is the producer the Raw rows bind: the binder tests never call it.
-func notFound(w http.ResponseWriter, r *http.Request) error {
+func notFound[P any](w http.ResponseWriter, r *http.Request, _ httpwire.Call[P, none, none, none]) error {
 	http.NotFound(w, r)
 	return nil
 }
@@ -82,9 +82,9 @@ func (p *product) bindings() []httpwire.Binding {
 		stub[table.NoteParams, none, none, table.Note]("notes.get"),
 		p.startJob(),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
-		httpwire.BindProducer("covers.get", notFound),
-		httpwire.BindProducer("auth.sso", notFound),
-		httpwire.BindProducer("files.get", notFound),
+		httpwire.BindProducer("covers.get", notFound[table.NoteParams]),
+		httpwire.BindProducer("auth.sso", notFound[none]),
+		httpwire.BindProducer("files.get", notFound[table.FileParams]),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 	}
 }
@@ -149,19 +149,13 @@ func TestDocumentStartsBinder(t *testing.T) {
 		// flags the code and nowhere else.
 		c := table.Catalog()
 		flagged := 0
-		for _, item := range obj(decodeDoc(t, string(doc))["paths"]) {
-			for _, op := range obj(item) {
-				for _, resp := range obj(obj(op)["responses"]) {
-					for code, entry := range obj(obj(resp)["x-error-codes"]) {
-						got, _ := obj(entry)["pre_lookup"].(bool)
-						if want := c.PreLookup(errcode.Code(code)); got != want {
-							t.Errorf("%s: %s pre_lookup = %v, want %v", obj(op)["operationId"], code, got, want)
-						}
-						if got && code == "auth_required" {
-							flagged++
-						}
-					}
-				}
+		for code, entry := range obj(decodeDoc(t, string(doc))["x-error-codes"]) {
+			got, _ := obj(entry)["pre_lookup"].(bool)
+			if want := c.PreLookup(errcode.Code(code)); got != want {
+				t.Errorf("%s pre_lookup = %v, want %v", code, got, want)
+			}
+			if got && code == "auth_required" {
+				flagged++
 			}
 		}
 		if flagged == 0 {
@@ -205,7 +199,7 @@ func TestNewServesKeyedRow(t *testing.T) {
 		req := httptest.NewRequestWithContext(httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true}), http.MethodPost, "/api/jobs", strings.NewReader(`{"kind":"scan"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", key)
-		req.Header.Set("Wire-Version", httpwire.WireVersion(doc))
+		req.Header.Set("Wire-Version", "1.0")
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, req)
 		if rec.Code != http.StatusAccepted {
@@ -225,7 +219,7 @@ func TestTablesGenerateApart(t *testing.T) {
 	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
-		if got, want := operationIDs(t, host), []string{httpwire.DocumentRow, "events.stream", "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, host), []string{httpwire.DocumentRow, httpwire.VersionRow, "events.stream", "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string
@@ -237,9 +231,9 @@ func TestTablesGenerateApart(t *testing.T) {
 			t.Errorf("the product document's operations = %v, want %v", got, rows)
 		}
 	})
-	t.Run("two wire versions", func(t *testing.T) {
-		if httpwire.WireVersion(product) == httpwire.WireVersion(host) {
-			t.Errorf("both documents hash to %s", httpwire.WireVersion(host))
+	t.Run("two digests", func(t *testing.T) {
+		if httpwire.DocumentDigest(product) == httpwire.DocumentDigest(host) {
+			t.Errorf("both documents hash to %s", httpwire.DocumentDigest(host))
 		}
 	})
 	t.Run("the host document starts its table", func(t *testing.T) {
