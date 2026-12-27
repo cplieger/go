@@ -12,8 +12,10 @@ import (
 // StallTimeout is a round tripper over next that gives up an answer whose body
 // stops coming: when one read of it waits longer than d, the request ends and the
 // read fails with an error that [IsTransient] accepts and [CauseOf] calls
-// [CauseTimeout]. A body that keeps coming is never cut, however long it takes in
-// all, and time the caller spends between two reads does not count. It bounds
+// [CauseTimeout]. The length of the whole answer does not matter, and time the
+// caller spends between two reads does not count. Where net/http unpacks a gzip
+// answer by itself, one read can wait for 32 KB of unpacked text, so d has to
+// cover that at the slowest speed you accept. It bounds
 // nothing before the body: ResponseHeaderTimeout does. next has to end a read
 // when the request's context ends, as net/http's transport does. A nil next is a
 // [Transport]'s default, and a d of zero or less adds no bound. Do not use it for a
@@ -72,7 +74,7 @@ func (b *stallBody) Read(p []byte) (int, error) {
 	if err == nil {
 		return n, nil
 	}
-	if b.stalled.Load() && b.callerErr() == nil {
+	if b.stalled.Load() && !errors.Is(err, io.EOF) && b.callerErr() == nil {
 		err = errStalled
 	}
 	b.cancel() // the body has ended, whether or not the caller closes it

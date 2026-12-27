@@ -189,6 +189,28 @@ func TestStallTimeoutLetsGoAtTheEnd(t *testing.T) {
 	}
 }
 
+// lastPiece answers the end of the body only after d.
+type lastPiece struct{ io.Closer }
+
+func (lastPiece) Read(p []byte) (int, error) {
+	time.Sleep(time.Minute)
+	return copy(p, "x"), io.EOF
+}
+
+// An answer that is whole is no stalled one, however late its end came.
+func TestStallTimeoutTakesALateEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		next := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: lastPiece{io.NopCloser(nil)}, Request: r}, nil
+		})
+		resp := stallGet(t, t.Context(), httpclient.StallTimeout(next, 30*time.Second))
+		defer resp.Body.Close()
+		if got, err := io.ReadAll(resp.Body); string(got) != "x" || err != nil {
+			t.Errorf("a whole answer with a late end = %q, %v, want it taken", got, err)
+		}
+	})
+}
+
 func TestStallTimeoutOfZeroAddsNothing(t *testing.T) {
 	next := httpclient.Transport()
 	if got := httpclient.StallTimeout(next, 0); got != http.RoundTripper(next) {

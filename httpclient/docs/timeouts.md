@@ -37,7 +37,8 @@ A server can answer at once and then stop halfway. A bound on the whole attempt 
 client := &http.Client{Transport: httpclient.StallTimeout(httpclient.Transport(), 30*time.Second)}
 ```
 
-- An answer that keeps coming is never cut, however long it takes in all.
+- An answer may take as long as it needs in all, as long as each read gets something in time.
+- net/http asks for gzip and unpacks it by itself, unless you set `Accept-Encoding`. One read can then wait until 32 KB are unpacked. Choose a `d` that covers 32 KB at the slowest speed you accept: at 2 KB a second, 30 seconds.
 - The time your code spends between two reads does not count.
 - The error is one `IsTransient` accepts, and `CauseOf` calls it `timeout`. `GetBytes` and `Do` try again. The retry round tripper has handed the answer over by then, so there your own loop does.
 - The wait for the header is not covered. Set `ResponseHeaderTimeout` for it.
