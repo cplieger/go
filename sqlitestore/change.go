@@ -131,7 +131,7 @@ func (s *Set) copyAll(files []changed, to string) error {
 		if f.New {
 			continue
 		}
-		if err := f.copy(s.path(f.Name), filepath.Join(to, f.Name+".db"), f.Bad); err != nil {
+		if err := copyBoth(s.path(f.Name), filepath.Join(to, f.Name+".db"), f.Bad); err != nil {
 			if e := readable(s.path(f.Name)); lost(e) {
 				return &fileError{f.Name, e}
 			}
@@ -225,11 +225,11 @@ func (s *Set) clean() {
 	}
 }
 
-// copy copies a file with its log. The log is empty, except beside a bad file.
+// copyBoth copies a file with its log. The log is empty, except beside a bad file.
 // One that is missing stays missing: with an empty one in its place, a file that
 // has lost saves would look whole. With link the file gets a second name instead,
 // where the file system has that: it needs no room and reads nothing.
-func (f changed) copy(from, to string, link bool) error {
+func copyBoth(from, to string, link bool) error {
 	both := func(do func(from, to string) error) error {
 		return inOrder(
 			func() error { return remove(to, walOf(to)) },
@@ -323,7 +323,7 @@ func (s *Set) place(from string, f changed, link bool) error {
 	}
 	return inOrder(
 		func() error { return remove(shmOf(p)) },
-		func() error { return f.copy(s.in(from, f.Name+".db"), p, link) },
+		func() error { return copyBoth(s.in(from, f.Name+".db"), p, link) },
 	)
 }
 
@@ -653,9 +653,13 @@ func (s *Set) witness(ctx context.Context, today string) error {
 
 // settled carries the log into a file, so that the file alone holds everything, and
 // reads all of it. It says whether the file is there, and what keeps SQLite or the
-// disk from reading it. Such a file stays as it is.
+// disk from reading it. Such a file stays as it is. A missing one whose log is still
+// there is an error: what takes its place would remove the log.
 func (s *Set) settled(ctx context.Context, name string) (here bool, bad, err error) {
 	d, err := s.open(ctx, File{Name: name}, false)
+	if errors.Is(err, ErrLogAlone) {
+		return false, nil, fmt.Errorf("%s: %w", name, err)
+	}
 	if errors.Is(err, ErrMissing) {
 		return false, nil, nil
 	}
@@ -726,7 +730,7 @@ func (s *Set) tryCopy(ctx context.Context, name string) error {
 	err := inOrder(
 		func() error { return enoughFor(s.c.Dir, there...) },
 		func() error { return plain(os.Mkdir(room, 0o700)) },
-		func() error { return changed{Name: name}.copy(p, to, false) },
+		func() error { return copyBoth(p, to, false) },
 		func() error { return whole(ctx, to, scratch) },
 	)
 	return errors.Join(err, removeAll(room))

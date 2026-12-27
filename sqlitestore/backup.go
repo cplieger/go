@@ -333,7 +333,7 @@ type Restoring struct {
 var ErrOther = errors.New("sqlitestore: this is a backup of another file")
 
 // ErrToday says that nothing of the file of today could be kept: it is damaged,
-// or another version of the app wrote it.
+// another version of the app wrote it, or only its log is left.
 var ErrToday = errors.New("sqlitestore: this version cannot read the file of today, and what it alone holds would be lost")
 
 // Restore puts backups in the place of files, all of them or none: an app with two
@@ -397,10 +397,13 @@ func (s *Set) receive(ctx context.Context, r Restoring) (*incoming, error) {
 		return nil, errors.New("no such file in this store")
 	}
 	here, bad, err := s.settled(ctx, r.File)
+	why := bad
+	if errors.Is(err, ErrLogAlone) {
+		why, err = err, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	why := bad
 	if here && bad == nil {
 		if ok, _, e := s.current(ctx, s.path(r.File), s.c.Files[i]); !ok {
 			why = cmp.Or(e, errors.New("it has not gone through all steps of this version"))

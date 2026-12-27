@@ -31,6 +31,6 @@ Put your backups beside the live folder, never into it. While a backup is made, 
 
 Use `Part.Restored` for what only today's file has: keys to other services, or what your app has made elsewhere since the backup.
 
-When the file of today is damaged, or has not gone through the steps of this version, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on. A part whose own steps are the same still gets that file, if it can be read.
+When the file of today is damaged, has not gone through the steps of this version, or is gone while its log is still there, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on. A part whose own steps are the same still gets that file, if it can be read.
 
 When `Restore` returns an error, the old files are in place. A power cut during `Restore` leaves the old files or the new ones, never one of each. If the disk also fails while the old files are put back, the next start leaves all files old or all files new.
