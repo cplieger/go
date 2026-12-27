@@ -26,7 +26,8 @@ func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) 
 // client without retries or below a RoundTripper of your own. [NewRetryRoundTripper]
 // does the same for the transport it stands on. Only an [*http.Transport] is watched,
 // also under [StallTimeout]. Over any other next the proof is that of the WitnessSend
-// below it, for all it sends with the request's context. A nil next is a [Transport]'s
+// below it, and next must send all it sends through that one and with the request's
+// context: nothing here sees what goes another way. A nil next is a [Transport]'s
 // default.
 func WitnessSend(next http.RoundTripper) http.RoundTripper {
 	if next == nil {
@@ -106,8 +107,11 @@ func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, 
 		unsent = below.proven()
 	}
 	if err == nil {
-		if resp != nil && resp.Body != nil && resp.Body != http.NoBody && resp.StatusCode != http.StatusSwitchingProtocols {
-			resp.Body = &ownBody{ReadCloser: resp.Body, ctx: req.Context}
+		if resp != nil && resp.Body != nil && resp.Body != http.NoBody {
+			// A body one can write to is a connection of its own, as after a 101.
+			if _, writes := resp.Body.(io.Writer); !writes {
+				resp.Body = &ownBody{ReadCloser: resp.Body, ctx: req.Context}
+			}
 		}
 		return resp, nil, false
 	}

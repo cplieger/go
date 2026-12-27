@@ -518,6 +518,62 @@ func TestUnsent_afterARedirect(t *testing.T) {
 	}
 }
 
+// A redirect hook can hand in the error of another call, after a server has answered.
+func TestUnsent_fromARedirectHook(t *testing.T) {
+	t.Parallel()
+	neighbour := post(t.Context(), t, httpclient.WitnessSend(nil), deadAddress(t))
+	srv := httptest.NewServer(http.RedirectHandler("/next", http.StatusSeeOther))
+	defer srv.Close()
+	hook := func(*http.Request, []*http.Request) error { return neighbour }
+	for name, call := range map[string]func() error{
+		"GetBytes": func() error {
+			_, err := httpclient.GetBytes(t.Context(), &http.Client{CheckRedirect: hook}, srv.URL)
+			return err
+		},
+		"RedirectPolicy": func() error {
+			client := &http.Client{Transport: httpclient.WitnessSend(nil), CheckRedirect: httpclient.RedirectPolicy(httpclient.WithNext(hook), httpclient.WithSameHost(true))}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader("x"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err == nil {
+				resp.Body.Close()
+			}
+			return err
+		},
+	} {
+		if err := call(); httpclient.CauseOf(err) != httpclient.CauseRefused || httpclient.Unsent(err) {
+			t.Errorf("%s: %v, Unsent %v; want the hook's error and no proof", name, err, httpclient.Unsent(err))
+		}
+	}
+}
+
+// writable is the body of an answer one can write to.
+type writable struct {
+	io.ReadCloser
+	io.Writer
+}
+
+func TestWitnessSend_keepsABodyThatWrites(t *testing.T) {
+	t.Parallel()
+	rt := httpclient.WitnessSend(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: writable{http.NoBody, io.Discard}}, nil
+	}))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, "http://app.example", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if _, ok := resp.Body.(io.Writer); !ok {
+		t.Errorf("the body is a %T now, which nobody can write to", resp.Body)
+	}
+}
+
 // A call that is cancelled while net/http writes its headers never counts as unsent
 // when the server got it.
 func TestUnsent_whileCancelled(t *testing.T) {

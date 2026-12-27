@@ -112,8 +112,8 @@ It is true where no connection came about, such as a name that does not resolve,
 
 - The retrying transport gives each of its errors that answer. Over several tries it is true only when none of them left.
 - For a client without retries, wrap its transport in `WitnessSend`.
-- Only net/http's own `*http.Transport` can be watched, also under `StallTimeout`. If a round tripper of yours stands between it and the retries, put `WitnessSend` right around the transport and send with the context of the request you were given. If yours sends a request more than once, the answer is true only when none of them left.
-- After a redirect the answer is false, since a server has answered the first request.
+- Only net/http's own `*http.Transport` can be watched, also under `StallTimeout`. If a round tripper of yours stands between it and the retries, put `WitnessSend` right around the transport. Yours must then send everything through it, and with the context of the request it was given, because a request that goes another way is not seen. If yours sends more than once, the answer is true only when none of them left.
+- After a redirect the answer is false, since a server has answered the first request. An `http.Client` returns the error of your own `CheckRedirect` as it is, so do not return the error of another call there, or use `RedirectPolicy` with `WithNext`, which takes its proof away.
 - When your context ended while the request had a connection, the answer is false too. HTTP/2 may still be sending the request at that moment. `http.Client.Timeout` ends a context as well, and its own error proves nothing.
 - `Do` and `GetBytes` return the error of the last try, so there the answer speaks for that try alone. Ask about the error of one call, not about two errors joined into one.
 

@@ -427,8 +427,8 @@ func tunnelShape(err error) bool {
 // its timeoutError (a ResponseHeaderTimeout over HTTP/1, an
 // http.Client.Timeout) or HTTP/2's httpError that answered a timeout, at the
 // top or under one *url.Error, and never an error that came with a response,
-// which a redirect hook returned. unsent is the witness's answer, and left whether a
-// try before this one may have reached the server.
+// which a redirect hook returned, and which proves nothing. unsent is the witness's
+// answer, and left whether a try before this one may have reached the server.
 func readTrip(ctx context.Context, err error, responded, unsent, left bool) failure {
 	c := newCapture(true)
 	root := c.read(err)
@@ -438,7 +438,7 @@ func readTrip(ctx context.Context, err error, responded, unsent, left bool) fail
 	switch {
 	case unsent && !left:
 		root = c.over(&root, &sendError{Err: err})
-	case left && root.f.found&foundUnsent != 0:
+	case (left || responded) && root.f.found&foundUnsent != 0:
 		root = c.over(&root, &sendError{Err: err, left: true})
 	}
 	view := c.record().view(root.at)

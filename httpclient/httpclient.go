@@ -1116,7 +1116,7 @@ func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error 
 	err := rp.next(req, via)
 	dropReferer(req)
 	if err != nil {
-		return err
+		return afterSends(err, true)
 	}
 	if startOf(via) != start {
 		return refuseHop(req, RedirectOtherOrigin)
