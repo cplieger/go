@@ -150,8 +150,8 @@ func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who Actor, b 
 	if err != nil {
 		return rep, err
 	}
-	if err = here.stand(ctx, tx); err != nil {
-		return rep, err
+	if e := here.stand(ctx, tx); e != nil {
+		return rep, e
 	}
 	if in.App != here.App || !maps.Equal(in.Steps, here.Steps) {
 		return rep, fmt.Errorf("%w (%.40q)", ErrOtherForm, in.Version)
@@ -163,8 +163,8 @@ func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who Actor, b 
 			continue
 		}
 		delete(in.Sections, name)
-		if err = rep.section(ctx, tx, who, d, body); err != nil {
-			return rep, err
+		if e := rep.section(ctx, tx, who, d, body); e != nil {
+			return rep, e
 		}
 	}
 	if n := len(in.Sections); n > 0 {
