@@ -403,7 +403,7 @@ func TestSurface(t *testing.T) {
 	})
 	t.Run("a kind with In the app off pops nowhere while the person looks", func(t *testing.T) {
 		r, f, _ := newPushRig(t)
-		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {Browser: true}}, nil))
+		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {Browser: true}}))
 		r.h.Look(alice, "page")
 		r.raise(itemFailed("item:1"))
 		if n := len(f.Sent()); n != 0 {
@@ -421,7 +421,7 @@ func TestSurface(t *testing.T) {
 		r.h.Look(alice, "page")
 		r.h.Away(alice, "page")
 		r.raise(itemFailed("item:2"))
-		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {InApp: true}}, nil))
+		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {InApp: true}}))
 		pending, _ := r.open(alice, "item:1")
 		held, _ := r.open(alice, "item:2")
 		if ds := r.deliveries(pending.ID); len(ds) != 1 || ds[0].State != toast.DeliveryExpired {

@@ -13,7 +13,7 @@ A kind takes one of four shapes:
 - A fold kind, with `Fold` set, gathers the toasts of the member kinds whose `Into` names it, per receiver, group and window. A `FoldBurst` fold takes its members' place once a window holds more than 3. A `FoldWindow` fold delivers once when its window ends.
 - A digest kind, with `Digest` set, gathers its members into one toast per receiver, group and local date, at `At`, at 09:00 by default, or when the app calls `DigestDue` for an `Event` digest.
 
-toast raises fold and digest toasts itself. The app only raises their members. A fold's or digest's `Subject` must stay within 128 bytes at its widest: `CheckTable` counts the grouping fact at 4 bytes per rune of its `Cap`, or at its `Cap` plus 2 bytes for a filter id, whose cut value ends in a 3-byte ellipsis. A fold or digest toast replaces any other open toast on its subject in place. When toast cannot write a window fold's or a digest's toast, because its subject renders empty, the receiver is at the store's bound, or a locked toast or another fold's or digest's toast holds the subject, it closes the members it would have gathered. A burst fold that cannot be written leaves its members on their own.
+toast raises fold and digest toasts itself. The app only raises their members. A fold's or digest's `Subject` must stay within 128 bytes at its widest: `CheckTable` counts the grouping fact at 4 bytes per rune of its `Cap`. A fold or digest toast replaces any other open toast on its subject in place. When toast cannot write a window fold's or a digest's toast, because its subject renders empty, the receiver is at the store's bound, or a locked toast or another fold's or digest's toast holds the subject, it closes the members it would have gathered. A burst fold that cannot be written leaves its members on their own.
 
 ### Words
 
@@ -84,7 +84,7 @@ if err != nil {
 
 - `New` checks the whole configuration and answers every problem at once, wrapping `ErrConfig`. It reads nothing from the store, so it never fails for a store, key or network reason.
 - `New` adds toast's six loops to `Loops`: `toast_delivery`, `toast_sender_1` to `toast_sender_4` and `toast_calendar`. Each comes with its own freshness lease, so your app restates none. `New` adds them in one `Loops.AddAll`, which refuses every loop once `Loops.Run` has begun or when one id is already taken, so `New` answers `ErrConfig` when it runs after `Loops.Run` or twice on one `Loops`. A `New` that fails for any reason leaves `Loops` untouched, so after a configuration error a fixed configuration's `New` on the same `Loops` succeeds.
-- Set `Muted` when your app lets a person mute an item, `FilterValues` when your table declares filters, and `Members` when it declares a `RuleRole` kind.
+- Set `Muted` when your app lets a person mute an item, and `Members` when it declares a `RuleRole` kind.
 - A function in `Config` may run on toast's goroutines or on the caller's, and `Members` runs inside the caller's transaction. None may block on the network or open a write transaction on your app's store.
 - `Push.Contact` is an `https:` or `mailto:` address push services can reach you at. `Push.Proxy` picks the outbound proxy for each push. Build it from your validated `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. `New` answers `ErrConfig` for a `Contact` webpush refuses, and in a process started with `GODEBUG=fips140=only`, where webpush cannot encrypt a push. Do not set `GODEBUG=http2debug=1` or `2`: net/http then logs each push's `Authorization` header and endpoint. webpush's [Limits](https://github.com/cplieger/go/tree/main/webpush#limits) section owns both.
 
@@ -134,7 +134,7 @@ err := db.Update(ctx, func(tx *yourdb.Tx) error {
 })
 ```
 
-- `Raise` writes one toast per receiver whose preferences include the kind. `Close` and `ClosePrefix` close the open toasts of a subject or a subject prefix. `Sync` reports a condition kind's set. `DigestDue` reports an `Event` digest's event. `DropFilterValue` runs in the transaction that stops listing a filter value.
+- `Raise` writes one toast per receiver whose preferences include the kind. `Close` and `ClosePrefix` close the open toasts of a subject or a subject prefix. `Sync` reports a condition kind's set. `DigestDue` reports an `Event` digest's event.
 - A declaration error, such as an unknown kind or a missing fact, drops the toast, counts it in `toast_dropped_total` and logs `toast.kind.dropped` once. The call still answers nil, so a product commit never fails for a toast. Only a store error or a `Config.Members` error is returned.
 - Keep the watermark that decides whether a fact is new in your own rows, beside the fact. A trigger then raises only for a first appearance, and a restore brings the watermarks back with the rows.
 

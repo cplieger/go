@@ -98,7 +98,6 @@ type Tx interface {
 	// people
 	Preferences(account string) (PreferencesRow, bool, error)
 	PutPreferences(PreferencesRow) error
-	PreferencesClearing(filter, value string) ([]string, error) // in account order, the accounts whose cleared values for filter hold value
 	Installation(id string) (InstallationRow, bool, error)
 	// Installations answers every account's installations in id order after
 	// the position from ("" for the first), and the next position, "" after
@@ -302,7 +301,6 @@ type WindowRow struct {
 // PreferencesRow is one account's stored preference document.
 type PreferencesRow struct {
 	Custom   map[string]Switches // set only when Preset is "custom"
-	Filters  map[string][]string // filter id to the values the person cleared
 	Account  string
 	Preset   string // a preset id, or "custom"
 	TZ       string // IANA zone, "" for the app's

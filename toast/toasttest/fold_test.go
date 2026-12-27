@@ -302,7 +302,7 @@ func TestCrossKindReplaceInFold(t *testing.T) {
 		r, _ := newReadRig(t)
 		r.better(1, 4, "sonarr")
 		old, _ := r.open(alice, "release:sonarr:2")
-		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindReleaseFold: {}}, nil))
+		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindReleaseFold: {}}))
 		if f := r.toast(old.Fold); f.State != toast.Closed || f.Cause != toast.CauseKindOff {
 			t.Fatalf("fold = %v %v, want closed kind_off", f.State, f.Cause)
 		}

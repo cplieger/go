@@ -65,8 +65,7 @@ func WithOnChange(fn func(receiver string)) HarnessOption {
 // NewHarness builds a Service over table, clock and store and runs its
 // start, failing t on a configuration error. Its Config reads the head
 // from Harness.SetHead, authorizes every principal, finds every account
-// active, mutes nothing, resolves every role to no account, answers
-// testdata's owner values and seals with
+// active, mutes nothing, resolves every role to no account and seals with
 // testdata.Sealer; WithConfig changes any of it.
 func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Store, expire func(ctx context.Context) error, opts ...HarnessOption) *Harness {
 	t.Helper()
@@ -115,17 +114,16 @@ const fixtureContact = "https://example.com/fixture"
 // config is the Harness's toast.Config over table, with o's changes.
 func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
 	cfg := toast.Config{
-		Table:        table,
-		Store:        h.store,
-		Sealer:       testdata.Sealer(),
-		Push:         toast.PushConfig{Contact: fixtureContact},
-		App:          "Fixture",
-		Authorize:    testdata.NewRights().Authorize,
-		Active:       func(context.Context, string) (bool, error) { return true, nil },
-		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
-		FilterValues: testdata.NewOwners().FilterValues,
-		Head:         func(context.Context) (uint64, error) { return h.head.Load(), nil },
-		Loops:        h.loops(),
+		Table:     table,
+		Store:     h.store,
+		Sealer:    testdata.Sealer(),
+		Push:      toast.PushConfig{Contact: fixtureContact},
+		App:       "Fixture",
+		Authorize: testdata.NewRights().Authorize,
+		Active:    func(context.Context, string) (bool, error) { return true, nil },
+		Members:   func(context.Context, string) ([]string, error) { return nil, nil },
+		Head:      func(context.Context) (uint64, error) { return h.head.Load(), nil },
+		Loops:     h.loops(),
 	}
 	for _, fn := range o.config {
 		fn(&cfg)

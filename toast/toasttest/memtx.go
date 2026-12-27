@@ -136,12 +136,6 @@ func copyCondition(r *toast.ConditionRow) toast.ConditionRow {
 func copyPreferences(r *toast.PreferencesRow) toast.PreferencesRow {
 	c := *r
 	c.Custom = maps.Clone(r.Custom)
-	if r.Filters != nil {
-		c.Filters = make(map[string][]string, len(r.Filters))
-		for k, v := range r.Filters {
-			c.Filters[k] = slices.Clone(v)
-		}
-	}
 	return c
 }
 

@@ -49,7 +49,7 @@ The `CheckTable` example on pkg.go.dev declares a whole table, and `go test` kee
 
 - The table: `Table`, `Kind` with its `Fold`, `Digest` and `Fact`, `Words`, and `CheckTable`.
 - The service: `New` with its `Config`, `Run`, `OnChange`, `MarkReady`, `Ready` and `Metrics`.
-- Raising: `Raise`, `Close`, `ClosePrefix`, `Sync`, `DigestDue` and `DropFilterValue`, each in your own transaction, with receivers built by `Person`, `Starter`, `Holder`, `Role` or `Accounts`.
+- Raising: `Raise`, `Close`, `ClosePrefix`, `Sync` and `DigestDue`, each in your own transaction, with receivers built by `Person`, `Starter`, `Holder`, `Role` or `Accounts`.
 - Reading and settings: `Get`, `List`, `Dismiss`, `MarkSeen`, `Kinds`, `Preferences`, `SavePreferences` and `Report`.
 - Devices: `Key`, `Subscribe`, `Resubscribe`, `Rebind`, `Grants`, `Stop` and `ParseProof`.
 - Accounts: `ReadCursor`, `Advance`, `EndGrants`, `Forget`, `Discontinue`, `Reset` and `VerifyProof`, called as your app follows its security log.

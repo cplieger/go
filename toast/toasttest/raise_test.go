@@ -90,8 +90,6 @@ func TestRaiseDrops(t *testing.T) {
 		{name: "a missing fact", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice)}},
 		{name: "a fact of the wrong type", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice), Facts: map[string]any{"item": 1.5}}},
 		{name: "a time for a text fact", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice), Facts: map[string]any{"item": serviceStart}}},
-		{name: "a bool filter fact", reason: "filter_value", in: pushFailed("x", alice, true)},
-		{name: "a filter value off its pattern", reason: "filter_value", in: pushFailed("x", alice, "al ice")},
 		{name: "a To of another rule", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Person(alice), Facts: map[string]any{"item": "x"}}},
 		{name: "no To", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", Facts: map[string]any{"item": "x"}}},
 		{name: "an empty account", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(""), Facts: map[string]any{"item": "x"}}},
@@ -118,10 +116,6 @@ func TestRaiseDrops(t *testing.T) {
 			t.Errorf("rows: alice %d, bob %d, want 1 each", len(r.rows(alice)), len(r.rows(bob)))
 		}
 	})
-}
-
-func pushFailed(subject, owner string, value any) toast.Toast {
-	return toast.Toast{Kind: testdata.KindPushFailed, Subject: subject, To: toast.Person(owner), Facts: map[string]any{"owner": value, "repo": "repo"}}
 }
 
 func TestRaiseMembersError(t *testing.T) {
@@ -153,29 +147,6 @@ func TestBound(t *testing.T) {
 	r.raise(password("acc:9"))
 	if _, ok := r.open(alice, "acc:9"); !ok {
 		t.Error("a locked raise at the bound wrote no row")
-	}
-}
-
-func TestFilterValues(t *testing.T) {
-	r := newRig(t)
-	r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Filters: map[string][]string{testdata.FilterOwner: {"bob"}}})
-	r.prefs(toast.PreferencesRow{Account: carol, Preset: testdata.PresetStandard, Filters: map[string][]string{testdata.FilterOwner: {"bob"}}})
-	r.raise(pushFailed("push:1", alice, "bob"), pushFailed("push:2", alice, "carol"), pushFailed("push:3", bob, "bob"), pushFailed("push:4", carol, "bob"))
-	if _, ok := r.open(alice, "push:1"); ok {
-		t.Error("a value alice cleared under Custom gave her a row")
-	}
-	if _, ok := r.open(alice, "push:2"); !ok {
-		t.Error("a value the app added later is off for alice")
-	}
-	if _, ok := r.open(bob, "push:3"); !ok {
-		t.Error("bob, who cleared nothing, has no row")
-	}
-	if _, ok := r.open(carol, "push:4"); !ok {
-		t.Error("a preset ignores stored cleared values, yet carol has no row")
-	}
-	r.raise(pushFailed("push:5", bob, int64(42)))
-	if row, ok := r.open(bob, "push:5"); !ok || row.Facts["owner"] != int64(42) {
-		t.Errorf("an integer filter value = %+v (open %v)", row.Facts, ok)
 	}
 }
 

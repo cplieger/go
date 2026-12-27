@@ -62,7 +62,6 @@ Each read answers in the order its doc comment states, and a paged read answers 
 - The window with the latest `Start` per receiver, kind and group, for `LatestWindow`.
 - Fold windows not yet settled, by `End`, for `DueWindows`.
 - Digest windows not yet delivered, by kind, for `OpenWindows`, and delivered windows with an open member, by kind, for `CarriedWindows`.
-- Preferences by filter and cleared value for `PreferencesClearing`.
 - Subscriptions by endpoint for `SubscriptionByEndpoint`, unique, and by account for `SubscriptionsOf`.
 - Forgotten marks by account for `Forgotten`, which the forget pass pages. It reads on past a page whose accounts all still owe a locked delivery, so those accounts never hold up the deletion of the accounts after them.
 
