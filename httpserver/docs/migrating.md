@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## A proxy that names itself is not believed further
+
+A proxy that sees its visitor under its own address writes that address into `X-Forwarded-For`. This happens to one in a container under rootless Podman. What stands before that entry is the visitor's own text, and `ResolveClient` took it for the client. It now answers the proxy's address.
+
+1. In a test that lets a trusted peer send its own address, such as `1.2.3.4, 10.0.0.1` from `10.0.0.1`, give the hop before it another address.
+2. If your users run two proxies on one machine, tell them to let the two speak over loopback, such as `127.0.0.1`. When they speak over the machine's other address, every visitor now counts as the proxy.
+
 ## One reading of host names, paths and origins
 
 httpserver now judges them with [urlform](../../urlform/README.md), as the other cplieger libraries do.
