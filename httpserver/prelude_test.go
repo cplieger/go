@@ -513,7 +513,7 @@ func TestDecodeJSONInto_refusesWhatEncodingJSONRepairs(t *testing.T) {
 		{decodeBoth[payload], "lone surrogate", `{"name":"a\ud800b"}`, httpserver.DecodeInvalidText},
 		{decodeBoth[map[string]string], "invalid UTF-8 in a member name", "{\"a\xffb\":\"v\"}", httpserver.DecodeInvalidText},
 		{decodeBoth[map[string]string], "lone surrogate in a member name", `{"a\udfffb":"v"}`, httpserver.DecodeInvalidText},
-		{decodeBoth[payload], "struct field named twice in different case", `{"name":"a","Name":"b"}`, httpserver.DecodeRepeatedMember},
+		{decodeBoth[payload], "struct field named twice", `{"name":"a","name":"b"}`, httpserver.DecodeRepeatedMember},
 		{decodeBoth[map[string]string], "map key repeated", `{"a":"1","a":"2"}`, httpserver.DecodeRepeatedMember},
 		{decodeBoth[[]int], "more than 100,000 elements", zeroArray(100_001), httpserver.DecodeOverLimit},
 		{decodeBoth[any], "nesting deeper than 64", nestedArrays(65), httpserver.DecodeOverLimit},
@@ -559,16 +559,13 @@ func TestDecodeJSONInto_admitsNoncharacters(t *testing.T) {
 	}
 }
 
-// A malformed body is malformed, and a value of the wrong type keeps
-// encoding/json's error inside its value_refused refusal.
+// A malformed body is malformed, and a value of the wrong type is refused as one.
 func TestDecodeJSONInto_malformedAndWrongTypeReachTheCaller(t *testing.T) {
 	if _, err := decodeOverWire[payload](t, `{"name":}`, httpserver.MaxJSONBody); reasonOf(err) != httpserver.DecodeMalformed {
 		t.Errorf("malformed body: err = %v, want reason malformed", err)
 	}
-	if _, err := decodeOverWire[payload](t, `{"name":1}`, httpserver.MaxJSONBody); err == nil {
-		t.Errorf("number into a string field: err = nil, want a *json.UnmarshalTypeError")
-	} else if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
-		t.Errorf("number into a string field: err = %v (%T), want a *json.UnmarshalTypeError", err, err)
+	if _, err := decodeOverWire[payload](t, `{"name":1}`, httpserver.MaxJSONBody); reasonOf(err) != httpserver.DecodeValueRefused {
+		t.Errorf("number into a string field: err = %v, want reason value_refused", err)
 	}
 }
 
@@ -687,6 +684,7 @@ func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
 		body   string
 	}{
 		{decodeBoth[payload], "at the top level", `{"name":"a","intall":true}`},
+		{decodeBoth[payload], "in another case", `{"NAME":"a"}`},
 		{decodeBoth[nested], "in a nested object", `{"inner":{"name":"a","nickname":"b"}}`},
 	}
 	for _, tc := range cases {
@@ -699,14 +697,6 @@ func TestDecodeJSONInto_refusesAnUnknownMember(t *testing.T) {
 				t.Errorf("DecodeBody answered %d %+v, want 400 bad_request %q", got.status, got.envelope, "bad body")
 			}
 		})
-	}
-}
-
-// A struct field is matched case-insensitively, as encoding/json matches it.
-func TestDecodeJSONInto_matchesAMemberInAnotherCase(t *testing.T) {
-	got, err := decodeOverWire[payload](t, `{"NAME":"a"}`, httpserver.MaxJSONBody)
-	if err != nil || got.Name != "a" {
-		t.Errorf("DecodeJSONInto = %+v, %v; want {Name:a} and nil", got, err)
 	}
 }
 

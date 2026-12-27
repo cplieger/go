@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## A request body is read by the rules of encoding/json/v2
+
+`DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.
+
+1. **A member counts as it is written.** `{"Name":"x"}` is an unknown member for a field tagged `name`, where it filled the field before. Search your page and your scripts for bodies they write by hand. A generated client sends the right names already. In a map and in a part you keep as `json.RawMessage`, `A` and `a` are two names now. If you read such a part again with the old `encoding/json`, which puts both into one field, move that read to `encoding/json/v2`.
+2. Look through the structs you decode into for what is refused now: a `time.Duration`, the option `,string` on a text or a bool, base64 with line breaks in it, and an array of another length. A tag on a field that is not exported, or two fields with one name, refuses every body, an empty object too. [The rules](../../jsonx/docs/limits.md#rules) have the list. Decode one body into each struct in a test.
+3. If you read a `*json.UnmarshalTypeError` out of a `DecodeValueRefused`, stop. `Unwrap` answers the error of a type's own decode method or what Go says of the value, and nothing where the JSON kind did not fit.
+4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
+5. Take this version together with jsonx `v2.0.0-dev.3`. One does not build with an older version of the other. If your app uses httpwire, take `v1.0.0-dev.107` or later in the same step, and any other library of yours that calls jsonx in a version made for it.
+
 ## Refusals in your app's own form, and secrets as masked.Secret
 
 1. `HostPolicy.Middleware` takes your `ErrorResponder`: `policy.Middleware(errs)`, or `policy.Middleware(nil)` for the standard envelope. Delete `WithHostResponder` and pass its function there.
