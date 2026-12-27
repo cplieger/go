@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 )
 
 // ErrConfig is what a call that no document can satisfy fails with: a negative
@@ -133,7 +134,9 @@ var rawNumbersNoNullItems = jsonv2.JoinUnmarshalers(rawNumbers, jsonv2.Unmarshal
 	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
 		return errors.ErrUnsupported
 	default:
-		if hasAny(t, jsonMethods) { // a text method is not asked about a null
+		// A text method is not asked about a null, and Go makes a zero of it for
+		// these two before their own method is.
+		if hasAny(t, jsonMethods) && t != reflect.TypeFor[time.Time]() && t != reflect.TypeFor[json.Number]() {
 			return errors.ErrUnsupported
 		}
 	}

@@ -1,6 +1,7 @@
 package jsonx
 
 import (
+	"bytes"
 	"encoding"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -57,7 +58,8 @@ type Error struct {
 	// "null". Want is "" for a type that decodes itself.
 	Want, Got string
 	path      []step
-	// Offset is the first byte of what was refused.
+	// Offset is the first byte of what was refused, -1 where a type's own method
+	// handed out an error that does not say where in the document.
 	Offset int64
 	// Limit is the bound, for the three kinds that begin with Too.
 	Limit int
@@ -79,7 +81,7 @@ func (e *Error) Error() string {
 	if e.Limit > 0 {
 		s += ", over " + strconv.Itoa(e.Limit)
 	}
-	if e.Kind != TooLong {
+	if e.Kind != TooLong && e.Offset >= 0 {
 		s += " at byte " + strconv.FormatInt(e.Offset, 10)
 	}
 	if p := e.Path(nil); p != "" {
@@ -125,72 +127,102 @@ func (e *Error) Path(show func(key string) (string, bool)) string {
 	return b.String()
 }
 
-// newError places err, the refusal of data by a decode into a root.
+// newError places err, the refusal of data by a decode into a root. It takes a
+// place only from its own walk through data, since the method of a type can hand
+// out the error of another document as if it were the decoder's.
 func newError(data []byte, root reflect.Type, err error) *Error {
-	// A type's own method can return the syntax error of another document, which
-	// lies below a SemanticError.
-	if se, ok := err.(*jsontext.SyntacticError); ok { //nolint:errorlint // see above
-		e := &Error{Kind: Malformed, Offset: se.ByteOffset, path: pathTo(root, se.JSONPointer)}
-		switch {
-		case errors.Is(se, jsontext.ErrDuplicateName):
-			e.Kind = DuplicateName
-		case readsPast(data, se.ByteOffset):
-			e.Kind = InvalidUTF8
+	if e := brokenText(data, root); e != nil {
+		return e
+	}
+	e := &Error{Kind: WrongType, Offset: -1, cause: err}
+	if syntax, ok := errors.AsType[*jsontext.SyntacticError](err); ok && errors.Is(syntax, jsontext.ErrDuplicateName) {
+		// data repeats no name, so one map took two for the same key.
+		dec, _ := at(data, syntax.ByteOffset)
+		if in, n := dec.StackIndex(dec.StackDepth()); in == '{' && n%2 == 1 && dec.StackPointer() == syntax.JSONPointer {
+			e = &Error{Kind: DuplicateName, Offset: syntax.ByteOffset, path: pathTo(root, dec, syntax.JSONPointer)}
 		}
 		return e
 	}
 	se, ok := errors.AsType[*jsonv2.SemanticError](err)
 	if !ok {
-		return &Error{Kind: WrongType, cause: err}
+		return e
 	}
-	e := &Error{Offset: se.ByteOffset, path: pathTo(root, se.JSONPointer)}
+	dec, _ := at(data, se.ByteOffset)
+	if dec.StackPointer() != se.JSONPointer {
+		return e
+	}
+	e.Offset, e.path, e.cause = se.ByteOffset, pathTo(root, dec, se.JSONPointer), nil
 	switch {
 	case errors.Is(se, jsonv2.ErrUnknownName):
 		e.Kind = UnknownField
 	case errors.Is(se, errNullItem):
 		e.Kind = NullItem
 	default:
-		e.Kind, e.cause = WrongType, se.Err
+		e.cause = se.Err
 		e.Want, e.Got = wantKind(se.GoType), kindWord(se.JSONKind)
 	}
 	return e
 }
 
-// readsPast reports whether data reads past offset once invalid text is let
-// through, so that the text was the fault there.
-func readsPast(data []byte, offset int64) bool {
+// brokenText is the refusal of data for its grammar, its text or a name twice in
+// one object, nil where it has no such fault.
+func brokenText(data []byte, root reflect.Type) *Error {
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	_, err := dec.ReadToken()
+	if errors.Is(err, io.EOF) {
+		return &Error{Kind: Malformed, Offset: int64(len(data))} // there is no value
+	}
+	for err == nil {
+		_, err = dec.ReadToken()
+	}
+	fault, ok := errors.AsType[*jsontext.SyntacticError](err)
+	if !ok {
+		return nil // read to its end
+	}
+	e := &Error{Kind: Malformed, Offset: fault.ByteOffset, path: pathTo(root, dec, fault.JSONPointer)}
+	if errors.Is(fault, jsontext.ErrDuplicateName) {
+		e.Kind = DuplicateName
+	} else if _, stop := at(data, fault.ByteOffset); stop == nil || stop.ByteOffset > fault.ByteOffset {
+		e.Kind = InvalidUTF8 // it reads on there once such text is let through
+	}
+	return e
+}
+
+// at is a reader that has just read the token at offset, and the fault that
+// stopped it before that. It lets a broken text and a name twice pass.
+func at(data []byte, offset int64) (*jsontext.Decoder, *jsontext.SyntacticError) {
 	dec := lenient(data)
 	for dec.InputOffset() <= offset {
 		if _, err := dec.ReadToken(); err != nil {
-			se, ok := errors.AsType[*jsontext.SyntacticError](err)
-			return ok && se.ByteOffset > offset
+			stop, _ := errors.AsType[*jsontext.SyntacticError](err)
+			return dec, stop
 		}
 	}
-	return true
+	return dec, nil
 }
 
-// pathTo is p by the names the types below root declare. It ends before a token
-// that no type declares, since that is document text.
-func pathTo(root reflect.Type, p jsontext.Pointer) (steps []step) {
-	t := root
+// pathTo is p, a place in the document that dec has read up to there, by the
+// names the types below root declare. It ends where the document and the types
+// part, since what follows is document text.
+func pathTo(root reflect.Type, dec *jsontext.Decoder, p jsontext.Pointer) (steps []step) {
+	t, level := root, 0
 	for tok := range p.Tokens() {
-		if t = pointee(t); decodesItself(t) {
+		level++
+		if t = pointee(t); decodesItself(t) || level > dec.StackDepth() {
 			return steps
 		}
-		switch t.Kind() {
-		case reflect.Struct:
+		in, _ := dec.StackIndex(level)
+		switch kind := t.Kind(); {
+		case in == '{' && kind == reflect.Struct:
 			field, ok := member(t, tok)
 			if !ok {
 				return steps
 			}
 			steps, t = append(steps, step{name: tok}), field
 			continue
-		case reflect.Map:
+		case in == '{' && kind == reflect.Map:
 			steps = append(steps, step{name: tok, key: true})
-		case reflect.Slice, reflect.Array:
-			if strings.Trim(tok, "0123456789") != "" {
-				return steps // no item's number, so document text
-			}
+		case in == '[' && (kind == reflect.Slice || kind == reflect.Array):
 			steps = append(steps, step{name: "[" + tok + "]"})
 		default:
 			return steps

@@ -3,12 +3,14 @@ package jsonx_test
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/jsonx/v2"
 )
@@ -287,6 +289,66 @@ type foreign struct{}
 
 func (*foreign) UnmarshalJSON([]byte) error { return json.Unmarshal([]byte(`{"secret`), new(any)) }
 
+// carrier is a text that holds a document of its own.
+type carrier struct{}
+
+func (*carrier) UnmarshalText(b []byte) error { return jsonv2.Unmarshal(b, new(map[string]int)) }
+
+// A text method hands out the error of its own document with a place in there,
+// which is no place in ours and can be made of its text.
+func TestAnotherDocumentsErrorHasNoPlace(t *testing.T) {
+	t.Parallel()
+	for _, other := range []string{`{"secret":"x"}`, `{"12345":"x"}`, `{"secret":`, `{"secret":1,"secret":2}`, `{"0":1,"0":2}`} {
+		text, err := json.Marshal([]string{other})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = jsonx.Unmarshal(text, new([]carrier), jsonx.Limits{})
+		refused, ok := errors.AsType[*jsonx.Error](err)
+		if !ok || refused.Kind != jsonx.WrongType || refused.Offset != -1 || refused.Unwrap() == nil || err.Error() != "jsonx: wrong type" {
+			t.Errorf("%s = %#v, %v, want a wrong type without a place, over the method's error", text, refused, err)
+			continue
+		}
+		refused.Path(func(key string) (string, bool) {
+			t.Errorf("%s shows %q as a key of ours", text, key)
+			return "", false
+		})
+	}
+	// Where our document is broken as well, that is the fault.
+	err := jsonx.Unmarshal([]byte(`["{\"secret\":\"x\"}",]`), new([]carrier), jsonx.Limits{})
+	if refused, ok := errors.AsType[*jsonx.Error](err); !ok || refused.Kind != jsonx.Malformed || refused.Offset != 21 {
+		t.Errorf("a broken document around it = %v, want malformed at byte 21", err)
+	}
+}
+
+// What the pages say Go refuses, or makes a zero of.
+func TestWhatThePagesWarnOf(t *testing.T) {
+	t.Parallel()
+	for in, into := range map[string]any{
+		`{"a":5}`: new(struct {
+			A time.Duration `json:"a"`
+		}),
+		`{"a":"AQI=\n"}`: new(struct {
+			A []byte `json:"a"`
+		}),
+		`{"a":[1]}`: new(struct {
+			A [2]int `json:"a"`
+		}),
+	} {
+		if err := jsonx.Unmarshal([]byte(in), into, jsonx.Limits{}); err == nil {
+			t.Errorf("%s is read into %T, want it refused", in, into)
+		}
+	}
+	for _, into := range []any{new([]time.Time), new([]json.Number), new([]netip.Addr)} {
+		if err := jsonx.Unmarshal([]byte(`[null]`), into, jsonx.Limits{}); err != nil {
+			t.Errorf("[null] into %T = %v, want a zero", into, err)
+		}
+		if err := jsonx.Unmarshal([]byte(`[null]`), into, jsonx.Limits{RefuseNullItems: true}); err == nil {
+			t.Errorf("[null] into %T is read under RefuseNullItems", into)
+		}
+	}
+}
+
 // The path follows the fields Go fills: a wrong guess would take a map's key for
 // the number of an item, or for a name.
 func TestAPathFollowsGosRuleForFields(t *testing.T) {
@@ -321,13 +383,11 @@ func TestAPathFollowsGosRuleForFields(t *testing.T) {
 			Extra extra `json:",embed"`
 		}), `{"n":"x"}`, "jsonx: wrong type at byte 5 in n: want number, got string"},
 		"the syntax error of another document": {new([]foreign), `[{}]`, "jsonx: wrong type at byte 1 in [0]"},
+		"a list with an object past its end":   {new([1][]int), `[[1],{"secret":1,"secret":2}]`, "jsonx: duplicate name at byte 17 in [1]"},
+		"two names one map takes for one key":  {new([]map[float64]int), `[{"1":1,"1.0":2}]`, "jsonx: duplicate name at byte 8 in [0][*]"},
 	} {
 		if err := jsonx.Unmarshal([]byte(c.in), c.into, jsonx.Limits{}); err == nil || err.Error() != c.want {
 			t.Errorf("%s: %s\n got  %v\n want %s", name, c.in, err, c.want)
 		}
-	}
-	// A type that reads text is not asked about a null, so it counts as one.
-	if err := jsonx.Unmarshal([]byte(`[null]`), new([]netip.Addr), jsonx.Limits{RefuseNullItems: true}); err == nil {
-		t.Error("a null in a list of addresses is read, want it refused")
 	}
 }

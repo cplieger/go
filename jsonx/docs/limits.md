@@ -24,11 +24,12 @@ The rules are those of `encoding/json/v2`:
 - A name that comes twice in one object is refused, also in a map, in an `any` and in a part you keep as `jsontext.Value`. `A` and `a` are two names.
 - A number in quotes does not fit an `int`, unless the tag says `,string`. Use a field type of jsonx for an API that sends both.
 - A string that is not Unicode text is refused: invalid UTF-8, or half of a surrogate pair.
-- A `time.Duration` needs a format in its tag.
+- A `time.Duration` is refused, because Go has no form for it yet. Take an `int64`, or a type of your own that decodes itself.
+- A `[]byte` takes base64 in one line. A text with line breaks in it, as GitHub sends for a file, needs a `string` and `encoding/base64`.
 
 One thing differs: a number decoded into an `any` is a `json.Number`, because a `float64` rounds an integer above 2^53.
 
-To find the names an API writes in another way than your struct, decode an answer you recorded with `RefuseUnknownFields` set once.
+To find the names an API writes in another way than your struct, decode an answer you recorded with `json.Unmarshal` and with `jsonx.Unmarshal`, and compare the two values. A field that only the second leaves empty has a tag that is not written as the API writes it.
 
 ## Refusals
 
@@ -45,7 +46,7 @@ Every refused document is an `*Error`. Its `Kind` is one of:
 | `null_item` | has a `null` in such an array, under `RefuseNullItems` |
 | `too_long`, `too_many_elements`, `too_deep` | is over a limit, which `Limit` holds |
 
-- `Offset` is the first byte of what was refused.
+- `Offset` is the first byte of what was refused. It is -1 where a type that decodes itself failed with an error that does not say where in the document.
 - `Path` names the place by the names your types declare, such as `items[2].tags[*]`. The key of a map is text of the document and reads `[*]`. Pass `Path` a function to show the keys you know to be harmless.
 - `Want` and `Got` are the JSON kinds of a `wrong_type`, such as `number` and `string`.
 - `errors.As` finds the error of a type that decodes itself, such as a `*ParseError`. That error's own text can quote the document, so log the `*Error`.
