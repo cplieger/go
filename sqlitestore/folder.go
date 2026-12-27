@@ -56,6 +56,15 @@ func syncPath(p string) error {
 	return errors.Join(plain(f.Sync()), plain(f.Close()))
 }
 
+// syncFolder syncs a folder that may be on a share, some of which cannot do that.
+func syncFolder(p string) error {
+	err := syncPath(p)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOTSUP) {
+		return nil
+	}
+	return err
+}
+
 func exists(p string) (bool, error) {
 	_, err := os.Lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {

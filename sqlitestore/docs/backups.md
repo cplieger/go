@@ -15,7 +15,7 @@ A backup holds all tables. Two lists of a `Part` say what stays out:
 
 The index of an FTS5 search table is left out as well when its text lies in another table.
 
-Put your backups beside the live folder, never into it. While a backup is made, the disk of the live folder holds one more copy of the file. That copy still has the secrets, so it never lies in the folder of the backups.
+Put your backups beside the live folder, never into it. While a backup is made, the disk of the live folder holds up to two more copies of the file. The first one still has the secrets, so it never lies in the folder of the backups. That folder can be on a network share: only the finished file goes there.
 
 ## Restoring
 

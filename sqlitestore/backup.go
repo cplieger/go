@@ -18,7 +18,8 @@ import (
 // such files out.
 const partial = ".partial-"
 
-// scratchName is the folder of the first copies, inside the live one.
+// scratchName is the folder SQLite makes a backup in, inside the live one. The
+// folder of the backups may be a network share, where its locks do not work.
 const scratchName = "scratch"
 
 // Backup writes the file as it is at one moment to a new file at to, while saves
@@ -44,24 +45,25 @@ func (d *DB) Backup(ctx context.Context, to string) (err error) {
 	if e := os.Mkdir(room, 0o700); e != nil && !errors.Is(e, fs.ErrExist) {
 		return plain(e)
 	}
-	all := filepath.Join(room, rand.Text())
+	all, wanted := filepath.Join(room, rand.Text()), filepath.Join(room, rand.Text())
 	mine := partial + d.name + "." // no name has a dot
-	wanted := filepath.Join(filepath.Dir(to), mine+rand.Text())
+	there := filepath.Join(filepath.Dir(to), mine+rand.Text())
 	left, err := list(filepath.Dir(to), func(name string) bool { return strings.HasPrefix(name, mine) }) // of a backup that was cut short
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, remove(all, wanted)) }()
+	defer func() { err = errors.Join(err, remove(all, wanted, there)) }()
 	return inOrder(
 		func() error { return remove(left...) },
 		func() error { return copyInto(ctx, d.path, writing, all) },
 		func() error { return d.strip(ctx, all) },
 		// Written anew, so that no page of a row taken out is left in it.
 		func() error { return copyInto(ctx, all, scratch, wanted) },
+		func() error { return remove(all) }, // its room is needed
 		func() error { return whole(ctx, wanted, scratch) },
-		func() error { return syncPath(wanted) },
-		func() error { return rename(wanted, to) },
-		func() error { return syncPath(filepath.Dir(to)) },
+		func() error { return copyFile(wanted, there) },
+		func() error { return rename(there, to) },
+		func() error { return syncFolder(filepath.Dir(to)) },
 	)
 }
 
