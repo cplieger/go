@@ -279,11 +279,7 @@ func (s *Set) makeRoom(ctx context.Context, files []changed) error {
 		}
 		need += 2 * st.Size() // the copy, and the file written anew at worst
 	}
-	free, err := room(s.c.Dir)
-	if err == nil && free < need {
-		err = fmt.Errorf("%w: %d MB are missing", ErrNoRoom, (need-free)>>20+1)
-	}
-	return err
+	return enough(s.c.Dir, need)
 }
 
 // listed says whether an open file knows of name, so that it was there before.

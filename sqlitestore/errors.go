@@ -40,8 +40,9 @@ var (
 	ErrEdited = errors.New("sqlitestore: a step this file has gone through was changed afterwards")
 	// ErrRule: stored data breaks a rule of a new step. Nothing was changed.
 	ErrRule = errors.New("sqlitestore: stored data breaks a rule of this version")
-	// ErrNoRoom: the disk has no room for the copy an update needs.
-	ErrNoRoom = errors.New("sqlitestore: not enough room on the disk for an update")
+	// ErrNoRoom: a disk has no room for the copies an update or a backup needs.
+	// Its text says how much is missing.
+	ErrNoRoom = errors.New("sqlitestore: not enough room on the disk")
 	// ErrNothingBefore: there is no earlier state to go back to.
 	ErrNothingBefore = errors.New("sqlitestore: there is no earlier state")
 )

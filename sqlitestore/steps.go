@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -58,6 +59,7 @@ const ownSQL = `
 create table sqlitestore_parts(name text primary key, step int not null, sums text not null, version text not null) strict, without rowid;
 create table sqlitestore_files(name text primary key, this int not null) strict, without rowid;
 create table sqlitestore_numbers(kind text primary key, n int not null) strict, without rowid;
+create table sqlitestore_store(id text not null) strict;
 pragma user_version = 1;`
 
 // have is where the parts of a file stand.
@@ -70,6 +72,7 @@ type have map[string]struct {
 type members struct {
 	all  []string
 	this string
+	id   string // given to the file at its birth: a new store in its place has another
 }
 
 func readParts(ctx context.Context, c *conn) (have, members, error) {
@@ -105,6 +108,9 @@ func readParts(ctx context.Context, c *conn) (have, members, error) {
 		}
 		return err
 	}, "select name, this from sqlitestore_files")
+	if err == nil {
+		err = c.QueryRowContext(ctx, "select id from sqlitestore_store").Scan(&m.id)
+	}
 	return h, m, known(err)
 }
 
@@ -215,7 +221,7 @@ func (c *conn) inTx(ctx context.Context, do func() error) error {
 
 func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) error {
 	if isNew {
-		if err := c.do(ctx, ownSQL); err != nil {
+		if err := errors.Join(c.do(ctx, ownSQL), c.do(ctx, "insert into sqlitestore_store values(?)", rand.Text())); err != nil {
 			return known(err)
 		}
 	}

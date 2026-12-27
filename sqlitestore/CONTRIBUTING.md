@@ -22,6 +22,6 @@ go test -run 'TestPowerCut_(create|saves|update|back|backup|restore)$' -powercut
 go test -run 'TestPowerCut_failingDisk' -powercut 8 -timeout 6h -v .
 ```
 
-Run the first before you merge a change of `folder.go`, `change.go`, `set.go`, `conn.go` or `db.go`. Run both before you take a new version of the driver.
+The workflow `Power cuts` runs all of them in parts every week, and on your request when it changes `folder.go`, `change.go`, `set.go`, `conn.go`, `db.go`, `backup.go`, or the version of the driver. Wait for it before you merge.
 
 A call of `noticed` leaves one kind of sync out and has to find the damage. When it does not, the tests have become blind.

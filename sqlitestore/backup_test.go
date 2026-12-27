@@ -581,3 +581,29 @@ func TestRestore_stepsGiveNoNumberTwice(t *testing.T) {
 		t.Errorf("the row of the step has number %s, want 4", got)
 	}
 }
+
+func TestStore_hasAnIdentity(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	const query = "select id from sqlitestore_store"
+	first := ask(t, db(t, s, "app"), query)
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	if err := db(t, s, "app").Backup(t.Context(), to); !errors.Is(err, sqlitestore.ErrExists) {
+		t.Errorf("Backup() over another one: error = %v, want %v", err, sqlitestore.ErrExists)
+	}
+	other := config(t, c.Files...)
+	s2 := create(t, other)
+	if got := ask(t, db(t, s2, "app"), query); got == first || got == "" {
+		t.Errorf("a second store has the identity %q, the first %q", got, first)
+	}
+	closed(t, s2)
+	if err := sqlitestore.Restore(t.Context(), other, sqlitestore.Restoring{File: "app", Backup: to}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(t, db(t, open(t, other), "app"), query); got != first {
+		t.Errorf("after the restore it is %q, want that of the backup, %q", got, first)
+	}
+}
