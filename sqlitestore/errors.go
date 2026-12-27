@@ -26,6 +26,9 @@ var (
 	ErrExists = errors.New("sqlitestore: there is a store already")
 	// ErrMissing: a file that has to be there is not. It is never a first start.
 	ErrMissing = errors.New("sqlitestore: the file is missing")
+	// ErrLogAlone comes with [ErrMissing]: the log of the file is still there. When
+	// the file comes back beside it, nothing is lost.
+	ErrLogAlone = errors.New("sqlitestore: its log is still there and can hold the newest saves")
 	// ErrCopied: the file was copied or moved while an app had it open. [Confirm]
 	// takes it when a person says that it was moved.
 	ErrCopied = errors.New("sqlitestore: this is a copy of a running app's file, use a backup the app made")

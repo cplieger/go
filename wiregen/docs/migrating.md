@@ -2,6 +2,10 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## An answer can say what can be done with a thing now
+
+This release builds on httpwire v1.0.0-dev.108, whose `Offers` is new, and changes nothing for a table that does not use it. A field of that type crosses as a list whose members are told apart by `call` ([What can be done with a thing](type-mapping.md#what-can-be-done-with-a-thing)).
+
 ## The document and the client carry the API's version number
 
 ### Source
