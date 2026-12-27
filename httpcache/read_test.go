@@ -1420,6 +1420,20 @@ func TestOnlyTheKeyedRequestCarriesTheHeldValidator(t *testing.T) {
 	if o.last().Get("If-None-Match") != `"v1"` {
 		t.Error("the second read carried no validator, so this test shows nothing")
 	}
+
+	read := cache.Begin(httpcache.ReadConfig{Store: true})
+	resp, err := read.Send(func(prepare func(*http.Request) *http.Request) (*http.Response, error) {
+		again := prepare(r)
+		again.Body = io.NopCloser(strings.NewReader(`{"q":1}`))
+		return client.Do(prepare(again))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := o.last().Get("If-None-Match"); resp.StatusCode != http.StatusOK || got != "" {
+		t.Errorf("a prepared request given a body and prepared again = %d with %q, want 200 and no validator", resp.StatusCode, got)
+	}
 }
 
 // An answer is for the request it reports: a substitute wire that rewrites the

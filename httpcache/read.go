@@ -199,7 +199,7 @@ func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Requ
 	prepare := func(r *http.Request) *http.Request {
 		owns = carriesValidator(r.Header)
 		if mode == cacheOff {
-			return r
+			return unkeyed(r)
 		}
 		return c.revalidate(r, cfg.Variant, mode, &rv)
 	}
@@ -225,7 +225,7 @@ func (c *Cache) attempt(cfg ReadConfig, send func(func(*http.Request) *http.Requ
 func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *revalidation) *http.Request {
 	*rv = revalidation{gen: rv.gen}
 	if r.Method != http.MethodGet || r.Body != nil && r.Body != http.NoBody || noStore(r.Header) || carriesValidator(r.Header) {
-		return r
+		return unkeyed(r)
 	}
 	cred := credential(r)
 	rv.cacheable, rv.credentialed = true, cred != ""
@@ -235,6 +235,14 @@ func (c *Cache) revalidate(r *http.Request, variant string, mode cacheMode, rv *
 		c.condition(rv)
 	}
 	return r.WithContext(context.WithValue(r.Context(), wireCheckKey{}, rv.check))
+}
+
+// unkeyed is r without the [wireCheck] of a read it was prepared for before.
+func unkeyed(r *http.Request) *http.Request {
+	if r.Context().Value(wireCheckKey{}) == nil {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), wireCheckKey{}, (*wireCheck)(nil)))
 }
 
 // condition gives rv's check the validator of the entry held for its key, for
@@ -265,7 +273,7 @@ func (c *Cache) judge(rv *revalidation, resp *http.Response, resend bool) verdic
 	_ = resp.Body.Close()
 	resp.Body = http.NoBody
 	switch {
-	case rv.held != nil && rv.check.vouches(resp) && rv.held.answers(c.held, resp.Header) && c.current(rv.gen):
+	case rv.held != nil && resp.StatusCode == http.StatusNotModified && rv.check.vouches(resp) && rv.held.answers(c.held, resp.Header) && c.current(rv.gen):
 		return verdictServe
 	case resend:
 		return verdictResend
