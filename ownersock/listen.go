@@ -76,8 +76,6 @@ var (
 	// leaseWait bounds the wait for the socket's lease, which a start holds
 	// only across its reach check, the probe (probeTimeout at most) and the bind.
 	leaseWait = 10 * time.Second
-	// closeWait is that bound for a Close, which a stopping container gives little time.
-	closeWait = probeTimeout + time.Second
 )
 
 // Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
@@ -155,19 +153,21 @@ func bindOwn(root *os.Root, path, name string, dirReached bool) (*net.UnixListen
 	if err != nil {
 		return nil, nil, err
 	}
+	ul.SetUnlinkOnClose(false) // it would remove whatever has the name then
 	// The socket is born with the umask's mode. Accept refuses every uid but the
 	// server's, so the mode is a second guard. Through the root, a name swapped
 	// since the bind is never followed out of the directory.
-	if err = chmod(root, name, 0o600); err != nil {
-		_ = ul.Close()
-		return nil, nil, newOpError("setting the socket's mode", err)
+	op := "setting the socket's mode"
+	var own os.FileInfo
+	if err = chmod(root, name, 0o600); err == nil {
+		op = "reading the socket path"
+		own, err = root.Lstat(name)
 	}
-	own, err := root.Lstat(name)
 	if err != nil {
 		_ = ul.Close()
-		return nil, nil, newOpError("reading the socket path", err)
+		_ = root.Remove(name) // the lease keeps every other start away from the name
+		return nil, nil, newOpError(op, err)
 	}
-	ul.SetUnlinkOnClose(false) // it would remove whatever has the name then
 	return ul, own, nil
 }
 
@@ -407,23 +407,22 @@ func (l *listener) Accept() (net.Conn, error) {
 
 // Close stops the listener and removes the socket file if it is still its own.
 func (l *listener) Close() error {
+	err := withoutAddr(l.ul.Close())
 	l.closed.Do(l.removeOwn)
-	return withoutAddr(l.ul.Close())
+	return err
 }
 
 // removeOwn removes the socket under its lease, so that no start puts another one there
-// between the look and the removal. A socket it has to leave behind is a dead one, which
-// the next start replaces.
+// between the look and the removal. When a start holds the lease, that start replaces
+// the socket. The time tells a new socket that got the inode number of this one.
 func (l *listener) removeOwn() {
 	defer l.root.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
-	defer cancel()
-	lease, err := filesafe.AcquireLeaseInRoot(ctx, l.root, l.name+".lock")
+	lease, err := filesafe.TryLeaseInRoot(l.root, l.name+".lock")
 	if err != nil {
 		return
 	}
 	defer lease.Close()
-	if fi, err := l.root.Lstat(l.name); err == nil && os.SameFile(fi, l.own) {
+	if fi, err := l.root.Lstat(l.name); err == nil && os.SameFile(fi, l.own) && fi.ModTime().Equal(l.own.ModTime()) {
 		_ = l.root.Remove(l.name)
 	}
 }

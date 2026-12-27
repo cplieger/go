@@ -35,22 +35,43 @@ func TestClose_leavesTheSocketOfAnother(t *testing.T) {
 	t.Parallel()
 	_, path := sockPaths(t)
 	first := listens(t, path, nil)
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	listens(t, path, nil)
+	if err := os.Chtimes(path, time.Time{}, fi.ModTime()); err != nil { // so that only the file differs
+		t.Fatal(err)
+	}
 	if err := first.Close(); err != nil {
 		t.Errorf("Close = %v", err)
 	}
 	dials(t, path)
 }
 
-// A Close that cannot have the lease ends in time and leaves the socket, which the next
-// start replaces.
+// A new socket can get the inode number of the one before it.
+func TestClose_leavesASocketWithItsInodeNumber(t *testing.T) {
+	t.Parallel()
+	_, path := sockPaths(t)
+	ln := listens(t, path, nil)
+	if err := os.Chtimes(path, time.Time{}, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ln.Close(); err != nil {
+		t.Errorf("Close = %v", err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Errorf("the socket of another time after Close: %v, want it left", err)
+	}
+}
+
+// A Close that cannot have the lease does not wait for it and leaves the socket, which
+// the next start replaces.
 func TestClose_whileAnotherStartHoldsTheLease(t *testing.T) {
-	old := closeWait
-	closeWait = 50 * time.Millisecond
-	t.Cleanup(func() { closeWait = old })
+	t.Parallel()
 	_, path := sockPaths(t)
 	ln := listens(t, path, nil)
 	lease, err := filesafe.TryLease(path + ".lock")

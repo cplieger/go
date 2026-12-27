@@ -302,11 +302,14 @@ func TestAccept_refusesWhileTheOverflowUIDIsUnknown(t *testing.T) {
 		return old()
 	}
 	t.Cleanup(func() { overflowUID = old })
-	trustServer(t)
 	logs := &syncBuffer{}
 	_, path := sockPaths(t)
 	s := serve(t, listens(t, path, slog.New(slog.NewTextHandler(logs, nil))))
 	refusedBeforeAnyByte(t, path)
+	_, err := get(t, path)
+	if oerr := asError(t, err); oerr.Code != CodePeerRefused || !errors.Is(err, errOverflowUnknown) {
+		t.Errorf("the Client: %v, want %s because the setting cannot be read", err, CodePeerRefused)
+	}
 	if n := s.hits.Load(); n != 0 || !strings.Contains(logs.String(), "/proc/sys/kernel/overflowuid cannot be read") {
 		t.Errorf("%d requests reached the handler, want none and a line that names the setting:\n%s", n, logs)
 	}
