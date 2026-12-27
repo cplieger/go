@@ -76,10 +76,9 @@ For the access log, pass `WithClientIPFunc` a function that calls `ClientIP(r, t
 A DNS rebinding attack starts on a page the attacker controls. The page's own hostname is made to resolve to your service's address, so the victim's browser sends requests to your service with the attacker's name in `Host`. The allowlist refuses any request whose `Host` you did not list, which breaks the attack. It is listed as CWE-346.
 
 - `ParseHostSetting(setting, entries, opts...)` parses the allowlist an operator wrote in `setting`, such as `ALLOWED_HOSTS` or a settings document's `server.allowed_hosts`, into an immutable `*HostPolicy`. An environment variable goes through `SplitHostSetting(value)` first, which splits it on commas and trims whitespace and invisible characters from each entry's edges, as `ListenAddr` trims an address. A caller that holds a list passes its entries as they are, and both get the same policy. The call never fails. An entry no `Host` can match, such as one with a scheme, a path or a CIDR prefix, is dropped and the policy stays active: the second return, `HostSettingRefusals`, holds each dropped entry's position in `Setting` and the instant the call ran in `Since`, in UTC to the second. Report it at start, as one `host_setting_refused` condition per position from `ConditionCodes()`, its id `setting.<n>` or `source.<n>`, or, in an app with no API, one Warn line naming the setting and the positions, and keep serving. A blank setting name keeps `CodeSpecs`' sentence in the refusal.
-- `(*HostPolicy).Middleware()` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. The answer's remediation names the setting: `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.` A nil policy returns the handler unwrapped.
+- `(*HostPolicy).Middleware(errs)` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. The answer's remediation names the setting: `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.` A nil policy returns the handler unwrapped. With an `errs` of your own the refusal goes through it. Give your app's catalog the sentence that names the setting with `HostRefusalSpecs(setting, opts...)`, which returns `host_not_allowed`'s `errcode.Spec` in `CodeSpecs`' shape, as in `httpwire.PlainSpecs(httpserver.HostRefusalSpecs("ALLOWED_HOSTS"))`. A blank setting keeps `CodeSpecs`' sentence.
 - `(*HostPolicy).Allows(r)` is the same decision for one request. `Active()` and `Size()` describe the policy, for startup logs.
 - `(*HostPolicy).LogRefusal(r)` writes the same Warn line for a caller that admits by its own rule and writes its own refusal, so the refusal is logged once in one shape. It uses the policy's logger. A policy with none, a zero-value policy and a nil policy log through `slog.Default` as it is at that moment.
-- `WithHostResponder(fn)` writes the refusal through your `ErrorResponder` instead of `WriteError`. It receives 403, `host_not_allowed` and `host not allowed`, and the status and code are the same on every listener. Give your app's catalog the sentence that names the setting with `HostRefusalSpecs(setting, opts...)`, which returns `host_not_allowed`'s `errcode.Spec` in `CodeSpecs`' shape, as in `httpwire.PlainSpecs(httpserver.HostRefusalSpecs("ALLOWED_HOSTS"))`. A blank setting keeps `CodeSpecs`' sentence.
 - `WithHostSource(place, entries)` admits hosts from a second place the operator sets beside the setting, such as a public URL saved in the app's Settings. Use it only when your app has such a place. The refusal then names both: `Add this request's host name to ALLOWED_HOSTS or the public URL in Settings, or use a host name they list.` An entry there that no `Host` can match is dropped too, and its position in `entries` comes back in `HostSettingRefusals.Source`. A blank `place` keeps the sentence that names the setting alone. Pass the same option to `HostRefusalSpecs`, which reads only `place`.
 - `WithLoopbackExempt(true)` admits a request that came over loopback, described below.
 - `WithDirectHosts(true)` admits a request whose `Host` is an IP address or `localhost`, described below.
@@ -149,8 +148,9 @@ A checked request passes in three cases:
 - it has one `Sec-Fetch-Site`, and its value is `same-origin`
 - it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, IPv6 addresses by value, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
 - it has no `Sec-Fetch-Site` and one `Origin`, equal in the same way to the request's own origin, and `Hosts` lists the request's `Host`. The request's own origin is `https` when the request arrived over TLS and `http` otherwise, with the host and port of `Host`.
+- it has neither `Sec-Fetch-Site` nor `Origin`, and carries a key as `Authorization: Bearer`. Only a program sends that. A page cannot attach such a key to a request to another site without asking first, and a browser that asks names the page's `Origin`. HTTP Basic does not count, since a browser sends it again by itself.
 
-Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header. An `Origin` with a path beyond one closing slash, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
+Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header and no such key. An `Origin` with a path beyond one closing slash, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
 
 `CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `http://` or `https://` with a host and an optional port, and one slash may close it. An entry in another form matches nothing.
 
@@ -160,11 +160,11 @@ A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback add
 
 With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 
-Set `EveryWrite` when a browser can prove who it is without a cookie. A browser sends HTTP Basic credentials it has cached, and a TLS client certificate, on a request that another site's page starts. A server that trusts its network, such as one bound only to the LAN, is reached from any page the browser on that network loads. With `EveryWrite` true, every write must prove its origin as above, cookie or not, so a script or command-line client that writes to the app needs to send an `Origin` that passes. `CredentialCookies` may then be empty, and no request is matched against it. An app served over plain HTTP on a LAN sets `EveryWrite` and passes its host allowlist as `Hosts`, or lists in `Origins` every address the browser uses for it:
+Set `EveryWrite` when a browser can prove who it is without a cookie. A browser sends HTTP Basic credentials it has cached, and a TLS client certificate, on a request that another site's page starts. A server that trusts its network, such as one bound only to the LAN, is reached from any page the browser on that network loads. With `EveryWrite` true, every write must prove its origin as above, cookie or not, so a script or command-line client that writes to the app sends a bearer key, or an `Origin` that passes. `CredentialCookies` may then be empty, and no request is matched against it. An app served over plain HTTP on a LAN sets `EveryWrite` and passes its host allowlist as `Hosts`, or lists in `Origins` every address the browser uses for it:
 
 ```go
 api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
-	Hosts:      hostPolicy, // the *HostPolicy whose Middleware() runs outside
+	Hosts:      hostPolicy, // the *HostPolicy whose Middleware runs outside
 	EveryWrite: true,
 })
 ```
@@ -217,24 +217,19 @@ The check reads Linux's `/proc/net/route` and `/proc/net/ipv6_route` and the hos
 
 `ClassifyBindHost(host)` classifies a bare host with no port and never returns `BindInvalid`. It is the fallback for a bind value that has no port. `BindClass.String()` returns `invalid`, `loopback` or `exposed` for a log attribute.
 
-What to do with an invalid address is your app's decision. Three ways to handle it:
+`ExposedBind(addr)` is the answer for the warning. It takes a `host:port` or a host alone, and what it cannot read counts as exposed, because a warning too many is better than an open door nobody hears of:
 
 ```go
-// Warn only on a definite exposure: an unparseable address fails at Listen anyway.
-if httpserver.ClassifyBind(addr) == httpserver.BindExposed { warn() }
-
-// Warn on anything not loopback: a spurious warning beats an unflagged open endpoint.
-if httpserver.ClassifyBind(addr) != httpserver.BindLoopback { warn() }
-
-// Read a portless value such as 127.0.0.1 as a bare host.
-class := httpserver.ClassifyBind(addr)
-if class == httpserver.BindInvalid { class = httpserver.ClassifyBindHost(addr) }
-if class != httpserver.BindLoopback { warn() }
+if password == "" && httpserver.ExposedBind(addr) {
+	slog.Warn("anybody who reaches LISTEN_ADDR can use this service, since no password is set")
+}
 ```
+
+Let the warning name the setting and not its value.
 
 ## One static credential
 
-`NewStaticTokenVerifier(configured)` builds a verifier once, at startup, from the single operator-configured secret that guards an endpoint. That can be an API key, a bearer token, or a basic-auth user or password. `Verify(presented)` reports a match in constant time and is safe for concurrent use.
+`NewStaticTokenVerifier(configured)` builds a verifier once, at startup, from the single operator-configured secret that guards an endpoint, a [`masked.Secret`](../../masked/README.md). That can be an API key, a bearer token, or a basic-auth user or password. `Verify(presented)` reports a match in constant time and is safe for concurrent use.
 
 The configured secret is hashed with SHA-256 once, at construction. `Verify` hashes the presented value and compares the two fixed-length digests with `subtle.ConstantTimeCompare`. So no call's timing varies with the secret's length or content.
 
@@ -244,7 +239,7 @@ This checks one shared secret, not user identities. Per-user credentials, passwo
 
 ## Several static credentials
 
-`NewTokenSet(tokens)` builds a `TokenSet` from secrets your operator configures, one per caller, for an endpoint where each caller holds its own. `Match(presented)` reports the index in `tokens` of the secret that matched, so your app can tell which caller it is, and is safe for concurrent use.
+`NewTokenSet(tokens)` builds a `TokenSet` from the `masked.Secret` values your operator configures, one per caller, for an endpoint where each caller holds its own. `Match(presented)` reports the index in `tokens` of the secret that matched, so your app can tell which caller it is, and is safe for concurrent use.
 
 Each secret is hashed with SHA-256 once, at construction. `Match` hashes the presented value once and compares it with every kept digest, with no early exit, so the time taken depends only on how many secrets the set holds. A presented value longer than `MaxTokenBytes` (512) answers no match without being hashed. The zero `TokenSet` matches nothing.
 

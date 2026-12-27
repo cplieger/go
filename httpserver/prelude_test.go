@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -25,7 +26,7 @@ type payload struct {
 func TestRequireMethod_match(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
-	if !httpserver.RequireMethod(rr, req, http.MethodPost) {
+	if !httpserver.RequireMethod(rr, req, nil, http.MethodPost) {
 		t.Error("RequireMethod = false, want true on match")
 	}
 	if rr.Body.Len() != 0 {
@@ -36,7 +37,7 @@ func TestRequireMethod_match(t *testing.T) {
 func TestRequireMethod_mismatch(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	if httpserver.RequireMethod(rr, req, http.MethodPost) {
+	if httpserver.RequireMethod(rr, req, nil, http.MethodPost) {
 		t.Error("RequireMethod = true, want false on mismatch")
 	}
 	if rr.Code != http.StatusMethodNotAllowed {
@@ -81,7 +82,7 @@ func TestRequireMethod_singleMethodResponseIsByteIdentical(t *testing.T) {
 			rr := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodOptions, "/", nil)
 			req = req.WithContext(httpserver.WithRequestID(req.Context(), "rid-1"))
-			if httpserver.RequireMethod(rr, req, tc.required) {
+			if httpserver.RequireMethod(rr, req, nil, tc.required) {
 				t.Fatalf("RequireMethod = true, want false (OPTIONS vs %q)", tc.required)
 			}
 			allow, ok := rr.Header()["Allow"]
@@ -112,7 +113,7 @@ func TestRequireMethod_singleMethodResponseIsByteIdentical(t *testing.T) {
 func TestMethodNotAllowed_multiMethodAllow(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodHead, "/beat/x", nil)
-	httpserver.MethodNotAllowed(rr, req, http.MethodGet, http.MethodPost)
+	httpserver.MethodNotAllowed(nil, http.MethodGet, http.MethodPost).ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Errorf("code = %d, want 405", rr.Code)
@@ -135,7 +136,7 @@ func TestMethodNotAllowed_multiMethodAllow(t *testing.T) {
 func TestMethodNotAllowed_noMethodsStillSetsEmptyAllow(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/disabled", nil)
-	httpserver.MethodNotAllowed(rr, req)
+	httpserver.MethodNotAllowed(nil).ServeHTTP(rr, req)
 
 	values, ok := rr.Header()["Allow"]
 	if !ok {
@@ -146,6 +147,34 @@ func TestMethodNotAllowed_noMethodsStillSetsEmptyAllow(t *testing.T) {
 	}
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Errorf("code = %d, want 405", rr.Code)
+	}
+}
+
+// Both hand the refusal to the app's own writer, with the Allow header already set.
+func TestAMethodRefusalInTheAppsOwnForm(t *testing.T) {
+	for name, refuse := range map[string]func(errs httpserver.ErrorResponder, w http.ResponseWriter, r *http.Request){
+		"MethodNotAllowed": func(errs httpserver.ErrorResponder, w http.ResponseWriter, r *http.Request) {
+			httpserver.MethodNotAllowed(errs, http.MethodPost).ServeHTTP(w, r)
+		},
+		"RequireMethod": func(errs httpserver.ErrorResponder, w http.ResponseWriter, r *http.Request) {
+			if httpserver.RequireMethod(w, r, errs, http.MethodPost) {
+				t.Error("RequireMethod = true for another method")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			rec := httptest.NewRecorder()
+			refuse(func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
+				calls++
+				if status != http.StatusMethodNotAllowed || code != "method_not_allowed" || msg != "method not allowed" || w.Header().Get("Allow") != "POST" {
+					t.Errorf("the writer gets %d, %q, %q, Allow %q", status, code, msg, w.Header().Get("Allow"))
+				}
+			}, rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			if calls != 1 || rec.Body.Len() != 0 {
+				t.Errorf("the writer was called %d times, and %q was written beside it", calls, rec.Body)
+			}
+		})
 	}
 }
 

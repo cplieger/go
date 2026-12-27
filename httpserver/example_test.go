@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/masked"
 )
 
 func ExampleValidRequestID() {
@@ -45,7 +46,7 @@ func ExampleMethodNotAllowed() {
 	// requires the 405 to advertise BOTH permitted methods, not just one.
 	r := httptest.NewRequest(http.MethodDelete, "/things", nil)
 	r = r.WithContext(httpserver.WithRequestID(r.Context(), "req-2"))
-	httpserver.MethodNotAllowed(rr, r, http.MethodGet, http.MethodPost)
+	httpserver.MethodNotAllowed(nil, http.MethodGet, http.MethodPost).ServeHTTP(rr, r)
 	fmt.Println(rr.Code)
 	fmt.Println(rr.Header().Get("Allow"))
 	fmt.Print(rr.Body.String())
@@ -80,11 +81,11 @@ func ExampleWithRecordRouteMetric() {
 }
 
 func ExampleNewStaticTokenVerifier() {
-	v := httpserver.NewStaticTokenVerifier("s3cr3t")
+	v := httpserver.NewStaticTokenVerifier(masked.NewSecret("s3cr3t"))
 	fmt.Println(v.Verify("s3cr3t"))
 	fmt.Println(v.Verify("wrong"))
 	// An unset secret fails closed: even an empty presented value is rejected.
-	unset := httpserver.NewStaticTokenVerifier("")
+	unset := httpserver.NewStaticTokenVerifier(masked.Secret{})
 	fmt.Println(unset.Verify(""))
 	// Output:
 	// true

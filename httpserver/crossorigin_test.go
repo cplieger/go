@@ -124,6 +124,37 @@ func TestCrossOriginAdmitsProvenCookieWrite(t *testing.T) {
 	}
 }
 
+// A program with a key sends neither of a browser's two marks. A page cannot attach
+// such a key to a request to another site, and a browser that lets one do it says
+// where it comes from.
+func TestCrossOriginAdmitsAProgramWithABearerKey(t *testing.T) {
+	for name, c := range map[string]struct {
+		header []string
+		want   bool
+	}{
+		"a key":                             {[]string{"Authorization", "Bearer abc123"}, true},
+		"a key, the scheme in another case": {[]string{"Authorization", "bearer abc123"}, true},
+		"a key from a page of another site": {[]string{"Authorization", "Bearer abc123", "Origin", "https://evil.example"}, false},
+		"a key from a page of no origin":    {[]string{"Authorization", "Bearer abc123", "Origin", "null"}, false},
+		"a key and a cross-site mark":       {[]string{"Authorization", "Bearer abc123", "Sec-Fetch-Site", "cross-site"}, false},
+		"a key and an empty mark":           {[]string{"Authorization", "Bearer abc123", "Sec-Fetch-Site", ""}, false},
+		"Basic, which a browser repeats":    {[]string{"Authorization", "Basic Ym9iOnB3"}, false},
+		"a scheme without a key":            {[]string{"Authorization", "Bearer"}, false},
+		"two keys":                          {[]string{"Authorization", "Bearer abc123", "Authorization", "Bearer abc123"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, everyWrite := range []bool{false, true} {
+				cfg := sessionConfig("https://example.com")
+				cfg.EveryWrite = everyWrite
+				r := guardedRequest(http.MethodPost, append([]string{"Cookie", "session=abc"}, c.header...)...)
+				if got := serveGuarded(t, cfg, r); got != c.want {
+					t.Errorf("with EveryWrite %v the write passes: %v, want %v", everyWrite, got, c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestCrossOriginAdmitsWriteWithoutCredentialCookie(t *testing.T) {
 	cases := []struct {
 		name   string

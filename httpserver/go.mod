@@ -15,4 +15,7 @@ require (
 	golang.org/x/sync v0.25.0
 )
 
-require github.com/cplieger/go/proxyrule v1.0.0-dev.1 // indirect
+require (
+	github.com/cplieger/go/masked v1.1.0-dev.3 // indirect
+	github.com/cplieger/go/proxyrule v1.0.0-dev.1 // indirect
+)
