@@ -394,7 +394,13 @@ func (p *HostPolicy) admits(r *http.Request) bool {
 // out WithLoopbackExempt, which admits by the socket peer rather than a name.
 func (p *HostPolicy) listsHost(hostport, canon string) bool {
 	_, ok := p.allowed[canon]
-	return ok || p.directHosts && (canon == localhostName || ipLiteralHost(hostport, canon))
+	return ok || p.directHosts && directHost(hostport, canon)
+}
+
+// directHost reports whether hostport, canonicalized as canon, is an IP
+// address or localhost, which no DNS record of a stranger answers for.
+func directHost(hostport, canon string) bool {
+	return canon == localhostName || ipLiteralHost(hostport, canon)
 }
 
 // Middleware returns the allowlist as httpserver middleware. A nil policy

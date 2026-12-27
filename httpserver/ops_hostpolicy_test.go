@@ -91,7 +91,7 @@ func TestListenOpsHostPolicyFollowsASwap(t *testing.T) {
 	wantOpsAnswer(t, addr, "b.example", http.StatusOK)
 }
 
-// An IP address and a name without a dot pass whatever a live source answers:
+// An IP address and localhost pass whatever a live source answers:
 // a list, one parsed from no non-blank entry (a public URL not yet saved), or
 // nil.
 func TestListenOpsHostPolicyDirectHosts(t *testing.T) {
@@ -105,7 +105,7 @@ func TestListenOpsHostPolicyDirectHosts(t *testing.T) {
 			live.Store(policy(t))
 			addr := liveOps(t, opsConfig("127.0.0.1:0"), &live)
 			_, port, _ := net.SplitHostPort(addr)
-			for _, host := range []string{"", "localhost:" + port, "127.0.0.1", "192.0.2.10", "[2001:db8::1]:" + port, "exporter:" + port} {
+			for _, host := range []string{"", "localhost:" + port, "127.0.0.1", "192.0.2.10", "[2001:db8::1]:" + port} {
 				wantOpsAnswer(t, addr, host, http.StatusOK)
 			}
 			wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)

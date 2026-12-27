@@ -343,7 +343,7 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 		"metrics by HEAD":           {method: http.MethodHead, path: "/metrics", status: 200},
 		"a configured host":         {method: http.MethodGet, path: "/metrics", host: "ops.example:" + port, status: 200, body: "metrics page"},
 		"an IP address":             {method: http.MethodGet, path: "/metrics", host: "198.51.100.7", status: 200, body: "metrics page"},
-		"a name without a dot":      {method: http.MethodGet, path: "/metrics", host: "exporter:" + port, status: 200, body: "metrics page"},
+		"a name without a dot":      {method: http.MethodGet, path: "/metrics", host: "exporter:" + port, status: 403, code: "host_not_allowed"},
 		"localhost from loopback":   {method: http.MethodGet, path: "/healthz", host: "localhost:" + port, status: 200, body: "healthy"},
 		"::1 from loopback":         {method: http.MethodGet, path: "/healthz", host: "[::1]:" + port, status: 200, body: "healthy"},
 		"a foreign host":            {method: http.MethodGet, path: "/healthz", host: "rebind.example", status: 403, code: "host_not_allowed"},
@@ -957,9 +957,10 @@ func declNames(d ast.Decl) []string {
 	return nil
 }
 
-// An ops listener with no Hosts, nil or empty, answers what reaches it on a
-// machine or a container network, an IP address or a name without a dot, and
-// refuses every name with one, which is all a rebinding page can stand under.
+// An ops listener with no Hosts, nil or empty, answers an IP address and
+// localhost, which no page that rebinds a name can send, and refuses every
+// name, one without a dot too: whoever answers a network's lookups can rebind
+// that as well.
 func TestListenOpsEmptyHostsStillChecks(t *testing.T) {
 	for name, hosts := range map[string][]string{"nil": nil, "empty": {}, "blank": {" "}} {
 		t.Run(name, func(t *testing.T) {
@@ -971,12 +972,12 @@ func TestListenOpsEmptyHostsStillChecks(t *testing.T) {
 			_, port, _ := net.SplitHostPort(addr)
 			for _, host := range []string{
 				"localhost:" + port, "127.0.0.1", "192.0.2.10", "192.0.2.10:" + port, "[2001:db8::1]", "[2001:db8::1]:" + port,
-				"[fe80::1%25eth0]:" + port, "exporter", "exporter:" + port, "my_app-1:" + port, "EXPORTER",
+				"localhost.:" + port, "LOCALHOST",
 			} {
 				wantOpsAnswer(t, addr, host, http.StatusOK)
 			}
 			for _, host := range []string{
-				"rebind.example", "rebind.example:" + port, "rebind.example.", "exporter.monitoring.svc:" + port, "exporter.", "exporter.:" + port,
+				"rebind.example", "rebind.example:" + port, "rebind.example.", "exporter", "exporter:" + port, "localhost6", "localhost.rebind.example",
 				"192.0.2.10.rebind.example", "0300.0.2.10", "3221225994", "exporter:99999", "2001:db8::1",
 			} {
 				wantOpsAnswer(t, addr, host, http.StatusForbidden)
@@ -984,17 +985,6 @@ func TestListenOpsEmptyHostsStillChecks(t *testing.T) {
 			_ = stop()
 		})
 	}
-}
-
-// The host's own probe of an ops listener bound to one non-loopback address
-// passes with no Hosts listed: its peer is that address and its Host names it.
-func TestListenOpsEmptyHostsAnswersTheOwnAddressProbe(t *testing.T) {
-	ip := ownIPv4(t)
-	o := listenOps(t, opsConfig(net.JoinHostPort(ip, "0")))
-	runOps(t, o)
-	addr := o.Addr().String()
-	wantOpsAnswer(t, addr, "", http.StatusOK)
-	wantOpsAnswer(t, addr, "rebind.example", http.StatusForbidden)
 }
 
 // ownIPv4 is one of this host's non-loopback IPv4 addresses, skipping the

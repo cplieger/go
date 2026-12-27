@@ -203,7 +203,7 @@ Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test
 
 ## The ops listener
 
-Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers an IP address, a name without a dot and the names in `OpsConfig.Hosts`, and refuses every other `Host`, even with `Hosts` empty. An entry no `Host` can match is dropped with a Warn line naming its position, counting from 1, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
+Bind the ops listener to loopback, or to a network only your scrapers reach. Its `Host` check is always on: it answers an IP address, `localhost` and the names that `OpsConfig.Hosts` or `OpsConfig.HostPolicy` lists, and refuses every other `Host`, even with nothing listed. An entry no `Host` can match is dropped with a Warn line naming its position, counting from 1, and the check stays on. [Server and shutdown](server.md#the-ops-listeners-host-check) has the details.
 
 ## What your documentation tells the operator
 

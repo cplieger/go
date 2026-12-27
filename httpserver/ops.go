@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -69,9 +68,8 @@ type OpsConfig struct {
 	HostsSetting string
 	// Addr is read through ListenAddr; blank opens nothing.
 	Addr string
-	// Hosts are the names with a dot the listener answers to. An IP address
-	// and a name without a dot, such as localhost or a container's, need no
-	// entry. An entry no Host can match is dropped, and ListenOps logs its
+	// Hosts are the host names answered besides localhost. An IP address needs
+	// no entry. An entry no Host can match is dropped, and ListenOps logs its
 	// position, counting from 1, at Warn and starts with the check active.
 	Hosts []string
 }
@@ -98,10 +96,10 @@ type Ops struct {
 // ListenOps binds the ops listener with Listen, Setting naming Addr, before it
 // returns: GET and HEAD on /healthz, /readyz and /metrics only, under
 // WithProbeLogLevel and Recoverer, with a 10 s read and 30 s write timeout, and
-// refusals through Errors. It answers an IP address, a name without a dot, and
-// a name with one that HostPolicy or Hosts lists. A nil handler, or HostPolicy
-// beside a non-blank Hosts, is an error even with the listener off. The listener
-// closes when ctx ends before RunWithOps takes it. docs/server.md has the rest.
+// refusals through Errors. It answers an IP address, localhost, and a name that
+// HostPolicy or Hosts lists. A nil handler, or HostPolicy beside a non-blank
+// Hosts, is an error even with the listener off. The listener closes when ctx
+// ends before RunWithOps takes it. docs/server.md has the rest.
 func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) {
 	if c.Metrics == nil || c.Healthz == nil || c.Readyz == nil {
 		return nil, errors.New("httpserver: ListenOps needs non-nil Metrics, Healthz and Readyz handlers")
@@ -212,14 +210,15 @@ func hostsFrom(setting string) string {
 // liveHostCheck checks each request's Host against policy's answer as an
 // active policy, so an answer parsed from no entry still refuses a rebinding
 // Host, and refuses through errs, or the policy's own envelope when errs is
-// nil. A Host opsDirectHost holds passes whatever the answer. A nil answer
-// stands in as a policy that lists nothing and logs to logger.
+// nil. An IP address and localhost pass whatever the answer, since a page that
+// rebinds a name still sends that name. A nil answer stands in as a policy that
+// lists nothing and logs to logger.
 func liveHostCheck(policy func() *HostPolicy, errs ErrorResponder, logger *slog.Logger) Middleware {
 	closed := &HostPolicy{logger: logger}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := cmp.Or(policy(), closed)
-			if opsDirectHost(r.Host) || p.admits(r) {
+			if directHost(r.Host, wireAuthority(r.Host)) || p.admits(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -227,14 +226,6 @@ func liveHostCheck(policy func() *HostPolicy, errs ErrorResponder, logger *slog.
 			p.refuse(w, r, errs)
 		})
 	}
-}
-
-// opsDirectHost reports whether hostport needs no list on the ops listener: an
-// IP address, or a name with no dot in it, such as localhost or a container's.
-// A page that rebinds its name stands under a public domain, which has a dot.
-func opsDirectHost(hostport string) bool {
-	canon := wireAuthority(hostport)
-	return ipLiteralHost(hostport, canon) || canon != "" && !strings.Contains(hostport, ".")
 }
 
 func opsRoutes(metrics, healthz, readyz http.Handler, errs ErrorResponder) http.Handler {
