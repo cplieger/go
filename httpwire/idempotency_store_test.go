@@ -44,7 +44,7 @@ func replaySum(parts ...string) [32]byte {
 
 // sessionSum is the credential digest a record carries for a session
 // admitted under cred.
-func sessionSum(cred string) [32]byte { return replaySum("credential", "session", cred) }
+func sessionSum(cred string) [32]byte { return replaySum("credential", "session", "session", cred) }
 
 // A record is keyed by its (row, key) alone and carries its credential's
 // digest (replay-record "The record").

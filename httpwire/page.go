@@ -155,6 +155,7 @@ type scope struct {
 	// reads none.
 	guardSent map[string][]string
 	p         Principal
+	scheme    string // the Scheme the guard admitted p by, "" on a Public row
 	public    bool
 }
 

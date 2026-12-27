@@ -108,7 +108,9 @@ func SessionPrincipal(credential, hint string, ext any) Principal {
 	return Principal{kind: ShapeSession, credential: credential, hint: hint, ext: ext}
 }
 
-// KeyPrincipal is an API key's principal; it panics on an empty credential.
+// KeyPrincipal is an API key's principal: credential is its stable id, which no
+// other key the guard admits has, so an app with keys of two issuers names the
+// issuer in it. It panics on an empty credential.
 func KeyPrincipal(credential string, ext any) Principal {
 	if credential == "" {
 		panic("httpwire: KeyPrincipal needs a credential")

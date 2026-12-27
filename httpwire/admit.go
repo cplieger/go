@@ -30,7 +30,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
-		s := &scope{api: a, ep: ep, p: adm.p, public: public, guardSent: sentGuardHeaders(r.Header, reads[adm.p.kind])}
+		s := &scope{api: a, ep: ep, p: adm.p, scheme: adm.scheme, public: public, guardSent: sentGuardHeaders(r.Header, reads[adm.p.kind])}
 		if !public {
 			hintOf(r).resolve(adm.p.hint)
 			if s.p.owner = a.o.cursorOwner(adm.p); s.p.owner == "" {

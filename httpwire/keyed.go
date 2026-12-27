@@ -126,15 +126,15 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 // returns.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	built, _, _ := builtFor(r.Header) // wireCheck saw one
-	fp := fingerprint(ep.Name, built, d, scopeOf(r.Context()).guardSent)
+	caller := scopeOf(r.Context())
+	fp := fingerprint(ep.Name, built, d, caller.guardSent)
 	if r.Context().Err() != nil {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: "the request ended before it was run"})
 		return
 	}
 	s := a.idem
-	p := PrincipalOf(r.Context())
 	k := IdempotencyKey{Row: ep.Name, Key: d.key}
-	cred := credentialSum(p)
+	cred := credentialSum(caller.p, caller.scheme)
 	if !s.admit(cred) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyStoreFull, Message: "the server runs no more keyed requests for this credential now"})
 		return

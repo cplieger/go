@@ -31,10 +31,11 @@ func (k IdempotencyKey) Sum() [32]byte {
 }
 
 // credentialSum is the digest a record and the binder's count carry for
-// p's credential. It covers p's kind, so a session and a key never match
-// whatever strings the guard gives them.
-func credentialSum(p Principal) [32]byte {
-	return replayHash("credential", kindWords[p.kind], p.credential)
+// p's credential, admitted by scheme. It covers p's kind and the scheme, so a
+// session and a key never match, and two issuers of keys neither, whatever
+// strings the guard gives them.
+func credentialSum(p Principal, scheme string) [32]byte {
+	return replayHash("credential", kindWords[p.kind], scheme, p.credential)
 }
 
 // kindWords names each principal kind in a credential digest.

@@ -6,6 +6,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 Nothing to change. A `Keyed` row may now name several cookie, header or bearer schemes in `Access.Schemes`, so a page and a program start the same job at one address. Each is a caller of its own: neither gets the other's kept answer.
 
+A kept answer is bound to the scheme too, so one that an app kept before the update answers `idempotency_credential_changed` to a resend after it, until its window ends.
+
 ## Derive refuses three declarations no JSON value fits
 
 ### Source

@@ -519,18 +519,21 @@ func TestAKeyedRowTakesASessionAndAnAPIKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc = editSchemes(t, doc, func(s map[string]any) { s["key"] = map[string]any{"type": "http", "scheme": "bearer"} })
+	doc = editSchemes(t, doc, func(s map[string]any) {
+		s["key"] = map[string]any{"type": "http", "scheme": "bearer"}
+		s["partner"] = map[string]any{"type": "apiKey", "in": "header", "name": "X-Partner-Key"}
+	})
 	var d map[string]any
 	if err := json.Unmarshal(doc, &d); err != nil {
 		t.Fatal(err)
 	}
-	d["paths"].(map[string]any)["/api/users/register"].(map[string]any)["post"].(map[string]any)["security"] = []any{map[string]any{"session": []any{"write"}}, map[string]any{"key": []any{"write"}}}
+	d["paths"].(map[string]any)["/api/users/register"].(map[string]any)["post"].(map[string]any)["security"] = []any{map[string]any{"session": []any{"write"}}, map[string]any{"key": []any{"write"}}, map[string]any{"partner": []any{"write"}}}
 	if doc, err = json.Marshal(d); err != nil {
 		t.Fatal(err)
 	}
 	api, kf, err := buildKeyedDoc(t, httpwire.IdempotencyOptions{}, func(tb *httpwire.Table) {
-		tb.Schemes = append(tb.Schemes, keyScheme)
-		row(tb, "users.register").Access = httpwire.Access{Class: httpwire.Scoped, Scope: "write", Schemes: []string{"session", "key"}}
+		tb.Schemes = append(tb.Schemes, keyScheme, httpwire.Scheme{Name: "partner", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Partner-Key"})
+		row(tb, "users.register").Access = httpwire.Access{Class: httpwire.Scoped, Scope: "write", Schemes: []string{"session", "key", "partner"}}
 	}, doc)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -551,6 +554,10 @@ func TestAKeyedRowTakesASessionAndAnAPIKey(t *testing.T) {
 	again := register("bob", testKey("two"), program...)
 	if first.Code != http.StatusCreated || again.Body.String() != first.Body.String() {
 		t.Errorf("an API key's write answered %d %q and its replay %q", first.Code, first.Body, again.Body)
+	}
+	// A partner's keys are numbered by themselves, so one has the same id.
+	if partner := register("bob", testKey("two"), "Scheme", "partner", "Kind", "key", "Credential", "k:1", "No-Expect", "1"); codeOf(t, partner) != "idempotency_credential_changed" || strings.Contains(partner.Body.String(), "bob") {
+		t.Errorf("another issuer's key of the same id answered %d %q, want idempotency_credential_changed and nothing of the answer", partner.Code, partner.Body)
 	}
 	if lost := register("bob", testKey("two"), append(program, "Without-Scope", "write")...); codeOf(t, lost) != "auth_forbidden" || strings.Contains(lost.Body.String(), "bob") {
 		t.Errorf("a key that lost the right since answered %d %q, want auth_forbidden and nothing of the kept answer", lost.Code, lost.Body)
