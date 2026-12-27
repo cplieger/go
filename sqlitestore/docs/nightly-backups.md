@@ -42,7 +42,8 @@ A night that was missed is due at once after the next start. After a failure the
 
 - It makes one file for each file of the store, `notes-20261227T010000Z.db`. The time is UTC. All files of one run have the same time.
 - It writes under a name that begins with `.partial-`. Tell your users to leave such names out of their own backup program.
-- It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that.
+- It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that. So after a restore on an empty server the older backups stay until a person removes them.
+- It reads what it has written back and compares it. A backup that does not come back as it was written, or that cannot be read, counts as a failure and removes no other one.
 - When nothing has changed since the night before, the new backup takes the place of that one. So the ones you keep reach further back. `Backup.Since` says since when nothing has changed.
 - It makes no backup when the room is short, and says how much is missing. The disk of the live folder needs room for up to two more copies of the largest file.
 
@@ -67,8 +68,11 @@ Backups of one run have the same `Made` and belong together. `Restore` takes one
 | `backup.ErrOthersCanChange` | the rights of the file or its folder let somebody else change it | asks a person, and sets `Trusted` |
 | `sqlitestore.ErrToday` | what only today's file has would be lost, such as keys | asks a person, and sets `WithoutToday` |
 | `sqlitestore.ErrNewer` | a newer version of your app made it | says which version |
+| `sqlitestore.ErrDamaged` | the backup is damaged | names another one |
 
-A restore replaces everything since the backup. Let only an admin start it, say what will be gone, and ask for a fresh sign-in first. Then tell the person what they have to give again: the secrets that [Settings](settings.md) calls `again`, and those of your own tables.
+Look for `ErrToday` first. It can hold one of the last two, and then that is about the file of today.
+
+A restore replaces everything since the backup. Let only an admin start it, say what will be gone, and ask for a fresh sign-in first. What it has replaced stays for 30 days: `sqlitestore.Earlier` lists it, and `sqlitestore.Back` returns to it. Then tell the person what they have to give again: the secrets that [Settings](settings.md) calls `again`, and those of your own tables.
 
 Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
 
@@ -76,7 +80,9 @@ Before a first start look into the list. An app that has lost its store and stil
 
 `MoveTo` sends the backups to a folder a person has chosen, such as a network share. Call it when that setting changes. Your own folder keeps a small file, `elsewhere`, with the path. So your app finds its backups after it has lost the store, where the setting was.
 
-`MoveTo` also puts a small file, `.backups-of-notes`, into the chosen folder. When it is missing, the share is not mounted. A run fails with `ErrFolderGone` then and writes nothing elsewhere.
+`MoveTo` also puts a small file, `.backups-of-notes`, into the chosen folder. When it is missing, or is not the one `elsewhere` knows, the share is not mounted. A run fails with `ErrFolderGone` then and writes nothing elsewhere. `Folder.Dir` names the folder. A person whose share was replaced chooses the folder once more.
+
+`From` reads another folder, for a person who has brought backups from elsewhere or whose share is gone. The command [`store`](commands.md) uses it. Never give it a path from a request.
 
 Two machines or two apps can have their backups in the same folder. Each counts and removes only its own.
 

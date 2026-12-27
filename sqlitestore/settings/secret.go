@@ -199,16 +199,16 @@ func newBinding() int64 {
 }
 
 // takeSecret brings today's secret into a file that takes today's place, where it
-// was given for the same as there. Otherwise that file keeps what it has: a
-// backup has only that there was one.
+// was given for the same as there. Otherwise, and where today has none, that file
+// keeps what it has: a backup has only that there was one.
 func takeSecret(ctx context.Context, today, tx *sqlitestore.Tx, section, name string, same bool) error {
 	if !same {
 		return nil
 	}
 	c, there, err := storedSecret(ctx, today, section, name)
-	if err != nil {
+	if err != nil || !there {
 		return err
 	}
-	c.name, c.gone = name, !there
+	c.name = name
 	return c.put(ctx, tx, section)
 }

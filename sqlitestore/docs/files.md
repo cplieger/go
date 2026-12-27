@@ -11,6 +11,7 @@ sqlite-live/
   notes.db-wal    the log: saves that are not in notes.db yet
   notes.db-shm    shared memory, made again at every start
   before/         the files as they were before the newest update, restore or way back
+  before-.../     what a person has replaced earlier, with the time in the name
   changing        only while files are being changed
   scratch/        only used while a backup is made
 ```
@@ -21,6 +22,8 @@ While your app runs, the file says so in its header, with the number the file ha
 
 It cannot tell when a file and its log, both copied while the app ran, are written over the old ones in place. Restore a backup of your app instead.
 
+A backup that a person copies over a file counts as it is. A log of the old file that lies beside it is thrown away. `Restore` does more than such a copy, see [Backups](backups.md). For the same reason a change that another SQLite program has made while your app was stopped counts only when that program has closed the file in order.
+
 ## Errors of opening
 
 `Open` returns an error of the folder, of the lock or of an update. A single file that does not open leaves the others usable, and `Set.DB` returns why.
@@ -30,7 +33,7 @@ It cannot tell when a file and its log, both copied while the app ran, are writt
 | `ErrLocked` | another program has the folder open | stops, and says so |
 | `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
 | `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
-| `ErrLogMissing` | the app was cut off and its log is gone, or a copy of a running app's file was put here | offers the newest backup, or calls `Confirm` when a person says that they opened the file with another SQLite program, which carries the log into the file |
+| `ErrLogMissing` | the app was cut off and its log is gone, or a copy of a running app's file was put here | offers the newest backup, or calls `Confirm` with `withoutLog` when a person says that they opened the file with another SQLite program, which carries the log into the file |
 | `ErrCopied` | the file was copied while an app had it open, or moved after a crash | asks for a backup, or calls `Confirm` when a person says that the file was moved with its log |
 | `ErrDamaged` | SQLite cannot read the file | offers the newest backup |
 | `ErrNewer` | a newer version of your app wrote it, or added a file | says which version, and names `Back` |
@@ -55,4 +58,4 @@ After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` 
 
 ## What stays of deleted rows
 
-SQLite writes over deleted rows in the file. Three places can hold them longer: the log, until later saves have filled it again; the index of a search table, until `DB.Shrink` has run; and the files in `before`, for 30 days.
+SQLite writes over deleted rows in the file. Three places can hold them longer: the log, until later saves have filled it again; the index of a search table, until `DB.Shrink` has run; and the files that a change has replaced, for up to 30 days.

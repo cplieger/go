@@ -27,7 +27,7 @@ To replace a table, make the new one, copy the rows, drop the old one and rename
 2. It copies every file that will change into the folder `before.new`.
 3. It runs all missing steps, one transaction for each file.
 4. It checks every link, and that each points at a table that exists.
-5. `before.new` becomes `before`.
+5. `before.new` becomes `before`, which holds what was replaced.
 
 When a step fails, or the power goes, the copies are put back. So every file has the new form or none has. Then the next start tries again.
 
@@ -39,8 +39,17 @@ A damaged or missing file is left out, and the others are updated. When its back
 
 An older version of your app refuses a file that has more steps than it knows, or a part it does not know, with `ErrNewer`.
 
-`Back` puts the files from before the newest change in place. The older version calls it, because it wrote them. What was saved since is not in them: a sign-in to another service that was renewed since has to be made again.
+`Back` with an empty name puts the files from before the newest change in place. The older version calls it, because it wrote them. What was saved since is not in them: a sign-in to another service that was renewed since has to be made again.
 
-A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. After most updates the older version cannot read what was saved since, so end every sign-in then.
+A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. A part gets the file of today when that has gone through the same steps of this part. A part that an update has changed gets nothing of it, so end every sign-in then.
 
-`Back` keeps what it replaces, so a second `Back`, by the newer version, undoes the first. The next update ends that: only the files from before the newest change are kept. They go after 30 days, or after `Config.KeepOld`, and hold until then what was deleted since.
+`Back` keeps what it replaces, so a second `Back` undoes the first. The newer version calls that one.
+
+## What a change has replaced
+
+The files that a change replaces stay in the live folder. Those of the newest change are in `before`, older ones in folders such as `before-20261227T160312Z`. `Earlier` lists them, and `Back` returns to one by its name.
+
+- What an update has replaced goes with the next change. The updated files have its rows.
+- What a restore, a `Back` or a reset has replaced stays for 30 days, or for `Config.KeepOld`. What was saved in it is nowhere else. So a person who took back the wrong backup, and then another one, still gets to where they began.
+
+These files take room on the disk, and they hold what was deleted since. Whoever wants that gone deletes the folder while your app is stopped.

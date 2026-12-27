@@ -62,8 +62,11 @@ type Stored[T any] struct {
 	// hangs on it. What else the same button saves does not.
 	Changed []string
 	// Invalid is what this version no longer takes of the stored value. Value has
-	// it all the same, but for a field that has another type now, which is empty.
+	// it all the same, but for a field that has another type now, which has its
+	// default.
 	Invalid errcode.FieldErrors
+
+	lost []string // the fields of another type
 }
 
 // Input is a section as a page sends it.
@@ -108,6 +111,9 @@ func (s *Section[T]) Get(ctx context.Context, q sqlitestore.Queryer) (Stored[T],
 func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st Stored[T], err error) {
 	if st.Value, st.Invalid, err = s.decode(r.body); err != nil {
 		return st, err
+	}
+	for _, f := range st.Invalid {
+		st.lost = append(st.lost, f.Path)
 	}
 	if st.Secrets, err = s.states(ctx, q); err != nil {
 		return st, err
@@ -234,6 +240,11 @@ func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r
 	}
 	if at := s.openText(v); at != "" {
 		return old, s.errOpen(at)
+	}
+	for _, at := range old.lost { // from here on it has its default, and nothing else says so
+		if !slices.ContainsFunc(diff, func(d string) bool { return touches(d, at) }) {
+			diff = append(diff, at)
+		}
 	}
 	body, err := json.Marshal(v)
 	if err != nil {

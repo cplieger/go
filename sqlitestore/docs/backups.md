@@ -25,11 +25,12 @@ Put your backups beside the live folder, never into it. While a backup is made, 
 2. It keeps the file of today in `before`, so `Back` returns to it.
 3. It runs the steps the backup lacks.
 4. It raises the highest number given in each table to that of today, so no number is given twice.
-5. It fills the search tables. On one server, 90 MB of text took 45 seconds, and 200 seconds for an index of parts of words (`trigram`).
-6. It calls `Part.Restored`, which can read the file of today.
+5. It empties what `NoBackup` and `Secret` name, for a file that somebody made by hand.
+6. It fills the search tables. On one server, 90 MB of text took 45 seconds, and 200 seconds for an index of parts of words (`trigram`).
+7. It calls `Part.Restored`, which can read the file of today. Foreign keys hold then, so a row you delete takes along what hangs on it.
 
 Use `Part.Restored` for what only today's file has: keys to other services, or what your app has made elsewhere since the backup.
 
-When the file of today is damaged, or has not gone through the steps of this version, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on.
+When the file of today is damaged, or has not gone through the steps of this version, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on. A part whose own steps are the same still gets that file, if it can be read.
 
 When `Restore` returns an error, the old files are in place. A power cut during `Restore` leaves the old files or the new ones, never one of each. If the disk also fails while the old files are put back, the next start leaves all files old or all files new.

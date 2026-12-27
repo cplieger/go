@@ -149,7 +149,7 @@ func TestBackup_comesBack(t *testing.T) {
 	}
 	closed(t, s)
 
-	if err := sqlitestore.Back(t.Context(), c); err != nil {
+	if err := sqlitestore.Back(t.Context(), c, ""); err != nil {
 		t.Fatalf("Back() from a restore error = %v", err)
 	}
 	if got := ask(t, db(t, open(t, c), "app"), "select count(*) from films union all select max(id) from users"); got != "40,40" {
@@ -407,7 +407,7 @@ func TestRestore_overAFileNobodyCanRead(t *testing.T) {
 			s = open(t, c)
 			want(t, db(t, s, "app"), "a")
 			closed(t, s)
-			if err := sqlitestore.Back(t.Context(), c); err != nil && tt.name != "damage further in" {
+			if err := sqlitestore.Back(t.Context(), c, ""); err != nil && tt.name != "damage further in" {
 				t.Errorf("Back() to the file nobody can read error = %v", err)
 			}
 		})
@@ -471,7 +471,7 @@ func TestStore_noTableCounts(t *testing.T) {
 	next := old
 	next.Files = []sqlitestore.File{file("app", first, people[0])}
 	closed(t, open(t, next))
-	if err := sqlitestore.Back(t.Context(), old); err != nil {
+	if err := sqlitestore.Back(t.Context(), old, ""); err != nil {
 		t.Errorf("Back() error = %v", err)
 	}
 }
@@ -616,8 +616,8 @@ func TestStore_hasAnIdentity(t *testing.T) {
 	if err := os.RemoveAll(other.Dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := restore(); got != first {
-		t.Errorf("after the store was lost it is %q, want that of the backup, %q", got, first)
+	if got := restore(); got == first || got == second || got == "" {
+		t.Errorf("a machine without a file of today is %q, want a new one", got)
 	}
 }
 
@@ -690,7 +690,7 @@ func TestRestore_twoFilesOrNone(t *testing.T) {
 		want(t, db(t, s, n), "then")
 	}
 	closed(t, s)
-	if err := sqlitestore.Back(t.Context(), c); err != nil {
+	if err := sqlitestore.Back(t.Context(), c, ""); err != nil {
 		t.Fatal(err)
 	}
 	s = open(t, c)

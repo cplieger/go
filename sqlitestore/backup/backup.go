@@ -82,6 +82,8 @@ type Backups struct {
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
+
+	from bool // the folder is c.Dir, whatever a person has chosen
 }
 
 // Errors of the backups.
@@ -281,12 +283,25 @@ func (b *Backups) one(ctx context.Context, file, dir string, have []Backup, r re
 		name := b.name(file, r.Run.Add(time.Duration(n)*time.Second))
 		err = db.BackupWith(ctx, filepath.Join(dir, name), about)
 		if err == nil {
-			return b.look(ctx, dir, name)
+			return b.finished(ctx, dir, name)
 		}
 		if !errors.Is(err, sqlitestore.ErrExists) || n == tries {
 			return Backup{}, err
 		}
 	}
+}
+
+// finished looks at a backup that was just made. One that cannot be read is none, and
+// must not push out a good one.
+func (b *Backups) finished(ctx context.Context, dir, name string) (Backup, error) {
+	x, err := b.look(ctx, dir, name)
+	if err == nil && x.Fits != "" {
+		err = fmt.Errorf("backup: what was made cannot be read (%s)", x.Fits)
+	}
+	if err != nil {
+		return Backup{}, errors.Join(err, filesafe.ReduceOSError(os.Remove(filepath.Join(dir, name))))
+	}
+	return x, nil
 }
 
 func (b *Backups) db(file string) (*sqlitestore.DB, error) {
@@ -378,7 +393,7 @@ func contents(ctx context.Context, db *sqlitestore.DB, q sqlitestore.Queryer) (w
 func (b *Backups) thin(dir string, x Backup, have []Backup) (err error) {
 	kept := 1
 	for _, o := range inOrder(have) {
-		if o.File != x.File || o.Store != x.Store || o.Why != x.Why {
+		if o.Fits == StoreDamaged || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
 			continue
 		}
 		same := x.Why == Nightly && o.digest == x.digest && o.KeyID == x.KeyID && !o.ahead()

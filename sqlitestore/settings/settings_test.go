@@ -537,6 +537,87 @@ func TestSection_fieldOfAnotherType(t *testing.T) {
 	}
 }
 
+// level is a word of which a later version knows fewer.
+type level string
+
+func (l *level) UnmarshalText(b []byte) error {
+	if string(b) != "low" && string(b) != "high" {
+		return errors.New("no such level")
+	}
+	*l = level(b)
+	return nil
+}
+
+func TestSection_moreFieldsOfAnotherType(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	stored(t, a, `{"host":"a","port":"smtp","retry":{"times":"often","wait":5},"headers":{"A":1,"B":"b"}}`)
+	got := get(t, a, a.mail)
+	if fmt.Sprint(got.Invalid) != fmt.Sprint(errcode.FieldErrors{{Path: "headers[A]", Code: errcode.FieldMalformed}, {Path: "port", Code: errcode.FieldMalformed}, {Path: "retry.times", Code: errcode.FieldMalformed}}) {
+		t.Errorf("invalid = %v, want all three", got.Invalid)
+	}
+	if v := got.Value; v.Host != "a" || v.Port != 587 || v.Retry != (retry{Times: 3, Wait: 5}) || v.Headers["B"] != "b" {
+		t.Errorf("value = %+v, want the defaults in their places and the rest as stored", v)
+	}
+	// A save of something else puts the defaults there for good, and says so.
+	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		got, err = a.mail.Change(ctx, tx, alice, func(m *mail) error { m.Host = "b"; return nil })
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got.Changed) != "[host headers[A] port retry.times]" || len(got.Invalid) != 0 {
+		t.Errorf("changed = %v, invalid = %v", got.Changed, got.Invalid)
+	}
+}
+
+func TestSection_wordNobodyKnows(t *testing.T) {
+	type alerts struct {
+		From  level   `json:"from"`
+		Who   string  `json:"who"`
+		Rooms []level `json:"rooms"`
+	}
+	s := &settings.Section[alerts]{Name: "mail", Default: func() alerts { return alerts{From: "low"} }}
+	if _, err := settings.New(nil, s); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(t, sealed.NewEphemeral())
+	stored(t, a, `{"from":"medium","who":"me","rooms":["high","medium"]}`)
+	got := get(t, a, s)
+	if got.Value.From != "low" || got.Value.Who != "me" || fmt.Sprint(got.Value.Rooms) != "[high]" || len(got.Invalid) != 2 {
+		t.Errorf("value = %+v, invalid = %v, want the rest readable and two named", got.Value, got.Invalid)
+	}
+}
+
+// The keys of a map are known only when somebody saves them.
+func TestSet_secretAsAKeyOfAMap(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	for _, name := range []string{"X-Api-Key", "Authorization"} {
+		in := withPassword("", "a", "")
+		in.Value.Headers = map[string]string{"X-App": "notes", name: "abc"}
+		if _, err := set(t, a, a.mail, alice, in); err == nil || !strings.Contains(err.Error(), "headers."+name) {
+			t.Errorf("Set() with %s error = %v, want one that names it", name, err)
+		}
+	}
+}
+
+func TestRestore_onANewServer(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	if _, err := set(t, a, a.mail, alice, withPassword("", "", "then")); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := a.db.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	b := newApp(t, sealed.NewEphemeral())
+	b.between(t, func() error {
+		return sqlitestore.Restore(t.Context(), b.c, sqlitestore.Restoring{File: "app", Backup: backup})
+	})
+	if p, state := password(t, b); p != "" || state != settings.Again {
+		t.Errorf("the password is %q, %s, want a word that there was one", p, state)
+	}
+}
+
 func TestGet_nullIsTheDefault(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	stored(t, a, `{"port":null,"retry":null}`)
@@ -645,6 +726,9 @@ func TestNew_refuses(t *testing.T) {
 		}]{Name: "a"},
 		"a field left out when empty": &settings.Section[struct {
 			On bool `json:"on,omitempty"`
+		}]{Name: "a"},
+		"a number kept as a text": &settings.Section[struct {
+			Port int `json:"port,string"`
 		}]{Name: "a"},
 		"a name with a space":           &settings.Section[mail]{Name: "a b", Default: defaultMail},
 		"a text":                        &settings.Section[string]{Name: "a"},
@@ -895,7 +979,7 @@ func TestBack_secretsOfBothSides(t *testing.T) {
 	if _, err := set(t, a, a.place, alice, settings.Input[address]{Value: address{URL: "https://today"}}); err != nil {
 		t.Fatal(err)
 	}
-	a.between(t, func() error { return sqlitestore.Back(t.Context(), a.c) })
+	a.between(t, func() error { return sqlitestore.Back(t.Context(), a.c, "") })
 	if got := get(t, a, a.place); got.Value.URL != "https://today" || got.Offered != nil {
 		t.Errorf("the address is %+v, want today's", got)
 	}
