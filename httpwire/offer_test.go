@@ -44,9 +44,12 @@ type (
 func offersAPI(t *testing.T, start httpwire.Offer[startOffer], save httpwire.Offer[httpwire.None]) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
-	c.tb.Catalog = fixtureCatalog(t, ownerSpecs(), map[errcode.Code]httpwire.Spec{"upstream_down": {Status: http.StatusBadGateway, Remediation: "Wait."}})
+	c.tb.Catalog = fixtureCatalog(t, ownerSpecs(), map[errcode.Code]httpwire.Spec{
+		"upstream_down": {Status: http.StatusBadGateway, Remediation: "Wait."}, "host_gone": {Status: http.StatusGone, Remediation: "Pick another."},
+	})
 	c.tb.Owners = []*httpwire.Owner{{
-		Name: "hosts", Sentinels: map[string]error{"ErrDown": errTableDown}, Codes: []httpwire.OwnerCode{{Err: errTableDown, Code: "upstream_down"}},
+		Name: "hosts", Sentinels: map[string]error{"ErrDown": errTableDown, "ErrGone": errTableGone},
+		Codes: []httpwire.OwnerCode{{Err: errTableGone, Code: "host_gone"}, {Err: errTableDown, Code: "upstream_down"}},
 	}}
 	setup := typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(err error, _ time.Time) *httpwire.Error {
 		return &httpwire.Error{Code: "setup_incomplete", Detail: incompleteDetail{Missing: err.(*incompleteError).Missing}}
@@ -77,8 +80,12 @@ func offersAPI(t *testing.T, start httpwire.Offer[startOffer], save httpwire.Off
 	return c.mustBuild(t), sink
 }
 
-// errTableDown is a failure the table maps and no fixture row lists.
-var errTableDown = errors.New("host down")
+// errTableDown is a failure the table maps and jobs.start does not list, and
+// errTableGone a refusal of that kind.
+var (
+	errTableDown = errors.New("host down")
+	errTableGone = errors.New("host gone")
+)
 
 var (
 	canStart = httpwire.OfferOf(startOffer{Modes: []string{"fast"}}, nil)
@@ -150,6 +157,9 @@ func TestOffersPassOnWhatIsNoRefusal(t *testing.T) {
 		"a failure its call has no code for":      {refusedStart(&httpwire.Error{Code: "upstream_down"}), httpwire.CodeInternalError},
 		"a failure of the table outside the call": {refusedStart(errTableDown), httpwire.CodeInternalError},
 		"a refusal that is a nil *Error":          {httpwire.OfferOf(typedRule()), httpwire.CodeInternalError},
+		"a failure beside a refusal of nobody's":  {refusedStart(fmt.Errorf("%w: %w", &httpwire.Error{Code: "host_gone"}, errTableDown)), httpwire.CodeInternalError},
+		"a failure beside a refusal of the table": {refusedStart(errors.Join(errTableGone, errTableDown)), httpwire.CodeInternalError},
+		"a failure beside a call not offered":     {refusedStart(errors.Join(httpwire.ErrNotOffered, errors.New("no such column"))), httpwire.CodeInternalError},
 	} {
 		api, _ := offersAPI(t, tc.start, canSave)
 		if rec := serveSession(api, http.MethodGet, "/api/jobs/one", ""); envelopeOf(t, rec).Code != tc.code {
@@ -311,6 +321,7 @@ type (
 		Each []*family                 `json:"each,omitempty"`
 		Kind label                     `json:"kind"`
 		Case familyCase                `json:"case"`
+		Late offeredJob                `json:"late,omitzero"`
 	}
 	familyCase struct {
 		Kind string      `json:"kind"`
@@ -326,8 +337,41 @@ type (
 	bare struct {
 		Offers jobOffers `json:"offers"`
 	}
-	embedded struct{ httpwire.Offers[jobOffers] }
-	variant  struct {
+	embedded       struct{ httpwire.Offers[jobOffers] }
+	embeddedBeside struct {
+		*reasonHeld
+		httpwire.Offers[jobOffers]
+	}
+	offerBeside struct {
+		*reasonHeld
+		httpwire.Offer[httpwire.None]
+	}
+	// hidden is a struct of no exported name that its holder embeds under a
+	// JSON name, which encoding/json writes like any other member.
+	hidden struct {
+		Offers httpwire.Offers[jobOffers] `json:"offers,omitzero"`
+	}
+	holdsHidden struct {
+		hidden `json:"job"`
+	}
+	holdsHiddenAt struct {
+		*hidden `json:"job"`
+	}
+	holdsNull struct {
+		httpwire.Null[offeredJob]
+	}
+	// ends and asks embed httpwire's types under an alias with no exported name.
+	ends        = httpwire.OfferEnds
+	asks        = httpwire.AskOffers
+	endingStart struct {
+		ends
+		Mode string `json:"mode"`
+	}
+	aliasQuery struct {
+		httpwire.Page
+		asks
+	}
+	variant struct {
 		Kind label  `json:"kind"`
 		Name *label `json:"name,omitempty"`
 	}
@@ -373,8 +417,10 @@ func TestDeriveRefusesOffersThatCannotHold(t *testing.T) {
 		"a struct with no name": {get(reflect.TypeFor[holding[struct {
 			Start httpwire.Offer[httpwire.None] `offer:"jobs.start"`
 		}]]()), []string{"no named struct with a field for each call"}},
-		"offers with no Offers around": {get(reflect.TypeFor[bare]()), []string{"is an httpwire.Offer outside an httpwire.Offers"}},
-		"offers that are embedded":     {get(reflect.TypeFor[embedded]()), []string{"embeds an httpwire.Offers"}},
+		"offers with no Offers around":       {get(reflect.TypeFor[bare]()), []string{"is or embeds an httpwire.Offer outside an httpwire.Offers"}},
+		"offers that are embedded":           {get(reflect.TypeFor[embedded]()), []string{"embeds an httpwire.Offers"}},
+		"offers embedded beside a pointer":   {get(reflect.TypeFor[embeddedBeside]()), []string{"embeds an httpwire.Offers"}},
+		"an offer embedded beside a pointer": {get(reflect.TypeFor[offerBeside]()), []string{"or embeds an httpwire.Offer outside"}},
 		"an event that holds them": {edit("live.stream", func(ep *httpwire.Endpoint) {
 			ep.Events = []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[offeredJob]()}}
 		}), []string{`event "changed" holds an httpwire.Offers`}},
@@ -405,15 +451,78 @@ func TestUnfilledOffersAreFoundWhereTheyAreWritten(t *testing.T) {
 		body family
 		want bool
 	}{
-		"a null":                       {family{}, false},
-		"a value that is none":         {family{Null: httpwire.Null[offeredJob]{Valid: true}}, true},
-		"the case of a union":          {family{Case: familyCase{Kind: "job", Job: &offeredJob{}}}, true},
-		"another case of the union":    {family{Case: familyCase{Kind: "name", Name: &name}}, false},
-		"a value that leads to itself": {family{Next: round}, false},
+		"a null":                           {family{}, false},
+		"a value that is none":             {family{Null: httpwire.Null[offeredJob]{Valid: true}}, true},
+		"the case of a union":              {family{Case: familyCase{Kind: "job", Job: &offeredJob{}}}, true},
+		"another case of the union":        {family{Case: familyCase{Kind: "name", Name: &name}}, false},
+		"a thing its holder leaves out":    {family{Late: offeredJob{}}, false},
+		"a thing its holder may leave out": {family{Late: offeredJob{ID: "one"}}, true},
+		"a value that leads to itself":     {family{Next: round}, false},
 	} {
-		if got := httpwire.UnfilledOffers(tc.body); got != tc.want {
+		if got := httpwire.UnfilledOffers(tc.body, false); got != tc.want {
 			t.Errorf("%s: found %v, want %v", desc, got, tc.want)
 		}
+	}
+	for desc, tc := range map[string]struct {
+		body any
+		want bool
+	}{
+		"in a struct of no exported name":   {holdsHidden{}, true},
+		"behind a pointer to such a struct": {holdsHiddenAt{&hidden{}}, true},
+		"behind one that is nil":            {holdsHiddenAt{}, false},
+		"in a null that is embedded":        {holdsNull{httpwire.Null[offeredJob]{Valid: true}}, true},
+		"in no value of it":                 {holdsNull{}, false},
+	} {
+		if got := httpwire.UnfilledOffers(tc.body, false); got != tc.want {
+			t.Errorf("%s: found %v, want %v", desc, got, tc.want)
+		}
+	}
+}
+
+// The search for a forgotten Offers runs on each answer, so it costs nothing
+// that grows with a list nobody asked for its offers, and no allocation for
+// each thing of one that was.
+func TestTheSearchForUnfilledOffersIsCheap(t *testing.T) {
+	list := httpwire.List[offeredJob]{Items: make([]offeredJob, 1000), Total: 1000}
+	for i := range list.Items {
+		if err := json.Unmarshal([]byte(`[]`), &list.Items[i].Offers); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, asked := range []bool{false, true} {
+		if got := testing.AllocsPerRun(20, func() {
+			if httpwire.UnfilledOffers(list, asked) {
+				t.Fatal("found one that was filled")
+			}
+		}); got > 20 {
+			t.Errorf("asked %v: %v allocations for 1000 things, want at most 20", asked, got)
+		}
+	}
+}
+
+// What an open offer holds may embed OfferEnds, and a Query AskOffers, under
+// an alias whose name is not exported.
+func TestOffersUnderAnAlias(t *testing.T) {
+	c := newCase(t)
+	get, list := row(c.tb, "job.get"), row(c.tb, "jobs.list")
+	get.Response, list.Query, list.Response = reflect.TypeFor[holding[oneOffer[endingStart]]](), reflect.TypeFor[aliasQuery](), reflect.TypeFor[httpwire.List[offeredJob]]()
+	sink := &logSink{}
+	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+	until := time.Date(2026, 12, 27, 14, 15, 0, 0, time.UTC)
+	c.binds["job.get"] = httpwire.Bind("job.get", func(ctx context.Context, _ httpwire.Call[jobParams, noQ, noB, noH]) (holding[oneOffer[endingStart]], error) {
+		offers, err := httpwire.OffersOf(ctx, oneOffer[endingStart]{Start: httpwire.OfferOf(endingStart{At: until, Code: "job_running", Mode: "fast"}, nil)})
+		return holding[oneOffer[endingStart]]{Offers: offers}, err
+	})
+	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, aliasQuery, noB, noH]) (httpwire.List[offeredJob], error) {
+		return httpwire.List[offeredJob]{Items: []offeredJob{{ID: "one"}}, Total: 1}, nil
+	})
+	api := c.mustBuild(t)
+	want := `{"offers":[{"call":"jobs.start","blocked_from":"2026-12-27T14:15:00Z","blocked":"job_running","mode":"fast"}]}`
+	if rec := serveSession(api, http.MethodGet, "/api/jobs/one", ""); rec.Code != http.StatusOK || !jsonSame(t, rec.Body.Bytes(), []byte(want)) {
+		t.Errorf("answered %d %s, want 200 %s", rec.Code, rec.Body, want)
+	}
+	if rec := serveSession(api, http.MethodGet, "/api/jobs?offers=true", ""); rec.Code != http.StatusOK || !sink.has("ERROR", "never filled") {
+		t.Errorf("answered %d and logged %v, want 200 and the forgotten offers", rec.Code, sink.all())
 	}
 }
 

@@ -2,7 +2,6 @@ package httpwire
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -12,6 +11,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,15 +62,16 @@ type OfferEnds struct {
 
 var endsType = reflect.TypeFor[OfferEnds]()
 
-// endsOf is the OfferEnds that v, what an open offer holds, embeds, and the
-// zero one where it embeds none.
+// endsOf is the OfferEnds whose members v, what an open offer holds, writes as
+// its own (heldProblem refuses one under a name), and the zero one for none.
 func endsOf(v any) OfferEnds {
-	rv := reflect.ValueOf(v)
-	for f, fv := range rv.Fields() {
-		if f.Anonymous && f.Type == endsType {
-			ends, _ := reflect.TypeAssert[OfferEnds](fv)
-			return ends
+	for f, fv := range reflect.ValueOf(v).Fields() {
+		if f.Type != endsType || !f.Anonymous && !f.IsExported() || f.Tag.Get("json") == "-" {
+			continue
 		}
+		// The field itself is not exported where an alias embeds it.
+		at, _ := reflect.TypeAssert[time.Time](fv.FieldByName("At"))
+		return OfferEnds{At: at, Code: errcode.Code(fv.FieldByName("Code").String())}
 	}
 	return OfferEnds{}
 }
@@ -88,10 +89,21 @@ func OfferOf[T any](v T, err error) Offer[T] {
 	switch {
 	case err == nil:
 		return Offer[T]{v: v, state: offerOpen}
-	case errors.Is(err, ErrNotOffered):
+	case notOfferedAlone(err):
 		return Offer[T]{state: notOffered}
 	}
 	return Offer[T]{err: err, state: offerRefused}
+}
+
+// notOfferedAlone reports whether err is ErrNotOffered, wrapped or not. One
+// joined with another error is that error's, so no failure is lost.
+func notOfferedAlone(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err == ErrNotOffered { //nolint:errorlint // errors.Is also finds it beside another error
+			return true
+		}
+	}
+	return false
 }
 
 // Held is what an open offer holds, and false for any other.
@@ -284,21 +296,21 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 		return nil, fmt.Errorf("httpwire: the offer of %s: its rule refused with a nil *Error; declare the rule to return error", ep.Name)
 	}
 	if !isErr || !slices.Contains(ep.Errors, e.Code) {
-		var wrong errcode.Code
+		var own errcode.Code
 		if isErr {
-			wrong = e.Code
+			own = e.Code
 		}
 		owned, outside := a.ownerError(ctx, markIn(ctx), ep, err)
 		if owned == nil {
-			wrong = cmp.Or(outside, wrong)
-			if spec, _ := c.Lookup(wrong); wrong == "" || spec.Status >= http.StatusInternalServerError {
+			wrong := c.graver(outside, own)
+			if wrong == "" || c.serverFault(wrong) {
 				return nil, failed
 			}
 			return leftOut("its rule refused with a code outside its row's union", wrong)
 		}
 		e = owned
 	}
-	if spec, _ := c.Lookup(e.Code); spec.Status >= http.StatusInternalServerError {
+	if c.serverFault(e.Code) {
 		return nil, failed
 	}
 	if !blocks(c, ep, e.Code) {
@@ -309,6 +321,21 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 		return leftOut("its rule's refusal cannot be written, as logged before this", e.Code)
 	}
 	return &BlockedOffer{Code: env.Code, Reason: env.Reason, Detail: env.Detail}, nil
+}
+
+// serverFault reports whether code answers a failure of the server.
+func (c *Catalog) serverFault(code errcode.Code) bool {
+	spec, _ := c.Lookup(code)
+	return spec.Status >= http.StatusInternalServerError
+}
+
+// graver is b where a is none, or where b alone answers a failure of the
+// server, and else a.
+func (c *Catalog) graver(a, b errcode.Code) errcode.Code {
+	if a == "" || c.serverFault(b) && !c.serverFault(a) {
+		return b
+	}
+	return a
 }
 
 // blocks reports whether code, one of ep's union, can block an offer of ep:
@@ -531,11 +558,13 @@ var askType = reflect.TypeFor[AskOffers]()
 // empty object, and a struct that embeds an Offers, whose JSON it then takes
 // for its own.
 func offerProblem(t reflect.Type) string {
-	if t.Kind() != reflect.Struct || embedsIndirect(t) {
+	if t.Kind() != reflect.Struct {
 		return ""
 	}
+	// Neither assertion calls a method, which a nil embedded pointer would
+	// not survive.
 	if _, ok := reflect.TypeAssert[offered](reflect.Zero(t)); ok {
-		return fmt.Sprintf("type %s is an httpwire.Offer outside an httpwire.Offers, which no answer says; hold its struct as an Offers", t)
+		return fmt.Sprintf("type %s is or embeds an httpwire.Offer outside an httpwire.Offers, which no answer says; hold its struct as an Offers", t)
 	}
 	if _, exact := exactOffers(t); !exact {
 		if _, ok := reflect.TypeAssert[offering](reflect.Zero(t)); ok {
@@ -549,11 +578,13 @@ func offerProblem(t reflect.Type) string {
 // filled though it had to: one of a thing by itself, and with asked one of a
 // thing in a list; nil for none.
 func unfilled(v reflect.Value, asked bool) reflect.Type {
-	return (&fillWalk{asked: asked, seen: map[fillPlace]bool{}}).walk(v, false)
+	return (&fillWalk{asked: asked, seen: map[fillPlace]bool{}}).walk(v)
 }
 
 // fillWalk reads the values an answer writes. seen holds each reference it
 // followed, since a value may lead back to itself, which the encoder refuses.
+// It takes no value as an interface but where reflect says it may, since a
+// member can stand in an embedded struct whose type is not exported.
 type fillWalk struct {
 	seen  map[fillPlace]bool
 	asked bool
@@ -563,85 +594,183 @@ type fillPlace struct {
 	at     uintptr
 	t      reflect.Type
 	length int
-	listed bool
 }
 
-func (w *fillWalk) walk(v reflect.Value, listed bool) reflect.Type {
+func (w *fillWalk) walk(v reflect.Value) reflect.Type {
 	if !v.IsValid() || !holdsOffers(v.Type()) {
 		return nil
 	}
 	switch v.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Map:
-		at := fillPlace{at: v.Pointer(), t: v.Type(), listed: listed}
-		if v.Kind() == reflect.Slice {
-			at.length = v.Len()
-		}
-		if v.IsNil() || w.seen[at] {
+	case reflect.Struct:
+		return w.object(v)
+	case reflect.Array:
+	default: // a pointer, a slice or a map, as only these lead to an Offers
+		if v.IsNil() || w.again(v) {
 			return nil
 		}
-		w.seen[at] = true
-	default:
 	}
-	switch v.Kind() {
-	case reflect.Pointer:
-		return w.walk(v.Elem(), listed)
-	case reflect.Slice, reflect.Array, reflect.Map:
-		for _, e := range v.Seq2() {
-			if t := w.walk(e, true); t != nil {
-				return t
-			}
-		}
-	case reflect.Struct:
-		return w.object(v, listed)
-	default:
+	switch {
+	case v.Kind() == reflect.Pointer:
+		return w.walk(v.Elem())
+	case w.asked:
+		return w.list(v)
 	}
 	return nil
 }
 
-func (w *fillWalk) object(v reflect.Value, listed bool) reflect.Type {
-	t := v.Type()
-	if _, ok := exactOffers(t); ok {
-		if o, _ := reflect.TypeAssert[interface{ IsZero() bool }](v); o.IsZero() && (w.asked || !listed) {
+func (w *fillWalk) list(v reflect.Value) reflect.Type {
+	if v.Kind() == reflect.Map {
+		for each := v.MapRange(); each.Next(); {
+			if t := w.walk(each.Value()); t != nil {
+				return t
+			}
+		}
+		return nil
+	}
+	for i := range v.Len() {
+		if t := w.walk(v.Index(i)); t != nil {
 			return t
 		}
+	}
+	return nil
+}
+
+func (w *fillWalk) again(v reflect.Value) bool {
+	at := fillPlace{at: v.Pointer(), t: v.Type()}
+	if v.Kind() == reflect.Slice {
+		at.length = v.Len()
+	}
+	seen := w.seen[at]
+	w.seen[at] = true
+	return seen
+}
+
+func (w *fillWalk) object(v reflect.Value) reflect.Type {
+	p := fillPlanOf(v.Type())
+	if p.offers {
+		if v.Field(0).IsNil() { // its list, as IsZero reads it
+			return v.Type()
+		}
 		return nil
 	}
-	if n, ok := reflect.TypeAssert[nullBox](v); ok {
-		held, valid := n.held()
-		if !valid {
-			return nil
-		}
-		return w.walk(reflect.ValueOf(held), listed)
-	}
-	members := jsonshape.Members(t)
-	for _, name := range writtenMembers(v, members) {
+	for _, m := range p.written(v) {
 		// An embedded nil pointer promotes nothing.
-		if m, err := v.FieldByIndexErr(members[name].Path); err == nil {
-			if t := w.walk(m, listed); t != nil {
-				return t
-			}
+		held, err := v.FieldByIndexErr(m.path)
+		if err != nil || m.omits && leftOut(held) {
+			continue
+		}
+		if t := w.walk(held); t != nil {
+			return t
 		}
 	}
 	return nil
 }
 
-// writtenMembers are the names of members that v, a struct with these, writes:
-// all of them, or those of the case a union takes.
-func writtenMembers(v reflect.Value, members map[string]jsonshape.Member) []string {
-	u, ok := methodOf[unioned](v.Type())
+// leftOut reports whether an omitzero option leaves v out.
+func leftOut(v reflect.Value) bool {
+	if v.CanInterface() {
+		if z, ok := reflect.TypeAssert[interface{ IsZero() bool }](v); ok && v.Kind() != reflect.Pointer {
+			return z.IsZero()
+		}
+	}
+	return v.IsZero()
+}
+
+// fillPlan is where the values of a struct type lead to an Offers, worked out
+// once for the type.
+type fillPlan struct {
+	cases   map[string][]fillMember // by the tag's value, of a union
+	tag     []int
+	members []fillMember
+	offers  bool // the type is an Offers
+	union   bool
+}
+
+type fillMember struct {
+	name  string
+	path  []int
+	omits bool
+}
+
+var fillPlans sync.Map // reflect.Type to *fillPlan
+
+func fillPlanOf(t reflect.Type) *fillPlan {
+	if v, ok := fillPlans.Load(t); ok {
+		p, _ := v.(*fillPlan)
+		return p
+	}
+	p := readFillPlan(t)
+	fillPlans.Store(t, p)
+	return p
+}
+
+func readFillPlan(t reflect.Type) *fillPlan {
+	if _, ok := exactOffers(t); ok {
+		return &fillPlan{offers: true}
+	}
+	if _, ok := nullElem(t, jsonshape.SideWrite); ok {
+		return readNullPlan(t)
+	}
+	p := &fillPlan{}
+	all := jsonshape.Members(t)
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		held := t.FieldByIndex(all[name].Path).Type
+		if !holdsOffers(held) {
+			continue
+		}
+		// An Offers is never left out unseen: that is what the walk looks for.
+		_, own := exactOffers(held)
+		p.members = append(p.members, fillMember{name: name, path: all[name].Path, omits: all[name].Omittable && !own})
+	}
+	u, ok := methodOf[unioned](t)
 	if !ok {
-		return slices.Sorted(maps.Keys(members))
+		return p
 	}
 	tag, cases := u.Cases()
-	m, ok := members[tag]
-	if !ok {
-		return nil
+	p.union, p.tag, p.cases = true, all[tag].Path, make(map[string][]fillMember, len(cases))
+	for value, ct := range cases {
+		carries := jsonshape.Members(ct)
+		for _, m := range p.members {
+			if _, ok := carries[m.name]; ok {
+				p.cases[value] = append(p.cases[value], m)
+			}
+		}
 	}
-	value, err := v.FieldByIndexErr(m.Path)
+	return p
+}
+
+// readNullPlan reads t, a Null or a struct written as the one it embeds, as a
+// union told apart by Valid.
+func readNullPlan(t reflect.Type) *fillPlan {
+	var at []int
+	if _, ok := exactNull(t); !ok {
+		owner, _ := codecOwner(t, jsonshape.SideWrite)
+		if at, ok = embedIndex(t, owner); !ok {
+			return &fillPlan{}
+		}
+		t = owner
+	}
+	under := func(name string) []int {
+		f, _ := t.FieldByName(name)
+		return append(slices.Clip(at), f.Index...)
+	}
+	return &fillPlan{union: true, tag: under("Valid"), cases: map[string][]fillMember{"true": {{path: under("V")}}}}
+}
+
+// written are the members that lead to an Offers and that v writes: all of
+// them, or those of the case a union takes.
+func (p *fillPlan) written(v reflect.Value) []fillMember {
+	if !p.union {
+		return p.members
+	}
+	tag, err := v.FieldByIndexErr(p.tag)
 	if err != nil {
 		return nil
 	}
-	return slices.Sorted(maps.Keys(jsonshape.Members(cases[reflect.Indirect(value).String()])))
+	if tag = reflect.Indirect(tag); tag.Kind() == reflect.Bool {
+		return p.cases[strconv.FormatBool(tag.Bool())]
+	}
+	return p.cases[tag.String()]
 }
 
 var offerHolders sync.Map // reflect.Type to bool
@@ -667,8 +796,7 @@ func askedOffers(query any) bool {
 	if !ok {
 		return false
 	}
-	ask, _ := reflect.TypeAssert[AskOffers](v.FieldByIndex(at))
-	return ask.Offers
+	return v.FieldByIndex(at).FieldByName("Offers").Bool()
 }
 
 // foundOffers is an Offers type met in an answer: whether it stands below a
