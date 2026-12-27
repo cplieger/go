@@ -184,7 +184,7 @@ func fieldsOf(v any) ([]string, error) {
 		return nil, nil
 	}
 	if at := find(t, "", 0, func(f reflect.StructField, name string) bool {
-		return bare(f.Type) == reflect.TypeFor[masked.Secret]() || namedLikeASecret(name) && !isNumber(bare(f.Type).Kind())
+		return bare(f.Type) == reflect.TypeFor[masked.Secret]() || secretName(name) && !isNumber(bare(f.Type).Kind())
 	}); at != "" {
 		return nil, fmt.Errorf("the field %q holds a secret in the open: name it in Secrets instead", at)
 	}
@@ -254,7 +254,7 @@ func openIn(t reflect.Type, v any, at string) string {
 		_, deeper := m[name].(map[string]any)
 		row := deeper && ft.Kind() != reflect.Interface
 		path := below(t, at, name)
-		if namedLikeASecret(name) && holdsText(m[name]) && !row {
+		if secretName(name) && holdsText(m[name]) && !row {
 			return path
 		}
 		if found := openIn(ft, m[name], path); found != "" {
@@ -285,14 +285,10 @@ func isNumber(k reflect.Kind) bool {
 	return k >= reflect.Bool && k <= reflect.Complex128 && k != reflect.Uint8
 }
 
-func namedLikeASecret(name string) bool {
-	n := strings.TrimSuffix(strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(name)), "s")
-	for _, end := range []string{"password", "passwd", "passphrase", "secret", "token", "apikey", "privatekey", "credential", "authorization", "cookie"} {
-		if strings.HasSuffix(n, end) {
-			return true
-		}
-	}
-	return n == "pas" // "pass", without the last letter
+// secretName asks also for one of several: max_tokens is a number and never gets
+// here, so "tokens" with a text is a list of them.
+func secretName(name string) bool {
+	return masked.IsCredentialName(name) || masked.IsCredentialName(strings.TrimSuffix(name, "s"))
 }
 
 // differences are the paths of the fields that differ, in the order of the

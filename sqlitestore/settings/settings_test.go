@@ -598,7 +598,7 @@ func TestSection_wordNobodyKnows(t *testing.T) {
 // The keys of a map are known only when somebody saves them.
 func TestSet_secretAsAKeyOfAMap(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
-	for _, name := range []string{"X-Api-Key", "Authorization"} {
+	for _, name := range []string{"password", "old_passwords", "passwd", "passphrase", "pass", "client_secret", "token", "api_key", "X-Api-Key", "privateKey", "credentials", "Authorization", "Cookie"} {
 		in := withPassword("", "a", "")
 		in.Value.Headers = map[string]string{"X-App": "notes", name: "abc"}
 		if _, err := set(t, a, a.mail, alice, in); err == nil || !strings.Contains(err.Error(), "headers["+name+"]") {
