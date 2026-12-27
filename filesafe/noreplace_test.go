@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // bothWays runs a test with the kernel's rename and with a filesystem that has none.
@@ -165,6 +166,101 @@ func TestRenameNoReplace_ConcurrentMovesLoseNothing(t *testing.T) {
 			t.Errorf("%d moves won and %d files are left, %v; want one and all 20", won.Load(), len(entries), err)
 		}
 	})
+}
+
+// withoutRename has a filesystem that knows no rename without replacing, and calls
+// takeAway in place of the rename that frees the old name.
+func withoutRename(t *testing.T, takeAway func(root *os.Root, from, to string) error) {
+	t.Helper()
+	kernels, roots := renameat2, rootRename
+	t.Cleanup(func() { renameat2, rootRename = kernels, roots })
+	renameat2 = func(*os.File, string, *os.File, string) syscall.Errno { return syscall.EINVAL }
+	rootRename = takeAway
+}
+
+// What another program or a server does between the link and the end of a move.
+func TestAMoveByLinkLosesNoFile(t *testing.T) {
+	rename := rootRename
+	for name, c := range map[string]struct {
+		takeAway func(dir string) func(root *os.Root, from, to string) error
+		wantErr  error
+		from, to string
+	}{
+		"the system refuses, so nothing has moved": {func(string) func(*os.Root, string, string) error {
+			return func(*os.Root, string, string) error { return syscall.EACCES }
+		}, fs.ErrPermission, "old", ""},
+		"the server does it and says it failed": {func(dir string) func(*os.Root, string, string) error {
+			return func(*os.Root, string, string) error {
+				return errors.Join(os.Remove(filepath.Join(dir, "from")), syscall.EIO)
+			}
+		}, syscall.EIO, "", "old"},
+		"the server does nothing and says it failed": {func(string) func(*os.Root, string, string) error {
+			return func(*os.Root, string, string) error { return syscall.EIO }
+		}, syscall.EIO, "old", "old"},
+		"somebody else removed the old name": {func(dir string) func(*os.Root, string, string) error {
+			return func(root *os.Root, from, to string) error {
+				return errors.Join(os.Remove(filepath.Join(dir, "from")), rename(root, from, to))
+			}
+		}, nil, "", "old"},
+		"another program saved a new file there": {func(dir string) func(*os.Root, string, string) error {
+			return func(root *os.Root, from, to string) error {
+				put(t, filepath.Join(dir, "new"), "new")
+				return errors.Join(os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "from")), rename(root, from, to))
+			}
+		}, nil, "new", "old"},
+		"another program saved twice": {func(dir string) func(*os.Root, string, string) error {
+			return func(root *os.Root, from, to string) error {
+				put(t, filepath.Join(dir, "new"), "new")
+				err := errors.Join(os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "from")), rename(root, from, to))
+				put(t, filepath.Join(dir, "from"), "newer")
+				return err
+			}
+		}, nil, "newer", "old"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			from, to := put(t, filepath.Join(dir, "from"), "old"), filepath.Join(dir, "to")
+			withoutRename(t, c.takeAway(dir))
+			if err := RenameNoReplace(from, to); !errors.Is(err, c.wantErr) || errors.Is(err, fs.ErrExist) {
+				t.Errorf("the move = %v, want %v", err, c.wantErr)
+			}
+			wantFile(t, from, c.from)
+			wantFile(t, to, c.to)
+			entries, err := os.ReadDir(dir)
+			if want := min(len(c.from), 1) + min(len(c.to), 1); err != nil || len(entries) != want {
+				t.Errorf("%d files are left, %v, want %d and no leftover", len(entries), err, want)
+			}
+		})
+	}
+}
+
+// A FIFO where a folder is expected must not hang the call.
+func TestRenameNoReplaceDoesNotWaitForAFIFO(t *testing.T) {
+	dir := t.TempDir()
+	from, fifo := put(t, filepath.Join(dir, "from"), "x"), filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	done := make(chan error, 2)
+	go func() {
+		done <- RenameNoReplace(from, filepath.Join(fifo, "x"))
+		done <- RenameNoReplaceInRoot(root, "from", "fifo/x")
+	}()
+	for range 2 {
+		select {
+		case err := <-done:
+			if CauseOf(err) != CauseNotDirectory {
+				t.Errorf("a move below a FIFO = %v, want it no folder", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the move waits for the FIFO")
+		}
+	}
 }
 
 func TestMoveAside(t *testing.T) {

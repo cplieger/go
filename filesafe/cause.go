@@ -33,26 +33,28 @@ const (
 	CauseBusy                      // a program holds it, or something is mounted there
 	CauseExhausted                 // the machine has no open files, processes or memory left
 	CauseIO                        // the disk or the network share failed
+	CauseUnsupported               // the disk does not know how to do this
 	CauseCanceled                  // a context or a deadline ended first
 )
 
 var causeWords = [...]struct{ name, sentence string }{
 	CauseUnknown:      {"unknown", "The cause is not known."},
-	CauseNotFound:     {"not_found", "It does not exist."},
+	CauseNotFound:     {"not_found", "It does not exist, or the folder it belongs in does not."},
 	CauseExists:       {"exists", "Something is already there."},
 	CausePermission:   {"permission", "The app is not allowed to do this. Check the owner and the permissions."},
 	CauseFull:         {"full", "The disk is full, or its quota is used up."},
 	CauseTooLarge:     {"too_large", "The file is larger than allowed."},
 	CauseReadOnly:     {"read_only", "The disk is mounted read-only."},
-	CauseNotDirectory: {"not_directory", "This is not a folder."},
-	CauseNotRegular:   {"not_regular", "This is not a file."},
+	CauseNotDirectory: {"not_directory", "Something else stands where a folder is expected."},
+	CauseNotRegular:   {"not_regular", "Something else stands where a file is expected."},
 	CauseSymlink:      {"symlink", "This is a link, and the app does not follow it."},
 	CauseNotOwned:     {"not_owned", "It belongs to another user than expected."},
 	CauseMode:         {"mode", "The disk does not keep the permissions the app sets."},
 	CauseRaced:        {"raced", "It changed while the app opened it. Try again."},
-	CauseBusy:         {"busy", "It is in use."},
+	CauseBusy:         {"busy", "It is in use, or a disk is mounted there."},
 	CauseExhausted:    {"exhausted", "The machine is out of open files, processes or memory."},
 	CauseIO:           {"io", "The disk or the network share reported an error."},
+	CauseUnsupported:  {"unsupported", "The disk does not support this."},
 	CauseCanceled:     {"canceled", "It was stopped before it ended."},
 }
 
@@ -83,25 +85,10 @@ func (c Cause) MarshalText() ([]byte, error) {
 	return []byte(causeWords[c].name), nil
 }
 
-// UnmarshalText reads a name [Cause.MarshalText] writes, and refuses any other
-// with [ErrUnknownCause], which does not quote it.
-func (c *Cause) UnmarshalText(text []byte) error {
-	for i := range causeWords {
-		if string(text) == causeWords[i].name {
-			*c = Cause(i)
-			return nil
-		}
-	}
-	return ErrUnknownCause
-}
-
-// ErrUnknownCause is [Cause.UnmarshalText]'s refusal of text no
-// [Cause.MarshalText] writes.
-var ErrUnknownCause = errors.New("filesafe: unknown cause")
-
 // causes are the errors each cause is known by. The first row that matches
-// decides: this package's own verdicts, then the end of a context, then the
-// system's numbers, the general ones last.
+// decides: this package's own verdicts, then the system's numbers, the general ones
+// after them, and the end of a context last, since a first fault often ends the
+// context of what runs beside it.
 var causes = []struct {
 	err   error
 	cause Cause
@@ -114,10 +101,7 @@ var causes = []struct {
 	{ErrNotDirectory, CauseNotDirectory},
 	{ErrFileTooLarge, CauseTooLarge},
 	{ErrLeaseHeld, CauseBusy},
-
-	{context.Canceled, CauseCanceled},
-	{context.DeadlineExceeded, CauseCanceled},
-	{os.ErrDeadlineExceeded, CauseCanceled},
+	{ErrNoReplaceUnsupported, CauseUnsupported},
 
 	{syscall.ENOSPC, CauseFull},
 	{syscall.EDQUOT, CauseFull},
@@ -125,6 +109,7 @@ var causes = []struct {
 	{syscall.EROFS, CauseReadOnly},
 	{syscall.ENOTDIR, CauseNotDirectory},
 	{syscall.EISDIR, CauseNotRegular},
+	{syscall.ENXIO, CauseNotRegular}, // a socket opened as a file
 	{syscall.ELOOP, CauseSymlink},
 	{syscall.EBUSY, CauseBusy},
 	{syscall.ETXTBSY, CauseBusy},
@@ -134,21 +119,30 @@ var causes = []struct {
 	{syscall.ENOMEM, CauseExhausted},
 	{syscall.EIO, CauseIO},
 	{syscall.ESTALE, CauseIO},
-	{syscall.ENXIO, CauseIO},
 	{syscall.ENODEV, CauseIO},
 	{syscall.ENOTCONN, CauseIO},
 	{syscall.EHOSTDOWN, CauseIO},
 	{syscall.ETIMEDOUT, CauseIO},
+	{syscall.EUCLEAN, CauseIO}, // a damaged ext4 or XFS
+	{syscall.EBADMSG, CauseIO},
+	{syscall.ECONNABORTED, CauseIO}, // the program behind a FUSE mount is gone
+	{syscall.ENOLCK, CauseIO},
 
 	{fs.ErrNotExist, CauseNotFound},
 	{fs.ErrExist, CauseExists},
 	{fs.ErrPermission, CausePermission},
+	{errors.ErrUnsupported, CauseUnsupported},
+
+	{context.Canceled, CauseCanceled},
+	{context.DeadlineExceeded, CauseCanceled},
+	{os.ErrDeadlineExceeded, CauseCanceled},
 }
 
 // CauseOf names why an operation on a file failed, for an error of this package,
 // of package os or of a system call, wrapped or not. It asks errors.Is and never
 // reads a text, so an error that only prints a cause is CauseUnknown, and so is
-// nil. It names the first fault it knows of several joined ones.
+// nil. Of several faults in one error it names the most telling: a verdict of this
+// package before the system's, and any fault before the end of a context.
 func CauseOf(err error) Cause {
 	for _, c := range causes {
 		if errors.Is(err, c.err) {

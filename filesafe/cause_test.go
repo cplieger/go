@@ -24,18 +24,19 @@ func TestCauseOf(t *testing.T) {
 		filesafe.CauseNotFound:     {fs.ErrNotExist, syscall.ENOENT},
 		filesafe.CauseExists:       {fs.ErrExist, syscall.EEXIST, syscall.ENOTEMPTY},
 		filesafe.CausePermission:   {fs.ErrPermission, syscall.EACCES, syscall.EPERM},
-		filesafe.CauseFull:         {syscall.ENOSPC, syscall.EDQUOT},
+		filesafe.CauseFull:         {syscall.ENOSPC, syscall.EDQUOT, errors.Join(context.Canceled, syscall.ENOSPC)},
 		filesafe.CauseTooLarge:     {filesafe.ErrFileTooLarge, syscall.EFBIG},
 		filesafe.CauseReadOnly:     {syscall.EROFS},
 		filesafe.CauseNotDirectory: {filesafe.ErrNotDirectory, syscall.ENOTDIR},
-		filesafe.CauseNotRegular:   {filesafe.ErrNotRegular, syscall.EISDIR},
+		filesafe.CauseNotRegular:   {filesafe.ErrNotRegular, syscall.EISDIR, syscall.ENXIO},
 		filesafe.CauseSymlink:      {filesafe.ErrSymlinkTarget, syscall.ELOOP},
 		filesafe.CauseNotOwned:     {filesafe.ErrNotOwned, fmt.Errorf("%w: %w", filesafe.ErrNotOwned, fs.ErrPermission)},
 		filesafe.CauseMode:         {filesafe.ErrModeNotStored},
 		filesafe.CauseRaced:        {filesafe.ErrRaced, fmt.Errorf("%w: %w", filesafe.ErrRaced, filesafe.ErrSymlinkTarget)},
 		filesafe.CauseBusy:         {filesafe.ErrLeaseHeld, syscall.EBUSY, syscall.ETXTBSY, fmt.Errorf("%w: %w", filesafe.ErrLeaseHeld, context.Canceled)},
 		filesafe.CauseExhausted:    {syscall.EMFILE, syscall.ENFILE, syscall.EAGAIN, syscall.ENOMEM},
-		filesafe.CauseIO:           {syscall.EIO, syscall.ESTALE, syscall.ENXIO, syscall.ENODEV, syscall.ENOTCONN, syscall.EHOSTDOWN, syscall.ETIMEDOUT},
+		filesafe.CauseIO:           {syscall.EIO, syscall.ESTALE, syscall.EUCLEAN, syscall.EBADMSG, syscall.ECONNABORTED, syscall.ENOLCK, syscall.ENODEV, syscall.ENOTCONN, syscall.EHOSTDOWN, syscall.ETIMEDOUT},
+		filesafe.CauseUnsupported:  {filesafe.ErrNoReplaceUnsupported, errors.ErrUnsupported, syscall.ENOSYS, fmt.Errorf("%w: %w", filesafe.ErrNoReplaceUnsupported, syscall.EPERM)},
 		filesafe.CauseCanceled:     {context.Canceled, context.DeadlineExceeded, os.ErrDeadlineExceeded},
 	} {
 		for _, err := range errs {
@@ -97,9 +98,9 @@ func TestCauseWordsStay(t *testing.T) {
 	t.Parallel()
 	for c, want := range []string{
 		"unknown", "not_found", "exists", "permission", "full", "too_large", "read_only", "not_directory", "not_regular",
-		"symlink", "not_owned", "mode", "raced", "busy", "exhausted", "io", "canceled",
+		"symlink", "not_owned", "mode", "raced", "busy", "exhausted", "io", "unsupported", "canceled",
 	} {
-		if got := filesafe.Cause(c).String(); got != want { //nolint:gosec // 17 of them
+		if got := filesafe.Cause(c).String(); got != want { //nolint:gosec // 18 of them
 			t.Errorf("cause %d is %q, want %q", c, got, want)
 		}
 	}
@@ -116,17 +117,12 @@ func TestCauseWords(t *testing.T) {
 			}
 			break
 		}
-		var back filesafe.Cause
-		if err := json.Unmarshal(text, &back); err != nil || back != c {
-			t.Errorf("%s reads back as %v, %v", text, back, err)
+		if want := `"` + c.String() + `"`; string(text) != want {
+			t.Errorf("cause %d in JSON = %s, want %s", c, text, want)
 		}
 		if names[c.String()] || sentences[c.Describe()] || !strings.HasSuffix(c.Describe(), ".") {
 			t.Errorf("%v: %q is taken twice or no sentence", c, c.Describe())
 		}
 		names[c.String()], sentences[c.Describe()] = true, true
-	}
-	var c filesafe.Cause
-	if err := c.UnmarshalText([]byte("secret")); !errors.Is(err, filesafe.ErrUnknownCause) || strings.Contains(err.Error(), "secret") {
-		t.Errorf("an unknown name = %v, want ErrUnknownCause without the name", err)
 	}
 }

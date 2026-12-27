@@ -48,7 +48,9 @@ Every write returns `(Result, error)`. [Durability and errors](durability.md) ex
 
 `rename(2)` replaces a file at the new name. A look at the name before it does not help: another program can take it in between. `RenameNoReplace(from, to)` asks the kernel for a rename that refuses a taken name, and the error then matches `fs.ErrExist`. Both files stay as they were.
 
-NFS and some other filesystems have no such rename. A regular file is then moved by a hard link and the removal of its old name, since a hard link refuses a taken name as well. A crash in between leaves the file under both names. A folder, a symlink, or any file where there are no hard links either, is `ErrNoReplaceUnsupported`, and nothing was moved.
+NFS and some other filesystems have no such rename, and on an SMB share Linux only looks first. A regular file is then moved by a hard link and the removal of its old name, since a hard link refuses a taken name as well. A folder, a symlink, or any file where there are no hard links either, is `ErrNoReplaceUnsupported`, and nothing was moved.
+
+By a link the file is never lost, but it can be left under both names: after a crash in between, or when a server does not say whether the old name is gone. That error does not match `fs.ErrExist`, and a second try is safe.
 
 `MoveAside(path, suffix, limit)` is for a file your program cannot read, such as a damaged state file. It keeps the file and frees its name for a new one:
 

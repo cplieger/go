@@ -14,17 +14,22 @@ import (
 )
 
 // ErrNoReplaceUnsupported is returned by RenameNoReplace, MoveAside and their
-// *InRoot forms where the filesystem can neither rename without replacing nor, for
-// a regular file, make a hard link. Nothing was moved. Match with errors.Is.
-var ErrNoReplaceUnsupported = errors.New("filesafe: the filesystem cannot move without replacing")
+// *InRoot forms where the filesystem refuses both a rename that replaces nothing
+// and, for a regular file, a hard link; also for a folder moved into itself. Nothing
+// was moved. Match with errors.Is.
+var ErrNoReplaceUnsupported = errors.New("filesafe: the filesystem refused to move without replacing")
 
 // RenameNoReplace moves from to to, two absolute paths on one mount, and never
 // replaces what is there: a taken name is an error matching fs.ErrExist and leaves
 // both as they were, also where another program takes the name at the same moment.
 // A file, a folder or a symlink itself is moved. Where the filesystem has no such
-// rename, as NFS has none, a regular file is moved by a hard link and the removal of
-// the old name, so a crash in between leaves it under both; anything else is
-// ErrNoReplaceUnsupported. It never checks and then renames.
+// rename, as NFS and SMB have none, a regular file is moved by a hard link and the
+// removal of the old name; anything else is ErrNoReplaceUnsupported. It never checks
+// and then renames.
+//
+// By a link the file is never lost, but it can be left under both names: after a
+// crash in between, or with an error that does not match fs.ErrExist when a server
+// did not say whether the old name is gone.
 //
 // It does not flush. Call SyncDir on both folders where a crash must not undo it.
 func RenameNoReplace(from, to string) error {
@@ -36,7 +41,7 @@ func RenameNoReplace(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return moveBetween(os.OpenRoot, cleanFrom, cleanTo)
+	return moveBetween(openAmbientDir, cleanFrom, cleanTo)
 }
 
 // RenameNoReplaceInRoot is RenameNoReplace for two names inside root, which no
@@ -53,7 +58,7 @@ func RenameNoReplaceInRoot(root *os.Root, from, to string) error {
 	if err != nil {
 		return err
 	}
-	return moveBetween(root.OpenRoot, cleanFrom, cleanTo)
+	return moveBetween(openDirOf(root), cleanFrom, cleanTo)
 }
 
 // MoveAside moves the file at path out of the way, for one that cannot be read, and
@@ -67,7 +72,7 @@ func MoveAside(path, suffix string, limit int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return moveAside(os.OpenRoot, clean, suffix, limit)
+	return moveAside(openAmbientDir, clean, suffix, limit)
 }
 
 // MoveAsideInRoot is MoveAside for a name inside root.
@@ -79,7 +84,7 @@ func MoveAsideInRoot(root *os.Root, name, suffix string, limit int) (string, err
 	if err != nil {
 		return "", err
 	}
-	return moveAside(root.OpenRoot, clean, suffix, limit)
+	return moveAside(openDirOf(root), clean, suffix, limit)
 }
 
 func moveAside(open func(string) (*os.Root, error), path, suffix string, limit int) (string, error) {
@@ -120,6 +125,14 @@ func moveBetween(open func(string) (*os.Root, error), from, to string) error {
 	return moveOne(fromDir, from, toDir, to)
 }
 
+// openAmbientDir and openDirOf open a folder by a name that a FIFO in its place does
+// not hang.
+func openAmbientDir(dir string) (*os.Root, error) { return os.OpenRoot(dirOpenName(dir)) }
+
+func openDirOf(root *os.Root) func(string) (*os.Root, error) {
+	return func(dir string) (*os.Root, error) { return root.OpenRoot(childDirOpenName(dir)) }
+}
+
 // moveDir is a folder a move works in, opened once.
 type moveDir struct {
 	root *os.Root
@@ -143,41 +156,93 @@ func (d moveDir) close() {
 }
 
 func moveOne(fromDir moveDir, from string, toDir moveDir, to string) error {
-	oldName, newName := filepath.Base(from), filepath.Base(to)
-	errno := renameat2(fromDir.file, oldName, toDir.file, newName)
+	errno := syscall.EOPNOTSUPP
+	if !onSMB(toDir.file) {
+		errno = renameat2(fromDir.file, filepath.Base(from), toDir.file, filepath.Base(to))
+	}
 	if errno == syscall.EINVAL || errno == syscall.ENOSYS || errno == syscall.EOPNOTSUPP {
 		return moveByLink(fromDir, from, toDir, to, errno)
 	}
 	return moveErr(from, to, errno)
 }
 
+// onSMB reports a folder on an SMB share. Linux looks at the new name there and
+// then tells the server to replace it, so another machine's file could be lost.
+func onSMB(dir *os.File) bool {
+	var disk syscall.Statfs_t
+	if err := syscall.Fstatfs(int(dir.Fd()), &disk); err != nil { //nolint:gosec // a descriptor
+		return false
+	}
+	magic := uint32(disk.Type) //nolint:gosec // 32 bits, of a type that differs by machine
+	return magic == 0xff534d42 || magic == 0xfe534d42
+}
+
 // moveByLink moves a regular file by a hard link, which refuses a taken name as the
-// rename does, and removes the old name. lacking is why the rename was refused.
+// rename does, and then takes the old name away. lacking is why there was no
+// rename. Once the link is made the file is never removed under its new name on a
+// doubt: a server can have done what it reports as failed.
 func moveByLink(fromDir moveDir, from string, toDir moveDir, to string, lacking syscall.Errno) error {
 	oldName, newName := filepath.Base(from), filepath.Base(to)
-	before, err := fromDir.root.Lstat(oldName)
+	file, err := fromDir.root.Lstat(oldName)
 	if err != nil {
 		return derivedErr(from, "move the file", err)
 	}
-	if !before.Mode().IsRegular() {
+	if !file.Mode().IsRegular() {
 		return &NameError{name: new(from), Class: ErrNoReplaceUnsupported, cause: holdCause(lacking)}
 	}
-	switch errno := linkat(fromDir.file, oldName, toDir.file, newName); errno {
-	case 0:
-	case syscall.EPERM, syscall.EOPNOTSUPP, syscall.ENOSYS, syscall.EMLINK:
+	switch errno := linkat(fromDir.file, oldName, toDir.file, newName); {
+	case errno == 0:
+		return takeOldNameAway(fromDir, from, toDir, to)
+	case errno == syscall.EPERM && !ownedByUs(file):
+		return moveErr(from, to, errno) // Linux lets nobody link a file of another user (protected_hardlinks)
+	case errno == syscall.EPERM, errno == syscall.EOPNOTSUPP, errno == syscall.ENOSYS, errno == syscall.EMLINK:
 		return &NameError{name: new(from), Class: ErrNoReplaceUnsupported, cause: holdCause(errno)}
 	default:
 		return moveErr(from, to, errno)
 	}
-	// Another program can have put a new file at the old name by now.
-	if now, err := fromDir.root.Lstat(oldName); err != nil || !os.SameFile(before, now) {
-		return nil
+}
+
+func ownedByUs(fi os.FileInfo) bool {
+	stat, ok := fi.Sys().(*syscall.Stat_t)
+	return !ok || int64(stat.Uid) == int64(os.Geteuid())
+}
+
+// takeOldNameAway removes from after it was linked to to. Another program can have
+// put a new file there since, and a look before a removal would not see it in time.
+// So the old name is first renamed to one nobody else uses, and what is found there
+// is removed only when it is the file that was linked.
+func takeOldNameAway(fromDir moveDir, from string, toDir moveDir, to string) error {
+	oldName, newName, away := filepath.Base(from), filepath.Base(to), randomTempName()
+	linked, err := toDir.root.Lstat(newName)
+	if err != nil {
+		return derivedErr(from, "look at the moved file", err)
 	}
-	if err := fromDir.root.Remove(oldName); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		_ = toDir.root.Remove(newName) // the file is under its old name still
+	if err = rootRename(fromDir.root, oldName, away); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // gone already
+		}
+		if now, lookErr := fromDir.root.Lstat(oldName); lookErr == nil && os.SameFile(linked, now) && refused(err) {
+			_ = toDir.root.Remove(newName) // nothing has moved, and the file is safe under its old name
+		}
 		return derivedErr(from, "remove the old name", err)
 	}
-	return nil
+	found, err := fromDir.root.Lstat(away)
+	if err != nil {
+		return derivedErr(from, "remove the old name", err)
+	}
+	if !os.SameFile(linked, found) {
+		// It is the other program's new file: back with it, and if that program has
+		// written once more by now, its newer file stays.
+		if errno := linkat(fromDir.file, away, fromDir.file, oldName); errno != 0 && errno != syscall.EEXIST {
+			return derivedErr(from, "put the other program's file back", rootRename(fromDir.root, away, oldName))
+		}
+	}
+	return derivedErr(from, "remove the old name", fromDir.root.Remove(away))
+}
+
+// refused reports an error by which the system says that it did nothing.
+func refused(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.EBUSY)
 }
 
 func moveErr(from, to string, errno syscall.Errno) error {
