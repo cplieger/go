@@ -93,6 +93,8 @@ export type WorkerToTab =
   | { readonly type: "heartbeat"; readonly seq: number }
   | { readonly type: "pong"; readonly seq: number }
   | { readonly type: "revalidate_run"; readonly runId: number; readonly ctx: PortRevalidateContext }
+  /** The host gave the run up: its read must not be applied, and is not answered. */
+  | { readonly type: "revalidate_abort"; readonly runId: number }
   | { readonly type: "stale" }
   /** `scope` is true from a host that takes `set_scope`; an older host omits it. */
   | { readonly type: "state"; readonly state: PortStreamState; readonly scope?: true }
@@ -130,6 +132,7 @@ const WORKER_TYPES: ReadonlySet<string> = new Set<WorkerToTab["type"]>([
   "heartbeat",
   "pong",
   "revalidate_run",
+  "revalidate_abort",
   "stale",
   "state",
   "scope_set",

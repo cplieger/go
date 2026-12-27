@@ -50,7 +50,10 @@ export interface StreamOptions {
   readonly alive?: { readonly url: string; readonly everyBeats?: number };
   /** Bound to hello.epoch on every hello; the application fills it on commit. */
   readonly versions: VersionMap;
-  /** Application frames only; a throw advances the cursor and schedules revalidate("hello"). */
+  /**
+   * Application frames only. A throw advances the cursor and starts a full revalidate("hello"), on
+   * the reconnect curve while the throws go on; one that fails is retried on that curve.
+   */
   readonly onFrame: (frame: Frame) => void;
   readonly onLifecycle?: (ev: LifecycleEvent) => void;
   /** The application's reconciliation, run single-flight; it must pass ctx.signal to every fetch. */
@@ -83,7 +86,7 @@ export class ScopeError extends Error {
  * arrived, and the frame's position when it carried one. Library frames are never delivered here,
  * `id` is null for a frame the server published without one, and a frame whose id is not a valid
  * `epoch:offset` is reported as `bad_cursor` and dropped instead. Delivering a frame advances the
- * cursor past it whether or not the handler threw: a throw earns a revalidation, never a redelivery.
+ * cursor past it whether or not the handler threw: a throw earns a full run, never a redelivery.
  */
 export interface Frame {
   readonly type: string;
@@ -94,16 +97,19 @@ export interface Frame {
 /**
  * The context of one reconciliation run. Runs are single-flight, so a body is never entered while
  * another is in flight, and at most one more run is ever queued behind the current one. Every fetch
- * the body makes must take `signal`: the runtime aborts it at revalidateTimeoutMs and ends the
- * connection rather than waiting, and a body that ignores the signal keeps running against state
- * the runtime has already given up on.
+ * the body makes must take `signal`: the runtime aborts it at revalidateTimeoutMs rather than
+ * waiting, and a body that ignores the signal keeps running against state the runtime has already
+ * given up on.
  */
 export interface RevalidateContext {
   readonly cause: RevalidateCause;
   /** The version map's epoch when the run started. */
   readonly epoch: string | null;
   readonly generation: number;
-  /** The map was just cleared by bind(); the application must run its full body without a digest. */
+  /**
+   * The application must run its full body without a digest: the map was just cleared by bind(), or
+   * it may be past what this page holds, as after a frame that onFrame threw on.
+   */
   readonly full: boolean;
   /** The latest hello's build stamp for a `hello` run; null for another cause or an unstamped hello. */
   readonly build: string | null;
@@ -145,8 +151,12 @@ export interface Stream {
 
 /** Host-only controls over a stream; reached through streamInternals, not the public interface. */
 export interface StreamInternals {
-  /** Schedules a revalidate under the single-flight rule, as an effect would. */
-  revalidate(cause: RevalidateCause, full: boolean): void;
+  /** Owes the run a thrown frame earns; it starts once the stream is open and no other run is. */
+  recover(): void;
+  /** Whether the run now starting is that one alone, which no other tab needs. */
+  recovering(): boolean;
+  /** Has `owed` asked as such a run would start: nobody owed drops it. */
+  recoverWhile(owed: () => boolean): void;
   /**
    * For an account change: aborts the in-flight revalidate's signal and drops its answer, a 401
    * included, as stop() does; the run stays owed for the next hello.
@@ -189,6 +199,8 @@ interface Run {
   readonly controller: AbortController;
   readonly cause: RevalidateCause;
   readonly full: boolean;
+  /** Whether recover owed it, so it settles nothing the stream itself owes. */
+  readonly recovery: boolean;
   readonly startedAt: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -397,6 +409,16 @@ export function createStream(opts: StreamOptions): Stream {
   let queued: Slot | null = null;
   let unverified = false;
   let unverifiedFull = false;
+  /** Whether a thrown frame's run is due, its delay, and the curve it is on (recover). */
+  let recoveryDue = false;
+  let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  let recoveries = 0;
+  let recoveredAt = 0;
+  let draining = false;
+  let entering = false;
+  /** Whether a connection ended while a recovery ran (dropConnection), or a reset ended both. */
+  let recoveryCut = false;
+  let recoveryOwed = (): boolean => true;
   let binding = false;
   let knownEpoch = opts.versions.epoch();
   const helloRun = { full: false, revalidated: false };
@@ -440,7 +462,7 @@ export function createStream(opts: StreamOptions): Stream {
   bindListener(opts.versions, (epoch) => {
     const previous = knownEpoch;
     knownEpoch = epoch;
-    if (binding || inflight === null || !queued?.full) {
+    if (binding || inflight === null || inflight.recovery || !queued?.full) {
       return;
     }
     if (epoch === previous) {
@@ -573,7 +595,17 @@ export function createStream(opts: StreamOptions): Stream {
         onByte(g) {
           dispatch({ type: "byte", generation: g, now: now() });
         },
-        onConnected: handleConnected,
+        onConnected(g, h) {
+          // The hello's own run comes first: a digest made after one tab read by itself would call
+          // what the others lost current.
+          entering = true;
+          try {
+            handleConnected(g, h);
+          } finally {
+            entering = false;
+          }
+          startRecovery();
+        },
         onConnectFailed(g, reason) {
           if (g === state.generation) {
             emit({ kind: "connect_failed", reason });
@@ -620,6 +652,8 @@ export function createStream(opts: StreamOptions): Stream {
     if (connection?.generation === generation) {
       connection.conn.abort(reason);
       connection = null;
+      // The recovery's readers may record versions whose frames the others now never get.
+      recoveryCut ||= inflight?.recovery === true;
       // A dead connection's conn takes no POST, and nothing is assured until the next hello.
       leaveConnScope();
     }
@@ -643,7 +677,8 @@ export function createStream(opts: StreamOptions): Stream {
     binding = true;
     const dropped = opts.versions.bind(h.epoch);
     binding = false;
-    helloRun.full = dropped > 0;
+    helloRun.full = dropped > 0 || (recoveryCut && !h.resumed);
+    recoveryCut = false;
     helloRun.revalidated = false;
     if (!h.resumed) {
       cursor = { epoch: h.epoch, offset: h.head };
@@ -773,7 +808,7 @@ export function createStream(opts: StreamOptions): Stream {
       opts.onFrame(frame);
     } catch (e: unknown) {
       emit({ kind: "frame_rejected", type: frame.type, error: e });
-      schedule("hello", false);
+      recover();
     }
   }
 
@@ -797,16 +832,21 @@ export function createStream(opts: StreamOptions): Stream {
     heldFrames = 0;
     heldBytes = 0;
     let dropped = 0;
-    for (const entry of entries) {
-      if (entry.generation !== state.generation) {
-        dropped++;
-        continue;
+    draining = true;
+    try {
+      for (const entry of entries) {
+        if (entry.generation !== state.generation) {
+          dropped++;
+          continue;
+        }
+        if (entry.kind === "frame") {
+          deliver(entry.frame);
+        } else {
+          adopt(entry.epoch, entry.head);
+        }
       }
-      if (entry.kind === "frame") {
-        deliver(entry.frame);
-      } else {
-        adopt(entry.epoch, entry.head);
-      }
+    } finally {
+      draining = false;
     }
     emit({ kind: "drain", length: entries.length, dropped });
   }
@@ -910,6 +950,82 @@ export function createStream(opts: StreamOptions): Stream {
     run(slot);
   }
 
+  /**
+   * Owes a full run for a frame that was thrown on: a digest could call the state current by a
+   * version the frame's reader, or another tab, already recorded. The first starts at once. While
+   * they follow each other within stableMs they take the reconnect curve, so a page that throws on
+   * every frame does not read the server's state in a loop.
+   */
+  function recover(): void {
+    if (recoveryDue || recoveryTimer !== null) {
+      return;
+    }
+    const since = now() - recoveredAt;
+    if (since > cfg.stableMs) {
+      recoveries = 0;
+    }
+    const spacing = recoveries === 0 ? 0 : Math.min(cfg.capMs, cfg.baseMs * 2 ** (recoveries - 1));
+    // A clock set back makes since negative, which must not lengthen the wait.
+    const wait = Math.min(spacing, spacing - since);
+    if (wait <= 0) {
+      recoveryDue = true;
+      startRecovery();
+      return;
+    }
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      recoveryDue = true;
+      startRecovery();
+    }, wait);
+  }
+
+  /** Starts the run recover owes, unless another run is open or the stream is not. */
+  function startRecovery(): void {
+    if (!recoveryDue || draining || entering || inflight !== null || state.kind !== "open") {
+      return;
+    }
+    recoveryDue = false;
+    if (!recoveryOwed()) {
+      return;
+    }
+    recoveries++;
+    recoveredAt = now();
+    run({ cause: "hello", full: true, build: serverBuild }, true);
+  }
+
+  /**
+   * Ends a recovery run. Its failure leaves every other reader's state as good as it was, so the
+   * connection and its held frames stay, and the run is retried on the curve.
+   */
+  function endRecovery(failed: boolean): void {
+    recoveredAt = now();
+    // What came due while it ran takes its place on the curve too.
+    const again = failed || recoveryDue;
+    recoveryDue = false;
+    drain();
+    if (again) {
+      recover();
+    }
+  }
+
+  function cancelRecovery(): void {
+    if (recoveryTimer !== null) {
+      clearTimeout(recoveryTimer);
+      recoveryTimer = null;
+    }
+    recoveryDue = false;
+  }
+
+  /** Starts what waited for the run that ended. */
+  function runNext(): void {
+    if (queued !== null) {
+      const slot = queued;
+      queued = null;
+      run(slot);
+    }
+    startRecovery();
+  }
+
   /** Joins a cause to the queued slot. A queued hello is never demoted, so its build is never lost. */
   function joinQueued(cause: RevalidateCause, full: boolean): Slot {
     return {
@@ -919,9 +1035,13 @@ export function createStream(opts: StreamOptions): Stream {
     };
   }
 
-  function run(queuedSlot: Slot): void {
+  function run(queuedSlot: Slot, recovery = false): void {
     // A full run that failed stays owed: every start, schedule's or settle's, carries it.
     const slot: Slot = { ...queuedSlot, full: queuedSlot.full || unverifiedFull };
+    if (slot.full && !recovery) {
+      // Everybody reads past the thrown frame now, or stays owed a full run.
+      cancelRecovery();
+    }
     const controller = new AbortController();
     const ctx: RevalidateContext = {
       cause: slot.cause,
@@ -935,6 +1055,7 @@ export function createStream(opts: StreamOptions): Stream {
       controller,
       cause: slot.cause,
       full: slot.full,
+      recovery,
       startedAt: now(),
       timer: null,
     };
@@ -971,7 +1092,12 @@ export function createStream(opts: StreamOptions): Stream {
       clearTimeout(current.timer);
     }
     inflight = null;
-    if (!rejected) {
+    if (current.recovery) {
+      if (rejected) {
+        emit({ kind: "revalidate_failed", cause: describe(error), latch: true, ended: false });
+      }
+      endRecovery(rejected);
+    } else if (!rejected) {
       unverified = false;
       if (current.full) {
         unverifiedFull = false;
@@ -988,19 +1114,22 @@ export function createStream(opts: StreamOptions): Stream {
         drain();
       }
     }
-    if (queued !== null) {
-      const slot = queued;
-      queued = null;
-      run(slot);
-    }
+    runNext();
   }
 
   function timeout(current: Run): void {
     if (inflight !== current) {
       return;
     }
-    inflight = null;
+    // Aborted before it is let go, so nothing the abort sets off starts a run in its place.
     current.controller.abort(new DOMException("revalidate timed out", "TimeoutError"));
+    inflight = null;
+    if (current.recovery) {
+      emit({ kind: "revalidate_timeout" });
+      endRecovery(true);
+      runNext();
+      return;
+    }
     unverified = true;
     unverifiedFull ||= current.full;
     emit({ kind: "revalidate_timeout" });
@@ -1013,17 +1142,22 @@ export function createStream(opts: StreamOptions): Stream {
 
   // The abandoned and queued runs stay owed, so the next hello reconciles.
   function abandonRun(reason: string): void {
-    if (inflight !== null || queued !== null) {
+    if (inflight?.recovery === true) {
+      recoveryDue = true;
+      recoveryCut = true;
+    }
+    const read = inflight?.recovery === true ? null : inflight;
+    if (read !== null || queued !== null) {
       unverified = true;
-      unverifiedFull ||= (inflight?.full ?? false) || (queued?.full ?? false);
+      unverifiedFull ||= (read?.full ?? false) || (queued?.full ?? false);
     }
     if (inflight !== null) {
       const current = inflight;
-      inflight = null;
       if (current.timer !== null) {
         clearTimeout(current.timer);
       }
       current.controller.abort(new DOMException(reason, "AbortError"));
+      inflight = null;
     }
     queued = null;
   }
@@ -1372,7 +1506,11 @@ export function createStream(opts: StreamOptions): Stream {
     },
   };
   internals.set(stream, {
-    revalidate: schedule,
+    recover,
+    recovering: () => inflight?.recovery ?? false,
+    recoverWhile(owed) {
+      recoveryOwed = owed;
+    },
     abandonRun() {
       abandonRun("stream reset");
     },
