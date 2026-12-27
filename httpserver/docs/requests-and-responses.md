@@ -131,6 +131,50 @@ A repeated key is judged by the type it decodes into. Into a struct, keys that d
 
 `DecodeJSONInto` is the mechanism behind `DecodeBody`, for an app with its own error envelope or a cap per endpoint. It returns `io.EOF` for an absent body, a `*http.MaxBytesError` for an oversized one, the read error when the body cannot be read, and a `*DecodeRefusalError` for a body it refuses. Map the result to your own status and envelope, for example 400 for a refusal, 500 for `DecodeNoDestination`, 413 for the size error, and a failed request rather than a refused body for a read error. A document whose structure is larger than these bounds allow needs its own decode: call `LimitBody`, read the body, and call `jsonx.Unmarshal` with raised `jsonx.Limits`.
 
+### Files that are sent in
+
+`MultipartParts(w, r, limits)` reads a `multipart/form-data` request part by part, as the parts arrive. It keeps none of them, in memory or on the disk, so a large file goes straight to where you write it:
+
+```go
+limits := httpserver.MultipartLimits{Fields: []string{"files"}, MaxBytes: 256 << 20, MaxParts: 25}
+for part, err := range httpserver.MultipartParts(w, r, limits) {
+	if err == nil {
+		err = save(part) // reads part to its end
+	}
+	if err != nil {
+		refuse(w, r, err)
+		return
+	}
+}
+```
+
+| `MultipartLimits` | Bounds | Default |
+| --- | --- | --- |
+| `MaxBytes` | the whole body | 32 MiB |
+| `MaxParts` | files and form values together | 1000 |
+| `Fields` | the form names a part may have | any name |
+| `StallTimeout` | how long the client may send nothing | one minute |
+
+The time counts only while a read waits for the client. A slow connection and a slow disk pass, and a client that falls silent does not. For the upload it takes the place of the server's `ReadTimeout`.
+
+A refusal is a `*MultipartError`, from the sequence or from a part's `Read`. Take it with `errors.AsType[*httpserver.MultipartError](err)` and answer by its `Reason`:
+
+| `Reason` | The upload | A fitting status |
+| --- | --- | --- |
+| `MultipartNotMultipart` | is no form with a boundary, or was read before | 400 |
+| `MultipartTooLarge` | is over `MaxBytes` | 413 |
+| `MultipartTooManyParts` | has one part more than `MaxParts` | 400 |
+| `MultipartUnexpectedField` | has a part whose name is not in `Fields` | 400 |
+| `MultipartStalled` | sent nothing for `StallTimeout` | 408 |
+| `MultipartCutOff` | lost its connection | none, since nobody is there to read it |
+| `MultipartMalformed` | breaks the format | 400 |
+
+A body that ends inside a part, without a closing boundary, gives `io.ErrUnexpectedEOF` from that part's `Read`. Answer it with 400 too. No text of these errors holds anything the client sent.
+
+An upload whose `Content-Length` is over `MaxBytes` is refused before its first part. Every other refusal can come after parts you have saved already, so remove them if a part of an upload is of no use to you.
+
+Which file names are allowed is yours to decide. `part.FileName()` returns the last element of the client's path, so `../a.png` reads as `a.png`. To refuse such a name instead, read it from `part.Header`. Write the file with [`filesafe.WriteReaderInRoot`](https://pkg.go.dev/github.com/cplieger/go/filesafe#WriteReaderInRoot), which stays inside one folder.
+
 ## Methods
 
 - `RequireMethod(w, r, method)` writes a 405 and returns false when `r.Method` differs.
