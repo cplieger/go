@@ -53,6 +53,9 @@ func holdsNow(t *testing.T, c sqlitestore.Config, all ...string) {
 func TestBack_toWhatAPersonReplaced(t *testing.T) {
 	c := config(t, file("app", people...))
 	closed(t, create(t, c))
+	if err := sqlitestore.Back(t.Context(), c, ""); !errors.Is(err, sqlitestore.ErrNothingBefore) {
+		t.Errorf("Back() after the birth error = %v, want %v", err, sqlitestore.ErrNothingBefore)
+	}
 	first := backupOf(t, c, "a")
 	second := backupOf(t, c, "b")
 	s := open(t, c)

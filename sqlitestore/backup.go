@@ -137,7 +137,7 @@ func searchTables(ctx context.Context, q Queryer) ([]searchTable, error) {
 		text := strings.ToLower(strings.Join(strings.Fields(t[1]), ""))
 		_, options, is := strings.Cut(text, "usingfts5(")
 		if !is && strings.Contains(text, "fts5") || strings.Contains(text, "/*") || strings.Contains(text, "--") {
-			return nil, fmt.Errorf("sqlitestore: declare %q with USING fts5(...) and without a comment", t[0])
+			return nil, fmt.Errorf("%w: declare %q with USING fts5(...) and without a comment", ErrConfig, t[0])
 		}
 		_, content, outside := strings.Cut(","+options, ",content=")
 		if is {
@@ -168,7 +168,7 @@ func leavesOut(ctx context.Context, c *conn, f File) error {
 			return slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, name) })
 		}
 		if err == nil && is(to) && !is(from) {
-			err = fmt.Errorf("sqlitestore: a backup would hold the rows of %q without those of %q they point at", from, to)
+			err = fmt.Errorf("%w: a backup would hold the rows of %q without those of %q they point at", ErrConfig, from, to)
 		}
 		return err
 	}, `select t.name, k."table" from sqlite_schema t, pragma_foreign_key_list(t.name) k where t.type = 'table'`)
@@ -178,13 +178,13 @@ func leavesOut(ctx context.Context, c *conn, f File) error {
 func (p *Part) exists(ctx context.Context, c *conn) error {
 	for _, t := range p.NoBackup {
 		if is, err := texts(ctx, c, "select name from sqlite_schema where type = 'table' and name = ?", t); err != nil || len(is) == 0 {
-			return errors.Join(fmt.Errorf("sqlitestore: NoBackup of %q names %q, which is no table", p.Name, t), err)
+			return errors.Join(fmt.Errorf("%w: NoBackup of %q names %q, which is no table", ErrConfig, p.Name, t), err)
 		}
 	}
 	for _, s := range p.Secret {
 		t, col, _ := strings.Cut(s, ".")
 		if is, err := texts(ctx, c, `select t.name from sqlite_schema t, pragma_table_info(t.name) c where t.type = 'table' and t.name = ? and c.name = ? and not c."notnull" and not c.pk`, t, col); err != nil || len(is) == 0 {
-			return errors.Join(fmt.Errorf("sqlitestore: Secret of %q names %q, which is no column that can be NULL", p.Name, s), err)
+			return errors.Join(fmt.Errorf("%w: Secret of %q names %q, which is no column that can be NULL", ErrConfig, p.Name, s), err)
 		}
 	}
 	return nil
@@ -577,7 +577,7 @@ func (s *Set) numbers(ctx context.Context, today string, known bool) (n map[stri
 		return nil, fmt.Errorf("%w: %w", ErrToday, err)
 	}
 	if err != nil {
-		s.c.Logger.Warn("sqlitestore.numbers.unknown", "error", err)
+		s.c.log().Warn("sqlitestore.numbers.unknown", "error", err)
 	}
 	return n, nil
 }
