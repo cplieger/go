@@ -1397,7 +1397,8 @@ func TestOnlyTheKeyedRequestCarriesTheHeldValidator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range 2 {
+	var sent []string
+	for i := range 3 { // kept, answered 304 and so forgotten, kept again
 		read := cache.Begin(httpcache.ReadConfig{Store: true})
 		resp, err := read.Send(func(prepare func(*http.Request) *http.Request) (*http.Response, error) { return client.Do(prepare(r)) })
 		if err != nil {
@@ -1413,12 +1414,13 @@ func TestOnlyTheKeyedRequestCarriesTheHeldValidator(t *testing.T) {
 		if _, err := read.Finish(t.Context(), true); err != nil {
 			t.Fatal(err)
 		}
+		sent = append(sent, o.last().Get("If-None-Match"))
 		if got := r.Header.Get("If-None-Match"); got != "" {
 			t.Errorf("after read %d the owner's request holds %q, which its next use would take for its own", i, got)
 		}
 	}
-	if o.last().Get("If-None-Match") != `"v1"` {
-		t.Error("the second read carried no validator, so this test shows nothing")
+	if !slices.Equal(sent, []string{"", `"v1"`, ""}) {
+		t.Errorf("the three reads carried %q, so this test shows nothing", sent)
 	}
 
 	read := cache.Begin(httpcache.ReadConfig{Store: true})
