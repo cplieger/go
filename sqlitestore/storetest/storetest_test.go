@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -150,12 +151,15 @@ type report struct {
 
 func (r *report) Helper()                        {}
 func (r *report) Errorf(format string, a ...any) { r.said = append(r.said, fmt.Sprintf(format, a...)) }
+func (r *report) Fatalf(format string, a ...any) { r.Errorf(format, a...); runtime.Goexit() }
 
 // says checks that check reports exactly the lines that hold each of want.
 func says(t *testing.T, check func(testing.TB), want ...string) {
 	t.Helper()
 	r := &report{TB: t}
-	check(r)
+	done := make(chan struct{})
+	go func() { defer close(done); check(r) }() // Fatalf ends the goroutine
+	<-done
 	for _, w := range want {
 		if !slices.ContainsFunc(r.said, func(s string) bool { return strings.Contains(s, w) }) {
 			t.Errorf("nothing says %q in %q", w, r.said)
@@ -169,27 +173,53 @@ func says(t *testing.T, check func(testing.TB), want ...string) {
 func TestQueries(t *testing.T) {
 	db := storetest.DB(t, notes)
 	dir := t.TempDir()
-	code := `package app
+	write := func(name, code string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("package app\n\n"+code), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("right.go", `import ("fmt"; "example.com/other"; "example.com/sqlitestore")
 
-const list = "select id, body from notes where body = :body and id > ?2 order by id"
+const columns = "id, body"
 
-var put = ` + "`" + `
+const list = "select " + columns + " from notes where body = :body and id > ?2 order by id"
+
+var put = `+"`"+`
+	-- a note
 	insert into notes(body) values(?)
-	on conflict do update set body = excluded.body` + "`" + `
+	on conflict do update set body = excluded.body`+"`"+`
 
-const both = "select body " +
-	"from nots"
+var two = "delete from notes where id = ?; update notes set body = '; or replace' where id = 1"
 
-var words = []string{"with love", "replace the disk", "selected"}
-`
-	if err := os.WriteFile(filepath.Join(dir, "app.go"), []byte(code), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "app_test.go"), []byte("package app\n\nconst wrong = \"select x from y\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+var kind = "select sqlite_version()"
+
+var words = []string{"with love", "replace the disk", "selected", "update", "insert note"}
+
+func pieces(cols string, err error) (string, error) {
+	return "select id from nots where " + cols, fmt.Errorf("select x from y: %w", err)
+}
+
+var elsewhere = "select " + other.Columns + " from nots"
+
+var steps = []sqlitestore.Step{{SQL: "update notes set gone = 1"}}
+`)
+	write("right_test.go", `const wrong = "select x from y"`)
+	says(t, func(r testing.TB) { storetest.Queries(r, db, dir) })
+
+	write("wrong.go", `
+const from = "from nots"
+
+const both = "select body " + from
+
+var second = "delete from notes; delete from nots"
+
+var comment = "select/* all */title from notes"
+
+var again = both
+`)
 	says(t, func(r testing.TB) { storetest.Queries(r, db, dir) },
-		"no such table: nots", "with love", "replace the disk")
+		"wrong.go:6: SQL logic error: no such table: nots", "wrong.go:8: SQL logic error: no such table: nots", "no such column: title")
 	says(t, func(r testing.TB) { storetest.Queries(r, db, t.TempDir()) }, "file does not exist")
 	if got := bodies(t, db); len(got) != 0 {
 		t.Errorf("a statement ran: %q", got)
@@ -202,76 +232,75 @@ func TestCompile(t *testing.T) {
 		storetest.Compile(r, db,
 			"select body from notes where id = ? or id = @id or id = $other or id = ?1",
 			"delete from notes where id = ?",
-			"insert into notes(body) values(?) returning id")
+			"select id from notes -- one; or none\n where id = ?",
+			"select 'or replace', replace(body, '-', '') from notes where id = 1 or replace(body, '-', '') = ?",
+			"insert into notes(body) values(?) returning id;")
 	})
 	says(t, func(r testing.TB) {
 		storetest.Compile(r, db,
-			"insert or replace into notes(id, body) values(?, ?)",
+			"insert or /* now */ replace into notes(id, body) values(?, ?)",
 			"REPLACE into notes(id, body) values(?, ?)",
 			"select title from notes",
 			"select body frm notes",
+			"select body from notes where id = :1",
 			"delete from sqlitestore_numbers")
-	}, "on conflict do update", "on conflict do update", "no such column: title", "syntax error", "not authorized")
+	}, "on conflict do update", "on conflict do update", "no such column: title", "syntax error", "missing named argument", "not authorized")
 }
 
 func TestNoScan(t *testing.T) {
-	db := storetest.DB(t, notes, sqlitestore.Part{Name: "more", Steps: []sqlitestore.Step{{SQL: `create table more_notes(id integer primary key autoincrement, n int not null) strict`}}})
+	db := storetest.DB(t, notes, sqlitestore.Part{Name: "more", Steps: []sqlitestore.Step{{SQL: `
+		create table more_notes(id integer primary key autoincrement, n int not null, state text not null) strict;
+		create index more_open on more_notes(n) where state = 'open';
+		create index more_state on more_notes(state collate nocase);
+		create table more_log(n int not null) strict;
+		create trigger more_gone after delete on more_notes begin delete from more_log where n = old.n; end`}}})
 	says(t, func(r testing.TB) {
-		storetest.NoScan(r, db, "select id from notes where body = ?", "notes")
-		storetest.NoScan(r, db, "select n from more_notes where id = ?", "more_notes")
-		storetest.NoScan(r, db, "select n from more_notes", "notes")
+		storetest.NoScan(r, db, "notes", "select id from notes where body = ?")
+		storetest.NoScan(r, db, "notes", "select n.id from notes n where n.id = ?")
+		storetest.NoScan(r, db, "more_notes", "select n from more_notes where state like ?", "op%")
+		storetest.NoScan(r, db, "notes", "select n from more_notes")
+		storetest.NoScan(r, db, "more_notes", "update more_notes set n = 1 where id = ?")
 	})
+	for statement, table := range map[string]string{
+		"select body from notes where body like ?":                               "notes",
+		"select n.id from notes AS n":                                            "notes",
+		"select count(*) from Notes":                                             "notes",
+		"select body from notes order by body":                                   "notes",
+		"select id from notes order by id desc":                                  "notes",
+		"update more_notes set n = 1 where n = ?":                                "more_notes",
+		"select 1 from more_notes a join more_log b on a.n = b.n where a.id = ?": "more_log",
+		"delete from more_notes where id = ?":                                    "more_log",
+	} {
+		says(t, func(r testing.TB) { storetest.NoScan(r, db, table, statement) }, "all of "+table)
+	}
 	says(t, func(r testing.TB) {
-		storetest.NoScan(r, db, "select body from notes where body like ?", "notes")
-		storetest.NoScan(r, db, "select n from more_notes where n = ?", "notes", "more_notes")
-		storetest.NoScan(r, db, "select body from notes order by body", "notes") // all of its index
-		storetest.NoScan(r, db, "select x from more_notes", "more_notes")
-	}, "SCAN notes\n", "INDEX notes_body", "all of more_notes", "no such column: x")
+		storetest.NoScan(r, db, "more_notes", "select x from more_notes")
+		storetest.NoScan(r, db, "nots", "select id from notes")
+	}, "no such column: x", "there is no table nots")
 }
 
 func TestRules(t *testing.T) {
-	lib := func(sql string) sqlitestore.Part {
-		return sqlitestore.Part{Name: "lib", Steps: []sqlitestore.Step{{SQL: sql}}}
+	part := func(name, sql string) sqlitestore.Part {
+		return sqlitestore.Part{Name: name, Steps: []sqlitestore.Step{{SQL: sql}}}
 	}
-	app := func(sql string) sqlitestore.Part {
-		return sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: sql}}}
-	}
-	good := app(`
-		create table users(id integer primary key autoincrement, name text not null, token text) strict;
-		create table titles(tmdb integer primary key, name text not null) strict;
-		create table roles(user int not null references users(id), role text not null, primary key(user, role)) strict, without rowid;
-		create virtual table words using fts5(name, content='titles', content_rowid='tmdb');
-		insert into words(words, rank) values('secure-delete', 1);
-		create view named as select name from users`)
-	good.Secret, good.NoBackup = []string{"users.token"}, []string{"titles"}
-	says(t, func(r testing.TB) { storetest.Rules(r, lib("create table lib_a(x int) strict"), good) })
-
-	for name, tc := range map[string]struct {
-		parts []sqlitestore.Part
-		want  string
-	}{
-		"not strict":       {[]sqlitestore.Part{app("create table a(x int)")}, "a is not strict"},
-		"a library's name": {[]sqlitestore.Part{lib("create table other(x int) strict"), app("create table lib2(x int) strict")}, "other of the part lib"},
-		"a number reused":  {[]sqlitestore.Part{app("create table a(id integer primary key, x int) strict")}, "a.id is not autoincrement"},
-		"no such table":    {[]sqlitestore.Part{{Name: "app", NoBackup: []string{"b"}, Steps: []sqlitestore.Step{{SQL: "create table a(x int) strict"}}}}, "NoBackup names b"},
-		"no such column":   {[]sqlitestore.Part{{Name: "app", Secret: []string{"a.y"}, Steps: []sqlitestore.Step{{SQL: "create table a(x int) strict"}}}}, "Secret names a.y"},
-		"a secret not null": {
-			[]sqlitestore.Part{{Name: "app", Secret: []string{"a.x"}, Steps: []sqlitestore.Step{{SQL: "create table a(x text not null) strict"}}}},
-			"a.x is a secret and may not be NULL",
-		},
-		"a link to what is left out": {[]sqlitestore.Part{{Name: "app", NoBackup: []string{"a"}, Steps: []sqlitestore.Step{{SQL: `
-			create table a(id integer primary key autoincrement) strict;
-			create table b(a int references a(id)) strict`}}}}, "b points at a"},
-		"a search table with text": {[]sqlitestore.Part{app(`
-			create virtual table w using fts5(x);
-			insert into w(w, rank) values('secure-delete', 1)`)}, "w keeps its own text"},
-		"deleted words": {[]sqlitestore.Part{app(`
-			create table a(x text) strict;
-			create virtual table w using fts5(x, content='a')`)}, "w keeps deleted words"},
+	says(t, func(r testing.TB) {
+		storetest.Rules(r, part("lib", "create table lib_a(x int) strict"), part("app", `
+			create table users(id integer primary key autoincrement, name text not null) strict;
+			create table titles(tmdb integer primary key, name text not null) strict;
+			create table codes(id integer primary key, n int) strict, without rowid;
+			create table roles(user int not null references users(id), role text not null, primary key(user, role)) strict, without rowid;
+			create virtual table words using fts5(name, content='titles', content_rowid='tmdb');
+			create view named as select name from users`))
+	})
+	for want, parts := range map[string][]sqlitestore.Part{
+		"a is not strict":           {part("app", "create table a(x int)")},
+		"words_log is not strict":   {part("app", "create table a(x text) strict; create virtual table words using fts5(x, content='a'); create table words_log(x int)")},
+		"liberty of the part lib":   {part("lib", "create table lib(x int) strict; create table liberty(x int) strict"), part("app", "create table a(x int) strict")},
+		"other of the part lib":     {part("lib", "create table other(x int) strict"), part("app", "create table lib2(x int) strict")},
+		"a.id is not autoincrement": {part("app", "create table a(id integer primary key, x text default 'autoincrement') strict")},
+		"w keeps its own text":      {part("app", "create virtual table w using fts5(x)")},
 	} {
-		t.Run(name, func(t *testing.T) {
-			says(t, func(r testing.TB) { storetest.Rules(r, tc.parts...) }, tc.want)
-		})
+		says(t, func(r testing.TB) { storetest.Rules(r, parts...) }, want)
 	}
 }
 
@@ -306,6 +335,119 @@ func TestSchemaAndRows(t *testing.T) {
 	says(t, func(r testing.TB) { storetest.Schema(r, other, schema) }, "differs")
 }
 
+// TestSchemaSeesWhatStandsBesideASearchTable: a trigger that keeps the search
+// table in step and a table whose name begins with its name are the app's.
+func TestSchemaSeesWhatStandsBesideASearchTable(t *testing.T) {
+	db := storetest.DB(t, sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: `
+		create table a(x text) strict;
+		create virtual table words using fts5(x, content='a');
+		create table words_log(x int) strict;
+		create trigger words_ai after insert on a begin insert into words(rowid, x) values(new.rowid, new.x); end`}}})
+	file := filepath.Join(t.TempDir(), "schema.sql")
+	t.Setenv("UPDATE_GOLDEN", "1")
+	storetest.Schema(t, db, file)
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"words using", "words_log", "words_ai"} {
+		if !strings.Contains(string(got), name) {
+			t.Errorf("the schema lacks %s:\n%s", name, got)
+		}
+	}
+	if strings.Contains(string(got), "words_data") {
+		t.Errorf("the schema shows the search table's own tables:\n%s", got)
+	}
+}
+
+// A restored file lists its tables in another order than the app made them in,
+// a search table's own ones before it.
+func TestSchemaIsTheSameAfterARestore(t *testing.T) {
+	c := sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Files: []sqlitestore.File{{Name: "notes", Parts: []sqlitestore.Part{{
+		Name: "app", Steps: []sqlitestore.Step{{SQL: `
+			create table z(x text) strict;
+			create virtual table words using fts5(x, content='z');
+			create table a(x int) strict;
+			create index z_x on z(x)`}},
+	}}}}}
+	open := func(start func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error)) (*sqlitestore.Set, *sqlitestore.DB) {
+		t.Helper()
+		set, err := start(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := set.DB("notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return set, db
+	}
+	file, backup := filepath.Join(t.TempDir(), "schema.sql"), filepath.Join(t.TempDir(), "notes.db")
+	set, db := open(sqlitestore.Create)
+	t.Setenv("UPDATE_GOLDEN", "1")
+	storetest.Schema(t, db, file)
+	t.Setenv("UPDATE_GOLDEN", "")
+	if err := db.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "notes", Backup: backup}); err != nil {
+		t.Fatal(err)
+	}
+	set, db = open(sqlitestore.Open)
+	defer func() { _ = set.Close(context.Background()) }()
+	storetest.Schema(t, db, file)
+}
+
+func TestRowsTellsKindsApart(t *testing.T) {
+	db := storetest.DB(t, sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: `
+		create table a(x any) strict;
+		insert into a values(1), (1.0), ('1'), (x'31'), (null), (1e300)`}}})
+	file := filepath.Join(t.TempDir(), "rows.txt")
+	t.Setenv("UPDATE_GOLDEN", "1")
+	storetest.Rows(t, db, file, "a")
+	got, err := os.ReadFile(file)
+	if want := "# a\nx=\"1\"\nx=1\nx=1.0\nx=1e+300\nx=NULL\nx=x'31'\n"; err != nil || string(got) != want {
+		t.Errorf("the rows are %q (%v), want %q", got, err, want)
+	}
+}
+
+func TestFaultsStandBesideEachOther(t *testing.T) {
+	db := storetest.DB(t, notes)
+	read, refused := errors.New("read"), errors.New("refused")
+	undoRead := storetest.FailReads(t, db, read)
+	storetest.RefuseSaves(t, db, refused)
+	if err := save(t.Context(), db, "a"); !errors.Is(err, refused) {
+		t.Errorf("Save = %v, want the planted refusal beside a failing read", err)
+	}
+	undoRead()
+	if got := bodies(t, db); len(got) != 0 {
+		t.Errorf("the notes are %q", got)
+	}
+	if err := save(t.Context(), db, "a"); !errors.Is(err, refused) {
+		t.Errorf("Save = %v after the read's undo, want it still refused", err)
+	}
+}
+
+// A test that panics before the commit finds the store usable.
+func TestAtCommitPanics(t *testing.T) {
+	db := storetest.DB(t, notes)
+	undo := storetest.AtCommit(t, db, func() { panic("stop") }, nil)
+	func() {
+		defer func() { _ = recover() }()
+		_ = save(t.Context(), db, "lost")
+	}()
+	undo()
+	if err := save(t.Context(), db, "kept"); err != nil {
+		t.Errorf("Save after the panic = %v", err)
+	}
+	if got := bodies(t, db); !slices.Equal(got, []string{"kept"}) {
+		t.Errorf("the notes are %q, want the one saved after the panic", got)
+	}
+}
+
 // TestFolder opens a kept folder with a newer version of the app: its steps run
 // on the old rows, and the kept folder stays as it is.
 func TestFolder(t *testing.T) {
@@ -338,6 +480,7 @@ func TestFolder(t *testing.T) {
 	next := notes
 	next.Steps = append(slices.Clone(notes.Steps), sqlitestore.Step{SQL: "alter table notes add column done int not null default 0"})
 	c := file(next)
+	says(t, func(r testing.TB) { storetest.Folder(r, filepath.Dir(kept)) }, "holds no .db file")
 	c.Dir, c.Version = storetest.Folder(t, kept), "2"
 	if fi, err := os.Stat(filepath.Join(c.Dir, "notes.db")); err != nil || fi.Mode() != 0o600 {
 		t.Errorf("the copy has the mode %v (%v), want 0600", fi.Mode(), err)

@@ -2,7 +2,10 @@
 // and a read that a test cannot reach from outside.
 package testhook
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // Hooks are called at their moment when a test has set them. A nil one is not.
 type Hooks struct {
@@ -16,17 +19,40 @@ type Hooks struct {
 	Read func() error
 }
 
-var hooks sync.Map // the *sqlitestore.DB to its Hooks
+var (
+	mu    sync.RWMutex
+	hooks = map[any][]*Hooks{} // by the *sqlitestore.DB
+)
 
-// Set puts h at db, and returns what takes it away again.
+// Set adds h at db, where it stands before what was set earlier, and returns
+// what takes h alone away again.
 func Set(db any, h Hooks) (undo func()) {
-	hooks.Store(db, h)
-	return func() { hooks.Delete(db) }
+	mu.Lock()
+	defer mu.Unlock()
+	hooks[db] = append(hooks[db], &h)
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if hooks[db] = slices.DeleteFunc(hooks[db], func(o *Hooks) bool { return o == &h }); len(hooks[db]) == 0 {
+			delete(hooks, db)
+		}
+	}
 }
 
-// For returns the hooks at db, none where no test has set any.
-func For(db any) Hooks {
-	h, _ := hooks.Load(db)
-	set, _ := h.(Hooks)
-	return set
+// For returns the hooks at db, of each kind the one set last.
+func For(db any) (all Hooks) {
+	mu.RLock()
+	defer mu.RUnlock()
+	for _, h := range hooks[db] {
+		if h.Before != nil {
+			all.Before = h.Before
+		}
+		if h.Commit != nil {
+			all.Commit = h.Commit
+		}
+		if h.Read != nil {
+			all.Read = h.Read
+		}
+	}
+	return all
 }

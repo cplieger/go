@@ -8,7 +8,7 @@ This page shows what the package `sqlitestore/storetest` checks for you. It is f
 db := storetest.DB(t, appPart) // one file with your tables, closed when the test ends
 ```
 
-`storetest.Open` does the same for several files. For your app's own opening function, give it a folder below `t.TempDir()`.
+`storetest.Create` does the same for several files. For your app's own opening function, give it a folder below `t.TempDir()`.
 
 ## A save or a read that fails
 
@@ -20,7 +20,9 @@ db := storetest.DB(t, appPart) // one file with your tables, closed when the tes
 | `LoseTrack(t, db, storetest.Lost)` | The same, and the save is not there |
 | `AtCommit(t, db, before, after)` | Your functions run right before and right after each commit |
 
-The first two and `AtCommit` return a function that ends them. All end with the test.
+The first two and `AtCommit` return a function that ends them. All end with the test. Several can stand at one file at the same time.
+
+For a statement inside a save that finds the disk full, give the file a small limit with `db.Limit`. SQLite then fails as it does on a full disk.
 
 Test both ends of `LoseTrack`. An app that saves again after `ErrUnknown` must not store the same thing twice.
 
@@ -32,15 +34,16 @@ Test both ends of `LoseTrack`. An app that saves again after `ErrUnknown` must n
 storetest.Queries(t, db, ".", "../jobs")
 ```
 
-This reads the Go files of these folders and compiles every constant text that begins as an SQL statement. SQLite then finds a wrong table, a wrong column or a mistake, and nothing runs. Hand a statement that your code puts together to `storetest.Compile`.
+This reads the Go files of these folders and compiles every SQL statement in them, joined from your constants too. SQLite then finds a wrong table, a wrong column or a mistake, and nothing runs. It does not find a statement that your code puts together from variables or with `fmt.Sprintf`. Hand such a statement to `storetest.Compile`. The SQL of your steps is left out, because an old step is right for the tables of its time.
 
 Both refuse `insert or replace`. It deletes the row that is in the way, with everything that hangs on it. Write `on conflict ... do update` instead.
 
 ```go
-storetest.NoScan(t, db, "select id from notes where body = ?", "notes")
+storetest.NoScan(t, db, "notes", "select id from notes where body = ?")
+storetest.NoScan(t, db, "notes", "select id from notes where body like ?", "milk%")
 ```
 
-This fails when SQLite would read all of `notes` for the statement. Use it for the tables that grow.
+This fails when the statement walks through all of `notes` or of one of its indexes, in a trigger of yours too. Use it for the tables that grow. Give the values where the plan hangs on them, as with `like` or with an index on some rows only. A walk that `limit` ends early is reported as well, so leave such a statement out.
 
 ## Your tables
 
@@ -54,8 +57,7 @@ storetest.Schema(t, db, "testdata/schema.sql")
 - a table that is not `strict`
 - a table of a library that does not begin with the name of its part
 - a key column `id` without `autoincrement`, so that a new row can get the number of a deleted one
-- a name in `NoBackup` or `Secret` that is not there, a secret column that may not be `NULL`, and a link from a table in the backup to one that the backup empties
-- a search table that keeps its own copy of the text, or keeps deleted words
+- a search table that keeps its own copy of the text
 
 `Schema` compares the tables with a file in your repository, so that whoever reads a change sees what happens to them. Write the file with `UPDATE_GOLDEN=1 go test ./...`.
 

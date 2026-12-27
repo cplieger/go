@@ -10,7 +10,8 @@ import (
 
 // RefuseSaves lets every save of db fail with err at its end: the function has
 // run, and nothing is stored. It holds until undo is called or the test ends.
-// Use an error a disk gives, such as [sqlitestore.ErrFull].
+// For a statement inside a save that finds the disk full, set a small
+// [sqlitestore.DB.Limit] instead.
 func RefuseSaves(t testing.TB, db *sqlitestore.DB, err error) (undo func()) {
 	return set(t, db, testhook.Hooks{Before: func() error { return err }})
 }
@@ -47,16 +48,20 @@ func LoseTrack(t testing.TB, db *sqlitestore.DB, stored bool) {
 // saved; one killed in after has. A test starts itself again as that program,
 // lets it write a line and wait there, and kills it.
 func AtCommit(t testing.TB, db *sqlitestore.DB, before, after func()) (undo func()) {
-	return set(t, db, testhook.Hooks{Commit: func(commit func() error) error {
-		if before != nil {
-			before()
+	var h testhook.Hooks
+	if before != nil {
+		h.Before = func() error { before(); return nil }
+	}
+	if after != nil {
+		h.Commit = func(commit func() error) error {
+			err := commit()
+			if err == nil {
+				after()
+			}
+			return err
 		}
-		err := commit()
-		if err == nil && after != nil {
-			after()
-		}
-		return err
-	}})
+	}
+	return set(t, db, h)
 }
 
 func set(t testing.TB, db *sqlitestore.DB, h testhook.Hooks) (undo func()) {
