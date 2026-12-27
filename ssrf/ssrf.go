@@ -36,15 +36,10 @@ import (
 
 const schemeHTTPS = "https"
 
-// DNS presentation-form limits, RFC 1035. maxDNSName is the 255-octet wire limit
-// minus the root label's length byte and terminating zero, which is the familiar
-// 253 characters a name occupies when written down without its trailing dot.
-// A host at either bound is accepted, so no resolvable name is ever refused for
-// length; only a value that could not be a name is.
-const (
-	maxDNSName  = 253
-	maxDNSLabel = 63
-)
+// maxDNSName is RFC 1035's 255-octet wire limit minus the root label's length
+// byte and terminating zero: the 253 characters of a name written down without
+// its trailing dot.
+const maxDNSName = 253
 
 // maxRedirects is the maximum number of redirect hops a SafeRedirectPolicy
 // will follow before refusing further redirects.
@@ -565,83 +560,25 @@ func canonicalHostError(host string) *Error {
 		return ssrfErr(KindInvalidHost, host, "URL host carries authority syntax, pass a bare host", nil)
 	}
 
-	// The DNS presentation-form limit. Checked before splitting so an
-	// attacker-sized host costs one comparison.
-	if len(host) > maxDNSName {
-		return ssrfErr(KindInvalidHost, host,
-			fmt.Sprintf("URL host exceeds %d bytes", maxDNSName), nil)
-	}
-
-	labels := strings.Split(host, ".")
-	if len(labels) < 2 {
+	if len(host) <= maxDNSName && !strings.Contains(host, ".") {
 		return ssrfErr(KindBareHostname, host, "URL points to bare hostname", nil)
 	}
-	for _, label := range labels {
-		if verr := hostLabelError(host, label); verr != nil {
-			return verr
-		}
-	}
-
-	// A name whose rightmost label is numeric is an IPv4 encoding, not a domain.
-	// This is what catches the alternate encodings netip.ParseAddr rejects but a
-	// libc resolver accepts: dotted-octal "0177.0.0.1", dotted-hex "0x7f.0.0.1",
-	// short-form "127.1", oversized inet_aton "192.168.257".
-	if endsInNumber(labels[len(labels)-1]) {
+	switch urlform.CheckHostname(host) {
+	case "":
+		return nil
+	case urlform.HostnameTooLong:
+		return ssrfErr(KindInvalidHost, host, fmt.Sprintf("URL host exceeds %d bytes", maxDNSName), nil)
+	case urlform.HostnameEmptyLabel, urlform.HostnameLabelTooLong:
+		return ssrfErr(KindInvalidHost, host, "URL host has an empty or oversized label", nil)
+	case urlform.HostnameHyphenEdge:
+		return ssrfErr(KindInvalidHost, host, "URL host has a label bounded by a hyphen", nil)
+	case urlform.HostnameNumeric:
+		// The alternate IPv4 encodings that netip.ParseAddr rejects but a libc
+		// resolver accepts: "0177.0.0.1", "0x7f.0.0.1", "127.1" and an oversized
+		// inet_aton "192.168.257".
 		return ssrfErr(KindNonPublicIP, host, "URL host is a non-canonical IP encoding", nil)
 	}
-	return nil
-}
-
-// hostLabelError returns the *Error describing why label is not a legal DNS
-// label, or nil if it is. host is carried only so [Error.Host] names the whole
-// host the caller passed rather than the fragment that failed.
-func hostLabelError(host, label string) *Error {
-	if label == "" || len(label) > maxDNSLabel {
-		return ssrfErr(KindInvalidHost, host, "URL host has an empty or oversized label", nil)
-	}
-	if label[0] == '-' || label[len(label)-1] == '-' {
-		return ssrfErr(KindInvalidHost, host, "URL host has a label bounded by a hyphen", nil)
-	}
-	for i := range len(label) {
-		if !isHostLabelByte(label[i]) {
-			return ssrfErr(KindInvalidHost, host, "URL host is not a canonical DNS name", nil)
-		}
-	}
-	return nil
-}
-
-// isHostLabelByte reports whether c may appear in a DNS label.
-//
-// Letters, digits and hyphen are RFC 1034's set. Underscore is admitted as
-// WHATWG admits it, though x/net/idna's Lookup profile refuses it under
-// UseSTD3ASCIIRules. Refusing it buys nothing: it cannot map to a dot or a
-// digit or form an IP literal, and net.Resolver puts "a_b.example.com" on the
-// wire, so a Go client can reach such a host.
-func isHostLabelByte(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		(c >= '0' && c <= '9') || c == '-' || c == '_'
-}
-
-// endsInNumber reports whether a name's rightmost label makes the whole name an
-// IPv4 address rather than a domain: the label is all ASCII digits, or "0x" or
-// "0X" followed by zero or more ASCII hex digits ("4chan" stays a domain).
-// https://url.spec.whatwg.org/#ends-in-a-number-checker
-//
-// httpserver's CanonicalHost accepts dotted-hex labels such as "0x7f.0.0.1"
-// for its exact-match inbound allowlist. This outbound check must refuse them,
-// because they reach a resolver, so the two rules must not be unified.
-func endsInNumber(label string) bool {
-	if label == "" {
-		return false
-	}
-	if isDecimalDigits(label) {
-		return true
-	}
-	// "0x" alone qualifies: the spec says "zero or more ASCII hex digits".
-	if len(label) >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X') {
-		return isHexDigits(label[2:])
-	}
-	return false
+	return ssrfErr(KindInvalidHost, host, "URL host is not a canonical DNS name", nil)
 }
 
 // hostValidationError returns the SSRF *Error describing why host is not a
@@ -681,33 +618,6 @@ func hostValidationError(host string) *Error {
 	// Not an IP literal, so the closed gate decides. Everything it does not
 	// positively recognize is refused; there is no permissive fallthrough.
 	return canonicalHostError(host)
-}
-
-// isHexDigits reports whether every rune in s is a hexadecimal digit. An empty
-// s reports true (vacuous), which is what endsInNumber wants for the bare "0x"
-// form the WHATWG rule admits.
-func isHexDigits(s string) bool {
-	for _, c := range s {
-		if !isHexDigit(c) {
-			return false
-		}
-	}
-	return true
-}
-
-// isHexDigit reports whether c is a hexadecimal digit (0-9, a-f, A-F).
-func isHexDigit(c rune) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
-// isDecimalDigits reports whether every rune in s is a decimal digit (0-9).
-func isDecimalDigits(s string) bool {
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // reasonLabels is the bounded, low-cardinality label table backing
