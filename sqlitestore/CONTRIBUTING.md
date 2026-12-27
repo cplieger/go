@@ -13,13 +13,15 @@ A function goes in when two apps need it and plain SQL cannot do it. Lists, page
 - No error text holds a path or a stored value.
 - A new kind of table goes into `kinds` in `backup_test.go`, so that a backup and a restore of it are tested.
 
-## The power-cut tests
+## Checks
 
-These tests record what the library does to its folder with `strace`. From that they build every state a power cut can leave, open it and look for saves that are gone. They run only when you ask for them, and take from minutes to hours.
+The power-cut tests record what the library does to its folder with `strace`. From that they build the states a power cut can leave. They open each one and look for saves that are gone. They run only when you ask for them, and take from minutes to hours.
 
 ```sh
 go test -run 'TestPowerCut_(create|saves|update|back|backup|restore)$' -powercut 20 -timeout 60m -v .
 go test -run 'TestPowerCut_failingDisk' -powercut 8 -timeout 6h -v .
 ```
 
-Run the first before a change of `folder.go`, `change.go`, `set.go`, `conn.go` or `db.go` is merged, and both before a new version of the driver is taken. A call of `noticed` leaves one kind of sync out and has to find the damage. When it does not, the tests have become blind.
+Run the first before you merge a change of `folder.go`, `change.go`, `set.go`, `conn.go` or `db.go`. Run both before you take a new version of the driver.
+
+A call of `noticed` leaves one kind of sync out and has to find the damage. When it does not, the tests have become blind.

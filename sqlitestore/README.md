@@ -11,13 +11,12 @@ You write your own SQL. sqlitestore opens the files, changes their tables with a
 sqlitestore is built for self-hosted apps: one program, its own files, and users who pull the plug, move folders and skip versions.
 
 - When `Save` returns nil, the save is on the disk. When nobody can know that, the error says so.
-- A lost log, a copy of a running app's file and a file of a newer version are refused by name. SQLite alone opens the first two and shows an older or a mixed state.
+- A lost log and a copy of a running app's file are refused by name. SQLite alone opens them and shows an older or a mixed state.
 - An update changes all files of your app or none of them, and one call returns to the state before it.
 - A backup is one checked file. It leaves out the tables you name and holds no secret.
-- Restoring gives no number a second time, and lets your app keep the keys of today.
-- A test suite cuts the power at every moment that matters, lets every disk call fail in its turn, and opens what is left.
+- Its tests cut the power at every moment that matters, let every disk call fail in its turn, and open what is left.
 
-Consider `database/sql` with modernc.org/sqlite alone if your data can be made again, because then none of this is worth a dependency. Consider [Litestream](https://litestream.io) if you want every change copied to another place within seconds.
+Consider the driver alone if your data can be made again. Consider [Litestream](https://litestream.io) if you want every change copied to another place within seconds.
 
 ## Install
 
