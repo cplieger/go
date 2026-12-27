@@ -30,6 +30,9 @@ create table settings_sections(name text primary key, body text not null, tag te
 create table settings_secrets(section text not null, name text not null, binding int not null, text text, at int not null, primary key(section, name)) strict, without rowid;
 create table settings_changes(id integer primary key autoincrement, at int not null, who text not null, section text not null, fields text not null) strict;`
 
+// ErrConfig says that the program describes its sections in a way that cannot work.
+var ErrConfig = errors.New("settings: the configuration is wrong")
+
 // ErrStale says that somebody else has saved the section since the page was
 // loaded. Nothing was changed.
 var ErrStale = errors.New("settings: this was saved elsewhere in the meantime")
@@ -73,11 +76,11 @@ func New(s *sealed.Sealer, sections ...Definition) (*Settings, error) {
 	var names []string
 	for _, d := range sections {
 		if err := d.bind(s); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 		}
 		n := d.about().name
 		if slices.Contains(names, n) {
-			return nil, fmt.Errorf("settings: two sections are named %q", n)
+			return nil, fmt.Errorf("%w: two sections are named %q", ErrConfig, n)
 		}
 		names = append(names, n)
 	}

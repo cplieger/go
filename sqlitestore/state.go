@@ -40,7 +40,7 @@ type State struct {
 	// Bytes is the size of the data with what is still in the log, FreeBytes what
 	// of it is unused and will be used again, LogBytes the size of the log.
 	Bytes, FreeBytes, LogBytes int64
-	// MaxBytes is the limit, 0 without one.
+	// MaxBytes is the limit, or [NoLimit].
 	MaxBytes int64
 	// DiskBytes is the room left on the disk.
 	DiskBytes int64
@@ -120,7 +120,10 @@ func (d *DB) asStore(ctx context.Context, do func(*conn) error) error {
 	}
 }
 
-// Limit sets how large the file may grow, 0 for no limit. A save beyond it is
+// NoLimit lets a file grow as far as the disk does, for [DB.Limit].
+const NoLimit = 0
+
+// Limit sets how large the file may grow, or [NoLimit]. A save beyond it is
 // [ErrFull] and saves nothing. The file keeps no limit, so the app sets it after
 // every opening. One below the present size stops growth where it is.
 func (d *DB) Limit(ctx context.Context, bytes int64) error {

@@ -123,7 +123,7 @@ func (l *listener) signal() {
 	}
 }
 
-func (l *listener) run(do func([]Change), log *slog.Logger) {
+func (l *listener) run(do func([]Change), log func() *slog.Logger) {
 	defer close(l.done)
 	for range l.wake {
 		l.mu.Lock()
@@ -139,10 +139,10 @@ func (l *listener) run(do func([]Change), log *slog.Logger) {
 	}
 }
 
-func call(do func([]Change), c []Change, log *slog.Logger) {
+func call(do func([]Change), c []Change, log func() *slog.Logger) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Error("sqlitestore.listener.panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			log().Error("sqlitestore.listener.panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 		}
 	}()
 	do(c)

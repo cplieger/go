@@ -10,11 +10,11 @@ backups, err := backup.New(backup.Config{
     Open:  func() *sqlitestore.Set { return app.store() },
     App:   "notes",
     Dir:   "/data/backups",
-    Keep:  map[string]backup.Keep{"archive": {Nightly: 2, ByHand: 2}},
+    Keep:  map[string]backup.Keep{"archive": {Nightly: 2, ByHand: 2, ByKey: backup.None}},
 })
 ```
 
-A file that `Keep` does not name keeps 7 nightly backups, 7 by hand and 3 by an API key. A file that it names keeps exactly what it says, and 0 is none.
+A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
 
 The package has no clock. Your own schedule asks it when the next backup is due:
 

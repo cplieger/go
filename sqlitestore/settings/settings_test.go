@@ -63,7 +63,7 @@ type app struct {
 
 const connections = "create table connections(id text primary key, url text not null, binding int not null, token text) strict, without rowid; create view seen as select * from connections"
 
-func newApp(t *testing.T, seal *sealed.Sealer) *app {
+func newApp(t testing.TB, seal *sealed.Sealer) *app {
 	t.Helper()
 	a := &app{
 		mail:  &settings.Section[mail]{Name: "mail", Default: defaultMail, Check: checkMail, Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port"}}}},
@@ -81,7 +81,7 @@ func newApp(t *testing.T, seal *sealed.Sealer) *app {
 	return a
 }
 
-func (a *app) use(t *testing.T, set *sqlitestore.Set, err error) {
+func (a *app) use(t testing.TB, set *sqlitestore.Set, err error) {
 	t.Helper()
 	if err == nil {
 		a.set = set
@@ -136,6 +136,13 @@ func password(t *testing.T, a *app) (string, settings.SecretState) {
 		t.Fatal(err)
 	}
 	return text.Reveal(), state
+}
+
+func replaced(s, old, now string) string {
+	if old == "" {
+		return s
+	}
+	return strings.Replace(s, old, now, 1)
 }
 
 func withPassword(tag, host, pass string) settings.Input[mail] {
@@ -786,8 +793,8 @@ func TestNew_refuses(t *testing.T) {
 		"a secret for nothing":        &settings.Section[mail]{Name: "a", Default: defaultMail, Secrets: []settings.Secret{{Name: "p", For: []string{"nobody"}}}},
 		"a default that is not right": &settings.Section[mail]{Name: "a", Check: checkMail},
 	} {
-		if _, err := settings.New(seal, s); err == nil {
-			t.Errorf("New() took %s", name)
+		if _, err := settings.New(seal, s); !errors.Is(err, settings.ErrConfig) {
+			t.Errorf("New() with %s: error = %v, want %v", name, err, settings.ErrConfig)
 		}
 	}
 	one := &settings.Section[mail]{Name: "a", Default: defaultMail}

@@ -48,7 +48,7 @@ func TestLimit_stopsGrowth(t *testing.T) {
 	if err := add(d, "small"); err != nil {
 		t.Errorf("a small save after a refused one: %v", err)
 	}
-	if err := d.Limit(t.Context(), 0); err != nil {
+	if err := d.Limit(t.Context(), sqlitestore.NoLimit); err != nil {
 		t.Fatal(err)
 	}
 	if err := add(d, long); err != nil {

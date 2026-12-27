@@ -311,28 +311,28 @@ func (s *Section[T]) kept(before, after string, have map[string]SecretState, tod
 // bind looks at the section when the app starts.
 func (s *Section[T]) bind(seal *sealed.Sealer) error {
 	if !goodName(s.Name) {
-		return fmt.Errorf("settings: %q is no name for a section: lower case letters, digits and _", s.Name)
+		return fmt.Errorf("%q is no name for a section: lower case letters, digits and _", s.Name)
 	}
 	if len(s.Secrets) > 0 && seal == nil {
-		return fmt.Errorf("settings: the section %q has secrets and there is no sealer", s.Name)
+		return fmt.Errorf("the section %q has secrets and there is no sealer", s.Name)
 	}
 	s.seal = seal
 	v := s.fresh()
 	fields, err := fieldsOf(v)
 	if err != nil {
-		return fmt.Errorf("settings: section %q: %w", s.Name, err)
+		return fmt.Errorf("section %q: %w", s.Name, err)
 	}
 	for i, x := range s.Secrets {
 		if slices.ContainsFunc(s.Secrets[:i], func(o Secret) bool { return o.Name == x.Name }) {
-			return fmt.Errorf("settings: section %q has two secrets %q", s.Name, x.Name)
+			return fmt.Errorf("section %q has two secrets %q", s.Name, x.Name)
 		}
 		if err := x.fits(fields); err != nil {
-			return fmt.Errorf("settings: section %q: %w", s.Name, err)
+			return fmt.Errorf("section %q: %w", s.Name, err)
 		}
 	}
 	// Else nobody could save another field before this one is right.
 	if bad := s.check(v); len(bad) > 0 {
-		return fmt.Errorf("settings: section %q: Check refuses the default: %s", s.Name, paths(bad))
+		return fmt.Errorf("section %q: Check refuses the default: %s", s.Name, paths(bad))
 	}
 	return nil
 }

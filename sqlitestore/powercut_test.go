@@ -552,6 +552,9 @@ func TestPowerCut_create(t *testing.T) {
 			}
 			return s.Close(context.Background())
 		}
+		if past, e := sqlitestore.Earlier(version(dir, 1)); e != nil || len(past) > 0 {
+			return errors.Join(err, e, fmt.Errorf("before a birth there was %v", past))
+		}
 		return err
 	}
 	judge(t, r, check)
@@ -772,6 +775,11 @@ func failing(t *testing.T, job, fault, lasts string) {
 		runs++
 		rnd := rand.New(rand.NewPCG(uint64(nth), 3))
 		moments := []int{r.last, r.hit, r.hit + 1}
+		// What the program does next is where a failure it has heard of goes wrong.
+		const next = 3
+		after := slices.DeleteFunc(slices.Clone(r.marks), func(m int) bool { return m <= r.hit })
+		slices.Sort(after)
+		moments = append(moments, after[:min(next, len(after))]...)
 		for range max(1, *powercut/4) {
 			moments = append(moments, r.hit+rnd.IntN(r.last-r.hit+1))
 		}
