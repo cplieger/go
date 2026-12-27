@@ -268,7 +268,8 @@ func markIn(f io.ReaderAt) (int64, error) {
 // freshLog writes what the log holds once more and syncs it. After a failed
 // sync the system can show bytes that never reached the disk, and SQLite would
 // take them for saved.
-func freshLog(p string) error {
+func freshLog(db string) error {
+	p := walOf(db)
 	st, err := os.Stat(p)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && st.Size() == 0 { // that it is empty has to be certain too
 		return emptyLog(p)
@@ -291,6 +292,34 @@ func freshLog(p string) error {
 		}
 	}
 	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
+}
+
+// dropLog is for a file with the mark 0, which holds everything. What lies beside it
+// is of another one, as when a person has copied a backup over the file of an app
+// that was cut off, or is left of an end whose last sync failed. Then the disk may
+// not have that mark yet, and without the log its old one would mean a loss: so the
+// first page is written once more before.
+func dropLog(db string) error {
+	st, err := os.Stat(walOf(db))
+	if err == nil && st.Size() > 0 {
+		err = headAgain(db)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return plain(err)
+	}
+	return emptyLog(walOf(db))
+}
+
+func headAgain(db string) error {
+	f, err := os.OpenFile(db, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	b := make([]byte, headerSize)
+	if _, err = f.ReadAt(b, 0); err == nil {
+		_, err = f.WriteAt(b, 0)
+	}
+	return errors.Join(err, f.Sync(), f.Close())
 }
 
 // emptyLog puts an empty log in the place of what is there.

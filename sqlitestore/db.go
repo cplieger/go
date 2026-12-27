@@ -17,7 +17,7 @@ import (
 // DB is one open file: one save at a time, several reads beside it.
 type DB struct {
 	name, path, dir string
-	log             *slog.Logger
+	log             func() *slog.Logger
 
 	turn    chan struct{} // held by the one that saves
 	w       *conn
@@ -62,19 +62,17 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	}
 	log := freshLog
 	if mark == 0 {
-		// The file holds everything. What lies beside it is of another one, as when a
-		// person has copied a backup over the file of an app that was cut off.
-		log = emptyLog
+		log = dropLog
 	}
 	err = inOrder(
-		func() error { return log(walOf(p)) },
+		func() error { return log(p) },
 		func() error { return remove(shmOf(p)) },
 		func() error { return syncPath(s.c.Dir) },
 	)
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.Logger, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -183,13 +181,17 @@ func (d *DB) failure() error {
 // rest on.
 func (d *DB) fail(cause error) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.failed == nil {
+	first := d.failed == nil
+	if first {
 		d.failed = fmt.Errorf("%w: %w", ErrUnknown, cause)
 		close(d.stopped)
-		d.log.Error("sqlitestore.save.unknown", "file", d.name, "error", cause)
 	}
-	return d.failed
+	failed := d.failed
+	d.mu.Unlock()
+	if first { // the app's logger may ask the store
+		d.log().Error("sqlitestore.save.unknown", "file", d.name, "error", cause)
+	}
+	return failed
 }
 
 // Stopped is closed when nobody knows how a save ended. Every save and read is
@@ -229,7 +231,7 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 				}
 			})
 			if took > longSave {
-				d.log.Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds())
+				d.log().Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds())
 			}
 		}()
 		err = d.save(ctx, fn)
@@ -322,7 +324,7 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		_ = tx.end()
 		r.app.Store(false)
 		if err := r.do(context.Background(), "rollback"); err != nil && code(err) != lib.SQLITE_ERROR {
-			d.log.Warn("sqlitestore.read.end_failed", "file", d.name, "error", err)
+			d.log().Warn("sqlitestore.read.end_failed", "file", d.name, "error", err)
 		}
 		d.readers <- r
 	}()

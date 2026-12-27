@@ -30,9 +30,12 @@ type Config struct {
 	// first start after that, those of an update also at the next change. The zero
 	// value is 30 days.
 	KeepOld time.Duration
-	// Logger takes warnings and the steps of an update. Nil is slog.Default().
+	// Logger takes warnings and the steps of an update. Nil is what slog.Default()
+	// is at that moment.
 	Logger *slog.Logger
 }
+
+func (c *Config) log() *slog.Logger { return cmp.Or(c.Logger, slog.Default()) }
 
 // File is one SQLite file of an app.
 type File struct {
@@ -71,9 +74,6 @@ const (
 
 // take checks the folder and locks it, and undoes a change that was cut short.
 func take(ctx context.Context, c Config, birth bool) (*Set, error) {
-	if c.Logger == nil {
-		c.Logger = slog.Default()
-	}
 	if err := c.valid(); err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 		return nil, plain(err)
 	}
 	if reach != nil {
-		c.Logger.Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
+		c.log().Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
 	}
 	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
@@ -123,17 +123,17 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 // is closed, so there is nothing to do about an error.
 func (s *Set) release() {
 	if err := s.lease.Close(); err != nil {
-		s.c.Logger.Warn("sqlitestore.lock.close_failed", "error", plain(err))
+		s.c.log().Warn("sqlitestore.lock.close_failed", "error", plain(err))
 	}
 }
 
 func (c *Config) valid() error {
 	if !filepath.IsAbs(c.Dir) || len(c.Files) == 0 {
-		return errors.New("sqlitestore: a store needs an absolute folder and at least one file")
+		return fmt.Errorf("%w: a store needs an absolute folder and at least one file", ErrConfig)
 	}
 	for i, f := range c.Files {
 		if f.Name == "" || strings.Trim(strings.ToLower(f.Name), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
-			return fmt.Errorf("sqlitestore: file %d has no name of its own, of letters, digits, - and _", i+1)
+			return fmt.Errorf("%w: file %d has no name of its own, of letters, digits, - and _", ErrConfig, i+1)
 		}
 		if err := f.valid(); err != nil {
 			return err
@@ -145,10 +145,10 @@ func (c *Config) valid() error {
 func (f *File) valid() error {
 	for i, p := range f.Parts {
 		if p.Name == "" || slices.Contains(f.Gone, p.Name) || slices.ContainsFunc(f.Parts[:i], func(o Part) bool { return o.Name == p.Name }) {
-			return fmt.Errorf("sqlitestore: part %d of %q has no name of its own", i+1, f.Name)
+			return fmt.Errorf("%w: part %d of %q has no name of its own", ErrConfig, i+1, f.Name)
 		}
 		if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
-			return fmt.Errorf("sqlitestore: a secret is named table.column, not %q", p.Secret[i])
+			return fmt.Errorf("%w: a secret is named table.column, not %q", ErrConfig, p.Secret[i])
 		}
 	}
 	return nil
@@ -173,11 +173,7 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 	for i, f := range c.Files {
 		files[i] = changed{Name: f.Name, New: true}
 	}
-	err = s.change(change{By: byUpdate, Files: files}, func() error { return s.build(ctx, files) })
-	if err == nil {
-		// There is nothing to go back to before a birth.
-		err = removeAll(s.in(pastName))
-	}
+	err = s.change(change{By: byBirth, Files: files}, func() error { return s.build(ctx, files) })
 	if err == nil {
 		err = s.openAll(ctx)
 	}
@@ -253,7 +249,7 @@ func (s *Set) update(ctx context.Context) error {
 			return fmt.Errorf("sqlitestore: nothing is updated because of %q: %w", name, err)
 		}
 	}
-	s.c.Logger.Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
+	s.c.log().Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
 	if err := inOrder(
 		func() error { return s.makeRoom(ctx, files) },
 		func() error {
@@ -262,7 +258,7 @@ func (s *Set) update(ctx context.Context) error {
 	); err != nil {
 		return err
 	}
-	s.c.Logger.Info("sqlitestore.update.done", "version", s.c.Version)
+	s.c.log().Info("sqlitestore.update.done", "version", s.c.Version)
 	return s.openAll(ctx)
 }
 

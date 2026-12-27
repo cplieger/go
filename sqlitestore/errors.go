@@ -14,6 +14,9 @@ import (
 // Errors of opening a store. No text of this package holds a path or a stored
 // value.
 var (
+	// ErrConfig: the program names its files, parts or secrets in a way that cannot
+	// work. No person can help there.
+	ErrConfig = errors.New("sqlitestore: the configuration is wrong")
 	// ErrLocked: another program has the store open.
 	ErrLocked = errors.New("sqlitestore: another program has this store open")
 	// ErrNetworkFolder: the folder lies on NFS or SMB, where SQLite's log does
