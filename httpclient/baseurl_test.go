@@ -1,6 +1,7 @@
 package httpclient_test
 
 import (
+	"cmp"
 	"errors"
 	"net/netip"
 	"net/url"
@@ -24,7 +25,7 @@ func TestParseBaseURL(t *testing.T) {
 		"http://[fe80::1%25eth0]:8989":         "http://[fe80::1%25eth0]:8989",
 		"https://nas.example/a%20b":            "https://nas.example/a%20b",
 		"https://nas.example/npm/%40scope":     "https://nas.example/npm/%40scope",
-		"https://nas.example/a{b}/":            "https://nas.example/a%7Bb%7D",
+		"https://nas.example/a%7Bb%7D/":        "https://nas.example/a%7Bb%7D",
 		"https://xn--bcher-kva.example/Sonarr": "https://xn--bcher-kva.example/Sonarr",
 	} {
 		got, err := httpclient.ParseBaseURL(in, httpclient.AllowPlaintext())
@@ -86,6 +87,8 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 		"https://secret.example/%2e%2e/a":   httpclient.BaseURLPath,
 		"https://secret.example/a%2Fb":      httpclient.BaseURLPath,
 		"https://secret.example/a%2Fb{":     httpclient.BaseURLPath,
+		"https://secret.example/%40a{":      httpclient.BaseURLPath,
+		"https://secret.example/a{b}":       httpclient.BaseURLPath,
 		`https://secret.example/a\b`:        httpclient.BaseURLPath,
 	} {
 		got, err := httpclient.ParseBaseURL(in)
@@ -100,10 +103,14 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 	}
 }
 
+func portOf(u *url.URL) string {
+	return cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
+}
+
 // FuzzParseBaseURL holds that an address it takes is one a request can be made
 // of, in one form, at the place the setting names.
 func FuzzParseBaseURL(f *testing.F) {
-	for _, s := range []string{"https://nas.example/a", "http://[::1]:80/", "https://a/%41", "https://a:1/@b/c@d", "https://A.b:0443//", "https://a/b%2Fc{", "http://[::FFFF:1.2.3.4]"} {
+	for _, s := range []string{"https://nas.example/a", "http://[::1]:80/", "https://a/%41", "https://a:1/@b/c@d", "https://A.b:0443//", "https://a/b%2Fc{", "https://a/%40b{", "http://[::FFFF:1.2.3.4]"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -132,8 +139,8 @@ func FuzzParseBaseURL(f *testing.F) {
 		} else if !strings.EqualFold(sent.Hostname(), base.Hostname()) {
 			t.Fatalf("ParseBaseURL(%q) leads to %s", raw, base)
 		}
-		if strings.TrimSuffix(sent.Path, "/") != base.Path || sent.Port() != base.Port() && base.Port() != "" {
-			t.Fatalf("ParseBaseURL(%q) = %s, another path or port", raw, base)
+		if strings.TrimSuffix(sent.Path, "/") != base.Path || sent.Scheme != base.Scheme || portOf(sent) != portOf(base) {
+			t.Fatalf("ParseBaseURL(%q) = %s, another path, scheme or port", raw, base)
 		}
 	})
 }

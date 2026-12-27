@@ -30,19 +30,20 @@ const (
 	BaseURLPort BaseURLReason = "port"
 	// BaseURLQuery is a query or a fragment, an empty one included.
 	BaseURLQuery BaseURLReason = "query"
-	// BaseURLPath is a path with a dot segment, an encoded slash or an empty part.
+	// BaseURLPath is a path with a dot segment, an encoded slash, an empty part or
+	// a character that has to be escaped.
 	BaseURLPath BaseURLReason = "path"
 )
 
 var baseURLText = map[BaseURLReason]string{
-	BaseURLMalformed: "write it in full, such as https://nas.example:8989/sonarr, without spaces",
-	BaseURLScheme:    "it has to begin with https:// or http://",
+	BaseURLMalformed: "write it in full, such as https://nas.example:8989/sonarr, in plain letters and without spaces, and an IPv6 address in brackets",
+	BaseURLScheme:    "it has to begin with https://, or with http:// where the app allows that",
 	BaseURLPlaintext: "it has to begin with https://, since http sends everything unencrypted",
 	BaseURLUserInfo:  "move the user name and password out of the address, to their own setting, and write any other @ as %40",
 	BaseURLHost:      "its host has to be a name or an IP address",
 	BaseURLPort:      "its port has to be a number from 1 to 65535",
 	BaseURLQuery:     "it must not hold a ? or a #",
-	BaseURLPath:      "its path must not hold .., a double slash or an encoded slash",
+	BaseURLPath:      "its path must not hold .., a double slash, an encoded slash or a character such as { that has to be escaped",
 }
 
 // BaseURLError is [ParseBaseURL]'s error, always as the pointer. Its text says
@@ -66,7 +67,10 @@ func AllowPlaintext() BaseURLOption { return func(r *baseURLRules) { r.plaintext
 // joins its paths. One address comes back in one form: the scheme and the host in
 // lowercase, no port where the scheme means it anyway, and no slash at the end, so
 // https://NAS.example:443/ is https://nas.example. A path stays, such as /sonarr.
-// Join with [url.URL.JoinPath]. The error is a *[BaseURLError].
+// The error is a *[BaseURLError].
+//
+// Join with [url.URL.JoinPath] and hand the String of that to http.NewRequest: the
+// joined URL itself has no slash before its path where the setting had no path.
 //
 // It does not look where the address leads. For one that a stranger can set, use
 // the ssrf module.
@@ -108,14 +112,11 @@ func parseBaseURL(raw string, rules baseURLRules) (*url.URL, BaseURLReason) {
 	if !ok {
 		return nil, BaseURLHost
 	}
-	// The path is judged as it is written, since EscapedPath makes a slash of %2F
-	// where another character needs escaping.
-	_, written, _ := strings.Cut(strings.TrimPrefix(raw[len(u.Scheme):], "://"), "/")
-	written = strings.TrimSuffix("/"+written, "/")
-	if strings.Contains(written+"/", "//") || urlform.CheckSegments(written) != "" {
-		return nil, BaseURLPath
+	path := strings.TrimSuffix(u.EscapedPath(), "/")
+	if strings.Contains(path+"/", "//") || urlform.CheckSegments(path) != "" || !strings.HasSuffix(raw, u.EscapedPath()) {
+		return nil, BaseURLPath // the last where Go escapes the path anew, which makes a slash of %2F
 	}
-	if u, err = url.Parse(origin.String() + strings.TrimSuffix(u.EscapedPath(), "/")); err != nil {
+	if u, err = url.Parse(origin.String() + path); err != nil {
 		return nil, BaseURLMalformed
 	}
 	return u, ""

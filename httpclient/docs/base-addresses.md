@@ -19,7 +19,7 @@ These spellings of one address come back the same, so you can store and compare 
 - One slash at the end is dropped. `https://nas.example/` and `https://nas.example` are one address.
 - An IPv6 address is written as a browser writes it.
 
-The path stays as it is written, apart from its last slash. `JoinPath` resolves `..`, so look at a part that comes from outside with `urlform.CheckSegments` before you join it.
+The path stays as it is written, apart from its last slash. Hand `String()` of the joined address to `http.NewRequest`, as above, and not the `*url.URL`: where the setting had no path, its path has no slash in front. `JoinPath` resolves `..`, so look at a part that comes from outside with `urlform.CheckSegments` before you join it.
 
 ## What is refused
 
@@ -27,14 +27,14 @@ The error is a `*BaseURLError`. Its text says what to change and never holds the
 
 | `Reason` | The setting |
 | --- | --- |
-| `malformed` | is no full address, such as `nas.example` without `https://`, or holds a space, a line break or a letter outside ASCII |
+| `malformed` | is no full address, such as `nas.example` without `https://`, or holds a space, a line break or a letter outside ASCII. An IPv6 address without brackets and a port that is no number read so too |
 | `scheme` | has a scheme other than `https` and `http`, as `sonarr:8989` has |
 | `plaintext` | begins with `http://`, and you did not pass `AllowPlaintext` |
 | `user_info` | holds an `@`. Ask for a user name and a password in their own setting, and send them in a header. An `@` in a path is written as `%40` |
 | `host` | has a host that is neither a name nor an IP address, or one with a dot at its end. A name with an underscore, such as `my_sonarr`, is fine |
 | `port` | has a port outside 1 to 65535, an empty one or one with a zero in front |
 | `query` | holds a `?` or a `#` |
-| `path` | has a path with `..`, a double slash or an encoded slash |
+| `path` | has a path with `..`, a double slash, an encoded slash or a character such as `{` that has to be escaped |
 
 A password can hold a `/`, a `?` or a `#`. The address then looks as if its host were the user name, and a request would go there. That is why every `@` counts, wherever it stands.
 
