@@ -32,6 +32,10 @@ type ClientResolution struct {
 	// Forwarded, X-Forwarded-For or X-Real-IP field holding a non-empty list
 	// element, which was ignored.
 	UntrustedForwarding bool
+	// ForwardingSeen reports that the request carried a header a proxy writes,
+	// an empty one too, whoever sent it. A caller is direct only without one,
+	// such as the first caller of an app that has no account yet.
+	ForwardingSeen bool
 	// IgnoredPublic reports that such an ignored header named a public
 	// address, as ssrf.IsPublicAddr judges one.
 	IgnoredPublic bool
@@ -57,7 +61,7 @@ func ResolveClient(r *http.Request, trusted ...netip.Prefix) ClientResolution {
 		// never matches, untrusted.
 		peer = peer.Unmap()
 	}
-	res := ClientResolution{IP: peer, Peer: peer, PeerTrusted: inTrusted(peer, trusted)}
+	res := ClientResolution{IP: peer, Peer: peer, PeerTrusted: inTrusted(peer, trusted), ForwardingSeen: hasAny(r.Header, forwardingHeaders)}
 	fwd := parseForwarding(r.Header)
 	if !res.PeerTrusted {
 		res.UntrustedForwarding, res.IgnoredPublic = fwd.present(), fwd.public()
@@ -325,11 +329,12 @@ func obfuscated(s string) bool {
 }
 
 // ParseCIDRs parses trusted reverse-proxy entries into the prefix set
-// ResolveClient, ClientIP and WithClientIP take. An entry names one address, a
-// bare IP or a /32 or /128 CIDR, an IPv4-mapped one read as its IPv4 address; a
-// range is refused, so a container network's subnet is never trusted. Entries
-// are trimmed and a blank one is skipped but keeps its index. invalidIndexes
-// holds the zero-based indexes of refused entries, a zoned address included,
+// ResolveClient, ClientIP and WithClientIP take. An entry is an address or a
+// network, an IPv4-mapped one read as IPv4. Every machine in a network can then
+// name any client, the network's gateway included, which Docker shows for a
+// client of a published port: NewTrustedProxies leaves it out. Entries are
+// trimmed and a blank one is skipped but keeps its index. invalidIndexes holds
+// the zero-based indexes of refused entries, a zoned address and a /0 included,
 // ascending, never their text. An empty set trusts nothing.
 func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalidIndexes []int) {
 	for i, e := range entries {
@@ -358,8 +363,5 @@ func parseTrustedPrefix(s string) (netip.Prefix, bool) {
 	if ip := p.Addr(); ip.Is4In6() && p.Bits() >= 96 {
 		p = netip.PrefixFrom(ip.Unmap(), p.Bits()-96)
 	}
-	if !p.IsSingleIP() {
-		return netip.Prefix{}, false
-	}
-	return p, true
+	return p.Masked(), p.Bits() > 0 // a /0 names nobody
 }

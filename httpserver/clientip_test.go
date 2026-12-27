@@ -342,6 +342,7 @@ func TestResolveClientReportsProvenance(t *testing.T) {
 				Forwarded:           tc.forwarded,
 				UntrustedForwarding: tc.untrusted,
 				IgnoredPublic:       tc.pub,
+				ForwardingSeen:      len(tc.request().Header) > 0,
 			}
 			if got := httpserver.ResolveClient(tc.request(), provenanceTrusted...); got != want {
 				t.Errorf("ResolveClient = %+v, want %+v", got, want)
@@ -359,10 +360,40 @@ func TestResolveClientWithNoTrustedSetIgnoresEveryHeader(t *testing.T) {
 		IP:                  netip.MustParseAddr("10.0.0.1"),
 		Peer:                netip.MustParseAddr("10.0.0.1"),
 		UntrustedForwarding: true,
+		ForwardingSeen:      true,
 		IgnoredPublic:       true,
 	}
 	if got := httpserver.ResolveClient(r); got != want {
 		t.Errorf("ResolveClient = %+v, want %+v", got, want)
+	}
+}
+
+// A caller is direct only without any header a proxy writes, an empty one too,
+// from a trusted peer as from another.
+func TestResolveClientSeesEveryForwardingHeader(t *testing.T) {
+	t.Parallel()
+	trusted := netip.MustParsePrefix("10.0.0.1/32")
+	seen := func(peer string, h http.Header) bool {
+		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		r.RemoteAddr, r.Header = peer, h
+		return httpserver.ResolveClient(r, trusted).ForwardingSeen
+	}
+	for _, peer := range []string{"10.0.0.1:4000", "192.0.2.7:4000"} {
+		for _, name := range []string{
+			"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port", "X-Forwarded-Proto", "X-Real-IP", "Via",
+			"CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "Fastly-Client-IP",
+		} {
+			for _, value := range []string{"", "x"} {
+				h := http.Header{}
+				h.Set(name, value)
+				if !seen(peer, h) {
+					t.Errorf("%s: %q from %s is not seen", name, value, peer)
+				}
+			}
+		}
+		if h := (http.Header{"Origin": {"https://a.example"}, "Sec-Fetch-Site": {"same-origin"}, "User-Agent": {"x"}}); seen(peer, h) {
+			t.Errorf("a browser's own headers from %s count as a proxy's", peer)
+		}
 	}
 }
 
@@ -522,6 +553,7 @@ func TestResolveClientAgreesWithItsParse(t *testing.T) {
 			t.Parallel()
 			r := tc.request()
 			want := derivedResolution(tc.remote, httpserver.ParseForwarding(r.Header), provenanceTrusted)
+			want.ForwardingSeen = len(r.Header) > 0
 			if got := httpserver.ResolveClient(r, provenanceTrusted...); got != want {
 				t.Errorf("ResolveClient = %+v, derived from its parse %+v", got, want)
 			}
@@ -637,11 +669,11 @@ func TestResolveClientTreatsAnOverCapFieldAsInvalid(t *testing.T) {
 	const trustedPeer, untrustedPeer = "10.0.0.1:4000", "192.168.1.50:4000"
 	a := netip.MustParseAddr
 	forwardedFrom := func(client netip.Addr) httpserver.ClientResolution {
-		return httpserver.ClientResolution{IP: client, Peer: a("10.0.0.1"), PeerTrusted: true, Forwarded: true}
+		return httpserver.ClientResolution{IP: client, Peer: a("10.0.0.1"), PeerTrusted: true, Forwarded: true, ForwardingSeen: true}
 	}
-	peerOnly := httpserver.ClientResolution{IP: a("10.0.0.1"), Peer: a("10.0.0.1"), PeerTrusted: true}
+	peerOnly := httpserver.ClientResolution{IP: a("10.0.0.1"), Peer: a("10.0.0.1"), PeerTrusted: true, ForwardingSeen: true}
 	ignored := func(public bool) httpserver.ClientResolution {
-		return httpserver.ClientResolution{IP: a("192.168.1.50"), Peer: a("192.168.1.50"), UntrustedForwarding: true, IgnoredPublic: public}
+		return httpserver.ClientResolution{IP: a("192.168.1.50"), Peer: a("192.168.1.50"), UntrustedForwarding: true, ForwardingSeen: true, IgnoredPublic: public}
 	}
 	hops := func(n int) string { return "9.9.9.9, " + repeatList("10.0.0.2", n-1) }
 	cases := []struct {

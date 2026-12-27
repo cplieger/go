@@ -29,20 +29,22 @@ func TestParseCIDRs(t *testing.T) {
 		{"an IPv4-mapped single-address prefix is unmapped", []string{"::ffff:10.0.0.1/128"}, []netip.Prefix{p("10.0.0.1/32")}, nil},
 		{"an IPv4-mapped address is unmapped", []string{"::ffff:192.0.2.1"}, []netip.Prefix{p("192.0.2.1/32")}, nil},
 		{
-			// A range names more than one address, so a container network's
-			// subnet is never trusted; the refusal is by index like any other.
-			"a range is refused by index",
+			"a network is kept, its host bits cut",
 			[]string{"10.0.0.0/8", "10.0.0.1", "2001:db8::/32", "10.1.2.3/31", "2001:db8::1/127"},
-			[]netip.Prefix{p("10.0.0.1/32")},
-			[]int{0, 2, 3, 4},
+			[]netip.Prefix{p("10.0.0.0/8"), p("10.0.0.1/32"), p("2001:db8::/32"), p("10.1.2.2/31"), p("2001:db8::/127")},
+			nil,
 		},
 		{
-			// The mapped rewrite runs first, so a mapped range is refused as
-			// the IPv4 range it names.
-			"an IPv4-mapped range is refused by index",
-			[]string{"::ffff:10.0.0.0/104", "::ffff:0.0.0.0/96", "::ffff:10.0.0.1/128"},
+			"an IPv4-mapped network is the IPv4 network it names",
+			[]string{"::ffff:10.0.0.0/104", "::ffff:10.0.0.1/128"},
+			[]netip.Prefix{p("10.0.0.0/8"), p("10.0.0.1/32")},
+			nil,
+		},
+		{
+			"an entry that names everybody is refused by index",
+			[]string{"0.0.0.0/0", "10.0.0.1", "::/0", "::ffff:0.0.0.0/96"},
 			[]netip.Prefix{p("10.0.0.1/32")},
-			[]int{0, 1},
+			[]int{0, 2, 3},
 		},
 		{"surrounding whitespace is trimmed", []string{"  10.0.0.1/32\t"}, []netip.Prefix{p("10.0.0.1/32")}, nil},
 		{

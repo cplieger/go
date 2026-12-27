@@ -44,19 +44,20 @@ The answer is a `ClientResolution`:
 | `Peer` | The socket peer, unmapped unless it carries a zone, or the zero address when `r.RemoteAddr` is not an IP |
 | `PeerTrusted` | The peer is inside the trusted set, whether or not it forwarded a client. `Forwarded` implies it and `UntrustedForwarding` excludes it |
 | `Forwarded` | `IP` came from `X-Forwarded-For` sent by a trusted peer. When false, `IP` is the peer |
+| `ForwardingSeen` | The request carried a header a proxy writes, an empty one too, whoever sent it: `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Proto`, `X-Real-IP`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `X-Client-IP` or `Fastly-Client-IP` |
 | `UntrustedForwarding` | A peer outside the trusted set sent a `Forwarded`, `X-Forwarded-For` or `X-Real-IP` holding at least one non-empty entry, which was ignored |
 | `IgnoredPublic` | One of those ignored headers named a public address, as `go/ssrf`'s `IsPublicAddr` judges one: globally routable unicast, so private (RFC 1918, RFC 4193), shared (RFC 6598), loopback, link-local and documentation addresses are not public |
 | `ForwardedHTTPS` | A trusted peer sent exactly one `X-Forwarded-Proto` field holding the one token `https`, in any ASCII case. A list such as `https, http`, a repeated field, an empty value or an untrusted peer reads as plain, and `Forwarded: proto=` is not read. A listed proxy must overwrite the client's field, as Caddy does, not append to it |
 
-Use it to decide whether a request is local. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` tells that proxy apart from a direct client, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
+Use it to decide whether a request is local. Take a caller for a direct one only when `ForwardingSeen` is false. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` tells that proxy apart from a direct client, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
 
 For `IgnoredPublic`, an `X-Forwarded-For` or `X-Real-IP` entry names an address even when quoted, bracketed or followed by a port. A `Forwarded` element counts only when it follows RFC 7239 exactly. Its `name=value` pairs are joined by `;` with no spaces, and each name appears once. A `for` value with a port or an IPv6 address must be in quotes.
 
 `ClientIP(r, trusted...)` returns `ResolveClient`'s `IP` as text, for a log line or a rate-limit key. An IPv4-mapped peer reads as its IPv4 address unless it carries a zone, which it keeps, and a `RemoteAddr` that is not an IP reads as `invalid IP`.
 
-`ParseCIDRs(entries)` turns an operator list of proxy addresses into that trusted set. Each entry names one address: a bare IP becomes a `/32` or `/128` prefix, a `/32` or `/128` CIDR is kept, and an IPv4-mapped entry becomes its IPv4 prefix. An entry naming more than one address, such as `10.0.0.0/8`, is refused, so a container network's subnet is never trusted. Blank entries are skipped. Refused and malformed entries, zoned addresses included, come back as their zero-based indexes into the list, ascending, so a strict caller can reject them and a lenient one can log the indexes and use the rest.
+`ParseCIDRs(entries)` turns an operator list of proxies into that trusted set. An entry is an address, such as `172.18.0.9`, or a network, such as `172.18.0.0/16`. An IPv4-mapped entry becomes its IPv4 prefix. Blank entries are skipped. Refused entries, a zoned address and `0.0.0.0/0` or `::/0` included, come back as their zero-based indexes into the list, ascending, so a strict caller can reject them and a lenient one can log the indexes and use the rest.
 
-An app on the [two-port listener](listener.md) keeps its trusted set in a `TrustedProxies`, which also refuses an entry equal to one of the host's default gateway addresses and re-checks every entry when the host's routes change; [Trusted proxies](listener.md#trusted-proxies) has the details.
+Tell your operator what a network opens: every machine in it can claim to be any visitor. That passes a limit for one address, so nothing but such a limit and your log may rest on the client address. A Docker network also holds its gateway, whose address Docker gives to some visitors of a published port. `ParseCIDRs` does not know the host and cannot leave it out. Use a `TrustedProxies` for that, as [Trusted proxies](listener.md#trusted-proxies) describes. It works on one port as well.
 
 ### Moving from v3
 
@@ -174,7 +175,7 @@ Wrap every route that changes state in it. It never checks a `GET`, so a route t
 
 `LoopbackRequest(r)` reports whether a request is local, by the same two cases as the exemption above. Either check failing refuses. It reads `r.RemoteAddr`, `r.Host` and the connection's local address that `http.Server` records, and nothing else, so forwarded headers never admit or refuse a request. A handler called without a server has no local address, so only the loopback case can pass there. The `Host` check accepts every spelling `CanonicalHost` collapses: `localhost` in any case, `127.0.0.0/8` and `::1`, with an optional port or trailing dot.
 
-`ProxiedRequest(h)` reports whether the headers show that a proxy forwarded the request or a browser sent it. The set is `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-Ip`, `Sec-Fetch-Site` and `Origin`. A missing header proves nothing. Use it directly when your app has its own admission chain and cannot take the middleware whole.
+`ProxiedRequest(h)` reports whether the headers show that a proxy forwarded the request or a browser sent it. The set is the headers of `ForwardingSeen`, empty ones too, and `Sec-Fetch-Site` and `Origin` with a value. A missing header proves nothing. Use it directly when your app has its own admission chain and cannot take the middleware whole.
 
 ### Why the middleware also checks forwarding headers
 

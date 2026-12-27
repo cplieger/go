@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"runtime"
@@ -237,39 +239,97 @@ func wholeUTCSecond(t time.Time) bool {
 	return !t.IsZero() && t.Location() == time.UTC && t.Nanosecond() == 0
 }
 
-func TestTrustedProxiesRefusesAGatewayEntry(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		entries   []string
-		gateways  []string
-		positions []int
-	}{
-		{name: "an IPv4 gateway", entries: []string{"10.0.0.5", "172.17.0.1"}, gateways: []string{"172.17.0.1"}, positions: []int{1}},
-		{name: "an IPv6 gateway", entries: []string{"fe80::1", "2001:db8::5"}, gateways: []string{"fe80::1"}, positions: []int{0}},
-		{name: "an IPv4-mapped gateway", entries: []string{"10.0.0.5", "::ffff:172.17.0.1"}, gateways: []string{"172.17.0.1"}, positions: []int{1}},
-		{name: "a gateway in CIDR form", entries: []string{"172.17.0.1/32", "", "10.0.0.5"}, gateways: []string{"172.17.0.1"}, positions: []int{0}},
-		{name: "a range and a gateway", entries: []string{"10.0.0.0/8", "172.17.0.1"}, gateways: []string{"172.17.0.1"}, positions: []int{0, 1}},
+// trusts asks the set as a request does: is this peer a trusted proxy?
+func (t *TrustedProxies) trusts(addr string) bool {
+	return inTrusted(netip.MustParseAddr(addr), t.Live())
+}
+
+func TestTrustedProxiesNetworkLeavesTheGatewaysOut(t *testing.T) {
+	gws := []netip.Addr{netip.MustParseAddr("172.18.0.1"), netip.MustParseAddr("fd00:1::1"), netip.MustParseAddr("172.18.255.255")}
+	entries := []string{"172.18.0.0/16", "fd00:1::/64", "::ffff:10.9.0.0/112", "192.0.2.7/30"}
+	tp, positions := newTrustedProxies(t.Context(), entries, trustOptions{src: staticRoutes(gws)})
+	if positions != nil || tp.Refused().Positions != nil {
+		t.Errorf("positions = %v, Refused() = %+v; want nothing refused", positions, tp.Refused())
+	}
+	for addr, want := range map[string]bool{
+		"172.18.0.0": true, "172.18.0.1": false, "172.18.0.2": true, "172.18.0.5": true, "172.18.128.0": true,
+		"172.18.255.254": true, "172.18.255.255": false, "172.17.255.255": false, "172.19.0.0": false,
+		"fd00:1::": true, "fd00:1::1": false, "fd00:1::2": true, "fd00:1::ffff:ffff:ffff:ffff": true, "fd00:1:0:1::": false,
+		"10.9.255.255": true, "10.10.0.0": false,
+		"192.0.2.4": true, "192.0.2.7": true, "192.0.2.3": false, "192.0.2.8": false,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var gws []netip.Addr
-			for _, g := range tc.gateways {
-				gws = append(gws, netip.MustParseAddr(g))
-			}
-			tp, positions := newTrustedProxies(t.Context(), tc.entries, trustOptions{src: staticRoutes(gws)})
-			if !slices.Equal(positions, tc.positions) {
-				t.Errorf("positions = %v, want %v", positions, tc.positions)
-			}
-			if live := tp.Live(); len(live) != 0 {
-				t.Errorf("Live() = %v, want empty", live)
-			}
-			r := tp.Refused()
-			if !slices.Equal(r.Positions, tc.positions) || !wholeUTCSecond(r.RefusedSince) {
-				t.Errorf("Refused() = %+v, want positions %v since a whole UTC second", r, tc.positions)
-			}
-			if r.RoutesUnreadable || !r.UnreadableSince.IsZero() {
-				t.Errorf("Refused() = %+v, want the routes readable", r)
-			}
-		})
+		if got := tp.trusts(addr); got != want {
+			t.Errorf("%s trusted = %v, want %v", addr, got, want)
+		}
+	}
+}
+
+// Two visitors behind a proxy with no fixed address are told apart, and one who
+// comes around it, under the gateway's address, cannot name another.
+func TestTrustedProxiesNetworkTellsVisitorsApart(t *testing.T) {
+	tp, _ := newTrustedProxies(t.Context(), []string{"172.18.0.0/16"}, trustOptions{src: staticRoutes([]netip.Addr{netip.MustParseAddr("172.18.0.1")})})
+	for _, tc := range []struct{ peer, forwarded, want string }{
+		{"172.18.0.9:4000", "198.51.100.7", "198.51.100.7"},
+		{"172.18.0.9:4001", "198.51.100.8", "198.51.100.8"},
+		{"172.18.0.1:4002", "198.51.100.7", "172.18.0.1"},
+		{"172.18.0.9:4003", "198.51.100.7, 172.18.0.1", "172.18.0.1"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		r.RemoteAddr = tc.peer
+		r.Header.Set("X-Forwarded-For", tc.forwarded)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		res := ResolveClient(r, tp.Live()...)
+		if res.IP.String() != tc.want {
+			t.Errorf("a peer %s naming %q is %s, want %s", tc.peer, tc.forwarded, res.IP, tc.want)
+		}
+		if want := strings.HasPrefix(tc.peer, "172.18.0.9"); res.ForwardedHTTPS != want {
+			t.Errorf("a peer %s saying https is believed: %v, want %v", tc.peer, res.ForwardedHTTPS, want)
+		}
+	}
+}
+
+func TestTrustedProxiesTellsWhatAnEntryOpens(t *testing.T) {
+	const (
+		network = "level=INFO msg=\"httpserver: a whole network is trusted as a proxy, so every machine in it can name any client\" positions="
+		gateway = "level=WARN msg=\"httpserver: the default gateway is trusted as a proxy, so whoever reaches the app through a published port can name any client\" positions="
+	)
+	logs := &lockedBuffer{}
+	tp, _ := newTrustedProxies(t.Context(), []string{"10.0.0.5", "172.18.0.1", "nope", "10.1.0.0/16", "fd00::/64"}, trustOptions{
+		src: staticRoutes([]netip.Addr{netip.MustParseAddr("172.18.0.1")}), logger: slog.New(slog.NewTextHandler(logs, nil)),
+	})
+	if !tp.trusts("172.18.0.1") {
+		t.Error("the gateway entered by itself is not trusted")
+	}
+	for _, want := range []string{network + `"[4 5]"`, gateway + "[2]"} {
+		if n := strings.Count(logs.String(), want); n != 1 {
+			t.Errorf("%d lines %q after the start, want 1 in %q", n, want, logs)
+		}
+	}
+	if _, err := tp.Replace([]string{"10.0.0.5"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(logs.String(), "level="); n != 2 {
+		t.Errorf("%d lines after a save with one plain address, want the first 2 alone: %q", n, logs)
+	}
+	if _, err := tp.Replace([]string{"10.1.0.0/16"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), network+"[1]") {
+		t.Errorf("a save with a network logs %q, want %q", logs, network+"[1]")
+	}
+}
+
+func TestTrustedProxiesABadEntryCountsForNothingAlone(t *testing.T) {
+	tp, positions := newTrustedProxies(t.Context(), []string{"nope", "10.0.0.5", "0.0.0.0/0", "fe80::1%eth0", "10.1.0.0/31"},
+		trustOptions{src: staticRoutes(nil)})
+	if want := []int{0, 2, 3}; !slices.Equal(positions, want) || !slices.Equal(tp.Refused().Positions, want) {
+		t.Errorf("positions = %v, Refused() = %+v; want %v", positions, tp.Refused(), want)
+	}
+	if r := tp.Refused(); !wholeUTCSecond(r.RefusedSince) || r.RoutesUnreadable {
+		t.Errorf("Refused() = %+v, want it since a whole UTC second with the routes readable", r)
+	}
+	if live, want := tp.Live(), prefixes("10.0.0.5/32", "10.1.0.0/31"); !slices.Equal(live, want) {
+		t.Errorf("Live() = %v, want the good entries %v", live, want)
 	}
 }
 
@@ -291,15 +351,15 @@ func TestTrustedProxiesTrustsEveryPinnedEntry(t *testing.T) {
 	}
 }
 
-func TestTrustedProxiesFailsClosedOnUnreadableRoutes(t *testing.T) {
+func TestTrustedProxiesTrustsNoNetworkOnUnreadableRoutes(t *testing.T) {
 	routes := &fakeRoutes{}
 	routes.set(errors.New("no route file"))
-	tp, positions := newTrustedProxies(t.Context(), []string{"10.0.0.5"}, trustOptions{src: routes.read})
+	tp, positions := newTrustedProxies(t.Context(), []string{"10.0.0.5", "10.1.0.0/31"}, trustOptions{src: routes.read})
 	if positions != nil {
 		t.Errorf("positions = %v, want none", positions)
 	}
-	if live := tp.Live(); len(live) != 0 {
-		t.Errorf("Live() = %v, want empty", live)
+	if live, want := tp.Live(), prefixes("10.0.0.5/32"); !slices.Equal(live, want) {
+		t.Errorf("Live() = %v, want the address alone, %v", live, want)
 	}
 	r := tp.Refused()
 	if !r.RoutesUnreadable || !wholeUTCSecond(r.UnreadableSince) || r.Positions != nil {
@@ -309,10 +369,10 @@ func TestTrustedProxiesFailsClosedOnUnreadableRoutes(t *testing.T) {
 		t.Error("gateways() readable with no route file")
 	}
 	routes.set(nil, "172.17.0.1")
-	if _, err := tp.Replace([]string{"10.0.0.5"}); err != nil {
+	if _, err := tp.Replace([]string{"10.0.0.5", "10.1.0.0/31"}); err != nil {
 		t.Fatalf("Replace: %v", err)
 	}
-	if live, want := tp.Live(), prefixes("10.0.0.5/32"); !slices.Equal(live, want) {
+	if live, want := tp.Live(), prefixes("10.0.0.5/32", "10.1.0.0/31"); !slices.Equal(live, want) {
 		t.Errorf("Live() after a clean read = %v, want %v", live, want)
 	}
 	if r := tp.Refused(); r.RoutesUnreadable || !r.UnreadableSince.IsZero() {
@@ -326,9 +386,9 @@ func TestTrustedProxiesFailsClosedOnUnreadableRoutes(t *testing.T) {
 func TestTrustedProxiesReplaceKeepsTheRefusalStart(t *testing.T) {
 	routes := &fakeRoutes{}
 	routes.set(nil, "172.17.0.1")
-	tp, _ := newTrustedProxies(t.Context(), []string{"172.17.0.1"}, trustOptions{src: routes.read})
+	tp, _ := newTrustedProxies(t.Context(), []string{"nope"}, trustOptions{src: routes.read})
 	since := tp.Refused().RefusedSince
-	positions, err := tp.Replace([]string{"10.0.0.5", "10.0.0.0/8"})
+	positions, err := tp.Replace([]string{"10.0.0.5", "nope"})
 	if err != nil || !slices.Equal(positions, []int{1}) {
 		t.Fatalf("Replace = %v, %v; want [1], nil", positions, err)
 	}
@@ -357,7 +417,7 @@ func TestRouteWatchReReadsOnEveryGroup(t *testing.T) {
 	for name, msg := range groupMessages {
 		t.Run(name, func(t *testing.T) {
 			conn := newFakeConn()
-			f := newWatch(t, []string{"10.0.0.5"}, conn, time.Millisecond)
+			f := newWatch(t, []string{"10.0.0.4/31"}, conn, time.Millisecond)
 			reads := f.routes.count()
 			f.routes.set(nil, "10.0.0.5")
 			conn.send(msg)
@@ -365,22 +425,14 @@ func TestRouteWatchReReadsOnEveryGroup(t *testing.T) {
 			if got := f.routes.count(); got != reads+1 {
 				t.Errorf("route reads = %d, want %d", got, reads+1)
 			}
-			if live := f.tp.Live(); len(live) != 0 {
-				t.Errorf("Live() = %v after the entry became a gateway, want empty", live)
-			}
-			if r := f.tp.Refused(); !slices.Equal(r.Positions, []int{0}) {
-				t.Errorf("Positions = %v, want [0]", r.Positions)
+			if live, want := f.tp.Live(), prefixes("10.0.0.4/32"); !slices.Equal(live, want) {
+				t.Errorf("Live() = %v after the gateway moved into the network, want %v", live, want)
 			}
 			f.routes.set(nil, "172.17.0.1")
 			conn.send(msg)
 			f.waitEvent(t, "recheck", 2)
-			if live, want := f.tp.Live(), prefixes("10.0.0.5/32"); !slices.Equal(live, want) {
-				t.Errorf("Live() = %v after the gateway moved, want %v", live, want)
-			}
-			logs := f.logs.String()
-			if !strings.Contains(logs, "level=WARN msg=\"httpserver: a network change refused a trusted proxy entry, so no proxy is trusted\" positions=[1]") ||
-				!strings.Contains(logs, "level=WARN msg=\"httpserver: a network change restored the trusted proxy set\" positions=[1]") {
-				t.Errorf("logs = %q, want the refusal and the restore, each naming the first entry as position 1", logs)
+			if live, want := f.tp.Live(), prefixes("10.0.0.4/31"); !slices.Equal(live, want) {
+				t.Errorf("Live() = %v after the gateway left it, want %v", live, want)
 			}
 		})
 	}
@@ -415,7 +467,7 @@ func TestRouteWatchReReadsAfterADroppedNotification(t *testing.T) {
 	}
 }
 
-func TestRouteWatchDeadSocketTrustsNoProxyUntilReopened(t *testing.T) {
+func TestRouteWatchDeadSocketTrustsNoNetworkUntilReopened(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		errs []error
@@ -426,7 +478,7 @@ func TestRouteWatchDeadSocketTrustsNoProxyUntilReopened(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := newFakeConn()
-			f := newWatch(t, []string{"10.0.0.5"}, conn, time.Millisecond)
+			f := newWatch(t, []string{"10.0.0.4/31"}, conn, time.Millisecond)
 			for _, err := range tc.errs {
 				conn.fail(err)
 			}
@@ -440,7 +492,7 @@ func TestRouteWatchDeadSocketTrustsNoProxyUntilReopened(t *testing.T) {
 			waitFor(t, "failed reopens", func() bool { return f.opens.Load() >= 4 })
 			f.conns <- newFakeConn()
 			f.waitEvent(t, "reopened", 1)
-			if live, want := f.tp.Live(), prefixes("10.0.0.5/32"); !slices.Equal(live, want) {
+			if live, want := f.tp.Live(), prefixes("10.0.0.4/31"); !slices.Equal(live, want) {
 				t.Errorf("Live() after the reopen = %v, want %v", live, want)
 			}
 			if r := f.tp.Refused(); r.RoutesUnreadable || !r.UnreadableSince.IsZero() {
@@ -460,14 +512,14 @@ func TestRouteWatchDeadSocketTrustsNoProxyUntilReopened(t *testing.T) {
 	}
 }
 
-func TestRouteWatchFirstOpenFailingTrustsNoProxy(t *testing.T) {
-	f := newWatch(t, []string{"10.0.0.5"}, nil, time.Millisecond)
+func TestRouteWatchFirstOpenFailingTrustsNoNetwork(t *testing.T) {
+	f := newWatch(t, []string{"10.0.0.4/31"}, nil, time.Millisecond)
 	if r := f.tp.Refused(); !r.RoutesUnreadable || len(f.tp.Live()) != 0 {
 		t.Errorf("Refused() = %+v, Live() = %v; want unreadable and empty", r, f.tp.Live())
 	}
 	f.conns <- newFakeConn()
 	f.waitEvent(t, "reopened", 1)
-	if live, want := f.tp.Live(), prefixes("10.0.0.5/32"); !slices.Equal(live, want) {
+	if live, want := f.tp.Live(), prefixes("10.0.0.4/31"); !slices.Equal(live, want) {
 		t.Errorf("Live() after the open = %v, want %v", live, want)
 	}
 }
@@ -488,7 +540,7 @@ func TestReplaceWithADeadSocketReReadsAndReopens(t *testing.T) {
 	}
 	done := make(chan replaced, 1)
 	go func() {
-		p, err := f.tp.Replace([]string{"10.0.0.6", "10.0.0.7"})
+		p, err := f.tp.Replace([]string{"10.0.0.6/31", "10.0.0.9", "nope"})
 		done <- replaced{positions: p, err: err}
 	}()
 	<-entered
@@ -498,11 +550,11 @@ func TestReplaceWithADeadSocketReReadsAndReopens(t *testing.T) {
 	f.routes.set(nil, "172.17.0.1")
 	f.conns <- newFakeConn()
 	close(release)
-	if r := <-done; r.err != nil || !slices.Equal(r.positions, []int{0}) {
-		t.Fatalf("Replace = %v, %v; want [0] from a fresh route read", r.positions, r.err)
+	if r := <-done; r.err != nil || !slices.Equal(r.positions, []int{2}) {
+		t.Fatalf("Replace = %v, %v; want [2]", r.positions, r.err)
 	}
 	f.waitEvent(t, "reopened", 1)
-	if live, want := f.tp.Live(), prefixes("10.0.0.6/32", "10.0.0.7/32"); !slices.Equal(live, want) {
+	if live, want := f.tp.Live(), prefixes("10.0.0.6/31", "10.0.0.9/32"); !slices.Equal(live, want) {
 		t.Errorf("Live() after the reopen = %v, want %v", live, want)
 	}
 }
@@ -513,7 +565,7 @@ func TestTrustedProxiesCloseWaitsForReplaceAndSwapsNothing(t *testing.T) {
 	entered, release := f.routes.hold()
 	replaced := make(chan []int, 1)
 	go func() {
-		p, _ := f.tp.Replace([]string{"10.0.0.5", "10.0.0.0/8"})
+		p, _ := f.tp.Replace([]string{"10.0.0.5", "nope"})
 		replaced <- p
 	}()
 	<-entered
@@ -629,7 +681,7 @@ func TestTrustedProxiesCloseTwiceThenReplaceRefuses(t *testing.T) {
 		t.Errorf("second Close: %v, want nil", err)
 	}
 	reads := f.routes.count()
-	if positions, err := f.tp.Replace([]string{"10.0.0.0/8"}); !errors.Is(err, errClosed) || positions != nil {
+	if positions, err := f.tp.Replace([]string{"nope"}); !errors.Is(err, errClosed) || positions != nil {
 		t.Errorf("Replace after Close = %v, %v; want nil, the closed error", positions, err)
 	}
 	if f.routes.count() != reads || len(f.tp.Refused().Positions) != 0 {
@@ -661,7 +713,7 @@ func TestTrustedProxiesReplaceRacingCloseAppliesOrRefuses(t *testing.T) {
 		replaced := make(chan result, 1)
 		go func() {
 			<-start
-			p, err := f.tp.Replace([]string{"10.0.0.6", "10.0.0.0/8"})
+			p, err := f.tp.Replace([]string{"10.0.0.6", "nope"})
 			replaced <- result{err: err, positions: p}
 		}()
 		close(start)

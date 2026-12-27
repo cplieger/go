@@ -84,7 +84,7 @@ func TestReadDefaultGatewaysFailsClosed(t *testing.T) {
 			if gws, err := readDefaultGateways(ipv4, ipv6); err == nil {
 				t.Fatalf("readDefaultGateways = %v, nil; want an error", gws)
 			}
-			tp, _ := newTrustedProxies(t.Context(), []string{"10.0.0.5"}, trustOptions{
+			tp, _ := newTrustedProxies(t.Context(), []string{"10.0.0.0/24"}, trustOptions{
 				src: func() ([]netip.Addr, error) { return readDefaultGateways(ipv4, ipv6) },
 			})
 			if live, r := tp.Live(), tp.Refused(); len(live) != 0 || !r.RoutesUnreadable {

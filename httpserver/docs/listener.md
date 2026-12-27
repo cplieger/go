@@ -179,9 +179,15 @@ The HTTP port's allowance for a surface holds only where each client's source ad
 
 ## Trusted proxies
 
-`NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry names one address, so a range such as `10.0.0.0/8` is refused, and an entry equal to one of the host's default gateway addresses is refused too, since with Docker's port publishing every client can arrive from the gateway. While any entry is refused, or the gateways cannot be read, no proxy is trusted. List only proxies on the same host.
+`NewTrustedProxies(ctx, entries, logger)` builds the trusted-proxy set from your stored entries and returns the positions it refused. An entry is an address or a network, as [`ParseCIDRs`](trust-checks.md#client-ip) reads one. A refused entry counts for nothing, and the others stay trusted. With no entry, no proxy is trusted.
 
-On Linux the set watches the host's routes and interfaces and re-checks every entry on each change, so an entry a network change makes equal to a gateway is refused while it is, and the set is restored once it is not. A network change that refuses or restores an entry logs a Warn line whose `positions` attribute counts from 1, while `Refused().Positions` stays zero-based. Off Linux it trusts no proxy. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions; its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
+A proxy in Docker has no fixed address, so your operator enters its network, such as `172.18.0.0/16`. Every machine in that network can then claim to be any visitor, and that a visitor's connection was encrypted. Say so beside the setting.
+
+**A network never covers the host's default gateway.** Docker gives the gateway's address to some visitors of a published port, for example over IPv6 when the container has none, and rootless Podman to all of them. `Live()` returns the network in pieces that leave the gateway out, so such a visitor stays a stranger. A proxy that runs on the host and not in a container reaches the app under the gateway's address too. For it, your operator enters the gateway by itself. Whoever reaches the published port can then name any client, so the port must not be open to the internet.
+
+The set logs one line for the networks and one warning for a gateway, at the start and after each `Replace`. Their `positions` attribute counts from 1, while `Refused().Positions` stays zero-based.
+
+The set watches the host's routes and interfaces and reads the gateways again on each change. While they cannot be read, single addresses stay trusted and networks do not. `TrustedProxies.Replace(entries)` swaps in a saved set and returns its refused positions. Its error, after `Close`, means nothing was saved to it. `Live()` and `Refused()` answer the current set and refusals.
 
 ## Conditions
 
@@ -217,7 +223,7 @@ An app on the listener documents for its operator:
 - that the proxy and local clients pin the root or trust the bundle, never the serving certificate
 - that a name holding an HSTS policy never reaches the redirect on an HTTP port other than 80, and that the HTTPS port is published under the number it listens on
 - the ops listener's binding
-- that trusted-proxy entries name same-host proxies, and the deployment that keeps a client's source address
+- what a trusted-proxy entry may be, that every machine in a trusted network can claim to be any visitor, and the deployment that keeps a client's source address
 - that apps that do not trust each other never share the address the HTTPS port is reached at
 - for a protocol surface, the source-address condition above and the HTTPS port or a tunnel for a client on a network the owner does not trust
 - a working URL for each way a caller that sends a credential gets in: through the proxy, by trusting the bundle, or on the HTTP port as a surface client
