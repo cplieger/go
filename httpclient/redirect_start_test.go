@@ -124,7 +124,7 @@ func TestAHopKeepsTheNameTheStartAskedFor(t *testing.T) {
 func TestWithNextNeverMeetsReferer(t *testing.T) {
 	t.Parallel()
 	const leak = "https://arr.example/a?token=secret"
-	for _, spelling := range []string{"Referer", "referer", "REFERER"} {
+	for spelling, answer := range map[string]error{"Referer": nil, "referer": nil, "REFERER": http.ErrUseLastResponse} {
 		req := reqTo(t, "https://arr.example/b")
 		req.Header = http.Header{spelling: {leak}, "X-Kept": {"1"}}
 		policy := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithNext(func(req *http.Request, _ []*http.Request) error {
@@ -132,13 +132,25 @@ func TestWithNextNeverMeetsReferer(t *testing.T) {
 				t.Errorf("the hook sees %v, want X-Kept alone", req.Header)
 			}
 			req.Header[spelling] = []string{leak}
-			return nil
+			return answer
 		}))
-		if err := policy(req, viaWithOrigin(t, "https://arr.example/a")); err != nil {
-			t.Fatalf("policy = %v, want the hop followed", err)
+		if err := policy(req, viaWithOrigin(t, "https://arr.example/a")); !errors.Is(err, answer) {
+			t.Fatalf("policy = %v, want the hook's answer %v", err, answer)
 		}
 		if len(req.Header) != 1 || req.Header.Get("X-Kept") != "1" {
-			t.Errorf("the hop is sent with %v, want X-Kept alone", req.Header)
+			t.Errorf("after the hook answered %v the hop holds %v, want X-Kept alone", answer, req.Header)
 		}
+	}
+}
+
+// A Host nobody can read does not hand the start's own host to the allowlist,
+// which would follow it to every port.
+func TestSameOriginHoldsForAnUnreadableHost(t *testing.T) {
+	t.Parallel()
+	via := viaWithOrigin(t, "https://arr.example/a")
+	via[0].Host = ":"
+	policy := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithAllowedHosts("arr.example"))
+	if err := policy(reqTo(t, "https://arr.example:8443/b"), via); err == nil {
+		t.Error("a hop to another port is followed, want it refused")
 	}
 }

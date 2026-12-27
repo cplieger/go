@@ -4,7 +4,7 @@ This page lists, newest first, each change of ssrf that asks you to edit your co
 
 ## A redirect hook does not see Referer
 
-1. If the `next` you pass to `SafeRedirectPolicy` or `URLPolicy.RedirectPolicy` reads `Referer`, read `via[len(via)-1].URL` instead. It can hold a user name and password, which `Referer` never did, so do not log it whole. The header is deleted before `next` runs, and again after it in every spelling. Code that deleted it first can go.
+1. If the `next` you pass to `SafeRedirectPolicy` or `URLPolicy.RedirectPolicy` reads `Referer`, read `via[len(via)-1].URL` instead. It can hold a user name and password, which net/http leaves out of the `Referer` it writes, so do not log it whole. The header is deleted before `next` runs, and again after it in every spelling. Code that deleted it first can go.
 
 ## CheckProxyURL applies proxyrule's proxy URL grammar
 

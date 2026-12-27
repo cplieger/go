@@ -1143,6 +1143,8 @@ func startOf(via []*http.Request) redirectStart {
 // several names.
 type destination struct{ to, named originKey }
 
+// destinationOf answers false with the first half set where only the Host
+// cannot be read.
 func destinationOf(u *url.URL, host string) (destination, bool) {
 	to, ok := originKeyOf(u)
 	if !ok || u.Opaque != "" { // net/http sends Opaque in place of the host and path
@@ -1219,14 +1221,14 @@ func (rp *resolvedRedirect) targetAllowed(req *http.Request, start redirectStart
 		return false
 	}
 	from, known := destinationOf(&start.url, start.host)
-	onStartHost := known && hop.to.host == from.to.host
+	onStartHost := hop.to.host == from.to.host
 	if rp.sameOrigin && onStartHost {
-		return hop == from
+		return known && hop == from
 	}
 	if redirectAllowed(hop.to.host, rp.allowedHosts, rp.suffixes) {
 		return true
 	}
-	return rp.sameHost && onStartHost && hop.named.host == from.named.host
+	return rp.sameHost && known && onStartHost && hop.named.host == from.named.host
 }
 
 // dropReferer deletes Referer from req, a hop net/http is about to send, in
