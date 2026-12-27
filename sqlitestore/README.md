@@ -62,7 +62,7 @@ One `Save` can hold thousands of rows: loop over `ExecContext`, or pass them as 
 
 ## API
 
-- Files: `Config`, `File`, `Part`, `Step`, `Open`, `Create`, `Set`, `Back`, `Confirm`.
+- Files: `Config`, `File`, `Part`, `Step`, `Open`, `Create`, `Set`, `Back`, `Earlier`, `Confirm`.
 - Work: `DB.Save`, `DB.Read`, `Tx`, and `One`, `All` and `Each`, which read rows into your types.
 - Live pages: `Tx.Changed`, `Tx.Numbers`, `DB.OnSaved`.
 - Backups: `DB.Backup`, `Restore`, `DB.Check`.

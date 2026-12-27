@@ -28,14 +28,16 @@ type Part struct {
 	// after a restore as well unless Restored fills them.
 	Secret []string
 	// Restored runs after a restore, before the app does, to take over what the
-	// file of today alone has. today only reads, and has gone through the same
-	// steps as this version. It is nil when there is no file of today, or a
-	// person has gone on without it. When today's file turns out to be damaged,
-	// what was done is taken back and Restored runs again without it.
+	// file of today alone has. today only reads, and has gone through just the
+	// steps this part has now. It is nil when it has not, when there is no file of
+	// today, or when nobody can read it. When it turns out to be damaged further
+	// in, what was done is taken back and Restored runs again without it. Foreign
+	// keys hold, and links are looked at in the end: a row deleted takes along
+	// what hangs on it.
 	Restored func(ctx context.Context, today, tx *Tx) error
 	// WentBack runs after [Back] in the same way, for what must not come back,
 	// such as the sign-ins of a person who was locked out since. today is nil
-	// when this version does not know its steps, as after most updates.
+	// after an update that has changed this part.
 	WentBack func(ctx context.Context, today, tx *Tx) error
 }
 
@@ -136,6 +138,12 @@ func (h have) judge(f File) (behind bool, err error) {
 		behind = behind || !there || p.step < len(q.Steps)
 	}
 	return behind, nil
+}
+
+// knows says that the file has gone through just the steps a part has now.
+func (h have) knows(q Part) bool {
+	p, there := h[q.Name]
+	return there && p.step == len(q.Steps) && p.sums == sums(q.Steps)
 }
 
 // judge looks at the files of the set too, as one of them knows it.

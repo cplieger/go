@@ -25,9 +25,10 @@ type Config struct {
 	Version string
 	// Files are changed together or not at all by an update.
 	Files []File
-	// KeepOld is how long the files from before an update or a restore stay, with
-	// everything that was deleted since. They go at the first start after that,
-	// or at the next update. The zero value is 30 days.
+	// KeepOld is how long the files stay that a restore, [Back], a reset or an
+	// update has replaced, with everything that was deleted since. They go at the
+	// first start after that, those of an update also at the next change. The zero
+	// value is 30 days.
 	KeepOld time.Duration
 	// Logger takes warnings and the steps of an update. Nil is slog.Default().
 	Logger *slog.Logger
@@ -51,6 +52,8 @@ type Set struct {
 	lease *filesafe.Lease
 	fuse  bool
 	moved string // a file a person says was moved here
+	// logGone says that another program has carried its log into it.
+	logGone bool
 
 	mu      sync.Mutex
 	dbs     map[string]*DB
@@ -159,18 +162,18 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, dir := range []string{c.Dir, s.in(pastName)} {
-		left, e := list(dir, func(name string) bool { return strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal") })
-		if e != nil || len(left) > 0 {
-			s.release()
-			return nil, cmp.Or(e, ErrExists)
-		}
+	left, err := list(c.Dir, func(name string) bool {
+		return isPast(name) || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
+	})
+	if err != nil || len(left) > 0 {
+		s.release()
+		return nil, cmp.Or(err, ErrExists)
 	}
 	files := make([]changed, len(c.Files))
 	for i, f := range c.Files {
 		files[i] = changed{Name: f.Name, New: true}
 	}
-	err = s.change(files, func() error { return s.build(ctx, files) })
+	err = s.change(change{By: byUpdate, Files: files}, func() error { return s.build(ctx, files) })
 	if err == nil {
 		// There is nothing to go back to before a birth.
 		err = removeAll(s.in(pastName))
@@ -253,7 +256,9 @@ func (s *Set) update(ctx context.Context) error {
 	s.c.Logger.Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
 	if err := inOrder(
 		func() error { return s.makeRoom(ctx, files) },
-		func() error { return s.change(files, func() error { return s.build(ctx, files) }) },
+		func() error {
+			return s.change(change{By: byUpdate, Files: files}, func() error { return s.build(ctx, files) })
+		},
 	); err != nil {
 		return err
 	}

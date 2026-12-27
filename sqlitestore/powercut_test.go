@@ -191,11 +191,11 @@ func work(job, dir, ack string, from int) error {
 	case "update":
 		v = 2
 	case "back":
-		if err := sqlitestore.Back(ctx, version(dir, 1)); err != nil {
+		if err := sqlitestore.Back(ctx, version(dir, 1), ""); err != nil {
 			fmt.Fprintln(os.Stderr, "back:", err)
 			// Whether it was done shows in the files.
 			if err := whyNot(version(dir, 1), "app"); errors.Is(err, sqlitestore.ErrNewer) {
-				if err := sqlitestore.Back(ctx, version(dir, 1)); err != nil {
+				if err := sqlitestore.Back(ctx, version(dir, 1), ""); err != nil {
 					return err
 				}
 			}
@@ -222,10 +222,11 @@ func work(job, dir, ack string, from int) error {
 		}
 		return nil, err
 	}
-	if job == "restore" {
+	if job == "restore" || job == "unread" {
 		both := []sqlitestore.Restoring{{File: "app", Backup: filepath.Join(dir, "backups", "0.db")}, {File: "accounts", Backup: filepath.Join(dir, "backups", "accounts.db")}}
 		if err := sqlitestore.Restore(ctx, version(dir, 1), both...); err != nil {
 			fmt.Fprintln(os.Stderr, "restore:", err)
+			both[0].WithoutToday = job == "unread" && errors.Is(err, sqlitestore.ErrToday)
 			if err := sqlitestore.Restore(ctx, version(dir, 1), both...); err != nil {
 				return err
 			}
@@ -236,7 +237,7 @@ func work(job, dir, ack string, from int) error {
 		return err
 	}
 	say("done", 0)
-	if job == "restore" || job == "undo" {
+	if job == "restore" || job == "unread" || job == "undo" {
 		if err := s.Close(ctx); err != nil { // told, and what was restored is there
 			fmt.Fprintln(os.Stderr, "close:", err)
 		}
@@ -627,7 +628,7 @@ func TestPowerCut_update(t *testing.T) {
 					return fmt.Errorf("after the update: %w", err)
 				}
 				if err == nil && v == 2 && r.told("done", at) == 0 { // and the way back is open
-					if err := sqlitestore.Back(context.Background(), version(dir, 1)); err != nil {
+					if err := sqlitestore.Back(context.Background(), version(dir, 1), ""); err != nil {
 						return fmt.Errorf("back after it: %w", err)
 					}
 					return holds(&recording{}, 0, 1, n, dir)
@@ -861,7 +862,7 @@ func restored(r *recording, at, n int, dir string) error {
 	defer s.Close(context.Background())
 	accounts, e1 := content(s, "accounts")
 	app, e2 := content(s, "app")
-	if err := errors.Join(e1, e2); err != nil {
+	if err := errors.Join(e1, e2, r.setAside(at, dir)); err != nil {
 		return err
 	}
 	if accounts == model("accounts", n) && app == model("app", n) || accounts == model("accounts", n+3) && app == model("app", n+3) && r.told("done", at) == 0 {
@@ -882,9 +883,48 @@ func TestPowerCut_restore(t *testing.T) {
 	judge(t, r, func(at int, dir string) error { return restored(r, at, n, dir) })
 }
 
-// further saves three times more, after the backup.
+// A disk can fail to give back one place of a file that SQLite opens.
+func TestRestore_placeNobodyCanRead(t *testing.T) {
+	needsStrace(t)
+	dir, n := grown(t)
+	saved(t, dir)
+	further(t, dir, n)
+	ack := filepath.Join(t.TempDir(), "ack")
+	const calls = "read,copy_file_range,sendfile,splice" // SQLite reads with pread64
+	cmd := exec.Command("strace", "-f", "-qq", "-o", filepath.Join(t.TempDir(), "trace"), "-P", filepath.Join(dir, "app.db"), "-e", "trace="+calls, "-e", "inject="+calls+":error=EIO", os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), jobEnv+"=unread", dirEnv+"="+dir, ackEnv+"="+ack, fmt.Sprint(fromEnv, "=", n))
+	said, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(said), sqlitestore.ErrToday.Error()) {
+		t.Fatalf("Restore() error = %v, and it said %q, want a question first and then the backup", err, said)
+	}
+	if err := restored(&recording{}, 0, n, dir); err != nil {
+		t.Error(err)
+	}
+	// A failed sync says nothing about what can be read, so nobody is asked to give
+	// up the file of today.
+	cmd = exec.Command("strace", "-f", "-qq", "-o", filepath.Join(t.TempDir(), "trace"), "-P", filepath.Join(dir, "app.db"), "-e", "trace=fsync,fdatasync", "-e", "inject=fsync,fdatasync:error=EIO:when=1", os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), jobEnv+"=unread", dirEnv+"="+dir, ackEnv+"="+ack, fmt.Sprint(fromEnv, "=", n))
+	if said, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(said), sqlitestore.ErrToday.Error()) || !strings.Contains(string(said), "restore:") {
+		t.Errorf("Restore() with a failed sync error = %v, and it said %q, want the failure alone", err, said)
+	}
+	past, err := sqlitestore.Earlier(version(dir, 1))
+	if err != nil || len(past) != 3 {
+		t.Fatalf("Earlier() = %+v, %v, want what all three have replaced", past, err)
+	}
+	if err := sqlitestore.Back(t.Context(), version(dir, 1), past[1].Name); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := content(open(t, version(dir, 1)), "app"); err != nil || got != model("app", n+3) {
+		t.Errorf("the file with that place is %.200s, %v, want it kept as it was", got, err)
+	}
+}
+
+// further restores the backup once, and then saves three times more.
 func further(t *testing.T, dir string, n int) {
 	t.Helper()
+	if err := sqlitestore.Restore(t.Context(), version(dir, 1), sqlitestore.Restoring{File: "app", Backup: filepath.Join(dir, "backups", "0.db")}); err != nil {
+		t.Fatal(err)
+	}
 	s := open(t, version(dir, 1))
 	for i := n + 1; i <= n+3; i++ {
 		if err := saveN(s, i); err != nil {
@@ -892,6 +932,31 @@ func further(t *testing.T, dir string, n int) {
 		}
 	}
 	closed(t, s)
+}
+
+// setAside says whether what the restore before this one had replaced is still
+// there, and after the end what this one has.
+func (r *recording) setAside(at int, dir string) error {
+	if r.base == nil {
+		return nil
+	}
+	first := r.base.first["sqlite-live"].first["before"].first["app.db"].base
+	all, err := sqlitestore.Earlier(version(dir, 1))
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, x := range all {
+		b, err := os.ReadFile(filepath.Join(dir, x.Name, "app.db"))
+		if err != nil {
+			return err
+		}
+		found = found || bytes.Equal(b, first)
+	}
+	if !found || r.told("done", at) > 0 && len(all) != 2 {
+		return fmt.Errorf("what the restores have replaced: %+v, the first one's is there: %v", all, found)
+	}
+	return nil
 }
 
 // TestPowerCut_shortWrites lets the system cut a write short in the middle, as
