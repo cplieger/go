@@ -8,6 +8,8 @@ These are the general-purpose Go libraries the cplieger projects build on, one G
 go get github.com/cplieger/go/<module>@latest
 ```
 
+`@latest` installs the newest stable release of a module, or its newest test version while the module has no stable release.
+
 A module with a TypeScript half keeps it in `<module>/web` and publishes it to npm and JSR as `@cplieger/<module>`, at the module's version.
 
 Nothing here imports a cplieger repository outside this one.
