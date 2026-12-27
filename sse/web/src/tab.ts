@@ -177,6 +177,8 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
   let lastFrameCursor: Cursor | null = null;
   /** The change of a reset the host has not confirmed: frames posted before it are dropped. */
   let fence: string | null = null;
+  /** The runs this tab has open. */
+  const runs = new Set<AbortController>();
 
   const now = (): number => Date.now();
 
@@ -358,19 +360,29 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
   }
 
   function runRevalidate(port: MessagePort, runId: number, ctx: PortRevalidateContext): void {
+    const controller = new AbortController();
+    let answered = false;
+    // A body that never settles is answered at the bound, so the host can ask again.
     const reply = (message: TabToWorker): void => {
-      if (link?.port === port) {
+      if (!answered && link?.port === port) {
         port.postMessage(message);
       }
+      answered = true;
+      clearTimeout(timer);
+      runs.delete(controller);
     };
+    const giveUp = (reason: DOMException): void => {
+      controller.abort(reason);
+      reply({ type: "revalidate_failed", runId, cause: reason.message });
+    };
+    const timer = setTimeout(() => {
+      giveUp(new DOMException("revalidate timed out", "TimeoutError"));
+    }, runTimeoutMs);
     if (opts.revalidate === undefined) {
       reply({ type: "revalidate_done", runId });
       return;
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      controller.abort(new DOMException("revalidate timed out", "TimeoutError"));
-    }, runTimeoutMs);
+    runs.add(controller);
     let promise: Promise<void>;
     try {
       promise = Promise.resolve(
@@ -379,24 +391,27 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     } catch (e: unknown) {
       promise = Promise.reject(e instanceof Error ? e : new Error(String(e)));
     }
-    promise
-      .then(
-        () => {
-          reply({ type: "revalidate_done", runId });
-        },
-        (e: unknown) => {
-          const status = statusOf(e);
-          reply({
-            type: "revalidate_failed",
-            runId,
-            cause: e instanceof Error ? e.message : String(e),
-            ...(status === null ? {} : { status }),
-          });
-        },
-      )
-      .finally(() => {
-        clearTimeout(timer);
-      });
+    promise.then(
+      () => {
+        reply({ type: "revalidate_done", runId });
+      },
+      (e: unknown) => {
+        const status = statusOf(e);
+        reply({
+          type: "revalidate_failed",
+          runId,
+          cause: e instanceof Error ? e.message : String(e),
+          ...(status === null ? {} : { status }),
+        });
+      },
+    );
+  }
+
+  /** Aborts every run this tab has open: what they read is another account's, or for nobody. */
+  function abortRuns(reason: string): void {
+    for (const controller of runs) {
+      controller.abort(new DOMException(reason, "AbortError"));
+    }
   }
 
   function onMessage(data: unknown): void {
@@ -434,6 +449,11 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         emit(message.event);
         return;
       case "revalidate_run":
+        if (fence !== null) {
+          // The host posted it before it took this tab's reset, for the account the tab has left.
+          post({ type: "revalidate_failed", runId: message.runId, cause: "stream reset" });
+          return;
+        }
         runRevalidate(link.port, message.runId, message.ctx);
         return;
       case "state":
@@ -616,6 +636,7 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         return;
       }
       detached = true;
+      abortRuns("tab detached");
       post({ type: "detach", cause });
       abandon();
       closeProbe();
@@ -663,6 +684,7 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         return;
       }
       fence = change;
+      abortRuns("stream reset");
       postFence();
     },
     setTag(next) {

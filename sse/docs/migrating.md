@@ -2,10 +2,12 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
-## A tab that threw on a frame recovers by itself
+## A page that threw on a frame reads its state in full
 
-1. In the shared worker, a tab whose `onFrame` throws now gets a full run of its own (`full: true`), once for each such tab. Before, the first such tab of a connection made the worker run one digest for all tabs, which left a tab behind when another one had taken the frame. Your `revalidate` in the tab must read the state whole when `ctx.full` is true, as it does after an attach.
-2. A tab that goes on throwing gets one run at a time, with the pause of a reconnect between two of them. `frame_rejected` is still reported once for each connection.
+1. A page whose `onFrame` throws now gets a full run (`ctx.full` is true). Before, it got a digest, which can call the page's state current when the version of the missed frame was already recorded. Your `revalidate` must read the state whole when `ctx.full` is true, as it does after an attach.
+2. In the shared worker only the tabs that threw are asked, and every one of them is. Before, the first such tab of a connection made the worker run one digest for all tabs, which left a tab behind when another one had taken the frame. Your host's `revalidate(ctx, tabs)` runs as before, and `tabs` holds those tabs only.
+3. A page that goes on throwing reads on the reconnect curve, one run at a time. A run that fails or times out is retried on that curve, and the connection stays open. `frame_rejected` is reported once for each connection.
+4. A tab's open run is aborted when it calls `reset` or `detach`, and answered as failed at `revalidateTimeoutMs` even where your body ignores the signal.
 
 ## sse builds on httpserver/v3 v3.0.0-dev.56 and jsonx/v2
 

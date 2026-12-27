@@ -105,17 +105,11 @@ interface PortEntry {
   pendingScopes: { readonly seq: number; readonly scope: readonly string[] | null }[];
   /** A full run this port is owed once the stream's assured scope covers it. */
   owedRun: boolean;
-  /** A released run of this port failed; retried at the next hello or stream-level run. */
-  retryRun: boolean;
-  /** The runs of its own (perPortFull) this port has not answered yet. */
-  ownRuns: number;
-  /** The tab threw on a frame while it had a run of its own open, which may have read before it. */
-  threwDuringRun: boolean;
-  /** The run due for a frame the tab threw on. */
-  recovery: ReturnType<typeof setTimeout> | null;
-  /** The runs recovery has started without stableMs between two of them, and the last one's start. */
-  recoveries: number;
-  recoveredAt: number;
+  /**
+   * Which of the host's misses is this port's latest: a frame its tab threw on, or a run of its own
+   * that failed. Zero once a full run has read past it.
+   */
+  missed: number;
 }
 
 interface Quorum {
@@ -154,13 +148,13 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   const byTab = new Map<string, PortEntry>();
   const quorums = new Map<number, Quorum>();
   let runSeq = 0;
+  let missSeq = 0;
   let heartbeatSeq = 0;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let tag: string | null = null;
   let lastFrameFailed = -1;
   let lastDeliverFailed = -1;
   let union: readonly string[] | null = null;
-  let helloGeneration = -1;
   let retained: Frame | null = null;
   /** The account change whose reset's connection has not opened yet. */
   let pendingChange: string | null = null;
@@ -206,18 +200,14 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       : { ...base, changed: [...verdict.changed], removed: [...verdict.removed] };
   }
 
-  const tabs: TabSet = {
+  const tabSet = (among: () => PortEntry[]): TabSet => ({
     run(ctx, verdict) {
       // A port the stream does not yet cover sits the run out and is owed its own, released at
       // coverage, so it never reads state the server is still filtering from it.
       const members: PortEntry[] = [];
-      for (const entry of active()) {
+      for (const entry of among()) {
         if (covered(entry)) {
           members.push(entry);
-          if (entry.retryRun) {
-            entry.retryRun = false;
-            perPortFull(entry);
-          }
         } else {
           entry.owedRun = true;
         }
@@ -248,8 +238,49 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         }
       });
     },
-    size: () => active().length,
-  };
+    size: () => among().length,
+  });
+  const tabs = tabSet(active);
+
+  /**
+   * Runs the application's body, for every tab or, on a recovery, for the tabs that missed
+   * something: the profile has one version map, and another tab may have recorded the version one
+   * of them missed, so only a full run may settle it.
+   */
+  async function revalidate(ctx: RevalidateContext): Promise<void> {
+    if (!ctx.full) {
+      return opts.revalidate(ctx, tabs);
+    }
+    const missed = new Map(active().flatMap((e) => (e.missed > 0 ? [[e, e.missed]] : [])));
+    if (controls.recovering()) {
+      if (missed.size === 0) {
+        return;
+      }
+      await opts.revalidate(
+        ctx,
+        tabSet(() => active().filter((e) => missed.has(e))),
+      );
+    } else {
+      await opts.revalidate(ctx, tabs);
+    }
+    if (ctx.signal.aborted) {
+      return;
+    }
+    for (const [entry, miss] of missed) {
+      if (entry.missed === miss) {
+        entry.missed = 0;
+      }
+    }
+  }
+
+  /** Owes the port a full run through the stream, which holds its frames until the run settles. */
+  function miss(entry: PortEntry): void {
+    if (entry.expired) {
+      return;
+    }
+    entry.missed = ++missSeq;
+    controls.recover();
+  }
 
   function settleQuorum(runId: number, quorum: Quorum): void {
     if (quorum.pending.size > 0) {
@@ -309,21 +340,12 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       }
       emit(event);
     },
-    revalidate: (ctx) => opts.revalidate(ctx, tabs),
+    revalidate,
   });
   const controls = streamInternals(stream);
   controls.onScope(() => {
-    const generation = stream.state().generation;
-    const hello = generation !== helloGeneration && stream.state().kind === "open";
-    if (hello) {
-      helloGeneration = generation;
-    }
     for (const entry of entries.values()) {
       settlePort(entry);
-      if (hello && entry.retryRun && covered(entry)) {
-        entry.retryRun = false;
-        perPortFull(entry);
-      }
     }
   });
 
@@ -457,7 +479,9 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       return;
     }
     entry.expired = true;
-    dropRecovery(entry);
+    // Its repair reads in full.
+    entry.owedRun = false;
+    entry.missed = 0;
     visibility.detach(entry.tabId);
     online.detach(entry.tabId);
     leaveQuorums(entry);
@@ -479,8 +503,8 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
 
   /**
    * Posts the port a full run of its own, a quorum of one, once the stream covers its scope; until
-   * then the run is owed. A failure is retried full at the next hello or stream-level run: a
-   * non-full run on the shared map could certify a version this port never read.
+   * then the run is owed. A failure is a miss: a non-full run on the shared map could certify a
+   * version this port never read.
    */
   function perPortFull(entry: PortEntry): void {
     // A stopped stream holds the run until the next start covers the port.
@@ -488,19 +512,13 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       entry.owedRun = true;
       return;
     }
-    // This run replaces a pending retry; its own failure sets retryRun again.
-    entry.retryRun = false;
     const runId = ++runSeq;
-    entry.ownRuns++;
     quorums.set(runId, {
       pending: new Set([entry]),
       failures: [],
-      resolve: () => {
-        ownRunEnded(entry);
-      },
+      resolve: () => undefined,
       reject: () => {
-        entry.retryRun = true;
-        ownRunEnded(entry);
+        miss(entry);
       },
     });
     const state = stream.state();
@@ -517,57 +535,9 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     });
   }
 
-  function ownRunEnded(entry: PortEntry): void {
-    entry.ownRuns--;
-    if (entry.ownRuns === 0 && entry.threwDuringRun) {
-      entry.threwDuringRun = false;
-      recover(entry);
-    }
-  }
-
-  /**
-   * Gives a tab that threw on a frame a full run of its own. The profile has one version map, and
-   * another tab may have recorded the version this one missed, so a digest against the map would
-   * call this tab's state current. A tab that goes on throwing gets one run at a time, on the
-   * reconnect curve, so it cannot read the server's state in a loop.
-   */
-  function recover(entry: PortEntry): void {
-    if (entry.recovery !== null || entry.expired || entries.get(entry.port) !== entry) {
-      return;
-    }
-    if (entry.ownRuns > 0) {
-      entry.threwDuringRun = true;
-      return;
-    }
-    if (now() - entry.recoveredAt > cfg.stableMs) {
-      entry.recoveries = 0;
-    }
-    const spacing =
-      entry.recoveries === 0 ? 0 : Math.min(cfg.capMs, cfg.baseMs * 2 ** (entry.recoveries - 1));
-    entry.recovery = setTimeout(
-      () => {
-        entry.recovery = null;
-        entry.recoveries++;
-        entry.recoveredAt = now();
-        perPortFull(entry);
-      },
-      Math.max(0, entry.recoveredAt + spacing - now()),
-    );
-  }
-
-  /** A port that leaves or expires owes no recovery: repair and attach give it a full run. */
-  function dropRecovery(entry: PortEntry): void {
-    if (entry.recovery !== null) {
-      clearTimeout(entry.recovery);
-      entry.recovery = null;
-    }
-    entry.threwDuringRun = false;
-  }
-
   // A replaced member keeps its fold entry: the new port takes it over without a hidden flip.
   function remove(entry: PortEntry, cause: string, replaced = false): void {
     entries.delete(entry.port);
-    dropRecovery(entry);
     if (entry.tabId !== null) {
       if (byTab.get(entry.tabId) === entry) {
         byTab.delete(entry.tabId);
@@ -723,12 +693,11 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       }
       case "frame_failed": {
         // A frame of an earlier connection counts too: a resumed one never sends it again.
-        const generation = stream.state().generation;
-        if (lastFrameFailed !== generation) {
-          lastFrameFailed = generation;
+        if (message.generation > lastFrameFailed) {
+          lastFrameFailed = message.generation;
           emit({ kind: "frame_rejected", type: "tab", error: message.cursor });
         }
-        recover(entry);
+        miss(entry);
         return;
       }
     }
@@ -789,12 +758,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         scopeSet: null,
         pendingScopes: [],
         owedRun: false,
-        retryRun: false,
-        ownRuns: 0,
-        threwDuringRun: false,
-        recovery: null,
-        recoveries: 0,
-        recoveredAt: 0,
+        missed: 0,
       };
       entries.set(port, entry);
       port.onmessage = (event: MessageEvent) => {

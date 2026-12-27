@@ -761,7 +761,7 @@ describe("a full run that fails stays owed", () => {
     wake(h);
     h.runs.at(-1)!.reject(new Error("read failed"));
     await flush();
-    expect(h.runs.at(-1)!.ctx.full).toBe(true);
+    expect(h.runs.map((r) => r.ctx.full)).toEqual([true, true]);
   });
 
   it("a full run that fails is retried full at the next hello, whatever a same-epoch bind does", async () => {

@@ -296,12 +296,12 @@ describe("worker host scope", () => {
     expect(b.ofType("revalidate_run")).toMatchObject([{ ctx: { cause: "hello", full: true } }]);
   });
 
-  it("a released run that fails is posted full again at the next hello", async () => {
+  it("a released run that fails is asked for again, in full and of that tab alone", async () => {
     const h = hostHarness();
     const a = tab(h, "a");
     a.attach({ scope: ["run:a"] });
     await settle();
-    await hello(h);
+    await hello(h, { resumed: true });
     const b = tab(h, "b");
     b.attach({ scope: ["run:a"], hadWorker: true });
     await settle();
@@ -309,13 +309,11 @@ describe("worker host scope", () => {
     expect(first).toHaveLength(1);
     b.send({ type: "revalidate_failed", runId: first[0]!.runId, cause: "503" });
     await settle();
-    h.sf.connections.at(-1)!.end();
+    expect(h.runs.map((r) => [r.ctx.full, r.tabs.size()])).toEqual([[true, 1]]);
+    void h.runs[0]!.tabs.run(h.runs[0]!.ctx);
     await settle();
-    vi.advanceTimersByTime(2_000);
-    await settle();
-    expect(h.sf.connections).toHaveLength(2);
-    await hello(h);
     expect(b.ofType("revalidate_run").map((m) => m.ctx.full)).toEqual([true, true]);
+    expect(a.ofType("revalidate_run")).toEqual([]);
   });
 
   it("a tab the stream is not assured of sits out a run started while offline", async () => {
@@ -548,11 +546,18 @@ describe("worker host scope", () => {
         expect(h.ofKind("port_repaired")).toHaveLength(2);
       }
       const before = b.ofType("revalidate_run").length;
-      tab(h, "c").attach({ scope: ["run:a"] });
+      const c = tab(h, "c");
+      c.attach({ scope: ["run:a"] });
       await settle();
+      const bodies = h.runs.length;
       await hello(h, { resumed: true });
+      for (const owed of h.runs.slice(bodies)) {
+        void owed.tabs.run(owed.ctx);
+      }
+      await settle();
       const after = b.ofType("revalidate_run").slice(before);
       expect(after.map((m) => [m.ctx.cause, m.ctx.full])).toEqual([["hello", true]]);
+      expect(c.ofType("revalidate_run")).toEqual([]);
     });
   }
 

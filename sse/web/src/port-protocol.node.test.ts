@@ -48,7 +48,8 @@ interface Host {
   ofKind<K extends LifecycleEvent["kind"]>(kind: K): Extract<LifecycleEvent, { kind: K }>[];
 }
 
-function hostHarness(): Host {
+/** A host whose body, unless given, waits for the test to settle it. */
+function hostHarness(body?: (ctx: RevalidateContext, tabs: TabSet) => Promise<void>): Host {
   const sf = scriptedFetch();
   const versions = createVersionMap();
   const events: LifecycleEvent[] = [];
@@ -65,6 +66,9 @@ function hostHarness(): Host {
     revalidate(ctx, tabs) {
       return new Promise<void>((resolve, reject) => {
         runs.push({ ctx, tabs, resolve, reject });
+        if (body !== undefined) {
+          body(ctx, tabs).then(resolve, reject);
+        }
       });
     },
   });
@@ -338,112 +342,193 @@ describe("port protocol", () => {
     expect(a.ofType("frame")[0]!.generation).toBe(1);
   });
 
-  /** The runs a tab was given, each as its cause and whether it is full. */
-  function runsOf(tab: RawTab): string[] {
-    return tab.ofType("revalidate_run").map((m) => `${m.ctx.cause} ${String(m.ctx.full)}`);
-  }
+  describe("a tab that threw on a frame", () => {
+    /** The runs a tab was given, each as its cause and whether it is full. */
+    function runsOf(tab: RawTab): string[] {
+      return tab.ofType("revalidate_run").map((m) => `${m.ctx.cause} ${String(m.ctx.full)}`);
+    }
 
-  function failed(offset: string, generation = 1): TabToWorker {
-    return { type: "frame_failed", generation, cursor: { epoch: A, offset } };
-  }
+    function failed(offset: string, generation = 1): TabToWorker {
+      return { type: "frame_failed", generation, cursor: { epoch: A, offset } };
+    }
 
-  /** Answers the tab's latest run as read. */
-  async function answer(tab: RawTab): Promise<void> {
-    const runs = tab.ofType("revalidate_run");
-    tab.send({ type: "revalidate_done", runId: runs[runs.length - 1]!.runId });
-    await settle();
-  }
+    /** Answers the tab's latest run: as read, or as failed. */
+    async function answer(tab: RawTab, failure?: { readonly status?: number }): Promise<void> {
+      const { runId } = tab.ofType("revalidate_run").at(-1)!;
+      tab.send(
+        failure === undefined
+          ? { type: "revalidate_done", runId }
+          : { type: "revalidate_failed", runId, cause: "read failed", ...failure },
+      );
+      await settle();
+    }
 
-  /** Delivers what the tabs sent, then lets ms pass. */
-  async function due(ms: number): Promise<void> {
-    await settle();
-    vi.advanceTimersByTime(ms);
-    await settle();
-  }
+    async function pass(ms: number): Promise<void> {
+      vi.advanceTimersByTime(ms);
+      await settle();
+    }
 
-  it("a tab that threw on a frame another tab took gets a full run of its own, and nobody else a run", async () => {
-    const h = track(hostHarness());
-    const a = rawTab(h, { tabId: "a" });
-    const b = rawTab(h, { tabId: "b" });
-    await hello(h, { resumed: true, head: "0" });
-    const conn = h.sf.connections[0]!;
-    conn.push(frame("message", "one", id(1)));
-    await settle();
-    // b's version is the profile's now, so a digest would call a's state current.
-    b.send({ type: "observed", subject: { kind: "one", ref: "" }, version: "1", epoch: A });
-    a.send(failed("1"));
-    a.send(failed("1"));
-    await due(0);
-    expect(runsOf(a)).toEqual(["hello true"]);
-    expect(runsOf(b)).toEqual([]);
-    expect(h.runs).toEqual([]);
-    expect(h.ofKind("frame_rejected")).toHaveLength(1);
-    conn.push(frame("message", "two", id(2)));
-    await settle();
-    expect(b.ofType("frame").map((m) => m.frame.data)).toEqual(["one", "two"]);
-    expect(a.ofType("frame").map((m) => m.frame.data)).toEqual(["one", "two"]);
-  });
+    /** An open, resumed stream behind two tabs, whose host asks the tabs. */
+    async function twoTabs(): Promise<{ h: Host; a: RawTab; b: RawTab }> {
+      const h = track(hostHarness((ctx, set) => set.run(ctx)));
+      const a = rawTab(h, { tabId: "a" });
+      const b = rawTab(h, { tabId: "b" });
+      await hello(h, { resumed: true, head: "0" });
+      return { h, a, b };
+    }
 
-  it("two tabs that threw in one connection each get a full run", async () => {
-    const h = track(hostHarness());
-    const a = rawTab(h, { tabId: "a" });
-    const b = rawTab(h, { tabId: "b" });
-    await hello(h, { resumed: true, head: "0" });
-    a.send(failed("1"));
-    await due(0);
-    b.send(failed("2"));
-    await due(0);
-    expect(runsOf(a)).toEqual(["hello true"]);
-    expect(runsOf(b)).toEqual(["hello true"]);
-  });
+    it("reads in full although another tab took the frame, and later frames wait for its read", async () => {
+      const { h, a, b } = await twoTabs();
+      const conn = h.sf.connections[0]!;
+      conn.push(frame("message", "one", id(1)));
+      await settle();
+      // b's version is the profile's now, so a digest would call a's state current.
+      b.send({ type: "observed", subject: { kind: "one", ref: "" }, version: "1", epoch: A });
+      a.send(failed("1"));
+      await settle();
+      expect(runsOf(a)).toEqual(["hello true"]);
+      expect(runsOf(b)).toEqual([]);
+      expect(h.runs.map((r) => r.tabs.size())).toEqual([1]);
+      conn.push(frame("message", "two", id(2)));
+      await settle();
+      expect(a.ofType("frame").map((m) => m.frame.data)).toEqual(["one"]);
+      await answer(a);
+      expect(a.ofType("frame").map((m) => m.frame.data)).toEqual(["one", "two"]);
+      expect(b.ofType("frame").map((m) => m.frame.data)).toEqual(["one", "two"]);
+    });
 
-  it("a frame thrown on while the tab's run is open gets a run after it, on the reconnect curve", async () => {
-    const h = track(hostHarness());
-    const a = rawTab(h, { tabId: "a" });
-    await hello(h, { resumed: true, head: "0" });
-    a.send(failed("1"));
-    await due(0);
-    a.send(failed("2"));
-    await due(DEFAULT_TIMING.capMs / 10);
-    expect(runsOf(a)).toHaveLength(1);
-    await answer(a);
-    await due(0);
-    expect(runsOf(a)).toHaveLength(2);
-    // The third within stableMs waits twice baseMs from the second one's start.
-    await answer(a);
-    a.send(failed("3"));
-    await due(2 * DEFAULT_TIMING.baseMs - 1);
-    expect(runsOf(a)).toHaveLength(2);
-    await due(1);
-    expect(runsOf(a)).toHaveLength(3);
-    // A calm stretch ends the curve.
-    await answer(a);
-    await beats(Math.ceil(DEFAULT_TIMING.stableMs / HB) + 1);
-    a.send(failed("4"));
-    await due(0);
-    expect(runsOf(a)).toHaveLength(4);
-  });
+    it("reads in full when another tab threw in the same connection too", async () => {
+      const { a, b } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      b.send(failed("1"));
+      await settle();
+      await answer(a);
+      await pass(DEFAULT_TIMING.baseMs);
+      expect(runsOf(a)).toEqual(["hello true"]);
+      expect(runsOf(b)).toEqual(["hello true"]);
+    });
 
-  it("a frame thrown on just before a resumed reconnect still gets its run", async () => {
-    const h = track(hostHarness());
-    const a = rawTab(h, { tabId: "a" });
-    await hello(h, { resumed: true, head: "0" });
-    h.host.stream().reconnect();
-    await hello(h, { resumed: true, head: "1" });
-    a.send(failed("1", 1));
-    await due(0);
-    expect(runsOf(a)).toEqual(["hello true"]);
-  });
+    it("reads again when its read failed, on the connection it has, and no other tab does", async () => {
+      const { h, a, b } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      await answer(a, {});
+      await pass(DEFAULT_TIMING.baseMs - 1);
+      expect(runsOf(a)).toHaveLength(1);
+      await pass(1);
+      expect(runsOf(a)).toEqual(["hello true", "hello true"]);
+      await answer(a);
+      await beats(DEFAULT_TIMING.capMs / HB);
+      expect(runsOf(a)).toHaveLength(2);
+      expect(runsOf(b)).toEqual([]);
+      expect(h.sf.connections).toHaveLength(1);
+    });
 
-  it("a tab that left owes no run", async () => {
-    const h = track(hostHarness());
-    const a = rawTab(h, { tabId: "a" });
-    await hello(h, { resumed: true, head: "0" });
-    a.send(failed("1"));
-    a.send({ type: "detach", cause: "unload" });
-    await settle();
-    await due(DEFAULT_TIMING.capMs);
-    expect(runsOf(a)).toEqual([]);
+    it("reads again when its read never answered while its heartbeats went on", async () => {
+      const { h, a } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      await beats(DEFAULT_TIMING.revalidateTimeoutMs / HB);
+      expect(h.ofKind("revalidate_timeout")).toHaveLength(1);
+      await pass(DEFAULT_TIMING.baseMs);
+      expect(runsOf(a)).toEqual(["hello true", "hello true"]);
+      expect(h.sf.connections).toHaveLength(1);
+    });
+
+    it("ends the session's stream when its read answers 401", async () => {
+      const { h, a } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      await answer(a, { status: 401 });
+      expect(h.ofKind("auth_lost").map((e) => e.route)).toEqual(["digest"]);
+      expect(h.host.stream().state().kind).toBe("stopped");
+    });
+
+    it("has one read open at a time, whatever a reconnect starts", async () => {
+      const { h, a } = await twoTabs();
+      a.send(failed("1"));
+      await settle();
+      await answer(a, {});
+      a.send(failed("2"));
+      await settle();
+      h.host.stream().reconnect();
+      await hello(h, { resumed: true, head: "2" });
+      await beats(2);
+      expect(runsOf(a)).toHaveLength(2);
+      await answer(a);
+      await beats(DEFAULT_TIMING.capMs / HB);
+      expect(runsOf(a)).toHaveLength(2);
+    });
+
+    it("reads on the reconnect curve while it goes on throwing, and at once after a calm stretch", async () => {
+      const { a } = await twoTabs();
+      const gaps: number[] = [];
+      for (let n = 1; n <= 4; n++) {
+        a.send(failed(String(n)));
+        await settle();
+        let gap = 0;
+        while (runsOf(a).length < n && gap < DEFAULT_TIMING.capMs) {
+          await pass(DEFAULT_TIMING.baseMs);
+          gap += DEFAULT_TIMING.baseMs;
+        }
+        gaps.push(gap / DEFAULT_TIMING.baseMs);
+        await answer(a);
+      }
+      expect(gaps).toEqual([0, 1, 2, 4]);
+      await beats(DEFAULT_TIMING.stableMs / HB + 1);
+      for (const [n, wait] of [
+        [5, 0],
+        [6, DEFAULT_TIMING.baseMs],
+      ] as const) {
+        a.send(failed(String(n)));
+        await settle();
+        await pass(wait);
+        expect(runsOf(a)).toHaveLength(n);
+        await answer(a);
+      }
+    });
+
+    it("reads in full for a frame of the connection before a resumed one, each connection reported once", async () => {
+      const { h, a, b } = await twoTabs();
+      h.host.stream().reconnect();
+      await hello(h, { resumed: true, head: "1" });
+      a.send(failed("1", 1));
+      b.send(failed("1", 1));
+      await settle();
+      expect(runsOf(a)).toEqual(["hello true"]);
+      expect(h.ofKind("frame_rejected")).toHaveLength(1);
+      a.send(failed("2", 2));
+      await settle();
+      expect(h.ofKind("frame_rejected")).toHaveLength(2);
+    });
+
+    it("is owed nothing once it left", async () => {
+      const { h, a, b } = await twoTabs();
+      b.send(failed("1"));
+      await settle();
+      await answer(b, {});
+      a.send(failed("1"));
+      a.send({ type: "detach", cause: "unload" });
+      b.send({ type: "detach", cause: "unload" });
+      await settle();
+      const bodies = h.runs.length;
+      await beats(DEFAULT_TIMING.capMs / HB);
+      expect(h.runs).toHaveLength(bodies);
+    });
+
+    it("has its state read by a host that reads for its tabs", async () => {
+      const h = track(hostHarness());
+      const a = rawTab(h, { tabId: "a" });
+      await hello(h, { resumed: true, head: "0" });
+      a.send(failed("1"));
+      await settle();
+      expect(h.runs.map((r) => r.ctx.full)).toEqual([true]);
+      h.runs[0]!.resolve();
+      await settle();
+      await beats(DEFAULT_TIMING.capMs / HB);
+      expect(h.runs).toHaveLength(1);
+    });
   });
 
   it("attach{hadWorker: true} on a fresh host sets the queued slot's full and the first run is full; attach{hadWorker: false} does not", async () => {
