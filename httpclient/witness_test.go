@@ -198,7 +198,7 @@ func TestUnsent_fromAHook(t *testing.T) {
 // error of the call beside it. That error says nothing about this call.
 func TestCallEndedByItsNeighbour(t *testing.T) {
 	t.Parallel()
-	neighbour := post(t.Context(), t, httpclient.WitnessSend(httpclient.Transport()), deadAddress(t))
+	neighbour := httpclient.Permanent(post(t.Context(), t, httpclient.WitnessSend(httpclient.Transport()), deadAddress(t)))
 	if !httpclient.Unsent(neighbour) {
 		t.Fatalf("the neighbour's %v is no proof", neighbour)
 	}
@@ -221,6 +221,7 @@ func TestCallEndedByItsNeighbour(t *testing.T) {
 					w.Header().Set("Content-Length", "100")
 					_, _ = io.WriteString(w, "half")
 					_ = http.NewResponseController(w).Flush()
+					time.Sleep(100 * time.Millisecond) // until the client reads the body
 				}
 				cancel(neighbour)
 				<-r.Context().Done()
