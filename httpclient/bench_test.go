@@ -583,9 +583,9 @@ func TestBackoffPrimitivesAllocations(t *testing.T) {
 // and with one whose funcs are both nil: the observation stays on the door's
 // stack and records nothing. Do's one allocation is its loopConfig
 // (newLoopConfig's result escapes), which the Observer field grows by 16
-// bytes; the transport's single try costs the seven of the witness behind
-// [Unsent]; a retrying GET adds the three of the request clone (Request, URL
-// and Header). A zero is also checked as
+// bytes; the transport's single try over a stub allocates nothing; a retrying
+// GET's three are the request clone (Request, URL and Header). Over net/http's
+// own transport the witness behind [Unsent] adds seven. A zero is also checked as
 // the exact malloc count over 200 runs, because AllocsPerRun divides as an
 // integer and rounds a rare allocation down.
 func TestDoorAllocationsWithoutObserver(t *testing.T) {
@@ -602,10 +602,10 @@ func TestDoorAllocationsWithoutObserver(t *testing.T) {
 		want float64
 	}{
 		{"Do", func() { _, errSink = Do(ctx, fn) }, 1},
-		{"transport single try", func() { _, errSink = rt.RoundTrip(post) }, 7},                    //nolint:bodyclose // the stub answers http.NoBody
-		{"transport single try, empty Observer", func() { _, errSink = empty.RoundTrip(post) }, 7}, //nolint:bodyclose // the stub answers http.NoBody
-		{"transport GET", func() { _, errSink = rt.RoundTrip(get) }, 10},                           //nolint:bodyclose // the stub answers http.NoBody
-		{"transport GET, empty Observer", func() { _, errSink = empty.RoundTrip(get) }, 10},        //nolint:bodyclose // the stub answers http.NoBody
+		{"transport single try", func() { _, errSink = rt.RoundTrip(post) }, 0},                    //nolint:bodyclose // the stub answers http.NoBody
+		{"transport single try, empty Observer", func() { _, errSink = empty.RoundTrip(post) }, 0}, //nolint:bodyclose // the stub answers http.NoBody
+		{"transport GET", func() { _, errSink = rt.RoundTrip(get) }, 3},                            //nolint:bodyclose // the stub answers http.NoBody
+		{"transport GET, empty Observer", func() { _, errSink = empty.RoundTrip(get) }, 3},         //nolint:bodyclose // the stub answers http.NoBody
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := testing.AllocsPerRun(200, tc.run); got != tc.want {

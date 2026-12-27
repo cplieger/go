@@ -101,6 +101,9 @@ func NewRetryRoundTripper(next http.RoundTripper, cfg TransportConfig) *RetryRou
 	if next == nil {
 		next = sharedDirect
 	}
+	if w, ok := next.(witnessed); ok {
+		next = w.next // watched here
+	}
 	return &RetryRoundTripper{
 		observer:           cfg.Observer,
 		next:               next,
@@ -217,14 +220,14 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	}, obs.settle)
 	switch {
 	case errors.Is(stopErr, ErrMaxElapsed) && t.err != nil:
-		e := LogSafeError(newElapsedError(t.err))
+		e := LogSafeError(newElapsedError(afterSends(t.err, left)))
 		return nil, obs.finish(e, e)
 	case errors.Is(stopErr, ErrMaxElapsed):
 		return nil, obs.finish(ErrMaxElapsed, nil)
 	case stopErr != nil:
 		return nil, obs.finish(stopErr, nil)
 	}
-	return t.resp, obs.finish(t.err, t.err)
+	return t.resp, obs.finish(afterSends(t.err, left), t.err)
 }
 
 // retry is the policy's verdict on one round trip: a CheckRetry of yours, or

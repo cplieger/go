@@ -1,29 +1,33 @@
 package httpclient
 
 import (
+	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptrace"
 	"sync/atomic"
 )
 
-// Unsent reports whether err proves that nothing of its request reached a server, so
-// that a write can be sent again without running twice. False means only that it may
-// have. Errors of [NewRetryRoundTripper] and [WitnessSend] can prove it: no connection
-// came about, or it failed before the first header was written. Over several tries it
-// speaks for all of them. After [Do] or [GetBytes] it speaks for the last try alone.
+// Unsent reports whether err proves that no server can have run its request, so that a
+// write can be sent again without running twice. False means only that one may have.
+// Errors of [NewRetryRoundTripper] and [WitnessSend] can prove it: no connection came
+// about, or it failed before the first header was written. Over several tries it speaks
+// for all of them. After [Do] or [GetBytes] it speaks for the last try alone, and of
+// the errors of two calls joined into one it says nothing.
 func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) == foundUnsent }
 
 // WitnessSend returns a RoundTripper over next whose errors [Unsent] can judge, for a
-// client without retries. [NewRetryRoundTripper] does the same by itself. It proves
-// nothing over a next that is not net/http's and reports nothing to
-// [httptrace.ClientTrace].
+// client without retries or below a RoundTripper of your own. [NewRetryRoundTripper]
+// does the same for the transport it stands on. Only an [*http.Transport] is watched,
+// also under [StallTimeout]: over any other next it proves nothing.
 func WitnessSend(next http.RoundTripper) http.RoundTripper { return witnessed{next: next} }
 
 type witnessed struct{ next http.RoundTripper }
 
 func (w witnessed) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err, unsent := watchSend(w.next, req)
-	if unsent {
+	// http.Client looks for this very type to say that a server speaks plain HTTP.
+	if _, plain := err.(tls.RecordHeaderError); unsent && !plain { //nolint:errorlint // as http.Client looks
 		err = &sendError{Err: err}
 	}
 	return resp, err
@@ -32,26 +36,62 @@ func (w witnessed) RoundTrip(req *http.Request) (*http.Response, error) {
 // CloseIdleConnections closes next's idle connections where it can.
 func (w witnessed) CloseIdleConnections() { closeIdle(w.next) }
 
+// watched reports whether rt tells every hook of a trace. Another transport may leave
+// one out.
+func watched(rt http.RoundTripper) bool {
+	switch rt := rt.(type) {
+	case *http.Transport:
+		return true
+	case *stallTimeout:
+		return watched(rt.next)
+	}
+	return false
+}
+
+// ownEnd is err, or ctx's own error once ctx has ended for a cause of its caller's:
+// net/http answers with that cause, and an errgroup's is the error of another call.
+func ownEnd(ctx context.Context, err error) error {
+	if ended := ctx.Err(); err != nil && ended != nil && context.Cause(ctx) != ended {
+		return ended
+	}
+	return err
+}
+
 // watchSend makes one round trip and reports whether its error proves the request
 // unsent.
 func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, err error, unsent bool) { //nolint:revive // the error stays beside its response
 	ctx := req.Context()
+	if !watched(next) {
+		resp, err = next.RoundTrip(req)
+		return resp, ownEnd(ctx, err), false
+	}
 	var asked, connected, wrote atomic.Bool
 	resp, err = next.RoundTrip(req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn:          func(string) { asked.Store(true) },
 		GotConn:          func(httptrace.GotConnInfo) { connected.Store(true) },
 		WroteHeaderField: func(string, []string) { wrote.Store(true) },
 	})))
+	err = ownEnd(ctx, err)
 	switch {
 	case err == nil, !asked.Load(), wrote.Load():
+		// A protocol registered with the transport asks for no connection.
 		return resp, err, false
-	case connected.Load() && ctx.Err() != nil:
-		// HTTP/2 returns from an ended context while its writer may still send the
+	case connected.Load() && (ctx.Err() != nil || req.Cancel != nil): //nolint:staticcheck // a caller may still use Cancel
+		// HTTP/2 returns from a cancelled request while its writer may still send the
 		// headers. In every other case net/http waits for its writer.
 		return resp, err, false
 	}
 	// A redirect's hop follows a request that a server has answered.
 	return resp, err, req.Response == nil
+}
+
+// afterSends takes the proof away from err where a try of its call left, for an error a
+// hook of the caller's handed in.
+func afterSends(err error, left bool) error {
+	if left && Unsent(err) {
+		return &sendError{Err: err, left: true}
+	}
+	return err
 }
 
 // sendError marks an error as [Unsent]'s proof, or takes that proof away where a try

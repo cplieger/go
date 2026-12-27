@@ -435,7 +435,7 @@ func readTrip(ctx context.Context, err error, responded, unsent, left bool) fail
 	switch {
 	case unsent && !left:
 		root = c.over(&root, &sendError{Err: err})
-	case left && root.f.found&foundUnsent != 0: // a witness below this transport
+	case left && root.f.found&foundUnsent != 0: // a witness below a transport of the caller's
 		root = c.over(&root, &sendError{Err: err, left: true})
 	}
 	view := c.record().view(root.at)
@@ -718,7 +718,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 		r.status, r.retryAfter = resp.StatusCode, min(raw, RetryAfterCap)
 	}
 	if err != nil {
-		a := readTrip(ctx, err, resp != nil, false, false)
+		a := readTrip(ctx, ownEnd(ctx, err), resp != nil, false, false)
 		r.err, r.f, r.retry = a.err, a.f, a.f.transient()
 		return r
 	}
@@ -745,7 +745,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	// read here, where it enters. A connection lost halfway is worth another
 	// attempt, as one lost before the headers is.
 	if r.body, err = ReadLimitedBody(resp.Body, cfg.maxBodyBytes); err != nil {
-		a := readOnce(err)
+		a := readOnce(ownEnd(ctx, err))
 		r.err, r.f, r.retry = a.err, a.f, a.f.transient()
 	}
 	return r

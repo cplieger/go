@@ -62,6 +62,9 @@ func TestUnsent(t *testing.T) {
 	quick := httpclient.TransportConfig{BaseDelay: time.Nanosecond}
 	for name, wrap := range map[string]func(http.RoundTripper) http.RoundTripper{
 		"WitnessSend": httpclient.WitnessSend,
+		"WitnessSend over StallTimeout": func(next http.RoundTripper) http.RoundTripper {
+			return httpclient.WitnessSend(httpclient.StallTimeout(next, time.Minute))
+		},
 		"the retries": func(next http.RoundTripper) http.RoundTripper { return httpclient.NewRetryRoundTripper(next, quick) },
 		"the retries over both": func(next http.RoundTripper) http.RoundTripper {
 			return httpclient.NewRetryRoundTripper(httpclient.WitnessSend(next), quick)
@@ -79,7 +82,9 @@ func TestUnsent(t *testing.T) {
 			"another transport": {next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return nil, errors.New("no trace")
 			}), target: "http://app.example", want: false},
-			"the context had ended": {ctx: ended, target: deadAddress(t), want: false},
+			"the context had ended":      {ctx: ended, target: deadAddress(t), want: false},
+			"a transport that hides one": {next: roundTripFunc(httpclient.Transport().RoundTrip), target: deadAddress(t), want: false},
+			"a witness below one":        {next: roundTripFunc(httpclient.WitnessSend(httpclient.Transport()).RoundTrip), target: deadAddress(t), want: true},
 		} {
 			ctx, next := c.ctx, c.next
 			if ctx == nil {
@@ -129,12 +134,9 @@ func TestUnsent_overSeveralTries(t *testing.T) {
 		"the last left":        {targets: []string{dead, reads}, want: false},
 		"the one between left": {targets: []string{dead, reads, dead}, want: false},
 	} {
-		for below, wrap := range map[string]func(http.RoundTripper) http.RoundTripper{
-			"a transport": func(rt http.RoundTripper) http.RoundTripper { return rt },
-			"a witness":   httpclient.WitnessSend,
-		} {
+		{
 			tries := 0
-			next := wrap(httpclient.Transport())
+			next := httpclient.WitnessSend(httpclient.Transport())
 			var last httpclient.Attempt
 			rt := httpclient.NewRetryRoundTripper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				u, err := url.Parse(c.targets[tries])
@@ -151,9 +153,119 @@ func TestUnsent_overSeveralTries(t *testing.T) {
 			})
 			err := post(t.Context(), t, rt, "http://app.example")
 			if tries != len(c.targets) || httpclient.Unsent(err) != c.want || httpclient.Unsent(last.Err) != c.want {
-				t.Errorf("%s over %s: after %d tries Unsent(%v) = %v, want %v", name, below, tries, err, httpclient.Unsent(err), c.want)
+				t.Errorf("%s: after %d tries Unsent(%v) = %v, want %v", name, tries, err, httpclient.Unsent(err), c.want)
 			}
 		}
+	}
+}
+
+// A hook that hands back the first try's error does not hide that the second left.
+func TestUnsent_fromAHook(t *testing.T) {
+	t.Parallel()
+	targets := []string{deadAddress(t), hangUp(t)}
+	next := httpclient.WitnessSend(httpclient.Transport())
+	tries := 0
+	var first error
+	err := post(t.Context(), t, httpclient.NewRetryRoundTripper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		u, err := url.Parse(targets[tries])
+		if err != nil {
+			return nil, err
+		}
+		tries++
+		r = r.Clone(r.Context())
+		r.URL = u
+		return next.RoundTrip(r)
+	}), httpclient.TransportConfig{
+		BaseDelay: time.Nanosecond,
+		OnRetry: func(_ int, _ *http.Request, _ *http.Response, err error) {
+			if first == nil {
+				first = err
+			}
+		},
+		PrepareRetry: func(*http.Request) error {
+			if tries == 2 {
+				return first
+			}
+			return nil
+		},
+	}), "http://app.example")
+	if !httpclient.Unsent(first) || tries != 2 || err == nil || httpclient.Unsent(err) {
+		t.Errorf("after %d tries, the first unsent (%v), the hook's error = %v, Unsent %v; want no proof", tries, httpclient.Unsent(first), err, httpclient.Unsent(err))
+	}
+}
+
+// net/http ends a call with the cause its context was given, and an errgroup gives the
+// error of the call beside it. That error says nothing about this call.
+func TestCallEndedByItsNeighbour(t *testing.T) {
+	t.Parallel()
+	neighbour := post(t.Context(), t, httpclient.WitnessSend(httpclient.Transport()), deadAddress(t))
+	if !httpclient.Unsent(neighbour) {
+		t.Fatalf("the neighbour's %v is no proof", neighbour)
+	}
+	for name, half := range map[string]bool{"before the answer": false, "in the middle of it": true} {
+		for how, call := range map[string]func(ctx context.Context, target string) error{
+			"WitnessSend": func(ctx context.Context, target string) error {
+				return readAll(ctx, t, httpclient.WitnessSend(httpclient.StallTimeout(nil, time.Minute)), target)
+			},
+			"the retries": func(ctx context.Context, target string) error {
+				return readAll(ctx, t, httpclient.NewRetryRoundTripper(httpclient.StallTimeout(nil, time.Minute), httpclient.TransportConfig{}), target)
+			},
+			"GetBytes": func(ctx context.Context, target string) error {
+				_, err := httpclient.GetBytes(ctx, httpclient.New(time.Minute), target)
+				return err
+			},
+		} {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if half {
+					w.Header().Set("Content-Length", "100")
+					_, _ = io.WriteString(w, "half")
+					_ = http.NewResponseController(w).Flush()
+				}
+				cancel(neighbour)
+				<-r.Context().Done()
+			}))
+			err := call(ctx, srv.URL)
+			srv.Close()
+			if !errors.Is(err, context.Canceled) || httpclient.Unsent(err) || httpclient.CauseOf(err) == httpclient.CauseRefused {
+				t.Errorf("%s, ended %s: %v, Unsent %v, cause %v; want context.Canceled alone", how, name, err, httpclient.Unsent(err), httpclient.CauseOf(err))
+			}
+		}
+	}
+}
+
+// readAll makes one GET through rt and reads its body.
+func readAll(ctx context.Context, t *testing.T, rt http.RoundTripper, target string) error {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err
+}
+
+// http.Client keeps its own word for a server that speaks plain HTTP.
+func TestWitnessSend_plainServer(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	client := &http.Client{Transport: httpclient.WitnessSend(httpclient.Transport())}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https"+strings.TrimPrefix(srv.URL, "http"), http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err == nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, http.ErrSchemeMismatch) {
+		t.Errorf("err = %v, want http.ErrSchemeMismatch", err)
 	}
 }
 
