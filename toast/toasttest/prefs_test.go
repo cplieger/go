@@ -115,7 +115,7 @@ func TestSaveEffects(t *testing.T) {
 		r, _ := newReadRig(t)
 		r.raise(itemFailed("item:1"))
 		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {Browser: true}}))
-		if got, _ := r.open(alice, "item:1"); !heldAway(got.Push) {
+		if got, _ := r.open(alice, "item:1"); !offered(got.Push) {
 			t.Errorf("push = %+v, want still held for the browser", got.Push)
 		}
 	})

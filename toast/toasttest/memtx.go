@@ -295,23 +295,23 @@ func (tx *memTx) Undecided(limit int) ([]toast.ToastRow, error) {
 	}, copyToast, limit)
 }
 
-func (tx *memTx) pushDue(state toast.PushState, before time.Time, limit int) ([]toast.ToastRow, error) {
+func (tx *memTx) pushDue(before time.Time, limit int, states ...toast.PushState) ([]toast.ToastRow, error) {
 	if err := tx.check(false); err != nil {
 		return nil, err
 	}
 	return pick(tx.s.toasts, func(r *toast.ToastRow) bool {
-		return r.State == toast.Open && r.Push.State == state && r.Push.HoldUntil.Before(before)
+		return r.State == toast.Open && slices.Contains(states, r.Push.State) && r.Push.HoldUntil.Before(before)
 	}, func(a, b *toast.ToastRow) int {
 		return cmp.Or(a.Push.HoldUntil.Compare(b.Push.HoldUntil), byID(a, b))
 	}, copyToast, limit)
 }
 
 func (tx *memTx) HeldDue(before time.Time, limit int) ([]toast.ToastRow, error) {
-	return tx.pushDue(toast.PushHeld, before, limit)
+	return tx.pushDue(before, limit, toast.PushHeld, toast.PushOffered)
 }
 
 func (tx *memTx) CappedDue(before time.Time, limit int) ([]toast.ToastRow, error) {
-	return tx.pushDue(toast.PushCapped, before, limit)
+	return tx.pushDue(before, limit, toast.PushCapped)
 }
 
 func (tx *memTx) ExpiringToasts(before time.Time, limit int) ([]toast.ToastRow, error) {

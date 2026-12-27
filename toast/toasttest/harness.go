@@ -215,16 +215,14 @@ type fakeBeat struct {
 func (b *fakeBeat) C() <-chan time.Time { b.reads.Add(1); return b.c }
 func (b *fakeBeat) Beat()               { b.beats.Add(1) }
 
-// Look reports client of account visible and focused now.
-func (h *Harness) Look(account, client string) { h.report(account, client, true) }
+// OpenPage opens one page of account until the end it answers is called.
+func (h *Harness) OpenPage(account string) (end func()) { return h.svc.PageOpen(account) }
 
-// Away reports client of account hidden now.
-func (h *Harness) Away(account, client string) { h.report(account, client, false) }
-
-func (h *Harness) report(account, client string, looking bool) {
+// Shown says that a page of account has shown each toast.
+func (h *Harness) Shown(account string, shown ...toast.Shown) {
 	h.t.Helper()
-	if err := h.svc.Report(h.t.Context(), testdata.Session(account), client, looking, looking); err != nil {
-		h.t.Fatalf("Harness: Report: %v", err)
+	if err := h.svc.Shown(h.t.Context(), testdata.Session(account), shown); err != nil {
+		h.t.Fatalf("Harness: Shown: %v", err)
 	}
 	h.step()
 }

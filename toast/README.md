@@ -11,7 +11,7 @@ It replaces the preference, grouping, wording and retry code an app would otherw
 toast is built for a self-hosted web app with several people, where each person picks what reaches them.
 
 - Each toast is checked against the reader's rights when it is listed and before each push.
-- A person looking at the app gets no push. One who stepped away gets it after a short hold.
+- A toast the person sees on an open page gets no push. One nobody sees gets it after ten seconds, and with no page open it goes at once.
 - Bursts fold into one toast, daily digests gather routine items, and an hourly cap limits pushes.
 - Words render in the reader's language and time zone, within a push's size limit.
 - Account security toasts stay on under every preference.
@@ -50,7 +50,7 @@ The `CheckTable` example on pkg.go.dev declares a whole table, and `go test` kee
 - The table: `Table`, `Kind` with its `Fold`, `Digest` and `Fact`, `Words`, and `CheckTable`.
 - The service: `New` with its `Config`, `Run`, `OnChange`, `MarkReady`, `Ready` and `Metrics`.
 - Raising: `Raise`, `Close`, `ClosePrefix`, `Sync` and `DigestDue`, each in your own transaction, with receivers built by `Person`, `Starter`, `Holder`, `Role` or `Accounts`.
-- Reading and settings: `Get`, `List`, `Dismiss`, `MarkSeen`, `Kinds`, `Preferences`, `SavePreferences` and `Report`.
+- Reading and settings: `Get`, `List`, `Dismiss`, `MarkSeen`, `Kinds`, `Preferences`, `SavePreferences`, `PageOpen` and `Shown`.
 - Devices: `Key`, `Subscribe`, `Resubscribe`, `Rebind`, `Grants`, `Stop` and `ParseProof`.
 - Accounts: `ReadCursor`, `Advance`, `EndGrants`, `Forget`, `Discontinue`, `Reset` and `VerifyProof`, called as your app follows its security log.
 - The store: `Store`, `Tx`, `Txn` with `WrapTxn`, and their row types.

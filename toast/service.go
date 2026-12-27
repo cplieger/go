@@ -101,7 +101,7 @@ type beat = testhook.Beat
 
 // Service is one app's toast domain. Its methods are safe for concurrent use.
 type Service struct {
-	started time.Time // the process start, which the away hold also counts from
+	started time.Time // the process start, for starting
 	clock   clock.Clock
 	// newSender builds the push sender over one key pair: webpush.New in
 	// production, toasttest's sender under testhook.
@@ -109,10 +109,10 @@ type Service struct {
 	metrics   *metrics
 	kinds     *kindIndex
 	queue     *sendQueue
-	wake      chan struct{} // one slot: a presence change, MarkReady, a key opened or a send recorded
+	wake      chan struct{} // one slot: MarkReady, a key opened or a send recorded
 	key       atomic.Pointer[keyState]
 	once      sync.Map // the log lines toast writes once per process, by their key
-	presence  presence
+	pages     pages
 	gates     gates
 	// subscribes is the subscribe rate and the conflict log's rate.
 	subscribes subscribeLimits

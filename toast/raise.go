@@ -457,11 +457,14 @@ func (*Service) freshPush(tx Tx, r *raising, receiver string, now time.Time) (p 
 	return Push{State: PushHeld, HoldUntil: now.Add(kindHold(r.kind))}, false, nil
 }
 
-// replacePush keeps a replaced row's hold or cap, which a replace never
-// cuts short, and otherwise decides the replacement again.
+// replacePush keeps a replaced row's hold, offer or cap, which a replace
+// neither cuts short nor begins again, and otherwise decides the replacement
+// again.
 func replacePush(old, fresh Push) Push {
-	if old.State == PushHeld || old.State == PushCapped {
+	switch old.State {
+	case PushHeld, PushOffered, PushCapped:
 		return old
+	case PushNew, PushNone, PushSent:
 	}
 	return fresh
 }

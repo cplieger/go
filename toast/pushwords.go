@@ -146,7 +146,8 @@ func (s *Service) foldCloses(tx Tx, row *ToastRow, sub *SubscriptionRow, now tim
 }
 
 // closedSent answers receiver's toasts closed in the last 7 days that were
-// sent to sub.
+// sent to sub, but for a locked one its receiver closed: it stays on every
+// device until it is cleared there.
 func closedSent(tx Tx, receiver string, sub *SubscriptionRow, now time.Time) ([]closed, error) {
 	var out []closed
 	for from := ""; ; {
@@ -156,7 +157,7 @@ func closedSent(tx Tx, receiver string, sub *SubscriptionRow, now time.Time) ([]
 		}
 		for i := range rows {
 			c := &rows[i]
-			if c.State == Open || now.Sub(c.ClosedAt) > closesWindow {
+			if sendsYet(c) || now.Sub(c.ClosedAt) > closesWindow {
 				continue
 			}
 			if out, err = appendSent(tx, out, c, sub, c.ClosedAt, c.ClosedAt); err != nil {

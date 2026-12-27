@@ -236,9 +236,9 @@ func (s *Service) takeBuilt(ctx context.Context, tx Tx, a *attempt, b *built, tt
 }
 
 // stored reads a's toast and subscription into a and reports whether they
-// may send: the toast open, the subscription stored, unexpired, made under
-// the current key and on a listed push host. It settles or prunes what may
-// not.
+// may send: sendsYet, the subscription stored,
+// unexpired, made under the current key and on a listed push host. It
+// settles or prunes what may not.
 func (s *Service) stored(ctx context.Context, tx Tx, a *attempt, key *keyState, now time.Time) (bool, error) {
 	row, found, err := tx.Toast(a.delivery.ToastID)
 	if err != nil {
@@ -250,7 +250,7 @@ func (s *Service) stored(ctx context.Context, tx Tx, a *attempt, key *keyState, 
 	}
 	a.row, a.kind, a.sub = row, s.kinds.byName[row.Kind], sub
 	switch {
-	case !found || row.State != Open || a.kind == nil || !subFound:
+	case !found || !sendsYet(&row) || a.kind == nil || !subFound:
 		return false, s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
 	case !sub.ExpiresAt.IsZero() && !now.Before(sub.ExpiresAt):
 		return false, s.prune(ctx, tx, a, pruneExpired)
@@ -307,8 +307,8 @@ func (b *built) builtFrom(a *attempt) bool {
 		b.replace == a.delivery.Replace
 }
 
-// sendRows reads d's pending delivery, its open toast of a known kind and
-// its subscription; ok is false when one is missing.
+// sendRows reads d's pending delivery, its toast of a known kind that
+// sendsYet, and its subscription; ok is false when one is missing.
 func (s *Service) sendRows(tx Tx, d *DeliveryRow) (cur DeliveryRow, row ToastRow, sub SubscriptionRow, ok bool, err error) {
 	ds, err := tx.DeliveriesOf(d.ToastID)
 	if err != nil {
@@ -317,7 +317,7 @@ func (s *Service) sendRows(tx Tx, d *DeliveryRow) (cur DeliveryRow, row ToastRow
 	if cur, ok = deliveryTo(ds, d.SubscriptionID); !ok || cur.State != DeliveryPending {
 		return cur, row, sub, false, nil
 	}
-	if row, ok, err = tx.Toast(cur.ToastID); err != nil || !ok || row.State != Open || s.kinds.byName[row.Kind] == nil {
+	if row, ok, err = tx.Toast(cur.ToastID); err != nil || !ok || !sendsYet(&row) || s.kinds.byName[row.Kind] == nil {
 		return cur, row, sub, false, err
 	}
 	sub, ok, err = tx.Subscription(cur.SubscriptionID)

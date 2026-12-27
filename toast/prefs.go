@@ -206,7 +206,7 @@ func (s *Service) applyTo(tx Tx, row *ToastRow, old, updated *person) error {
 // cancelPush cancels an open row's pushes not yet sent.
 func (s *Service) cancelPush(tx Tx, row *ToastRow) error {
 	switch row.Push.State {
-	case PushNew, PushHeld, PushCapped:
+	case PushNew, PushHeld, PushCapped, PushOffered:
 		if err := tx.PutPush(row.ID, Push{State: PushNone}); err != nil {
 			return err
 		}

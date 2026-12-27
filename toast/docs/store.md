@@ -55,7 +55,7 @@ Each read answers in the order its doc comment states, and a paged read answers 
 - Open toasts by subject and receiver, unique, so a receiver has one open toast per subject, whatever the kind. `OpenToast` reads it, and `OpenToastsByPrefix` ranges over it by subject prefix.
 - Toasts by receiver and raise time for `ToastsOf`, and every toast by subject for `ToastsBySubject` and `LastToast`.
 - Open toasts whose push state is `PushNew`, by `Rev`, for `Undecided`.
-- Open `PushHeld` toasts by `HoldUntil` for `HeldDue`, and open `PushCapped` toasts by `HoldUntil` for `CappedDue`.
+- Open `PushHeld` and `PushOffered` toasts by `HoldUntil` for `HeldDue`, and open `PushCapped` toasts by `HoldUntil` for `CappedDue`.
 - Open toasts with a non-zero `ExpiresAt`, by `ExpiresAt`, for `ExpiringToasts`.
 - Toasts by window id for `Members`.
 - Pending deliveries by `NextAt` for `DueDeliveries`.

@@ -126,8 +126,8 @@ func TestRaiseAfterClear(t *testing.T) {
 		r.raise(toast.Toast{Kind: testdata.KindArrDown, Subject: "radarr", To: toast.Role(admins), Facts: map[string]any{"arr": "radarr", "code": "x"}})
 		r.raise(toast.Toast{Kind: testdata.KindDiskFull, Subject: "disk:/a", To: toast.Role(admins), Facts: map[string]any{"volume": "/a"}})
 		for _, s := range []string{"radarr", "disk:/a"} {
-			if row, _ := r.open(alice, s); !heldAway(row.Push) {
-				t.Errorf("%s Push = %+v, want the away hold alone, not the kind's Hold", s, row.Push)
+			if row, _ := r.open(alice, s); !offered(row.Push) {
+				t.Errorf("%s Push = %+v, want offered at once, not the kind's Hold", s, row.Push)
 			}
 		}
 	})

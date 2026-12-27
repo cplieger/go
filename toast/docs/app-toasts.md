@@ -138,6 +138,26 @@ err := db.Update(ctx, func(tx *yourdb.Tx) error {
 - A declaration error, such as an unknown kind or a missing fact, drops the toast, counts it in `toast_dropped_total` and logs `toast.kind.dropped` once. The call still answers nil, so a product commit never fails for a toast. Only a store error or a `Config.Members` error is returned.
 - Keep the watermark that decides whether a fact is new in your own rows, beside the fact. A trigger then raises only for a first appearance, and a restore brings the watermarks back with the rows.
 
+## Tell toast what a page shows
+
+toast keeps a toast from the browser when the person has it in front of them. It needs two calls for that:
+
+```go
+// Where a session's live stream begins:
+end := svc.PageOpen(account)
+defer end()
+
+// Where the page says which toasts have appeared on it while it was
+// visible and in front, each with the ID and Rev of its View:
+err := svc.Shown(ctx, principal, []toast.Shown{{ID: id, Rev: rev}})
+```
+
+- With no page of the person open, a toast goes to their browser at once. With one open, it waits ten seconds for `Shown` and goes if none comes. A page counts as open for ten more seconds after its end, and every page for the first ten seconds of the process, so a reload or an update of your app pushes nothing the person is about to see.
+- `Shown` takes back only what has not gone out, and leaves the toast open. `MarkSeen` and `Dismiss` close it.
+- Call `PageOpen` for a session and never for an API key. An app that takes `Shown` and never calls `PageOpen` logs `toast.page.uncounted` once, because every push then goes out at once.
+- A page lists a toast whose `Push` is `PushHeld` and pops it only when its hold ends. It then has a new `Rev`, and `OnChange` names the person.
+- A `LockedBoth` toast waits for no page. It goes out even when the person dismisses it elsewhere before its next try, so nobody who holds one of their sessions can stop a notice about it.
+
 ## Wire health and metrics
 
 Register each metric `Metrics` returns in your app's `measure` registry:

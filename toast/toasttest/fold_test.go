@@ -29,7 +29,7 @@ func TestBurstFold(t *testing.T) {
 		r := newRig(t)
 		r.better(1, 4, "sonarr")
 		fold, ok := r.open(alice, foldSubject("sonarr", serviceStart))
-		if !ok || fold.Kind != testdata.KindReleaseFold || !heldAway(fold.Push) {
+		if !ok || fold.Kind != testdata.KindReleaseFold || !offered(fold.Push) {
 			t.Fatalf("fold = %+v (open %v), want a release.burst row decided as any toast", fold, ok)
 		}
 		if fold.Facts["n"] != int64(4) || fold.Facts["count."+testdata.KindReleaseBetter] != int64(4) || fold.Route != "/arrs/sonarr/releases" {
@@ -138,7 +138,7 @@ func TestBurstFold(t *testing.T) {
 			t.Error("alice, with the fold off, got a fold")
 		}
 		for _, m := range r.ofKind(alice, testdata.KindReleaseBetter) {
-			if m.Fold != "" || !heldAway(m.Push) {
+			if m.Fold != "" || !offered(m.Push) {
 				t.Errorf("member %s = %+v, want on its own", m.Subject, m.Push)
 			}
 		}
@@ -261,7 +261,7 @@ func TestCrossKindReplaceInFold(t *testing.T) {
 		f, _ := r.open(alice, foldSubject("sonarr", serviceStart))
 		r.raise(toast.Toast{Kind: testdata.KindItemFailed, Subject: "release:sonarr:1", To: toast.Accounts(alice), Facts: map[string]any{"item": "x"}})
 		row, _ := r.open(alice, "release:sonarr:1")
-		if row.Kind != testdata.KindItemFailed || row.Fold != "" || row.Window != "" || !heldAway(row.Push) {
+		if row.Kind != testdata.KindItemFailed || row.Fold != "" || row.Window != "" || !offered(row.Push) {
 			t.Errorf("replaced member = %+v, want on its own", row)
 		}
 		w, _ := r.window(f.Window)
@@ -436,7 +436,7 @@ func TestDigestDue(t *testing.T) {
 		}
 		due(r, testdata.KindRoundDigest)
 		d, ok := r.open(alice, digestSubject(17))
-		if !ok || d.Kind != testdata.KindRoundDigest || d.Facts["n"] != int64(2) || !heldAway(d.Push) || d.Route != "/rounds/hd" {
+		if !ok || d.Kind != testdata.KindRoundDigest || d.Facts["n"] != int64(2) || !offered(d.Push) || d.Route != "/rounds/hd" {
 			t.Fatalf("digest = %+v (open %v)", d, ok)
 		}
 		if m := r.toast(m.ID); m.Fold != d.ID {
