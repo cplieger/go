@@ -2,10 +2,9 @@ package httpserver
 
 import (
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/urlform"
 )
 
 const (
@@ -43,61 +42,10 @@ func refusedNonCanonical(w http.ResponseWriter, r *http.Request, errs ErrorRespo
 	if r.Method == http.MethodConnect && r.URL.Path == "" {
 		return false
 	}
-	if escaped, ok := routedAsSent(r.URL); ok && canonicalPath(escaped) {
+	if urlform.IsCanonicalPath(r.URL) {
 		return false
 	}
 	setRefusal(r.Context(), codeNonCanonicalPath)
 	errs(w, r, http.StatusBadRequest, codeNonCanonicalPath, msgNonCanonicalPath)
 	return true
-}
-
-// routedAsSent returns u's escaped path, the one ServeMux routes, and reports
-// whether it is the path the request spelled. An empty RawPath means the
-// request spelled the path as EscapedPath does. A RawPath holding a byte a URI
-// path may not hold, such as "{", "|" or a non-ASCII byte, makes EscapedPath
-// re-escape the decoded Path instead, so a "%2F" beside it would reach the
-// mux, and canonicalPath, as a real "/".
-func routedAsSent(u *url.URL) (escaped string, ok bool) {
-	escaped = u.EscapedPath()
-	return escaped, u.RawPath == "" || u.RawPath == escaped
-}
-
-// encodedDots are the segments holding an escape that decode to "." or "..",
-// compared without case.
-var encodedDots = [...]string{"%2e", "%2e%2e", ".%2e", "%2e."}
-
-// canonicalPath reports whether ServeMux routes escaped as written, with no
-// cleaning redirect, and no segment of it decodes to a dot segment, which the
-// mux matches as a literal segment and RFC 3986 section 5.2.4 removes, or to a
-// string holding a separator, which the mux hands a wildcard as one value.
-func canonicalPath(escaped string) bool {
-	if _, ok := CanonicalRequestPath(escaped); !ok {
-		return false
-	}
-	for seg := range strings.SplitSeq(escaped, "/") {
-		if escapesSeparator(seg) {
-			return false
-		}
-		for _, d := range encodedDots {
-			if equalASCIIFold(seg, d) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// escapesSeparator reports whether seg holds %2F or %5C, either case.
-// EscapedPath writes a raw "\" as %5C. In "%252F" the escape is %25 and
-// "2F" is literal, so it passes.
-func escapesSeparator(seg string) bool {
-	for i := 0; i+2 < len(seg); i++ {
-		if seg[i] != '%' {
-			continue
-		}
-		if e := seg[i+1 : i+3]; equalASCIIFold(e, "2f") || equalASCIIFold(e, "5c") {
-			return true
-		}
-	}
-	return false
 }

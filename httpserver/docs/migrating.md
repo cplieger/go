@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## One reading of host names, paths and origins
+
+httpserver now judges them with [urlform](../../urlform/README.md), as the other cplieger libraries do.
+
+1. A host name whose label starts or ends with a hyphen, such as `sonarr-`, whose last label is a number, such as `web.1`, or that has more than 253 bytes is no host name any more. `CanonicalHost` answers `""` for it, a list entry is refused and named at start, and a request that sends it as `Host` gets 403. A browser reads the second kind as an IPv4 address. Tell your users to rename the service, or to reach it by its address.
+2. An entry of `CrossOriginConfig.Origins` is an `http` or `https` origin. One with another scheme, such as `capacitor://localhost`, matches nothing any more. Write it as a browser sends it: no dot at the end of the host, no empty port and none with a leading zero, a name that step 1 accepts, and a non-ASCII name in punycode. Nothing names a wrong entry, and a page opened as `http://nas.lan.` can no longer save. One closing slash is accepted, so an app can drop its own trimming.
+
 ## Only a loopback caller is local
 
 `LoopbackRequest`, `LoopbackOnly` and `WithLoopbackExempt` no longer admit a caller that arrives under the connection's own address with that address as its `Host`. Rootless Podman can hand on the visitors of a published port in this way. A stranger could then reach a loopback-only route, and an app whose host list is empty.

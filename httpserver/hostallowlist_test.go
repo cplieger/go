@@ -66,11 +66,16 @@ func TestCanonicalHost(t *testing.T) {
 		{"leading-zero ipv4 is not repaired", "127.0.0.001", ""},
 		{"octal-looking ipv4", "0177.0.0.1", ""},
 		{"all-numeric dotted non-ip", "1.2.3.4.5", ""},
+		{"a last label that is a number", "web.1", ""},
+		{"a last label a browser reads as hex", "web.0x1f", ""},
+		{"a label that ends with a hyphen", "sonarr-:8989", ""},
+		{"a label that starts with a hyphen", "-sonarr.example", ""},
+		{"a name of 254 bytes", strings.Repeat(maxLabel+".", 3) + maxLabel[:62], ""},
 		{"non-ascii name (use punycode)", "wébterm.example", ""},
 
 		// The case-fold laundering class: under Unicode simple case mapping
 		// (strings.ToLower) U+0130 maps to "i" and U+212A to "k", the only
-		// runes that land in validHostname's byte class (measured on Unicode
+		// runes that land in a host name's byte class (measured on Unicode
 		// 15 and 17). A canonicalizer built on that fold turns each of these
 		// into an ASCII key an allowlist could hold; the fold is ASCII-only,
 		// so they reject.

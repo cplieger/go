@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/urlform"
 )
 
 // CanonicalHost parses a Host header value or an allowlist entry into the key
@@ -17,9 +18,7 @@ import (
 // and an IP literal in net.IP's spelling. It is idempotent, and returns "" for
 // anything that is not a well-formed RFC 3986 authority, never repairing one,
 // since a repair maps distinct wire values onto an allowed key. The fold is
-// ASCII-only: strings.ToLower maps U+212A and U+0130 to "k" and "i". ssrf's
-// numeric-IPv4 check refuses dotted hex, which this accepts as a name; the two
-// answer different questions and stay separate.
+// ASCII-only: strings.ToLower maps U+212A and U+0130 to "k" and "i".
 func CanonicalHost(hostport string) string {
 	if ip := net.ParseIP(hostport); ip != nil {
 		return ip.String() // bare IPv4/IPv6 literal
@@ -38,7 +37,7 @@ func CanonicalHost(hostport string) string {
 	if ip := net.ParseIP(host); ip != nil {
 		return ip.String() // IPv4 that carried a port or a trailing dot
 	}
-	if !validHostname(host) {
+	if urlform.CheckHostname(host) != "" {
 		return ""
 	}
 	return host
@@ -105,31 +104,6 @@ func validPort(port string) bool {
 		n = n*10 + int(c-'0')
 	}
 	return n <= 65535
-}
-
-// validHostname reports whether a lowercased, port- and dot-stripped candidate
-// is an acceptable DNS name: non-empty ASCII labels of letters, digits,
-// hyphens, and underscores, each at most 63 bytes. An all-numeric dotted
-// candidate is rejected — it reaches here only because net.ParseIP refused it,
-// and an IPv4-looking string that Go will not parse (leading zeros, five
-// octets) is a configuration error, not a hostname.
-func validHostname(host string) bool {
-	nonNumeric := false
-	for label := range strings.SplitSeq(host, ".") {
-		if label == "" || len(label) > 63 {
-			return false
-		}
-		for i := range len(label) {
-			switch c := label[i]; {
-			case c >= '0' && c <= '9':
-			case c >= 'a' && c <= 'z', c == '-', c == '_':
-				nonNumeric = true
-			default:
-				return false
-			}
-		}
-	}
-	return nonNumeric
 }
 
 // HostAllowlistOption configures a HostPolicy built by ParseHostSetting.

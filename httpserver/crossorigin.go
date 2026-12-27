@@ -3,12 +3,12 @@ package httpserver
 import (
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/urlform"
 )
 
 // CrossOriginConfig names the writes CrossOrigin checks and the origins a
@@ -108,56 +108,28 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 	if len(sent) != 1 {
 		return false
 	}
-	got, ok := parseOrigin(sent[0])
-	if !ok {
+	got, err := urlform.ParseOrigin(sent[0])
+	if err != nil {
 		return false
 	}
 	if origins != nil {
 		for _, s := range origins() {
-			if want, ok := parseOrigin(s); ok && want == got {
+			if want, bad := urlform.ParseOrigin(s); bad == nil && want == got {
 				return true
 			}
 		}
 	}
-	own, ownOK := requestOrigin(r)
-	return ownOK && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
+	own, err := requestOrigin(r)
+	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
 }
 
 // requestOrigin is the origin r was sent to, its scheme read from r.TLS. A
 // TLS-terminating proxy makes it http, which needs no match: a browser with
 // Fetch Metadata sends Sec-Fetch-Site to an https URL.
-func requestOrigin(r *http.Request) (origin, bool) {
+func requestOrigin(r *http.Request) (urlform.Origin, error) {
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	return parseOrigin(scheme + "://" + r.Host)
-}
-
-// origin is a serialized origin, its scheme and host in lower case (ASCII only
-// on the host) and a missing http or https port filled in as 80 or 443.
-type origin struct{ scheme, host, port string }
-
-// parseOrigin reads s as scheme://host[:port] and nothing more: a userinfo,
-// path, query, fragment or percent-escape, none of which a browser's Origin
-// carries, makes it no origin.
-func parseOrigin(s string) (origin, bool) {
-	_, authority, ok := strings.Cut(s, "://")
-	if !ok || strings.ContainsAny(authority, "/?#@%") {
-		return origin{}, false
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return origin{}, false
-	}
-	o := origin{scheme: u.Scheme, host: lowerASCIIString(u.Hostname()), port: u.Port()}
-	if o.port == "" {
-		switch o.scheme {
-		case "http":
-			o.port = "80"
-		case "https":
-			o.port = "443"
-		}
-	}
-	return o, true
+	return urlform.ParseOrigin(scheme + "://" + r.Host)
 }
