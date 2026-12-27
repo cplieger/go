@@ -187,7 +187,7 @@ func TestTheBinderRefusesEveryKeyOfARefusedKeyType(t *testing.T) {
 		P map[*keyPtrText]int `json:"p"`
 	}
 	b := []byte(`{"p":{"t5":1,"t6":2}}`)
-	want := []string{"p[t5]=malformed", "p[t6]=malformed"}
+	want := []string{"p[#1]=malformed", "p[#2]=malformed"}
 	if got := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[body](), b)); !slices.Equal(got, want) {
 		t.Errorf("request refused %v, want %v", got, want)
 	}
@@ -201,7 +201,7 @@ func TestTheBinderRefusesEveryKeyOfARefusedKeyType(t *testing.T) {
 // raw payload is a map encoding/json leaves to the walk.
 func TestTheBinderRefusesAKeyGoMayNotHash(t *testing.T) {
 	got := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[keyIfaceUnion](), []byte(`{"type":"k","payload":{"a":1,"b":2}}`)))
-	if want := []string{"payload[a]=malformed", "payload[b]=malformed"}; !slices.Equal(got, want) {
+	if want := []string{"payload[#1]=malformed", "payload[#2]=malformed"}; !slices.Equal(got, want) {
 		t.Errorf("refused %v, want %v", got, want)
 	}
 }
@@ -221,10 +221,10 @@ func TestADecimalKeyTakesItsRange(t *testing.T) {
 			t.Errorf("%s problems %q, want none", side, ps)
 		}
 	}
-	if got, want := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[keyed](), []byte(`{"m":{"5":1,"10":2}}`))), []string{"m[10]=range"}; !slices.Equal(got, want) {
+	if got, want := refusedCodes(httpwire.CheckBodyAs(reflect.TypeFor[keyed](), []byte(`{"m":{"5":1,"10":2}}`))), []string{"m[#2]=range"}; !slices.Equal(got, want) {
 		t.Errorf("request refused %v, want %v", got, want)
 	}
-	if got, want := refusedCodes(httpwire.CheckAnswerAs(reflect.TypeFor[keyed](), []byte(`{"m":{"0":1}}`))), []string{"m[0]=range"}; !slices.Equal(got, want) {
+	if got, want := refusedCodes(httpwire.CheckAnswerAs(reflect.TypeFor[keyed](), []byte(`{"m":{"0":1}}`))), []string{"m[#1]=range"}; !slices.Equal(got, want) {
 		t.Errorf("answer refused %v, want %v", got, want)
 	}
 	type held struct {
@@ -246,8 +246,8 @@ func TestADecimalTakesOneSpelling(t *testing.T) {
 	bt := reflect.TypeFor[body]()
 	for _, d := range []string{"-0", "01", "+1", "-01"} {
 		for name, b := range map[string]string{
-			"m[" + d + "]": `{"m":{"` + d + `":1}}`,
-			"n":            `{"n":"` + d + `"}`,
+			"m[#1]": `{"m":{"` + d + `":1}}`,
+			"n":     `{"n":"` + d + `"}`,
 		} {
 			want := []string{name + "=malformed"}
 			if got := refusedCodes(httpwire.CheckBodyAs(bt, []byte(b))); !slices.Equal(got, want) {
@@ -283,7 +283,7 @@ func TestTheBinderRefusesTheLaterNamesOfOneKey(t *testing.T) {
 	if got := refusedCodes(httpwire.CheckAnswerAs(kt, []byte(`{"m":{"x":1}}`))); len(got) != 0 {
 		t.Errorf("answer refused a name its key's reader would refuse: %v", got)
 	}
-	if got, want := refusedCodes(httpwire.CheckBodyAs(kt, []byte(`{"m":{"x":1}}`))), []string{"m[x]=malformed"}; !slices.Equal(got, want) {
+	if got, want := refusedCodes(httpwire.CheckBodyAs(kt, []byte(`{"m":{"x":1}}`))), []string{"m[#1]=malformed"}; !slices.Equal(got, want) {
 		t.Errorf("request refused %v, want %v", got, want)
 	}
 	v, refused := httpwire.DecodeBodyAs(kt, []byte(`{"m":{"k3":1}}`))
@@ -306,7 +306,7 @@ func TestAKeyFailureKeepsItsCode(t *testing.T) {
 		body string
 		want []string
 	}{
-		"a decimal key off its spelling": {reflect.TypeFor[decimal](), `{"m":{"01":1}}`, []string{"m[01]=malformed"}},
+		"a decimal key off its spelling": {reflect.TypeFor[decimal](), `{"m":{"01":1}}`, []string{"m[#1]=malformed"}},
 		"a later name of one key":        {reflect.TypeFor[paired](), `{"m":{"K1":1,"k1":2}}`, []string{"m[k1]=malformed"}},
 		"the value's own failure":        {reflect.TypeFor[decimal](), `{"m":{"1":"x"}}`, []string{"m[1]=value_refused"}},
 	} {
@@ -359,7 +359,7 @@ func TestDeriveHoldsAKeyToTheRulesItsFormTakes(t *testing.T) {
 // through AppendText alone is its writer's text, which no reader checks.
 func TestAKeyIsHeldToItsFormOnEachSide(t *testing.T) {
 	bounded := reflect.TypeFor[map[keyBounded]int]()
-	want := []string{"[abcd]=range"}
+	want := []string{"[#1]=range"}
 	if got := refusedCodes(httpwire.CheckBodyAs(bounded, []byte(`{"abcd":1}`))); !slices.Equal(got, want) {
 		t.Errorf("request refused %v, want %v", got, want)
 	}
@@ -373,7 +373,7 @@ func TestAKeyIsHeldToItsFormOnEachSide(t *testing.T) {
 	if got := refusedCodes(httpwire.CheckAnswerAs(reflect.TypeFor[map[keyAppendOnly]int](), b)); len(got) != 0 {
 		t.Errorf("the answer Go writes, %s, is refused: %v", b, got)
 	}
-	if got, want := refusedCodes(httpwire.CheckAnswerAs(reflect.TypeFor[map[uintptr]int](), []byte(`{"7":1,"-1":2}`))), []string{"[-1]=malformed"}; !slices.Equal(got, want) {
+	if got, want := refusedCodes(httpwire.CheckAnswerAs(reflect.TypeFor[map[uintptr]int](), []byte(`{"7":1,"-1":2}`))), []string{"[#2]=malformed"}; !slices.Equal(got, want) {
 		t.Errorf("uintptr answer refused %v, want %v", got, want)
 	}
 }
@@ -388,7 +388,7 @@ func TestANullMapValueHoldsOnlyItsOwnType(t *testing.T) {
 	bt := reflect.TypeFor[body]()
 	for b, want := range map[string][]string{
 		`{"p":{"a":null}}`: nil,
-		`{"n":{"a":null}}`: {"n[a]=required"},
+		`{"n":{"a":null}}`: {"n[#1]=required"},
 	} {
 		if got := refusedCodes(httpwire.CheckBodyAs(bt, []byte(b))); !slices.Equal(got, want) {
 			t.Errorf("request %s refused %v, want %v", b, got, want)

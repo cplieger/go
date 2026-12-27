@@ -54,6 +54,15 @@ func CheckBodyAs(t reflect.Type, body []byte) []errcode.Field {
 	return refused
 }
 
+// StrictFaultAs answers the refusal the binder's wire stage finds in body for
+// a request of type t, or none.
+func StrictFaultAs(t reflect.Type, body []byte) []errcode.Field {
+	if f := strictJSON(body, t, jsonshape.SideRead); f != nil {
+		return []errcode.Field{*f}
+	}
+	return nil
+}
+
 // CheckAnswerAs answers the refusals the answer check finds in body, held
 // to the form encoding/json writes for type t.
 func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field { return answerRefusals(t, body) }

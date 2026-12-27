@@ -21,7 +21,7 @@ func (*readsItself) UnmarshalJSON([]byte) error { return nil }
 // a map's element, though the type's reader takes the body whole.
 func TestAStrictAnswerFaultNamesTheWrittenPath(t *testing.T) {
 	got := httpwire.CheckAnswerAs(reflect.TypeFor[readsItself](), []byte(`{"items":{"k":1,"k":2}}`))
-	if want := []errcode.Field{{Path: "items[k]", Code: errcode.FieldMalformed}}; !slices.EqualFunc(got, want, func(a, b errcode.Field) bool { return a.Path == b.Path && a.Code == b.Code }) {
+	if want := []errcode.Field{{Path: "items[#2]", Code: errcode.FieldMalformed}}; !slices.EqualFunc(got, want, func(a, b errcode.Field) bool { return a.Path == b.Path && a.Code == b.Code }) {
 		t.Errorf("the answer check refused %+v, want %+v", got, want)
 	}
 }
