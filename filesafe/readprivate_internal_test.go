@@ -61,7 +61,11 @@ func TestReadPrivate(t *testing.T) {
 	write("private", 0o600)
 	write("group", 0o640)
 	write("open", 0o644)
-	for link, to := range map[string]string{"link": "private", "outside": filepath.Join(t.TempDir(), "x")} {
+	outside := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(outside, []byte("not yours"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, to := range map[string]string{"link": "private", "outside": outside} {
 		if err := os.Symlink(to, path(link)); err != nil {
 			t.Fatal(err)
 		}

@@ -52,7 +52,7 @@ defer cancel()
 result, err := disk.Probe(ctx, dir)
 ```
 
-A probe that hangs goes on in the background, and no second one is started beside it. A call that meets it waits for it and then returns `ErrProbeBusy`, so a disk that hangs for an hour holds one goroutine and not one for each check.
+A probe that hangs goes on in the background, and no second one is started beside it. A call that meets it waits its turn, and returns `ErrProbeBusy` when its own `ctx` ends first. So a disk that hangs for an hour holds one goroutine and not one for each check.
 
 ```go
 type ProbeResult struct {
