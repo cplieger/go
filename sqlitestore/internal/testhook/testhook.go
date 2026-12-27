@@ -5,6 +5,7 @@ package testhook
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // Hooks are called at their moment when a test has set them. A nil one is not.
@@ -18,6 +19,9 @@ type Hooks struct {
 	// Read runs before a read begins. Its error is the read's.
 	Read func() error
 }
+
+// FreeRoom stands in for what a disk says is free, for the tests of a full one.
+var FreeRoom atomic.Pointer[func() int64]
 
 var (
 	mu    sync.RWMutex
