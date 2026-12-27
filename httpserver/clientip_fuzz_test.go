@@ -59,7 +59,7 @@ func FuzzClientIP_spoofProofAndCleanOutput(f *testing.F) {
 // and a reversed copy ranged forward, so a bug shared with the netip walk
 // cannot mask itself: RFC 9110 list elements (SP and HTAB trimmed, empty ones
 // dropped), at most 64 of them, each an address alone, walked right to left
-// past trusted hops, to the first that names the hop that wrote it.
+// past trusted hops, to the first that names the hop that wrote it, loopback aside.
 func oracleClientIP(peer, xff string, trusted *net.IPNet) string {
 	var elems []string
 	for e := range strings.SplitSeq(xff, ",") {
@@ -74,7 +74,7 @@ func oracleClientIP(peer, xff string, trusted *net.IPNet) string {
 	writers := append([]string{peer}, elems...) // writers[i] wrote elems[i]
 	for i, e := range elems {
 		ip := net.ParseIP(e)
-		if ip == nil || ip.Equal(net.ParseIP(writers[i])) {
+		if ip == nil || ip.Equal(net.ParseIP(writers[i])) && !ip.IsLoopback() {
 			break
 		}
 		if !trusted.Contains(ip) {
