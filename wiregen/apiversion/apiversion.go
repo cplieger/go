@@ -48,8 +48,8 @@ func Check(released, now []byte) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInput, err)
 	}
-	if len(members(wasDoc, kwErrorCodes)) == 0 && len(members(isDoc, kwErrorCodes)) > 0 {
-		return fmt.Errorf("%w: the released document explains no error code at its root, as one from before version numbers", ErrNoVersion)
+	if explainsAtCalls(wasDoc) {
+		return fmt.Errorf("%w: the released document explains its error codes at each call, as one from before version numbers", ErrNoVersion)
 	}
 	c := &check{was: wasDoc, is: isDoc, noted: map[apiChange]bool{}}
 	c.document()
@@ -65,6 +65,23 @@ func Check(released, now []byte) error {
 		return nil
 	}
 	return c.tooLow(was, is, want)
+}
+
+// explainsAtCalls reports a document of the form before version numbers: a
+// response holds an object of its error codes, which one of today lists.
+func explainsAtCalls(doc map[string]any) bool {
+	paths := members(doc, "paths")
+	for path := range paths {
+		for method := range members(paths, path) {
+			responses := members(members(members(paths, path), method), "responses")
+			for status := range responses {
+				if members(members(responses, status), kwErrorCodes) != nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // check is one comparison of two documents.
@@ -138,7 +155,7 @@ const maxLines = 100
 type numberOf int
 
 const (
-	noNumber numberOf = iota
+	_ numberOf = iota
 	secondNumber
 	firstNumber
 )
@@ -673,7 +690,6 @@ func (c *check) events(was, is map[string]any) {
 // answers in as a schema that names no code.
 type refusal struct {
 	entry, body map[string]any
-	status      string
 }
 
 // codesOf is every error code of an operation's responses.
@@ -689,7 +705,7 @@ func codesOf(responses map[string]any) map[string]any {
 
 func refusalOf(doc, responses map[string]any, code, status string) refusal {
 	r := members(responses, status)
-	out := refusal{entry: members(members(doc, kwErrorCodes), code), status: status}
+	out := refusal{entry: members(members(doc, kwErrorCodes), code)}
 	for _, media := range members(r, "content") {
 		m, _ := media.(map[string]any)
 		s := members(m, "schema")

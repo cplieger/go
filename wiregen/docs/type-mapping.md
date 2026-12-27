@@ -291,7 +291,7 @@ Register the instantiation itself when it is the whole body, as a cursor page `L
 
 A registry with a `Table` generates the httpwire types its rows reach:
 
-- `Envelope`, every error response's body, to which the responses refer, with `EnvelopeField`, its optional `range` (`EnvelopeRange`, whose `of` is errcode's `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
+- `Envelope`, the body of every error response, to which a status refers when none of its codes declares a detail type, with `EnvelopeField`, its optional `range` (`EnvelopeRange`, whose `of` is errcode's `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
 - `List[T]`, a list row's answer, under its derived name (`List_Note`): `items`, `offset` and `total` required, `next_cursor` and `prev_cursor` optional strings.
 - `Page`, embedded in a list row's `Query`, flattened to its two parameters: `cursor`, an optional string of at most 1,416 bytes with no pattern, and `limit`, an optional integer from 1 to 200, each bound read from `Cursor`'s and `Limit`'s methods.
 - `Tag`, a `TextMarshaler`, so a field of it is a string with no pattern; an `IfMatch` row's function takes it back as its `ifMatch` argument.

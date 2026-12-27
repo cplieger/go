@@ -200,8 +200,8 @@ func (c *check) limit(what, k string, was, is map[string]any, lower, answer bool
 }
 
 // sent is s's members by name, one that s only requires as any value, and
-// without one that is never sent: a list of no word, as the detail of a code
-// that has none, which a program skips once the code has one.
+// without one that is never sent, as the detail of a code that has none, which
+// a program skips once the code has one.
 func sent(s map[string]any) map[string]any {
 	out := maps.Clone(members(s, "properties"))
 	if out == nil {
@@ -209,7 +209,7 @@ func sent(s map[string]any) map[string]any {
 	}
 	for k, v := range out {
 		m, _ := v.(map[string]any)
-		if words, listed := m["enum"].([]any); listed && len(words) == 0 {
+		if never, ok := m["not"].(map[string]any); ok && len(never) == 0 {
 			delete(out, k)
 		}
 	}

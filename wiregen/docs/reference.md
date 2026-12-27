@@ -21,7 +21,7 @@ One page, in this order:
 2. Overview: `info.description`, left out when empty.
 3. Shared concepts: one section per `x-concepts` entry.
 4. One section per area, headed `` Area `jobs` ``: the area's description, then each operation in operation-id order, headed by its method, path and row name. An operation lists its summary, description, access, parameters, request, answers by status, idempotency, feed, reasons and the codes of its errors by status, each with a link to its explanation.
-5. Errors: one table of every code the operations answer, with its status, whether it had an effect, its body and its remediation.
+5. Errors: one table of every code the operations answer, with its status, whether the refused request is certain to have had no effect, its body and its remediation.
 6. Shapes: one section per component, headed `` Shape `Peer` ``, with a table of its members. A nested object or array item flattens to `a.b` and `a[].b` rows.
 
 ## The Markdown subset

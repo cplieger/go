@@ -34,7 +34,7 @@ const released = `{
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}},
           "404": {"description": "Not Found", "x-error-codes": ["not_found"],
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope", "properties": {"code": {"enum": ["not_found"]}, "detail": {"enum": []}}}}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Envelope", "properties": {"code": {"enum": ["not_found"]}, "detail": {"not": {}}}}}}}
         }
       }
     },
@@ -488,17 +488,28 @@ func TestCheckBoundsItsLines(t *testing.T) {
 	}
 }
 
+// A release with no error code is compared like any other.
+func TestCheckComparesAReleaseWithoutErrors(t *testing.T) {
+	empty := []byte(`{"openapi": "3.1.0", "info": {"title": "Fixture", "version": "3.4"}, "paths": {}}`)
+	if err := apiversion.Check(empty, text(t, document(t), "3.4")); err == nil || !strings.Contains(err.Error(), "must be 3.5 or higher") {
+		t.Errorf("Check = %v, want the version 3.5 for the calls that were added", err)
+	}
+	if err := apiversion.Check(empty, text(t, document(t), "3.5")); err != nil {
+		t.Errorf("Check of 3.5 = %v", err)
+	}
+}
+
 func TestCheckTellsWhatItCannotRead(t *testing.T) {
 	good := text(t, document(t), "3.4")
 	for name, c := range map[string]struct {
 		released, now []byte
 		want          error
 	}{
-		"no JSON released":                 {[]byte("nonsense"), good, apiversion.ErrInput},
-		"no JSON now":                      {good, []byte("nonsense"), apiversion.ErrInput},
-		"no version now":                   {good, []byte("{}"), apiversion.ErrInput},
-		"a release that explains no error": {[]byte(strings.Replace(released, `"x-error-codes": {`, `"x-concepts": {`, 1)), good, apiversion.ErrNoVersion},
-		"a release before versions":        {text(t, document(t), "1.0.0"), good, apiversion.ErrNoVersion},
+		"no JSON released": {[]byte("nonsense"), good, apiversion.ErrInput},
+		"no JSON now":      {good, []byte("nonsense"), apiversion.ErrInput},
+		"no version now":   {good, []byte("{}"), apiversion.ErrInput},
+		"a release that explains errors at each call": {[]byte(strings.Replace(released, `"x-error-codes": ["not_found"]`, `"x-error-codes": {"not_found": {"status": 404, "no_effect": true, "remediation": "Words."}}`, 1)), good, apiversion.ErrNoVersion},
+		"a release before versions":                   {text(t, document(t), "1.0.0"), good, apiversion.ErrNoVersion},
 	} {
 		if err := apiversion.Check(c.released, c.now); !errors.Is(err, c.want) {
 			t.Errorf("%s: Check = %v, want %v", name, err, c.want)

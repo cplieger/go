@@ -422,7 +422,7 @@ func TestOpenAPIOperations(t *testing.T) {
 		want := map[string]any{
 			"description": "Not Found", "x-error-codes": codes,
 			"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
-				"$ref": "#/components/schemas/Envelope", "properties": map[string]any{"code": map[string]any{"enum": codes}, "detail": map[string]any{"enum": []any{}}},
+				"$ref": "#/components/schemas/Envelope", "properties": map[string]any{"code": map[string]any{"enum": codes}, "detail": map[string]any{"not": map[string]any{}}},
 			}}},
 		}
 		got := operation(t, doc, "get", "/api/items/{id}")["responses"].(map[string]any)["404"]

@@ -48,25 +48,19 @@ console.log(JSON.stringify({
 `
 
 // tableExports generates d into a fresh directory, runs the client under
-// node and answers its exports, the document bytes the run wrote and the
-// client's source.
-func tableExports(t *testing.T, d *httpwire.Table) (clientExports, []byte, string) {
+// node and answers its exports and its source.
+func tableExports(t *testing.T, d *httpwire.Table) (clientExports, string) {
 	t.Helper()
-	docPath := filepath.Join(t.TempDir(), "openapi.json")
-	dir, out := recordedClient(t, tableRegistry(t, d), exportsMain, wiregen.WithOpenAPIFiles(docPath))
+	dir, out := recordedClient(t, tableRegistry(t, d), exportsMain)
 	var got clientExports
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("node output %q: %v", out, err)
-	}
-	doc, err := os.ReadFile(docPath)
-	if err != nil {
-		t.Fatal(err)
 	}
 	client, err := os.ReadFile(filepath.Join(dir, "client.gen.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return got, doc, string(client)
+	return got, string(client)
 }
 
 // withSecondSource adds an unlogged source with its own kind, which
@@ -83,7 +77,7 @@ func withSecondSource(tbl *httpwire.Table) {
 
 func TestKindsSourcesChanges(t *testing.T) {
 	d := derivedTable(t, withSecondSource)
-	got, _, _ := tableExports(t, d)
+	got, _ := tableExports(t, d)
 	wantKinds := map[string]string{}
 	for _, k := range d.Kinds {
 		wantKinds[k.Name] = k.Source
@@ -118,7 +112,7 @@ func TestKindsSourcesChanges(t *testing.T) {
 
 func TestErrorCodesExport(t *testing.T) {
 	d := derivedTable(t)
-	got, _, client := tableExports(t, d)
+	got, client := tableExports(t, d)
 	want := map[string]errorCodeEntry{}
 	for _, ep := range tableRows(d) {
 		for _, code := range ep.Errors {
@@ -145,25 +139,25 @@ func TestErrorCodesExport(t *testing.T) {
 }
 
 func TestWireVersionConstant(t *testing.T) {
-	got, _, _ := tableExports(t, derivedTable(t))
+	got, _ := tableExports(t, derivedTable(t))
 	if got.WireVersion != "1.0" {
 		t.Errorf("WIRE_VERSION = %q, want 1.0, the table's", got.WireVersion)
 	}
 }
 
 func TestFeedVersionConstant(t *testing.T) {
-	got, _, _ := tableExports(t, derivedTable(t))
+	got, _ := tableExports(t, derivedTable(t))
 	if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
 		t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
 	}
 	t.Run("a Feed row of another name", func(t *testing.T) {
-		got, _, _ := tableExports(t, derivedTable(t, renameRow("events.stream", "changes.stream")))
+		got, _ := tableExports(t, derivedTable(t, renameRow("events.stream", "changes.stream")))
 		if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
 			t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
 		}
 	})
 	t.Run("an unmarked events.stream", func(t *testing.T) {
-		got, _, _ := tableExports(t, derivedTable(t, unmarkFeed))
+		got, _ := tableExports(t, derivedTable(t, unmarkFeed))
 		if slices.Contains(got.Names, "FEED_VERSION") {
 			t.Errorf("a table with no Feed row exports FEED_VERSION %d", got.FeedVersion)
 		}

@@ -43,6 +43,7 @@ const (
 	// guidelines give such a list (rule 112).
 	kwOpenEnum     = "x-extensible-enum"
 	kwAnyOf        = "anyOf"
+	kwNot          = "not"
 	kwOneOf        = "oneOf"
 	kwDiscrim      = "discriminator"
 	kwMapping      = "mapping"
@@ -399,7 +400,7 @@ func (b *docBuilder) variantName(code errcode.Code) string {
 }
 
 // neverSent is the schema of a member no answer carries.
-func neverSent() map[string]any { return map[string]any{kwEnum: []any{}} }
+func neverSent() map[string]any { return map[string]any{kwNot: map[string]any{}} }
 
 // envelopeSchema is the envelope's schema with code's schema codeSchema and
 // detail of type detail, or a detail no value satisfies when detail is zero:

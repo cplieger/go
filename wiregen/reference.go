@@ -138,7 +138,7 @@ type refBuilder struct {
 var (
 	schemaKeywords = []string{
 		kwRef, kwAddlProps, kwAnyOf, kwConst, kwEncoding, kwDefault, kwDiscrim, kwEnum, kwOpenEnum,
-		kwFormat, kwItems, "maxItems", kwMaxLength, "maximum", "minItems", kwMinLength, "minimum", kwOneOf,
+		kwFormat, kwItems, "maxItems", kwMaxLength, "maximum", "minItems", kwMinLength, "minimum", kwNot, kwOneOf,
 		kwPattern, kwProperties, "propertyNames", kwRequired, kwType, kwUniqueItems, maxBytesKeyword, minBytesKeyword,
 	}
 	operationMembers = []string{
@@ -952,13 +952,7 @@ func (b *refBuilder) walkSchema(v any, at string) error {
 	if err != nil {
 		return err
 	}
-	if ref, ok := s[kwRef].(string); ok {
-		name, isComponent := strings.CutPrefix(ref, componentsRef)
-		if _, declared := b.schemas[name]; !isComponent || !declared {
-			return fmt.Errorf("wiregen: the reference finds $ref %q at %s, which names no component", ref, at)
-		}
-	}
-	err = checkLiterals(s, at)
+	err = cmp.Or(b.checkRef(s, at), checkLiterals(s, at))
 	if err != nil {
 		return err
 	}
@@ -975,6 +969,25 @@ func (b *refBuilder) walkSchema(v any, at string) error {
 		}
 	}
 	return b.walkChildren(s, at)
+}
+
+// checkRef holds a schema's reference to the document's components, and its
+// not to the empty schema, which the page words as never sent.
+func (b *refBuilder) checkRef(s map[string]any, at string) error {
+	if never, ok := s[kwNot]; ok {
+		if _, err := object(never, at+"/"+kwNot); err != nil {
+			return err
+		}
+	}
+	ref, ok := s[kwRef].(string)
+	if !ok {
+		return nil
+	}
+	name, isComponent := strings.CutPrefix(ref, componentsRef)
+	if _, declared := b.schemas[name]; !isComponent || !declared {
+		return fmt.Errorf("wiregen: the reference finds $ref %q at %s, which names no component", ref, at)
+	}
+	return nil
 }
 
 // checkLiterals holds a schema's string literals to the character rules.
@@ -1053,6 +1066,8 @@ func (b *refBuilder) typeRuns(s map[string]any) []refInline {
 		return append(b.typeRuns(inner), text(" or null"))
 	}
 	switch {
+	case s[kwNot] != nil:
+		return []refInline{text("never sent")}
 	case s[kwConst] != nil:
 		return []refInline{code(literal(s[kwConst]))}
 	case s[kwEnum] != nil:
@@ -1078,9 +1093,6 @@ func (b *refBuilder) typeRuns(s map[string]any) []refInline {
 }
 
 func enumRuns(vals []any) []refInline {
-	if len(vals) == 0 {
-		return []refInline{text("never sent")}
-	}
 	parts := make([][]refInline, 0, len(vals))
 	for _, v := range vals {
 		parts = append(parts, []refInline{code(literal(v))})

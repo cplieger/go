@@ -295,6 +295,27 @@ func TestDirectionalObjects(t *testing.T) {
 	})
 }
 
+// TestAnErrorBodyPassesItsStatusAlone holds a validator to the narrowing
+// beside a reference: the codes of the status, and no detail.
+func TestAnErrorBodyPassesItsStatusAlone(t *testing.T) {
+	doc := mustGen(t, tableRegistry(t, derivedTable(t)).openapiFile)
+	s := compiled(t, doc, "#/paths/~1api~1events/get/responses/401/content/application~1json/schema")
+	for name, c := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"its own code":           {`{"code":"auth_required","message":"m","remediation":"r","request_id":"1"}`, true},
+		"a member added later":   {`{"code":"auth_required","message":"m","remediation":"r","request_id":"1","later":1}`, true},
+		"a code of another one":  {`{"code":"internal_error","message":"m","remediation":"r","request_id":"1"}`, false},
+		"a detail it has not":    {`{"code":"auth_required","message":"m","remediation":"r","request_id":"1","detail":{}}`, false},
+		"a required member gone": {`{"code":"auth_required","remediation":"r","request_id":"1"}`, false},
+	} {
+		if err := validates(t, s, c.body); (err == nil) != c.ok {
+			t.Errorf("%s: validating %s = %v, want it to pass: %v", name, c.body, err, c.ok)
+		}
+	}
+}
+
 // TestEnvelopePerStatus: each error status a row answers refers to the
 // envelope and narrows its code to the ones it can carry.
 func TestEnvelopePerStatus(t *testing.T) {
