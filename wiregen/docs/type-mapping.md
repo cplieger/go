@@ -112,6 +112,32 @@ A type whose `Open() bool` answers true beside its `Values` is an open enum: an 
 
 A list that a page decides by, such as a job's state, declares no `Open`.
 
+## What can be done with a thing
+
+A field of type `httpwire.Offers[PullOffers]` says which calls can be made on a thing now, and why the others cannot ([httpwire's rule](https://github.com/cplieger/go/blob/dev/httpwire/docs/binder.md#what-can-be-done-with-a-thing-now)). It crosses as a list, and the list takes the struct's name:
+
+```ts
+export type PullOffers = (
+  | {
+      call: "pulls.merge";
+      methods: Method[];
+      blocked?: undefined;
+    }
+  | {
+      call: "pulls.merge";
+      blocked: string;
+      reason?: string;
+      detail?: unknown;
+    }
+)[];
+```
+
+- Each call has two forms. `blocked` tells them apart: with it the call is refused with that code, and without it the offer has what its Go type holds. An offer whose type embeds `httpwire.OfferEnds` may have `blocked` beside `blocked_from`, and is then open until that time: check that `blocked_from` is undefined before you take it for blocked.
+- The decoder passes over a call the client does not know, which a later version of the API offers. An offer that is open and lacks a member is refused.
+- The document has one component for the list, `PullOffers`, and one for each call, `PullOffers.pulls.merge`. A component lists the codes that can block its call as `x-extensible-enum`, and what an open offer always has as `x-offer-holds`. `x-extensible-one-of` on the list's items says that a call may be added. The names under `discriminator.mapping` are every call the thing offers.
+- The arbitrary draws each call at most once, open or blocked by one of its codes.
+- Another call, or another code that blocks one, raises only the second number of the API's version. An offer that ends at a known time from now on raises the first.
+
 ## Bounds
 
 A type can declare its own limits through the methods httpwire's binder reads: on its value, with exactly the signature below (a Go alias of a result type matches), declared on the type or promoted through embedded values alone. Each body is one `return` of constants, which wiregen reads from source without running the code, and the server's binder calls the same methods, so each limit has one source. A method of one of these names with another signature, such as a `flag.Value`'s `Set(string) error` or a `Bytes() []byte`, is no bound.

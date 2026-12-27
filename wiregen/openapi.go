@@ -41,7 +41,11 @@ const (
 	kwEnum        = "enum"
 	// kwOpenEnum lists the values of an open enum, by the name Zalando's
 	// guidelines give such a list (rule 112).
-	kwOpenEnum     = "x-extensible-enum"
+	kwOpenEnum = "x-extensible-enum"
+	// kwOpenUnion says that an answer's oneOf may gain a case, which a client
+	// skips, and kwOfferHolds names what an offer always has while it is open.
+	kwOpenUnion    = "x-extensible-one-of"
+	kwOfferHolds   = "x-offer-holds"
 	kwAnyOf        = "anyOf"
 	kwNot          = "not"
 	kwOneOf        = "oneOf"
@@ -495,6 +499,9 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 		// admits no null, as a struct's does not: a body, field or element of
 		// it adds null where encoding/json writes a nil map.
 		return map[string]any{name: b.valueSchema(ti.Map, d)}
+	}
+	if ti.Union != nil && ti.Union.offers != nil {
+		return b.offersSchemas(ti)
 	}
 	if ti.Union == nil {
 		fields := make([]*fieldInfo, 0, len(ti.Fields))

@@ -27,6 +27,13 @@ func sameReach(a, b *Reach) bool {
 	return *a == *b
 }
 
+// Anyone reports whether every user of the machine can reach it, or whether that could
+// not be ruled out. It is what a warning about a private file or directory is for: a
+// group or a named user is somebody's choice. A nil r is false.
+func (r *Reach) Anyone() bool {
+	return r != nil && (r.Kind == ReachUnproven || r.Principals&(PrincipalEveryone|PrincipalOtherBits) != 0)
+}
+
 // String renders the kind and the classes in words, for a warning.
 func (r Reach) String() string {
 	if r.Kind == ReachUnproven {
