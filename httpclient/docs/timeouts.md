@@ -43,7 +43,7 @@ client := &http.Client{Transport: httpclient.StallTimeout(httpclient.Transport()
 - The wait for the header is not covered. Set `ResponseHeaderTimeout` for it.
 - Do not use it for a stream that is quiet by nature, such as server-sent events without a heartbeat.
 
-Put it beneath `NewRetryRoundTripper`, as its base, or around it. Both give the same bound.
+Put it beneath `NewRetryRoundTripper`, as its base, so that it also bounds the answers that the retry reads to their end and throws away.
 
 ### Bounds httpclient cannot recognize
 

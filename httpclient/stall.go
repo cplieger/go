@@ -34,33 +34,32 @@ type stallTimeout struct {
 }
 
 func (s *stallTimeout) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("Upgrade") != "" {
+		return s.next.RoundTrip(r) // the answer's body can be the connection, which the caller also writes to
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	bounded := r.WithContext(ctx)
 	resp, err := s.next.RoundTrip(bounded)
-	if err != nil {
+	if err != nil || resp.Body == nil || resp.Body == http.NoBody {
 		cancel()
-		return resp, err
+	} else {
+		resp.Body = &stallBody{body: resp.Body, callerErr: r.Context().Err, cancel: cancel, d: s.d}
 	}
-	if resp.Request == bounded {
+	if resp != nil && resp.Request == bounded {
 		resp.Request = r
 	}
-	if resp.StatusCode == http.StatusSwitchingProtocols {
-		// The body is the connection itself now, which the caller also writes to.
-		context.AfterFunc(r.Context(), cancel)
-		return resp, nil
-	}
-	resp.Body = &stallBody{body: resp.Body, cancel: cancel, d: s.d}
-	return resp, nil
+	return resp, err
 }
 
 func (s *stallTimeout) CloseIdleConnections() { closeIdle(s.next) }
 
 // stallBody is a body that a timer watches while a read waits.
 type stallBody struct {
-	body    io.ReadCloser
-	cancel  context.CancelFunc
-	d       time.Duration
-	stalled atomic.Bool
+	callerErr func() error
+	body      io.ReadCloser
+	cancel    context.CancelFunc
+	d         time.Duration
+	stalled   atomic.Bool
 }
 
 func (b *stallBody) Read(p []byte) (int, error) {
@@ -70,9 +69,13 @@ func (b *stallBody) Read(p []byte) (int, error) {
 	})
 	n, err := b.body.Read(p)
 	timer.Stop()
-	if err != nil && b.stalled.Load() {
+	if err == nil {
+		return n, nil
+	}
+	if b.stalled.Load() && b.callerErr() == nil {
 		err = errStalled
 	}
+	b.cancel() // the body has ended, whether or not the caller closes it
 	return n, err
 }
 
