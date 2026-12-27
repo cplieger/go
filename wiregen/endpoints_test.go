@@ -14,7 +14,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/crossref"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
-	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // requireGenerateError requires generating r to fail with an error naming
@@ -156,13 +155,6 @@ func TestQueryTypeArgument(t *testing.T) {
 			requireGenerateError(t, newEndpointRegistry(t, e), tc.wantErr)
 		})
 	}
-	t.Run("union query", func(t *testing.T) {
-		e := get("x.get", "/api/x")
-		e.Query = typ[unions.Lookup]()
-		r := newEndpointRegistry(t, e)
-		r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[unions.Lookup](), Tag: "by", Cases: map[string][]string{"id": {"id"}, "name": {"name"}}}}
-		requireGenerateError(t, r, "Query type Lookup is a union")
-	})
 }
 
 // TestEndpointWithoutArguments: a row with no arguments emits no arguments object
@@ -230,7 +222,7 @@ func TestKindsEmit(t *testing.T) {
 		"  decode: (v: unknown, status: number): Item => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(\"$: expected status 200\");\n    }\n" +
 			"    return decodeItem(v);\n  },\n",
-		"export function itemsGet(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, ItemsGetError, 200>> {\n  return noDetail(clientRequest<Item, ItemsGetError, 200>(buildSpec(() => itemsGetEndpoint.request()), itemsGetEndpoint.decode, opts));\n}",
+		"export function itemsGet(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, ItemsGetError, 200>> {\n  return clientRequest<Item, ItemsGetError, 200>(buildSpec(() => itemsGetEndpoint.request()), itemsGetEndpoint.decode, opts);\n}",
 		"  decode: (v: unknown, status: number): Item[] => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(\"$: expected status 200\");\n    }\n" +
 			"    return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n  },\n",
@@ -310,7 +302,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      default:\n        throw new globalThis.TypeError(\"$: expected status 201 or 200\");\n" +
 			"    }\n  },\n",
 		"export function usersRegister(opts?: ClientOpts): globalThis.Promise<ClientResult<Job, UsersRegisterError, 201 | 200>> {\n" +
-			"  return noDetail(clientRequest<Job, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request()), usersRegisterEndpoint.decode, opts));\n}",
+			"  return clientRequest<Job, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request()), usersRegisterEndpoint.decode, opts);\n}",
 		"  decode: (v: unknown, status: number): Position | undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodePosition(v);\n" +

@@ -101,6 +101,17 @@ export const ENUM_VALUES = {
 
 A types file with no enum has no `ENUM_VALUES`.
 
+### An enum whose values will grow
+
+A type whose `Open() bool` answers true beside its `Values` is an open enum: an answer may carry a value the list lacks, which a later server added, and a request may not ([httpwire's rule](https://github.com/cplieger/go/blob/dev/httpwire/docs/binder.md)). It needs a `Bytes` method, which bounds such a value. A new value in it raises only the second number of the API's version.
+
+- The types file exports `WhyListed`, the listed values, and `Why`, which is `WhyListed | (string & {})`: any string, while an editor still offers the listed ones. An answer's member is a `Why` and a request's a `WhyListed`.
+- The decoder reads any text within the bounds. Show a value outside `ENUM_VALUES.Why` as it is, for example with the word "unknown" beside it, and never treat it as one of the others.
+- The document states an answer's list as `x-extensible-enum` with the bounds, and a request's as `enum`.
+- The arbitrary of an answer also draws one value the list lacks, so a page's test meets one. A request's draws the listed values alone.
+
+A list that a page decides by, such as a job's state, declares no `Open`.
+
 ## Bounds
 
 A type can declare its own limits through the methods httpwire's binder reads: on its value, with exactly the signature below (a Go alias of a result type matches), declared on the type or promoted through embedded values alone. Each body is one `return` of constants, which wiregen reads from source without running the code, and the server's binder calls the same methods, so each limit has one source. A method of one of these names with another signature, such as a `flag.Value`'s `Set(string) error` or a `Bytes() []byte`, is no bound.
@@ -280,12 +291,12 @@ Register the instantiation itself when it is the whole body, as a cursor page `L
 
 A registry with a `Table` generates the httpwire types its rows reach:
 
-- `Envelope`, every error response's body, which each error response carries inline rather than as a component, with `EnvelopeField`, its optional `range` (`EnvelopeRange`, whose `of` is errcode's `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
+- `Envelope`, the body of every error response, to which a status refers when none of its codes declares a detail type, with `EnvelopeField`, its optional `range` (`EnvelopeRange`, whose `of` is errcode's `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
 - `List[T]`, a list row's answer, under its derived name (`List_Note`): `items`, `offset` and `total` required, `next_cursor` and `prev_cursor` optional strings.
 - `Page`, embedded in a list row's `Query`, flattened to its two parameters: `cursor`, an optional string of at most 1,416 bytes with no pattern, and `limit`, an optional integer from 1 to 200, each bound read from `Cursor`'s and `Limit`'s methods.
 - `Tag`, a `TextMarshaler`, so a field of it is a string with no pattern; an `IfMatch` row's function takes it back as its `ifMatch` argument.
 
-`Envelope` is a type under that name, and `EnvelopeField`, `EnvelopeRange`, `RangeUnit`, `Upstream` and each `List` instantiation are types and components under theirs, each under its Go name, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type or give it a `TSNames` entry.
+`Envelope`, `EnvelopeField`, `EnvelopeRange`, `RangeUnit`, `Upstream` and each `List` instantiation are types and components under theirs, each under its Go name, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type or give it a `TSNames` entry.
 
 ## Identifiers
 

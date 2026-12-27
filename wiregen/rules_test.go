@@ -308,7 +308,7 @@ var ruleCases = []ruleCase{
 		},
 	},
 	{
-		name: "a quoted union tag keeps its quoted shape", root: typ[rules.CaseQuotedTag](),
+		name: "a quoted union tag keeps its quoted shape", root: typ[rules.CaseQuotedTag](), derive: "writes the tag inside another string",
 		unions: []wiregen.Union{{Type: wiregen.TypeRef[rules.QuotedTag](), Tag: "kind", Cases: map[string][]string{"a": {}}}}, reasons: []string{
 			"rules.QuotedTag.Kind: is bounded, and a ,string field crosses as text its bounds do not describe",
 			"wiregen: union rules.QuotedTag: tag \"kind\" must be a required string or enum field that is never null",
@@ -395,8 +395,8 @@ var ruleCases = []ruleCase{
 		"rules.CaseOwnReadOctets.V: rules.OwnReadOctets reads through UnmarshalText alone, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it",
 	}},
 	{name: "a bounded path parameter", root: typ[rules.ParamsName](), at: atParams, params: map[string]string{"path v": nameSchema}},
-	{name: "a URL wrapper's own rules are no field's", root: typ[rules.RangedParams](), at: atParams, params: map[string]string{"path v": nameSchema}},
-	{name: "a Query wrapper's own Cases is no field's", root: typ[rules.CasesQuery](), at: atQuery},
+	{name: "a URL wrapper's own rules are no field's", root: typ[rules.RangedParams](), at: atParams, derive: "type rules.RangedParams has Range, which the binder never reads on a Params"},
+	{name: "a Query wrapper's own Cases is no field's", root: typ[rules.CasesQuery](), at: atQuery, derive: "type rules.CasesQuery has Cases, which the binder never reads on a Params"},
 	{name: "a Params wrapper streamed as event data has its rules judged as JSON", root: typ[rules.RangedParams](), at: atParamsAndEvent, derive: `event "ranged": type rules.RangedParams has Values`},
 	{
 		name: "a counted set in a query", root: typ[rules.QueryTags](), at: atQuery,
@@ -506,7 +506,7 @@ func TestAnUnpublishedBoundIsNeverWritten(t *testing.T) {
 	} {
 		r := newTestRegistry()
 		r.Types, r.Enums = []wiregen.Type{wiregen.TypeOf(c.root)}, c.enums
-		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 		for role, gen := range map[string]func(context.Context) (string, error){
 			"document": r.openapiFile, "decoders": r.decodersFile, "validators": r.validatorsFile, "arbitraries": r.arbitrariesFile,
 		} {
@@ -562,7 +562,7 @@ func TestRulesParity(t *testing.T) {
 			}
 			r := newTestRegistry()
 			r.Types, r.Enums, r.Unions = []wiregen.Type{wiregen.TypeOf(c.root)}, c.enums, c.unions
-			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t"}
 			doc, err := r.openapiFile(t.Context())
 			want := sortedReasons(c.reasons)
 			if c.literal {

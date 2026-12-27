@@ -28,9 +28,9 @@ func (g *generator) emitClientConstants(w *strings.Builder) {
 	if g.Table != nil {
 		g.emitTableMaps(w)
 	}
-	if g.wireVersion != "" {
-		w.WriteString("\n/** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */\n")
-		w.WriteString("export const WIRE_VERSION = \"" + g.wireVersion + "\";\n")
+	if g.Table != nil {
+		w.WriteString("\n/** The version of the API this client was built for, which the transport compares with each answer's Wire-Version. */\n")
+		w.WriteString("export const WIRE_VERSION = \"" + g.apiVersion() + "\";\n")
 	}
 	if g.hasFeed() {
 		w.WriteString("\n/** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */\n")

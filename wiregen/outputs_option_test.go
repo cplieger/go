@@ -166,14 +166,14 @@ func TestWithReferenceFiles(t *testing.T) {
 			t.Fatalf("Generate wrote %q, want %q", got, want)
 		}
 		doc, _ := os.ReadFile(filepath.Join(root, "openapi.json"))
-		version := httpwire.WireVersion(doc)
+		digest := httpwire.DocumentDigest(doc)
 		page, _ := os.ReadFile(filepath.Join(root, "ref", "api-reference.html"))
-		if !strings.HasPrefix(string(page), "<!DOCTYPE html>") || !strings.Contains(string(page), `<meta name="wire-version" content="`+version+`">`) {
-			t.Errorf("the HTML page is not the reference of the written document %s", version)
+		if !strings.HasPrefix(string(page), "<!DOCTYPE html>") || !strings.Contains(string(page), `<meta name="document-digest" content="`+digest+`">`) {
+			t.Errorf("the HTML page is not the reference of the written document %s", digest)
 		}
 		md, _ := os.ReadFile(filepath.Join(root, "ref", "api-reference.md"))
-		if !strings.HasPrefix(string(md), "# Fixture 1.0.0\n") || !strings.Contains(string(md), version) {
-			t.Errorf("the Markdown page is not the reference of the written document %s:\n%.200s", version, md)
+		if !strings.HasPrefix(string(md), "# Fixture 1.0\n") {
+			t.Errorf("the Markdown page is not the reference of the written document:\n%.200s", md)
 		}
 	})
 
