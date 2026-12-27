@@ -773,6 +773,61 @@ func TestOpen_updateWaitsForAFileThatWillOpen(t *testing.T) {
 	holdsNow(t, one)
 }
 
+// A store was moved while its app ran. Nobody has confirmed the one file yet.
+func TestOpen_updateWaitsForConfirm(t *testing.T) {
+	one, two, _ := versions(t)
+	s := create(t, one)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	old := copyRunning(t, one, "accounts.db", "accounts.db-wal", "app.db", "app.db-wal")
+	closed(t, s)
+	two.Dir = old.Dir
+	if err := sqlitestore.Confirm(t.Context(), old, "accounts", false); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := sqlitestore.Open(t.Context(), two); !errors.Is(err, sqlitestore.ErrCopied) {
+		t.Errorf("Open() = %v, %v, want %v and nothing updated", s, err, sqlitestore.ErrCopied)
+	}
+	if err := sqlitestore.Confirm(t.Context(), two, "app", false); err != nil {
+		t.Fatal(err)
+	}
+	holdsNow(t, two, "a")
+	if err := sqlitestore.Back(t.Context(), old, ""); err != nil {
+		t.Fatal(err)
+	}
+	holdsNow(t, old, "a")
+}
+
+// What came back is used and changed, and its state stays what it was.
+func TestBack_stateStaysAsItWas(t *testing.T) {
+	c := config(t, file("app", people...))
+	b := backupOf(t, c, "a", create)
+	s := open(t, c)
+	moved := copyRunning(t, c, "app.db", "app.db-wal")
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), moved, sqlitestore.Restoring{File: "app", Backup: b, WithoutToday: true}); err != nil {
+		t.Fatal(err)
+	}
+	state := earlier(t, moved)[0].Name
+	replaced := filepath.Join(moved.Dir, state, "app.db")
+	was, err := os.ReadFile(replaced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sqlitestore.Back(t.Context(), moved, state), sqlitestore.Confirm(t.Context(), moved, "app", false)); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, moved)
+	if err := add(db(t, s, "app"), "since then"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if now, err := os.ReadFile(replaced); err != nil || !bytes.Equal(now, was) {
+		t.Errorf("the state has changed with the app, %v", err)
+	}
+}
+
 // One file is restored, another is well, and the third is lost.
 func TestRestore_oneOfThree(t *testing.T) {
 	_, two, three := versions(t)
