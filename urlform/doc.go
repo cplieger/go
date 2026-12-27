@@ -25,5 +25,10 @@
 // [RawQueryPairs] read query parameters from the raw bytes, split on both '&'
 // and ';', because url.ParseQuery silently drops a malformed pair.
 //
+// Four checks judge one part of a URL. [CheckSegments] and [IsCanonicalPath]
+// say whether a path can leave the place it is written under, [CheckHostname]
+// says whether a name can be a host, and [ParseOrigin] and [OriginOf] give the
+// [Origin] of a page or a URL as one comparable value.
+//
 // docs/contract.md has the full contract.
 package urlform

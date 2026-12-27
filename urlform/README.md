@@ -2,19 +2,21 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/urlform.svg)](https://pkg.go.dev/github.com/cplieger/go/urlform) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=urlform%2Fgo.mod)](https://github.com/cplieger/go/blob/main/urlform/go.mod)
 
-urlform tells your Go code which host a browser opens for an untrusted URL, or that it cannot vouch for one, before you publish or match the link. It supports Linux only.
+urlform tells your Go code which host a browser opens for an untrusted URL, or that it cannot vouch for one, before you publish or match the link. It also checks single parts of a URL: a path, a host name and an origin. It supports Linux only.
 
 Go's `net/url` and a browser can read the same URL differently. For example, a browser drops embedded tabs and newlines, reads a backslash as a slash and opens a schemeless `host/x` at `host`. Code that trusts Go can then link to a host it never checked. urlform uses only the standard library and is licensed under Apache-2.0.
 
 ## Why use it
 
-urlform is built for Go programs that show untrusted URLs to people as links, or that decide which site a link points to.
+urlform is built for Go programs that show untrusted URLs to people as links, that decide which site a link points to, or that check a path, a host name or an origin from a request or a setting.
 
 - `Classify` puts every string in exactly one of seven classes and never returns an error.
 - It reports the host a browser opens for `https:/host/x`, `/\host/x` and the Go string `"https://anime\tbytes.tv"`.
 - `Domain.Matches` refuses `evilnyaa.si` and `nyaa.si.evil.example` for the domain `nyaa.si`, and `IsASCIIHost` refuses a lookalike host.
 - `RawQueryNames` finds `apikey` in `apikey=SECRET;foo=x`, a pair `url.ParseQuery` drops.
-- It never accepts or refuses a URL. Your code sets the policy.
+- `CheckSegments` finds `..`, `%2e%2e` and `..%2F` in a path, and names what it found.
+- `ParseOrigin` reads `https://app.example/` and `HTTPS://App.Example:443` as the same origin.
+- It never accepts or refuses a whole URL. Your code sets the policy.
 - 29 test cases pin the browser readings, 17 of them from the browsers' shared [web-platform-tests](https://github.com/web-platform-tests/wpt).
 
 Consider [whatwg-url](https://github.com/nlnwa/whatwg-url) if you need a complete [WHATWG URL](https://url.spec.whatwg.org/) parser in Go, with canonicalization profiles. urlform does not check a URL your own program fetches. For that, consider [ssrf](https://github.com/cplieger/go/tree/main/ssrf) by the same author, which refuses private addresses and checks every address at connect time.
@@ -87,6 +89,27 @@ if p := f.NormalizedPath(); p == "" || !strings.HasPrefix(p, "/beat/") {
 }
 ```
 
+Compare the page that sent a request with the origins from a setting:
+
+```go
+allowed, err := urlform.ParseOrigin(setting) // a person may copy it with a slash at its end
+if err != nil {
+	return err // names the fault, never the value
+}
+if sent, err := urlform.ParseOrigin(r.Header.Get("Origin")); err != nil || sent != allowed {
+	return errForeignPage
+}
+```
+
+Refuse a path that can leave its prefix:
+
+```go
+if refusal := urlform.CheckSegments(u.EscapedPath()); refusal != "" {
+	return fmt.Errorf("the path is refused: %s", refusal) // dot_segment, encoded_separator or bad_escape
+}
+link := u.String() // what was checked, not the raw text
+```
+
 `RawQueryPairs` walks the same query with each value. [How urlform reads a URL](docs/contract.md#query-names-and-values) shows it.
 
 ## API
@@ -96,6 +119,9 @@ if p := f.NormalizedPath(); p == "" || !strings.HasPrefix(p, "/beat/") {
 - `Form.NormalizedPath` returns the path a browser resolves, with dot segments removed.
 - `IsASCIIHost`, `FoldHostASCII` and `Domain` with its `Matches` method check host evidence. `EqualASCIIFold` compares a string with a fixed ASCII token, such as a query parameter name.
 - `RawQueryNames` and `RawQueryPairs` walk a raw query without the parsed map.
+- `CheckSegments` returns a `SegmentReason` for an escaped path, and `IsCanonicalPath` says whether `http.ServeMux` has nothing to clean in the path of a request.
+- `CheckHostname` returns a `HostnameReason` for a host name.
+- `ParseOrigin` and `OriginOf` return an `Origin`, which holds a scheme, a host and a port and compares with `==`. `ParseOrigin`'s error is an `*OriginError`, whose `Reason` is an `OriginReason`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/urlform).
 
@@ -113,8 +139,8 @@ urlform parses with `net/url` and then applies the browser readings described ab
 
 - IDNA and punycode mapping. A non-ASCII host stays raw so `IsASCIIHost` can refuse it.
 - Percent-encoding normalization.
-- Port range checks. `Port` reports `99999` for `https://host:99999/x`, and the caller checks the range.
-- Host validation beyond what `net/url` accepts.
+- Port range checks in `Classify`. `Port` reports `99999` for `https://host:99999/x`, and the caller checks the range.
+- Host validation beyond what `net/url` accepts. `Classify` reports the host as it stands, and `CheckHostname` judges it.
 - Control characters inside the string other than tab and newline, which `net/url` rejects.
 - The drive-letter rules of the `file` scheme.
 
