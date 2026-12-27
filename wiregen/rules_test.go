@@ -308,7 +308,7 @@ var ruleCases = []ruleCase{
 		},
 	},
 	{
-		name: "a quoted union tag keeps its quoted shape", root: typ[rules.CaseQuotedTag](),
+		name: "a quoted union tag keeps its quoted shape", root: typ[rules.CaseQuotedTag](), derive: "writes the tag inside another string",
 		unions: []wiregen.Union{{Type: wiregen.TypeRef[rules.QuotedTag](), Tag: "kind", Cases: map[string][]string{"a": {}}}}, reasons: []string{
 			"rules.QuotedTag.Kind: is bounded, and a ,string field crosses as text its bounds do not describe",
 			"wiregen: union rules.QuotedTag: tag \"kind\" must be a required string or enum field that is never null",

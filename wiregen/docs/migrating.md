@@ -6,7 +6,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ### Source
 
-1. This release builds on httpwire v1.0.0-dev.@@ and sse v3.0.0-dev.@@, where an API has [a version number in place of a fingerprint](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint). Take the three together.
+1. This release builds on httpwire v1.0.0-dev.107 and sse v3.0.0-dev.46, where an API has [a version number in place of a fingerprint](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint). Take the three together.
 2. `OpenAPIInfo.Version` is removed: `info.version` is `httpwire.Table.Version`, 1.0 for a table that names none. Set the table's `Version` where you set this one.
 3. `httpwire.Derive` now refuses a union as a `Query` or `Params`, so `Generate` no longer does.
 4. The new command `cmd/apiversion` holds the version to what changed since the last release ([The version check](http-client.md#the-version-check)).
