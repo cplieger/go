@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/cplieger/go/kirocli/internal/pathless"
 )
 
 var (
@@ -56,7 +58,7 @@ func (e Env) RuntimeRoot(binary string) (string, error) {
 	}
 	exe, err := filepath.EvalSymlinks(binary)
 	if err != nil {
-		return "", fail("kiro-cli binary unresolvable", err)
+		return "", pathless.Error("kiro-cli binary unresolvable", err)
 	}
 	lib := filepath.Join(filepath.Dir(filepath.Dir(exe)), "lib", "kiro-cli")
 	// kiro-cli takes any failure to stat lib as "not a directory".

@@ -1,12 +1,11 @@
-package kirocli
+// Package pathless builds kirocli's errors: a fixed reason and at most a bare errno, never a path or a session id.
+package pathless
 
 import (
 	"errors"
 	"syscall"
 )
 
-// opError is a fixed reason plus at most a bare errno: a *fs.PathError would carry the path, and the path holds the
-// session id.
 type opError struct {
 	errno  error
 	reason string
@@ -21,8 +20,9 @@ func (e *opError) Error() string {
 
 func (e *opError) Unwrap() error { return e.errno }
 
-// fail keeps err's errno, so errors.Is(err, fs.ErrNotExist) still answers, and drops every other cause.
-func fail(reason string, err error) error {
+// Error keeps err's errno, so errors.Is(err, fs.ErrNotExist) still answers, and drops every other cause: a
+// *fs.PathError would carry the path, and a path can hold a session id.
+func Error(reason string, err error) error {
 	e := &opError{reason: reason}
 	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		e.errno = errno

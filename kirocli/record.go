@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/kirocli/internal/pathless"
 )
 
 // MaxSessionRecordBytes bounds a session.json read. A real one is a few KiB to tens of KiB, most of it steering
@@ -79,7 +80,7 @@ func ReadSessionRecord(ctx context.Context, sessionDir string) (SessionRecord, e
 	sessionDir = filepath.Clean(sessionDir)
 	fi, err := os.Lstat(sessionDir)
 	if err != nil {
-		return SessionRecord{}, fail("session directory unreadable", err)
+		return SessionRecord{}, pathless.Error("session directory unreadable", err)
 	}
 	if !fi.IsDir() {
 		return SessionRecord{}, errSessionDirNotReal
@@ -116,5 +117,5 @@ func recordError(ctx context.Context, reason string, err error) error {
 	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
 		return ctx.Err()
 	}
-	return fail(reason, err)
+	return pathless.Error(reason, err)
 }

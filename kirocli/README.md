@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/kirocli.svg)](https://pkg.go.dev/github.com/cplieger/go/kirocli) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=kirocli%2Fgo.mod)](https://github.com/cplieger/go/blob/main/kirocli/go.mod)
 
-kirocli lets your Go app read kiro-cli's session store and find kiro-cli's data and runtime directories, with one session id check that every path passes through.
+kirocli lets your Go app read kiro-cli's session store, find kiro-cli's data and runtime directories, and start kiro-cli's engine with faster Node.js flags. One session id check guards every path.
 
 It replaces the hand-written id check, store walk and directory lookup an app writes when it sits beside kiro-cli. Its only dependency is the sibling `filesafe` module, and it is licensed under Apache-2.0.
 
@@ -59,6 +59,33 @@ entries, err := os.ReadDir(root)
 
 `ExampleParseSessionID` on pkg.go.dev is runnable, and `go test` keeps it true.
 
+### Start the engine with faster flags
+
+kiro-cli runs its engine on a Node.js it carries. The `launch` package puts your own program in between, which starts that same Node.js with flags measured on its version. Call this in `main`, after any helper names your program answers to:
+
+```go
+if launch.Requested(os.Environ()) {
+    log.Fatal(launch.Exec(os.Environ(), os.Args, report))
+}
+```
+
+Then add the overlay to the environment of the kiro-cli you start, where `program` is that kiro-cli's opened file and `self` your program's absolute path:
+
+```go
+hash, err := launch.NodeHash(program)
+if err != nil {
+    return err
+}
+env := cmd.Environ()
+overlay, err := launch.Config{NodeHash: hash}.Overlay(env, self)
+if err != nil {
+    return err
+}
+cmd.Env = append(env, overlay...)
+```
+
+If `NodeHash` or `Overlay` fails, start kiro-cli without the overlay. If the Node.js is not the one kiro-cli carries, or nobody measured its version, it runs without the flags and `report` hears why. When `report` hears `NotStarted`, start kiro-cli again without the overlay.
+
 ## API
 
 - `SessionID` is a checked id, built only by `ParseSessionID`. Its zero value is refused everywhere.
@@ -70,12 +97,15 @@ entries, err := os.ReadDir(root)
 - `Env` holds `HOME`, `XDG_DATA_HOME` and `KIRO_RUNTIME_DIR`, and `EnvFromOS` reads them.
 - `Env.DataDir` returns `$XDG_DATA_HOME/kiro-cli` when that is absolute, else `$HOME/.local/share/kiro-cli`.
 - `Env.RuntimeRoot` returns an absolute `KIRO_RUNTIME_DIR`, else `lib/kiro-cli` under the binary's prefix when that is a directory, else the data directory's `runtime`.
+- The `launch` package adds an optional heap limit and compile cache to the flags. `launch.ParseFallback` reads a reason back from stderr.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/kirocli).
 
 ## Unsupported by design
 
-kirocli builds no path from a workflow id, because a workflow id has no check here yet. It names the layout, so your code can find run state in a directory it listed. It does not check a bucket name, because a bucket name comes from listing the store, never from outside. It resolves the Linux layout only, since kiro-cli's macOS and Windows directories differ. It does not report the data directory kiro-cli unpacks into when it cannot write the runtime directory. It does not launch kiro-cli or read its release files.
+kirocli builds no path from a workflow id, because a workflow id has no check here yet. It names the layout, so your code can find run state in a directory it listed. It does not check a bucket name, because a bucket name comes from listing the store, never from outside. It resolves the Linux layout only, since kiro-cli's macOS and Windows directories differ. It does not report the data directory kiro-cli unpacks into when it cannot write the runtime directory.
+
+It does not start kiro-cli itself or tell which version is installed. The launcher does not work where kiro-cli cannot write its runtime directory, because kiro-cli then unpacks no Node.js for it.
 
 ## Contributing
 
