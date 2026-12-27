@@ -318,6 +318,28 @@ func TestNothingOfABrokenDoorGoesOut(t *testing.T) {
 	}
 }
 
+// A list with no cookie has no size limit, and an HTTP/1.0 client never reads
+// a broken one as whole.
+func TestAnAdaptersLongListGoesOut(t *testing.T) {
+	long, breaks := strings.Repeat("x", 3<<20), false
+	api, _ := newDoor(t, doorUse(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"`+long+`"}`)
+		if breaks {
+			panic("store")
+		}
+	}, doorRow("door.all", http.MethodGet, "/door/all")))
+	if rec := answer(api, httptest.NewRequest(http.MethodGet, "/api/door/all", nil)); rec.Code != http.StatusOK || rec.Body.Len() != len(long)+len(`{"id":""}`) {
+		t.Errorf("answered %d with %d bytes, want the whole list", rec.Code, rec.Body.Len())
+	}
+	long, breaks = "x", true
+	r := httptest.NewRequest(http.MethodGet, "/api/door/all", nil)
+	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.0", 1, 0
+	if rec := answer(api, r); rec.Code != http.StatusInternalServerError {
+		t.Errorf("an HTTP/1.0 client read %d %s of a broken list, want 500", rec.Code, rec.Body)
+	}
+}
+
 // A door answers each code its row lists, a 401 with its challenge and
 // httpwire's own included.
 func TestAnAdaptersDoorAnswersItsOwnCodes(t *testing.T) {

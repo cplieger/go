@@ -41,7 +41,7 @@ What the binder still does for such a row:
 - It refuses an outdated page in front: `upgrade_required` below the client floor, and `wire_mismatch` on a write built for another version.
 - It finds the row, and answers `not_found` and `method_not_allowed`.
 - It sends `Wire-Version`, `X-Request-Id` and `Cache-Control: no-store` with the answer, `Link` where the table serves its description, and `Account-Hint` once the handler named an account.
-- It holds the answer until the handler returns, at most 1 MiB of it. A handler that panics answers `internal_error`, and nothing it wrote goes out, a cookie included. A panic with `http.ErrAbortHandler` ends the connection, as on every row.
+- It holds an answer that sets a cookie, redirects or belongs to a `SetsCredential` row until the handler returns, at most 1 MiB of it. If the handler panics, the answer is `internal_error`, and nothing it wrote goes out, the cookie included. Any other answer goes out as it is written, and a panic after its first byte ends the connection. A panic with `http.ErrAbortHandler` always does, as on every row.
 
 Everything else is the handler's:
 
