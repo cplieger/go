@@ -20,6 +20,10 @@ const (
 // Zalando's guidelines give it (rule 112).
 const kwOpenEnum = "x-extensible-enum"
 
+// kwOpenUnion says that an answer's union may gain a case, which a client
+// skips, as a list of offers does a call.
+const kwOpenUnion = "x-extensible-one-of"
+
 // resolve is the schema v names or is, in doc, and the name it goes by, ""
 // for one with none.
 func resolve(doc map[string]any, v any) (s map[string]any, name string) {
@@ -124,12 +128,16 @@ func (c *check) schema(what string, was, is any, answer bool) {
 	}
 	c.fields(what, old, now, answer)
 	c.variants(what, old, now, answer)
+	each(set(list(old, "x-offer-holds")), set(list(now, "x-offer-holds")),
+		func(k string) { c.first("%s can lack %s while the call is open", what, k) },
+		func(k string) { c.second("%s always has %s while the call is open", what, k) },
+		func(string) {})
 	c.nested(what+"[]", "items", old, now, answer)
 	c.nested("the names in "+what, "propertyNames", old, now, answer)
 	c.nested(what+"{}", "additionalProperties", old, now, answer)
 	known := append([]string{
 		"type", "description", "title", "example", "examples", "enum", kwOpenEnum, "required", "properties",
-		"oneOf", "discriminator", "items", "propertyNames", "additionalProperties",
+		"oneOf", "discriminator", kwOpenUnion, "x-offer-holds", "items", "propertyNames", "additionalProperties",
 	}, lowerLimits...)
 	c.rest(what, old, now, append(known, upperLimits...)...)
 }
@@ -264,12 +272,25 @@ func (c *check) variants(what string, was, is map[string]any, answer bool) {
 		c.first("%s changed its cases", what)
 	}
 	tag := str(now, "propertyName")
+	wasOpen, isOpen := was[kwOpenUnion] == true, is[kwOpenUnion] == true
+	if answer && isOpen && !wasOpen {
+		c.first("%s can now have a case nobody listed", what)
+	}
+	added := c.more
+	if answer && wasOpen {
+		added = c.less
+	}
 	oldCases, nowCases := members(old, "mapping"), members(now, "mapping")
 	each(oldCases, nowCases,
 		func(k string) { c.less(answer, "%s no longer has the case %s %q", what, tag, k) },
-		func(k string) { c.more(answer, "%s now has the case %s %q", what, tag, k) },
+		func(k string) { added(answer, "%s now has the case %s %q", what, tag, k) },
 		func(k string) {
-			c.schema(what, map[string]any{kwRef: oldCases[k]}, map[string]any{kwRef: nowCases[k]}, answer)
+			before, after := map[string]any{kwRef: oldCases[k]}, map[string]any{kwRef: nowCases[k]}
+			if wasOpen && c.endsNow(before, after) {
+				// A program that does not know it takes the offer for blocked.
+				c.first("%s %q can name a code while it is still open", what, k)
+			}
+			c.schema(what, before, after, answer)
 		})
 }
 
@@ -289,4 +310,12 @@ func (c *check) nested(what, k string, was, is map[string]any, answer bool) {
 	case limits(was[k]) && !reflect.DeepEqual(was[k], is[k]):
 		c.first("%s changed", what)
 	}
+}
+
+// endsNow reports whether is, an offer of a call, can end at a known time
+// (blocked_from), which was could not.
+func (c *check) endsNow(was, is map[string]any) bool {
+	old, _ := resolve(c.was, was)
+	now, _ := resolve(c.is, is)
+	return members(old, "properties")["blocked_from"] == nil && members(now, "properties")["blocked_from"] != nil
 }
