@@ -2,7 +2,6 @@ package httpwire
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -65,15 +64,25 @@ func init() {
 	}
 }
 
+// missingOffers is an Offers that an answer leaves out, in a list or not.
+type missingOffers struct {
+	t      reflect.Type
+	listed bool
+}
+
 // unfilledBody is the type of an Offers that body, an answer of type t, leaves
-// out though it has to hold it (unfilled), "" for none.
+// out though it has to hold it: one of a thing by itself, and with asked one
+// of a thing in a list; "" for none. It reads the JSON, so it finds each one
+// the encoder left out and no other.
 func unfilledBody(t reflect.Type, body []byte, asked bool) string {
-	v := reflect.New(t)
-	if !holdsOffers(t) || json.Unmarshal(body, v.Interface()) != nil {
+	if !holdsOffers(t) {
 		return ""
 	}
-	if o := unfilled(v.Elem(), asked); o != nil {
-		return o.String()
+	_, w, _ := walkAs(t, body, jsonshape.SideWrite)
+	for _, m := range w.unfilled {
+		if asked || !m.listed {
+			return m.t.String()
+		}
 	}
 	return ""
 }

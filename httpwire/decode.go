@@ -670,6 +670,10 @@ type boundWalk struct {
 	// side is jsonshape.SideRead for a request's types and the methods that
 	// read them, jsonshape.SideWrite for the form encoding/json writes.
 	side jsonshape.Side
+	// unfilled is each Offers member an answer lacks, and lists how many lists
+	// and maps the walk stands in.
+	unfilled []missingOffers
+	lists    int
 	// own runs a type's own JSON reader where the request's decode did not
 	// run it to an answer the walk can use: after the decode failed, since
 	// its one refusal places at most one path, and on a union case member
@@ -1078,9 +1082,11 @@ func (w *boundWalk) list(t reflect.Type, path string) {
 	if set {
 		members = map[string]bool{}
 	}
+	w.lists++
 	for ; w.more(); n++ {
 		w.item(t, path, n, members)
 	}
+	w.lists--
 	w.read()
 	if t.Kind() == reflect.Array && w.side == jsonshape.SideWrite && n != t.Len() {
 		w.add(path, errcode.FieldMalformed)
@@ -1247,6 +1253,9 @@ func (w *boundWalk) absent(f jsonMember, at string) {
 	optional := RequestMemberOptional(f.Member)
 	if w.side == jsonshape.SideWrite {
 		optional = f.MayOmitOnWrite()
+		if _, ok := exactOffers(f.t); ok {
+			w.unfilled = append(w.unfilled, missingOffers{t: f.t, listed: w.lists > 0})
+		}
 	}
 	if !optional {
 		w.add(at, errcode.FieldRequired)
@@ -1368,7 +1377,9 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 		}
 		w.segs = append(w.segs, segment{key: order, start: s, end: len(w.fields)})
 		s = len(w.fields)
+		w.lists++
 		w.value(t.Elem(), at)
+		w.lists--
 		w.segs = append(w.segs, segment{key: order, group: 1, start: s, end: len(w.fields)})
 	}
 	w.read()

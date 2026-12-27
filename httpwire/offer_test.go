@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
 type (
@@ -191,9 +192,8 @@ func TestOffersNobodyFilledAreLogged(t *testing.T) {
 		target string
 		logs   bool
 	}{
-		"a thing by itself":         {"/api/jobs/one", true},
-		"a list that was asked":     {"/api/jobs?offers=true", true},
-		"a list that was not asked": {"/api/jobs", false},
+		"a thing by itself": {"/api/jobs/one", true},
+		"a list":            {"/api/jobs?offers=true", false},
 	} {
 		c := newCase(t)
 		get, list := row(c.tb, "job.get"), row(c.tb, "jobs.list")
@@ -360,6 +360,19 @@ type (
 	holdsNull struct {
 		httpwire.Null[offeredJob]
 	}
+	// rawJobCase is familyCase with its job as raw JSON.
+	rawJobCase struct {
+		Kind string          `json:"kind"`
+		Job  json.RawMessage `json:"job,omitempty"`
+		Name *label          `json:"name,omitempty"`
+	}
+	// stubborn says itself, on a pointer receiver, that it is never zero.
+	stubborn struct {
+		Job offeredJob `json:"job"`
+	}
+	holdsStubborn struct {
+		Maybe stubborn `json:"maybe,omitzero"`
+	}
 	// ends and asks embed httpwire's types under an alias with no exported name.
 	ends        = httpwire.OfferEnds
 	asks        = httpwire.AskOffers
@@ -385,6 +398,10 @@ func (*ownReader) UnmarshalJSON([]byte) error { return errors.New("no") }
 func (familyCase) Cases() (tag string, cases map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"job": reflect.TypeFor[familyJob](), "name": reflect.TypeFor[familyName]()}
 }
+
+func (*stubborn) IsZero() bool { return false }
+
+func (rawJobCase) Cases() (tag string, cases map[string]reflect.Type) { return familyCase{}.Cases() }
 
 func (variant) Cases() (tag string, cases map[string]reflect.Type) {
 	return "kind", map[string]reflect.Type{"a": reflect.TypeFor[variantCase]()}
@@ -441,61 +458,70 @@ func TestDeriveRefusesOffersThatCannotHold(t *testing.T) {
 	}
 }
 
-// A forgotten Offers is found wherever an answer writes it, and only there: in
-// the case a union takes, behind a pointer that leads back, never in a null.
-func TestUnfilledOffersAreFoundWhereTheyAreWritten(t *testing.T) {
+// The test kit finds a forgotten Offers wherever an answer leaves one out, and
+// only there, since it reads the finished JSON: in the case a union takes and
+// in its raw member, never in a null or in what an omit option leaves out.
+func TestUnfilledOffersAreFoundWhereTheyAreLeftOut(t *testing.T) {
 	name := label("a")
-	round := &family{}
-	round.Next, round.Each = round, []*family{round, round}
+	listed := httpwire.List[offeredJob]{Items: []offeredJob{{ID: "one"}}, Total: 1}
 	for desc, tc := range map[string]struct {
-		body family
-		want bool
+		body  any
+		asked bool
+		want  bool
 	}{
-		"a null":                           {family{}, false},
-		"a value that is none":             {family{Null: httpwire.Null[offeredJob]{Valid: true}}, true},
-		"the case of a union":              {family{Case: familyCase{Kind: "job", Job: &offeredJob{}}}, true},
-		"another case of the union":        {family{Case: familyCase{Kind: "name", Name: &name}}, false},
-		"a thing its holder leaves out":    {family{Late: offeredJob{}}, false},
-		"a thing its holder may leave out": {family{Late: offeredJob{ID: "one"}}, true},
-		"a value that leads to itself":     {family{Next: round}, false},
+		"a thing":                                {offeredJob{}, false, true},
+		"a list nobody asked":                    {listed, false, false},
+		"a list that was asked":                  {listed, true, true},
+		"an empty list that was asked":           {httpwire.List[offeredJob]{Items: []offeredJob{}}, true, false},
+		"a map that was asked":                   {inMap{Each: map[string]offeredJob{"a": {}}}, true, true},
+		"a null":                                 {family{}, false, false},
+		"a value that is none":                   {family{Null: httpwire.Null[offeredJob]{Valid: true}}, false, true},
+		"the case of a union":                    {family{Case: familyCase{Kind: "job", Job: &offeredJob{}}}, false, true},
+		"another case of the union":              {family{Case: familyCase{Kind: "name", Name: &name}}, false, false},
+		"a case held as raw JSON":                {rawJobCase{Kind: "job", Job: json.RawMessage(`{"id":"one"}`)}, false, true},
+		"a thing its holder leaves out":          {family{Late: offeredJob{}}, false, false},
+		"a thing its holder may leave out":       {family{Late: offeredJob{ID: "one"}}, false, true},
+		"a thing that says itself it is no zero": {holdsStubborn{}, false, true},
+		"in a struct of no exported name":        {holdsHidden{}, false, true},
+		"behind a pointer to such a struct":      {holdsHiddenAt{&hidden{}}, false, true},
+		"behind one that is nil":                 {holdsHiddenAt{}, false, false},
+		"in a null that is embedded":             {holdsNull{httpwire.Null[offeredJob]{Valid: true}}, false, true},
+		"in no value of it":                      {holdsNull{}, false, false},
 	} {
-		if got := httpwire.UnfilledOffers(tc.body, false); got != tc.want {
-			t.Errorf("%s: found %v, want %v", desc, got, tc.want)
+		b, err := json.Marshal(tc.body)
+		if err != nil {
+			t.Fatalf("%s: %v", desc, err)
 		}
+		if got := wirelink.Unfilled(reflect.TypeOf(tc.body), b, tc.asked); (got != "") != tc.want {
+			t.Errorf("%s: %s lacks %q, want one missing: %v", desc, b, got, tc.want)
+		}
+	}
+}
+
+// While the app runs, only an Offers that every answer of the type has is
+// looked for, so no answer can be judged wrongly.
+func TestForgottenOffersOfAThing(t *testing.T) {
+	var filled offeredJob
+	if err := json.Unmarshal([]byte(`{"id":"one","offers":[]}`), &filled); err != nil {
+		t.Fatal(err)
 	}
 	for desc, tc := range map[string]struct {
 		body any
 		want bool
 	}{
+		"a thing":                           {offeredJob{}, true},
+		"one that is filled":                {filled, false},
+		"a thing in a thing":                {followOffer{}, true},
 		"in a struct of no exported name":   {holdsHidden{}, true},
-		"behind a pointer to such a struct": {holdsHiddenAt{&hidden{}}, true},
-		"behind one that is nil":            {holdsHiddenAt{}, false},
-		"in a null that is embedded":        {holdsNull{httpwire.Null[offeredJob]{Valid: true}}, true},
-		"in no value of it":                 {holdsNull{}, false},
+		"behind a pointer to such a struct": {holdsHiddenAt{&hidden{}}, false},
+		"a thing its holder may leave out":  {family{Late: offeredJob{ID: "one"}}, false},
+		"in a union":                        {familyCase{Kind: "job", Job: &offeredJob{}}, false},
+		"in a null":                         {holdsNull{httpwire.Null[offeredJob]{Valid: true}}, false},
+		"in a list":                         {httpwire.List[offeredJob]{Items: []offeredJob{{}}}, false},
+		"no body":                           {nil, false},
 	} {
-		if got := httpwire.UnfilledOffers(tc.body, false); got != tc.want {
-			t.Errorf("%s: found %v, want %v", desc, got, tc.want)
-		}
-	}
-}
-
-// The search for a forgotten Offers runs on each answer, so it costs nothing
-// that grows with a list nobody asked for its offers, and no allocation for
-// each thing of one that was.
-func TestTheSearchForUnfilledOffersIsCheap(t *testing.T) {
-	list := httpwire.List[offeredJob]{Items: make([]offeredJob, 1000), Total: 1000}
-	for i := range list.Items {
-		if err := json.Unmarshal([]byte(`[]`), &list.Items[i].Offers); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, asked := range []bool{false, true} {
-		if got := testing.AllocsPerRun(20, func() {
-			if httpwire.UnfilledOffers(list, asked) {
-				t.Fatal("found one that was filled")
-			}
-		}); got > 20 {
-			t.Errorf("asked %v: %v allocations for 1000 things, want at most 20", asked, got)
+		if got := httpwire.ForgottenOffers(tc.body); got != tc.want {
+			t.Errorf("%s: %v, want %v", desc, got, tc.want)
 		}
 	}
 }
@@ -521,8 +547,8 @@ func TestOffersUnderAnAlias(t *testing.T) {
 	if rec := serveSession(api, http.MethodGet, "/api/jobs/one", ""); rec.Code != http.StatusOK || !jsonSame(t, rec.Body.Bytes(), []byte(want)) {
 		t.Errorf("answered %d %s, want 200 %s", rec.Code, rec.Body, want)
 	}
-	if rec := serveSession(api, http.MethodGet, "/api/jobs?offers=true", ""); rec.Code != http.StatusOK || !sink.has("ERROR", "never filled") {
-		t.Errorf("answered %d and logged %v, want 200 and the forgotten offers", rec.Code, sink.all())
+	if rec := serveSession(api, http.MethodGet, "/api/jobs?offers=true", ""); rec.Code != http.StatusOK {
+		t.Errorf("answered %d %s and logged %v", rec.Code, rec.Body, sink.all())
 	}
 }
 

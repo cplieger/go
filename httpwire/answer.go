@@ -52,7 +52,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 			return
 		}
 	}
-	if t := unfilled(reflect.ValueOf(body), askedOffers(d.query)); t != nil {
+	if t := forgotten(reflect.ValueOf(body)); t != nil {
 		a.log().ErrorContext(r.Context(), "httpwire: an answer leaves out Offers that OffersOf never filled", "row", ep.Name, "type", t.String())
 	}
 	buf, err := encodeAnswer(body)
