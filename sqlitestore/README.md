@@ -64,6 +64,7 @@ err = notes.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 - Work: `DB.Save`, `DB.Read`, `Tx`, and `One`, `All` and `Each`, which read rows into your types.
 - Live pages: `Tx.Changed`, `Tx.Numbers`, `DB.OnSaved`.
 - Backups: `DB.Backup`, `Restore`, `DB.Check`.
+- Tests: the package `storetest`.
 - How a file is: `DB.State`, `State.Conditions`, `DB.Stopped`, `DB.Limit`, `DB.Shrink`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sqlitestore).
@@ -83,6 +84,7 @@ sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows
 - [Files and errors](docs/files.md) says what lies in the folder, and what each error asks of your app and of its user.
 - [Updates](docs/updates.md) explains the steps, what an update does and the way back.
 - [Backups](docs/backups.md) explains what a backup holds, and restoring.
+- [Testing your app](docs/testing.md) shows the package `storetest`: failing saves and reads, your queries and tables, and the last release's files.
 
 ## Contributing
 
