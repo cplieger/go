@@ -102,7 +102,7 @@ func TestCredentialTransport(t *testing.T) {
 	if _, err := httpclient.CredentialTransport(httpclient.CredentialConfig{CAPEM: []byte{}}); !errors.Is(err, httpclient.ErrNoCertsInPEM) {
 		t.Errorf("an empty CAPEM = %v, want ErrNoCertsInPEM", err)
 	}
-	proxied, err := httpclient.CredentialTransport(httpclient.CredentialConfig{Proxy: func(*http.Request) (*url.URL, error) {
+	proxied, err := httpclient.CredentialTransport(httpclient.CredentialConfig{CAPEM: ca, Proxy: func(*http.Request) (*url.URL, error) {
 		return url.Parse("ftp://proxy.example")
 	}})
 	if err != nil {

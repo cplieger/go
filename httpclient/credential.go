@@ -22,7 +22,7 @@ func CleartextCredentialRisk(u *url.URL) bool {
 	}
 	host := u.Hostname()
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return !ip.Unmap().IsLoopback()
+		return !ip.IsLoopback()
 	}
 	return strings.Contains(host, ".")
 }

@@ -119,10 +119,22 @@ Over plain HTTP a key can be read on the way. `CleartextCredentialRisk(url)` ans
 
 ### Test certificates
 
-The `github.com/cplieger/go/httpclient/v2/certtest` package makes throwaway self-signed CA material for tests of code that uses `CATransport`. Only `_test.go` files import it, so its certificate code never reaches a production binary.
+The `github.com/cplieger/go/httpclient/v2/certtest` package makes throwaway certificates. Only `_test.go` files import it, so its code never reaches a production binary.
 
-- `certtest.SelfSignedCA(tb)` returns a new self-signed CA certificate, PEM-encoded. Each call makes a new key, so two certificates never trust each other, which is useful to show a pin is enforced.
-- `certtest.WriteSelfSignedCA(tb)` writes the same kind of certificate to `ca.pem` under `tb.TempDir()` and returns the path.
+```go
+ca := certtest.NewCA(t)
+leaf := ca.Issue(t, nil) // a server at localhost, 127.0.0.1 and ::1
+server.TLS = &tls.Config{Certificates: []tls.Certificate{leaf.TLSCertificate()}}
+transport, err := httpclient.CATransport(ca.PEM())
+```
+
+- `ca.Issue(t, tmpl)` signs a leaf for a template of your own and fills in what it leaves at zero. For a leaf that has expired, set its `NotAfter`.
+- `ca.Sub(t)` makes an intermediate CA. A leaf it signs carries it in `Chain`, and `TLSCertificate` sends it along.
+- `WithKey` picks `ECDSA`, the default, `RSA` or `Ed25519`.
+- `CertPEM` and `KeyPEM` write certificate and key files. A key has the form `PKCS8` or, for RSA and ECDSA, `Traditional`.
+- `SelfSignedCA(t)` and `WriteSelfSignedCA(t)` give the certificate of a new CA, as bytes or as a file, where a test needs no leaf.
+
+Each call makes a new key, so two CAs never trust each other. That lets a test show that a pin holds.
 
 ## URLs in logs and errors
 
