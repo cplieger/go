@@ -6,7 +6,7 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 
 `WithSameOrigin(true)`, `WithSameHost(true)` and `DefaultRedirectPolicy` also compare the `Host` a hop would send with the one the original request sent, and a hook cannot change what they compare with.
 
-1. If you set `Host` on a request yourself, a redirect to a full URL at the same address is now refused with `RedirectOtherOrigin`, because net/http drops your `Host` there. A relative `Location` is followed as before. If the server answers with full URLs, call it by its name, or, without `WithSameOrigin(true)`, list its address with `WithAllowedHosts`, which does not judge `Host`.
+1. If you set a `Host` on a request that differs from its URL's, a redirect to a full URL at the same address is now refused with `RedirectOtherOrigin`, because net/http drops your `Host` there. A relative `Location` is followed as before. If the server answers with full URLs, call it by its name, or, without `WithSameOrigin(true)`, list its address with `WithAllowedHosts`, which does not judge `Host`.
 2. If your hook in `WithNext` sets `req.Host`, set the `Host` the original request sent. Another value is refused on a hop that only `WithSameOrigin(true)` or `WithSameHost(true)` allows. A hop with `req.URL.Opaque` set is always refused.
 3. If your hook changes the URL or the `Host` of the original request, `via[0]`, change `req` instead. The hop is refused otherwise.
 4. If your hook reads `Referer`, read `via[len(via)-1].URL` instead. It can hold a user name and password, which net/http leaves out of the `Referer` it writes, so do not log it whole. The header is deleted before your hook runs. Code that deleted it first can go.

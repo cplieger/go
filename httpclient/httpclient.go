@@ -1147,7 +1147,7 @@ type destination struct{ to, named originKey }
 // cannot be read.
 func destinationOf(u *url.URL, host string) (destination, bool) {
 	to, ok := originKeyOf(u)
-	if !ok || u.Opaque != "" { // net/http sends Opaque in place of the host and path
+	if !ok {
 		return destination{}, false
 	}
 	named, ok := originKeyOf(&url.URL{Scheme: u.Scheme, Host: cmp.Or(host, u.Host)})
@@ -1217,7 +1217,7 @@ func effectiveMethod(method string) string {
 // allows, it allows under the name it asked for.
 func (rp *resolvedRedirect) targetAllowed(req *http.Request, start redirectStart) bool {
 	hop, ok := destinationOf(req.URL, req.Host)
-	if !ok {
+	if !ok || req.URL.Opaque != "" { // net/http sends Opaque in place of the host and path
 		return false
 	}
 	from, known := destinationOf(&start.url, start.host)

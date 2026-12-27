@@ -51,7 +51,7 @@ With no allowed host, no suffix, no `WithSameHost(true)` and no `WithSameOrigin(
 
 With `WithSameOrigin(true)`, the origin alone decides a hop to the original host, even when `WithSameHost(true)` or `WithAllowedHosts` also names it. Hops to other hosts are still judged by the allowlist and the downgrade rule.
 
-One address can serve several names. A hop that only `WithSameOrigin(true)` or `WithSameHost(true)` allows is therefore refused with `RedirectOtherOrigin` when it would send another `Host` than the original request. This matters when you set `Host` yourself, for example to reach a server by its address. net/http keeps your `Host` when `Location` is relative and drops it when `Location` is a full URL, so the full URL is refused.
+One address can serve several names. A hop that only `WithSameOrigin(true)` or `WithSameHost(true)` allows is therefore refused with `RedirectOtherOrigin` when it would send another `Host` than the original request. This matters when you set a `Host` that differs from the URL's, for example to reach a server by its address. net/http keeps your `Host` when `Location` is relative and drops it when `Location` is a full URL, so the full URL is refused.
 
 ### Refusals
 

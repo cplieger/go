@@ -143,14 +143,19 @@ func TestWithNextNeverMeetsReferer(t *testing.T) {
 	}
 }
 
-// A Host nobody can read does not hand the start's own host to the allowlist,
+// A start that is hard to read does not hand its own host to the allowlist,
 // which would follow it to every port.
-func TestSameOriginHoldsForAnUnreadableHost(t *testing.T) {
+func TestSameOriginHoldsForAnOddStart(t *testing.T) {
 	t.Parallel()
-	via := viaWithOrigin(t, "https://arr.example/a")
-	via[0].Host = ":"
 	policy := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithAllowedHosts("arr.example"))
-	if err := policy(reqTo(t, "https://arr.example:8443/b"), via); err == nil {
-		t.Error("a hop to another port is followed, want it refused")
+	for name, change := range map[string]func(*http.Request){
+		"an unreadable Host": func(first *http.Request) { first.Host = ":" },
+		"a path in Opaque":   func(first *http.Request) { first.URL.Opaque = "/a%2Fb" },
+	} {
+		via := viaWithOrigin(t, "https://arr.example/a")
+		change(via[0])
+		if err := policy(reqTo(t, "https://arr.example:8443/b"), via); err == nil {
+			t.Errorf("after a start with %s, a hop to another port is followed, want it refused", name)
+		}
 	}
 }
