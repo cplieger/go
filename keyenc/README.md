@@ -69,12 +69,24 @@ if keyenc.IsHashed(key) {
 }
 ```
 
+### A digest of a list of fields
+
+`FieldDigest` gives the SHA-256 of a list of fields as 32 bytes, for a file name, a scope or a key that nobody reads back. Each field stands with its length in front, so `("a", "bc")` and `("ab", "c")` give different digests:
+
+```go
+sum := keyenc.FieldDigest(userID, url, accept)
+name := hex.EncodeToString(sum[:])
+```
+
+`AppendField` writes one field in that form into bytes of your own, for a digest or a record with other parts in it. The form is a uvarint length and then the bytes of the field. It does not change, so you can store what it writes. It is not the form of the digest `Join` returns.
+
 ## API
 
 - `Join`, `Split` and `IsHashed` build a key, read it back and tell a digest from an ordinary key.
 - `MaxComponentBytes` is the total input size, in bytes, above which `Join` returns a digest.
 - `Separator` and `Escape` are the two reserved characters, `:` and `\`.
 - `ErrHashed` and `ErrMalformed` say why `Split` refused a key.
+- `AppendField` and `FieldDigest` write a list of fields so that no two lists give the same bytes.
 
 The TypeScript package exports the same surface as `join`, `split`, `isHashed`, `MAX_COMPONENT_BYTES`, `SEPARATOR`, `ESCAPE`, `HashedKeyError` and `MalformedKeyError`, and its `split` throws those errors. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/keyenc) and [JSR](https://jsr.io/@cplieger/keyenc/doc).
 
