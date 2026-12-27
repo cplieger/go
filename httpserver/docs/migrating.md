@@ -8,14 +8,14 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 `ParseCIDRs` is gone, because it does not know the host and would take a network with those addresses in it.
 
-1. Replace `ParseCIDRs(entries)` with `NewTrustedProxies(ctx, entries, logger)`, which returns the same positions. Where you passed the prefixes, pass `trusted.Live()...`, read anew for each request, and give the access log `WithClientIPFunc` instead of `WithClientIP`. The set ends with `ctx`.
-2. Change the text of your setting. It can say: "The address of your proxy, or its network, such as 172.18.0.0/16. Every machine in that network can claim to be any visitor. Leave it empty if you have no proxy." Remove a sentence that forbids a network or the gateway.
+1. Replace `ParseCIDRs(entries)` with `NewTrustedProxies(ctx, entries, logger)`. It returns the positions it refused, counted from zero as before. Where you passed the prefixes, pass `trusted.Live()...`, read anew for each request, and give the access log `WithClientIPFunc` instead of `WithClientIP`. The set ends with `ctx`.
+2. Change the text of your setting. It can say: "The address of your proxy, or its network, such as 172.18.0.0/16. Every machine in that network can claim to be any visitor. Leave it empty if you have no proxy." Remove a sentence that forbids a network or the gateway. Tell your operators to look through the setting before they update: a network that was refused until now counts from this version on.
 3. Rewrite any test that expects a refusal for a network or a gateway, or an empty `Live()` beside a refused entry. `proxy`, `0.0.0.0/0` and `::/64` are still refused.
 4. If your app shows the conditions `trusted_proxies_refused` and `trusted_proxies_unverifiable` in its own words, say that only the refused entry, or only the networks, count for nothing now.
 5. Where your app asks whether a caller is direct, for example before the first account exists, refuse a request with `ForwardingSeen`. Every header a proxy writes sets it, an empty one too, where `UntrustedForwarding` misses `X-Forwarded-Proto`, `Via` and an empty header. It proves nothing when it is false, so keep asking `ForwarderCheck` or for a token.
 6. If you decide something by `PeerTrusted` alone, look at `ForwardingSeen` too: in a trusted network the proxy's neighbours are trusted peers that call for themselves.
 
-`LoopbackOnly` and `ProxiedRequest` use the same list of headers, so they now also refuse a request with an empty forwarding header, any other `X-Forwarded-` header, `Via` or a client address header of a content delivery network. On the plain port, a client that arrives under one of the host's own addresses no longer reaches a surface.
+`LoopbackOnly` and `ProxiedRequest` use the same list of headers, so they now also refuse a request with an empty forwarding header, any other `X-Forwarded-` header, `Via` or a client address header of a content delivery network. On the plain port, a client that arrives under one of the host's own addresses no longer reaches a surface. A client on the same host, such as a health check or another app with host networking, uses `127.0.0.1` or the HTTPS port.
 
 ## The ops listener answers IP addresses
 

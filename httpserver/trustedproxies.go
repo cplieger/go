@@ -63,8 +63,9 @@ type trustSnapshot struct {
 	live     []netip.Prefix
 	alone    []netip.Addr // the addresses entered by themselves
 	relays   []netip.Addr
-	networks []int // the positions of the networks
-	opened   []int // the positions of the relays entered by themselves
+	wide     []netip.Prefix // the networks as entered
+	networks []int          // their positions
+	opened   []int          // the positions of the relays entered by themselves
 	refusals ProxyRefusals
 	readable bool
 }
@@ -225,7 +226,7 @@ func (t *TrustedProxies) checkLocked() []int {
 				s.opened = append(s.opened, i)
 			}
 		default:
-			s.networks = append(s.networks, i)
+			s.wide, s.networks = append(s.wide, p), append(s.networks, i)
 			if s.readable {
 				s.live = append(s.live, without(p, relays)...)
 			}
@@ -234,7 +235,7 @@ func (t *TrustedProxies) checkLocked() []int {
 	prev := t.live.Load()
 	s.refusals = nextRefusals(prev, refused, s.readable, utcSecond(time.Now()))
 	t.live.Store(s)
-	if prev == nil || prev.readable != s.readable || !slices.Equal(prev.networks, s.networks) || !slices.Equal(prev.opened, s.opened) {
+	if prev == nil || prev.readable != s.readable || !slices.Equal(prev.networks, s.networks) || !slices.Equal(prev.wide, s.wide) || !slices.Equal(prev.opened, s.opened) {
 		t.tell(s, err)
 	}
 	return refused

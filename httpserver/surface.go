@@ -15,11 +15,11 @@ import (
 
 // ProtocolSurface is a path a protocol's clients poll over plain HTTP with a
 // query-parameter credential, such as a Torznab feed. HTTPGate serves its
-// bodyless GET and HEAD to a loopback or private peer that is no default
-// gateway and refuses every other through Refuse. Refuse must write an error
-// the protocol's clients treat as a failure, never an empty result, and must
-// not set Referrer-Policy or Cache-Control, which the gates set on every
-// answer under Prefix.
+// bodyless GET and HEAD to a loopback or private peer that is none of the
+// host's relay addresses (TrustedProxies) and refuses every other through
+// Refuse. Refuse must write an error the protocol's clients treat as a failure,
+// never an empty result, and must not set Referrer-Policy or Cache-Control,
+// which the gates set on every answer under Prefix.
 type ProtocolSurface struct {
 	Refuse      func(w http.ResponseWriter, r *http.Request, code errcode.Code) // required by HTTPGate; writes the protocol's own error
 	Prefix      string                                                          // an escaped path other than "/", clean both escaped and decoded

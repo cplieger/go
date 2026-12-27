@@ -141,9 +141,9 @@ func CrossOriginCovers(r *http.Request, names CredentialNames) bool {
 	return ok && v.cover.covers(names)
 }
 
-// CountsAsHTTPS reports whether the gate counted the request as HTTPS: its own
-// TLS from a peer outside the trusted set, one X-Forwarded-Proto: https from
-// a peer inside it. Outside a gate it is false.
+// CountsAsHTTPS reports whether the gate counted the request as HTTPS: one
+// X-Forwarded-Proto: https where a trusted proxy handed it on, else its own TLS.
+// Outside a gate it is false.
 func CountsAsHTTPS(ctx context.Context) bool {
 	v, ok := ctx.Value(gateKey{}).(*gateRequest)
 	return ok && v.https
