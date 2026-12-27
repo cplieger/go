@@ -1186,8 +1186,13 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 	w.read()
 	slices.SortStableFunc(stash, func(a, b stashed) int { return cmp.Compare(a.name, b.name) })
 	tag, cases := u.Cases()
-	ct, ok := cases[tagValue(stash, tag)]
-	if !ok {
+	value, sent := tagValue(stash, tag)
+	ct, ok := cases[value]
+	switch {
+	case !sent:
+		w.add(memberPath(path, tag), errcode.FieldRequired)
+		return
+	case !ok:
 		w.add(memberPath(path, tag), errcode.FieldUnion)
 		return
 	}
@@ -1222,16 +1227,16 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 	w.own = outer
 }
 
-func tagValue(stash []stashed, tag string) string {
-	i, found := slices.BinarySearchFunc(stash, tag, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
-	if !found || len(stash[i].text) == 0 || stash[i].text[0] != '"' {
-		return ""
+func tagValue(stash []stashed, tag string) (value string, sent bool) {
+	i, sent := slices.BinarySearchFunc(stash, tag, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
+	if !sent || len(stash[i].text) == 0 || stash[i].text[0] != '"' {
+		return "", sent
 	}
 	s, err := jsontext.AppendUnquote(nil, stash[i].text)
 	if err != nil {
-		return ""
+		return "", true
 	}
-	return string(s)
+	return string(s), true
 }
 
 func (w *boundWalk) register(f jsonMember, at string) {

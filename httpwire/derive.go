@@ -1673,6 +1673,7 @@ const (
 	faultLiteral    = "is not a literal of URL path characters"
 	faultWildcard   = "is not a whole {name} wildcard used once"
 	faultSpelling   = `decodes to ".well-known"; a path under /.well-known/ spells it so`
+	faultVersion    = "is a version; no path carries one, since the API's version is Table.Version and travels in Wire-Version"
 	faultPrefixRoot = `is ".well-known" once decoded; a table's rows sit under /.well-known/ only through their own Path`
 )
 
@@ -1721,6 +1722,8 @@ func segmentFault(seg string, first, prefix bool, names []string) (reason, wildc
 		return "", ident
 	case !isLiteralSegment(seg):
 		return faultLiteral, ""
+	case isVersionSegment(seg):
+		return faultVersion, ""
 	case first:
 		return rootFault(seg, prefix), ""
 	}
@@ -1746,6 +1749,12 @@ func rootFault(seg string, prefix bool) string {
 }
 
 // pathWildcards checks a row's Path and answers its wildcard names in order.
+// isVersionSegment reports whether seg is a path's version, such as v1 or V2.
+func isVersionSegment(seg string) bool {
+	digits := strings.TrimLeft(seg, "vV")
+	return len(seg)-len(digits) == 1 && digits != "" && strings.Trim(digits, "0123456789") == ""
+}
+
 func pathWildcards(path string) ([]string, *routeFault) { return scanRoute(path, false) }
 
 func isIdent(s string) bool {

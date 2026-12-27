@@ -868,8 +868,17 @@ func caseMemberProblem(t reflect.Type, side jsonshape.Side, v, tag, name string,
 // case member t does not carry as that type.
 func unionProblem(t reflect.Type, side jsonshape.Side) string {
 	u, ok := methodOf[unioned](t)
-	if !ok || t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
+	codecs := jsonshape.CodecsOf(t)
+	switch {
+	case !ok || codecs.On(side) == jsonshape.CodecJSON:
+		// ownJSONProblem refuses Cases beside a JSON method of the type's own.
 		return ""
+	case t.Kind() == reflect.Struct && codecs.On(side) == jsonshape.CodecKind:
+	case t.Kind() == reflect.Struct && (codecs.Read == jsonshape.CodecKind || codecs.Write == jsonshape.CodecKind):
+		// The other side carries the members.
+		return ""
+	default:
+		return fmt.Sprintf("type %s has Cases and is no struct with members, so nothing reads them; declare them on the struct whose tag they name", t)
 	}
 	tag, cases := u.Cases()
 	members := jsonMembers(t)
@@ -886,8 +895,22 @@ func unionProblem(t reflect.Type, side jsonshape.Side) string {
 		return fmt.Sprintf("type %s has Cases listing no case", t)
 	}
 	for _, v := range slices.Sorted(maps.Keys(cases)) {
-		if p := caseProblem(t, side, v, tag, cases[v], members); p != "" {
+		if p := cmp.Or(caseTagProblem(t, tag, v, deref(m.t)), caseProblem(t, side, v, tag, cases[v], members)); p != "" {
 			return p
+		}
+	}
+	return ""
+}
+
+// caseTagProblem says why no value of tagType, the type of union t's tag, names
+// case v: its Values lack it, or its Bytes do not take it.
+func caseTagProblem(t reflect.Type, tag, v string, tagType reflect.Type) string {
+	if values, ok := EnumValues(tagType); ok && !slices.Contains(values, v) {
+		return fmt.Sprintf("type %s has case %q, which the Values of its tag %q, of type %s, lack", t, v, tag, tagType)
+	}
+	if b, ok := methodOf[byteBound](tagType); ok {
+		if lo, hi := b.Bytes(); len(v) < lo || len(v) > hi {
+			return fmt.Sprintf("type %s has case %q, whose %d bytes are outside the %d to %d of its tag %q, of type %s", t, v, len(v), lo, hi, tag, tagType)
 		}
 	}
 	return ""
