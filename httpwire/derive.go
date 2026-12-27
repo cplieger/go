@@ -764,6 +764,10 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
+		if t != nil && t.Kind() == reflect.Pointer {
+			c.fail("%s: answer type %v is a pointer, whose nil would answer null, which the document does not allow; declare %v", at, t, t.Elem())
+			continue
+		}
 		if strayList(t) {
 			c.fail("%s: answer type %v carries a List its page rules do not read: a second List, one embedded through a pointer, under a JSON name or below another embedded struct, one whose members the answer's own shadow, or one in a field, slice, array, map, Null or union case; %s", at, t, strayRepair(ep))
 		}
@@ -1184,9 +1188,12 @@ func (c *tableChecker) events(ep *Endpoint, at string) {
 // event's Data walk has a visited set of its own, so an invalid type two
 // events share is reported under each.
 func (c *tableChecker) event(e *Event, ev string) {
-	if e.Data == nil || e.Data == noneType {
+	switch {
+	case e.Data == nil || e.Data == noneType:
 		c.fail("%s: no Data type", ev)
-	} else {
+	case e.Data.Kind() == reflect.Pointer:
+		c.fail("%s: Data %v is a pointer, whose nil would send null, which the document does not allow; declare %v", ev, e.Data, e.Data.Elem())
+	default:
 		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
 	}
 	if len(e.Readers.Schemes) > 0 {

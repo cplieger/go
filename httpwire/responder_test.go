@@ -482,7 +482,7 @@ func TestAListenerRefusalOnTheRowsWriterIsTheRowsToJudge(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, calls, _ := auditCase(t, session, notOwned)
 			catalog := c.tb.Catalog
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				httpwire.ListenerResponder(catalog)(unwrappingWriter{w}, r, http.StatusTeapot, tc.code, "refused")
 				return nil
 			})

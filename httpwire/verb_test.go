@@ -50,7 +50,7 @@ func TestReservedVerbShapes(t *testing.T) {
 		"get answering an array":                   {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[2]job]() }), `verb "get" is reserved`},
 		"get answering bytes":                      {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[[]byte]() }), ""},
 		"get answering a slice with MarshalText":   {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[jobTags]() }), ""},
-		"get answering a pointer to such a slice":  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*jobTags]() }), ""},
+		"get answering a pointer to such a slice":  {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*jobTags]() }), "answer type *httpwire_test.jobTags is a pointer"},
 		"get answering a pointer to a slice":       {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[]job]() }), `verb "get" is reserved`},
 		"get answering a pointer to an array":      {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[*[2]job]() }), `verb "get" is reserved`},
 		"get answering a Null slice":               {"get", with(jsonGet, func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[httpwire.Null[[]job]]() }), `verb "get" is reserved`},
@@ -859,8 +859,8 @@ type statusVal struct {
 }
 
 // Bind writes a type that only embeds a Status, by value or through a
-// pointer, and a pointer to a Status, as a plain body, as KeepAnswer keeps
-// it: no Location or ETag is lifted out, and the Status's Code is a member.
+// pointer, as a plain body, as KeepAnswer keeps it: no Location or ETag is
+// lifted out, and the Status's Code is a member.
 func TestBindWritesAnEmbeddedStatusAsABody(t *testing.T) {
 	set := &httpwire.Status[jobAnswer]{Body: jobAnswer{ID: "j1"}, Location: "/api/jobs/j1", ETag: `"e1"`, Code: http.StatusCreated}
 	const body = `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`
@@ -869,19 +869,16 @@ func TestBindWritesAnEmbeddedStatusAsABody(t *testing.T) {
 		return httpwire.Endpoint{Name: "notes." + verb, Method: http.MethodGet, Path: "/notes/" + verb, Summary: "Read it", Description: "Reads it.", Response: typ, Access: public}
 	}
 	c.tb.Endpoints = append(c.tb.Endpoints,
-		row("wrapped", reflect.TypeFor[statusWrap]()), row("valued", reflect.TypeFor[statusVal]()), row("pointed", reflect.TypeFor[*httpwire.Status[jobAnswer]]()))
+		row("wrapped", reflect.TypeFor[statusWrap]()), row("valued", reflect.TypeFor[statusVal]()))
 	c.extra = append(c.extra,
 		httpwire.Bind("notes.wrapped", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (statusWrap, error) {
 			return statusWrap{set}, nil
 		}),
 		httpwire.Bind("notes.valued", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (statusVal, error) {
 			return statusVal{*set}, nil
-		}),
-		httpwire.Bind("notes.pointed", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (*httpwire.Status[jobAnswer], error) {
-			return set, nil
 		}))
 	api := c.mustBuild(t)
-	for _, verb := range []string{"wrapped", "valued", "pointed"} {
+	for _, verb := range []string{"wrapped", "valued"} {
 		rec := answer(api, request(http.MethodGet, "/api/notes/"+verb, ""))
 		if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || rec.Header().Get("ETag") != "" || !jsonSame(t, rec.Body.Bytes(), []byte(body)) {
 			t.Errorf("%s answered %d, Location %q, ETag %q, %s; want the plain 200 answer %s", verb, rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"), rec.Body, body)

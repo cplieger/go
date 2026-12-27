@@ -598,7 +598,7 @@ func (s *transportServer) bindings() []httpwire.Binding {
 		httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[transportNudge], error) {
 			return transportStatus[transportNudge](s)
 		}),
-		httpwire.BindProducer("session.change", func(w http.ResponseWriter, r *http.Request) error {
+		httpwire.BindProducer("session.change", func(w http.ResponseWriter, r *http.Request, _ httpwire.Call[noP, noQ, transportHint, noH]) error {
 			if e := s.refusal(); e != nil {
 				s.cat.WriteError(w, r, e)
 				return nil
@@ -613,7 +613,7 @@ func (s *transportServer) bindings() []httpwire.Binding {
 			w.Header().Set("Content-Type", "application/json")
 			return json.NewEncoder(w).Encode(v)
 		}),
-		httpwire.BindProducer("files.get", func(w http.ResponseWriter, r *http.Request) error {
+		httpwire.BindProducer("files.get", func(w http.ResponseWriter, r *http.Request, _ httpwire.Call[transportID, noQ, noB, noH]) error {
 			if e := s.refusal(); e != nil {
 				s.cat.WriteError(w, r, e)
 				return nil

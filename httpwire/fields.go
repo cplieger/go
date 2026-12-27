@@ -388,27 +388,57 @@ func unreadable[I any](t reflect.Type) bool {
 	return !hasMethod[I](t) && reflect.PointerTo(t).Implements(reflect.TypeFor[I]())
 }
 
-// partRuleProblems is unreadableRuleProblems for part, a row's Params,
-// Query or Headers struct, with a part's remedy: the binder reads a part
-// field by field, so a rule belongs on the field's type.
+// partRuleProblems refuses each rule declared on part, a row's Params,
+// Query or Headers struct, or on a struct whose fields it embeds as its own:
+// the binder reads these field by field, so a rule belongs on the field's
+// type.
 func partRuleProblems(part reflect.Type) []string {
 	var out []string
-	for _, r := range []struct {
-		name       string
-		unreadable bool
-	}{
-		{ruleValues, unreadable[enumerated](part)},
-		{ruleCases, unreadable[unioned](part)},
-		{ruleRange, unreadable[ranged](part)},
-		{ruleBytes, unreadable[byteBound](part)},
-		{ruleCount, unreadable[counted](part)},
-		{ruleSet, unreadable[setMarked](part)},
-	} {
-		if r.unreadable {
-			out = append(out, fmt.Sprintf("type %s has %s on its pointer receiver or through an embedded pointer or interface, which the binder never reads; on a Params, Query or Headers struct, put the rule on the field's type or delete it", part, r.name))
+	for _, s := range fieldwise(part) {
+		for _, r := range []struct {
+			name     string
+			declared bool
+		}{
+			{ruleValues, partRule[enumerated](s, ruleValues)},
+			{ruleCases, partRule[unioned](s, ruleCases)},
+			{ruleRange, partRule[ranged](s, ruleRange)},
+			{ruleBytes, partRule[byteBound](s, ruleBytes)},
+			{ruleCount, partRule[counted](s, ruleCount)},
+			{ruleSet, partRule[setMarked](s, ruleSet)},
+			{ruleRefusal, partRule[refuser](s, ruleRefusal)},
+		} {
+			if r.declared {
+				out = append(out, fmt.Sprintf("type %s has %s, which the binder never reads on a Params, Query or Headers struct; put the rule on the field's type, hold an embedded pointer or interface as a named field, or delete the rule", s, r.name))
+			}
 		}
 	}
 	return out
+}
+
+// fieldwise is part and every struct it embeds as fields of its own. A
+// Headers struct embeds none: a header tag makes the struct one value.
+func fieldwise(part reflect.Type) []reflect.Type {
+	out := []reflect.Type{part}
+	if part.Kind() != reflect.Struct {
+		return out
+	}
+	for f := range part.Fields() {
+		if _, header := f.Tag.Lookup("header"); !header && textEmbeds(&f) {
+			out = append(out, fieldwise(f.Type)...)
+		}
+	}
+	return out
+}
+
+// partRule reports whether s declares rule name or reaches it through an
+// embedded pointer or interface. One of a type s embeds by value is judged
+// at that type.
+func partRule[I any](s reflect.Type, name string) bool {
+	if !reflect.PointerTo(s).Implements(reflect.TypeFor[I]()) {
+		return false
+	}
+	owner, value := declarer(s, name)
+	return owner == s || !value
 }
 
 // unreadableRuleProblems is unreadableProblem for each rule t may declare:
@@ -458,6 +488,8 @@ const (
 	ruleBytes  = "Bytes"
 	ruleCount  = "Count"
 	ruleSet    = "Set"
+
+	ruleRefusal = "Refusal"
 )
 
 // crossing is the form a value crosses the wire in at one position, which
@@ -811,15 +843,26 @@ func unionProblem(t reflect.Type, side jsonshape.Side) string {
 		return fmt.Sprintf("type %s has Cases listing no case", t)
 	}
 	for _, v := range slices.Sorted(maps.Keys(cases)) {
-		ct := cases[v]
-		if ct == nil || ct.Kind() != reflect.Struct {
-			return fmt.Sprintf("type %s has case %q of type %v, which is no struct", t, v, ct)
+		if p := caseProblem(t, side, v, tag, cases[v], members); p != "" {
+			return p
 		}
-		cm := jsonMembers(ct)
-		for _, name := range slices.Sorted(maps.Keys(cm)) {
-			if p := caseMemberProblem(t, side, v, tag, name, members, cm[name]); p != "" {
-				return p
-			}
+	}
+	return ""
+}
+
+// caseProblem says why union t's case v cannot be ct: no struct, or one
+// with a member t does not carry so.
+func caseProblem(t reflect.Type, side jsonshape.Side, v, tag string, ct reflect.Type, members map[string]jsonMember) string {
+	if ct == nil || ct.Kind() != reflect.Struct {
+		return fmt.Sprintf("type %s has case %q of type %v, which is no struct", t, v, ct)
+	}
+	if p := badName(ct); p != "" {
+		return p
+	}
+	cm := jsonMembers(ct)
+	for _, name := range slices.Sorted(maps.Keys(cm)) {
+		if p := caseMemberProblem(t, side, v, tag, name, members, cm[name]); p != "" {
+			return p
 		}
 	}
 	return ""
@@ -947,7 +990,7 @@ func refusalProblems(t reflect.Type, v visits) []string {
 			return append(out, p)
 		}
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideRead), refusalProblem(t), ambiguousProblem(t), decodeProblem(t, jsonshape.SideRead), unionProblem(t, jsonshape.SideRead), ownJSONProblem(t, jsonshape.SideRead),
+			cycleProblem(t, jsonshape.SideRead), refusalProblem(t), badNameProblem(t, jsonshape.SideRead), ambiguousProblem(t), decodeProblem(t, jsonshape.SideRead), unionProblem(t, jsonshape.SideRead), ownJSONProblem(t, jsonshape.SideRead),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -970,7 +1013,7 @@ func answerProblems(t reflect.Type, v visits) []string {
 		// addressProblem covers, so the embedding check judges the selected
 		// writer alone.
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), addressProblem(t),
+			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), badNameProblem(t, jsonshape.SideWrite), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), addressProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)

@@ -228,7 +228,7 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 			}
 			var late context.Context
 			var mu sync.Mutex
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				do := r.Header.Get("Do")
 				if strings.HasPrefix(do, "report") {
 					httpwire.SetAccountHint(r.Context(), newHint)
@@ -317,7 +317,7 @@ func TestSetsCredentialIsTheProducersRun(t *testing.T) {
 				}
 				return fixtureGuard{}.Admit(r, row, a, holds)
 			}})
-			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 				producer = r.Context()
 				got = append(got, httpwire.SetsCredential(producer))
 				httpwire.SetAccountHint(producer, newHint)

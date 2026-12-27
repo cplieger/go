@@ -2,6 +2,19 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive finds three more mistakes, and a producer gets its row's parts
+
+### Source
+
+1. `BindProducer`'s function takes a third argument, the row's `Call`, whose `Params`, `Query`, `Body` and `Headers` the binder has read and checked: `func(w http.ResponseWriter, r *http.Request, c httpwire.Call[P, Q, B, H]) error`. For a row that declares none, write `_ httpwire.NoParts`. Read the values from `c` in place of `r.URL.Query()` and `r.PathValue`, and delete your own checks of them. `New` refuses types that are not the row's, as it does for `Bind`. An upload is still read from `r.Body`, or from `c.Upload`.
+2. `Derive` refuses an answer type that is a pointer, as a row's `Response`, in its `Successes` or as an event's `Data`, a named pointer included: its nil would answer `null`, which the document does not allow. Declare the type itself, and have the handler return it by value, `*T` as `T` and `Status[*T]` as `Status[T]`.
+3. `Derive` refuses a `json` tag whose name holds a sign that `encoding/json` does not take, such as a quote or a backslash, in a request, an answer and an event, and `NewCatalog` in an error's detail. Depending on the sign and the build of Go, such a field goes out under its Go name or under a name cut short. Use letters, digits, spaces and ``!#$%&()*+-./:;<=>?@[]^_{|}~``.
+4. `Derive` and `CheckHeaders` refuse a rule (`Values`, `Range`, `Bytes`, `Count`, `Set`, `Cases`, `Refusal`) declared on a `Params`, `Query` or `Headers` struct itself, or on a struct whose fields it embeds, which nothing read. Put it on the field's type, or delete it.
+
+### Wire
+
+Nothing changes for a table that `Derive` takes.
+
 ## An adapter can admit its own rows
 
 ### Source
