@@ -42,6 +42,18 @@ A `maxAge` of zero or less returns `ErrInvalidArgument` and sweeps nothing, so a
 
 `ProbeWritableInRoot(ctx, root, name)` runs the same probe through an `*os.Root` you already hold, with `"."` for the root itself. A name that escapes the root is refused.
 
+Both look at `ctx` before they start and then wait for the disk, however long it takes. For a disk that may hang, such as a network share, keep a `Prober`. Its `Probe` and `ProbeInRoot` return when `ctx` ends:
+
+```go
+var disk filesafe.Prober // one for each disk
+
+ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+defer cancel()
+result, err := disk.Probe(ctx, dir)
+```
+
+A probe that hangs goes on in the background, and no second one is started beside it. A call that meets it waits for it and then returns `ErrProbeBusy`, so a disk that hangs for an hour holds one goroutine and not one for each check.
+
 ```go
 type ProbeResult struct {
 	Err    error      // the failure from Phase, unwrapped to the filesystem error

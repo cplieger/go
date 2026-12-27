@@ -75,7 +75,24 @@ filesafe judges every path by one rule: it refuses a wrong file and reports who 
 | `CheckDataDir`, `CheckDataDirInRoot` | nothing | the same | a `*Reach` |
 | `ReachOf` | nothing | a nil file, an object that is neither a regular file nor a directory, a failed stat | a `*Reach` |
 
-A key or credential file is read through one descriptor, by its name inside an `*os.Root` of a folder you trust. `OpenRegularInRootNoFollow` opens it and refuses a link at its last component, `CheckDataFile` refuses the wrong type or an owner other than the effective user on that descriptor, and `ReadBoundedFile` reads it under a cap. Stop at the first error. A non-nil reach from `CheckDataFile` is a warning to report, and the read goes on.
+A key or credential file is opened once, judged and read in one call:
+
+| The file | Call | A link | Owners it accepts |
+| --- | --- | --- | --- |
+| Named by a person in a setting, such as a mounted secret | `ReadPrivate`, or `ReadPrivateInRoot` inside a tree | followed | root, the effective user, and those of `WithOwners` |
+| Written by the program itself | `ReadPrivateNoFollow`, or `ReadPrivateInRootNoFollow` | refused with `ErrSymlinkTarget` | the effective user |
+
+```go
+key, reach, err := filesafe.ReadPrivate(ctx, path, 4096)
+if err != nil {
+	return err
+}
+if reach.Anyone() {
+	logger.Warn("every user of this machine can reach the key file", "setting", "APP_KEY_FILE", "reach", reach.String())
+}
+```
+
+Another owner is refused with `ErrNotOwned`. Who else can reach the file is reported and never refused. `reach.Anyone()` is true where every user of the machine can, or where that could not be ruled out. A group or a named user is somebody's choice and needs no warning.
 
 Judge the folder itself with the directory calls above, `CheckDataDirInRoot` for a folder inside a root. To refuse a link at an ancestor too, pin the parent with `OpenParentInRoot` and open the base through the root it returns ([Pinning a name in a shared tree](confinement.md#pinning-a-name-in-a-shared-tree)). `ReadBounded` and `ReadBoundedInRoot` judge no owner.
 
