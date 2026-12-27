@@ -47,6 +47,7 @@ func TestAnAddressInALogLine(t *testing.T) {
 		{"https://secret#secret@nas.example/", withheld, withheld},
 		{"https://secret/secret@nas.example/", withheld, withheld},
 		{"redis://:12#secret@nas.example/0", withheld, withheld},
+		{"https://dept/team/bob:secret@nas.example/", withheld, withheld},
 		{"https://secret@a/secret/secret@nas.example/", withheld, withheld},
 
 		{`https://CORP\bob:pa/secret@nas.example/x`, withheld, withheld},

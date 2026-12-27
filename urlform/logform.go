@@ -84,7 +84,8 @@ func isGitRemote(s string) bool {
 // authority early: http://bob:12/x@host/ has the host bob for every parser.
 //
 // An '@' at the start of a path segment is a path's own, as in /@scope/name and
-// /module/@v/list, and so is one inside a later segment, as in /npm/name@1.2.
+// /module/@v/list, and so is one inside a later segment, as in /npm/name@1.2,
+// but for one behind a colon there.
 // Neither holds where the authority has a port or a user name already, which is
 // what the first half of a password looks like. Only an '@' that starts a later
 // segment is let through there, and only where no host seems to follow it.
@@ -105,7 +106,9 @@ func pathHides(path string, login bool) bool {
 	first := true
 	for segment := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
 		at := strings.LastIndexByte(segment, '@')
-		if at > 0 && (first || login) || at == 0 && login && (first || strings.ContainsAny(segment, ".:")) {
+		switch {
+		case at > 0 && (first || login || strings.Contains(segment[:at], ":")),
+			at == 0 && login && (first || strings.ContainsAny(segment, ".:")):
 			return true
 		}
 		first = false
