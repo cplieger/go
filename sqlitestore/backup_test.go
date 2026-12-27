@@ -232,3 +232,268 @@ func TestRestore_refuses(t *testing.T) {
 		t.Errorf("restored %s users, want 3", got)
 	}
 }
+
+func TestRestore_backupOfAnotherFile(t *testing.T) {
+	c := config(t, file("accounts", people...), file("app", people...))
+	s := create(t, c)
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "accounts").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: to}); !errors.Is(err, sqlitestore.ErrOther) {
+		t.Errorf("Restore() error = %v, want %v", err, sqlitestore.ErrOther)
+	}
+}
+
+func TestRestore_checksWhatAPartTookOver(t *testing.T) {
+	f := file("app", people...)
+	f.Parts[0].Restored = func(ctx context.Context, _, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into marks(who) values(99)")
+		return err
+	}
+	c := config(t, f)
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: to}); !errors.Is(err, sqlitestore.ErrRule) {
+		t.Errorf("Restore() with a link to nobody error = %v, want %v", err, sqlitestore.ErrRule)
+	}
+	want(t, db(t, open(t, c), "app"), "a") // nothing has changed
+}
+
+func TestBackup_searchTableHoweverItIsWritten(t *testing.T) {
+	steps := sqlitestore.Step{SQL: "create table notes(id integer primary key autoincrement, body text not null) strict; create virtual table ft\nUSING\tfts5 (body, content = notes, content_rowid = id);\ncreate trigger n after insert on notes begin insert into ft(rowid, body) values(new.id, new.body); end; create virtual table own using fts5(body); create virtual table none using fts5(body, content=''); create virtual table gone using fts5(content, body, content='', contentless_delete=1); create virtual table porter using fts5(content, title, tokenize='porter')"}
+	f := file("app", steps)
+	f.Parts[0].NoBackup = []string{"notes", "own", "none", "gone", "porter"}
+	c := config(t, f)
+	s := create(t, c)
+	d := db(t, s, "app")
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into notes(body) values('privateword'); insert into own values('privateword'); insert into none values('privateword'); insert into gone values('privateword', 'x'); insert into porter values('privateword', 'x')")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := d.Backup(t.Context(), to); err != nil {
+		t.Fatalf("Backup() error = %v", err)
+	}
+	b, err := os.ReadFile(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("privateword")) {
+		t.Error("a word of a table that is left out is in the backup")
+	}
+}
+
+func TestRestore_todayOfAnotherVersion(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	c.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}
+	r := sqlitestore.Restoring{File: "app", Backup: backup}
+	if err := sqlitestore.Restore(t.Context(), c, r); !errors.Is(err, sqlitestore.ErrToday) {
+		t.Errorf("Restore() over a file without the newest step error = %v, want %v", err, sqlitestore.ErrToday)
+	}
+	r.WithoutToday = true
+	if err := sqlitestore.Restore(t.Context(), c, r); err != nil {
+		t.Errorf("Restore() without the file of today error = %v", err)
+	}
+}
+
+func TestCreate_looksAtWhatBackupsLeaveOut(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		p    sqlitestore.Part
+	}{
+		{"a table that is not there", sqlitestore.Part{NoBackup: []string{"nobody"}}},
+		{"a column that is not there", sqlitestore.Part{Secret: []string{"people.hash"}}},
+		{"a column that cannot be empty", sqlitestore.Part{Secret: []string{"people.mail"}}},
+		{"a table others point at", sqlitestore.Part{NoBackup: []string{"people"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.p.Name, tt.p.Steps = "app", people
+			if _, err := sqlitestore.Create(t.Context(), config(t, sqlitestore.File{Name: "app", Parts: []sqlitestore.Part{tt.p}})); err == nil {
+				t.Error("Create() took it")
+			}
+		})
+	}
+}
+
+func TestRestore_overAFileNobodyCanRead(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		breakIt func(t *testing.T, c sqlitestore.Config)
+	}{
+		{"a copy of a running app's file", func(t *testing.T, c sqlitestore.Config) {
+			other := config(t, c.Files...)
+			create(t, other)
+			b, err := os.ReadFile(filepath.Join(other.Dir, "app.db"))
+			if err == nil {
+				err = os.WriteFile(filepath.Join(c.Dir, "app.db"), b, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a disk that does not give its bytes", func(t *testing.T, c sqlitestore.Config) {
+			p := filepath.Join(c.Dir, "app.db")
+			if err := errors.Join(os.Remove(p), os.Symlink("/proc/self/mem", p)); err != nil { // reading its start is EIO
+				t.Fatal(err)
+			}
+		}},
+		{"damage further in", func(t *testing.T, c sqlitestore.Config) {
+			f, err := os.OpenFile(filepath.Join(c.Dir, "app.db"), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := rootOf(t, c, "people")
+			_, err = f.WriteAt(bytes.Repeat([]byte{0xff}, 4096), int64(root-1)*4096)
+			if err = errors.Join(err, f.Close()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := file("app", people...)
+			told := 0
+			f.Parts[0].Restored = func(ctx context.Context, today, _ *sqlitestore.Tx) error {
+				told++
+				if today == nil {
+					return nil
+				}
+				var n int
+				return today.QueryRowContext(ctx, "select count(mail) from people").Scan(&n)
+			}
+			c := config(t, f)
+			s := create(t, c)
+			if err := add(db(t, s, "app"), "a"); err != nil {
+				t.Fatal(err)
+			}
+			to := filepath.Join(t.TempDir(), "b.db")
+			if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+				t.Fatal(err)
+			}
+			closed(t, s)
+			tt.breakIt(t, c)
+			r := sqlitestore.Restoring{File: "app", Backup: to}
+			if err := sqlitestore.Restore(t.Context(), c, r); !errors.Is(err, sqlitestore.ErrToday) {
+				t.Fatalf("Restore() error = %v, want %v", err, sqlitestore.ErrToday)
+			}
+			r.WithoutToday, told = true, 0
+			if err := sqlitestore.Restore(t.Context(), c, r); err != nil {
+				t.Fatalf("Restore() without the file of today error = %v", err)
+			}
+			if told != 1 {
+				t.Errorf("the part was called %d times, want 1", told)
+			}
+			s = open(t, c)
+			want(t, db(t, s, "app"), "a")
+			closed(t, s)
+			if err := sqlitestore.Back(t.Context(), c); err != nil && tt.name != "damage further in" {
+				t.Errorf("Back() to the file nobody can read error = %v", err)
+			}
+		})
+	}
+}
+
+func rootOf(t *testing.T, c sqlitestore.Config, table string) (page int) {
+	t.Helper()
+	s := open(t, c)
+	defer closed(t, s)
+	if _, err := fmt.Sscan(ask(t, db(t, s, "app"), "select rootpage from sqlite_schema where name = '"+table+"'"), &page); err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
+func TestRestore_refusesWhatIsNoBackup(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	running := filepath.Join(c.Dir, "app.db")
+	b, err := os.ReadFile(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	dir := t.TempDir()
+	write := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for name, tt := range map[string]struct {
+		p    string
+		want error
+	}{
+		"a running app's file": {write("a", b), sqlitestore.ErrCopied},
+		"no database":          {write("b", []byte("text")), sqlitestore.ErrDamaged},
+		"nothing":              {filepath.Join(dir, "c"), os.ErrNotExist},
+	} {
+		if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: tt.p}); !errors.Is(err, tt.want) {
+			t.Errorf("%s: error = %v, want %v", name, err, tt.want)
+		}
+	}
+}
+
+// A table without autoincrement leaves SQLite without its list of numbers.
+func TestStore_noTableCounts(t *testing.T) {
+	first := sqlitestore.Step{SQL: "create table t(k text primary key) strict; insert into t values('a')"}
+	old := config(t, file("app", first))
+	s := create(t, old)
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), old, sqlitestore.Restoring{File: "app", Backup: to}); err != nil {
+		t.Errorf("Restore() error = %v", err)
+	}
+	next := old
+	next.Files = []sqlitestore.File{file("app", first, people[0])}
+	closed(t, open(t, next))
+	if err := sqlitestore.Back(t.Context(), old); err != nil {
+		t.Errorf("Back() error = %v", err)
+	}
+}
+
+func TestBackup_leavesSQLitesNotesOut(t *testing.T) {
+	f := file("app", sqlitestore.Step{SQL: "create table keys(id integer primary key autoincrement, hash text) strict; create index by_hash on keys(hash)"})
+	f.Parts[0].Secret = []string{"keys.hash"}
+	s := create(t, config(t, f))
+	d := db(t, s, "app")
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into keys(hash) select 'privateword' || value from json_each('[1,2,3,4,5,6,7,8,9]'); analyze")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(t, d, "select count(*) from sqlite_stat4"); got == "0" {
+		t.Fatal("SQLite has made no notes")
+	}
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := d.Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("privateword")) {
+		t.Error("a secret is in SQLite's notes in the backup")
+	}
+}

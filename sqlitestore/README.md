@@ -11,10 +11,10 @@ You write your own SQL. sqlitestore opens the files, changes their tables with a
 sqlitestore is built for self-hosted apps: one program, its own files, and users who pull the plug, move folders and skip versions.
 
 - When `Save` returns nil, the save is on the disk. When nobody can know that, the error says so.
-- A lost log and a copy of a running app's file are refused by name. SQLite alone opens them and shows an older or a mixed state.
+- A lost log and a copy of a running app's file are refused by name. SQLite alone opens them and shows an older or a mixed state. On FUSE a copy with its log is not noticed.
 - An update changes all files of your app or none of them, and one call returns to the state before it.
 - A backup is one checked file. It leaves out the tables you name and holds no secret.
-- Its tests cut the power at every moment that matters, let every disk call fail in its turn, and open what is left.
+- Its tests cut the power thousands of times around every sync, let disk calls fail one after the other, and open what is left.
 
 Consider the driver alone if your data can be made again. Consider [Litestream](https://litestream.io) if you want every change copied to another place within seconds.
 
@@ -56,7 +56,9 @@ err = notes.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 })
 ```
 
-`Open` never makes a missing file, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`.
+One `Save` can hold thousands of rows: loop over `ExecContext`, or pass them as one JSON text to SQLite's [`json_each`](https://www.sqlite.org/json1.html#jeach). Temporary tables work too.
+
+`Open` never makes a file that was there before, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`. A file that is new in a version of your app is made by the update.
 
 ## API
 
@@ -71,12 +73,12 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 ## What to tell your users
 
 - The folder of the live files belongs on a local disk. On NFS or SMB sqlitestore refuses to start, because SQLite's log does not work there.
-- A backup tool saves your app's own backups and leaves the live folder out. A copy of the live folder is refused when it was made while the app ran.
+- A backup tool saves your app's own backups and leaves the live folder out. A copy of the live folder made while the app ran is refused.
 - Moving the app means: stop it, move the whole folder, start it.
 
 ## Unsupported by design
 
-sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows by itself, repairs no single row and has no schedule. Two programs cannot share a file. No save covers two files.
+sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows by itself, repairs no single row and has no schedule. Two programs cannot share a file. No save covers two files, and no save runs inside another.
 
 ## Documentation
 

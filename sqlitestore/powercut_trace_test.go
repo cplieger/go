@@ -279,6 +279,7 @@ func (r *recording) call(name string, a []string, ret, res string, at span, fds 
 		if atOnce {
 			delete(fds, a[0])
 		}
+	case "pread64":
 	case "read":
 		if h != nil {
 			h.pos += number(ret)
@@ -643,12 +644,14 @@ func (r *recording) forget(what string) (n int) {
 	}
 	for _, k := range r.nodes {
 		p := strings.TrimPrefix(paths[k], "/")
+		depth := strings.Count(p, "/")
 		is := map[string]bool{
-			"folder": p == "",
-			"file":   strings.HasSuffix(p, ".db") && !strings.Contains(p, "/"),
-			"log":    strings.HasSuffix(p, ".db-wal"),
-			"copies": strings.Contains(p, "/") && !k.dir && !strings.HasSuffix(p, "/files"),
-			"mark":   strings.HasPrefix(p, "changing"),
+			"folder above": p == "",
+			"folder":       p == "sqlite-live",
+			"file":         depth == 1 && strings.HasSuffix(p, ".db"),
+			"log":          strings.HasSuffix(p, ".db-wal"),
+			"copies":       depth > 1 && !k.dir && !strings.HasSuffix(p, "/files"),
+			"mark":         strings.HasPrefix(p, "sqlite-live/changing"),
 		}[what]
 		if is {
 			n += len(k.syncs)

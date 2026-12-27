@@ -3,18 +3,22 @@ package sqlitestore_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,10 +34,11 @@ import (
 var powercut = flag.Int("powercut", 0, "random cuts for each kind of look the disk can have, 0 leaves the power-cut tests out")
 
 const (
-	jobEnv  = "SQLITESTORE_JOB"
-	dirEnv  = "SQLITESTORE_DIR"
-	ackEnv  = "SQLITESTORE_ACK"
-	fromEnv = "SQLITESTORE_FROM"
+	jobEnv   = "SQLITESTORE_JOB"
+	dirEnv   = "SQLITESTORE_DIR"
+	ackEnv   = "SQLITESTORE_ACK"
+	fromEnv  = "SQLITESTORE_FROM"
+	limitEnv = "SQLITESTORE_LIMIT"
 )
 
 func TestMain(m *testing.M) {
@@ -81,7 +86,7 @@ func saveN(s *sqlitestore.Set, n int) error {
 		if twice > 0 {
 			cols, vals = "n, body, twice", "?1, ?2, 2 * ?1"
 		}
-		if _, err := tx.ExecContext(ctx, "insert into rows("+cols+") values("+vals+")", n, strings.Repeat("x", n*97%3000)); err != nil {
+		if _, err := tx.ExecContext(ctx, "insert into rows("+cols+") values("+vals+")", n, body(n)); err != nil {
 			return err
 		}
 		if n%5 == 0 {
@@ -101,6 +106,13 @@ func fileOf(n int) string {
 	return "app"
 }
 
+func body(n int) string { return strings.Repeat(fmt.Sprint(n, ","), 1+n*97%700) }
+
+func row(n int, body string) string {
+	h := sha256.Sum256([]byte(body))
+	return fmt.Sprintf("%d/%x", n, h[:4])
+}
+
 // model is what a file holds after k saves.
 func model(name string, k int) string {
 	var rows []string
@@ -113,7 +125,7 @@ func model(name string, k int) string {
 		if n+4 <= k && (n+4)%5 == 0 && fileOf(n+4) == name {
 			continue
 		}
-		rows = append(rows, fmt.Sprint(n, "/", n*97%3000))
+		rows = append(rows, row(n, body(n)))
 	}
 	return fmt.Sprint(rows, total)
 }
@@ -126,16 +138,17 @@ func content(s *sqlitestore.Set, name string) (string, error) {
 	var rows []string
 	total := 0
 	err = d.Read(context.Background(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		r, err := tx.QueryContext(ctx, "select n, length(body) from rows order by n")
+		r, err := tx.QueryContext(ctx, "select n, body from rows order by n")
 		if err != nil {
 			return err
 		}
 		for r.Next() {
-			var n, l int
-			if err := r.Scan(&n, &l); err != nil {
+			var n int
+			var b string
+			if err := r.Scan(&n, &b); err != nil {
 				return err
 			}
-			rows = append(rows, fmt.Sprint(n, "/", l))
+			rows = append(rows, row(n, b))
 		}
 		return errors.Join(r.Err(), tx.QueryRowContext(ctx, "select n from total").Scan(&total))
 	})
@@ -148,6 +161,15 @@ const saves = 24
 // process, as an app does that may not end itself.
 func work(job, dir, ack string, from int) error {
 	runtime.LockOSThread() // strace counts the calls of each thread apart
+	narrow := func(n uint64) {
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: n, Max: math.MaxUint64}); err != nil {
+			fmt.Fprintln(os.Stderr, "limit:", err)
+		}
+	}
+	if n, err := strconv.ParseUint(os.Getenv(limitEnv), 10, 64); err == nil {
+		signal.Ignore(syscall.SIGXFSZ)
+		narrow(n)
+	}
 	out, err := os.OpenFile(ack, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -165,11 +187,11 @@ func work(job, dir, ack string, from int) error {
 	case "update":
 		v = 2
 	case "back":
-		if err := sqlitestore.Back(ctx, version(dir, 2)); err != nil {
+		if err := sqlitestore.Back(ctx, version(dir, 1)); err != nil {
 			fmt.Fprintln(os.Stderr, "back:", err)
 			// Whether it was done shows in the files.
 			if err := whyNot(version(dir, 1), "app"); errors.Is(err, sqlitestore.ErrNewer) {
-				if err := sqlitestore.Back(ctx, version(dir, 2)); err != nil {
+				if err := sqlitestore.Back(ctx, version(dir, 1)); err != nil {
 					return err
 				}
 			}
@@ -192,6 +214,7 @@ func work(job, dir, ack string, from int) error {
 				s.Close(ctx)
 			}
 			fmt.Fprintln(os.Stderr, "open:", err)
+			narrow(math.MaxUint64)
 		}
 		return nil, err
 	}
@@ -209,12 +232,38 @@ func work(job, dir, ack string, from int) error {
 		return err
 	}
 	say("done", 0)
-	if job == "restore" {
+	if job == "restore" || job == "undo" {
 		return s.Close(ctx)
+	}
+	if job == "beside" {
+		go func() {
+			for i := 1; ; i++ {
+				d, err := s.DB("app")
+				if err == nil {
+					err = d.Backup(ctx, filepath.Join(dir, "backups", fmt.Sprint("beside-", i, ".db")))
+				}
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "backup beside:", err)
+					return
+				}
+				say("beside", i)
+			}
+		}()
+		go func() {
+			for {
+				if _, err := content(s, "accounts"); err != nil {
+					fmt.Fprintln(os.Stderr, "read beside:", err)
+					return
+				}
+			}
+		}()
 	}
 	for n := from + 1; n <= from+saves; n++ {
 		say("start", n)
 		err := saveN(s, n)
+		if err != nil {
+			narrow(math.MaxUint64)
+		}
 		if errors.Is(err, sqlitestore.ErrUnknown) {
 			fmt.Fprintln(os.Stderr, "save:", err)
 			if err := s.Close(ctx); err != nil {
@@ -247,7 +296,7 @@ func work(job, dir, ack string, from int) error {
 			say("backup", n)
 		}
 	}
-	if job == "saves" { // stopped as if killed: the log is left as it is
+	if job == "saves" || job == "beside" { // stopped as if killed: the log is left as it is
 		syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	}
 	if err := s.Close(ctx); err != nil { // told, and everything saved is still there
@@ -269,15 +318,18 @@ func has(s *sqlitestore.Set, n int) (there bool, err error) {
 
 func record(t *testing.T, job, dir string, from int, inject ...string) (*recording, error) {
 	t.Helper()
-	base := &node{dir: true, kids: map[string]*node{}, first: map[string]*node{}}
-	if _, err := os.Stat(dir); err == nil {
-		if base, err = load(dir); err != nil {
-			t.Fatal(err)
-		}
+	top := filepath.Dir(dir)
+	base, err := load(top)
+	if err != nil {
+		t.Fatal(err)
 	}
 	tmp := t.TempDir()
 	trace, ack := filepath.Join(tmp, "trace"), filepath.Join(tmp, "ack")
-	args := []string{"-f", "-qq", "-xx", "-s", "100000000", "-o", trace, "-e", "trace=" + straceCalls, "-e", "signal=none"}
+	calls := straceCalls
+	if strings.Contains(fmt.Sprint(inject), "pread64") {
+		calls += ",pread64"
+	}
+	args := []string{"-f", "-qq", "-xx", "-s", "100000000", "-o", trace, "-e", "trace=" + calls, "-e", "signal=none"}
 	for _, i := range inject {
 		args = append(args, "-e", "inject="+i)
 	}
@@ -286,14 +338,14 @@ func record(t *testing.T, job, dir string, from int, inject ...string) (*recordi
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	runErr := cmd.Run()
-	r, err := readRecording(trace, dir, ack, base)
+	r, err := readRecording(trace, top, ack, base)
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", job, err, said.String())
 	}
-	if err := r.same(dir); err != nil {
+	if err := r.same(top); err != nil {
 		t.Fatalf("%s: %v\n%s", job, err, said.String())
 	}
-	if runErr != nil && job != "saves" {
+	if runErr != nil && job != "saves" && job != "beside" {
 		return r, fmt.Errorf("%w: %s", runErr, said.String())
 	}
 	return r, nil
@@ -385,7 +437,7 @@ func cuts(r *recording, moments []int, enough int, check func(at int, dir string
 				top, err := os.MkdirTemp("", "powercut-")
 				dir := filepath.Join(top, "sqlite-live")
 				if err == nil {
-					err = r.cut(c.at, c.how, c.seed).put(dir)
+					err = r.cut(c.at, c.how, c.seed).put(top)
 				}
 				if err == nil {
 					err = settle(dir)
@@ -478,6 +530,7 @@ func TestPowerCut_create(t *testing.T) {
 	}
 	judge(t, r, check)
 	noticed(t, r, "folder", check)
+	noticed(t, r, "folder above", check)
 }
 
 // grown makes a store with n saves whose program was killed.
@@ -546,8 +599,46 @@ func TestPowerCut_update(t *testing.T) {
 				if err != nil && v == 1 && r.told("done", at) > 0 {
 					return fmt.Errorf("after the update: %w", err)
 				}
+				if err == nil && v == 2 && r.told("done", at) == 0 { // and the way back is open
+					if err := sqlitestore.Back(context.Background(), version(dir, 1)); err != nil {
+						return fmt.Errorf("back after it: %w", err)
+					}
+					return holds(&recording{}, 0, 1, n, dir)
+				}
 				return err
 			})
+		})
+	}
+}
+
+// TestPowerCut_undo cuts the power a second time, while a start puts back what
+// the first one had left half done.
+func TestPowerCut_undo(t *testing.T) {
+	needsStrace(t)
+	first, n := grown(t)
+	r, err := record(t, "update", first, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := slices.IndexFunc(r.marks, func(at int) bool { return r.told("done", at) > 0 })
+	const states = 12
+	for i := range states {
+		at := r.marks[i*end/states]
+		dir := filepath.Join(t.TempDir(), "sqlite-live")
+		if err := errors.Join(r.cut(at, "some", uint64(i)).put(filepath.Dir(dir)), settle(dir)); err != nil {
+			t.Fatal(err)
+		}
+		undo, err := record(t, "undo", dir, n)
+		if err != nil && !strings.Contains(err.Error(), sqlitestore.ErrNewer.Error()) {
+			t.Errorf("after a cut at %d: %v", at, err)
+			continue
+		}
+		judge(t, undo, func(at int, dir string) error {
+			err := holds(undo, at, 1, n, dir)
+			if errors.Is(err, sqlitestore.ErrNewer) { // the update had come to its end
+				err = errors.Join(settle(dir), holds(undo, at, 2, n, dir))
+			}
+			return err
 		})
 	}
 }
@@ -586,32 +677,49 @@ func TestPowerCut_back(t *testing.T) {
 // for, whatever a later one answers.
 func TestPowerCut_failingDisk(t *testing.T) {
 	needsStrace(t)
-	for _, job := range []string{"create", "saves", "update", "back"} {
+	for _, job := range []string{"create", "saves", "update", "back", "backup", "restore"} {
 		for _, fault := range []string{"fsync:error=EIO", "fdatasync:error=EIO", "pwrite64:error=ENOSPC", "pwrite64:error=EIO", "ftruncate:error=EIO", "write:error=ENOSPC", "renameat:error=EIO", "unlinkat:error=EIO"} {
-			t.Run(job+"/"+fault, func(t *testing.T) { failing(t, job, fault) })
+			t.Run(job+"/"+fault, func(t *testing.T) { failing(t, job, fault, "") })
 		}
 	}
 }
 
-func failing(t *testing.T, job, fault string) {
+// TestPowerCut_deadDisk goes on failing from one call on. The program cannot do
+// its work then, and what it had answered has to be there all the same.
+func TestPowerCut_deadDisk(t *testing.T) {
+	needsStrace(t)
+	for _, job := range []string{"saves", "update"} {
+		for _, fault := range []string{"fsync,fdatasync:error=EIO", "pwrite64:error=EIO", "pread64:error=EIO"} {
+			t.Run(job+"/"+fault, func(t *testing.T) { failing(t, job, fault, "+") })
+		}
+	}
+}
+
+func failing(t *testing.T, job, fault, lasts string) {
 	runs, all := 0, int64(0)
 	for nth := 1; ; nth++ {
 		dir, n := filepath.Join(t.TempDir(), "sqlite-live"), 0
 		if job != "create" {
 			dir, n = grown(t)
 		}
-		if job == "back" {
+		switch job {
+		case "back":
 			s, err := sqlitestore.Open(t.Context(), version(dir, 2))
 			if err != nil {
 				t.Fatal(err)
 			}
 			closed(t, s)
+		case "backup", "restore":
+			saved(t, dir)
 		}
-		r, err := record(t, job, dir, n, fmt.Sprint(fault, ":when=", nth))
+		if job == "restore" {
+			further(t, dir, n)
+		}
+		r, err := record(t, job, dir, n, fmt.Sprint(fault, ":when=", nth, lasts))
 		if r.hit == 0 {
 			break
 		}
-		if err != nil {
+		if err != nil && lasts == "" {
 			t.Errorf("call %d: the program could not go on: %v", nth, err)
 			continue
 		}
@@ -626,7 +734,13 @@ func failing(t *testing.T, job, fault string) {
 			v = 2
 		}
 		cut, faults := cuts(r, moments, 2, func(at int, dir string) error {
+			if job == "restore" {
+				return restored(r, at, n, dir)
+			}
 			err := holds(r, at, v, n, dir)
+			if job == "backup" {
+				return errors.Join(r.backups(at, dir), err)
+			}
 			if job == "create" && errors.Is(err, sqlitestore.ErrMissing) && r.told("done", at) == 0 {
 				return nil
 			}
@@ -666,22 +780,8 @@ func (r *recording) backups(at int, dir string) error {
 		if x.what != "backup" || x.enter > at {
 			continue
 		}
-		top, err := os.MkdirTemp("", "backup-")
+		got, err := backupHolds(filepath.Join(dir, "backups", fmt.Sprint(x.n, ".db")))
 		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(top)
-		c := version(filepath.Join(top, "sqlite-live"), 1)
-		c.Files = c.Files[1:]
-		if err := sqlitestore.Restore(context.Background(), c, sqlitestore.Restoring{File: "app", Backup: filepath.Join(dir, "backups", fmt.Sprint(x.n, ".db"))}); err != nil {
-			return fmt.Errorf("backup %d: %w", x.n, err)
-		}
-		s, err := sqlitestore.Open(context.Background(), c)
-		if err != nil {
-			return fmt.Errorf("backup %d: %w", x.n, err)
-		}
-		got, err := content(s, "app")
-		if err := errors.Join(err, s.Close(context.Background())); err != nil {
 			return fmt.Errorf("backup %d: %w", x.n, err)
 		}
 		if got != model("app", x.n) {
@@ -730,6 +830,17 @@ func TestPowerCut_restore(t *testing.T) {
 	needsStrace(t)
 	dir, n := grown(t)
 	saved(t, dir)
+	further(t, dir, n)
+	r, err := record(t, "restore", dir, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	judge(t, r, func(at int, dir string) error { return restored(r, at, n, dir) })
+}
+
+// further saves three times more, after the backup.
+func further(t *testing.T, dir string, n int) {
+	t.Helper()
 	s := open(t, version(dir, 1))
 	for i := n + 1; i <= n+3; i++ {
 		if err := saveN(s, i); err != nil {
@@ -737,9 +848,81 @@ func TestPowerCut_restore(t *testing.T) {
 		}
 	}
 	closed(t, s)
-	r, err := record(t, "restore", dir, n)
+}
+
+// TestPowerCut_shortWrites lets the system cut a write short in the middle, as
+// it does on a full disk.
+func TestPowerCut_shortWrites(t *testing.T) {
+	needsStrace(t)
+	runs, all := 0, int64(0)
+	for limit := 3000; limit < 90_000; limit += 4973 {
+		dir, n := grown(t)
+		t.Setenv(limitEnv, strconv.Itoa(limit))
+		r, err := record(t, "saves", dir, n)
+		if err != nil {
+			t.Errorf("limit %d: %v", limit, err)
+			continue
+		}
+		runs++
+		done, faults := cuts(r, r.moments(max(1, *powercut/8), uint64(limit)), 2, func(at int, dir string) error { return holds(r, at, 1, n, dir) })
+		all += done
+		for _, err := range faults {
+			t.Errorf("limit %d, then %v", limit, err)
+		}
+		os.Unsetenv(limitEnv)
+	}
+	t.Logf("%d runs with a write cut short, %d power cuts", runs, all)
+}
+
+// TestPowerCut_beside cuts the power while a backup and a reader are at work
+// beside the saves.
+func TestPowerCut_beside(t *testing.T) {
+	needsStrace(t)
+	dir, n := grown(t)
+	saved(t, dir)
+	r, err := record(t, "beside", dir, n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	judge(t, r, func(at int, dir string) error { return restored(r, at, n, dir) })
+	made := r.told("beside", r.last)
+	if made == 0 {
+		t.Fatal("no backup was made beside the saves")
+	}
+	judge(t, r, func(at int, dir string) error {
+		for i := 1; i <= r.told("beside", at); i++ {
+			got, err := backupHolds(filepath.Join(dir, "backups", fmt.Sprint("beside-", i, ".db")))
+			if err != nil {
+				return fmt.Errorf("backup %d: %w", i, err)
+			}
+			one := false
+			for k := n; k <= n+r.told("start", at); k++ {
+				one = one || got == model("app", k)
+			}
+			if !one {
+				return fmt.Errorf("backup %d holds no single moment: %.200s", i, got)
+			}
+		}
+		return holds(r, at, 1, n, dir)
+	})
+	t.Logf("%d backups beside %d saves", made, saves)
+}
+
+// backupHolds restores a backup into an empty store and reads it.
+func backupHolds(p string) (string, error) {
+	top, err := os.MkdirTemp("", "backup-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(top)
+	c := version(filepath.Join(top, "sqlite-live"), 1)
+	c.Files = c.Files[1:]
+	if err := sqlitestore.Restore(context.Background(), c, sqlitestore.Restoring{File: "app", Backup: p}); err != nil {
+		return "", err
+	}
+	s, err := sqlitestore.Open(context.Background(), c)
+	if err != nil {
+		return "", err
+	}
+	got, err := content(s, "app")
+	return got, errors.Join(err, s.Close(context.Background()))
 }

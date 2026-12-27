@@ -24,15 +24,18 @@ var (
 	// ErrCopied: the file was copied or moved while an app had it open. [Confirm]
 	// takes it when a person says that it was moved.
 	ErrCopied = errors.New("sqlitestore: this is a copy of a running app's file, use a backup the app made")
-	// ErrLogMissing: the app was cut off and the log beside the file is gone, so
-	// the newest saves are lost.
-	ErrLogMissing = errors.New("sqlitestore: the log beside the file is missing, its newest saves are lost")
+	// ErrLogMissing: the app was cut off and nothing is in the log beside the
+	// file, or a copy of a running app's file was put here. The newest saves are
+	// lost, unless another program has carried the log into the file: [Confirm]
+	// takes it when a person says so.
+	ErrLogMissing = errors.New("sqlitestore: the log beside the file is missing or empty, so its newest saves are lost, or it is a copy of a running app's file")
 	// ErrDamaged: the file is no SQLite file, or SQLite cannot read it.
 	ErrDamaged = errors.New("sqlitestore: the file is damaged")
 	// ErrNewer: a newer version of the app has changed the file.
 	ErrNewer = errors.New("sqlitestore: a newer version of the app wrote this file")
-	// ErrTooOld: the file has to go through a version in between first.
-	ErrTooOld = errors.New("sqlitestore: the file is too old for this version of the app")
+	// ErrOlder: the state before the newest change is of an older version of the
+	// app, and that one goes back to it.
+	ErrOlder = errors.New("sqlitestore: an older version of the app wrote the earlier state, and only that one can go back to it")
 	// ErrEdited: a step the file has gone through reads differently now.
 	ErrEdited = errors.New("sqlitestore: a step this file has gone through was changed afterwards")
 	// ErrRule: stored data breaks a rule of a new step. Nothing was changed.
@@ -51,8 +54,9 @@ var (
 	ErrBusy = errors.New("sqlitestore: the store is busy")
 	// ErrFull: the disk or the file's limit is full. Nothing was saved.
 	ErrFull = errors.New("sqlitestore: no room to save")
-	// ErrNested: a save inside a save of the same file.
-	ErrNested = errors.New("sqlitestore: a save inside a save")
+	// ErrNested: a save inside a save, or a read inside a save or a read of the
+	// same file.
+	ErrNested = errors.New("sqlitestore: a save or a read inside another, use its transaction")
 	// ErrUnknown: nobody knows whether the save is on the disk. The store takes
 	// no more work until it is opened again.
 	ErrUnknown = errors.New("sqlitestore: nobody knows whether this was saved")

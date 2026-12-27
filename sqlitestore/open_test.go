@@ -1,10 +1,17 @@
 package sqlitestore_test
 
 import (
+	"context"
+	"database/sql"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -137,7 +144,10 @@ func TestOpen_updatesAllFilesOrNone(t *testing.T) {
 			t.Errorf("the older version opens %s: %v, want %v", n, err, sqlitestore.ErrNewer)
 		}
 	}
-	if err := sqlitestore.Back(t.Context(), next); err != nil {
+	if err := sqlitestore.Back(t.Context(), next); !errors.Is(err, sqlitestore.ErrOlder) {
+		t.Errorf("Back() by the version that updated error = %v, want %v", err, sqlitestore.ErrOlder)
+	}
+	if err := sqlitestore.Back(t.Context(), old); err != nil {
 		t.Fatalf("Back() error = %v", err)
 	}
 	s = open(t, old)
@@ -180,7 +190,6 @@ func TestOpen_refusesSteps(t *testing.T) {
 		{"changed afterwards", []sqlitestore.Part{{Name: "app", Steps: []sqlitestore.Step{people[0], {SQL: "create table two(y int) strict"}}}}, sqlitestore.ErrEdited},
 		{"fewer than the file has", []sqlitestore.Part{{Name: "app", Steps: people}}, sqlitestore.ErrNewer},
 		{"a part the program does not know", []sqlitestore.Part{{Name: "other", Steps: people}}, sqlitestore.ErrNewer},
-		{"older than the program takes", []sqlitestore.Part{{Name: "app", Steps: []sqlitestore.Step{people[0], two, {SQL: "create table three(x int) strict"}}, From: 3}}, sqlitestore.ErrTooOld},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := c
@@ -198,5 +207,300 @@ func TestOpen_linkToNoTable(t *testing.T) {
 	c.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{SQL: "create table child(x int references nobody(id)) strict"})}
 	if _, err := sqlitestore.Open(t.Context(), c); !errors.Is(err, sqlitestore.ErrRule) {
 		t.Errorf("Open() error = %v, want %v", err, sqlitestore.ErrRule)
+	}
+}
+
+func TestOpen_namesTheRowsThatBreakARule(t *testing.T) {
+	first := sqlitestore.Step{SQL: "create table t(id integer primary key autoincrement, a text not null, b int not null) strict; insert into t(a, b) values('geheim', 1), ('geheim', 2), ('other', 1), ('geheim', 1), ('more', 4), ('more', 4)"}
+	c := config(t, file("app", first))
+	closed(t, create(t, c))
+	c.Files = []sqlitestore.File{file("app", first, sqlitestore.Step{SQL: "create unique index t_ab on t(a, b)"})}
+	_, err := sqlitestore.Open(t.Context(), c)
+	if !errors.Is(err, sqlitestore.ErrRule) || !strings.Contains(err.Error(), "rows 1, 4, 5, 6") || strings.Contains(err.Error(), "geheim") {
+		t.Errorf("Open() error = %v, want %v with rows 1, 4, 5, 6 and no value", err, sqlitestore.ErrRule)
+	}
+}
+
+func TestOpen_newFileNeedsEvidence(t *testing.T) {
+	old := config(t, file("accounts", people...))
+	closed(t, create(t, old))
+	next := old
+	next.Files = append(next.Files, file("app", people...))
+	closed(t, open(t, next))
+	if err := why(t, old, "accounts"); !errors.Is(err, sqlitestore.ErrNewer) {
+		t.Errorf("the version without the new file: %v, want %v", err, sqlitestore.ErrNewer)
+	}
+	// One file lost, the other damaged: nobody can tell that the first was there.
+	if err := errors.Join(os.Remove(filepath.Join(next.Dir, "app.db")), os.WriteFile(filepath.Join(next.Dir, "accounts.db"), []byte("broken"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := why(t, next, "app"); !errors.Is(err, sqlitestore.ErrMissing) {
+		t.Errorf("the lost file: %v, want %v", err, sqlitestore.ErrMissing)
+	}
+}
+
+func TestOpen_replacedTableGoesOnCounting(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	d := db(t, s, "app")
+	for _, m := range []string{"a", "b", "c"} {
+		if err := add(d, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "delete from people where mail = 'c'")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	c.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{SQL: "create table new(id integer primary key autoincrement, mail text not null) strict; insert into new select id, mail from people; drop table people; alter table new rename to people"})}
+	d = db(t, open(t, c), "app")
+	if err := add(d, "d"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(t, d, "select id from people where mail = 'd'"); got != "4" {
+		t.Errorf("the next number is %s, want 4", got)
+	}
+}
+
+func TestBack_locksOutWhoWasLockedOut(t *testing.T) {
+	var told []string
+	f := file("app", people...)
+	f.Parts[0].WentBack = func(ctx context.Context, today, tx *sqlitestore.Tx) error {
+		if today == nil {
+			told = append(told, "nothing is known")
+			_, err := tx.ExecContext(ctx, "delete from people where mail <> 'owner'")
+			return err
+		}
+		mails, err := sqlitestore.All(ctx, today, func(r *sql.Rows) (s string, err error) { err = r.Scan(&s); return s, err }, "select mail from people order by id")
+		told = append(told, mails...)
+		return err
+	}
+	old := config(t, f)
+	s := create(t, old)
+	for _, m := range []string{"owner", "guest"} {
+		if err := add(db(t, s, "app"), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+
+	next := old
+	g := file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})
+	next.Files = []sqlitestore.File{g}
+	closed(t, open(t, next))
+	if err := sqlitestore.Back(t.Context(), old); err != nil {
+		t.Fatalf("Back() from an update error = %v", err)
+	}
+	s = open(t, old)
+	want(t, db(t, s, "app"), "owner")
+	if err := add(db(t, s, "app"), "new"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(t, db(t, s, "app"), "select id from people where mail = 'new'"); got != "3" {
+		t.Errorf("the next number is %s, want 3", got)
+	}
+	closed(t, s)
+
+	if err := sqlitestore.Restore(t.Context(), old, sqlitestore.Restoring{File: "app", Backup: backup}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Back(t.Context(), old); err != nil {
+		t.Fatalf("Back() from a restore error = %v", err)
+	}
+	if got := fmt.Sprint(told); got != "[nothing is known owner guest]" {
+		t.Errorf("the part was told %s", got)
+	}
+}
+
+func TestOpen_oldFilesGo(t *testing.T) {
+	c := config(t, file("app", people...))
+	closed(t, create(t, c))
+	c.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}
+	closed(t, open(t, c))
+	for _, tt := range []struct {
+		age  time.Duration
+		here bool
+	}{{29 * 24 * time.Hour, true}, {31 * 24 * time.Hour, false}} {
+		then := time.Now().Add(-tt.age)
+		if err := os.Chtimes(filepath.Join(c.Dir, "before", "files"), then, then); err != nil {
+			t.Fatal(err)
+		}
+		closed(t, open(t, c))
+		if _, err := os.Stat(filepath.Join(c.Dir, "before", "app.db")); (err == nil) != tt.here {
+			t.Errorf("after %v the old file is there: %v, want %v", tt.age, err == nil, tt.here)
+		}
+	}
+}
+
+func TestOpen_partGivenUp(t *testing.T) {
+	lib := sqlitestore.Part{Name: "lib", Steps: []sqlitestore.Step{{SQL: "create table lib_rows(x int) strict"}}}
+	f := file("app", people...)
+	f.Parts = append([]sqlitestore.Part{lib}, f.Parts...)
+	old := config(t, f)
+	closed(t, create(t, old))
+	next := old
+	g := file("app", people[0], sqlitestore.Step{SQL: "drop table lib_rows"})
+	next.Files = []sqlitestore.File{g}
+	if err := why(t, next, "app"); !errors.Is(err, sqlitestore.ErrNewer) {
+		t.Errorf("without a word about the part: %v, want %v", err, sqlitestore.ErrNewer)
+	}
+	g.Gone = []string{"lib"}
+	next.Files = []sqlitestore.File{g}
+	for range 2 {
+		s := open(t, next)
+		if got := ask(t, db(t, s, "app"), "select count(*) from sqlite_schema where name = 'lib_rows'"); got != "0" {
+			t.Errorf("there are %s tables of the part, want 0", got)
+		}
+		closed(t, s)
+	}
+	if err := why(t, old, "app"); !errors.Is(err, sqlitestore.ErrNewer) {
+		t.Errorf("the older version: %v, want %v", err, sqlitestore.ErrNewer)
+	}
+}
+
+func TestOpen_logCarriedInByAnotherProgram(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	// Killed, and then the file looked at with SQLite itself.
+	killed := copyRunning(t, c, "app.db", "app.db-wal")
+	if err := os.Rename(filepath.Join(killed.Dir, "app.db"), filepath.Join(killed.Dir, "x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(killed.Dir, "x"), filepath.Join(killed.Dir, "app.db")); err != nil {
+		t.Fatal(err)
+	}
+	remark(t, filepath.Join(killed.Dir, "app.db"))
+	p, err := sql.Open("sqlite", filepath.Join(killed.Dir, "app.db"))
+	if err == nil {
+		_, err = p.Exec("select count(*) from people")
+	}
+	if err = errors.Join(err, p.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := why(t, killed, "app"); !errors.Is(err, sqlitestore.ErrLogMissing) {
+		t.Errorf("error = %v, want %v", err, sqlitestore.ErrLogMissing)
+	}
+	if err := sqlitestore.Confirm(t.Context(), killed, "app"); err != nil {
+		t.Errorf("Confirm() error = %v", err)
+	}
+	want(t, db(t, open(t, killed), "app"), "a")
+}
+
+// remark gives a file the mark it would have if an app had it open.
+func remark(t *testing.T, p string) {
+	t.Helper()
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], uint32(st.Sys().(*syscall.Stat_t).Ino&0x3fffffff|0x40000000))
+	_, err = f.WriteAt(b[:], 68)
+	if err = errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpen_copyPutOverTheFile(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "old"); err != nil {
+		t.Fatal(err)
+	}
+	running, err := os.ReadFile(filepath.Join(c.Dir, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := add(db(t, s, "app"), "new"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := os.WriteFile(filepath.Join(c.Dir, "app.db"), running, 0o600); err != nil { // as cp does
+		t.Fatal(err)
+	}
+	if err := why(t, c, "app"); !errors.Is(err, sqlitestore.ErrLogMissing) {
+		t.Errorf("error = %v, want %v", err, sqlitestore.ErrLogMissing)
+	}
+}
+
+func TestOpen_nothingIsUpdatedWithoutAll(t *testing.T) {
+	step := sqlitestore.Step{SQL: "create table two(x int) strict"}
+	c := config(t, file("accounts", people[0], step), file("app", people...))
+	closed(t, create(t, c))
+	next := c
+	next.Files = []sqlitestore.File{file("accounts", people...), file("app", people[0], step)} // knows less of one, more of the other
+	if _, err := sqlitestore.Open(t.Context(), next); !errors.Is(err, sqlitestore.ErrNewer) {
+		t.Errorf("Open() error = %v, want %v", err, sqlitestore.ErrNewer)
+	}
+	want(t, db(t, open(t, c), "app"))
+}
+
+func TestCreate_besideFilesFromBefore(t *testing.T) {
+	c := config(t, file("app", people...))
+	closed(t, create(t, c))
+	c.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}
+	closed(t, open(t, c))
+	if err := os.Remove(filepath.Join(c.Dir, "app.db")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, sqlitestore.ErrExists) {
+		t.Errorf("Create() error = %v, want %v", err, sqlitestore.ErrExists)
+	}
+}
+
+func TestOpen_panicInAStep(t *testing.T) {
+	old := config(t, file("app", people...))
+	closed(t, create(t, old))
+	next := old
+	next.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{Do: func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if _, err := tx.QueryContext(ctx, "select 1 union all select 2"); err != nil {
+			return err
+		}
+		panic("fault")
+	}})}
+	if _, err := sqlitestore.Open(t.Context(), next); err == nil || !strings.Contains(err.Error(), "fault") {
+		t.Errorf("Open() error = %v, want the panic", err)
+	}
+	want(t, db(t, open(t, old), "app"))
+}
+
+func TestOpen_folderBehindALink(t *testing.T) {
+	c := config(t, file("app", people...))
+	real := c.Dir
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.Dir = filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, c.Dir); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, create(t, c))
+	if _, err := os.Stat(filepath.Join(real, "app.db")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOpen_unreadableIsNotMissing(t *testing.T) {
+	c := config(t, file("app", people...))
+	c.Files[0].Name = strings.Repeat("n", 300) // the system refuses to look for it
+	if err := os.Mkdir(c.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlitestore.Open(t.Context(), c); errors.Is(err, sqlitestore.ErrMissing) {
+		t.Errorf("Open() error = %v, but nobody has seen that it is missing", err)
 	}
 }

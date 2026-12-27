@@ -7,8 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"time"
-
-	"github.com/cplieger/go/filesafe"
 )
 
 // The codes of [State.Conditions], for the app's health, metrics and pages.
@@ -25,13 +23,11 @@ const (
 	// CondLogLong: the log is longer than 64 MB, because a read stays open or
 	// the disk is slow.
 	CondLogLong = "store_log_long"
-	// CondReach: others can read the folder of the files.
-	CondReach = "store_folder_open"
 )
 
 // Conditions are all codes there are, for a program that starts each at zero.
 func Conditions() []string {
-	return []string{CondUnknown, CondFull, CondNearFull, CondDiskLow, CondLogLong, CondReach}
+	return []string{CondUnknown, CondFull, CondNearFull, CondDiskLow, CondLogLong}
 }
 
 const (
@@ -54,8 +50,6 @@ type State struct {
 	SaveTime              time.Duration
 	// Waiting is how many saves wait for their turn.
 	Waiting int
-	// Reach says who else can read the folder, and is empty for nobody.
-	Reach string
 	// Unknown is set after a save whose end nobody knows.
 	Unknown bool
 }
@@ -80,7 +74,6 @@ func (s State) Conditions() []string {
 	add(s.MaxBytes > 0 && used >= s.MaxBytes/5*4 && used < s.MaxBytes-s.MaxBytes/100, CondNearFull)
 	add(s.DiskBytes < max(s.Bytes, lowDisk), CondDiskLow)
 	add(s.LogBytes > longLog, CondLogLong)
-	add(s.Reach != "", CondReach)
 	return all
 }
 
@@ -101,13 +94,6 @@ func (d *DB) State(ctx context.Context) (State, error) {
 			}
 			s.LogBytes = st.Size()
 			return nil
-		},
-		func() error {
-			r, err := filesafe.CheckDataDir(d.dir)
-			if r != nil {
-				s.Reach = r.String()
-			}
-			return plain(err)
 		},
 	)
 	if err != nil || s.Unknown {
@@ -157,18 +143,44 @@ func (d *DB) Limit(ctx context.Context, bytes int64) error {
 	})
 }
 
-// Shrink gives room of deleted rows back to the disk, in steps so small that no
-// save waits long. SQLite uses that room again by itself, so this is for a file
-// that will stay smaller.
+// Shrink gives room of deleted rows back to the disk, and takes the words of
+// deleted rows out of the index of every search table. It works in steps so small
+// that no save waits long. SQLite uses the room again by itself, so this is for a
+// file that will stay smaller, and for words that have to go.
 func (d *DB) Shrink(ctx context.Context) error {
+	var search []searchTable
+	if err := d.asStore(ctx, func(c *conn) (err error) { search, err = searchTables(ctx, c); return err }); err != nil {
+		return err
+	}
+	const pages = 64
+	for _, t := range search {
+		for n := -pages; ; n = pages { // the first one asks for all of the index
+			var before, after int64
+			err := d.saveOwn(ctx, func(c *conn) error {
+				return inOrder(
+					func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&before) },
+					func() error {
+						return c.do(ctx, fmt.Sprintf("insert into %s(%[1]s, rank) values('merge', %d)", quote(t.name), n))
+					},
+					func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&after) },
+				)
+			})
+			if err != nil {
+				return err
+			}
+			if after-before < 2 { // nothing was left to do, as FTS5 tells it
+				break
+			}
+		}
+	}
 	for {
 		var before, after int64
-		err := d.inTurn(ctx, func() error {
-			err := d.w.QueryRowContext(ctx, "pragma freelist_count").Scan(&before)
+		err := d.saveOwn(ctx, func(c *conn) error {
+			err := c.QueryRowContext(ctx, "pragma freelist_count").Scan(&before)
 			if err == nil && before > 0 {
-				err = errors.Join(d.w.do(ctx, "pragma incremental_vacuum(256)"), d.w.QueryRowContext(ctx, "pragma freelist_count").Scan(&after))
+				err = errors.Join(c.do(ctx, fmt.Sprintf("pragma incremental_vacuum(%d)", 4*pages)), c.QueryRowContext(ctx, "pragma freelist_count").Scan(&after))
 			}
-			return known(err)
+			return err
 		})
 		if err != nil || after == 0 || after >= before {
 			return err
@@ -176,8 +188,18 @@ func (d *DB) Shrink(ctx context.Context) error {
 	}
 }
 
+// saveOwn is a save of the store itself.
+func (d *DB) saveOwn(ctx context.Context, do func(*conn) error) error {
+	return d.inTurn(ctx, func() error {
+		return d.save(ctx, func(_ context.Context, tx *Tx) error { return tx.own(func() error { return do(tx.c) }) })
+	})
+}
+
 // inTurn runs do where a save would run, outside a transaction.
 func (d *DB) inTurn(ctx context.Context, do func() error) error {
+	if ctx.Value(saving{}) != nil {
+		return ErrNested
+	}
 	if err := d.enter(); err != nil {
 		return err
 	}

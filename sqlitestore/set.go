@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
@@ -23,8 +24,9 @@ type Config struct {
 	Version string
 	// Files are changed together or not at all by an update.
 	Files []File
-	// KeepOld is how long the files from before an update stay. The zero value
-	// keeps them until the next one.
+	// KeepOld is how long the files from before an update or a restore stay, with
+	// everything that was deleted since. They go at the first start after that,
+	// or at the next update. The zero value is 30 days.
 	KeepOld time.Duration
 	// Logger takes warnings and the steps of an update. Nil is slog.Default().
 	Logger *slog.Logger
@@ -32,10 +34,14 @@ type Config struct {
 
 // File is one SQLite file of an app.
 type File struct {
-	// Name makes the file: "subflux" is subflux.db.
+	// Name makes the file: "notes" is notes.db.
 	Name string
 	// Parts are the owners of the tables in it, libraries first.
 	Parts []Part
+	// Gone names parts this version has given up, such as that of a library the
+	// app no longer uses. The store forgets them. A step of the app takes their
+	// tables away, and the names stay in this list.
+	Gone []string
 }
 
 // Set is the open files of an app.
@@ -44,13 +50,20 @@ type Set struct {
 	lease *filesafe.Lease
 	fuse  bool
 	moved string // a file a person says was moved here
-	dbs   map[string]*DB
-	errs  map[string]error
 
-	closed bool
+	mu      sync.Mutex
+	dbs     map[string]*DB
+	errs    map[string]error
+	closing bool
+
+	one  sync.Mutex // one Close at a time
+	gone bool
 }
 
-const lockWait = 5 * time.Second
+const (
+	lockWait = 5 * time.Second
+	keepOld  = 30 * 24 * time.Hour
+)
 
 // take checks the folder and locks it, and undoes a change that was cut short.
 func take(ctx context.Context, c Config, birth bool) (*Set, error) {
@@ -61,12 +74,19 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 		return nil, err
 	}
 	if birth {
-		if err := os.MkdirAll(c.Dir, 0o700); err != nil {
-			return nil, plain(err)
+		if err := makeDir(c.Dir); err != nil {
+			return nil, err
 		}
-	} else if here, err := exists(c.Dir); err != nil || !here {
-		return nil, errors.Join(err, ErrMissing)
+	} else if here, err := exists(c.Dir); err != nil {
+		return nil, err
+	} else if !here {
+		return nil, ErrMissing
 	}
+	dir, err := filepath.EvalSymlinks(c.Dir) // a person may have put it on another disk
+	if err != nil {
+		return nil, plain(err)
+	}
+	c.Dir = dir
 	fuse, err := kind(c.Dir)
 	if err != nil {
 		return nil, err
@@ -88,7 +108,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if err != nil {
 		return nil, plain(err)
 	}
-	if err := inOrder(s.undo, s.keep, s.expire); err != nil {
+	if err := inOrder(s.undo, s.keep, s.expire, s.sweep); err != nil {
 		s.release()
 		return nil, err
 	}
@@ -111,7 +131,10 @@ func (c *Config) valid() error {
 		if f.Name == "" || filepath.Base(f.Name) != f.Name || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
 			return fmt.Errorf("sqlitestore: file %d has no name of its own", i+1)
 		}
-		for _, p := range f.Parts {
+		for i, p := range f.Parts {
+			if p.Name == "" || slices.Contains(f.Gone, p.Name) || slices.ContainsFunc(f.Parts[:i], func(o Part) bool { return o.Name == p.Name }) {
+				return fmt.Errorf("sqlitestore: part %d of %q has no name of its own", i+1, f.Name)
+			}
 			if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
 				return fmt.Errorf("sqlitestore: a secret is named table.column, not %q", p.Secret[i])
 			}
@@ -121,23 +144,22 @@ func (c *Config) valid() error {
 }
 
 // Create makes the files of a new store and opens them. A folder that holds
-// one of them already is [ErrExists].
+// anything of a store already is [ErrExists]: a file, a log whose file is lost, a
+// file from before an update.
 func Create(ctx context.Context, c Config) (*Set, error) {
 	s, err := take(ctx, c, true)
 	if err != nil {
 		return nil, err
 	}
-	var files []changed
-	for _, f := range c.Files {
-		here, e := exists(s.path(f.Name))
-		if here {
-			e = ErrExists
-		}
-		if e != nil {
+	for _, of := range []string{"*.db", "*.db-wal", filepath.Join(pastName, "*.db")} {
+		if left, err := filepath.Glob(s.in(of)); err != nil || len(left) > 0 {
 			s.release()
-			return nil, e
+			return nil, errors.Join(err, ErrExists)
 		}
-		files = append(files, changed{Name: f.Name, New: true})
+	}
+	files := make([]changed, len(c.Files))
+	for i, f := range c.Files {
+		files[i] = changed{Name: f.Name, New: true}
 	}
 	err = s.change(files, func() error { return s.build(ctx, files) })
 	if err == nil {
@@ -182,17 +204,23 @@ func (s *Set) openAll(ctx context.Context) error {
 			continue
 		}
 		d, err := s.open(ctx, f, true)
-		if ctx.Err() != nil {
-			return errors.Join(ctx.Err(), err)
-		}
 		delete(s.errs, f.Name)
 		if err != nil {
 			s.errs[f.Name] = err
-			continue
+		} else {
+			s.dbs[f.Name] = d
 		}
-		s.dbs[f.Name] = d
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// sweep removes copies that a backup cut short has left in the live folder.
+func (s *Set) sweep() error {
+	left, err := filepath.Glob(s.in(scratchName + "*"))
+	return errors.Join(err, remove(left...))
 }
 
 // update takes the open files that lack a step through it, and makes a file
@@ -210,6 +238,11 @@ func (s *Set) update(ctx context.Context) error {
 	}
 	if len(files) == 0 {
 		return nil
+	}
+	for name, err := range s.errs { // the files belong together, and another version is needed first
+		if errors.Is(err, ErrNewer) || errors.Is(err, ErrEdited) {
+			return fmt.Errorf("sqlitestore: nothing is updated because of %q: %w", name, err)
+		}
 	}
 	s.c.Logger.Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
 	if err := inOrder(
@@ -248,9 +281,13 @@ func (s *Set) makeRoom(ctx context.Context, files []changed) error {
 }
 
 // listed says whether an open file knows of name, so that it was there before.
+// With no file open nobody can tell, and then it was.
 func (s *Set) listed(name string) bool {
+	if len(s.dbs) == 0 {
+		return true
+	}
 	for _, d := range s.dbs {
-		if slices.Contains(d.files, name) {
+		if slices.Contains(d.in.all, name) {
 			return true
 		}
 	}
@@ -308,6 +345,11 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 
 // DB returns an open file, or why it did not open.
 func (s *Set) DB(name string) (*DB, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return nil, ErrClosed
+	}
 	if d := s.dbs[name]; d != nil {
 		return d, nil
 	}
@@ -321,11 +363,16 @@ func (s *Set) DB(name string) (*DB, error) {
 // the files. When the context ends first it returns [ErrBusy], the folder stays
 // locked, and Close may be called again.
 func (s *Set) Close(ctx context.Context) error {
-	if s.closed {
+	s.one.Lock()
+	defer s.one.Unlock()
+	if s.gone {
 		return nil
 	}
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
 	var all error
-	for name, d := range s.dbs {
+	for name, d := range s.dbs { // nobody else reads or changes it now
 		err := d.close(ctx)
 		if errors.Is(err, ErrBusy) {
 			return errors.Join(all, err)
@@ -333,7 +380,7 @@ func (s *Set) Close(ctx context.Context) error {
 		delete(s.dbs, name)
 		all = errors.Join(all, err)
 	}
-	s.closed = true
+	s.gone = true
 	s.release()
 	return all
 }

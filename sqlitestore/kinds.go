@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sync"
 )
 
@@ -21,7 +22,7 @@ type Change struct {
 	// the kind.
 	Number uint64
 	// Keys are the ones Changed was given, such as one chat of thousands. They
-	// are not stored.
+	// are not stored. Not everybody who may see the kind may see each of them.
 	Keys []string
 }
 
@@ -76,18 +77,29 @@ type listener struct {
 }
 
 // OnSaved calls do with the changes of every save that is on the disk, in the
-// order of the saves. Several saves can come in one call. It may be called as
-// often as there are listeners, and ends when the store is closed. A panic in
-// do is logged and ends nothing.
-func (d *DB) OnSaved(do func([]Change)) {
+// order of the saves. Several saves can come in one call. There can be several
+// listeners. A panic in do is logged and ends nothing.
+//
+// stop ends it: what was saved until then is told, and stop returns when the
+// last call of do has. do does not call it. Closing the store ends every
+// listener in the same way and waits for none.
+func (d *DB) OnSaved(do func([]Change)) (stop func()) {
 	l := &listener{wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go l.run(do, d.log)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.over {
-		return
+		l.end()
+	} else {
+		d.listeners = append(d.listeners, l)
 	}
-	d.listeners = append(d.listeners, l)
-	go l.run(do, d.log)
+	return func() {
+		d.mu.Lock()
+		d.listeners = slices.DeleteFunc(d.listeners, func(o *listener) bool { return o == l })
+		d.mu.Unlock()
+		l.end()
+		<-l.done
+	}
 }
 
 func (l *listener) add(c []Change) {
@@ -147,19 +159,13 @@ func (d *DB) tell(c []Change) {
 	}
 }
 
-// quiet ends the listeners after what was saved has been told.
-func (d *DB) quiet(ctx context.Context) {
+func (d *DB) endListeners() {
 	d.mu.Lock()
-	all := d.listeners
-	d.listeners = nil
-	d.mu.Unlock()
-	for _, l := range all {
+	defer d.mu.Unlock()
+	for _, l := range d.listeners {
 		l.end()
-		select {
-		case <-l.done:
-		case <-ctx.Done():
-		}
 	}
+	d.listeners = nil
 }
 
 func newEpoch() string { return rand.Text() }

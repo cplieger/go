@@ -194,6 +194,12 @@ func TestSave_nested(t *testing.T) {
 	if !errors.Is(err, sqlitestore.ErrNested) {
 		t.Errorf("Save() in Save() error = %v, want %v", err, sqlitestore.ErrNested)
 	}
+	err = d.Save(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		return d.Read(ctx, func(context.Context, *sqlitestore.Tx) error { return nil })
+	})
+	if !errors.Is(err, sqlitestore.ErrNested) {
+		t.Errorf("Read() in Save() error = %v, want %v", err, sqlitestore.ErrNested)
+	}
 }
 
 func TestRead_seesOneMoment(t *testing.T) {
@@ -304,5 +310,160 @@ func cp(t *testing.T, from, to string) {
 	}
 	if err := os.WriteFile(to, b, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSave_rowNobodyRead(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	d := db(t, s, "app")
+	if err := d.Save(context.Background(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		tx.QueryRowContext(ctx, "select mail from people union all select 'x'")
+		_, err := tx.QueryContext(ctx, "select mail from people union all select 'x' union all select 'y'")
+		return err
+	}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	if err := add(d, "a"); err != nil {
+		t.Errorf("the next Save() error = %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.Close(ctx); err != nil {
+		t.Errorf("Close() error = %v", err)
+	}
+	want(t, db(t, open(t, c), "app"), "a")
+}
+
+func TestTx_isDeadAfterAFailure(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", people...))), "app")
+	err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, first := tx.ExecContext(ctx, "insert into marks(who) values('no number')")
+		if first == nil {
+			t.Error("a text went into a column of numbers")
+		}
+		var s string
+		if err := tx.QueryRowContext(ctx, "select mail from people").Scan(&s); !errors.Is(err, first) {
+			t.Errorf("the next query's error = %v, want %v", err, first)
+		}
+		return nil
+	})
+	if err == nil {
+		t.Error("Save() saved after a failed statement")
+	}
+}
+
+func TestSave_rowsReadInPart(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", people...))), "app")
+	err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		part, cancel := context.WithCancel(ctx)
+		defer cancel()
+		rows, err := tx.QueryContext(part, "select 'x' union all select 'y' union all select 'z'")
+		if err != nil {
+			return err
+		}
+		rows.Next()
+		cancel()
+		for rows.Next() { // whoever forgets rows.Err() decides on less than there is
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Save() error = %v, want %v", err, context.Canceled)
+	}
+}
+
+func TestSave_bytesStillInHand(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", people...))), "app")
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		rows, err := tx.QueryContext(ctx, "select x'01' union all select x'02'")
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			return errors.New("no row")
+		}
+		var b sql.RawBytes
+		return rows.Scan(&b) // and is never closed
+	}); err != nil {
+		t.Errorf("Save() error = %v", err)
+	}
+}
+
+func TestStep_leavesTheStoresTables(t *testing.T) {
+	for _, q := range []string{"alter table sqlitestore_parts add column x int", "create index i on sqlitestore_parts(step)", "update sqlitestore_parts set step = 9"} {
+		c := config(t, file("app", sqlitestore.Step{SQL: q}))
+		if _, err := sqlitestore.Create(t.Context(), c); err == nil {
+			t.Errorf("a step was allowed to run %q", q)
+		}
+	}
+}
+
+func TestSave_insideAnotherFilesSave(t *testing.T) {
+	s := create(t, config(t, file("accounts", people...), file("app", people...)))
+	accounts, app := db(t, s, "accounts"), db(t, s, "app")
+	err := accounts.Save(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		if err := app.Read(ctx, func(context.Context, *sqlitestore.Tx) error { return nil }); err != nil {
+			t.Errorf("Read() of the other file error = %v", err)
+		}
+		if err := accounts.Limit(ctx, 1<<20); !errors.Is(err, sqlitestore.ErrNested) {
+			t.Errorf("Limit() in Save() error = %v, want %v", err, sqlitestore.ErrNested)
+		}
+		return app.Save(ctx, func(context.Context, *sqlitestore.Tx) error { return nil })
+	})
+	if !errors.Is(err, sqlitestore.ErrNested) {
+		t.Errorf("Save() in the other file's Save() error = %v, want %v", err, sqlitestore.ErrNested)
+	}
+	err = app.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		return app.Read(ctx, func(context.Context, *sqlitestore.Tx) error { return nil })
+	})
+	if !errors.Is(err, sqlitestore.ErrNested) {
+		t.Errorf("Read() in Read() error = %v, want %v", err, sqlitestore.ErrNested)
+	}
+}
+
+func TestClose_whenTheTimeIsOver(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.Close(over); err != nil {
+		t.Errorf("Close() with nobody inside error = %v", err)
+	}
+	if err := why(t, copyRunning(t, c, "app.db"), "app"); err != nil {
+		t.Errorf("a moved file after that error = %v", err)
+	}
+	if _, err := s.DB("app"); !errors.Is(err, sqlitestore.ErrClosed) {
+		t.Errorf("DB() after Close() error = %v, want %v", err, sqlitestore.ErrClosed)
+	}
+}
+
+func TestSet_closeBesideDB_Concurrent(t *testing.T) {
+	s := create(t, config(t, file("accounts", people...), file("app", people...)))
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for {
+				if _, err := s.DB("app"); err != nil {
+					return
+				}
+			}
+		})
+	}
+	for range 2 {
+		wg.Go(func() {
+			if err := s.Close(context.Background()); err != nil {
+				t.Errorf("Close() error = %v", err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestCreate_partsWithOneName(t *testing.T) {
+	c := config(t, file("app", people...))
+	c.Files[0].Parts = append(c.Files[0].Parts, sqlitestore.Part{Name: "app"})
+	if _, err := sqlitestore.Create(t.Context(), c); err == nil {
+		t.Error("Create() took two parts of one name")
 	}
 }

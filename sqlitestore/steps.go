@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 )
@@ -19,18 +20,21 @@ type Part struct {
 	// Steps make and change the tables. A step's number is its place, from 1. A
 	// step that data has gone through is never edited: a change is a new step.
 	Steps []Step
-	// From is the oldest step number this program still opens. The zero value
-	// opens all.
-	From int
 	// NoBackup names tables whose rows a backup leaves out: what a scan gives
 	// again, and what a restore must not revive, such as sessions.
 	NoBackup []string
-	// Secret names columns, "connections.token", that are NULL in a backup.
+	// Secret names columns, "connections.token", that are NULL in a backup, and
+	// after a restore as well unless Restored fills them.
 	Secret []string
 	// Restored runs after a restore, before the app does, to take over what the
-	// file of today alone has. today only reads. It is nil when there is no file
-	// of today, or a person has gone on without it.
+	// file of today alone has. today only reads, and has gone through the same
+	// steps as this version. It is nil when there is no file of today, or a
+	// person has gone on without it.
 	Restored func(ctx context.Context, today, tx *Tx) error
+	// WentBack runs after [Back] in the same way, for what must not come back,
+	// such as the sign-ins of a person who was locked out since. today is nil
+	// when this version does not know its steps, as after most updates.
+	WentBack func(ctx context.Context, today, tx *Tx) error
 }
 
 // Step is one change of the tables, as SQL or, where SQL cannot say it, as a
@@ -52,7 +56,7 @@ const ownTables = "sqlitestore_"
 
 const ownSQL = `
 create table sqlitestore_parts(name text primary key, step int not null, sums text not null, version text not null) strict, without rowid;
-create table sqlitestore_files(name text primary key) strict, without rowid;
+create table sqlitestore_files(name text primary key, this int not null) strict, without rowid;
 create table sqlitestore_numbers(kind text primary key, n int not null) strict, without rowid;
 pragma user_version = 1;`
 
@@ -62,16 +66,23 @@ type have map[string]struct {
 	sums, version string
 }
 
-func readParts(ctx context.Context, c *conn) (have, []string, error) {
+// members are the files of a set, as one of them knows it.
+type members struct {
+	all  []string
+	this string
+}
+
+func readParts(ctx context.Context, c *conn) (have, members, error) {
 	var form int
+	var m members
 	if err := c.QueryRowContext(ctx, "pragma user_version").Scan(&form); err != nil {
-		return nil, nil, known(err)
+		return nil, m, known(err)
 	}
 	switch {
 	case form > 1:
-		return nil, nil, ErrNewer
+		return nil, m, ErrNewer
 	case form < 1: // a SQLite file, but not one of ours
-		return nil, nil, ErrDamaged
+		return nil, m, ErrDamaged
 	}
 	h := have{}
 	err := Each(ctx, c, func(r *sql.Rows) error {
@@ -82,33 +93,55 @@ func readParts(ctx context.Context, c *conn) (have, []string, error) {
 		return err
 	}, "select name, step, sums, version from sqlitestore_parts")
 	if err != nil {
-		return nil, nil, known(err)
+		return nil, m, known(err)
 	}
-	files, err := All(ctx, c, func(r *sql.Rows) (n string, err error) { err = r.Scan(&n); return n, err }, "select name from sqlitestore_files")
-	return h, files, known(err)
+	err = Each(ctx, c, func(r *sql.Rows) error {
+		var name string
+		var this bool
+		err := r.Scan(&name, &this)
+		m.all = append(m.all, name)
+		if this {
+			m.this = name
+		}
+		return err
+	}, "select name, this from sqlitestore_files")
+	return h, m, known(err)
 }
 
 // judge says whether the program can use the file as it is, after steps, or not
 // at all.
-func (h have) judge(parts []Part) (behind bool, err error) {
+func (h have) judge(f File) (behind bool, err error) {
 	for name, p := range h {
-		if !slices.ContainsFunc(parts, func(q Part) bool { return q.Name == name }) {
+		if slices.Contains(f.Gone, name) {
+			behind = true
+		} else if !slices.ContainsFunc(f.Parts, func(q Part) bool { return q.Name == name }) {
 			return false, fmt.Errorf("%w (%s)", ErrNewer, p.version)
 		}
 	}
-	for _, q := range parts {
+	for _, q := range f.Parts {
 		p, there := h[q.Name]
 		switch {
 		case p.step > len(q.Steps):
 			return false, fmt.Errorf("%w (%s)", ErrNewer, p.version)
-		case there && p.step < q.From:
-			return false, fmt.Errorf("%w (%s)", ErrTooOld, p.version)
 		case p.sums != sums(q.Steps[:p.step]):
 			return false, fmt.Errorf("%w (%s)", ErrEdited, q.Name)
 		}
 		behind = behind || !there || p.step < len(q.Steps)
 	}
 	return behind, nil
+}
+
+// current says whether a file has gone through exactly the steps of this version.
+func current(ctx context.Context, p string, f File) (bool, error) {
+	var behind bool
+	err := with(ctx, p, reading, func(c *conn) error {
+		h, _, err := readParts(ctx, c)
+		if err == nil {
+			behind, err = h.judge(f)
+		}
+		return err
+	})
+	return err == nil && !behind, err
 }
 
 func sums(steps []Step) string {
@@ -124,8 +157,36 @@ func (s *Set) run(ctx context.Context, c *conn, f File, h have, isNew bool) erro
 	return inOrder(
 		// Has no effect inside a transaction, so it comes before.
 		func() error { return known(c.do(ctx, "pragma foreign_keys=0")) },
-		func() error { return c.inTx(ctx, func() error { return s.steps(ctx, c, f, h, isNew) }) },
+		func() error {
+			err := c.inTx(ctx, func() error { return s.steps(ctx, c, f, h, isNew) })
+			if errors.Is(err, ErrRule) {
+				err = errors.Join(err, c.twice(ctx, err))
+			}
+			return err
+		},
 	)
+}
+
+// twice names the rows that a new unique rule found equal, by their numbers and
+// never by what they hold. It looks at the tables as they were, so a table the
+// step had made is not there, and then it says nothing.
+func (c *conn) twice(ctx context.Context, broken error) error {
+	name, _ := Conflict(broken)
+	var table string
+	var cols []string
+	for col := range strings.SplitSeq(name, ", ") {
+		t, n, ok := strings.Cut(col, ".")
+		if !ok {
+			return nil
+		}
+		table, cols = t, append(cols, quote(n))
+	}
+	list := strings.Join(cols, ", ")
+	rows, err := texts(ctx, c, fmt.Sprintf("select rowid from %s where (%s) in (select %[2]s from %[1]s group by %[2]s having count(*) > 1) limit 20", quote(table), list))
+	if err != nil || len(rows) == 0 {
+		return nil //nolint:nilerr // the rule is told already, this only adds to it
+	}
+	return fmt.Errorf("sqlitestore: equal in %s: rows %s", table, strings.Join(rows, ", "))
 }
 
 // inTx runs do in a transaction of the store itself.
@@ -149,6 +210,10 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 			return known(err)
 		}
 	}
+	before, err := given(ctx, c)
+	if err != nil {
+		return known(err)
+	}
 	for _, p := range f.Parts {
 		for i := h[p.Name].step; i < len(p.Steps); i++ {
 			if err := s.step(ctx, c, p.Steps[i]); err != nil {
@@ -159,30 +224,59 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 			return known(err)
 		}
 	}
-	for _, o := range s.c.Files {
-		if err := c.do(ctx, "insert into sqlitestore_files values(?) on conflict do nothing", o.Name); err != nil {
+	for _, n := range f.Gone {
+		if err := c.do(ctx, "delete from sqlitestore_parts where name = ?", n); err != nil {
 			return known(err)
 		}
 	}
-	return links(ctx, c)
+	for _, o := range s.c.Files {
+		if err := c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name); err != nil {
+			return known(err)
+		}
+	}
+	// A table replaced by a new one of its name goes on counting.
+	return inOrder(
+		func() error { return known(raise(ctx, c, before)) },
+		func() error { return links(ctx, c) },
+		func() error { return leavesOut(ctx, c, f) },
+		// SQLite looks at how the rows are spread, and picks its indexes by that.
+		func() error { return known(c.do(ctx, "pragma optimize=0x10002")) },
+	)
 }
 
 func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 	tx := &Tx{c: c}
-	var err error
 	c.app.Store(true)
 	defer c.app.Store(false)
-	if st.SQL != "" {
-		_, err = tx.ExecContext(ctx, st.SQL)
+	err := guarded(func() error {
+		if st.SQL != "" {
+			if _, err := tx.ExecContext(ctx, st.SQL); err != nil {
+				return err
+			}
+		}
+		if st.Do != nil {
+			return st.Do(ctx, tx)
+		}
+		return nil
+	})
+	if e := tx.end(); err == nil {
+		err = e
 	}
-	if err == nil && st.Do != nil {
-		err = st.Do(ctx, tx)
-	}
-	err = errors.Join(err, tx.end())
 	if _, broken := Conflict(err); broken {
 		err = fmt.Errorf("%w: %w", ErrRule, err)
 	}
 	return err
+}
+
+// guarded makes an error of a panic, so that a change is undone like after any
+// other error.
+func guarded(do func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("sqlitestore: panic: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return do()
 }
 
 // links checks every foreign key, and that each points at a table that exists:

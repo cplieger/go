@@ -73,6 +73,19 @@ func remove(paths ...string) error {
 	return nil
 }
 
+// makeDir makes a folder and those above it, each certain in the one above.
+func makeDir(p string) error {
+	here, err := exists(p)
+	if err != nil || here {
+		return err
+	}
+	return inOrder(
+		func() error { return makeDir(filepath.Dir(p)) },
+		func() error { return plain(os.Mkdir(p, 0o700)) },
+		func() error { return syncPath(filepath.Dir(p)) },
+	)
+}
+
 func removeAll(p string) error     { return plain(os.RemoveAll(p)) }
 func rename(from, to string) error { return plain(os.Rename(from, to)) }
 
@@ -119,8 +132,15 @@ func readMark(p string) (int64, error) {
 		return 0, plain(err)
 	}
 	defer f.Close()
+	return markIn(f)
+}
+
+func markIn(f io.ReaderAt) (int64, error) {
 	h := make([]byte, headerSize)
-	if _, err := io.ReadFull(f, h); err != nil || string(h[:16]) != "SQLite format 3\x00" {
+	if n, err := f.ReadAt(h, 0); n < headerSize || string(h[:16]) != "SQLite format 3\x00" {
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, plain(err)
+		}
 		return 0, ErrDamaged
 	}
 	return int64(binary.BigEndian.Uint32(h[markAt:])), nil

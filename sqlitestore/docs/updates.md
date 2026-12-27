@@ -19,6 +19,8 @@ A step that somebody's data has gone through is never edited. A change is a new 
 
 To replace a table, make the new one, copy the rows, drop the old one and rename the new one. Foreign keys rest while steps run. Before the change counts, sqlitestore checks every link.
 
+`File.Gone` names a part you give up, such as that of a library your app no longer uses. Drop its tables in a step of your own.
+
 ## What an update does
 
 1. It looks for room on the disk.
@@ -31,12 +33,14 @@ When a step fails, or the power goes, the copies are put back. So every file has
 
 Stored data that breaks a rule of a new step, such as a new unique index, stops the update with `ErrRule`. Nothing has changed then.
 
-A file that does not open is left out, and the others are updated. When its backup is restored, the backup goes through the same steps.
+A damaged or missing file is left out, and the others are updated. When its backup is restored, the backup goes through the same steps. A file of another version stops the whole update.
 
 ## An older version
 
 An older version of your app refuses a file that has more steps than it knows, or a part it does not know, with `ErrNewer`.
 
-`Back` puts the files from before the newest change in place, for the version that wrote them. What was saved since is not in them. `Back` keeps what it replaces, so a second `Back` undoes the first.
+`Back` puts the files from before the newest change in place. The older version calls it, because it wrote them. What was saved since is not in them: a sign-in to another service that was renewed since has to be made again.
 
-`Part.From` is the oldest step your app still opens. Raise it when a version should come after another one, and keep the steps before it: a new file goes through them.
+A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. After most updates the older version cannot read what was saved since, so end every sign-in then.
+
+`Back` keeps what it replaces, so a second `Back`, by the newer version, undoes the first. The next update ends that: only the files from before the newest change are kept. They go after 30 days, or after `Config.KeepOld`, and hold until then what was deleted since.

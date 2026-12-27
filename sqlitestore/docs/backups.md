@@ -11,23 +11,25 @@ A backup holds all tables. Two lists of a `Part` say what stays out:
 - `NoBackup` names tables whose rows are left out: what a scan gives again, and what must not come back to life, such as sessions.
 - `Secret` names columns that are `NULL` in a backup. They have to allow that.
 
+`Open` refuses a list that cannot work: a table or column that is not there, a column that must have a value, or a table left out that another one points at.
+
 The index of an FTS5 search table is left out as well when its text lies in another table.
 
-Put your backups beside the live folder, never into it. For each backup the disk needs up to twice the size of the file for a moment.
+Put your backups beside the live folder, never into it. While a backup is made, the disk of the live folder holds one more copy of the file. That copy still has the secrets, so it never lies in the folder of the backups.
 
 ## Restoring
 
 `Restore` puts a backup in the place of a file while the set is closed. It does this:
 
-1. It refuses a file that was copied while an app ran.
+1. It refuses a file that was copied while an app ran, and a backup of another file.
 2. It keeps the file of today in `before`, so `Back` returns to it.
 3. It runs the steps the backup lacks.
 4. It raises the highest number given in each table to that of today, so no number is given twice.
-5. It fills the search tables.
+5. It fills the search tables. On one server, 90 MB of text took 45 seconds, and 200 seconds for an index of parts of words (`trigram`).
 6. It calls `Part.Restored`, which can read the file of today.
 
 Use `Part.Restored` for what only today's file has: keys to other services, or what your app has made elsewhere since the backup.
 
-When the file of today cannot be read, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on.
+When the file of today is damaged, or has not gone through the steps of this version, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on.
 
 A power cut during `Restore` leaves the old file or the new one.

@@ -16,7 +16,9 @@ sqlite-live/
 
 Give the folder nothing else to hold. Whoever backs up the machine leaves it out and saves your app's own backups.
 
-The log stays, also when it is empty. While your app runs, the file says so in its header, with the number the file has on the disk. After an orderly close the header says that the file is whole. That is how sqlitestore tells a lost log and a copied file from a good one.
+While your app runs, the file says so in its header, with the number the file has on the disk, and the log is never empty. After an orderly close the header says that the file is whole. That is how sqlitestore tells a lost log and a copied file from a good one.
+
+It cannot tell when a file and its log, both copied while the app ran, are written over the old ones in place. Restore a backup of your app instead.
 
 ## Errors of opening
 
@@ -27,11 +29,10 @@ The log stays, also when it is empty. While your app runs, the file says so in i
 | `ErrLocked` | another program has the folder open | stops, and says so |
 | `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
 | `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
-| `ErrLogMissing` | the app was cut off, and the log was deleted or not copied along | offers the newest backup |
+| `ErrLogMissing` | the app was cut off and its log is gone, or a copy of a running app's file was put here | offers the newest backup, or calls `Confirm` when a person says that they opened the file with another SQLite program, which carries the log into the file |
 | `ErrCopied` | the file was copied while an app had it open, or moved after a crash | asks for a backup, or calls `Confirm` when a person says that the file was moved with its log |
 | `ErrDamaged` | SQLite cannot read the file | offers the newest backup |
-| `ErrNewer` | a newer version of your app wrote it | says which version, and names `Back` |
-| `ErrTooOld` | it has to go through a version in between | says which version wrote it |
+| `ErrNewer` | a newer version of your app wrote it, or added a file | says which version, and names `Back` |
 | `ErrEdited` | a step it has gone through was changed afterwards | is a mistake of the developer |
 | `ErrRule` | stored data breaks a rule of a new step | stops, and shows the text, which names the rows or the column |
 | `ErrNoRoom` | an update needs more room | stops, and shows how much is missing |

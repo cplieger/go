@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -25,10 +27,13 @@ const (
 	holds, off = "+", "-" // the first byte of a list
 )
 
-// changed is one file of a change. A new one has no copy.
+// changed is one file of a change. A new one has no copy. The copy of a bad one,
+// which SQLite cannot read, is a second name of the same file: it may have places
+// that nobody can read, and its mark holds only for the file it is in.
 type changed struct {
 	Name string `json:"name"`
 	New  bool   `json:"new,omitempty"`
+	Bad  bool   `json:"bad,omitempty"`
 }
 
 func (s *Set) in(names ...string) string {
@@ -48,7 +53,7 @@ func (s *Set) change(files []changed, do func() error) error {
 		if f.New {
 			continue
 		}
-		if err := copyBoth(s.path(f.Name), s.in(nextName, f.Name+".db")); err != nil {
+		if err := f.copy(s.path(f.Name), s.in(nextName, f.Name+".db")); err != nil {
 			return err
 		}
 	}
@@ -82,17 +87,27 @@ func (s *Set) change(files []changed, do func() error) error {
 	)
 }
 
-// copyBoth copies a file with its log. The log is empty, except beside a file
-// that SQLite could not open.
-func copyBoth(from, to string) error {
-	if err := copyFile(from, to); err != nil {
-		return err
+// copy copies a file with its log. The log is empty, except beside a bad file.
+// One that is missing stays missing: with an empty one in its place, a file that
+// has lost saves would look whole.
+func (f changed) copy(from, to string) error {
+	both := func(do func(from, to string) error) error {
+		return inOrder(
+			func() error { return remove(to, walOf(to)) },
+			func() error { return do(from, to) },
+			func() error {
+				err := do(walOf(from), walOf(to))
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil
+				}
+				return err
+			},
+		)
 	}
-	err := copyFile(walOf(from), walOf(to))
-	if errors.Is(err, fs.ErrNotExist) {
-		return emptyLog(walOf(to))
+	if f.Bad && both(func(from, to string) error { return plain(os.Link(from, to)) }) == nil {
+		return nil
 	}
-	return err
+	return both(copyFile) // not every file system gives a file two names
 }
 
 func (s *Set) disarm() error {
@@ -136,7 +151,12 @@ func (s *Set) undo() error {
 			if len(files) == 0 { // done, only the mark was left
 				return nil
 			}
-			return remove(s.in(nextName, listName)) // these copies are no state to go back to
+			// These copies are no state to go back to, and must not become one when
+			// the list comes back.
+			return inOrder(
+				func() error { return remove(s.in(nextName, listName)) },
+				func() error { return syncPath(s.in(nextName)) },
+			)
 		},
 		s.disarm,
 	)
@@ -151,7 +171,7 @@ func (s *Set) place(from string, f changed) error {
 	}
 	return inOrder(
 		func() error { return remove(shmOf(p)) },
-		func() error { return copyBoth(s.in(from, f.Name+".db"), p) },
+		func() error { return f.copy(s.in(from, f.Name+".db"), p) },
 	)
 }
 
@@ -177,7 +197,7 @@ func (s *Set) keep() error {
 // app wants to keep it.
 func (s *Set) expire() error {
 	st, err := os.Stat(s.in(pastName, listName))
-	if errors.Is(err, fs.ErrNotExist) || err == nil && (s.c.KeepOld == 0 || time.Since(st.ModTime()) < s.c.KeepOld) {
+	if errors.Is(err, fs.ErrNotExist) || err == nil && time.Since(st.ModTime()) < cmp.Or(s.c.KeepOld, keepOld) {
 		return nil
 	}
 	if err != nil {
@@ -210,8 +230,9 @@ func inOrder(steps ...func() error) error {
 
 // Back returns to the state before the newest change, for the version of the
 // app that wrote it. What was saved since is not in it, and a file the change
-// brought is gone. The store is closed while Back runs. The state it leaves is
-// kept in turn, so a second Back undoes the first.
+// brought is gone. Every [Part.WentBack] runs, and no number is given a second
+// time. The store is closed while Back runs. The state it leaves is kept in turn
+// until the next update, so a second Back undoes the first.
 func Back(ctx context.Context, c Config) error {
 	s, err := take(ctx, c, false)
 	if err != nil {
@@ -226,65 +247,86 @@ func Back(ctx context.Context, c Config) error {
 		return err
 	}
 	files := make([]changed, 0, len(past))
-	readable := map[string]bool{}
+	today := map[string]string{} // the files that can be read
 	for _, f := range past {
-		here, ok, e := s.settled(ctx, f.Name)
+		here, bad, e := s.settled(ctx, f.Name)
 		if e != nil {
 			return e
 		}
-		readable[f.Name] = ok && !f.New
-		files = append(files, changed{Name: f.Name, New: !here})
+		if here && bad == nil {
+			today[f.Name] = s.in(nextName, f.Name+".db")
+		}
+		files = append(files, changed{Name: f.Name, New: !here, Bad: bad != nil})
 	}
-	return s.change(files, func() error { return s.bring(ctx, past, readable) })
+	return s.change(files, func() error { return s.bring(ctx, past, today) })
 }
 
 // bring puts the files of the state before in their places.
-func (s *Set) bring(ctx context.Context, past []changed, readable map[string]bool) error {
+func (s *Set) bring(ctx context.Context, past []changed, today map[string]string) error {
 	for _, f := range past {
 		if err := s.place(pastName, f); err != nil {
 			return err
 		}
-		if !readable[f.Name] {
+		if f.New || f.Bad { // a bad one was so before, and a person wants it back
 			continue
 		}
-		if err := s.raiseFrom(ctx, f.Name); err != nil {
+		i := slices.IndexFunc(s.c.Files, func(o File) bool { return o.Name == f.Name })
+		if i < 0 {
+			return ErrNewer
+		}
+		if err := s.bringOne(ctx, s.c.Files[i], today[f.Name]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// raiseFrom sees to it that no number given since the change is given again.
-func (s *Set) raiseFrom(ctx context.Context, name string) error {
-	return with(ctx, s.path(name), writing, func(c *conn) error {
-		return inOrder(
-			func() error {
-				return with(ctx, s.in(nextName, name+".db"), reading, func(old *conn) error { return raise(ctx, c, old) })
-			},
-			func() error { return c.settle(ctx) },
-		)
+func (s *Set) bringOne(ctx context.Context, f File, today string) error {
+	p := s.path(f.Name)
+	if ok, err := current(ctx, p, f); err != nil {
+		return err
+	} else if !ok {
+		return ErrOlder
+	}
+	known := false
+	if today != "" {
+		known, _ = current(ctx, today, f)
+	}
+	of := func(p Part) hook { return p.WentBack }
+	return with(ctx, p, writing, func(c *conn) error {
+		err := s.goOn(ctx, c, f, today, known, of)
+		if errors.Is(err, ErrToday) { // damaged further in
+			err = s.goOn(ctx, c, f, today, false, of)
+		}
+		if err != nil {
+			return err
+		}
+		return c.settle(ctx)
 	})
 }
 
 // settled carries the log into a file, so that the file alone holds everything.
-// It says whether the file is there and whether that was possible. A file SQLite
-// cannot read stays as it is.
-func (s *Set) settled(ctx context.Context, name string) (here, readable bool, err error) {
+// It says whether the file is there, and what keeps SQLite from reading it. Such
+// a file stays as it is.
+func (s *Set) settled(ctx context.Context, name string) (here bool, bad, err error) {
 	d, err := s.open(ctx, File{Name: name}, false)
-	switch {
-	case errors.Is(err, ErrMissing):
-		return false, false, nil
-	case errors.Is(err, ErrDamaged), errors.Is(err, ErrLogMissing):
-		return true, false, nil
-	case err != nil:
-		return true, false, err
+	if errors.Is(err, ErrMissing) {
+		return false, nil, nil
 	}
-	return true, true, d.close(ctx)
+	if e := ctx.Err(); e != nil {
+		return true, nil, errors.Join(e, err)
+	}
+	if err != nil {
+		s.c.Logger.Warn("sqlitestore.file.unreadable", "file", name, "error", err)
+		return true, err, nil
+	}
+	return true, nil, d.close(ctx)
 }
 
-// Confirm takes a file that was moved here after its app was cut off, and is
-// [ErrCopied] for that. Only a person can know that it is no copy of a running
-// app. The log has to have come along. The store is closed while Confirm runs.
+// Confirm takes a file that is [ErrCopied] because it was moved here after its
+// app was cut off, or [ErrLogMissing] because another program has carried its log
+// into it. Only a person can know that it is no copy of a running app. A log has
+// to come along when a file is moved. The store is closed while Confirm runs.
 func Confirm(ctx context.Context, c Config, name string) error {
 	s, err := take(ctx, c, false)
 	if err != nil {
@@ -295,6 +337,10 @@ func Confirm(ctx context.Context, c Config, name string) error {
 	d, err := s.open(ctx, File{Name: name}, false)
 	if err != nil {
 		return err
+	}
+	if err := whole(ctx, d.path, reading); err != nil {
+		d.in = members{} // it gets no clean end, and a mark that no file has
+		return errors.Join(err, d.w.do(ctx, "pragma application_id=1"), d.w.carry(ctx, "full"), d.close(ctx))
 	}
 	return d.close(ctx)
 }

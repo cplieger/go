@@ -18,7 +18,7 @@ func TestChanged_isToldInOrderAndOnlyWhenSaved(t *testing.T) {
 	var mu sync.Mutex
 	var heard []string
 	var epoch string
-	d.OnSaved(func(all []sqlitestore.Change) {
+	stop := d.OnSaved(func(all []sqlitestore.Change) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, x := range all {
@@ -55,7 +55,8 @@ func TestChanged_isToldInOrderAndOnlyWhenSaved(t *testing.T) {
 	if err != nil || n["people"] != 4 || n["films"] != 0 {
 		t.Errorf("Numbers() = %v, %v, want people 4, films 0", n, err)
 	}
-	closed(t, s) // waits until everything was told
+	stop() // waits until everything was told
+	closed(t, s)
 	want := "[people1[p0] people2[p1] people3[p3] people4[p4]]"
 	if got := fmt.Sprint(heard); got != want {
 		t.Errorf("heard %s, want %s", got, want)

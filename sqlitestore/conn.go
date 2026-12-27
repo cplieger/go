@@ -45,9 +45,13 @@ func (c *conn) do(ctx context.Context, query string, args ...any) error {
 }
 
 // settle carries the log into the main file and empties it.
-func (c *conn) settle(ctx context.Context) error {
+func (c *conn) settle(ctx context.Context) error { return c.carry(ctx, "truncate") }
+
+// carry carries the log into the main file. With "full" the log keeps what it
+// has: beside a file that is marked as open, an empty one means a loss.
+func (c *conn) carry(ctx context.Context, how string) error {
 	var busy, frames, carried int
-	if err := c.QueryRowContext(ctx, "pragma wal_checkpoint(truncate)").Scan(&busy, &frames, &carried); err != nil {
+	if err := c.QueryRowContext(ctx, "pragma wal_checkpoint("+how+")").Scan(&busy, &frames, &carried); err != nil {
 		return known(err)
 	}
 	if busy != 0 {
@@ -82,21 +86,38 @@ func (o connector) Connect(ctx context.Context) (driver.Conn, error) {
 	}
 	raw, ok := d.(rawConn)
 	if !ok {
-		return nil, errors.Join(errors.New("sqlitestore: this version of the driver lacks what the store needs"), d.Close())
+		return nil, errors.Join(errDriver, d.Close())
 	}
 	if err := o.prepare(ctx, raw); err != nil {
 		return nil, errors.Join(err, d.Close())
 	}
-	return d, nil
+	return driverConn{raw}, nil
 }
+
+var errDriver = errors.New("sqlitestore: this version of the driver lacks what the store needs")
 
 // rawConn is what the store needs of the driver.
 type rawConn interface {
 	driver.Conn
 	driver.ExecerContext
 	driver.QueryerContext
+	driver.SessionResetter
+	driver.Validator
 	sqlite.FileControl
 	sqlite.AuthorizerRegisterer
+}
+
+type driverConn struct{ rawConn }
+
+// driverRows is everything the driver's rows can do for database/sql.
+type driverRows interface {
+	driver.Rows
+	driver.RowsColumnScanner
+	driver.RowsColumnTypeDatabaseTypeName
+	driver.RowsColumnTypeLength
+	driver.RowsColumnTypeNullable
+	driver.RowsColumnTypePrecisionScale
+	driver.RowsColumnTypeScanType
 }
 
 func (o connector) prepare(ctx context.Context, d rawConn) error {
@@ -148,7 +169,7 @@ func pragma(ctx context.Context, d rawConn, name string) (string, error) {
 	return fmt.Sprint(v[0]), errors.Join(err, rows.Close())
 }
 
-func (c *conn) allow(op sqlite.AuthorizerActionCode, a, _, _, _ string) sqlite.AuthorizerReturnCode {
+func (c *conn) allow(op sqlite.AuthorizerActionCode, a, b, _, _ string) sqlite.AuthorizerReturnCode {
 	if !c.app.Load() {
 		return sqlite.AuthorizerOK
 	}
@@ -159,10 +180,11 @@ func (c *conn) allow(op sqlite.AuthorizerActionCode, a, _, _, _ string) sqlite.A
 		if a != "data_version" && a != "quick_check" {
 			return sqlite.AuthorizerDeny
 		}
-	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthDropTable:
-		if strings.HasPrefix(a, ownTables) {
-			return sqlite.AuthorizerDeny
-		}
+	case sqlite.AuthRead, sqlite.AuthSelect, sqlite.AuthAnalyze:
+		return sqlite.AuthorizerOK
+	}
+	if strings.HasPrefix(a, ownTables) || strings.HasPrefix(b, ownTables) {
+		return sqlite.AuthorizerDeny
 	}
 	return sqlite.AuthorizerOK
 }

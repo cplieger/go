@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -34,8 +36,10 @@ type DB struct {
 	listeners []*listener
 
 	parts  []Part
-	behind bool     // lacks a step of the program
-	files  []string // the files of its set, as it knows them
+	behind bool    // lacks a step of the program
+	in     members // the files of its set, as it knows them
+
+	backing sync.Mutex // one backup at a time
 }
 
 const (
@@ -47,8 +51,10 @@ const (
 // open opens one file. judge is false for a file that is only made whole.
 func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	p := s.path(f.Name)
-	if here, err := exists(p); err != nil || !here {
-		return nil, errors.Join(err, ErrMissing)
+	if here, err := exists(p); err != nil {
+		return nil, err
+	} else if !here {
+		return nil, ErrMissing
 	}
 	if err := s.usable(f.Name, p); err != nil {
 		return nil, err
@@ -84,24 +90,36 @@ func (s *Set) usable(name, p string) error {
 	if mark != own && !s.fuse && s.moved != name {
 		return ErrCopied
 	}
-	if here, err := exists(walOf(p)); err != nil || !here {
-		return errors.Join(err, ErrLogMissing)
+	log, err := os.Lstat(walOf(p))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return plain(err)
+	}
+	if (err != nil || log.Size() == 0) && (s.moved != name || mark != own) {
+		return ErrLogMissing
 	}
 	return nil
 }
 
 func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
-	h, files, err := readParts(ctx, d.w)
+	h, in, err := readParts(ctx, d.w)
 	if err != nil {
 		return err
 	}
 	if judge {
-		if d.behind, err = h.judge(f.Parts); err != nil {
+		if d.behind, err = h.judge(f); err != nil {
 			return err
 		}
-		d.behind = d.behind || slices.ContainsFunc(s.c.Files, func(o File) bool { return !slices.Contains(files, o.Name) })
+		if slices.ContainsFunc(in.all, func(n string) bool { return !slices.ContainsFunc(s.c.Files, func(o File) bool { return o.Name == n }) }) {
+			return ErrNewer // it has a file this version does not know
+		}
+		d.behind = d.behind || len(in.all) < len(s.c.Files)
+		if !d.behind { // an update looks at it after its steps
+			if err := leavesOut(ctx, d.w, f); err != nil {
+				return err
+			}
+		}
 	}
-	d.files = files
+	d.in = in
 	own, err := markOf(d.path)
 	if err != nil {
 		return err
@@ -111,8 +129,11 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 	if err := d.w.do(ctx, fmt.Sprint("pragma application_id=", own)); err != nil {
 		return known(err)
 	}
-	if err := d.w.settle(ctx); err != nil {
+	if err := d.w.carry(ctx, "full"); err != nil {
 		return err
+	}
+	if !judge { // it is only made whole
+		return nil
 	}
 	for range readerCount {
 		r, err := openConn(ctx, d.path, reading)
@@ -171,7 +192,11 @@ func (d *DB) fail(cause error) error {
 // again.
 func (d *DB) Stopped() <-chan struct{} { return d.stopped }
 
-type saving struct{ d *DB }
+// saving and reading are in the context of a save's and a read's function.
+type (
+	saving  struct{}
+	insideR struct{ d *DB }
+)
 
 // Save runs fn once, in a transaction that nobody else saves beside, and
 // returns nil when it is on the disk. When fn returns an error, panics, or the
@@ -179,11 +204,10 @@ type saving struct{ d *DB }
 // nobody knows.
 //
 // Saves wait for each other, so fn does nothing slow: no network, no other
-// file, no person. A save inside a save of the same file is [ErrNested].
+// file, no person. A save inside it, also of another file, and a read of the
+// same file are [ErrNested]: two such saves could wait for each other for good,
+// and the read would not see what this one has done.
 func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) error {
-	if ctx.Value(saving{d}) != nil {
-		return ErrNested
-	}
 	return d.inTurn(ctx, func() (err error) {
 		start, saved := time.Now(), false
 		defer func() { // counted after a panic too
@@ -223,8 +247,10 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		return known(err)
 	}
 	d.w.app.Store(true)
-	err := fn(context.WithValue(ctx, saving{d}, true), tx)
-	err = errors.Join(err, tx.end())
+	err := fn(context.WithValue(context.WithValue(ctx, saving{}, true), insideR{d}, true), tx)
+	if e := tx.end(); err == nil {
+		err = e
+	}
 	d.w.app.Store(false)
 	if err == nil {
 		err = ctx.Err()
@@ -263,6 +289,9 @@ func (d *DB) takeBack() error {
 // whatever is saved meanwhile. It has at most 30 seconds. Read what is needed
 // into memory and return; do not answer a request from inside.
 func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) error {
+	if ctx.Value(insideR{d}) != nil {
+		return ErrNested
+	}
 	if err := d.enter(); err != nil {
 		return err
 	}
@@ -288,7 +317,10 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		return known(err)
 	}
 	r.app.Store(true)
-	err := errors.Join(fn(ctx, tx), tx.end())
+	err := fn(context.WithValue(ctx, insideR{d}, true), tx)
+	if e := tx.end(); err == nil {
+		err = e
+	}
 	// What was read may rest on a save that is not there after a power cut.
 	if e := d.failure(); e != nil {
 		return e
@@ -315,22 +347,16 @@ func (d *DB) close(ctx context.Context) error {
 			return fmt.Errorf("%w: %w", ErrBusy, ctx.Err())
 		}
 	}
-	d.quiet(ctx)
-	return d.shut(ctx)
+	d.endListeners()
+	// Nobody uses it any more, so this is short, and goes to its end.
+	return d.shut(context.WithoutCancel(ctx))
 }
 
 // shut closes the connections. In good order the log is carried into the file
-// and the mark is taken off; after a save whose end nobody knows the log stays
-// as it is, for the next opening to write anew.
+// and the mark is taken off. Otherwise, as after a save whose end nobody knows,
+// the log stays as it is, for the next opening to write anew.
 func (d *DB) shut(ctx context.Context) error {
 	var errs []error
-	if d.failure() != nil {
-		out, err := keepOut(d.path)
-		if err != nil {
-			return err
-		}
-		defer out.Close()
-	}
 	for {
 		select {
 		case r := <-d.readers:
@@ -340,12 +366,21 @@ func (d *DB) shut(ctx context.Context) error {
 		}
 		break
 	}
-	if d.failure() == nil && len(d.files) > 0 {
-		errs = append(errs, inOrder(
-			func() error { return d.w.settle(ctx) }, // before the mark says so
+	whole := d.failure() == nil && len(d.in.all) > 0
+	if whole {
+		err := inOrder(
+			func() error { return d.w.carry(ctx, "full") }, // before the mark says so
 			func() error { return known(d.w.do(ctx, "pragma application_id=0")) },
 			func() error { return d.w.settle(ctx) },
-		))
+		)
+		errs, whole = append(errs, err), err == nil
+	}
+	if !whole {
+		out, err := keepOut(d.path)
+		if err != nil { // the connection stays, so the folder stays locked
+			return errors.Join(append(errs, fmt.Errorf("%w: %w", ErrBusy, err))...)
+		}
+		defer out.Close()
 	}
 	return errors.Join(append(errs, d.w.close())...)
 }
