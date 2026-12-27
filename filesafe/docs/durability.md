@@ -154,3 +154,36 @@ A `PhaseRename` error leaves publication unknown. The rename can fail after it t
 Read back through the same directory handle as the write. After a write of `base` through a parent you pinned with `OpenParentInRoot`, read `base` back through that same parent, with `ReadBoundedInRoot`, or with `OpenRegularInRootNoFollow` and `ReadBoundedFile` when a final symlink must be refused. If an ancestor was repointed since the write, a read that resolves the whole name again can reach another directory. [Leases](leases.md) has the full sequence. `Identify` with `FileIdentity.Matches` compares file identity and modification time, not content. It tells a caller the file changed, never that the caller's bytes are the ones present.
 
 The destination survives a failed rename less often than its error list suggests. POSIX excepts `EIO` from the clause that promises an unaffected destination for the errors [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) lists, so an `EIO` can arrive once the new name is in place. On NFS a rename whose reply is lost is retransmitted by the client. The second call can return `ENOENT` after the temp file is already gone, while the new content sits at the path, and a server that replays its cached success can answer a nil error instead.
+
+## The cause in one word
+
+`CauseOf(err)` says why an operation on a file failed, for an error of filesafe, of package `os` or of a system call, wrapped or not. `String()` is a word for a log field, and `Describe()` is one sentence for a person. Neither holds a path.
+
+```go
+if err != nil {
+	cause := filesafe.CauseOf(err)
+	slog.Error("backup not saved", "cause", cause) // cause=full
+	return cause.Describe()                        // The disk is full, or its quota is used up.
+}
+```
+
+| Word | What it stands for |
+| --- | --- |
+| `not_found` | Nothing has this name |
+| `exists` | Something has the name already, or a folder is not empty |
+| `permission` | The app is not allowed to do this |
+| `full` | The disk is full, or a quota is used up |
+| `too_large` | The file is over the limit of a call such as `ReadBounded`, or of the disk |
+| `read_only` | The disk is mounted read-only |
+| `not_directory`, `not_regular` | Something else stands where a folder or a file is expected |
+| `symlink` | A link stands where none is followed, or links lead in a circle |
+| `not_owned` | Another user owns it than expected |
+| `mode` | The disk does not keep the permissions asked for |
+| `raced` | It changed between the check and the act. A second try is right |
+| `busy` | A program holds it, a lease included, or something is mounted there |
+| `exhausted` | The machine has no open files, processes or memory left |
+| `io` | The disk or the network share failed |
+| `canceled` | The context or a deadline ended first |
+| `unknown` | None of these |
+
+`CauseOf` asks `errors.Is` and never reads a text, so an error that only prints a cause is `unknown`. A lock you take yourself with `flock` answers `EAGAIN` while another holds it, which reads `exhausted`, as for a process that could not start. Look for that one first, or take the lock with `TryLease`. The words stay as they are, and a release can add one. Keep an answer for a word you do not know.
