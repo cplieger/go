@@ -82,7 +82,7 @@ defer conn.Close()
 
 `Client` reports a connection the server closes before any answer as `admin_peer_refused`, so serve handlers that always answer, a panic included. It reports a server that runs as another user than the command, or whose user it cannot read, with the same code and a hint that says so.
 
-Closing the listener removes the socket file and leaves the lock file in place.
+Closing the listener removes the socket file and leaves the lock file in place. When another server starts at that very moment, the socket file can stay, and the next start replaces it.
 
 ## API
 

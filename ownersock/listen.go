@@ -413,8 +413,9 @@ func (l *listener) Close() error {
 }
 
 // removeOwn removes the socket under its lease, so that no start puts another one there
-// between the look and the removal. When a start holds the lease, that start replaces
-// the socket. The time tells a new socket that got the inode number of this one.
+// between the look and the removal. When a start holds the lease, the socket is left to
+// it, or to the next start where that one still saw this server alive. The time tells a
+// new socket that got the inode number of this one.
 func (l *listener) removeOwn() {
 	defer l.root.Close()
 	lease, err := filesafe.TryLeaseInRoot(l.root, l.name+".lock")
