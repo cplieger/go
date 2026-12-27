@@ -72,8 +72,8 @@ type rootSweep struct {
 // visit is the WalkDirInRoot callback. A done context aborts the sweep between
 // entries. A walk error at the root aborts it too — the tree itself is unusable —
 // while an error below the root is counted as an unreadable sub-path and skipped,
-// because a partial sweep is strictly better than none and the count tells the caller
-// it happened.
+// unless the path is gone, because a partial sweep is strictly better than none and
+// the count tells the caller it happened.
 func (s *rootSweep) visit(rel string, d fs.DirEntry, walkErr error) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
@@ -82,8 +82,9 @@ func (s *rootSweep) visit(rel string, d fs.DirEntry, walkErr error) error {
 		if rel == "." {
 			return walkErr
 		}
-		if errors.Is(walkErr, fs.ErrNotExist) {
-			// Deleted since its parent was listed, so it hides nothing.
+		if _, err := s.root.Lstat(rel); errors.Is(err, fs.ErrNotExist) {
+			// Deleted or moved since its parent was listed, so it hides nothing.
+			// Lstat decides, since a failed automount reads as absent too.
 			return nil
 		}
 		s.logger.Debug("filesafe.CleanupStaleTempsInRoot: skipping unreadable path",
