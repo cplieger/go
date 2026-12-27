@@ -25,7 +25,7 @@ var tableKinds = map[httpwire.Kind]endpointKind{
 }
 
 // fromTable fills g's endpoints, events and error envelope from g.Table, one
-// endpoint per row.
+// endpoint per row, a client pass's without the rows an adapter admits.
 func (g *generator) fromTable() error {
 	t := g.Table
 	if t == nil {
@@ -41,6 +41,9 @@ func (g *generator) fromTable() error {
 	rows := tableRows(t)
 	slices.SortStableFunc(rows, func(a, b *httpwire.Endpoint) int { return strings.Compare(a.Name, b.Name) })
 	for _, row := range rows {
+		if g.o.pass == passClient && t.AdmittedBy(row) != "" {
+			continue
+		}
 		e, err := tableEndpoint(t, schemes, row)
 		if err != nil {
 			return err
@@ -182,7 +185,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []success{tableSuccess(row.Status, row.Response)},
 		Security:    accessSecurity(schemes, row.Access),
-		Extensions:  rowExtensions(row),
+		Extensions:  rowExtensions(t, row),
 		reasons:     row.Reasons,
 		wireHeaders: rowHeaders(t, row, headers, guard),
 		headers:     headers,
@@ -192,6 +195,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		conditional: row.Conditional,
 		validator:   row.Conditional && row.Access.Class == httpwire.Public,
 		setsAccount: row.SetsCredential,
+		admittedBy:  t.AdmittedBy(row),
 	}
 	if row.Feed {
 		e.Extensions["x-feed"] = map[string]any{"version": feedwire.Version}
@@ -315,10 +319,13 @@ func accessValue(a httpwire.Access) map[string]any {
 }
 
 // rowExtensions are the operation's x- members a row's fields give it.
-func rowExtensions(row *httpwire.Endpoint) map[string]any {
+func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	ext := map[string]any{"x-access": accessValue(row.Access)}
 	if row.Adapter != "" {
 		ext["x-adapter"] = row.Adapter
+	}
+	if by := t.AdmittedBy(row); by != "" {
+		ext["x-admitted-by"] = by
 	}
 	if row.Access.PersonOnly || len(row.PersonActions) > 0 {
 		ext["x-person-only"] = map[string]any{"actions": append([]string{}, row.PersonActions...), kwDescription: httpwire.PersonOnlyDescription}
@@ -378,18 +385,21 @@ type wireHeader struct {
 	required    bool
 }
 
-// accountExpectHeader is a write's Account-Expect, as httpwire's
-// accountExpected reads it.
-func accountExpectHeader(setsCredential bool) wireHeader {
-	when := "Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it."
-	if setsCredential {
-		when = "Required on every write to this row, signed out included. Only a session or a request with no credential may call this row."
+// accountExpectHeader is row's Account-Expect on a write, as httpwire's
+// accountExpected reads it, or as adapter by does on a row it admits.
+func accountExpectHeader(row *httpwire.Endpoint, by string) wireHeader {
+	required, when := false, "Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it. A malformed value, or one naming another account, is refused account_mismatch."
+	switch {
+	case by != "":
+		when = "The adapter " + by + " reads it where this row acts on the session or the API key of the request: a write by a signed-in session must name its account, a key none, and another account is refused account_mismatch. Where nobody is known yet, such as at a sign-in, it is ignored."
+	case row.SetsCredential:
+		required, when = true, "Required on every write to this row, signed out included. Only a session or a request with no credential may call this row. A malformed value, or one naming another account, is refused account_mismatch."
 	}
 	return wireHeader{
-		name: headerAccountExpect, required: setsCredential,
+		name: headerAccountExpect, required: required,
 		schema: map[string]any{kwType: schemaString, kwMinLength: 2, kwPattern: httpwire.PatternHeader},
 		description: "The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. " +
-			when + " A malformed value, or one naming another account, is refused account_mismatch.",
+			when,
 	}
 }
 
@@ -461,7 +471,7 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.Hea
 	}
 	if row.Method != http.MethodGet {
 		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: printable(wireVersionLen, wireVersionLen)},
-			accountExpectHeader(row.SetsCredential))
+			accountExpectHeader(row, t.AdmittedBy(row)))
 	}
 	if t.ClientVersion {
 		hs = append(hs, wireHeader{name: httpwire.HeaderClientVersion, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})

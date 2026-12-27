@@ -375,14 +375,14 @@ func refusedInstantRequest(t *testing.T, place, text string) (req *http.Request,
 	case "body":
 		return post("/api/events/put", map[string]any{"at": text, "marks": map[string]string{}}), "invalid_body", "at"
 	case "key":
-		return post("/api/events/put", map[string]any{"at": instantArg, "marks": map[string]string{text: "x"}}), "invalid_body", "marks[" + text + "]"
+		return post("/api/events/put", map[string]any{"at": instantArg, "marks": map[string]string{text: "x"}}), "invalid_body", "marks[#1]"
 	}
 	members := map[string]struct {
 		value      any
 		name, path string
 	}{
 		"item":  {[]string{instantArg, text}, "items", "items[1]"},
-		"value": {map[string]string{"a": instantArg, "b": text}, "by_name", "by_name[b]"},
+		"value": {map[string]string{"a": instantArg, "b": text}, "by_name", "by_name[#2]"},
 		"ptr":   {text, "ptr", "ptr"},
 		"maybe": {text, "maybe", "maybe"},
 		"inner": {map[string]string{"at": text}, "inner", "inner.at"},

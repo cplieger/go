@@ -270,14 +270,14 @@ func TestDirectionalObjects(t *testing.T) {
 		}
 	})
 	api := startAPI(t, wide.Table(), wideBindings(wide.Counter{}), []byte(doc))
-	for _, tc := range []struct{ name, body string }{
-		{"an unknown member", `{"name":"a","tags":[],"color":1}`},
-		{"an unknown nested member", `{"name":"a","tags":[{"label":"x","color":1}]}`},
+	for _, tc := range []struct{ name, body, says string }{
+		{"an unknown member", `{"name":"a","tags":[],"color":1}`, "it takes name and tags"},
+		{"an unknown nested member", `{"name":"a","tags":[{"label":"x","color":1}]}`, `"path":"tags[0]","code":"unknown"`},
 	} {
 		t.Run("the binder refuses "+tc.name, func(t *testing.T) {
 			w := send(t, api, http.MethodPost, "/api/items/put", tc.body)
-			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"unknown"`) {
-				t.Errorf("POST %s answered %d %s, want 400 naming the unknown member", tc.body, w.Code, w.Body)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.says) {
+				t.Errorf("POST %s answered %d %s, want 400 saying %s", tc.body, w.Code, w.Body, tc.says)
 			}
 		})
 	}

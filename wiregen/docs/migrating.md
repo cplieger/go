@@ -2,6 +2,17 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A row its adapter admits has no generated client
+
+### Source
+
+1. This release builds on httpwire v1.0.0-dev.104, where an adapter can admit its own rows ([httpwire's migration](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-adapter-can-admit-its-own-rows)). A table that lists no such adapter changes nothing here.
+2. Such a row stands in the document and the reference, with `x-admitted-by`. The TypeScript files leave it out, with every type and enum that only such rows reach. Where you called it through the generated client, call it with the client of the library that brings the adapter, and hand that client the app's `WIRE_VERSION`.
+
+### Wire
+
+1. httpwire's concept texts on bodies, accounts and idempotency changed in v1.0.0-dev.103 and v1.0.0-dev.104, so the document, the reference and `Wire-Version` move for every table that uses one of them, which is nearly every table. Regenerate the document, the reference and the clients, and deploy server and client together.
+
 ## The document and the client carry the headers only the guard reads
 
 ### Source
