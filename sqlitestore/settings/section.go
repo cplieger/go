@@ -25,7 +25,9 @@ type Section[T any] struct {
 	// Nil is the zero value of T. A field added later has its default too. A
 	// pointer that stays nil tells "never chosen" from "chosen".
 	Default func() T
-	// Check returns what is wrong with a value, with paths inside the section. It
+	// Check returns what is wrong with a value, with paths inside the section, in
+	// the form of [Stored.Changed]: a field of a struct after a dot, the key of a map
+	// in brackets, "retry.times" or "[medium].memory" or "headers[X-App]". It
 	// looks at nothing else: a check of two sections, or of the app's own rows,
 	// runs after Set in the same save.
 	Check func(T) errcode.FieldErrors
@@ -132,6 +134,9 @@ func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, b
 	if err := errors.Join(e1, e2); err != nil {
 		return err
 	}
+	if at := s.openText(b); at != "" {
+		return s.errOpen(at)
+	}
 	diff, err := s.differences(a, b)
 	if err != nil {
 		return err
@@ -179,7 +184,7 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who Actor, in 
 		}
 		return old, ErrStale
 	}
-	if bad = append(s.check(in.Value), bad...); len(bad) > 0 {
+	if bad = append(s.refused(in.Value, old, diff), bad...); len(bad) > 0 {
 		return old, bad
 	}
 	return s.write(ctx, tx, who, r, old, in.Value, diff, todo)
@@ -207,15 +212,20 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who Actor, 
 	if err != nil {
 		return old, err
 	}
-	// What was wrong before and is not touched must not keep a switch from being
-	// saved, nor another wrong value from being repaired.
-	bad := slices.DeleteFunc(s.check(next), func(f errcode.Field) bool {
-		return !slices.Contains(diff, f.Path) && slices.ContainsFunc(old.Invalid, func(o errcode.Field) bool { return o.Path == f.Path && o.Code == f.Code })
-	})
-	if len(bad) > 0 {
+	if bad := s.refused(next, old, diff); len(bad) > 0 {
 		return old, bad
 	}
 	return s.write(ctx, tx, who, r, old, next, diff, nil)
+}
+
+// refused is what Check has against a value, but for what was wrong before and is
+// not touched. A stricter version must not keep a person from saving another field,
+// nor from repairing one wrong value beside the next.
+func (s *Section[T]) refused(v T, old Stored[T], diff []string) errcode.FieldErrors {
+	return slices.DeleteFunc(s.check(v), func(f errcode.Field) bool {
+		was := slices.ContainsFunc(old.Invalid, func(o errcode.Field) bool { return o.Path == f.Path && o.Code == f.Code })
+		return was && !slices.ContainsFunc(diff, func(d string) bool { return touches(d, f.Path) })
+	})
 }
 
 func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
@@ -223,7 +233,7 @@ func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r
 		return old, nil
 	}
 	if at := s.openText(v); at != "" {
-		return old, fmt.Errorf("settings: section %q: the field %q holds a secret in the open", s.Name, at)
+		return old, s.errOpen(at)
 	}
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -266,6 +276,10 @@ func (s *Section[T]) put(ctx context.Context, tx *sqlitestore.Tx, who Actor, bef
 		_, err = tx.Changed(ctx, partName+"."+s.Name)
 	}
 	return diff, err
+}
+
+func (s *Section[T]) errOpen(at string) error {
+	return fmt.Errorf("settings: section %q: the field %q holds a secret in the open", s.Name, at)
 }
 
 // kept names the secrets that go on with what they were not given for. The
@@ -335,7 +349,7 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who Actor, bo
 	}
 	if bad = append(bad, s.check(v)...); len(bad) > 0 {
 		for i := range bad {
-			bad[i].Path = s.Name + "." + bad[i].Path
+			bad[i].Path = Join(s.Name, bad[i].Path)
 		}
 		return t, bad
 	}

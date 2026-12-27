@@ -49,7 +49,11 @@ A switch that saves by itself uses `Change`, which reads the section inside the 
 
 Make a field a pointer when "never chosen" has to stay apart from "off": it follows your default until a person chooses. Setting it to `nil` in `Change` goes back to never chosen.
 
-A check of two sections runs in the same save, after `Set`. Return `errcode.FieldErrors` with the name of the section before each path.
+A path names a field as the page has it: a field of a struct after a dot, the key of a map in brackets. So `Changed` says `retry.times`, `headers[X-App]` or, in a section that is a map, `[medium].memory`. Let `Check` answer in the same form.
+
+A check of two sections runs in the same save, after `Set`. Return `errcode.FieldErrors` with the name of the section before each path: `settings.Join("profiles", "[medium].memory")` is `profiles[medium].memory`.
+
+A stored value that a stricter version no longer takes does not keep a person from saving another field. `Set` and `Change` refuse only what is new or changed.
 
 Read a section with `Get` where you need it. A copy in memory can show what a save has taken back.
 
@@ -77,8 +81,10 @@ A list of things that each have a secret, such as connections, is a table of you
 
 The settings of the backup hold, with these exceptions:
 
-- A section with `Local` belongs to this installation: its address, the mail server, the sign-in service, the trusted proxies. It stays as it is today. What the backup has stands in `Stored.Offered` and has no effect. Show both to an owner. The next `Set` ends the offer, whether it takes the values or not. Without this, a backup from somewhere else could send the next link for a new password through its own mail server.
+- A section with `Local` belongs to this installation: its address, the mail server, the sign-in service, the trusted proxies. It stays as it is today. What the backup has stands in `Stored.Offered` and has no effect. Show both to an owner, and let only an owner take them, after signing in once more. The next `Set` ends the offer, whether it takes the values or not. Without this, a backup from somewhere else could send the next link for a new password through its own mail server.
 - A secret of today stays where all fields in its `For` say the same. The others have to be given again.
+
+Going back with `sqlitestore.Back` brings the secrets of then, each with the address of then. One that a person has cleared since is there again.
 
 ## Export and import
 
