@@ -208,7 +208,7 @@ func transportRegistries(t *testing.T) map[string]struct {
 const authorityMain = `
 import { coversGet, notesGet, notesGetEndpoint, notesDelete, notesDeleteEndpoint } from "./client.gen.js";
 
-const other = "fedcba9876543210";
+const other = "2.0";
 const note = { id: "n1", text: "t", tag: "0123456789abcdef.1" };
 const missing = { code: "note_missing", message: "No such note.", remediation: "Pick another note.", request_id: "req-1" };
 const mismatch = { code: "wire_mismatch", message: "Reload.", remediation: "Reload the page.", request_id: "req-2" };
@@ -239,8 +239,9 @@ const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: str
   ["read.bundle", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION]] }],
   ["read.other", read, { status: 200, body: note, headers: [json, ["Wire-Version", other]] }],
   ["read.absent", read, { status: 200, body: note, headers: [json] }],
-  ["read.upper", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION.toUpperCase()]] }],
-  ["read.short", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION.slice(1)]] }],
+  ["read.later", read, { status: 200, body: note, headers: [json, ["Wire-Version", "1.1"]] }],
+  ["read.respelt", read, { status: 200, body: note, headers: [json, ["Wire-Version", "1.00"]] }],
+  ["read.short", read, { status: 200, body: note, headers: [json, ["Wire-Version", "1"]] }],
   ["read.doubled", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION], ["Wire-Version", WIRE_VERSION]] }],
   ["read.envelope", read, { status: 404, body: missing, headers: [json, ["Wire-Version", WIRE_VERSION]] }],
   ["read.envelope.absent", read, { status: 404, body: missing, headers: [json] }],
@@ -251,12 +252,13 @@ const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: str
   ["read.304", read, { status: 304, headers: [["Wire-Version", WIRE_VERSION]] }],
   ["write.bundle", write, { status: 204, headers: [["Wire-Version", WIRE_VERSION]] }],
   ["write.absent", write, { status: 204, headers: [] }],
+  ["write.later", write, { status: 204, headers: [["Wire-Version", "1.1"]] }],
   ["write.other", write, { status: 204, headers: [["Wire-Version", other]] }],
   ["write.mismatch", write, { status: 409, body: mismatch, headers: [json, ["Wire-Version", other]] }],
   ["write.edited.wire.sent", writeEdited, { status: 204, headers: [["Wire-Version", WIRE_VERSION]], onSend: () => { inFlight.wire = other; } }],
   ["write.edited.wire.new", writeEdited, { status: 204, headers: [["Wire-Version", other]], onSend: () => { inFlight.wire = other; } }],
   ["write.spec.wire", writeAs(other), { status: 204, headers: [["Wire-Version", other]] }],
-  ["write.spec.wire.malformed", writeAs("FEDCBA9876543210"), { status: 204, headers: [["Wire-Version", other]] }],
+  ["write.spec.wire.malformed", writeAs("v2.0"), { status: 204, headers: [["Wire-Version", other]] }],
   ["write.edited.method", writeHeld, { status: 204, headers: [["Wire-Version", other]], onSend: () => { edited.method = "GET"; } }],
   ["read.edited.validator", readHeld, { status: 304, headers: [["Wire-Version", WIRE_VERSION]], onSend: () => { editedRead.ifNoneMatch = "\"v1\""; } }],
   ["read.envelope.text", read, { status: 404, body: envelopeShaped, headers: [["Content-Type", "text/plain"], ["Wire-Version", WIRE_VERSION]] }],
@@ -274,21 +276,21 @@ for (const [name, call, answer] of cases) {
 }
 `
 
-// Each testdata transport reads an answer only under one well-formed
-// Wire-Version, a write's the wire its spec was sent with whatever the
-// caller edits it to after, so another generated client's spec goes and is
-// judged under its own wire and a wire that is not 16 lowercase hex digits
-// is invalid; any other answer is unexpected and a well-formed other
-// version is a wire change, judged by the method and validator dispatched. A success
+// Each testdata transport reads an answer only under one version, a write's
+// one that serves the wire its spec was sent with whatever the caller edits
+// it to after, so another generated client's spec goes and is judged under
+// its own wire and a wire that is no version is invalid; any other answer is
+// unexpected and a version that does not serve is a wire change, judged by the method and validator dispatched. A success
 // needs its media type; only a JSON 4xx or 5xx is an envelope, http or
 // refused by the union; other 4xx and 5xx are unexpected, a 300 or
 // undeclared 2xx decode.
 func TestWireVersionAuthority(t *testing.T) {
 	want := strings.Join([]string{
 		`read.bundle {"ok":true,"status":200,"changed":[]}`,
-		`read.other {"ok":true,"status":200,"changed":["fedcba9876543210"]}`,
+		`read.other {"ok":true,"status":200,"changed":["2.0"]}`,
 		`read.absent {"ok":false,"status":200,"failure":"unexpected","changed":[]}`,
-		`read.upper {"ok":false,"status":200,"failure":"unexpected","changed":[]}`,
+		`read.later {"ok":true,"status":200,"changed":[]}`,
+		`read.respelt {"ok":false,"status":200,"failure":"unexpected","changed":[]}`,
 		`read.short {"ok":false,"status":200,"failure":"unexpected","changed":[]}`,
 		`read.doubled {"ok":false,"status":200,"failure":"unexpected","changed":[]}`,
 		`read.envelope {"ok":false,"status":404,"failure":"http","code":"note_missing","changed":[]}`,
@@ -300,13 +302,14 @@ func TestWireVersionAuthority(t *testing.T) {
 		`read.304 {"ok":false,"status":304,"failure":"decode","changed":[]}`,
 		`write.bundle {"ok":true,"status":204,"changed":[]}`,
 		`write.absent {"ok":false,"status":204,"failure":"unexpected","changed":[]}`,
-		`write.other {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
-		`write.mismatch {"ok":false,"status":409,"failure":"http","code":"wire_mismatch","changed":["fedcba9876543210"]}`,
+		`write.later {"ok":true,"status":204,"changed":[]}`,
+		`write.other {"ok":false,"status":204,"failure":"unexpected","changed":["2.0"]}`,
+		`write.mismatch {"ok":false,"status":409,"failure":"http","code":"wire_mismatch","changed":["2.0"]}`,
 		`write.edited.wire.sent {"ok":true,"status":204,"changed":[]}`,
-		`write.edited.wire.new {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
+		`write.edited.wire.new {"ok":false,"status":204,"failure":"unexpected","changed":["2.0"]}`,
 		`write.spec.wire {"ok":true,"status":204,"changed":[]}`,
 		`write.spec.wire.malformed {"ok":false,"status":0,"failure":"invalid","changed":[]}`,
-		`write.edited.method {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
+		`write.edited.method {"ok":false,"status":204,"failure":"unexpected","changed":["2.0"]}`,
 		`read.edited.validator {"ok":false,"status":304,"failure":"decode","changed":[]}`,
 		`read.envelope.text {"ok":false,"status":404,"failure":"unexpected","changed":[]}`,
 		`read.envelope.untyped {"ok":false,"status":404,"failure":"unexpected","changed":[]}`,

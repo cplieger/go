@@ -68,6 +68,8 @@ func (in *inputs) tsType(f *fieldInfo) string {
 	switch {
 	case f.Kind == kindStruct || f.mapRef():
 		return in.name(f.Ref)
+	case f.Kind == kindEnum && in.engine.gen.enums[f.Ref].open:
+		return listedName(f.RefName)
 	case f.Kind == kindSlice:
 		ts := in.elem(f.Elem)
 		if strings.HasSuffix(ts, " | null") {

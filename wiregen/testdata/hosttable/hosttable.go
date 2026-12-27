@@ -123,7 +123,7 @@ func Ops() *httpwire.Table {
 // alone.
 func documentOnly() []httpwire.AdapterUse {
 	d := httpwire.DescriptionAdapter()
-	return []httpwire.AdapterUse{{Adapter: &d, Mount: []string{httpwire.DocumentRow}, Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow}}}
+	return []httpwire.AdapterUse{{Adapter: &d, Mount: []string{httpwire.DocumentRow, httpwire.VersionRow}, Skip: []string{httpwire.ReferenceRow, httpwire.APICatalogRow}}}
 }
 
 // emptyCatalog is httpwire's built-in catalog, which never fails to build.

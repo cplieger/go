@@ -145,15 +145,14 @@ func TestDecoderErrorsCarryNoInput(t *testing.T) {
 		calls: []string{`decodeEvent({ at: "2026-12-23T11:34:56Z", marks: { s3cret: "x" } })`},
 		want:  []string{"$.event.marks[*]: expected an RFC 3339 date-time as a Go server writes it"},
 	}, {
-		name: "event name and hand-written calls",
+		name: "hand-written calls",
 		r:    newRegistry(),
-		head: "import { decodeEventFrame } from \"./events.gen.js\";\nimport { checkDecimal, checkKeys } from \"./validators.gen.js\";\n",
+		head: "import { checkDecimal, checkKeys } from \"./validators.gen.js\";\n",
 		calls: []string{
-			`decodeEventFrame("s3cret", {})`,
 			`checkDecimal("s3cret", "0", "9")`,
 			`checkKeys({ s3cret: 1 }, "^s", "0", "9")`,
 		},
-		want: []string{"$.event: unknown event name", "$: expected decimal integer text", "$[*]: expected decimal integer text"},
+		want: []string{"$: expected decimal integer text", "$[*]: expected decimal integer text"},
 	}}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -295,12 +295,14 @@ func TestDirectionalObjects(t *testing.T) {
 	})
 }
 
-// TestEnvelopePerStatus: each error status a row answers states the codes
-// it can carry, as an enum on the envelope's code, inline with no allOf,
-// which httpwire's schema reader does not read.
+// TestEnvelopePerStatus: each error status a row answers refers to the
+// envelope and narrows its code to the ones it can carry.
 func TestEnvelopePerStatus(t *testing.T) {
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
+	if env := plainEnvelope(t, doc); env["additionalProperties"] != true || obj(obj(env["properties"])["code"])["type"] != "string" {
+		t.Errorf("the envelope = %v, want an open answer with a text as its code", env)
+	}
 	for _, ep := range tableRows(d) {
 		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
 			status, _ := strconv.Atoi(key)
@@ -309,8 +311,8 @@ func TestEnvelopePerStatus(t *testing.T) {
 			}
 			t.Run(ep.Name+" "+key, func(t *testing.T) {
 				s := obj(obj(obj(obj(resp)["content"])["application/json"])["schema"])
-				if s["$ref"] != nil || s["allOf"] != nil || s["type"] != "object" {
-					t.Fatalf("schema = %v, want an inline object", s)
+				if s["$ref"] != "#/components/schemas/Envelope" {
+					t.Fatalf("schema = %v, want a reference to the envelope", s)
 				}
 				var want []any
 				for _, c := range ep.Errors {
@@ -319,11 +321,8 @@ func TestEnvelopePerStatus(t *testing.T) {
 					}
 				}
 				code := obj(obj(s["properties"])["code"])
-				if enum, _ := code["enum"].([]any); code["type"] != "string" || !slices.Equal(enum, want) {
-					t.Errorf("code = %v, want a string enum of %v", code, want)
-				}
-				if s["additionalProperties"] != true {
-					t.Errorf("additionalProperties = %v, want an open answer", s["additionalProperties"])
+				if enum, _ := code["enum"].([]any); !slices.Equal(enum, want) {
+					t.Errorf("code = %v, want an enum of %v", code, want)
 				}
 			})
 		}

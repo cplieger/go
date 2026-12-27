@@ -2,6 +2,7 @@ package wiregen
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -20,15 +21,16 @@ import (
 // slices only, so both encoders walk one fixed order whatever the order of
 // the document's keys.
 type refPage struct {
-	anchors     map[string]bool
-	Title       string
-	Version     string
-	WireVersion string
-	Facts       []refFact
-	Overview    []refBlock
-	Concepts    []refConcept
-	Areas       []refArea
-	Shapes      []refShape
+	anchors  map[string]bool
+	Title    string
+	Version  string
+	Digest   string // the document's, by which httpwire.New knows its page
+	Facts    []refFact
+	Overview []refBlock
+	Concepts []refConcept
+	Areas    []refArea
+	Errors   []refError
+	Shapes   []refShape
 }
 
 // refInline is one inline node: Kind is text, break, code, em, strong or
@@ -76,7 +78,7 @@ type refOp struct {
 	Answers                             []refAnswer
 	Events                              []refEvent
 	Reasons                             []refReason
-	Errors                              []refError
+	Errors                              []refAnswer // each status with its codes
 }
 
 type refParam struct {
@@ -133,13 +135,13 @@ type refBuilder struct {
 // its rendering.
 var (
 	schemaKeywords = []string{
-		kwRef, kwAddlProps, kwAnyOf, kwConst, kwEncoding, kwDefault, kwDiscrim, kwEnum,
-		kwFormat, kwItems, "maxItems", "maxLength", "maximum", "minItems", kwMinLength, "minimum", kwOneOf,
-		kwPattern, "properties", "propertyNames", kwRequired, kwType, kwUniqueItems, maxBytesKeyword, minBytesKeyword,
+		kwRef, kwAddlProps, kwAnyOf, kwConst, kwEncoding, kwDefault, kwDiscrim, kwEnum, kwOpenEnum,
+		kwFormat, kwItems, "maxItems", kwMaxLength, "maximum", "minItems", kwMinLength, "minimum", kwOneOf,
+		kwPattern, kwProperties, "propertyNames", kwRequired, kwType, kwUniqueItems, maxBytesKeyword, minBytesKeyword,
 	}
 	operationMembers = []string{
 		kwDescription, "operationId", kwParameters, "requestBody", "responses", "security", "summary", "tags",
-		"x-access", "x-adapter", "x-admitted-by", "x-feed", "x-idempotency", "x-person-only", "x-reasons", "x-shown-once",
+		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-feed", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-shown-once",
 	}
 	httpMethods = []string{"delete", "get", "head", "options", "patch", "post", "put", "trace"}
 )
@@ -277,12 +279,12 @@ func buildReference(doc []byte) (*refPage, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, fmt.Errorf("wiregen: the reference reads the document: %w", err)
 	}
-	root, err := object(v, "#", "components", "info", "openapi", "paths", "tags", "x-client-floor", "x-concepts", "x-topics")
+	root, err := object(v, "#", "components", "info", "openapi", "paths", "tags", "x-client-floor", "x-concepts", kwErrorCodes, "x-topics")
 	if err != nil {
 		return nil, err
 	}
-	b := &refBuilder{page: &refPage{anchors: map[string]bool{"top": true}, WireVersion: httpwire.WireVersion(doc)}}
-	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.areas, b.shapes, b.checkLinks}
+	b := &refBuilder{page: &refPage{anchors: map[string]bool{"top": true}, Digest: httpwire.DocumentDigest(doc)}}
+	steps := []func(map[string]any) error{b.header, b.components, b.overview, b.concepts, b.errors, b.areas, b.shapes, b.checkLinks}
 	for _, step := range steps {
 		if err := step(root); err != nil {
 			return nil, err
@@ -308,13 +310,13 @@ func (b *refBuilder) header(root map[string]any) error {
 	if p.Title, err = plain("OpenAPIInfo Title", str(info, "title"), true); err != nil {
 		return err
 	}
-	if p.Version, err = plain("OpenAPIInfo Version", str(info, "version"), true); err != nil {
+	if p.Version, err = plain("the API's version", str(info, "version"), true); err != nil {
 		return err
 	}
 	if title := p.Title + " " + p.Version; len(utf16.Encode([]rune(title))) > 70 {
 		return fmt.Errorf("wiregen: OpenAPIInfo: the page title %q is longer than 70 UTF-16 code units", title)
 	}
-	p.Facts = append(p.Facts, refFact{"Wire version", []refInline{code(p.WireVersion)}})
+	p.Facts = append(p.Facts, refFact{"Version", []refInline{code(p.Version)}})
 	if h := str(root, "x-client-floor"); h != "" {
 		p.Facts = append(p.Facts, refFact{"Client version header", []refInline{code(h)}})
 	}
@@ -620,7 +622,7 @@ func (*refBuilder) rowFlags(op *refOp, m map[string]any, at string) error {
 		op.Facts = append(op.Facts, refFact{"Admitted by", []refInline{code(by), text(", which decides itself who may call this")}})
 	}
 	if v, ok := m["x-feed"]; ok {
-		f, err := object(v, at+"/x-feed", "version")
+		f, err := object(v, at+"/x-feed", "version", "kinds", "logged")
 		if err != nil {
 			return err
 		}
@@ -769,7 +771,7 @@ func (b *refBuilder) responses(op *refOp, m map[string]any, at string) error {
 // response adds one status: its codes' rows for an error status, else its
 // answer and a stream's events.
 func (b *refBuilder) response(op *refOp, status string, v any, at string) error {
-	r, err := object(v, at, kwContent, kwDescription, "headers", "x-error-codes")
+	r, err := object(v, at, kwContent, kwDescription, "headers", kwErrorCodes)
 	if err != nil {
 		return err
 	}
@@ -778,8 +780,8 @@ func (b *refBuilder) response(op *refOp, status string, v any, at string) error 
 		return err
 	}
 	n, _ := strconv.Atoi(status)
-	if _, isError := r["x-error-codes"]; isError {
-		return b.errorRows(op, r, n, at)
+	if codes := list(r, kwErrorCodes); len(codes) > 0 {
+		return b.refusal(op, r, n, codes, at)
 	}
 	body := []refInline{text("no body")}
 	if r[kwContent] != nil {
@@ -813,10 +815,9 @@ func (b *refBuilder) headers(v any, at string) error {
 	return nil
 }
 
-// errorRows adds one row per code of a status, each naming its envelope
-// variant where the status discriminates the body by code.
-func (b *refBuilder) errorRows(op *refOp, r map[string]any, status int, at string) error {
-	var mapping map[string]any
+// refusal adds one error status of op with its codes, which the page explains
+// once (errors).
+func (b *refBuilder) refusal(op *refOp, r map[string]any, status int, codes []any, at string) error {
 	if c, ok := r[kwContent].(map[string]any); ok {
 		mo, err := object(c[mediaJSON], pointer(at+"/content", mediaJSON), kwSchema)
 		if err != nil {
@@ -825,26 +826,40 @@ func (b *refBuilder) errorRows(op *refOp, r map[string]any, status int, at strin
 		if err := b.walkSchema(mo[kwSchema], pointer(at+"/content", mediaJSON)+"/schema"); err != nil {
 			return err
 		}
-		schema, _ := mo[kwSchema].(map[string]any)
-		if d, ok := schema[kwDiscrim].(map[string]any); ok {
-			mapping, _ = d["mapping"].(map[string]any)
-		}
 	}
-	codes, _ := r["x-error-codes"].(map[string]any)
+	names := make([][]refInline, 0, len(codes))
+	for _, c := range codes {
+		names = append(names, []refInline{code(fmt.Sprint(c))})
+	}
+	op.Errors = append(op.Errors, refAnswer{Status: strconv.Itoa(status) + " " + http.StatusText(status), Body: joined(names, ", ")})
+	return nil
+}
+
+// errors adds one row for each code the operations answer, naming its
+// envelope variant where it declares a detail.
+func (b *refBuilder) errors(root map[string]any) error {
+	codes, _ := root[kwErrorCodes].(map[string]any)
 	for _, c := range sortedKeys(codes) {
-		e, err := object(codes[c], pointer(at+"/x-error-codes", c), "adapter", "no_effect", "pre_lookup", "remediation", "status")
+		e, err := object(codes[c], pointer("#/"+kwErrorCodes, c), "adapter", "no_effect", "pre_lookup", "remediation", "status")
 		if err != nil {
 			return err
 		}
-		row := refError{Status: strconv.Itoa(status), Code: c, NoEffect: yesNo(e["no_effect"] == true), PreLookup: yesNo(e["pre_lookup"] == true), Adapter: str(e, "adapter")}
+		row := refError{Status: fmt.Sprint(e["status"]), Code: c, NoEffect: yesNo(e["no_effect"] == true), PreLookup: yesNo(e["pre_lookup"] == true), Adapter: str(e, "adapter")}
 		if row.Remediation, err = plain("code "+c+" Remediation", str(e, "remediation"), false); err != nil {
 			return err
 		}
 		row.Body = []refInline{b.conceptRefText("envelope", "the error envelope")}
-		if ref, ok := mapping[c].(string); ok {
-			row.Body = b.typeRuns(map[string]any{kwRef: ref})
+		variant := "Envelope." + c
+		if s, ok := b.schemas[variant].(map[string]any); ok {
+			props, _ := s[kwProperties].(map[string]any)
+			if d, _ := props["detail"].(map[string]any); d[kwRef] != nil {
+				row.Body = b.typeRuns(map[string]any{kwRef: componentsRef + variant})
+			}
 		}
-		op.Errors = append(op.Errors, row)
+		b.page.Errors = append(b.page.Errors, row)
+	}
+	if len(b.page.Errors) > 0 {
+		b.page.anchors["errors"] = true
 	}
 	return nil
 }
@@ -880,7 +895,7 @@ func (b *refBuilder) shapes(map[string]any) error {
 	for _, name := range sortedKeys(b.schemas) {
 		s, _ := b.schemas[name].(map[string]any)
 		shape := refShape{Anchor: camel("shape", name), Name: name}
-		if _, ok := s["properties"]; ok {
+		if _, ok := s[kwProperties]; ok {
 			b.members("", s, &shape.Members)
 			switch s[kwAddlProps] {
 			case false:
@@ -904,18 +919,18 @@ func (b *refBuilder) shapes(map[string]any) error {
 // members flattens an object's members, an inline object's under a.b and
 // an array's object items under a[].b, so no table nests.
 func (b *refBuilder) members(prefix string, s map[string]any, out *[]refMember) {
-	props, _ := s["properties"].(map[string]any)
+	props, _ := s[kwProperties].(map[string]any)
 	for _, name := range sortedKeys(props) {
 		ms, _ := props[name].(map[string]any)
 		path := prefix + name
 		required := slices.Contains(list(s, kwRequired), any(name))
 		*out = append(*out, refMember{Path: path, Required: yesNo(required), Type: b.typeRuns(ms), Constraints: constraintRuns(ms)})
 		inner := unwrapNull(ms)
-		if _, ok := inner["properties"]; ok {
+		if _, ok := inner[kwProperties]; ok {
 			b.members(path+".", inner, out)
 		}
 		if items, ok := inner[kwItems].(map[string]any); ok {
-			if items = unwrapNull(items); items["properties"] != nil {
+			if items = unwrapNull(items); items[kwProperties] != nil {
 				b.members(path+"[].", items, out)
 			}
 		}
@@ -941,11 +956,11 @@ func (b *refBuilder) walkSchema(v any, at string) error {
 		return err
 	}
 	if d, ok := s[kwDiscrim]; ok {
-		dm, err := object(d, at+"/"+kwDiscrim, "mapping", "propertyName")
+		dm, err := object(d, at+"/"+kwDiscrim, kwMapping, "propertyName")
 		if err != nil {
 			return err
 		}
-		mapping, _ := dm["mapping"].(map[string]any)
+		mapping, _ := dm[kwMapping].(map[string]any)
 		for _, k := range sortedKeys(mapping) {
 			if err := b.walkSchema(map[string]any{kwRef: mapping[k]}, pointer(at+"/"+kwDiscrim+"/mapping", k)); err != nil {
 				return err
@@ -964,9 +979,13 @@ func checkLiterals(s map[string]any, at string) error {
 			}
 		}
 	}
-	for i, e := range list(s, kwEnum) {
+	return cmp.Or(checkWords(s, kwEnum, at), checkWords(s, kwOpenEnum, at))
+}
+
+func checkWords(s map[string]any, k, at string) error {
+	for i, e := range list(s, k) {
 		if t, ok := e.(string); ok {
-			if _, err := plain("the document at "+pointer(at+"/"+kwEnum, strconv.Itoa(i)), t, true); err != nil {
+			if _, err := plain("the document at "+pointer(at+"/"+k, strconv.Itoa(i)), t, true); err != nil {
 				return err
 			}
 		}
@@ -975,7 +994,7 @@ func checkLiterals(s map[string]any, at string) error {
 }
 
 func (b *refBuilder) walkChildren(s map[string]any, at string) error {
-	props, _ := s["properties"].(map[string]any)
+	props, _ := s[kwProperties].(map[string]any)
 	for _, name := range sortedKeys(props) {
 		if err := b.walkSchema(props[name], pointer(at+"/properties", name)); err != nil {
 			return err
@@ -1031,6 +1050,8 @@ func (b *refBuilder) typeRuns(s map[string]any) []refInline {
 		return []refInline{code(literal(s[kwConst]))}
 	case s[kwEnum] != nil:
 		return enumRuns(list(s, kwEnum))
+	case s[kwOpenEnum] != nil:
+		return append(enumRuns(list(s, kwOpenEnum)), text(", or a value a later version adds"))
 	case s[kwOneOf] != nil:
 		return b.alternatives(s, kwOneOf)
 	case s[kwAnyOf] != nil:
@@ -1079,7 +1100,7 @@ func (b *refBuilder) namedType(t string, s map[string]any) []refInline {
 	case t == schemaArray:
 		items, _ := s[kwItems].(map[string]any)
 		return append([]refInline{text("array of ")}, b.typeRuns(items)...)
-	case t == schemaObject && s["properties"] == nil:
+	case t == schemaObject && s[kwProperties] == nil:
 		if ap, ok := s[kwAddlProps].(map[string]any); ok {
 			runs := append([]refInline{text("map of string to ")}, b.typeRuns(ap)...)
 			if pn, ok := s["propertyNames"].(map[string]any); ok && pn[kwPattern] != nil {
@@ -1111,7 +1132,7 @@ func constraintRuns(s map[string]any) []refInline {
 	if s[maxBytesKeyword] != nil || s[minBytesKeyword] != nil {
 		rng(s[minBytesKeyword], s[maxBytesKeyword], " bytes")
 	} else {
-		rng(s[kwMinLength], s["maxLength"], " characters")
+		rng(s[kwMinLength], s[kwMaxLength], " characters")
 	}
 	rng(s["minItems"], s["maxItems"], " items")
 	if s[kwUniqueItems] == true {

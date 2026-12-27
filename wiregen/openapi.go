@@ -16,10 +16,10 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// OpenAPIInfo is the OpenAPI document's info object.
+// OpenAPIInfo is the OpenAPI document's info object, whose version is the
+// Table's.
 type OpenAPIInfo struct {
 	Title       string
-	Version     string
 	Description string
 }
 
@@ -38,9 +38,14 @@ const (
 	kwPattern     = "pattern"
 	kwAddlProps   = "additionalProperties"
 	kwEnum        = "enum"
+	// kwOpenEnum lists the values of an open enum, by the name Zalando's
+	// guidelines give such a list (rule 112).
+	kwOpenEnum    = "x-extensible-enum"
 	kwAnyOf       = "anyOf"
 	kwOneOf       = "oneOf"
 	kwDiscrim     = "discriminator"
+	kwMapping     = "mapping"
+	kwMaxLength   = "maxLength"
 	kwFormat      = "format"
 	kwEncoding    = "contentEncoding"
 	kwDefault     = "default"
@@ -49,17 +54,23 @@ const (
 	inHeader      = "header"
 	// kwPrincipalKinds says which kinds of principal send a guard header.
 	kwPrincipalKinds = "x-principal-kinds"
-	schemaString     = "string"
-	schemaInteger    = "integer"
-	schemaBoolean    = "boolean"
-	schemaNull       = "null"
-	schemaObject     = "object"
-	schemaArray      = "array"
-	mediaJSON        = "application/json"
-	componentsRef    = "#/components/schemas/"
-	schemeParam      = "apiKey"
-	schemeHTTP       = "http"
-	schemeMutualTLS  = "mutualTLS"
+	// kwErrorCodes lists the codes of an error response, and explains each at
+	// the document's root.
+	kwErrorCodes = "x-error-codes"
+	kwProperties = "properties"
+	// envelopeCode is the error envelope's member that names its code.
+	envelopeCode    = "code"
+	schemaString    = "string"
+	schemaInteger   = "integer"
+	schemaBoolean   = "boolean"
+	schemaNull      = "null"
+	schemaObject    = "object"
+	schemaArray     = "array"
+	mediaJSON       = "application/json"
+	componentsRef   = "#/components/schemas/"
+	schemeParam     = "apiKey"
+	schemeHTTP      = "http"
+	schemeMutualTLS = "mutualTLS"
 )
 
 // maxBytesKeyword and minBytesKeyword are the schema extensions carrying a
@@ -85,8 +96,8 @@ func (g *generator) validateOpenAPI() error {
 	if len(g.o.openAPIFiles) == 0 {
 		return nil
 	}
-	if g.OpenAPI.Title == "" || g.OpenAPI.Version == "" {
-		return errors.New("wiregen: WithOpenAPIFiles needs Registry.OpenAPI's Title and Version")
+	if g.OpenAPI.Title == "" {
+		return errors.New("wiregen: WithOpenAPIFiles needs Registry.OpenAPI's Title")
 	}
 	return nil
 }
@@ -123,9 +134,12 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	}
 	doc := map[string]any{
 		"openapi":    "3.1.0",
-		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: info}),
+		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.apiVersion(), kwDescription: info}),
 		"paths":      paths,
 		"components": components,
+	}
+	if codes := g.errorCodes(); len(codes) > 0 {
+		doc[kwErrorCodes] = codes
 	}
 	if err := tableMembers(doc, g.Table); err != nil {
 		return "", err
@@ -292,15 +306,17 @@ func refsAny(f *fieldInfo, set map[Type]bool) bool {
 	return false
 }
 
+// closedList is the schema of a value that is one of def's.
+func closedList(def *enumDef) map[string]any {
+	return map[string]any{kwType: schemaString, kwEnum: slices.Clone(def.values)}
+}
+
 // componentSchemas renders every component schema, refusing two that share a
 // name.
 func (b *docBuilder) componentSchemas() (map[string]any, error) {
 	c := components{schemas: map[string]any{}, owner: map[string]string{}}
-	for _, wt := range b.g.sortedEnums() {
-		values := b.g.enums[wt].values
-		if err := c.add(b.g.names[wt], enumLabel(wt), map[string]any{kwType: schemaString, kwEnum: slices.Clone(values)}); err != nil {
-			return nil, err
-		}
+	if err := b.addEnums(&c); err != nil {
+		return nil, err
 	}
 	for _, ti := range b.engine.types {
 		for _, d := range b.componentDirections(ti.Type) {
@@ -311,14 +327,51 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 			}
 		}
 	}
-	if err := b.addVariants(&c); err != nil {
+	if err := b.addEnvelopes(&c); err != nil {
 		return nil, err
 	}
 	return c.schemas, nil
 }
 
-// addVariants files the envelope variant of each code detailVariants names.
-func (b *docBuilder) addVariants(c *components) error {
+func (b *docBuilder) addEnums(c *components) error {
+	for _, wt := range b.g.sortedEnums() {
+		def := b.g.enums[wt]
+		s := closedList(&def)
+		if def.open {
+			s = map[string]any{kwType: schemaString, kwOpenEnum: slices.Clone(def.values)}
+			def.bounds.addKeywords(s)
+		}
+		if err := c.add(b.g.names[wt], enumLabel(wt), s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sharesEnvelope reports whether a status answers the envelope as every code
+// without a detail type does (errorSchema).
+func (b *docBuilder) sharesEnvelope() bool {
+	if b.g.errorEnvelope == (Type{}) {
+		return false
+	}
+	for i := range b.g.endpoints {
+		for _, refs := range b.g.endpoints[i].errorsByStatus() {
+			if !detailed(refs) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// addEnvelopes files the envelope, where a response refers to it, and the
+// variant of each code detailVariants names.
+func (b *docBuilder) addEnvelopes(c *components) error {
+	if name := b.g.nameOfType(b.g.errorEnvelope); b.sharesEnvelope() && c.schemas[name] == nil {
+		if err := c.add(name, "the error envelope", b.envelopeSchema(map[string]any{kwType: schemaString}, Type{})); err != nil {
+			return err
+		}
+	}
 	variants := b.g.detailVariants()
 	for _, code := range slices.Sorted(maps.Keys(variants)) {
 		if err := c.add(b.variantName(code), "error code "+string(code), b.envelopeSchema(map[string]any{kwType: schemaString, kwConst: string(code)}, variants[code])); err != nil {
@@ -367,10 +420,11 @@ func (b *docBuilder) variantName(code errcode.Code) string {
 // envelopeSchema is the envelope's schema with code's schema codeSchema and
 // detail of type detail, or a detail no value satisfies when detail is zero:
 // httpwire answers internal_error for a detail on a code that declares none,
-// and the open answer would otherwise admit one as an unknown member.
+// and the open answer would otherwise admit one as an unknown member. A
+// client skips one all the same, since a later version may give the code one.
 func (b *docBuilder) envelopeSchema(codeSchema map[string]any, detail Type) map[string]any {
 	env := b.engine.byType[b.g.errorEnvelope.named()]
-	override := map[string]any{"code": codeSchema, "detail": map[string]any{kwEnum: []any{}}}
+	override := map[string]any{envelopeCode: codeSchema, "detail": map[string]any{kwEnum: []any{}}}
 	if detail != (Type{}) {
 		override["detail"] = b.ref(detail.named(), dirResponse)
 	}
@@ -476,7 +530,7 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 	}
 	out[name] = map[string]any{
 		kwOneOf:   refs,
-		kwDiscrim: map[string]any{"propertyName": ti.Union.tag, "mapping": mapping},
+		kwDiscrim: map[string]any{"propertyName": ti.Union.tag, kwMapping: mapping},
 	}
 	return out
 }
@@ -499,7 +553,7 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 			required = append(required, f.WireName)
 		}
 	}
-	s := map[string]any{kwType: schemaObject, "properties": props, kwAddlProps: d == dirResponse}
+	s := map[string]any{kwType: schemaObject, kwProperties: props, kwAddlProps: d == dirResponse}
 	if len(required) > 0 {
 		s[kwRequired] = required
 	}
@@ -545,6 +599,9 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	case kindRaw:
 		return map[string]any{}
 	case kindEnum:
+		if def := b.g.enums[f.Ref]; def.open && d == dirRequest {
+			return closedList(&def)
+		}
 		return map[string]any{kwRef: componentsRef + f.RefName}
 	case kindStruct:
 		return b.ref(f.Ref, d)
@@ -762,25 +819,19 @@ func etagHeader() map[string]any {
 	return map[string]any{"ETag": map[string]any{kwRequired: true, kwSchema: map[string]any{kwType: schemaString}}}
 }
 
-// errorResponses renders e's errors grouped by status, each code's
-// extensions under x-error-codes. A status where a code declares a detail
+// errorResponses renders e's errors grouped by status, its codes under
+// x-error-codes, which the document explains once for all operations
+// (errorCodes). A status where a code declares a detail
 // type answers a oneOf of each code's envelope variant, discriminated by
 // code, so each detail is checked as its code's type.
 func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
 	out := map[string]any{}
 	for status, refs := range e.errorsByStatus() {
-		codes := map[string]any{}
 		names := make([]string, 0, len(refs))
 		for _, er := range refs {
-			ext := map[string]any{}
-			maps.Copy(ext, er.entry)
-			codes[string(er.Code)] = ext
 			names = append(names, string(er.Code))
 		}
-		resp := map[string]any{
-			kwDescription:   http.StatusText(status) + ": " + strings.Join(names, ", "),
-			"x-error-codes": codes,
-		}
+		resp := map[string]any{kwDescription: http.StatusText(status), kwErrorCodes: names}
 		if b.g.errorEnvelope != (Type{}) {
 			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.errorSchema(refs)}}
 		}
@@ -789,17 +840,30 @@ func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
 	return out
 }
 
+// errorCodes is every code an operation answers, each with its catalog entry.
+func (g *generator) errorCodes() map[string]any {
+	out := map[string]any{}
+	for i := range g.endpoints {
+		for _, er := range g.endpoints[i].Errors {
+			out[string(er.Code)] = er.entry
+		}
+	}
+	return out
+}
+
 // errorSchema is the body schema of one status's errors refs: the envelope
-// inline with code an enum of refs' codes, or, where one declares a detail,
-// the oneOf of their variants. It takes no allOf, which httpwire's schema
-// reader does not read.
+// with code one of refs' codes, or, where one declares a detail, the oneOf of
+// their variants.
 func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 	if !detailed(refs) {
 		codes := make([]any, 0, len(refs))
 		for _, er := range refs {
 			codes = append(codes, string(er.Code))
 		}
-		return b.envelopeSchema(map[string]any{kwType: schemaString, kwEnum: codes}, Type{})
+		return map[string]any{
+			kwRef:        componentsRef + b.g.nameOfType(b.g.errorEnvelope),
+			kwProperties: map[string]any{envelopeCode: map[string]any{kwEnum: codes}},
+		}
 	}
 	cases := make([]any, 0, len(refs))
 	mapping := map[string]any{}
@@ -808,5 +872,5 @@ func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 		cases = append(cases, map[string]any{kwRef: ref})
 		mapping[string(er.Code)] = ref
 	}
-	return map[string]any{kwOneOf: cases, kwDiscrim: map[string]any{"propertyName": "code", "mapping": mapping}}
+	return map[string]any{kwOneOf: cases, kwDiscrim: map[string]any{"propertyName": envelopeCode, kwMapping: mapping}}
 }

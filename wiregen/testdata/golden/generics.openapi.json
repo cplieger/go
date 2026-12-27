@@ -1,6 +1,50 @@
 {
   "components": {
     "schemas": {
+      "Envelope": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "enum": []
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/EnvelopeField"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upstream": {
+            "$ref": "#/components/schemas/Upstream"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "remediation",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "EnvelopeField": {
         "additionalProperties": true,
         "properties": {
@@ -215,7 +259,7 @@
   },
   "info": {
     "title": "Fixture",
-    "version": "1.0.0"
+    "version": "1.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -251,83 +295,31 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "$ref": "#/components/schemas/Envelope",
                   "properties": {
                     "code": {
                       "enum": [
                         "idempotency_key_unsupported",
                         "non_canonical_path",
                         "forwarded_proto_required"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
+                      ]
                     }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
+                  }
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported, non_canonical_path, forwarded_proto_required",
-            "x-error-codes": {
-              "forwarded_proto_required": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Set the proxy to replace X-Forwarded-Proto with the scheme its client used, as exactly one field, and to take credentials only over its client's HTTPS.",
-                "status": 400
-              },
-              "idempotency_key_unsupported": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
-                "status": 400
-              },
-              "non_canonical_path": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, no percent-encoded \"/\" or \"\\\" inside a segment, and every byte but a letter, a digit and -._~!$&'()*+,;=:@ percent-encoded.",
-                "status": 400
-              }
-            }
+            "description": "Bad Request",
+            "x-error-codes": [
+              "idempotency_key_unsupported",
+              "non_canonical_path",
+              "forwarded_proto_required"
+            ]
           },
           "403": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "$ref": "#/components/schemas/Envelope",
                   "properties": {
                     "code": {
                       "enum": [
@@ -335,266 +327,81 @@
                         "loopback_only",
                         "auth_https_required",
                         "cross_origin_refused"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
+                      ]
                     }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
+                  }
                 }
               }
             },
-            "description": "Forbidden: host_not_allowed, loopback_only, auth_https_required, cross_origin_refused",
-            "x-error-codes": {
-              "auth_https_required": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Resend the request over HTTPS.",
-                "status": 403
-              },
-              "cross_origin_refused": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Send the request from a page served by this server's own origin.",
-                "status": 403
-              },
-              "host_not_allowed": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Use one of the server's configured host names.",
-                "status": 403
-              },
-              "loopback_only": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Call this endpoint from the server's own host.",
-                "status": 403
-              }
-            }
+            "description": "Forbidden",
+            "x-error-codes": [
+              "host_not_allowed",
+              "loopback_only",
+              "auth_https_required",
+              "cross_origin_refused"
+            ]
           },
           "404": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "$ref": "#/components/schemas/Envelope",
                   "properties": {
                     "code": {
                       "enum": [
                         "not_found"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
+                      ]
                     }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
+                  }
                 }
               }
             },
-            "description": "Not Found: not_found",
-            "x-error-codes": {
-              "not_found": {
-                "no_effect": true,
-                "remediation": "Check the path; nothing is served at it.",
-                "status": 404
-              }
-            }
+            "description": "Not Found",
+            "x-error-codes": [
+              "not_found"
+            ]
           },
           "405": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "$ref": "#/components/schemas/Envelope",
                   "properties": {
                     "code": {
                       "enum": [
                         "method_not_allowed"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
+                      ]
                     }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
+                  }
                 }
               }
             },
-            "description": "Method Not Allowed: method_not_allowed",
-            "x-error-codes": {
-              "method_not_allowed": {
-                "no_effect": false,
-                "remediation": "Resend with a method the Allow header lists.",
-                "status": 405
-              }
-            }
+            "description": "Method Not Allowed",
+            "x-error-codes": [
+              "method_not_allowed"
+            ]
           },
           "500": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
+                  "$ref": "#/components/schemas/Envelope",
                   "properties": {
                     "code": {
                       "enum": [
                         "internal_error",
                         "internal_not_run"
-                      ],
-                      "type": "string"
-                    },
-                    "detail": {
-                      "enum": []
-                    },
-                    "fields": {
-                      "items": {
-                        "$ref": "#/components/schemas/EnvelopeField"
-                      },
-                      "type": "array"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "reason": {
-                      "type": "string"
-                    },
-                    "remediation": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
-                    },
-                    "retry_after_ms": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "upstream": {
-                      "$ref": "#/components/schemas/Upstream"
+                      ]
                     }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "remediation",
-                    "request_id"
-                  ],
-                  "type": "object"
+                  }
                 }
               }
             },
-            "description": "Internal Server Error: internal_error, internal_not_run",
-            "x-error-codes": {
-              "internal_error": {
-                "no_effect": false,
-                "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
-                "status": 500
-              },
-              "internal_not_run": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
-                "status": 500
-              }
-            }
+            "description": "Internal Server Error",
+            "x-error-codes": [
+              "internal_error",
+              "internal_not_run"
+            ]
           }
         },
         "security": [],
@@ -621,7 +428,7 @@
       "title": "The error envelope"
     },
     {
-      "description": "Every answer carries `Wire-Version`, whatever a handler set. A write may send it too: a write that names another one answers `wire_mismatch` (409), and so does a `Keyed` write naming none; any other request naming none passes. The binder answers `wire_mismatch` before any handler, so a client reads it as a refusal with `no_effect` and `pre_lookup` whatever the document says; any other answer to a write under another version is unknown to it.\n\nThe wire version is the first 16 lowercase hex characters of the SHA-256 of the committed document's bytes. Any edit to them moves it, a description's or the layout's included, so a release that changes only the document's text has a new wire version too.\n",
+      "description": "Every answer carries `Wire-Version`, the API's version as two numbers such as `3.4`, whatever a handler set. The first number grows when a client built for the version before can no longer rely on the API, and the second when something is added. So a client built for 3.4 works with 3.4 and every later 3 version, and neither with 3.3 nor with 4.0. A corrected text raises neither number. The row `document.version`, where the API serves it, answers the same number as JSON without a sign-in.\n\nA write may name in `Wire-Version` the version its client was built for, and a `Keyed` write must. A version this API does not serve answers `wire_mismatch` (409), and so do a `Keyed` write naming none, a value that is no version, and two values that differ. Any other write naming none passes, whatever version the API has. The binder answers `wire_mismatch` before any handler, so it says that this request did nothing, and a client reads it with `no_effect` and `pre_lookup` whatever the document says. Any other answer to a write whose client this API does not serve is unknown to that client.\n\nA `Keyed` write sent again gets its kept answer after an update of the server too, also from a version that no longer serves its client, and that answer carries the `Wire-Version` the request names. The version is part of what makes two requests the same, so a client built for 3.5 or 4.0 never gets an answer kept for one built for 3.4, which it may not be able to read. A `Keyed` write for a version this API does not serve is refused only once its key's lookup found no kept answer, so what the lookup itself refuses comes first. The refusal says nothing about an earlier request with the same key.\n",
       "id": "wire-version",
       "title": "The wire version"
     },
@@ -640,5 +447,70 @@
       "id": "client-answers",
       "title": "How the TypeScript client reads an answer"
     }
-  ]
+  ],
+  "x-error-codes": {
+    "auth_https_required": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "Resend the request over HTTPS.",
+      "status": 403
+    },
+    "cross_origin_refused": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "Send the request from a page served by this server's own origin.",
+      "status": 403
+    },
+    "forwarded_proto_required": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "Set the proxy to replace X-Forwarded-Proto with the scheme its client used, as exactly one field, and to take credentials only over its client's HTTPS.",
+      "status": 400
+    },
+    "host_not_allowed": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "Use one of the server's configured host names.",
+      "status": 403
+    },
+    "idempotency_key_unsupported": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+      "status": 400
+    },
+    "internal_error": {
+      "no_effect": false,
+      "remediation": "The request may have run: check its result before sending it again; if it fails again, report its request id.",
+      "status": 500
+    },
+    "internal_not_run": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
+      "status": 500
+    },
+    "loopback_only": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "Call this endpoint from the server's own host.",
+      "status": 403
+    },
+    "method_not_allowed": {
+      "no_effect": false,
+      "remediation": "Resend with a method the Allow header lists.",
+      "status": 405
+    },
+    "non_canonical_path": {
+      "no_effect": true,
+      "pre_lookup": true,
+      "remediation": "Resend the path exactly as the API documents it, with no empty, \".\" or \"..\" segment, written or percent-encoded, no percent-encoded \"/\" or \"\\\" inside a segment, and every byte but a letter, a digit and -._~!$&'()*+,;=:@ percent-encoded.",
+      "status": 400
+    },
+    "not_found": {
+      "no_effect": true,
+      "remediation": "Check the path; nothing is served at it.",
+      "status": 404
+    }
+  }
 }

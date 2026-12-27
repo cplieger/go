@@ -76,7 +76,7 @@ func TestReferenceCompleteness(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<meta name="wire-version" content="` + httpwire.WireVersion(doc) + `">`,
+		`<meta name="document-digest" content="` + httpwire.DocumentDigest(doc) + `">`,
 		`<h2 id="areaJobs">Area <code>jobs</code></h2>`,
 		`<h3 id="opJobsStart"><code>POST /api/jobs</code> jobs.start</h3>`,
 		`<h3 id="conceptClientAnswers">How the TypeScript client reads an answer</h3>`,
@@ -89,8 +89,8 @@ func TestReferenceCompleteness(t *testing.T) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
-	if i := strings.Index(page, `<meta name="wire-version"`); i < 0 || i > 4096 {
-		t.Errorf("the wire-version meta tag is at byte %d, past the 4 KiB httpwire reads", i)
+	if i := strings.Index(page, `<meta name="document-digest"`); i < 0 || i > 4096 {
+		t.Errorf("the document-digest meta tag is at byte %d, past the 4 KiB httpwire reads", i)
 	}
 
 	jobs := []string{"paths", "/api/jobs", "post"}
@@ -106,8 +106,8 @@ func TestReferenceCompleteness(t *testing.T) {
 			refAt(d, "components", "schemas", "Job", "properties", "id")["deprecated"] = true
 		}, `"deprecated" at #/components/schemas/Job/properties/id`},
 		{"error code member", func(d map[string]any) {
-			refAt(d, append(jobs, "responses", "400", "x-error-codes", "bad_body")...)["retry"] = true
-		}, `"retry" at #/paths/~1api~1jobs/post/responses/400/x-error-codes/bad_body`},
+			refAt(d, "x-error-codes", "bad_body")["retry"] = true
+		}, `"retry" at #/x-error-codes/bad_body`},
 		{"access class", func(d map[string]any) { refAt(d, append(jobs, "x-access")...)["class"] = "admin" }, `"admin" at #/paths/~1api~1jobs/post/x-access/class`},
 		{"access recency", func(d map[string]any) { refAt(d, append(jobs, "x-access")...)["recent_auth"] = "sometimes" }, `"sometimes" at #/paths/~1api~1jobs/post/x-access/recent_auth`},
 		{"idempotency scope", func(d map[string]any) {
@@ -150,7 +150,7 @@ func TestReferenceRecency(t *testing.T) {
 func TestReferenceEscaping(t *testing.T) {
 	d := refDoc(t)
 	refAt(d, "paths", "/api/jobs", "post")["summary"] = "<script>alert(1)</script>"
-	refAt(d, "paths", "/api/jobs", "post", "responses", "400", "x-error-codes", "bad_body")["remediation"] = `"><img src=x onerror=1>`
+	refAt(d, "x-error-codes", "bad_body")["remediation"] = `"><img src=x onerror=1>`
 	refAt(d, "paths", "/api/users/register", "post", "parameters", "Account-Expect")["description"] = "<style>"
 	refAt(d, "components", "schemas", "RangeUnit")["enum"] = []any{"a`|b", "javascript:x"}
 	refAt(d, "info")["title"] = "</title><style>"
@@ -163,7 +163,7 @@ func TestReferenceEscaping(t *testing.T) {
 		`<td>&#34;&gt;&lt;img src=x onerror=1&gt;</td>`,
 		`<td>&lt;style&gt;</td>`,
 		"<code>&#34;a`|b&#34;</code>",
-		`<title>&lt;/title&gt;&lt;style&gt; 1.0.0</title>`,
+		`<title>&lt;/title&gt;&lt;style&gt; 1.0</title>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
@@ -251,11 +251,11 @@ func TestReferenceTemplate(t *testing.T) {
 	for _, tc := range []struct {
 		title string
 		ok    bool
-	}{{strings.Repeat("T", 64), true}, {strings.Repeat("T", 65), false}, {strings.Repeat("\u00e9", 64), true}, {strings.Repeat("T", 63) + "\U0001F3AC", false}} {
+	}{{strings.Repeat("T", 66), true}, {strings.Repeat("T", 67), false}, {strings.Repeat("\u00e9", 66), true}, {strings.Repeat("T", 65) + "\U0001F3AC", false}} {
 		d := refDoc(t)
 		refAt(d, "info")["title"] = tc.title
 		_, err := refHTML(refEncode(t, d))
-		want := `wiregen: OpenAPIInfo: the page title "` + tc.title + ` 1.0.0" is longer than 70 UTF-16 code units`
+		want := `wiregen: OpenAPIInfo: the page title "` + tc.title + ` 1.0" is longer than 70 UTF-16 code units`
 		switch {
 		case tc.ok && err != nil:
 			t.Errorf("title of %d runes: %v", len([]rune(tc.title)), err)
@@ -271,7 +271,7 @@ func TestReferenceTemplate(t *testing.T) {
 	}{
 		{"summary bidi", func(d map[string]any) { refAt(d, "paths", "/api/jobs", "post")["summary"] = "Starts\u200e a job" }, "wiregen: row jobs.start Summary, line 1 column 7: U+200E, a control, bidi or line-separator character; delete it"},
 		{"remediation BOM", func(d map[string]any) {
-			refAt(d, "paths", "/api/jobs", "post", "responses", "400", "x-error-codes", "bad_body")["remediation"] = "Fix\ufeff it."
+			refAt(d, "x-error-codes", "bad_body")["remediation"] = "Fix\ufeff it."
 		}, "wiregen: code bad_body Remediation, line 1 column 4: U+FEFF, a byte order mark; delete it"},
 		{"enum value newline", func(d map[string]any) { refAt(d, "components", "schemas", "RangeUnit")["enum"] = []any{"a\u2028b"} }, "wiregen: the document at #/components/schemas/RangeUnit/enum/0, line 1 column 2: U+2028, a control, bidi or line-separator character; delete it"},
 	} {
