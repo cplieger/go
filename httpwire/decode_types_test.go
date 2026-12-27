@@ -1,6 +1,8 @@
 package httpwire_test
 
 import (
+	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -71,7 +73,54 @@ type (
 		Name *label    `json:"name,omitempty"`
 	}
 	sizedKind string
+	// readTag's tag reads every text but one.
+	readTag struct {
+		Kind pickyKind `json:"kind"`
+	}
+	pickyKind   string
+	unnamedCase struct {
+		Kind string `json:"kind"`
+	}
+	numberTag struct {
+		Kind json.Number `json:"kind"`
+	}
+	casedQuery struct {
+		httpwire.Page
+
+		Kind casedKey `json:"kind,omitempty"`
+	}
+	casedListQuery struct {
+		httpwire.Page
+
+		Kinds casedKeys `json:"kinds,omitempty"`
+	}
+	casedKey  string
+	casedKeys []casedKey
+	// halfText is written as text and read as a struct with no tag.
+	halfText struct{}
 )
+
+func (*pickyKind) UnmarshalText(b []byte) error {
+	if string(b) == "blocked" {
+		return errors.New("blocked")
+	}
+	return nil
+}
+
+func (readTag) Cases() (tag string, cases map[string]reflect.Type) {
+	return "kind", namedCases("blocked")
+}
+
+func (unnamedCase) Cases() (tag string, cases map[string]reflect.Type) { return "kind", namedCases("") }
+
+func (numberTag) Cases() (tag string, cases map[string]reflect.Type) { return "kind", namedCases("1") }
+
+func (casedKey) Cases() (tag string, cases map[string]reflect.Type) { return "kind", namedCases("a") }
+
+func (halfText) Cases() (tag string, cases map[string]reflect.Type) { return "kind", namedCases("a") }
+func (casedKey) Bytes() (lo, hi int)                                { return 1, 8 }
+func (casedKeys) Count() (lo, hi int)                               { return 1, 8 }
+func (halfText) MarshalText() ([]byte, error)                       { return []byte("a"), nil }
 
 func namedCases(values ...string) map[string]reflect.Type {
 	cases := map[string]reflect.Type{}
@@ -102,9 +151,11 @@ func TestDeriveRefusesCasesThatNothingReads(t *testing.T) {
 		body reflect.Type
 		want string
 	}{
-		"on a list":                     {holderOf(reflect.TypeFor[casedList]()), "casedList has Cases and is no struct with members"},
-		"on a text":                     {holderOf(reflect.TypeFor[casedText]()), "casedText has Cases and is no struct with members"},
+		"on a list":                     {holderOf(reflect.TypeFor[casedList]()), "casedList has Cases where no struct's members are read"},
+		"on a text":                     {holderOf(reflect.TypeFor[casedText]()), "casedText has Cases where no struct's members are read"},
 		"one its tag does not list":     {holderOf(reflect.TypeFor[wordedTag]()), `case "box", which the Values of its tag "kind"`},
+		"one with no name":              {holderOf(reflect.TypeFor[unnamedCase]()), `a case with no name for its tag "kind"`},
+		"on a number written as one":    {holderOf(reflect.TypeFor[numberTag]()), `Cases tagged "kind", which is no string member`},
 		"one longer than its tag takes": {holderOf(reflect.TypeFor[sizedShape]()), `case "abcd", whose 4 bytes are outside the 1 to 3 of its tag "kind"`},
 	} {
 		runRefusals(t, map[string]refusal{
@@ -112,6 +163,18 @@ func TestDeriveRefusesCasesThatNothingReads(t *testing.T) {
 			name + " in a request": {edit("settings.save", func(ep *httpwire.Endpoint) { ep.Request = c.body }), []string{`"settings.save"`, c.want}},
 		})
 	}
+}
+
+// No path, query or header field is a union, and a struct that one side alone
+// reads as members is none without its tag.
+func TestDeriveRefusesCasesOnAText(t *testing.T) {
+	const want = "Cases where no struct's members are read"
+	runRefusals(t, map[string]refusal{
+		"on a query field":             {edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Query = reflect.TypeFor[casedQuery]() }), []string{`"jobs.list"`, want}},
+		"on a query list":              {edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Query = reflect.TypeFor[casedListQuery]() }), []string{`"jobs.list"`, want}},
+		"one its tag's reader refuses": {edit("settings.save", func(ep *httpwire.Endpoint) { ep.Request = holderOf(reflect.TypeFor[readTag]()) }), []string{`case "blocked", which the text reader of its tag "kind"`}},
+		"on a tagless text":            {edit("job.get", func(ep *httpwire.Endpoint) { ep.Response = holderOf(reflect.TypeFor[[]halfText]()) }), []string{`"job.get"`, want}},
+	})
 }
 
 // A union with no tag is missing a member, and one with another tag names no
@@ -137,11 +200,13 @@ func (quotedTagPlain) Cases() (tag string, cases map[string]reflect.Type) {
 // No address of an API names a version.
 func TestDeriveRefusesAVersionInAnAddress(t *testing.T) {
 	runRefusals(t, map[string]refusal{
-		"in the prefix": {func(tb *httpwire.Table) { tb.Prefix = "/api/v1" }, []string{"Prefix segment 2 is a version"}},
-		"in a path":     {edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Path = "/V2/jobs" }), []string{`"jobs.list"`, "Path segment 1 is a version", "Wire-Version"}},
+		"in the prefix":  {func(tb *httpwire.Table) { tb.Prefix = "/api/v1" }, []string{"Prefix segment 2 is a version"}},
+		"one with a dot": {edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Path = "/v1.2/jobs" }), []string{"Path segment 1 is a version"}},
+		"one in code":    {edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Path = "/%76%31/jobs" }), []string{"Path segment 1 is a version"}},
+		"in a path":      {edit("jobs.list", func(ep *httpwire.Endpoint) { ep.Path = "/V2/jobs" }), []string{`"jobs.list"`, "Path segment 1 is a version", "Wire-Version"}},
 	})
 	tb := fixtureTable(t)
-	row(tb, "jobs.list").Path = "/v1x/vv1/v"
+	row(tb, "jobs.list").Path = "/v1x/vv1/v/v.1"
 	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive of a path that only resembles a version = %v", err)
 	}

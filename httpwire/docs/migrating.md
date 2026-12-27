@@ -7,8 +7,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 ### Source
 
 1. `Derive` refuses a `Prefix` or a row's `Path` with a segment such as `v1`. The API's version is `Table.Version`, and `Wire-Version` carries it ([The version of an API](api-version.md)). Take the segment out of the path.
-2. `Derive` refuses `Cases` on a type that is no struct with members, such as a list or a type written as text: nothing read them. Declare them on the struct whose tag they name.
-3. `Derive` refuses a case that the tag's own type does not take: one its `Values` lack, or one outside its `Bytes`. No request could name it.
+2. `Derive` refuses `Cases` where no struct's members are read, such as on a list, on a type written as text or on a path, query or header field: nothing read them. Declare them on the struct whose tag they name, also where that struct took them from a type it embeds.
+3. `Derive` refuses a case that the tag's own type does not take: one its `Values` lack, one outside its `Bytes`, one its text reader refuses, and one with no name. The binder chose the case without a look at those rules. List each case in the tag's `Values`, or delete it.
 
 ### Wire
 

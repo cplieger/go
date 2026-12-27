@@ -1748,10 +1748,12 @@ func rootFault(seg string, prefix bool) string {
 	return ""
 }
 
-// isVersionSegment reports whether seg is a path's version, such as v1 or V2.
+// isVersionSegment reports whether seg is a path's version, such as v1, V2 or
+// v1.2, however it is percent-encoded.
 func isVersionSegment(seg string) bool {
-	digits := strings.TrimLeft(seg, "vV")
-	return len(seg)-len(digits) == 1 && digits != "" && strings.Trim(digits, "0123456789") == ""
+	decoded, _ := url.PathUnescape(seg)
+	digits := strings.TrimLeft(decoded, "vV")
+	return len(decoded)-len(digits) == 1 && digits != "" && strings.Trim(digits, "0123456789.") == "" && digits[0] != '.'
 }
 
 // pathWildcards checks a row's Path and answers its wildcard names in order.
