@@ -366,6 +366,10 @@ const (
 // drainLimit caps body drain reads for connection reuse.
 const drainLimit = 64 << 10
 
+// drainTime caps the wait for a body nobody needs. A connection whose server does
+// not send the rest of an error's text in that time is not worth keeping.
+const drainTime = time.Second
+
 // redirectCap is the number of redirects a shipped policy follows by default.
 const redirectCap = 5
 
@@ -637,17 +641,21 @@ func IsTransient(err error) bool { return factsOf(err).transient() }
 // slog.Default(), or on [GetBytes]'s [WithLogger] for the bodies it drains,
 // and never the read error, whose text the far end writes
 // (docs/security-model.md, "Why drain errors are not logged").
+//
+// It waits for a second at most and then closes body, which gives up the connection:
+// body's Close has to be safe during a Read, as net/http's is.
 func Drain(body io.ReadCloser) { drain(body, slog.Default()) }
 
 func drain(body io.ReadCloser, log *slog.Logger) {
+	defer time.AfterFunc(drainTime, func() { _ = body.Close() }).Stop()
 	if _, err := io.CopyN(io.Discard, body, drainLimit); err != nil && !errors.Is(err, io.EOF) {
 		log.Debug("failed to drain response body")
 	}
 }
 
 // DrainClose reads remaining bytes (up to drainLimit) from rc before closing it.
-// It inherits [Drain]'s logging contract: a failed drain logs a bare Debug line
-// carrying no remote-authored text.
+// [Drain]'s time limit holds, and so does its logging contract: a failed drain logs a
+// bare Debug line carrying no remote-authored text.
 func DrainClose(rc io.ReadCloser) { drainClose(rc, slog.Default()) }
 
 func drainClose(rc io.ReadCloser, log *slog.Logger) {

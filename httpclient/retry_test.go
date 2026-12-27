@@ -422,6 +422,42 @@ func TestParseRetryAfter(t *testing.T) {
 }
 
 // TestDrain_small_body swaps slog.Default; not parallel.
+// A server that sends an error's first line and then nothing holds nobody for long.
+func TestDrainClose_givesUpOnABodyThatDoesNotCome(t *testing.T) {
+	for name, c := range map[string]struct {
+		http2, gzip bool
+	}{"HTTP/1.1": {}, "HTTP/1.1 with gzip": {gzip: true}, "HTTP/2": {http2: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if c.gzip {
+					w.Header().Set("Content-Encoding", "gzip")
+				}
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			}))
+			srv.EnableHTTP2 = c.http2
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req) //nolint:bodyclose // DrainClose below closes it
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			httpclient.DrainClose(resp.Body)
+			if waited := time.Since(start); waited > 10*time.Second {
+				t.Errorf("DrainClose waited %v for a body that does not come", waited)
+			}
+		})
+	}
+}
+
 func TestDrain_small_body(t *testing.T) {
 	var buf bytes.Buffer
 	swapDefaultLogger(t, bufLogger(&buf))
