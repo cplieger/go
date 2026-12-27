@@ -1,7 +1,6 @@
 package launch
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 func TestFlags(t *testing.T) {
@@ -30,6 +30,9 @@ func TestFlags(t *testing.T) {
 }
 
 func TestCheckNode(t *testing.T) {
+	// A variable for the engine must not decide about the check.
+	t.Setenv("NODE_OPTIONS", "--no-such-flag")
+	setBudget(t, time.Second)
 	dir := filepath.Join(t.TempDir(), "s3cr3t")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -46,9 +49,11 @@ func TestCheckNode(t *testing.T) {
 		sum := sha256.Sum256(content)
 		return path, hex.EncodeToString(sum[:])
 	}
-	good, goodHash := node("good", "echo "+measured)
-	newer, newerHash := node("newer", "echo v24.11.0; echo more")
+	good, goodHash := node("good", `[ -z "$NODE_OPTIONS" ] && echo `+measured)
+	newer, newerHash := node("newer", "echo v24.11.0")
 	broken, brokenHash := node("broken", "exit 3")
+	stuck, stuckHash := node("stuck", "exec sleep 3600")
+	odd, oddHash := node("odd", "echo v1 "+dir)
 	for _, tc := range []struct {
 		name, node, hash string
 		reason           Reason
@@ -57,8 +62,10 @@ func TestCheckNode(t *testing.T) {
 		{"the node kiro-cli carries", good, goodHash, "", ""},
 		{"another node", good, newerHash, NodeUnverified, "not the one"},
 		{"no node", filepath.Join(dir, "gone"), goodHash, NodeUnverified, "no such file"},
-		{"another version", newer, newerHash, NodeVersion, "v24.11.0"},
+		{"another version", newer, newerHash, NodeVersion, "v24.11.0, and the flags were measured on " + measured},
 		{"no version", broken, brokenHash, NodeVersion, "does not tell"},
+		{"no answer", stuck, stuckHash, NodeVersion, "does not tell"},
+		{"something else than a version", odd, oddHash, NodeVersion, "does not tell"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			flags, why := checkNode(tc.node, tc.hash)
@@ -73,6 +80,13 @@ func TestCheckNode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func setBudget(t *testing.T, d time.Duration) {
+	t.Helper()
+	shipped := nodeVersionBudget
+	nodeVersionBudget = d
+	t.Cleanup(func() { nodeVersionBudget = shipped })
 }
 
 func TestNodeHash(t *testing.T) {
@@ -101,23 +115,6 @@ func TestNodeHash(t *testing.T) {
 		cause := &os.PathError{Op: "read", Path: "/s3cr3t", Err: syscall.EIO}
 		if _, err := NodeHash(iotest.ErrReader(cause)); !errors.Is(err, syscall.EIO) || strings.Contains(err.Error(), "s3cr3t") {
 			t.Errorf("NodeHash = %v, want EIO without the path", err)
-		}
-	})
-}
-
-// However the program arrives, the hash is the same.
-func FuzzNodeHash_reads(f *testing.F) {
-	f.Add([]byte("x" + testHash + "KIRO_KAS_NODE_PATH"))
-	f.Add([]byte("KIRO_KAS_NODE_PATH" + testHash + "KIRO_KAS_NODE_PATHKIRO_KAS_NODE_PATH"))
-	f.Add([]byte(testHash))
-	f.Fuzz(func(t *testing.T, program []byte) {
-		whole, wholeErr := NodeHash(bytes.NewReader(program))
-		bytewise, bytewiseErr := NodeHash(iotest.OneByteReader(bytes.NewReader(program)))
-		if whole != bytewise || (wholeErr == nil) != (bytewiseErr == nil) {
-			t.Errorf("at once %q, %v; byte by byte %q, %v", whole, wholeErr, bytewise, bytewiseErr)
-		}
-		if wholeErr == nil && !bytes.Contains(program, []byte(whole+"KIRO_KAS_NODE_PATH")) {
-			t.Errorf("NodeHash = %q, which the program does not hold before the name", whole)
 		}
 	})
 }

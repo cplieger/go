@@ -61,7 +61,7 @@ entries, err := os.ReadDir(root)
 
 ### Start the engine with faster flags
 
-kiro-cli runs its engine on a Node.js it carries. The `launch` package puts your own program in between, which starts that same Node.js with flags measured on its version. Call this first in `main`:
+kiro-cli runs its engine on a Node.js it carries. The `launch` package puts your own program in between, which starts that same Node.js with flags measured on its version. Call this in `main`, after any helper names your program answers to:
 
 ```go
 if launch.Requested(os.Environ()) {
@@ -76,14 +76,15 @@ hash, err := launch.NodeHash(program)
 if err != nil {
     return err
 }
-overlay, err := launch.Config{NodeHash: hash}.Overlay(cmd.Env, self)
+env := cmd.Environ()
+overlay, err := launch.Config{NodeHash: hash}.Overlay(env, self)
 if err != nil {
     return err
 }
-cmd.Env = append(cmd.Env, overlay...)
+cmd.Env = append(env, overlay...)
 ```
 
-If the Node.js is not the one kiro-cli carries, or nobody measured its version, it runs without the flags and `report` hears why. When `report` hears `NotStarted`, start kiro-cli again without the overlay.
+If `NodeHash` or `Overlay` fails, start kiro-cli without the overlay. If the Node.js is not the one kiro-cli carries, or nobody measured its version, it runs without the flags and `report` hears why. When `report` hears `NotStarted`, start kiro-cli again without the overlay.
 
 ## API
 

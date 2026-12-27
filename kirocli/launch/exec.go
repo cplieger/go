@@ -20,7 +20,8 @@ const EngineRel = "kas/node_modules/@kiro/agent/dist/server/acp-server.js"
 func Engine(args []string) (node, server string, ok bool) {
 	for _, arg := range args[min(1, len(args)):] {
 		if entry, found := strings.CutSuffix(arg, "/"+EngineRel); found && filepath.IsAbs(entry) {
-			return filepath.Join(entry, "node"), arg, true
+			// Appended, not joined: Join drops a link's "..", and the kernel would then find the engine elsewhere.
+			return entry + "/node", arg, true
 		}
 	}
 	return "", "", false

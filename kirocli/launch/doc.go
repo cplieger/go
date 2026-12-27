@@ -6,7 +6,7 @@
 // replaces it with the Node.js kiro-cli unpacked beside its engine.
 //
 // The flags go only to the Node.js that kiro-cli carries, in a version they were measured on ([Flags]). Any other one
-// runs as kiro-cli would run it, and a [Fallback] says why.
+// runs without them, and a [Fallback] says why.
 //
 // Nothing the launcher reads names a program: it runs the Node.js beside the engine in kiro-cli's own command and no
 // other. No error and no [Fallback] holds a path.

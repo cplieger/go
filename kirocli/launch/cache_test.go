@@ -52,13 +52,6 @@ func TestCompileCacheDir_StaysOffWhereOthersCouldWrite(t *testing.T) {
 	}
 }
 
-func TestIsPrivateDir_NotAnothersFolder(t *testing.T) {
-	dir := t.TempDir()
-	if !isPrivateDir(dir, os.Geteuid()) || isPrivateDir(dir, os.Geteuid()+1) {
-		t.Error("isPrivateDir does not tell this account's folder from another's")
-	}
-}
-
 func mkdirMode(dir string, mode os.FileMode) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
@@ -83,8 +76,9 @@ type record struct {
 	Reason    string `json:"reason"`
 }
 
-// runPreload runs preload on a real node and returns its record, and the cache folder that node and a child of it use.
-func runPreload(t *testing.T, preload string) (rec record, own, child string) {
+// runPreload runs preload on a real node and returns its record, the cache folder that node and a child of it use, and
+// whether that node has a compile cache at all.
+func runPreload(t *testing.T, preload string) (rec record, own, child string, able bool) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -92,7 +86,8 @@ func runPreload(t *testing.T, preload string) (rec record, own, child string) {
 	}
 	const script = `const dir = "String(require('node:module').getCompileCacheDir?.())";
 const child = require("node:child_process").execFileSync(process.execPath, ["-p", dir]).toString().trim();
-console.log(JSON.stringify({rec: globalThis[Symbol.for("kiro.agent.standaloneLauncher.compileCache")], own: eval(dir), child}));`
+console.log(JSON.stringify({rec: globalThis[Symbol.for("kiro.agent.standaloneLauncher.compileCache")], own: eval(dir), child,
+	able: typeof require("node:module").enableCompileCache === "function"}));`
 	cmd := exec.CommandContext(t.Context(), node, "--import", preload, "-e", script)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 	var stderr bytes.Buffer
@@ -105,11 +100,12 @@ console.log(JSON.stringify({rec: globalThis[Symbol.for("kiro.agent.standaloneLau
 		Rec   *record `json:"rec"`
 		Own   string  `json:"own"`
 		Child string  `json:"child"`
+		Able  bool    `json:"able"`
 	}
 	if err := json.Unmarshal(out, &got); err != nil || got.Rec == nil {
 		t.Fatalf("node answered %q, %v; want a record", out, err)
 	}
-	return *got.Rec, got.Own, got.Child
+	return *got.Rec, got.Own, got.Child, got.Able
 }
 
 func TestCachePreload_OnlyTheEngineUsesTheCache(t *testing.T) {
@@ -121,8 +117,8 @@ func TestCachePreload_OnlyTheEngineUsesTheCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, own, child := runPreload(t, cachePreload(dir))
-	if rec.Kind == "unavailable" {
+	rec, own, child, able := runPreload(t, cachePreload(dir))
+	if !able {
 		t.Skip("this node has no compile cache")
 	}
 	if rec.Kind != "enabled" || !strings.HasPrefix(rec.Directory, dir) {
@@ -135,7 +131,7 @@ func TestCachePreload_OnlyTheEngineUsesTheCache(t *testing.T) {
 
 func TestCachePreload_RecordsWhyTheCacheIsOff(t *testing.T) {
 	t.Run("no folder", func(t *testing.T) {
-		if rec, own, _ := runPreload(t, cachePreload("")); rec.Kind != "unavailable" || own != "undefined" {
+		if rec, own, _, _ := runPreload(t, cachePreload("")); rec.Kind != "unavailable" || own != "undefined" {
 			t.Errorf("record = %+v, cache in %q; want unavailable and none", rec, own)
 		}
 	})
@@ -144,7 +140,7 @@ func TestCachePreload_RecordsWhyTheCacheIsOff(t *testing.T) {
 		if err := mkdirMode(dir, 0o777); err != nil {
 			t.Fatal(err)
 		}
-		if rec, own, _ := runPreload(t, cachePreload(dir)); rec.Kind != "failed" || rec.Reason == "" || own != "undefined" {
+		if rec, own, _, _ := runPreload(t, cachePreload(dir)); rec.Kind != "failed" || rec.Reason == "" || own != "undefined" {
 			t.Errorf("record = %+v, cache in %q; want failed with a reason and none", rec, own)
 		}
 	})

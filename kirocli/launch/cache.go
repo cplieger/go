@@ -2,13 +2,10 @@ package launch
 
 import (
 	"encoding/base64"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
-	"syscall"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/kirocli/internal/pathless"
 )
 
@@ -16,31 +13,28 @@ import (
 const cacheDirName = "kas-compile-cache"
 
 // CompileCacheDir makes the folder for Node.js's compile cache in stateDir, an absolute path, and returns it for
-// [Config.CompileCache]. Node.js runs the compiled code it finds there, so stateDir must be a folder only your app's
-// account can write, never a shared one such as /tmp. A folder that is a link, belongs to another account or can be
-// written by one is an error, and the cache then stays off.
+// [Config.CompileCache]. Node.js runs the compiled code it finds there, so nobody but your app's account may be able to
+// write stateDir or a folder above it: never use a shared one such as /tmp. A folder that is a link, belongs to another
+// account or can be reached by one, through an access-control list too, is an error, and the cache then stays off.
 func CompileCacheDir(stateDir string) (string, error) {
 	if !filepath.IsAbs(stateDir) {
 		return "", pathless.Error("the state directory is not absolute", nil)
 	}
 	dir := filepath.Join(stateDir, cacheDirName)
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", pathless.Error("cannot make the compile cache folder", err)
+	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
+		return "", pathless.Error("cannot make a compile cache folder of this account's own", err)
 	}
-	if !isPrivateDir(dir, os.Geteuid()) {
+	if !isPrivateDir(dir) {
 		return "", pathless.Error(notPrivate, nil)
 	}
 	return dir, nil
 }
 
-const notPrivate = "the compile cache folder is not one only this account can write"
+const notPrivate = "the compile cache folder is not one only this account can reach"
 
-func isPrivateDir(dir string, euid int) bool {
-	var st syscall.Stat_t
-	if syscall.Lstat(dir, &st) != nil {
-		return false
-	}
-	return st.Mode&syscall.S_IFMT == syscall.S_IFDIR && int(st.Uid) == euid && st.Mode&0o022 == 0
+func isPrivateDir(dir string) bool {
+	reach, err := filesafe.CheckDataDir(dir)
+	return err == nil && reach == nil
 }
 
 // cacheRecord is a global the engine reads at its start, to log whether its compile cache is on.
@@ -53,7 +47,7 @@ func cachePreload(dir string) string {
 	src := `const rec = {kind: "unavailable"};`
 	switch {
 	case dir == "":
-	case !isPrivateDir(dir, os.Geteuid()):
+	case !isPrivateDir(dir):
 		src = `const rec = {kind: "failed", reason: "` + notPrivate + `"};`
 	default:
 		// base64 has no quote, so no folder name can end the string.

@@ -1,7 +1,6 @@
 package launch_test
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -18,29 +17,25 @@ func Example() {
 	}
 
 	const kiro = "/usr/local/bin/kiro-cli"
+	self, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
 	program, err := os.Open(kiro)
 	if err != nil {
 		log.Fatal(err)
 	}
 	hash, err := launch.NodeHash(program)
 	_ = program.Close()
-	if err != nil {
-		log.Fatal(err)
-	}
-	self, err := os.Executable()
-	if err != nil {
-		log.Fatal(err)
-	}
 	cmd := exec.Command(kiro, "acp")
 	cmd.Env = os.Environ()
-	overlay, err := launch.Config{NodeHash: hash, HeapMiB: 2048}.Overlay(cmd.Env, self)
-	switch {
-	case errors.Is(err, launch.ErrOverridden):
-		log.Print(err)
-	case err != nil:
-		log.Fatal(err)
+	if err == nil {
+		overlay, overlayErr := launch.Config{NodeHash: hash, HeapMiB: 2048}.Overlay(cmd.Env, self)
+		cmd.Env, err = append(cmd.Env, overlay...), overlayErr
 	}
-	cmd.Env = append(cmd.Env, overlay...)
+	if err != nil {
+		log.Print("kiro-cli starts without the launcher: ", err)
+	}
 	if err := cmd.Run(); err != nil {
 		log.Fatal(err)
 	}

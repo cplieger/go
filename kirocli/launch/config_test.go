@@ -46,6 +46,13 @@ func TestOverlay_LeavesAPersonsChoiceAlone(t *testing.T) {
 	}
 }
 
+func TestOverlay_AClearedVariableIsNobodysChoice(t *testing.T) {
+	environ := []string{"KIRO_KAS_NODE_PATH=/opt/node", "KIRO_KAS_SERVER_PATH=/opt/server.js", "KIRO_KAS_NODE_PATH=", "KIRO_KAS_SERVER_PATH="}
+	if _, err := (Config{NodeHash: testHash}).Overlay(environ, "/app/launcher"); err != nil {
+		t.Errorf("Overlay = %v, want nil: the last value counts, and it is empty", err)
+	}
+}
+
 func TestOverlay_RefusesWhatTheLauncherCouldNotUse(t *testing.T) {
 	for name, tc := range map[string]struct {
 		launcher string

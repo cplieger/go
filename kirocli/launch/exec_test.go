@@ -31,11 +31,15 @@ func TestEngine(t *testing.T) {
 	if !ok || node != entryNode || server != entryServer {
 		t.Errorf("Engine = %q, %q, %v; want %q, %q, true", node, server, ok, entryNode, entryServer)
 	}
+	linked := "/data/link/../3.14.0-0a1b/"
+	if node, _, _ := Engine([]string{"/app/launcher", linked + EngineRel}); node != linked+"node" {
+		t.Errorf("Engine = %q, want %q, the folder as kiro-cli names it", node, linked+"node")
+	}
 	for name, args := range map[string][]string{
 		"no arguments":           nil,
 		"no engine":              {"/app/launcher", "--transport=stdio"},
 		"another script":         {"/app/launcher", "/opt/acp-server.js"},
-		"a relative path":        {"/app/launcher", EngineRel},
+		"a relative path":        {"/app/launcher", "3.14.0-0a1b/" + EngineRel},
 		"its own path names one": {entryServer},
 		// kiro-cli's layout without a folder for each version, where it leaves its node out.
 		"the data folder": {"/app/launcher", "/data/kas/3.14.0-0a1b/node_modules/@kiro/agent/dist/server/acp-server.js"},

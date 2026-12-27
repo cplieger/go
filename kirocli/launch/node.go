@@ -6,8 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -28,8 +28,8 @@ var measuredFlags = map[string][]string{
 // Node.js 24 and later refuse --experimental-async-context-frame.
 func Flags(nodeVersion string) []string { return slices.Clone(measuredFlags[nodeVersion]) }
 
-// nodeVersionBudget bounds `node --version`, which answers in about 10 ms.
-const nodeVersionBudget = 10 * time.Second
+// nodeVersionBudget bounds `node --version`, which answers in about 10 ms. A var for tests.
+var nodeVersionBudget = 10 * time.Second
 
 // checkNode returns the flags for node when its file has the wanted hash and its version was measured.
 func checkNode(node, wantHash string) ([]string, Fallback) {
@@ -46,7 +46,8 @@ func checkNode(node, wantHash string) ([]string, Fallback) {
 	}
 	flags := Flags(version)
 	if flags == nil {
-		return nil, Fallback{NodeVersion, fmt.Sprintf("the flags were not measured on node %q", version)}
+		measured := strings.Join(slices.Sorted(maps.Keys(measuredFlags)), ", ")
+		return nil, Fallback{NodeVersion, "node is " + version + ", and the flags were measured on " + measured}
 	}
 	return flags, Fallback{}
 }
@@ -74,7 +75,11 @@ func nodeVersion(node string) (string, error) {
 	if err != nil {
 		return "", pathless.Error("kiro-cli's node does not tell its version", err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	version := strings.TrimSpace(string(out))
+	if number, ok := strings.CutPrefix(version, "v"); !ok || strings.Trim(number, "0123456789.") != "" {
+		return "", pathless.Error("kiro-cli's node does not tell its version", nil)
+	}
+	return version, nil
 }
 
 const hashLen = sha256.Size * 2

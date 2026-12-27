@@ -29,7 +29,8 @@ type Config struct {
 	NodeHash string `json:"node_hash"`
 	// CompileCache is a folder [CompileCacheDir] made. Empty leaves Node.js's compile cache off.
 	CompileCache string `json:"compile_cache,omitempty"`
-	// HeapMiB limits the JavaScript heap. Zero leaves Node.js's own limit.
+	// HeapMiB limits the JavaScript heap. Zero leaves Node.js's own limit. It holds without the flags too, but not
+	// when the launcher cannot read this Config. A --max-old-space-size-percentage in NODE_OPTIONS outranks it.
 	HeapMiB int `json:"heap_mib,omitempty"`
 }
 
@@ -37,8 +38,8 @@ type Config struct {
 // absolute path of a program that calls [Exec]. It returns [ErrOverridden] when environ sets KIRO_KAS_NODE_PATH or
 // KIRO_KAS_SERVER_PATH to anything but an empty value, because somebody else then decides which engine runs.
 func (c Config) Overlay(environ []string, launcher string) ([]string, error) {
-	for _, kv := range environ {
-		if name, value, _ := strings.Cut(kv, "="); value != "" && (name == nodePathVar || name == serverPathVar) {
+	for _, name := range []string{nodePathVar, serverPathVar} {
+		if value(environ, name) != "" {
 			return nil, fmt.Errorf("%w: %s is set", ErrOverridden, name)
 		}
 	}
@@ -69,23 +70,23 @@ func (c Config) check() error {
 
 // Requested reports whether environ is what kiro-cli hands a launcher. Every program kiro-cli starts inherits it, so
 // check the names your program answers to as a helper first.
-func Requested(environ []string) bool { return configValue(environ) != "" }
+func Requested(environ []string) bool { return value(environ, configVar) != "" }
 
-// configValue takes the last value, the one os/exec keeps of a repeated variable.
-func configValue(environ []string) string {
-	value := ""
+// value is the last one environ holds for name, the one os/exec keeps of a repeated variable.
+func value(environ []string, name string) string {
+	last := ""
 	for _, kv := range environ {
-		if v, ok := strings.CutPrefix(kv, configVar+"="); ok {
-			value = v
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			last = v
 		}
 	}
-	return value
+	return last
 }
 
 // readConfig refuses a member it does not know: an app's update can put a newer launcher, or an older one, behind a
 // variable set before it.
 func readConfig(environ []string) (c Config, ok bool) {
-	dec := json.NewDecoder(strings.NewReader(configValue(environ)))
+	dec := json.NewDecoder(strings.NewReader(value(environ, configVar)))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&c) != nil || c.check() != nil {
 		return Config{}, false
