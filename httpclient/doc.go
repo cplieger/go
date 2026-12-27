@@ -4,7 +4,7 @@
 // custom-CA TLS transports with their CA-file read, and redirect
 // allowlists. They live together because they compose into one
 // [net/http.Client]. The revalidation cache that composes with them is the
-// httpcache module (github.com/cplieger/go/httpcache).
+// httpcache module (github.com/cplieger/go/httpcache/v2).
 //
 // # Retry doors
 //

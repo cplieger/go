@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -173,7 +172,7 @@ func checkStructDecode(t *testing.T, body []byte) {
 			t.Fatalf("DecodeJSONInto into a struct err = %v but jsonx.Unmarshal accepts it (body=%q)", err, body)
 		}
 	default:
-		want, offset, known := oracleRefusal(oracle, reflect.TypeFor[fuzzForm]())
+		want, offset, known := oracleRefusal(oracle)
 		if !known {
 			t.Fatalf("jsonx.Unmarshal = %v (%T), a class this oracle does not name (body=%q)", oracle, oracle, body)
 		}
@@ -184,34 +183,24 @@ func checkStructDecode(t *testing.T, body []byte) {
 	}
 }
 
-// oracleRefusal names oracle, jsonx's refusal of a body into a dst, with the
-// offset jsonx placed it at.
-func oracleRefusal(oracle error, dst reflect.Type) (httpserver.DecodeRefusalReason, int, bool) {
-	if _, ok := errors.AsType[*jsonx.ValueError](oracle); ok {
-		if f, ok := jsonx.Fault(oracle, dst); ok {
-			return httpserver.DecodeValueRefused, int(f.Offset), true
-		}
-		return httpserver.DecodeValueRefused, -1, true
-	}
-	if le, ok := errors.AsType[*jsonx.LimitError](oracle); ok {
-		return httpserver.DecodeOverLimit, le.Offset, le.Kind == jsonx.KindDepth || le.Kind == jsonx.KindElements
-	}
-	oe, ok := errors.AsType[*jsonx.OffsetError](oracle)
+// oracleRefusal names oracle, jsonx's refusal of a body, with the offset jsonx
+// placed it at.
+func oracleRefusal(oracle error) (httpserver.DecodeRefusalReason, int, bool) {
+	refused, ok := errors.AsType[*jsonx.Error](oracle)
 	if !ok {
 		return 0, 0, false
 	}
-	for sentinel, reason := range map[error]httpserver.DecodeRefusalReason{
-		jsonx.ErrMalformed:    httpserver.DecodeMalformed,
-		jsonx.ErrInvalidUTF8:  httpserver.DecodeInvalidText,
-		jsonx.ErrDuplicateKey: httpserver.DecodeRepeatedMember,
-		jsonx.ErrUnknownField: httpserver.DecodeUnknownMember,
-		jsonx.ErrTrailingData: httpserver.DecodeTrailingData,
-	} {
-		if errors.Is(oe, sentinel) {
-			return reason, oe.Offset, true
-		}
-	}
-	return 0, 0, false
+	reason, known := map[jsonx.Kind]httpserver.DecodeRefusalReason{
+		jsonx.Malformed:       httpserver.DecodeMalformed,
+		jsonx.InvalidUTF8:     httpserver.DecodeInvalidText,
+		jsonx.DuplicateName:   httpserver.DecodeRepeatedMember,
+		jsonx.UnknownField:    httpserver.DecodeUnknownMember,
+		jsonx.TrailingData:    httpserver.DecodeTrailingData,
+		jsonx.TooManyElements: httpserver.DecodeOverLimit,
+		jsonx.TooDeep:         httpserver.DecodeOverLimit,
+		jsonx.WrongType:       httpserver.DecodeValueRefused,
+	}[refused.Kind]
+	return reason, int(refused.Offset), known
 }
 
 // isDocumentedDecodeError reports whether err is one of the classes
