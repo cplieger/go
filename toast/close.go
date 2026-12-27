@@ -40,6 +40,10 @@ func (s *Service) Close(txn Txn, subject string, cause Cause) error {
 	for i := range rows {
 		row := &rows[i]
 		switch {
+		case stillOwed(row):
+			if err := s.expirePending(tx, row.ID); err != nil {
+				return err
+			}
 		case row.State != Open:
 		case row.Locked && cause == Muted:
 			s.refused(callClose, codeLocked)

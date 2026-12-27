@@ -201,8 +201,8 @@ func (*decider) each(read func() ([]ToastRow, error), act func(*ToastRow) error)
 // decide writes the push decision of a row that is undecided or whose time
 // has come: a locked row sends now; a row whose browser switch is off pushes
 // nothing; a row whose receiver has a page open is offered to it first; any
-// other sends. A row its kind's Hold held is written anew, so the pages hear
-// that they may pop it.
+// other sends. PutToast at a hold's end tells the pages, which PutPush does
+// not.
 func (d *decider) decide(row *ToastRow) error {
 	k, ok := d.s.kinds.byName[row.Kind]
 	if !ok {
@@ -225,9 +225,6 @@ func (d *decider) decide(row *ToastRow) error {
 	default:
 		push, err = d.deliver(row, k, p)
 	}
-	if err == nil {
-		err = d.waiting(row, push)
-	}
 	switch {
 	case err != nil:
 		return err
@@ -236,33 +233,6 @@ func (d *decider) decide(row *ToastRow) error {
 		return d.tx.PutToast(*row)
 	}
 	return d.putPush(row.ID, push)
-}
-
-// waiting settles what an earlier decision on row left pending, such as a
-// retry: a row offered again holds it back until the offer's end, and one
-// that sends nothing now ends it.
-func (d *decider) waiting(row *ToastRow, push Push) error {
-	switch push.State {
-	case PushOffered:
-	case PushNone, PushCapped:
-		return d.s.expirePending(d.tx, row.ID)
-	case PushNew, PushHeld, PushSent:
-		return nil
-	}
-	ds, err := d.tx.DeliveriesOf(row.ID)
-	if err != nil {
-		return err
-	}
-	for i := range ds {
-		if ds[i].State != DeliveryPending || !ds[i].NextAt.Before(push.HoldUntil) {
-			continue
-		}
-		ds[i].NextAt = push.HoldUntil
-		if err := d.tx.PutDelivery(ds[i]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (d *decider) person(account string) (*person, error) {

@@ -203,14 +203,15 @@ func (s *Service) applyTo(tx Tx, row *ToastRow, old, updated *person) error {
 	return nil
 }
 
-// cancelPush cancels an open row's pushes not yet sent.
+// cancelPush cancels an open row's pushes not yet sent. A held row keeps its
+// hold, whose end the pages wait for, and is decided then.
 func (s *Service) cancelPush(tx Tx, row *ToastRow) error {
 	switch row.Push.State {
-	case PushNew, PushHeld, PushCapped, PushOffered:
+	case PushNew, PushCapped, PushOffered:
 		if err := tx.PutPush(row.ID, Push{State: PushNone}); err != nil {
 			return err
 		}
-	case PushNone, PushSent:
+	case PushNone, PushHeld, PushSent:
 	}
 	return s.expirePending(tx, row.ID)
 }

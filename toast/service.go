@@ -101,7 +101,7 @@ type beat = testhook.Beat
 
 // Service is one app's toast domain. Its methods are safe for concurrent use.
 type Service struct {
-	started time.Time // the process start, for starting
+	started time.Time // the process start; mu guards it
 	clock   clock.Clock
 	// newSender builds the push sender over one key pair: webpush.New in
 	// production, toasttest's sender under testhook.
@@ -125,7 +125,7 @@ type Service struct {
 	keyRetry   keyRetry   // owned by the goroutine that opens the key
 	sendWords  sendWords
 	sendHold   sendBackoff
-	mu         sync.Mutex // guards onChange and running
+	mu         sync.Mutex // guards onChange, running and started
 	running    bool
 	ready      atomic.Bool
 }

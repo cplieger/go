@@ -94,7 +94,7 @@ func (s *Service) Shown(ctx context.Context, p Principal, shown []Shown) error {
 			if err != nil {
 				return err
 			}
-			if _, ok := s.readable(ctx, p, &row); !found || !ok || row.Rev != one.Rev || !takesBack(&row) {
+			if _, ok := s.readable(ctx, p, &row); !found || !ok || row.Locked || row.Rev != one.Rev {
 				continue
 			}
 			if err := s.cancelPush(tx, &row); err != nil {
@@ -105,12 +105,8 @@ func (s *Service) Shown(ctx context.Context, p Principal, shown []Shown) error {
 	})
 }
 
-// takesBack reports whether a page's word that it showed row ends row's
-// push. A closed row has none waiting, but for a locked one's.
-func takesBack(row *ToastRow) bool { return !row.Locked && row.Push.State != PushHeld }
-
 // uncounted logs once that a page says what it showed in an app that never
-// called PageOpen, where every toast goes to the browser at once.
+// called PageOpen, where no toast waits for a page.
 func (s *Service) uncounted() {
 	s.pages.mu.Lock()
 	counted := s.pages.counted
@@ -122,7 +118,14 @@ func (s *Service) uncounted() {
 
 // starting reports whether the process is so young that its pages may not
 // have come back yet.
-func (s *Service) starting(now time.Time) bool { return now.Before(s.started.Add(pageLinger)) }
+func (s *Service) starting(now time.Time) bool { return now.Before(s.startUntil()) }
+
+// startUntil is the end of the process's first pageLinger.
+func (s *Service) startUntil() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.started.Add(pageLinger)
+}
 
 // pageOpen reports whether account has a page open, or may have one.
 func (s *Service) pageOpen(account string, now time.Time) bool {
@@ -132,7 +135,7 @@ func (s *Service) pageOpen(account string, now time.Time) bool {
 // actsAt is when the loop acts on a held or offered row: its own time, and
 // no sooner than pageLinger after the process start.
 func (s *Service) actsAt(p Push) time.Time {
-	if floor := s.started.Add(pageLinger); floor.After(p.HoldUntil) {
+	if floor := s.startUntil(); floor.After(p.HoldUntil) {
 		return floor
 	}
 	return p.HoldUntil

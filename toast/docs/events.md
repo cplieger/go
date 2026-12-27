@@ -28,7 +28,7 @@ No line holds a toast's facts, a push endpoint or part of one, a push service's 
 | `toast.calendar.failing` | warn | `code` | The calendar pass, which settles fold windows, the cap's hourly fold and digests once a minute, started failing. The code is `store` |
 | `toast.calendar.working` | info | `duration_seconds` | A calendar pass succeeded again |
 | `toast.store.missing` | error | `toast_id` | The store answered that a toast row the loop had just read does not exist, which is a bug in the store, once |
-| `toast.page.uncounted` | error | | A page said what it showed in an app that never called `PageOpen`, so every push goes out at once, once |
+| `toast.page.uncounted` | error | | A page said what it showed in an app that never called `PageOpen`, so no toast waits for a page, once |
 | `toast.payload.oversize` | error | `kind` | A push payload stayed over the push library's limit after every cut, or the push service answered `413`, once per kind. Nothing is sent |
 | `toast.send.refused` | error | `code` | The push library refused a message toast built, which is a bug in toast, once per code. The codes are `ttl_invalid`, `topic_invalid` and `urgency_invalid` |
 | `toast.row.undecodable` | error | `kind` | A stored toast row names a kind the table does not declare, once per kind. toast closes the row as expired |

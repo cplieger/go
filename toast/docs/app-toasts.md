@@ -154,7 +154,7 @@ err := svc.Shown(ctx, principal, []toast.Shown{{ID: id, Rev: rev}})
 
 - With no page of the person open, a toast goes to their browser at once. With one open, it waits ten seconds for `Shown` and goes if none comes. A page counts as open for ten more seconds after its end, and every page for the first ten seconds of the process, so a reload or an update of your app pushes nothing the person is about to see.
 - `Shown` takes back only what has not gone out, and leaves the toast open. `MarkSeen` and `Dismiss` close it.
-- Call `PageOpen` for a session and never for an API key. An app that takes `Shown` and never calls `PageOpen` logs `toast.page.uncounted` once, because every push then goes out at once.
+- Call `PageOpen` for a session and never for an API key. An app that takes `Shown` and never calls `PageOpen` logs `toast.page.uncounted` once, because no toast then waits for a page.
 - A page lists a toast whose `Push` is `PushHeld` and pops it only when its hold ends. It then has a new `Rev`, and `OnChange` names the person.
 - A `LockedBoth` toast waits for no page. It goes out even when the person dismisses it elsewhere before its next try, so nobody who holds one of their sessions can stop a notice about it.
 

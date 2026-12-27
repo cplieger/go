@@ -13,8 +13,12 @@ import (
 	"github.com/cplieger/go/webpush"
 )
 
-// sendTimeout bounds one send, and a shutdown's wait for one in flight.
-const sendTimeout = 10 * time.Second
+// sendTimeout bounds one send, and recordTimeout the write of its answer:
+// together a shutdown's wait for one in flight.
+const (
+	sendTimeout   = 10 * time.Second
+	recordTimeout = 5 * time.Second
+)
 
 // deliveryKey names one delivery.
 type deliveryKey struct{ toast, subscription string }
@@ -100,19 +104,20 @@ type attempt struct {
 	row      ToastRow
 }
 
-// sendDelivery makes one attempt of d: a View builds its message, an Update
-// runs the send-time checks and admits it, the send goes through the push
-// host's gate, and a last Update records the answer. A shutdown lets an
-// attempt it started finish within sendTimeout.
+// sendDelivery makes one attempt of d: a View builds its message; then, in
+// its push host's gate, an Update runs the send-time checks (clear) right
+// before the send; and a last Update records the answer. A shutdown ends it
+// at any wait before the send, with d still pending, and lets a send it
+// started finish and be recorded.
 func (s *Service) sendDelivery(ctx context.Context, d *DeliveryRow) error {
+	err := s.trySend(ctx, d)
 	if ctx.Err() != nil {
-		return nil //nolint:nilerr // a shutdown leaves the delivery pending, resumed at the next start
+		return nil //nolint:nilerr // the delivery stays pending, resumed at the next start
 	}
-	ctx = context.WithoutCancel(ctx)
-	caught, _, err := s.caughtUp(ctx)
-	if err != nil || !caught {
-		return err
-	}
+	return err
+}
+
+func (s *Service) trySend(ctx context.Context, d *DeliveryRow) error {
 	var b *built
 	if err := s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
 		b, txErr = s.buildSend(ctx, tx, d)
@@ -120,23 +125,67 @@ func (s *Service) sendDelivery(ctx context.Context, d *DeliveryRow) error {
 	}); err != nil {
 		return err
 	}
-	a := &attempt{}
-	admitted := false
-	if err := s.cfg.Store.Update(ctx, func(tx Tx) (txErr error) {
-		a.outcomes = nil
-		admitted, txErr = s.admitSend(ctx, tx, d, a, b)
-		return txErr
-	}); err != nil {
+	if b == nil { // the checks say why, and settle it
+		_, err := s.clear(ctx, d, nil, nil)
 		return err
 	}
-	s.countOutcomes(a)
-	if !admitted {
-		return nil
+	var (
+		a        *attempt
+		admitErr error
+		res      webpush.Result
+		sendErr  error
+	)
+	gateErr := s.inGate(ctx, b.host, func(ctx context.Context) error {
+		if a, admitErr = s.clear(ctx, d, b, nil); a == nil {
+			return errAnswered
+		}
+		res, sendErr = send(ctx, a)
+		return gateAnswer(&res, sendErr)
+	})
+	switch {
+	case a != nil:
+		return s.recorded(ctx, a, &res, sendErr)
+	case admitErr != nil || errors.Is(gateErr, errAnswered):
+		return admitErr
 	}
-	res, sendErr := s.push(ctx, a)
+	_, err := s.clear(ctx, d, b, func(tx Tx, a *attempt) error { return s.record(ctx, tx, a, &res, gateErr) })
+	return err
+}
+
+// clear runs the send-time checks on d in one Update, once toast has read
+// the app's log to its end, and answers the attempt they let send, nil for
+// none. A then that is set runs in the same Update on an admitted attempt.
+func (s *Service) clear(ctx context.Context, d *DeliveryRow, b *built, then func(Tx, *attempt) error) (*attempt, error) {
+	if caught, _, err := s.caughtUp(ctx); err != nil || !caught {
+		return nil, err
+	}
+	var (
+		a  *attempt
+		ok bool
+	)
+	if err := s.cfg.Store.Update(ctx, func(tx Tx) (err error) {
+		a = &attempt{}
+		if ok, err = s.admitSend(ctx, tx, d, a, b); ok && err == nil && then != nil {
+			err = then(tx, a)
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s.countOutcomes(a)
+	if !ok {
+		return nil, nil
+	}
+	return a, nil
+}
+
+// recorded writes what a's send answered, which a shutdown no longer cuts.
+func (s *Service) recorded(ctx context.Context, a *attempt, res *webpush.Result, sendErr error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
 	if err := s.cfg.Store.Update(ctx, func(tx Tx) error {
 		a.outcomes = nil
-		return s.record(ctx, tx, a, &res, sendErr)
+		return s.record(ctx, tx, a, res, sendErr)
 	}); err != nil {
 		return err
 	}
@@ -152,43 +201,41 @@ func (s *Service) countOutcomes(a *attempt) {
 	a.outcomes = nil
 }
 
-// push sends a through its host's gate. A throttle answer with a
-// Retry-After is the gate's hold; every other answer comes back as is.
-func (s *Service) push(ctx context.Context, a *attempt) (webpush.Result, error) {
-	b, err := s.gate(ctx, a.host)
+// inGate runs fn in host's gate.
+func (s *Service) inGate(ctx context.Context, host string, fn func(context.Context) error) error {
+	b, err := s.gate(ctx, host)
 	if err != nil {
-		return webpush.Result{}, err
+		return err
 	}
-	var res webpush.Result
-	err = b.Call(ctx, callgate.Background, func(ctx context.Context) error {
-		ctx, cancel := context.WithTimeout(ctx, sendTimeout)
-		defer cancel()
-		sub := webpush.Subscription{Endpoint: a.sub.Endpoint, P256dh: a.sub.P256dh, Auth: a.sub.Auth}
-		var sendErr error
-		res, sendErr = a.sender.Send(ctx, sub, a.msg)
-		switch {
-		case sendErr != nil:
-			return sendErr
-		case res.RetryAfter > 0 && (res.Outcome == webpush.Limited || res.Outcome == webpush.Unavailable):
-			return &throttled{retryAfter: res.RetryAfter, status: res.Status}
-		case res.Outcome != webpush.Accepted:
-			return errAnswered
-		}
-		return nil
-	})
-	if errors.Is(err, errAnswered) {
-		err = nil
-	} else if _, ok := errors.AsType[*throttled](err); ok {
-		err = nil
+	return b.Call(ctx, callgate.Background, fn)
+}
+
+// send makes a's one request, which a shutdown no longer cuts.
+func send(ctx context.Context, a *attempt) (webpush.Result, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
+	defer cancel()
+	return a.sender.Send(ctx, webpush.Subscription{Endpoint: a.sub.Endpoint, P256dh: a.sub.P256dh, Auth: a.sub.Auth}, a.msg)
+}
+
+// gateAnswer is what a send teaches its host's gate: a throttle answer with
+// a Retry-After holds it.
+func gateAnswer(res *webpush.Result, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case res.RetryAfter > 0 && (res.Outcome == webpush.Limited || res.Outcome == webpush.Unavailable):
+		return &throttled{retryAfter: res.RetryAfter, status: res.Status}
+	case res.Outcome != webpush.Accepted:
+		return errAnswered
 	}
-	return res, err
+	return nil
 }
 
 // admitSend runs the send-time checks on d in tx and reports whether a may
 // send, false when a check settled or held it: the delivery still pending
 // and due, then its stored rows (stored), the TTL left, the grant live or
-// owed, the receiver's read, and for an unlocked kind Active and Muted, then
-// takeBuilt.
+// owed, the receiver's read, and for an unlocked kind the decision to push
+// its newest words, Active and Muted, then takeBuilt.
 func (s *Service) admitSend(ctx context.Context, tx Tx, d *DeliveryRow, a *attempt, b *built) (bool, error) {
 	now := s.clock.Now()
 	ds, err := tx.DeliveriesOf(d.ToastID)
@@ -208,15 +255,42 @@ func (s *Service) admitSend(ctx context.Context, tx Tx, d *DeliveryRow, a *attem
 	switch {
 	case !left, !eligible(&a.sub, &a.row):
 		return false, s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
-	case !s.authorized(ctx, Principal{Account: a.row.Receiver}, &a.row):
+	case !s.mayTell(ctx, a):
 		return false, s.settleDelivery(tx, a, DeliveryExpired, outcomeUnauthorized)
 	}
 	if !a.row.Locked {
+		if a.row.Push.State != PushSent {
+			return false, s.notNow(tx, a)
+		}
 		if done, err := s.appChecks(ctx, tx, a); done || err != nil {
 			return false, err
 		}
 	}
 	return s.takeBuilt(ctx, tx, a, b, ttl)
+}
+
+// mayTell is a's read check for its receiver now. A LockedBoth kind for the
+// account's holder needs none: it is about that account, which the app may no
+// longer know, as after its deletion.
+func (s *Service) mayTell(ctx context.Context, a *attempt) bool {
+	return a.row.Locked && a.kind.Receivers == RuleHolder ||
+		s.authorized(ctx, Principal{Account: a.row.Receiver}, &a.row)
+}
+
+// notNow keeps back a retry of older words while the newest are undecided: an
+// undecided row's until the next pass, which decides before it hands any
+// off, a held or offered one's until its time. It ends the retry of a row
+// that pushes nothing now.
+func (s *Service) notNow(tx Tx, a *attempt) error {
+	switch a.row.Push.State {
+	case PushNew:
+		return nil
+	case PushHeld, PushOffered:
+		a.delivery.NextAt = s.actsAt(a.row.Push)
+		return s.putPending(tx, a, "")
+	case PushNone, PushSent, PushCapped:
+	}
+	return s.settleDelivery(tx, a, DeliveryExpired, outcomeExpired)
 }
 
 // takeBuilt gives a b's message with the TTL left, when b was built from
@@ -290,6 +364,7 @@ func (s *Service) appChecks(ctx context.Context, tx Tx, a *attempt) (done bool, 
 // built is a delivery's message as buildSend built it in a View, with the
 // rows it was built from.
 type built struct {
+	host                       string // the push host, whose gate the send waits at
 	binding, endpoint, lang    string
 	origin, topic              string
 	urgency                    webpush.Urgency
@@ -345,7 +420,7 @@ func (s *Service) buildSend(ctx context.Context, tx Tx, d *DeliveryRow) (*built,
 		return nil, err
 	}
 	b := &built{
-		rev: row.Rev, binding: sub.Binding, endpoint: sub.Endpoint,
+		host: ep.Host, rev: row.Rev, binding: sub.Binding, endpoint: sub.Endpoint,
 		lang: sub.Lang, origin: sub.Origin, private: sub.Private, replace: cur.Replace, urgency: k.Level.urgency(),
 	}
 	if isGatherer(k) {

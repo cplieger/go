@@ -275,6 +275,21 @@ func TestHoldThenOffer(t *testing.T) {
 	}
 }
 
+func TestHoldOutlastsTheSwitch(t *testing.T) {
+	r, f, _ := newPushRig(t)
+	r.sync(testdata.KindItemStalled)
+	r.sync(testdata.KindItemStalled, itemStalled("item:1", "import"))
+	r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemStalled: {InApp: true}}))
+	held := shown(r, "item:1")
+	if got := r.pushState("item:1"); got != toast.PushHeld {
+		t.Fatalf("push once the browser is off = %v, want held for the pages", got)
+	}
+	r.h.Advance(10 * time.Minute)
+	if told := shown(r, "item:1"); told.Rev <= held.Rev || r.pushState("item:1") != toast.PushNone || sent(f) != 0 {
+		t.Errorf("at the hold's end: Rev %d after %d, push %v, %d pushes; want a newer Rev and none", told.Rev, held.Rev, r.pushState("item:1"), sent(f))
+	}
+}
+
 // TestOfferOverARetry holds a retry of an older text back while the newer
 // one is offered to a page.
 func TestOfferOverARetry(t *testing.T) {
@@ -309,6 +324,20 @@ func TestOfferOverARetry(t *testing.T) {
 			t.Errorf("pushes = %d, deliveries = %+v; want the retry expired unsent", sent(f), ds)
 		}
 	})
+	t.Run("a new process holds it back for its first 10 seconds too", func(t *testing.T) {
+		r, _ := setup(t)
+		f2 := &FakeSender{}
+		r.restart(WithSender(f2))
+		r.readyAt(5)
+		r.h.Advance(9 * time.Second)
+		if n := sent(f2); n != 0 {
+			t.Errorf("pushes 9 seconds into the new process = %d, want 0", n)
+		}
+		r.h.Advance(time.Second)
+		if n := sent(f2); n != 1 {
+			t.Errorf("pushes 10 seconds into the new process = %d, want 1", n)
+		}
+	})
 	t.Run("the cap keeps the newer text: the older one's retry ends", func(t *testing.T) {
 		f := &FakeSender{}
 		f.Answer(http.StatusServiceUnavailable, 0)
@@ -320,6 +349,20 @@ func TestOfferOverARetry(t *testing.T) {
 		r.h.Advance(time.Minute)
 		if n := sent(f); n != 20 || r.pushState("item:0") != toast.PushCapped {
 			t.Errorf("pushes = %d with item:0 %v, want the 20 first attempts and item:0 capped", n, r.pushState("item:0"))
+		}
+	})
+	t.Run("an offer that a replacement comes due in keeps it a replacement", func(t *testing.T) {
+		r, f, _ := newPushRig(t)
+		r.raise(itemFailed("item:1"))
+		r.raise(itemFailed("item:1"))
+		r.h.OpenPage(alice)
+		r.h.Advance(115 * time.Second)
+		r.raise(itemFailed("item:1"))
+		r.h.Advance(5 * time.Second)
+		r.h.Advance(5 * time.Second)
+		got := f.Sent()
+		if len(got) != 2 || notification(t, got[1])["silent"] != true {
+			t.Errorf("pushes = %+v, want the second silent, as it replaces the first", got)
 		}
 	})
 	t.Run("an offer brings no replacement forward", func(t *testing.T) {
@@ -404,6 +447,29 @@ func TestLockedKnowsNoPage(t *testing.T) {
 		closes, _ := cp(t, got[len(got)-1])["closes"].([]any)
 		if first, _ := append(closes, nil)[0].([]any); len(closes) != 1 || first[0] != item {
 			t.Errorf("the next push closes %v, want the other toast alone", closes)
+		}
+	})
+	t.Run("dismissed and then closed by the app it does not", func(t *testing.T) {
+		f := &FakeSender{}
+		f.Answer(http.StatusServiceUnavailable, 0)
+		r, _, _ := newPushRig(t, WithSender(f))
+		r.raise(password("acc:1"))
+		if err := r.svc.Dismiss(t.Context(), testdata.Session(alice), shown(r, "acc:1").ID); err != nil {
+			t.Fatalf("Dismiss: %v", err)
+		}
+		r.closeSubject("acc:1", toast.Resolved)
+		r.h.Advance(time.Minute)
+		if n := sent(f); n != 1 {
+			t.Errorf("pushes = %d, want the first attempt alone", n)
+		}
+	})
+	t.Run("an account the app no longer knows still gets it", func(t *testing.T) {
+		rights := testdata.NewRights()
+		r, f, _ := newPushRig(t, WithConfig(func(cfg *toast.Config) { cfg.Authorize = rights.Authorize }))
+		rights.Demote(alice)
+		r.raise(password("acc:1"), itemFailed("item:1"))
+		if n := sent(f); n != 1 {
+			t.Errorf("pushes = %d, want the notice about the account alone", n)
 		}
 	})
 	t.Run("closed by the app it does not", func(t *testing.T) {
