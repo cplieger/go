@@ -113,6 +113,21 @@ func TestClassifyBindHost(t *testing.T) {
 	}
 }
 
+func TestExposedBind(t *testing.T) {
+	t.Parallel()
+	for addr, want := range map[string]bool{
+		"127.0.0.1:8080": false, "localhost:8080": false, "LOCALHOST:80": false, "[::1]:8080": false, "127.0.0.2:0": false,
+		"127.0.0.1": false, "localhost": false, "::1": false,
+		":8080": true, "0.0.0.0:8080": true, "[::]:8080": true, "192.0.2.10:8080": true, "app.example:8080": true,
+		"": true, "0.0.0.0": true, "8080": true, "app.example": true,
+		"127.0.0.1:80:90": true, "[::1": true, "http://127.0.0.1:8080": true, "127.0.0.1 :8080": true,
+	} {
+		if got := httpserver.ExposedBind(addr); got != want {
+			t.Errorf("ExposedBind(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}
+
 // TestBindClassString pins the log-attribute rendering, including the zero
 // value: an uninitialized BindClass must read "invalid", never a safe class.
 func TestBindClassString(t *testing.T) {

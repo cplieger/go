@@ -77,7 +77,7 @@ func TestHostSettingRefusalNamesTheSetting(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Host = "rebind.example"
 		rec := httptest.NewRecorder()
-		p.Middleware()(okHandler()).ServeHTTP(rec, req)
+		p.Middleware(nil)(okHandler()).ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", rec.Code)
 		}
