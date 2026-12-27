@@ -3,6 +3,7 @@ package sqlitestore
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -43,15 +44,13 @@ func (t *Tx) Changed(ctx context.Context, kind string, keys ...string) (uint64, 
 // as every other query of the transaction. A kind nothing was saved for is 0.
 func (t *Tx) Numbers(ctx context.Context, kinds ...string) (epoch string, n map[string]uint64, err error) {
 	n = make(map[string]uint64, len(kinds))
-	err = t.own(func() error {
+	err = t.own(func() (err error) {
 		for _, k := range kinds {
 			var v uint64
-			if err := t.c.QueryRowContext(ctx, "select coalesce(max(n), 0) from sqlitestore_numbers where kind = ?", k).Scan(&v); err != nil {
-				return err
-			}
+			err = errors.Join(err, t.c.QueryRowContext(ctx, "select coalesce(max(n), 0) from sqlitestore_numbers where kind = ?", k).Scan(&v))
 			n[k] = v
 		}
-		return nil
+		return err
 	})
 	return t.epoch, n, err
 }

@@ -152,7 +152,13 @@ func work(job, dir, ack string, from int) error {
 	if err != nil {
 		return err
 	}
-	say := func(what string, n int) { fmt.Fprintf(out, "%s %d\n", what, n) }
+	say := func(what string, n int) {
+		for range 2 { // the fault can hit this line as well
+			if _, err := fmt.Fprintf(out, "%s %d\n", what, n); err == nil {
+				return
+			}
+		}
+	}
 	ctx := context.Background()
 	v := 1
 	switch job {
@@ -189,11 +195,23 @@ func work(job, dir, ack string, from int) error {
 		}
 		return nil, err
 	}
+	if job == "restore" {
+		r := sqlitestore.Restoring{File: "app", Backup: filepath.Join(dir, "backups", "0.db")}
+		if err := sqlitestore.Restore(ctx, version(dir, 1), r); err != nil {
+			fmt.Fprintln(os.Stderr, "restore:", err)
+			if err := sqlitestore.Restore(ctx, version(dir, 1), r); err != nil {
+				return err
+			}
+		}
+	}
 	s, err := again()
 	if err != nil {
 		return err
 	}
 	say("done", 0)
+	if job == "restore" {
+		return s.Close(ctx)
+	}
 	for n := from + 1; n <= from+saves; n++ {
 		say("start", n)
 		err := saveN(s, n)
@@ -217,6 +235,17 @@ func work(job, dir, ack string, from int) error {
 			return err
 		}
 		say("saved", n)
+		if job == "backup" && n%6 == 0 {
+			d, err := s.DB("app")
+			if err != nil {
+				return err
+			}
+			if err := d.Backup(ctx, filepath.Join(dir, "backups", fmt.Sprint(n, ".db"))); err != nil {
+				fmt.Fprintln(os.Stderr, "backup:", err)
+				continue
+			}
+			say("backup", n)
+		}
 	}
 	if job == "saves" { // stopped as if killed: the log is left as it is
 		syscall.Kill(os.Getpid(), syscall.SIGKILL)
@@ -232,9 +261,10 @@ func has(s *sqlitestore.Set, n int) (there bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	return there, d.Read(context.Background(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+	err = d.Read(context.Background(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 		return tx.QueryRowContext(ctx, "select exists(select 1 from rows where n = ?)", n).Scan(&there)
 	})
+	return there, err
 }
 
 func record(t *testing.T, job, dir string, from int, inject ...string) (*recording, error) {
@@ -614,4 +644,102 @@ func failing(t *testing.T, job, fault string) {
 		}
 	}
 	t.Logf("%d runs with a failing call, %d power cuts after it", runs, all)
+}
+
+// saved makes the folder of the backups, with one of the state after n saves.
+func saved(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(dir, "backups"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := open(t, version(dir, 1))
+	if err := db(t, s, "app").Backup(t.Context(), filepath.Join(dir, "backups", "0.db")); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+}
+
+// backups says whether every backup the program had answered with yes is there
+// and holds its moment.
+func (r *recording) backups(at int, dir string) error {
+	for _, x := range r.says {
+		if x.what != "backup" || x.enter > at {
+			continue
+		}
+		top, err := os.MkdirTemp("", "backup-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(top)
+		c := version(filepath.Join(top, "sqlite-live"), 1)
+		c.Files = c.Files[1:]
+		if err := sqlitestore.Restore(context.Background(), c, sqlitestore.Restoring{File: "app", Backup: filepath.Join(dir, "backups", fmt.Sprint(x.n, ".db"))}); err != nil {
+			return fmt.Errorf("backup %d: %w", x.n, err)
+		}
+		s, err := sqlitestore.Open(context.Background(), c)
+		if err != nil {
+			return fmt.Errorf("backup %d: %w", x.n, err)
+		}
+		got, err := content(s, "app")
+		if err := errors.Join(err, s.Close(context.Background())); err != nil {
+			return fmt.Errorf("backup %d: %w", x.n, err)
+		}
+		if got != model("app", x.n) {
+			return fmt.Errorf("backup %d holds %.200s", x.n, got)
+		}
+	}
+	return nil
+}
+
+func TestPowerCut_backup(t *testing.T) {
+	needsStrace(t)
+	dir, n := grown(t)
+	saved(t, dir)
+	r, err := record(t, "backup", dir, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(at int, dir string) error {
+		return errors.Join(r.backups(at, dir), holds(r, at, 1, n, dir))
+	}
+	judge(t, r, check)
+	noticed(t, r, "copies", check)
+}
+
+func restored(r *recording, at, n int, dir string) error {
+	s, err := sqlitestore.Open(context.Background(), version(dir, 1))
+	if err != nil {
+		return err
+	}
+	defer s.Close(context.Background())
+	accounts, e1 := content(s, "accounts")
+	app, e2 := content(s, "app")
+	if err := errors.Join(e1, e2); err != nil {
+		return err
+	}
+	switch {
+	case accounts != model("accounts", n+3):
+		return fmt.Errorf("the other file holds %.200s", accounts)
+	case app == model("app", n), app == model("app", n+3) && r.told("done", at) == 0:
+		return nil
+	}
+	return fmt.Errorf("the restored file holds %.200s", app)
+}
+
+func TestPowerCut_restore(t *testing.T) {
+	needsStrace(t)
+	dir, n := grown(t)
+	saved(t, dir)
+	s := open(t, version(dir, 1))
+	for i := n + 1; i <= n+3; i++ {
+		if err := saveN(s, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed(t, s)
+	r, err := record(t, "restore", dir, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	judge(t, r, func(at int, dir string) error { return restored(r, at, n, dir) })
 }

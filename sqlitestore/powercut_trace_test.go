@@ -425,7 +425,7 @@ func applyOp(b []byte, op fileOp) []byte {
 		return b
 	}
 	if n := op.off + int64(len(op.data)); int64(len(b)) < n {
-		b = append(b[:len(b):len(b)], make([]byte, n-int64(len(b)))...)
+		b = append(slices.Clip(b), make([]byte, n-int64(len(b)))...)
 	}
 	copy(b[op.off:], op.data)
 	return b
@@ -647,7 +647,7 @@ func (r *recording) forget(what string) (n int) {
 			"folder": p == "",
 			"file":   strings.HasSuffix(p, ".db") && !strings.Contains(p, "/"),
 			"log":    strings.HasSuffix(p, ".db-wal"),
-			"copies": strings.Contains(p, "/") && strings.HasSuffix(p, ".db"),
+			"copies": strings.Contains(p, "/") && !k.dir && !strings.HasSuffix(p, "/files"),
 			"mark":   strings.HasPrefix(p, "changing"),
 		}[what]
 		if is {

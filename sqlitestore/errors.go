@@ -61,8 +61,8 @@ var (
 // Conflict reports that err comes from a unique, foreign key, check or not null
 // rule, and names the columns or the rule when SQLite does.
 func Conflict(err error) (name string, ok bool) {
-	var e *sqlite.Error
-	if !errors.As(err, &e) || e.Code()&0xff != lib.SQLITE_CONSTRAINT {
+	e, is := errors.AsType[*sqlite.Error](err)
+	if !is || e.Code()&0xff != lib.SQLITE_CONSTRAINT {
 		return "", false
 	}
 	_, name, _ = strings.Cut(e.Error(), "constraint failed: ")
@@ -77,8 +77,7 @@ func Conflict(err error) (name string, ok bool) {
 
 // code is SQLite's primary code of an error, 0 when it has none.
 func code(err error) int {
-	var e *sqlite.Error
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*sqlite.Error](err); ok {
 		return e.Code() & 0xff
 	}
 	return 0

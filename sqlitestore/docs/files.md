@@ -1,0 +1,52 @@
+# Files and errors
+
+This page says what sqlitestore keeps in its folder, and what your app does when a file does not open. It is for the developer of an app.
+
+## The folder
+
+```text
+sqlite-live/
+  lock
+  notes.db        your data
+  notes.db-wal    the log: saves that are not in notes.db yet
+  notes.db-shm    shared memory, made again at every start
+  before/         the files as they were before the newest update, restore or way back
+  changing        only while files are being changed
+```
+
+Give the folder nothing else to hold. Whoever backs up the machine leaves it out and saves your app's own backups.
+
+The log stays, also when it is empty. While your app runs, the file says so in its header, with the number the file has on the disk. After an orderly close the header says that the file is whole. That is how sqlitestore tells a lost log and a copied file from a good one.
+
+## Errors of opening
+
+`Open` returns an error of the folder, of the lock or of an update. A single file that does not open leaves the others usable, and `Set.DB` returns why.
+
+| Error | What happened | What your app does |
+|---|---|---|
+| `ErrLocked` | another program has the folder open | stops, and says so |
+| `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
+| `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
+| `ErrLogMissing` | the app was cut off, and the log was deleted or not copied along | offers the newest backup |
+| `ErrCopied` | the file was copied while an app had it open, or moved after a crash | asks for a backup, or calls `Confirm` when a person says that the file was moved with its log |
+| `ErrDamaged` | SQLite cannot read the file | offers the newest backup |
+| `ErrNewer` | a newer version of your app wrote it | says which version, and names `Back` |
+| `ErrTooOld` | it has to go through a version in between | says which version wrote it |
+| `ErrEdited` | a step it has gone through was changed afterwards | is a mistake of the developer |
+| `ErrRule` | stored data breaks a rule of a new step | stops, and shows the text, which names the rows or the column |
+| `ErrNoRoom` | an update needs more room | stops, and shows how much is missing |
+
+No text of an error holds a path or a stored value.
+
+## Errors of a save
+
+| Error | Was it saved? | What your app does |
+|---|---|---|
+| an error of your function | no | what it meant |
+| the context's error | no | nothing |
+| `ErrFull`, `ErrBusy` | no | answers "try again later" |
+| `Conflict(err)` is true | no | answers what was not unique, or what a row still points at |
+| `ErrClosed` | no | nothing, it is closing |
+| `ErrUnknown` | nobody knows | ends itself, or closes the set and opens it again |
+
+After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` is closed. The reason is a disk that failed at the last step of a save. What the system then shows can differ from what the disk has. Opening again writes the log anew first, so what your app reads afterwards is on the disk.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
@@ -45,6 +46,8 @@ type Set struct {
 	moved string // a file a person says was moved here
 	dbs   map[string]*DB
 	errs  map[string]error
+
+	closed bool
 }
 
 const lockWait = 5 * time.Second
@@ -54,13 +57,8 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if c.Logger == nil {
 		c.Logger = slog.Default()
 	}
-	if !filepath.IsAbs(c.Dir) || len(c.Files) == 0 {
-		return nil, errors.New("sqlitestore: a store needs an absolute folder and at least one file")
-	}
-	for i, f := range c.Files {
-		if f.Name == "" || filepath.Base(f.Name) != f.Name || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
-			return nil, fmt.Errorf("sqlitestore: file %d has no name of its own", i+1)
-		}
+	if err := c.valid(); err != nil {
+		return nil, err
 	}
 	if birth {
 		if err := os.MkdirAll(c.Dir, 0o700); err != nil {
@@ -73,25 +71,53 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r, err := filesafe.CheckDataDir(c.Dir); err != nil {
-		return nil, err
-	} else if r != nil {
-		c.Logger.Warn("sqlitestore.folder.reach_wide", "reach", r.String())
+	reach, err := filesafe.CheckDataDir(c.Dir)
+	if err != nil {
+		return nil, plain(err)
 	}
+	if reach != nil {
+		c.Logger.Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
+	}
+	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
-	l, err := filesafe.AcquireLease(wait, filepath.Join(c.Dir, "lock"))
+	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, "lock"))
 	if errors.Is(err, filesafe.ErrLeaseHeld) {
 		return nil, ErrLocked
 	}
 	if err != nil {
+		return nil, plain(err)
+	}
+	if err := inOrder(s.undo, s.keep, s.expire); err != nil {
+		s.release()
 		return nil, err
 	}
-	s := &Set{c: c, lease: l, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}}
-	if err := inOrder(s.undo, s.keep, s.expire); err != nil {
-		return nil, errors.Join(err, l.Close())
-	}
 	return s, nil
+}
+
+// release gives the lock back. The kernel has it back in any case when the file
+// is closed, so there is nothing to do about an error.
+func (s *Set) release() {
+	if err := s.lease.Close(); err != nil {
+		s.c.Logger.Warn("sqlitestore.lock.close_failed", "error", plain(err))
+	}
+}
+
+func (c *Config) valid() error {
+	if !filepath.IsAbs(c.Dir) || len(c.Files) == 0 {
+		return errors.New("sqlitestore: a store needs an absolute folder and at least one file")
+	}
+	for i, f := range c.Files {
+		if f.Name == "" || filepath.Base(f.Name) != f.Name || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
+			return fmt.Errorf("sqlitestore: file %d has no name of its own", i+1)
+		}
+		for _, p := range f.Parts {
+			if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
+				return fmt.Errorf("sqlitestore: a secret is named table.column, not %q", p.Secret[i])
+			}
+		}
+	}
+	return nil
 }
 
 // Create makes the files of a new store and opens them. A folder that holds
@@ -103,12 +129,13 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 	}
 	var files []changed
 	for _, f := range c.Files {
-		here, err := exists(s.path(f.Name))
+		here, e := exists(s.path(f.Name))
 		if here {
-			err = ErrExists
+			e = ErrExists
 		}
-		if err != nil {
-			return nil, errors.Join(err, s.lease.Close())
+		if e != nil {
+			s.release()
+			return nil, e
 		}
 		files = append(files, changed{Name: f.Name, New: true})
 	}
@@ -184,6 +211,20 @@ func (s *Set) update(ctx context.Context) error {
 	if len(files) == 0 {
 		return nil
 	}
+	s.c.Logger.Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
+	if err := inOrder(
+		func() error { return s.makeRoom(ctx, files) },
+		func() error { return s.change(files, func() error { return s.build(ctx, files) }) },
+	); err != nil {
+		return err
+	}
+	s.c.Logger.Info("sqlitestore.update.done", "version", s.c.Version)
+	return s.openAll(ctx)
+}
+
+// makeRoom closes the files that will change and sees whether the disk holds
+// their copies.
+func (s *Set) makeRoom(ctx context.Context, files []changed) error {
 	var need int64
 	for _, f := range files {
 		if f.New {
@@ -200,18 +241,10 @@ func (s *Set) update(ctx context.Context) error {
 		need += 2 * st.Size() // the copy, and the file written anew at worst
 	}
 	free, err := room(s.c.Dir)
-	if err != nil {
-		return err
+	if err == nil && free < need {
+		err = fmt.Errorf("%w: %d MB are missing", ErrNoRoom, (need-free)>>20+1)
 	}
-	if free < need {
-		return fmt.Errorf("%w: %d MB are missing", ErrNoRoom, (need-free)>>20+1)
-	}
-	s.c.Logger.Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
-	if err := s.change(files, func() error { return s.build(ctx, files) }); err != nil {
-		return err
-	}
-	s.c.Logger.Info("sqlitestore.update.done", "version", s.c.Version)
-	return s.openAll(ctx)
+	return err
 }
 
 // listed says whether an open file knows of name, so that it was there before.
@@ -267,10 +300,10 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 	if err == nil {
 		err = c.settle(ctx)
 	}
-	if err := errors.Join(err, c.close()); err != nil {
-		return err
-	}
-	return syncPath(p)
+	return inOrder(
+		func() error { return errors.Join(err, c.close()) },
+		func() error { return syncPath(p) },
+	)
 }
 
 // DB returns an open file, or why it did not open.
@@ -288,17 +321,19 @@ func (s *Set) DB(name string) (*DB, error) {
 // the files. When the context ends first it returns [ErrBusy], the folder stays
 // locked, and Close may be called again.
 func (s *Set) Close(ctx context.Context) error {
-	var errs []error
+	if s.closed {
+		return nil
+	}
+	var all error
 	for name, d := range s.dbs {
 		err := d.close(ctx)
-		if !errors.Is(err, ErrBusy) {
-			delete(s.dbs, name)
+		if errors.Is(err, ErrBusy) {
+			return errors.Join(all, err)
 		}
-		errs = append(errs, err)
+		delete(s.dbs, name)
+		all = errors.Join(all, err)
 	}
-	err := errors.Join(errs...)
-	if errors.Is(err, ErrBusy) {
-		return err
-	}
-	return errors.Join(err, s.lease.Close())
+	s.closed = true
+	s.release()
+	return all
 }

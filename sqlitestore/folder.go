@@ -32,11 +32,12 @@ func kind(dir string) (fuse bool, err error) {
 	if err := unix.Statfs(dir, &s); err != nil {
 		return false, err
 	}
-	switch uint32(s.Type) {
+	kind := uint32(s.Type) //nolint:gosec // a magic number of 32 bits, whatever type holds it
+	switch kind {
 	case nfsMagic, smbMagic, cifsMagic, smb2Magic:
 		return false, ErrNetworkFolder
 	}
-	return uint32(s.Type) == fuseMagic, nil
+	return kind == fuseMagic, nil
 }
 
 func room(dir string) (int64, error) {
@@ -44,7 +45,7 @@ func room(dir string) (int64, error) {
 	if err := unix.Statfs(dir, &s); err != nil {
 		return 0, err
 	}
-	return int64(s.Bavail) * s.Bsize, nil
+	return int64(min(s.Bavail, 1<<40)) * s.Bsize, nil //nolint:gosec // bounded
 }
 
 func syncPath(p string) error {
@@ -108,7 +109,7 @@ func markOf(p string) (int64, error) {
 	if err := unix.Lstat(p, &s); err != nil {
 		return 0, err
 	}
-	return int64(s.Ino&0x3fffffff | 0x40000000), nil
+	return int64(s.Ino&0x3fffffff | 0x40000000), nil //nolint:gosec // 31 bits
 }
 
 // readMark reads the mark without SQLite, so before a connection is open.

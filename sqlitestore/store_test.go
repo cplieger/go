@@ -76,7 +76,7 @@ func mails(t *testing.T, d *sqlitestore.DB) []string {
 	t.Helper()
 	var all []string
 	err := d.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		all, err = sqlitestore.All(ctx, tx, func(r *sql.Rows) (s string, err error) { return s, r.Scan(&s) }, "select mail from people order by id")
+		all, err = sqlitestore.All(ctx, tx, func(r *sql.Rows) (s string, err error) { err = r.Scan(&s); return s, err }, "select mail from people order by id")
 		return err
 	})
 	if err != nil {

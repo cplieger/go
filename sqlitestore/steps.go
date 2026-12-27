@@ -22,6 +22,15 @@ type Part struct {
 	// From is the oldest step number this program still opens. The zero value
 	// opens all.
 	From int
+	// NoBackup names tables whose rows a backup leaves out: what a scan gives
+	// again, and what a restore must not revive, such as sessions.
+	NoBackup []string
+	// Secret names columns, "connections.token", that are NULL in a backup.
+	Secret []string
+	// Restored runs after a restore, before the app does, to take over what the
+	// file of today alone has. today only reads. It is nil when there is no file
+	// of today, or a person has gone on without it.
+	Restored func(ctx context.Context, today, tx *Tx) error
 }
 
 // Step is one change of the tables, as SQL or, where SQL cannot say it, as a
@@ -75,7 +84,7 @@ func readParts(ctx context.Context, c *conn) (have, []string, error) {
 	if err != nil {
 		return nil, nil, known(err)
 	}
-	files, err := All(ctx, c, func(r *sql.Rows) (n string, err error) { return n, r.Scan(&n) }, "select name from sqlitestore_files")
+	files, err := All(ctx, c, func(r *sql.Rows) (n string, err error) { err = r.Scan(&n); return n, err }, "select name from sqlitestore_files")
 	return h, files, known(err)
 }
 
@@ -111,19 +120,30 @@ func sums(steps []Step) string {
 }
 
 // run takes a file through the steps it lacks, all in one transaction.
-func (s *Set) run(ctx context.Context, c *conn, f File, h have, isNew bool) (err error) {
-	// Has no effect inside a transaction, so it comes before.
-	if err := c.do(ctx, "pragma foreign_keys=0"); err != nil {
-		return known(err)
-	}
+func (s *Set) run(ctx context.Context, c *conn, f File, h have, isNew bool) error {
+	return inOrder(
+		// Has no effect inside a transaction, so it comes before.
+		func() error { return known(c.do(ctx, "pragma foreign_keys=0")) },
+		func() error { return c.inTx(ctx, func() error { return s.steps(ctx, c, f, h, isNew) }) },
+	)
+}
+
+// inTx runs do in a transaction of the store itself.
+func (c *conn) inTx(ctx context.Context, do func() error) error {
 	if err := c.do(ctx, "begin immediate"); err != nil {
 		return known(err)
 	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, c.do(context.WithoutCancel(ctx), "rollback"))
-		}
-	}()
+	err := do()
+	if err == nil {
+		err = known(c.do(ctx, "commit"))
+	}
+	if err != nil {
+		return errors.Join(err, c.do(context.WithoutCancel(ctx), "rollback"))
+	}
+	return nil
+}
+
+func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) error {
 	if isNew {
 		if err := c.do(ctx, ownSQL); err != nil {
 			return known(err)
@@ -144,14 +164,12 @@ func (s *Set) run(ctx context.Context, c *conn, f File, h have, isNew bool) (err
 			return known(err)
 		}
 	}
-	if err := links(ctx, c); err != nil {
-		return err
-	}
-	return known(c.do(ctx, "commit"))
+	return links(ctx, c)
 }
 
-func (s *Set) step(ctx context.Context, c *conn, st Step) (err error) {
+func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 	tx := &Tx{c: c}
+	var err error
 	c.app.Store(true)
 	defer c.app.Store(false)
 	if st.SQL != "" {
@@ -180,7 +198,7 @@ func links(ctx context.Context, c *conn) error {
 	if err != nil {
 		return known(err)
 	}
-	gone, err := All(ctx, c, func(r *sql.Rows) (s string, err error) { return s, r.Scan(&s) },
+	gone, err := All(ctx, c, func(r *sql.Rows) (s string, err error) { err = r.Scan(&s); return s, err },
 		`select distinct t.name || ' points at ' || k."table" from sqlite_schema t, pragma_foreign_key_list(t.name) k
 		 where t.type = 'table' and not exists (select 1 from sqlite_schema p where p.type = 'table' and p.name = k."table" collate nocase)`)
 	if err != nil {

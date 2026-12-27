@@ -52,14 +52,12 @@ func (t *Tx) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 		return t.c.QueryRowContext(done, query, args...)
 	}
 	row := t.c.QueryRowContext(ctx, query, args...)
-	t.note(row.Err())
+	_ = t.note(row.Err()) // the row has it too
 	return row
 }
 
+// note keeps the first error, and returns err with this package's in front.
 func (t *Tx) note(err error) error {
-	if err == nil {
-		return nil
-	}
 	err = known(err)
 	if t.err == nil {
 		t.err = err
@@ -72,7 +70,7 @@ func (t *Tx) note(err error) error {
 func (t *Tx) stands() error {
 	open := t.rows[:0]
 	for _, r := range t.rows {
-		t.note(r.Err())
+		_ = t.note(r.Err())
 		if _, err := r.Columns(); err == nil {
 			open = append(open, r)
 		}
@@ -84,7 +82,7 @@ func (t *Tx) stands() error {
 // end closes what is open and says whether a statement has failed.
 func (t *Tx) end() error {
 	for _, r := range t.rows {
-		t.note(errors.Join(r.Err(), r.Close()))
+		_ = t.note(errors.Join(r.Err(), r.Close()))
 	}
 	t.rows = nil
 	err := t.err

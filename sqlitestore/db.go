@@ -14,8 +14,8 @@ import (
 
 // DB is one open file: one save at a time, several reads beside it.
 type DB struct {
-	name, path string
-	log        *slog.Logger
+	name, path, dir string
+	log             *slog.Logger
 
 	turn    chan struct{} // held by the one that saves
 	w       *conn
@@ -27,10 +27,13 @@ type DB struct {
 	failed  error
 	over    bool
 	stopped chan struct{}
+	n       counts
+	max     int64 // the limit of the file
 
 	epoch     string
 	listeners []*listener
 
+	parts  []Part
 	behind bool     // lacks a step of the program
 	files  []string // the files of its set, as it knows them
 }
@@ -57,7 +60,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	); err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, log: s.c.Logger, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.Logger, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
 	var err error
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
@@ -137,7 +140,8 @@ func (d *DB) enter() error {
 func (d *DB) leave() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.users--; d.users == 0 && d.idle != nil {
+	d.users--
+	if d.users == 0 && d.idle != nil {
 		close(d.idle)
 		d.idle = nil
 	}
@@ -180,25 +184,29 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	if ctx.Value(saving{d}) != nil {
 		return ErrNested
 	}
-	if err := d.enter(); err != nil {
+	return d.inTurn(ctx, func() (err error) {
+		start, saved := time.Now(), false
+		defer func() { // counted after a panic too
+			took := time.Since(start)
+			d.count(func(n *counts) {
+				n.took += took
+				if saved {
+					n.saves++
+				} else {
+					n.notSaved++
+				}
+				if took > longSave {
+					n.long++
+				}
+			})
+			if took > longSave {
+				d.log.Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds())
+			}
+		}()
+		err = d.save(ctx, fn)
+		saved = err == nil
 		return err
-	}
-	defer d.leave()
-	select {
-	case d.turn <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() { <-d.turn }()
-	if err := errors.Join(d.failure(), ctx.Err()); err != nil {
-		return err
-	}
-	start := time.Now()
-	err := d.save(ctx, fn)
-	if took := time.Since(start); took > longSave {
-		d.log.Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds())
-	}
-	return err
+	})
 }
 
 func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
@@ -206,9 +214,9 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	// Runs after a panic or runtime.Goexit in fn too, and the panic goes on.
 	defer func() {
 		if !committing {
-			tx.end()
+			_ = tx.end()
 			d.w.app.Store(false)
-			d.takeBack()
+			_ = d.takeBack() // what it finds stops the file, and the save has failed anyway
 		}
 	}()
 	if err := d.w.do(ctx, "begin immediate"); err != nil {
@@ -269,7 +277,7 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	}
 	tx := &Tx{c: r, epoch: d.epoch}
 	defer func() {
-		tx.end()
+		_ = tx.end()
 		r.app.Store(false)
 		if err := r.do(context.Background(), "rollback"); err != nil && code(err) != lib.SQLITE_ERROR {
 			d.log.Warn("sqlitestore.read.end_failed", "file", d.name, "error", err)

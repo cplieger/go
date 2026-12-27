@@ -28,13 +28,15 @@ func openConn(ctx context.Context, path string, as role) (*conn, error) {
 	c.pool = sql.OpenDB(connector{c: c, path: path, as: as})
 	c.pool.SetMaxOpenConns(1)
 	var err error
-	if c.Conn, err = c.pool.Conn(ctx); err != nil {
+	c.Conn, err = c.pool.Conn(ctx)
+	if err != nil {
 		return nil, errors.Join(known(err), c.pool.Close())
 	}
 	return c, nil
 }
 
-func (c *conn) close() error { return errors.Join(c.Conn.Close(), c.pool.Close()) }
+// close closes the connection and its pool.
+func (c *conn) close() error { return errors.Join(c.Close(), c.pool.Close()) }
 
 // do runs a command of the store itself.
 func (c *conn) do(ctx context.Context, query string, args ...any) error {
@@ -60,7 +62,8 @@ type role int
 const (
 	writing role = iota
 	reading
-	making // an empty file becomes a database
+	making  // an empty file, or a backup, becomes a live one
+	scratch // a copy nobody else has, which may be lost
 )
 
 type connector struct {
@@ -77,31 +80,45 @@ func (o connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := o.prepare(ctx, d); err != nil {
+	raw, ok := d.(rawConn)
+	if !ok {
+		return nil, errors.Join(errors.New("sqlitestore: this version of the driver lacks what the store needs"), d.Close())
+	}
+	if err := o.prepare(ctx, raw); err != nil {
 		return nil, errors.Join(err, d.Close())
 	}
 	return d, nil
 }
 
-func (o connector) prepare(ctx context.Context, d driver.Conn) error {
-	if n, err := d.(sqlite.FileControl).FileControlPersistWAL("main", 1); err != nil || n != 1 {
+// rawConn is what the store needs of the driver.
+type rawConn interface {
+	driver.Conn
+	driver.ExecerContext
+	driver.QueryerContext
+	sqlite.FileControl
+	sqlite.AuthorizerRegisterer
+}
+
+func (o connector) prepare(ctx context.Context, d rawConn) error {
+	if o.as == scratch {
+		return set(ctx, d, "journal_mode=memory", "synchronous=off", "foreign_keys=0")
+	}
+	if n, err := d.FileControlPersistWAL("main", 1); err != nil || n != 1 {
 		return errors.Join(errors.New("sqlitestore: the log cannot be kept"), err)
 	}
-	set := []string{"busy_timeout=10000", "journal_mode=wal", "synchronous=full", "foreign_keys=1", "secure_delete=1", "journal_size_limit=1048576"}
+	want := []string{"busy_timeout=10000", "journal_mode=wal", "synchronous=full", "foreign_keys=1", "secure_delete=1", "journal_size_limit=1048576"}
 	switch o.as {
 	case reading:
-		set = append(set, "query_only=1")
+		want = append(want, "query_only=1")
 	case making:
 		// SQLite turns the log on through a rollback file and says nothing when
 		// the folder's sync after deleting it fails. Back after a power cut, that
 		// file would undo the whole database, so it is never made. auto_vacuum has
 		// no effect once the log is on.
-		set = append([]string{"journal_mode=memory", "auto_vacuum=incremental"}, set...)
+		want = append([]string{"journal_mode=memory", "auto_vacuum=incremental"}, want...)
 	}
-	for _, p := range set {
-		if _, err := d.(driver.ExecerContext).ExecContext(ctx, "pragma "+p, nil); err != nil {
-			return err
-		}
+	if err := set(ctx, d, want...); err != nil {
+		return err
 	}
 	// SQLite ignores a setting it does not take, so what counts is read back.
 	for p, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "foreign_keys": "1"} {
@@ -109,11 +126,20 @@ func (o connector) prepare(ctx context.Context, d driver.Conn) error {
 			return errors.Join(fmt.Errorf("sqlitestore: %s is %q", p, got), err)
 		}
 	}
-	return d.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(o.c.allow)
+	return d.RegisterAuthorizer(o.c.allow)
 }
 
-func pragma(ctx context.Context, d driver.Conn, name string) (string, error) {
-	rows, err := d.(driver.QueryerContext).QueryContext(ctx, "pragma "+name, nil)
+func set(ctx context.Context, d rawConn, pragmas ...string) error {
+	for _, p := range pragmas {
+		if _, err := d.ExecContext(ctx, "pragma "+p, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func pragma(ctx context.Context, d rawConn, name string) (string, error) {
+	rows, err := d.QueryContext(ctx, "pragma "+name, nil)
 	if err != nil {
 		return "", err
 	}

@@ -217,7 +217,7 @@ func Back(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
-	defer s.lease.Close()
+	defer s.release()
 	past, err := readList(s.in(pastName, listName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNothingBefore
@@ -225,40 +225,61 @@ func Back(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
-	var files []changed
+	files := make([]changed, 0, len(past))
+	readable := map[string]bool{}
 	for _, f := range past {
-		here, err := exists(s.path(f.Name))
-		if err != nil {
-			return err
+		here, ok, e := s.settled(ctx, f.Name)
+		if e != nil {
+			return e
 		}
-		if here {
-			if err := s.whole(ctx, f.Name); err != nil {
-				return err
-			}
-		}
+		readable[f.Name] = ok && !f.New
 		files = append(files, changed{Name: f.Name, New: !here})
 	}
-	return s.change(files, func() error {
-		for _, f := range past {
-			if err := s.place(pastName, f); err != nil {
-				return err
-			}
+	return s.change(files, func() error { return s.bring(ctx, past, readable) })
+}
+
+// bring puts the files of the state before in their places.
+func (s *Set) bring(ctx context.Context, past []changed, readable map[string]bool) error {
+	for _, f := range past {
+		if err := s.place(pastName, f); err != nil {
+			return err
 		}
-		return nil
+		if !readable[f.Name] {
+			continue
+		}
+		if err := s.raiseFrom(ctx, f.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// raiseFrom sees to it that no number given since the change is given again.
+func (s *Set) raiseFrom(ctx context.Context, name string) error {
+	return with(ctx, s.path(name), writing, func(c *conn) error {
+		return inOrder(
+			func() error {
+				return with(ctx, s.in(nextName, name+".db"), reading, func(old *conn) error { return raise(ctx, c, old) })
+			},
+			func() error { return c.settle(ctx) },
+		)
 	})
 }
 
-// whole carries the log into the file, so that the file alone holds everything.
-// A file SQLite cannot read stays as it is.
-func (s *Set) whole(ctx context.Context, name string) error {
+// settled carries the log into a file, so that the file alone holds everything.
+// It says whether the file is there and whether that was possible. A file SQLite
+// cannot read stays as it is.
+func (s *Set) settled(ctx context.Context, name string) (here, readable bool, err error) {
 	d, err := s.open(ctx, File{Name: name}, false)
-	if errors.Is(err, ErrDamaged) || errors.Is(err, ErrLogMissing) {
-		return nil
+	switch {
+	case errors.Is(err, ErrMissing):
+		return false, false, nil
+	case errors.Is(err, ErrDamaged), errors.Is(err, ErrLogMissing):
+		return true, false, nil
+	case err != nil:
+		return true, false, err
 	}
-	if err != nil {
-		return err
-	}
-	return d.close(ctx)
+	return true, true, d.close(ctx)
 }
 
 // Confirm takes a file that was moved here after its app was cut off, and is
@@ -269,7 +290,7 @@ func Confirm(ctx context.Context, c Config, name string) error {
 	if err != nil {
 		return err
 	}
-	defer s.lease.Close()
+	defer s.release()
 	s.moved = name
 	d, err := s.open(ctx, File{Name: name}, false)
 	if err != nil {

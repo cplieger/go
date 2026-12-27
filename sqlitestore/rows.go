@@ -44,8 +44,8 @@ func All[T any](ctx context.Context, q Queryer, scan func(*sql.Rows) (T, error),
 }
 
 // One reads the first row into a T, and says whether there was one.
-func One[T any](ctx context.Context, q Queryer, scan func(*sql.Rows) (T, error), query string, args ...any) (T, bool, error) {
-	var v, none T
+func One[T any](ctx context.Context, q Queryer, scan func(*sql.Rows) (T, error), query string, args ...any) (v T, found bool, err error) {
+	var none T
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return none, false, err
