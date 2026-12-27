@@ -3,7 +3,7 @@
 This page describes `ParseBaseURL`, for a developer whose app asks for the address of a server, such as `http://nas.example:8989/sonarr`, and joins its own paths to it.
 
 ```go
-base, err := httpclient.ParseBaseURL(setting, httpclient.AllowPlaintext())
+base, err := httpclient.ParseBaseURL(setting, httpclient.AllowPlaintext(true))
 if err != nil {
     return err
 }

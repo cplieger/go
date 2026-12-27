@@ -28,7 +28,7 @@ func TestParseBaseURL(t *testing.T) {
 		"https://nas.example/a%7Bb%7D/":        "https://nas.example/a%7Bb%7D",
 		"https://xn--bcher-kva.example/Sonarr": "https://xn--bcher-kva.example/Sonarr",
 	} {
-		got, err := httpclient.ParseBaseURL(in, httpclient.AllowPlaintext())
+		got, err := httpclient.ParseBaseURL(in, httpclient.AllowPlaintext(true))
 		if err != nil || got.String() != want {
 			t.Errorf("ParseBaseURL(%q) = %v, %v; want %s", in, got, err, want)
 			continue
@@ -36,7 +36,7 @@ func TestParseBaseURL(t *testing.T) {
 		if joined := got.JoinPath("api", "v3").String(); joined != want+"/api/v3" {
 			t.Errorf("a path joined to %q = %s, want %s/api/v3", in, joined, want)
 		}
-		if again, err := httpclient.ParseBaseURL(got.String(), httpclient.AllowPlaintext()); err != nil || *again != *got {
+		if again, err := httpclient.ParseBaseURL(got.String(), httpclient.AllowPlaintext(true)); err != nil || *again != *got {
 			t.Errorf("ParseBaseURL of its own answer %s = %v, %v", got, again, err)
 		}
 	}
@@ -103,6 +103,15 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 	}
 }
 
+func TestAllowPlaintextLastWins(t *testing.T) {
+	t.Parallel()
+	for _, opts := range [][]httpclient.BaseURLOption{nil, {nil}, {httpclient.AllowPlaintext(true), httpclient.AllowPlaintext(false)}} {
+		if got, err := httpclient.ParseBaseURL("http://nas.example", opts...); err == nil {
+			t.Errorf("with %d options that leave http out: %v, want it refused", len(opts), got)
+		}
+	}
+}
+
 func portOf(u *url.URL) string {
 	return cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
 }
@@ -114,7 +123,7 @@ func FuzzParseBaseURL(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
-		base, err := httpclient.ParseBaseURL(raw, httpclient.AllowPlaintext())
+		base, err := httpclient.ParseBaseURL(raw, httpclient.AllowPlaintext(true))
 		if err != nil {
 			if _, ok := errors.AsType[*httpclient.BaseURLError](err); !ok || base != nil {
 				t.Fatalf("ParseBaseURL(%q) = %v, %v", raw, base, err)
@@ -124,7 +133,7 @@ func FuzzParseBaseURL(f *testing.F) {
 		if base.User != nil || base.Hostname() == "" || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || strings.HasSuffix(base.Path, "/") {
 			t.Fatalf("ParseBaseURL(%q) = %#v", raw, base)
 		}
-		if again, err := httpclient.ParseBaseURL(base.String(), httpclient.AllowPlaintext()); err != nil || *again != *base {
+		if again, err := httpclient.ParseBaseURL(base.String(), httpclient.AllowPlaintext(true)); err != nil || *again != *base {
 			t.Fatalf("ParseBaseURL(%q) = %s, and of that %v, %v", raw, base, again, err)
 		}
 		// It leads where Go would send the setting as it is written.

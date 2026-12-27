@@ -56,7 +56,7 @@ items, err := httpclient.Do(ctx, func(ctx context.Context) ([]Item, error) {
 Read the address of a server from a setting:
 
 ```go
-base, err := httpclient.ParseBaseURL(setting, httpclient.AllowPlaintext()) // http and https
+base, err := httpclient.ParseBaseURL(setting, httpclient.AllowPlaintext(true)) // http and https
 if err != nil {
     return err // says what to change, never shows the address
 }

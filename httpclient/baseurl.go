@@ -59,9 +59,12 @@ type BaseURLOption func(*baseURLRules)
 
 type baseURLRules struct{ plaintext bool }
 
-// AllowPlaintext accepts http beside https, for a server on a network the user
-// trusts. Everything sent to it, a key included, can be read on the way.
-func AllowPlaintext() BaseURLOption { return func(r *baseURLRules) { r.plaintext = true } }
+// AllowPlaintext selects whether http is accepted beside https, for a server on a
+// network the user trusts. Everything sent to it, a key included, can be read on the
+// way. False, the default, is the same as leaving it out, and options are last-wins.
+func AllowPlaintext(allow bool) BaseURLOption {
+	return func(r *baseURLRules) { r.plaintext = allow }
+}
 
 // ParseBaseURL reads the address of a server from a setting, to which a client
 // joins its paths. One address comes back in one form: the scheme and the host in
@@ -77,7 +80,9 @@ func AllowPlaintext() BaseURLOption { return func(r *baseURLRules) { r.plaintext
 func ParseBaseURL(raw string, opts ...BaseURLOption) (*url.URL, error) {
 	var rules baseURLRules
 	for _, opt := range opts {
-		opt(&rules)
+		if opt != nil {
+			opt(&rules)
+		}
 	}
 	base, reason := parseBaseURL(raw, rules)
 	if reason != "" {
