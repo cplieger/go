@@ -43,13 +43,15 @@ With no allowed host, no suffix, no `WithSameHost(true)` and no `WithSameOrigin(
 
 ### Your own hook
 
-`WithNext(next)` runs `next` on each hop the policy allows. When `next` answers nil the policy judges the hop again, because `next` can rewrite `req.URL` and net/http then sends the request, with your custom headers, to wherever it points. A hop the second check refuses fails with the same `*RedirectRefusedError` the first check gives. A hop the first check refuses never reaches `next`. An error `next` returns, `http.ErrUseLastResponse` included, is returned as it is. `Referer` is deleted after `next` runs, so `next` cannot put it back. `next` grants no target, so a policy with no permission refuses every hop before `next` sees it. A nil `next` means no hook.
+`WithNext(next)` runs `next` on each hop the policy allows. When `next` answers nil the policy judges the hop again, because `next` can rewrite `req.URL` or `req.Host` and net/http then sends the request, with your custom headers, to wherever they point. A hop the second check refuses fails with the same `*RedirectRefusedError` the first check gives. `next` may not change the URL or the `Host` of the original request, `via[0]`, which the policy compares every hop with. It gets `RedirectOtherOrigin` if it does. A hop the first check refuses never reaches `next`. An error `next` returns, `http.ErrUseLastResponse` included, is returned as it is. `Referer` is deleted before `next` runs and again after it, in every spelling, so `next` neither sees it nor puts it back. `next` grants no target, so a policy with no permission refuses every hop before `next` sees it. A nil `next` means no hook.
 
 ### Same origin
 
 `WithSameHost(true)` follows a hop to another port on the same host, and an `http` to `https` upgrade. Another port can be another service, which then receives your custom auth header. `WithSameOrigin(true)` follows a hop to the original host only at its own scheme and port, as RFC 6454 defines an origin. A missing port counts as 80 for `http` and 443 for `https`.
 
 With `WithSameOrigin(true)`, the origin alone decides a hop to the original host, even when `WithSameHost(true)` or `WithAllowedHosts` also names it. Hops to other hosts are still judged by the allowlist and the downgrade rule.
+
+One address can serve several names. A hop that only `WithSameOrigin(true)` or `WithSameHost(true)` allows is therefore refused with `RedirectOtherOrigin` when it would send another `Host` than the original request. This matters when you set `Host` yourself, for example to reach a server by its address. net/http keeps your `Host` when `Location` is relative and drops it when `Location` is a full URL, so the full URL is refused.
 
 ### Refusals
 

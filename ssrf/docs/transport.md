@@ -86,7 +86,7 @@ Some servers answer a PING with `GOAWAY` and the code `ENHANCE_YOUR_CALM`, meani
 
 `SafeRedirectPolicy(next)` and `URLPolicy.RedirectPolicy(next)` are `CheckRedirect` functions. They check each hop's URL against the policy's schemes and the host rules on [Host validation](host-validation.md), and follow 9 redirects, refusing the 10th with `KindTooManyRedirects`, as net/http's own default does. `SafeRedirectPolicy` allows HTTPS only. If you passed a `next` function, they call it when a hop passes, so you can add your own redirect logic. When `next` answers nil they check the hop again, because `next` can rewrite `req.URL`, and refuse a rewritten target with the same `*ssrf.Error` the first check gives. A `next` that leaves `req.URL` nil gets `KindInvalidURL`.
 
-net/http gives each hop a `Referer` header holding the previous URL, path and query included, or keeps the one you set. Both policies delete it from each hop they follow, after `next` runs, so `next` cannot put it back.
+net/http gives each hop a `Referer` header holding the previous URL, path and query included, or keeps the one you set. Both policies delete it from each hop they follow, before `next` runs and again after it, so `next` neither sees it nor puts it back.
 
 The stop at the 10th redirect is ssrf's own. A `next` with a hop cap of its own, such as httpclient's `RedirectPolicy`, counts the same hops, so the lower cap stops the chain.
 
