@@ -43,6 +43,8 @@ func Examine(ctx context.Context, c Config) ([]Examined, error) {
 	return all, ctx.Err()
 }
 
+const byReset = "reset"
+
 // Reset puts new, empty files in the place of these, all of them or none. The store
 // is closed while it runs. What was there is set aside, and [Back] returns to it.
 func Reset(ctx context.Context, c Config, names ...string) error {
