@@ -273,18 +273,21 @@ func guardReads(t *Table, ep *Endpoint) map[ShapeKind][]string {
 	return reads
 }
 
-// sentGuardHeaders answers every key of h that names one of names, with its
-// values, as the guard saw them and before strip deletes them. A middleware
-// can set a key in another case, which a guard calling Get does not read, so
-// each spelling stays apart: a resend in another one is another request. It
-// answers nil when names holds none, and an empty map when h carries none.
+// sentGuardHeaders answers what h carries of names, as the guard saw it and
+// before strip deletes it: each name, with no value where h lacks it, and
+// every other key of h that spells one. A middleware can set such a key,
+// which a guard calling Get does not read, so a resend under it is another
+// request. It answers nil when names holds none.
 func sentGuardHeaders(h http.Header, names []string) map[string][]string {
 	if len(names) == 0 {
 		return nil
 	}
-	sent := map[string][]string{}
+	sent := make(map[string][]string, len(names))
+	for _, name := range names {
+		sent[name] = nil
+	}
 	for k, vs := range h {
-		if len(vs) > 0 && slices.Contains(names, http.CanonicalHeaderKey(k)) {
+		if slices.Contains(names, http.CanonicalHeaderKey(k)) {
 			sent[k] = slices.Clone(vs)
 		}
 	}

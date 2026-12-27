@@ -2,6 +2,7 @@ package httpwire
 
 import (
 	"net/http"
+	"reflect"
 	"testing"
 )
 
@@ -36,8 +37,8 @@ func TestTheFingerprintOfARowWithAGuardHeader(t *testing.T) {
 	d := &decoded{sent: sent{path: []string{"one"}}, jsonBody: []byte(`{}`)}
 	seen := map[[32]byte]string{}
 	for name, sent := range map[string]map[string][]string{
-		"no guard header is read": nil, "none was sent": {}, "an empty one": {"X-Acting": {""}}, "one": {"X-Acting": {"bot"}},
-		"one under another key": {"x-acting": {"bot"}},
+		"no guard header is read": nil, "one is read and not sent": {"X-Acting": nil}, "two are read and not sent": {"X-Acting": nil, "X-Self": nil},
+		"an empty one": {"X-Acting": {""}}, "one": {"X-Acting": {"bot"}}, "one under another key": {"X-Acting": nil, "x-acting": {"bot"}},
 	} {
 		sum := fingerprint("jobs.retry", d, sent)
 		if other, dup := seen[sum]; dup {
@@ -47,12 +48,14 @@ func TestTheFingerprintOfARowWithAGuardHeader(t *testing.T) {
 	}
 }
 
-func TestSentGuardHeadersIsNilWhereNoneIsRead(t *testing.T) {
-	h := http.Header{"X-Acting": {"bot"}}
-	if sentGuardHeaders(h, nil) != nil {
-		t.Error("a row the guard reads no header on has a guard part")
+func TestSentGuardHeaders(t *testing.T) {
+	const lower = "x-acting"
+	h := http.Header{lower: {"bot"}, "X-Other": {"1"}}
+	if got := sentGuardHeaders(h, nil); got != nil {
+		t.Errorf("a row the guard reads no header on has the guard part %v", got)
 	}
-	if got := sentGuardHeaders(h, []string{"X-Self"}); got == nil || len(got) != 0 {
-		t.Errorf("a header left out gives %v, want an empty map", got)
+	want := map[string][]string{"X-Acting": nil, lower: {"bot"}, "X-Self": nil}
+	if got := sentGuardHeaders(h, []string{"X-Acting", "X-Self"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("the guard part is %v, want %v", got, want)
 	}
 }

@@ -253,10 +253,10 @@ func isAccountHint(s string) bool {
 // is length-prefixed. A query url.ParseQuery refuses is its raw bytes as one
 // field, which no form is, so it never shares a fingerprint with a query
 // that parses. The guard headers are a last part exactly where the guard
-// reads one from the principal on the row, sent or not (guardSent is nil
-// elsewhere): a row's path gives every request the same number of parts
-// before it, and a record kept before the table declared the header, which
-// may be another identity's, matches no request.
+// reads one from the principal on the row (guardSent is nil elsewhere), with
+// the name of each it reads, sent or not: a row's path gives every request
+// the same number of parts before it, and a record kept before the table
+// declared one of them, which may be another identity's, matches no request.
 func fingerprint(row string, d *decoded, guardSent map[string][]string) [32]byte {
 	query := form(d.sent.query)
 	if d.sent.rawQuery != "" {

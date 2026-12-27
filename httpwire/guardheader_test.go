@@ -56,7 +56,11 @@ func selfTable(t *testing.T) *httpwire.Table {
 	}
 }
 
-// sightGuard records the header each Admit reads.
+// actingKey holds the identity sightGuard settled.
+type actingKey struct{}
+
+// sightGuard records the header each Admit reads and settles who acts by
+// X-Acting, as an app's guard does.
 type sightGuard struct {
 	fixtureGuard
 	seen *[]http.Header
@@ -64,6 +68,7 @@ type sightGuard struct {
 
 func (g sightGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
 	*g.seen = append(*g.seen, r.Header.Clone())
+	r = r.WithContext(context.WithValue(r.Context(), actingKey{}, r.Header.Get("X-Acting")))
 	return g.fixtureGuard.Admit(r, row, a, holds)
 }
 
@@ -82,10 +87,15 @@ type selfAPI struct {
 
 func newSelfAPI(t *testing.T) *selfAPI {
 	t.Helper()
+	return newSelfAPIOver(t, newMemStore(), selfTable(t))
+}
+
+// newSelfAPIOver serves tbl, keeping its answers in store.
+func newSelfAPIOver(t *testing.T, store *memStore, tbl *httpwire.Table) *selfAPI {
+	t.Helper()
 	s := &selfAPI{}
-	store := newMemStore()
 	doc := []byte(`{"openapi":"3.1.0"}`)
-	api, err := httpwire.New(described(selfTable(t)), []httpwire.Binding{
+	api, err := httpwire.New(described(tbl), []httpwire.Binding{
 		httpwire.Bind("agents.get", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),
@@ -98,7 +108,8 @@ func newSelfAPI(t *testing.T) *selfAPI {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.runs++
-			return keepJSON(ctx, store, agentAct{ID: strconv.Itoa(s.runs)}, nil)
+			who, _ := ctx.Value(actingKey{}).(string)
+			return keepJSON(ctx, store, agentAct{ID: who + strconv.Itoa(s.runs)}, nil)
 		}),
 	}, httpwire.WithSchema(doc), httpwire.WithGuard(sightGuard{fixtureGuard{credential: "s:a"}, &s.guarded}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
@@ -195,6 +206,28 @@ func TestAKeyedResendHoldsItsGuardHeaders(t *testing.T) {
 			}
 			if !tc.same && codeOf(t, rec) != "idempotency_key_reused" {
 				t.Errorf("answer %d %s, want idempotency_key_reused", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// An app that declares a header its guard has read all along holds answers
+// no fingerprint tells apart by it, whether it declared none or another one
+// before, so none of them answers a request once it is declared.
+func TestADeclarationEndsTheAnswersKeptBeforeIt(t *testing.T) {
+	for name, declared := range map[string]int{"the first declaration": 0, "a second one": 1} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemStore()
+			before := selfTable(t)
+			before.GuardHeaders = before.GuardHeaders[1 : 1+declared]
+			if rec := newSelfAPIOver(t, store, before).act("Kind", "key", "X-Acting", "bot"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bot1") {
+				t.Fatalf("the first run answered %d %s", rec.Code, rec.Body)
+			}
+			after := newSelfAPIOver(t, store, selfTable(t))
+			for who, header := range map[string][]string{"the key itself": {"Kind", "key"}, "the same agent": {"Kind", "key", "X-Acting", "bot"}} {
+				if rec := after.act(header...); codeOf(t, rec) != "idempotency_key_reused" || after.runs != 0 {
+					t.Errorf("%s got %d %s after %d runs, want idempotency_key_reused", who, rec.Code, rec.Body, after.runs)
+				}
 			}
 		})
 	}
