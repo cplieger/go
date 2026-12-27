@@ -54,11 +54,10 @@ func ClassifyBind(addr string) BindClass {
 	return ClassifyBindHost(host)
 }
 
-// ExposedBind reports whether a service that listens on addr, a "host:port" or a
-// host alone, can be reached from beyond this machine, for a warning about a service
-// without a sign-in. What cannot be read counts as exposed: a warning too many is
-// better than an open door nobody hears of. Let the warning name the setting and not
-// its value.
+// ExposedBind reports whether addr, a "host:port" or a host alone, is anything but a
+// loopback address, for a warning about a service without a sign-in. It reads the
+// text only, so a firewall or a name's address changes nothing, and what cannot be
+// read counts as exposed. Let the warning name the setting and not its value.
 func ExposedBind(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -68,8 +67,7 @@ func ExposedBind(addr string) bool {
 }
 
 // ClassifyBindHost classifies a bare bind host (no port): the host half of a
-// listen address, or a whole portless bind value under the
-// classify-the-unsplit-input recipe above. It never returns BindInvalid — a
+// listen address, or a whole bind value without a port. It never returns BindInvalid — a
 // bare host always classifies: "localhost" (any case) and loopback IP
 // literals are BindLoopback; everything else, including the empty string
 // (the wildcard "listen on all interfaces" host), unspecified addresses

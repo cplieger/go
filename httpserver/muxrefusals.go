@@ -12,18 +12,21 @@ func MuxRefusals(mux *http.ServeMux, errs ErrorResponder) http.Handler {
 		errs = WriteError
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, pattern := mux.Handler(r); pattern == "" && refusedByMux(mux, w, r, errs) {
-			return
+		if h, pattern := mux.Handler(r); pattern == "" {
+			r.Pattern = ""
+			if refusedBy(h, w, r, errs) {
+				return
+			}
 		}
 		mux.ServeHTTP(w, r)
 	})
 }
 
-// refusedByMux asks mux for its answer to r, which no pattern takes, so it runs only
-// mux's own handlers. It answers a 404 and a 405 and leaves the rest to mux.
-func refusedByMux(mux *http.ServeMux, w http.ResponseWriter, r *http.Request, errs ErrorResponder) bool {
+// refusedBy asks h, the mux's own handler for a request no pattern takes, for its
+// answer. It writes a 404 and a 405 through errs and leaves the rest to the mux.
+func refusedBy(h http.Handler, w http.ResponseWriter, r *http.Request, errs ErrorResponder) bool {
 	probe := &refusalProbe{header: http.Header{}}
-	mux.ServeHTTP(probe, r)
+	h.ServeHTTP(probe, r)
 	switch probe.status {
 	case http.StatusNotFound:
 		w.Header().Del("Content-Length") // as http.Error does

@@ -24,6 +24,7 @@ func TestMuxRefusals(t *testing.T) {
 	mux.Handle("PUT /things/{id}", served)
 	mux.Handle("/tree/", served)
 	mux.Handle("POST /own", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "mine", http.StatusNotFound) }))
+	locations := map[string]string{"/tree/../nothing": "/nothing", "/tree": "/tree/"}
 	h := httpserver.MuxRefusals(mux, func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, "app: "+string(code)+", "+msg)
@@ -43,12 +44,19 @@ func TestMuxRefusals(t *testing.T) {
 	} {
 		pattern = ""
 		r := httptest.NewRequest(c.method, "http://app.example"+c.target, strings.NewReader(c.body))
+		r.Pattern = "/" // of a mux before this one
 		rec := httptest.NewRecorder()
 		rec.Header().Set("Content-Length", "999")
 		h.ServeHTTP(rec, r)
 		if rec.Code != c.status || rec.Header().Get("Allow") != c.allow || pattern != c.pattern || c.status != 307 && rec.Body.String() != c.want {
 			t.Errorf("%s %s = %d %q, Allow %q, pattern %q; want %d %q, %q, %q", c.method, c.target,
 				rec.Code, rec.Body, rec.Header().Get("Allow"), pattern, c.status, c.want, c.allow, c.pattern)
+		}
+		if got := rec.Header().Get("Location"); got != locations[c.target] {
+			t.Errorf("%s %s leads to %q, want %q", c.method, c.target, got, locations[c.target])
+		}
+		if r.Pattern != c.pattern && c.status != 307 && c.target != "/own" {
+			t.Errorf("%s %s leaves the pattern %q, want %q", c.method, c.target, r.Pattern, c.pattern)
 		}
 		if refused := c.status == 404 || c.status == 405; refused && rec.Header().Get("Content-Length") != "" {
 			t.Errorf("%s %s keeps a Content-Length of another answer", c.method, c.target)
