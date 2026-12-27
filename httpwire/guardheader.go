@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/httpwire/internal/field"
+	"github.com/cplieger/go/textsafe"
 )
 
 // GuardHeader is a request header only the table's guard reads, such as one
@@ -22,8 +22,8 @@ type GuardHeader struct {
 	// Name is the header's name, matched in any case. Derive writes it in
 	// canonical form.
 	Name string
-	// Description says what the value means, in wiregen's Markdown subset,
-	// at most 16 KiB.
+	// Description says what the value means: plain text on one line of at
+	// most 1,000 bytes.
 	Description string
 	// Pattern is the regular expression a whole value matches, from ^ to $,
 	// in the syntax RE2 and ECMA-262's u flag read alike;
@@ -51,7 +51,10 @@ type GuardHeaderUse struct {
 	Required bool
 }
 
-const maxGuardHeader = 8192
+const (
+	maxGuardHeader      = 8192
+	maxGuardDescription = 1000
+)
 
 // guardHeaders checks the table's GuardHeaders against its schemes and rows
 // and writes each name in canonical form.
@@ -152,8 +155,8 @@ func guardValueProblems(h *GuardHeader) (problems []string) {
 	switch {
 	case strings.TrimSpace(h.Description) == "":
 		problems = append(problems, "it has no Description")
-	case !utf8.ValidString(h.Description):
-		problems = append(problems, "the Description is not valid UTF-8")
+	case len(h.Description) > maxGuardDescription || !utf8.ValidString(h.Description) || strings.ContainsFunc(h.Description, textsafe.IsUnsafeSingleLine):
+		problems = append(problems, fmt.Sprintf("the Description is not one line of at most %d bytes", maxGuardDescription))
 	}
 	if h.MaxLength < 1 || h.MaxLength > maxGuardHeader {
 		problems = append(problems, fmt.Sprintf("MaxLength %d is outside 1 to %d", h.MaxLength, maxGuardHeader))
@@ -169,7 +172,9 @@ func guardValueProblems(h *GuardHeader) (problems []string) {
 		switch {
 		case slices.Contains(h.Values[:i], v):
 			problems = append(problems, fmt.Sprintf("Values holds %q twice", v))
-		case !isHeaderText(v), !match(v), len(v) > h.MaxLength:
+		case !isHeaderText(v), strings.TrimSpace(v) != v:
+			problems = append(problems, fmt.Sprintf("Values holds %q, which no header carries as it is", v))
+		case !match(v), len(v) > h.MaxLength:
 			problems = append(problems, fmt.Sprintf("Values holds %q, which its own Pattern or MaxLength refuses", v))
 		}
 	}
@@ -177,12 +182,13 @@ func guardValueProblems(h *GuardHeader) (problems []string) {
 }
 
 // sharedSyntax is the part of regular expression syntax RE2 and ECMA-262's u
-// flag read alike, from ^ to $: a literal, an escaped operator, any
+// flag read alike, from ^ to $: a literal, an escaped operator or byte, any
 // character, a class or a group's end, each repeated or not; a group's start;
 // and a branch.
 var sharedSyntax = regexp.MustCompile(`^\^(?:` +
-	`(?:[^\\^$.*+?()\[\]{}|]|\\[\\^$.*+?()\[\]{}|/]|\.|\[\^?(?:[^\\\[\]^]|\\[\\^$.*+?()\[\]{}|/-])+\]|\))` +
-	`(?:(?:[*+?]|\{\d+(?:,\d*)?\})\??)?` +
+	`(?:[^\\^$.*+?()\[\]{}|]|\\(?:[\\^$.*+?()\[\]{}|/]|x[0-9A-Fa-f]{2})|\.|` +
+	`\[\^?(?:[^\\\[\]]|\\(?:[\\^$.*+?()\[\]{}|/-]|x[0-9A-Fa-f]{2}))+\]|\))` +
+	`(?:(?:[*+?]|\{(?:0|[1-9]\d*)(?:,(?:0|[1-9]\d*)?)?\})\??)?` +
 	`|\((?:\?:)?|\|)*\$$`)
 
 // sharedPattern says why p is no Pattern, or "".
@@ -267,13 +273,19 @@ func guardReads(t *Table, ep *Endpoint) map[ShapeKind][]string {
 	return reads
 }
 
-// sentGuardHeaders answers the values h carries for each of names, as the
-// guard saw them, before strip deletes them.
+// sentGuardHeaders answers every key of h that names one of names, with its
+// values, as the guard saw them and before strip deletes them. A middleware
+// can set a key in another case, which a guard calling Get does not read, so
+// each spelling stays apart: a resend in another one is another request. It
+// answers nil when names holds none, and an empty map when h carries none.
 func sentGuardHeaders(h http.Header, names []string) map[string][]string {
+	if len(names) == 0 {
+		return nil
+	}
 	sent := map[string][]string{}
-	for _, name := range names {
-		if vs := field.Values(h, name); len(vs) > 0 {
-			sent[name] = slices.Clone(vs)
+	for k, vs := range h {
+		if len(vs) > 0 && slices.Contains(names, http.CanonicalHeaderKey(k)) {
+			sent[k] = slices.Clone(vs)
 		}
 	}
 	return sent

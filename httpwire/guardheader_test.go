@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -110,13 +111,25 @@ func newSelfAPI(t *testing.T) *selfAPI {
 	return s
 }
 
-// act sends the Keyed write under one key, with the header pairs given.
+// act sends the Keyed write under one key, with the header pairs given; a
+// name after "raw " is that key of the header map as it stands.
 func (s *selfAPI) act(header ...string) *httptest.ResponseRecorder {
-	version := httpwire.WireVersion([]byte(`{"openapi":"3.1.0"}`))
-	if slices.Contains(header, "key") {
-		header = append([]string{hNoExp, "1"}, header...)
+	raw := map[string][]string{}
+	var sent []string
+	for i := 0; i < len(header); i += 2 {
+		if key, ok := strings.CutPrefix(header[i], "raw "); ok {
+			raw[key] = append(raw[key], header[i+1])
+			continue
+		}
+		sent = append(sent, header[i], header[i+1])
 	}
-	return answer(s.api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), append(header, "Wire-Version", version)...))
+	if slices.Contains(sent, "key") {
+		sent = append(sent, hNoExp, "1")
+	}
+	sent = append(sent, "Wire-Version", httpwire.WireVersion([]byte(`{"openapi":"3.1.0"}`)))
+	r := keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), sent...)
+	maps.Copy(r.Header, raw)
+	return answer(s.api, r)
 }
 
 // A guard reads its headers as they arrived, and no handler sees one, on a
@@ -157,6 +170,7 @@ func TestAKeyedResendHoldsItsGuardHeaders(t *testing.T) {
 		"the same value":                  {first, first, true},
 		"the same value, another case":    {first, []string{"Kind", "key", "x-ACTING", "bot"}, true},
 		"another value":                   {first, []string{"Kind", "key", "X-Acting", "bat"}, false},
+		"a key a middleware spelled so":   {first, []string{"Kind", "key", "raw x-acting", "bot"}, false},
 		"the header left out":             {first, []string{"Kind", "key"}, false},
 		"the header added":                {[]string{"Kind", "key"}, first, false},
 		"a second header added":           {first, append([]string{"X-Self", "1"}, first...), false},
@@ -218,12 +232,15 @@ func TestDeriveChecksGuardHeaders(t *testing.T) {
 		"one use twice": {func(tb *httpwire.Table) {
 			acting(tb).Uses = append(acting(tb).Uses, httpwire.GuardHeaderUse{Rows: []string{"agents.get"}, Kind: httpwire.ShapeKey})
 		}, `"agents.get" is used twice for a key`},
-		"no description":     {func(tb *httpwire.Table) { acting(tb).Description = " " }, `it has no Description`},
-		"no longest value":   {func(tb *httpwire.Table) { acting(tb).MaxLength = 0 }, `MaxLength 0 is outside 1 to 8192`},
-		"a value it refuses": {func(tb *httpwire.Table) { acting(tb).Values = []string{"bot", "BOT"} }, `Values holds "BOT", which its own Pattern or MaxLength refuses`},
-		"a value too long":   {func(tb *httpwire.Table) { tb.GuardHeaders[1].Values = []string{"12"} }, `Values holds "12", which its own Pattern or MaxLength refuses`},
-		"a value twice":      {func(tb *httpwire.Table) { tb.GuardHeaders[1].Values = []string{"1", "1"} }, `Values holds "1" twice`},
-		"half a pattern":     {func(tb *httpwire.Table) { acting(tb).Pattern = "[a-z]+" }, `is not one expression from ^ to $`},
+		"no description":             {func(tb *httpwire.Table) { acting(tb).Description = " " }, `it has no Description`},
+		"a description of two lines": {func(tb *httpwire.Table) { acting(tb).Description = "One.\nTwo." }, `the Description is not one line of at most 1000 bytes`},
+		"a value with an edge space": {func(tb *httpwire.Table) { acting(tb).Pattern, acting(tb).Values = "", []string{" bot"} }, `Values holds " bot", which no header carries as it is`},
+		"a method override":          {func(tb *httpwire.Table) { acting(tb).Name = "X-HTTP-Method-Override" }, `names a header a browser's Fetch forbids a script to set`},
+		"no longest value":           {func(tb *httpwire.Table) { acting(tb).MaxLength = 0 }, `MaxLength 0 is outside 1 to 8192`},
+		"a value it refuses":         {func(tb *httpwire.Table) { acting(tb).Values = []string{"bot", "BOT"} }, `Values holds "BOT", which its own Pattern or MaxLength refuses`},
+		"a value too long":           {func(tb *httpwire.Table) { tb.GuardHeaders[1].Values = []string{"12"} }, `Values holds "12", which its own Pattern or MaxLength refuses`},
+		"a value twice":              {func(tb *httpwire.Table) { tb.GuardHeaders[1].Values = []string{"1", "1"} }, `Values holds "1" twice`},
+		"half a pattern":             {func(tb *httpwire.Table) { acting(tb).Pattern = "[a-z]+" }, `is not one expression from ^ to $`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := selfTable(t)

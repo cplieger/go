@@ -6,14 +6,14 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ### Source
 
-1. `Table.GuardHeaders` is new. An app whose guard reads a header of its own, other than a credential, declares it there with its rows, its principal kinds and whether it is required ([Headers only the guard reads](binder.md#headers-only-the-guard-reads)). An app that declares none changes nothing and keeps every fingerprint.
+1. `Table.GuardHeaders` is new. An app whose guard reads a header of its own, other than a credential, declares it there with its rows, its principal kinds and whether it is required ([Headers only the guard reads](binder.md#headers-only-the-guard-reads)). An app that declares none changes nothing and keeps every fingerprint, as does each row no use names.
 2. Before you declare one, check that no handler, middleware behind the API or row's `Headers` reads the same name. The binder deletes it from the request after admission.
-3. `HeaderField` has the field's Go type as `Type`. Name the fields where you write one as a literal.
-4. `Derive` refuses `Accept` as a field of a row's `Headers`. wiregen refused it before.
+3. `HeaderField` has the field's Go type as `Type`, without the pointer of an optional one. Name the fields where you write one as a literal.
+4. `Derive` refuses `Accept` as a field of a row's `Headers`, which wiregen refused before, and `X-HTTP-Method`, `X-HTTP-Method-Override` and `X-Method-Override`.
 
 ### Wire
 
-1. On a `Keyed` row the declared values a request carries are part of its fingerprint. Let pending `Keyed` writes that send such a header finish before you take this release, since their resend answers `idempotency_key_reused`.
+1. On a `Keyed` row where the guard reads a declared header, the fingerprint of every request changes, also of one that leaves the header out. An answer kept before the declaration then replays for no request, since it may belong to another identity. Let pending `Keyed` writes to such rows finish before you deploy the declaration: their resend answers `idempotency_key_reused`.
 2. The document changes only once a wiregen that reads `GuardHeaderFields` writes it. Then regenerate the document, the reference and the clients, and deploy server and client together, since `Wire-Version` moves.
 
 ## A time.Time crosses in one grammar, the one Go writes

@@ -44,10 +44,12 @@ var ownedHeaders = []string{
 // fetchForbidden are the Fetch standard's forbidden request-header names
 // (https://fetch.spec.whatwg.org/#forbidden-request-header) not already in
 // ownedHeaders, in canonical form: a browser sets each itself or drops it,
-// so a browser caller cannot send the value the row reads.
+// so a browser caller cannot send the value the row reads. The three method
+// overrides it refuses by value.
 var fetchForbidden = []string{
 	"Accept-Charset", "Accept-Encoding", "Access-Control-Request-Headers", "Access-Control-Request-Method",
 	"Cookie2", "Date", "Dnt", "Expect", "Origin", "Referer", "Set-Cookie", "Via",
+	"X-Http-Method", "X-Http-Method-Override", "X-Method-Override",
 }
 
 // fetchForbids reports whether canonical is a header a browser's fetch
