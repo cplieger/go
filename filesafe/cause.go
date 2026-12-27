@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strconv"
 	"syscall"
 )
@@ -29,16 +30,16 @@ const (
 	CauseNotOwned                  // another user owns it than expected
 	CauseMode                      // the disk does not keep the permissions asked for
 	CauseRaced                     // it changed between the check and the act; a second try is right
-	CauseBusy                      // another program holds it
+	CauseBusy                      // a program holds it, or something is mounted there
 	CauseExhausted                 // the machine has no open files, processes or memory left
 	CauseIO                        // the disk or the network share failed
-	CauseCanceled                  // the context ended first
+	CauseCanceled                  // a context or a deadline ended first
 )
 
 var causeWords = [...]struct{ name, sentence string }{
 	CauseUnknown:      {"unknown", "The cause is not known."},
 	CauseNotFound:     {"not_found", "It does not exist."},
-	CauseExists:       {"exists", "Something with this name is already there."},
+	CauseExists:       {"exists", "Something is already there."},
 	CausePermission:   {"permission", "The app is not allowed to do this. Check the owner and the permissions."},
 	CauseFull:         {"full", "The disk is full, or its quota is used up."},
 	CauseTooLarge:     {"too_large", "The file is larger than allowed."},
@@ -49,7 +50,7 @@ var causeWords = [...]struct{ name, sentence string }{
 	CauseNotOwned:     {"not_owned", "It belongs to another user than expected."},
 	CauseMode:         {"mode", "The disk does not keep the permissions the app sets."},
 	CauseRaced:        {"raced", "It changed while the app opened it. Try again."},
-	CauseBusy:         {"busy", "Another program is using it."},
+	CauseBusy:         {"busy", "It is in use."},
 	CauseExhausted:    {"exhausted", "The machine is out of open files, processes or memory."},
 	CauseIO:           {"io", "The disk or the network share reported an error."},
 	CauseCanceled:     {"canceled", "It was stopped before it ended."},
@@ -105,10 +106,10 @@ var causes = []struct {
 	err   error
 	cause Cause
 }{
+	{ErrRaced, CauseRaced},
 	{ErrNotOwned, CauseNotOwned},
 	{ErrModeNotStored, CauseMode},
 	{ErrSymlinkTarget, CauseSymlink},
-	{ErrRaced, CauseRaced},
 	{ErrNotRegular, CauseNotRegular},
 	{ErrNotDirectory, CauseNotDirectory},
 	{ErrFileTooLarge, CauseTooLarge},
@@ -116,6 +117,7 @@ var causes = []struct {
 
 	{context.Canceled, CauseCanceled},
 	{context.DeadlineExceeded, CauseCanceled},
+	{os.ErrDeadlineExceeded, CauseCanceled},
 
 	{syscall.ENOSPC, CauseFull},
 	{syscall.EDQUOT, CauseFull},

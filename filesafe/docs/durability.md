@@ -179,10 +179,10 @@ if err != nil {
 | `not_owned` | Another user owns it than expected |
 | `mode` | The disk does not keep the permissions asked for |
 | `raced` | It changed between the check and the act. A second try is right |
-| `busy` | Another program holds it, a lease included |
+| `busy` | A program holds it, a lease included, or something is mounted there |
 | `exhausted` | The machine has no open files, processes or memory left |
 | `io` | The disk or the network share failed |
-| `canceled` | The context ended first |
+| `canceled` | The context or a deadline ended first |
 | `unknown` | None of these |
 
-`CauseOf` asks `errors.Is` and never reads a text, so an error that only prints a cause is `unknown`. The words stay as they are, and a release can add one. Keep an answer for a word you do not know.
+`CauseOf` asks `errors.Is` and never reads a text, so an error that only prints a cause is `unknown`. A lock you take yourself with `flock` answers `EAGAIN` while another holds it, which reads `exhausted`, as for a process that could not start. Look for that one first, or take the lock with `TryLease`. The words stay as they are, and a release can add one. Keep an answer for a word you do not know.

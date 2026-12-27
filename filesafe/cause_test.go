@@ -32,11 +32,11 @@ func TestCauseOf(t *testing.T) {
 		filesafe.CauseSymlink:      {filesafe.ErrSymlinkTarget, syscall.ELOOP},
 		filesafe.CauseNotOwned:     {filesafe.ErrNotOwned, fmt.Errorf("%w: %w", filesafe.ErrNotOwned, fs.ErrPermission)},
 		filesafe.CauseMode:         {filesafe.ErrModeNotStored},
-		filesafe.CauseRaced:        {filesafe.ErrRaced, fmt.Errorf("%w: %w", filesafe.ErrRaced, fs.ErrNotExist)},
+		filesafe.CauseRaced:        {filesafe.ErrRaced, fmt.Errorf("%w: %w", filesafe.ErrRaced, filesafe.ErrSymlinkTarget)},
 		filesafe.CauseBusy:         {filesafe.ErrLeaseHeld, syscall.EBUSY, syscall.ETXTBSY, fmt.Errorf("%w: %w", filesafe.ErrLeaseHeld, context.Canceled)},
 		filesafe.CauseExhausted:    {syscall.EMFILE, syscall.ENFILE, syscall.EAGAIN, syscall.ENOMEM},
 		filesafe.CauseIO:           {syscall.EIO, syscall.ESTALE, syscall.ENXIO, syscall.ENODEV, syscall.ENOTCONN, syscall.EHOSTDOWN, syscall.ETIMEDOUT},
-		filesafe.CauseCanceled:     {context.Canceled, context.DeadlineExceeded},
+		filesafe.CauseCanceled:     {context.Canceled, context.DeadlineExceeded, os.ErrDeadlineExceeded},
 	} {
 		for _, err := range errs {
 			wrapped := fmt.Errorf("save: %w", &fs.PathError{Op: "open", Path: "/data/x", Err: err})
@@ -88,6 +88,19 @@ func TestCauseOfRealFaults(t *testing.T) {
 	} {
 		if got := filesafe.CauseOf(c.err); got != c.want {
 			t.Errorf("CauseOf(%v) = %v, want %v", c.err, got, c.want)
+		}
+	}
+}
+
+// Alerts and stored states know the words, so none may change.
+func TestCauseWordsStay(t *testing.T) {
+	t.Parallel()
+	for c, want := range []string{
+		"unknown", "not_found", "exists", "permission", "full", "too_large", "read_only", "not_directory", "not_regular",
+		"symlink", "not_owned", "mode", "raced", "busy", "exhausted", "io", "canceled",
+	} {
+		if got := filesafe.Cause(c).String(); got != want { //nolint:gosec // 17 of them
+			t.Errorf("cause %d is %q, want %q", c, got, want)
 		}
 	}
 }
