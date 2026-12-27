@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -30,6 +31,10 @@ var (
 // number user_namespaces(7) gives every uid with no mapping in this user
 // namespace, so a peer of that uid cannot be told from an unmapped one.
 var errOverflowPeer = errors.New("ownersock: the peer's uid is the kernel's overflow uid, which every unmapped uid also reads as")
+
+// errOverflowUnknown refuses every peer while the overflow uid cannot be read, since
+// any uid could then be the one that stands for an unmapped one.
+var errOverflowUnknown = errors.New("ownersock: /proc/sys/kernel/overflowuid cannot be read, so no peer's uid can be told from an unmapped one")
 
 // maxPathLen is the longest socket path that binds: unix(7) gives sun_path
 // 108 bytes, and a pathname socket's path is NUL-terminated inside it.
@@ -71,10 +76,12 @@ var (
 	// leaseWait bounds the wait for the socket's lease, which a start holds
 	// only across its reach check, the probe (probeTimeout at most) and the bind.
 	leaseWait = 10 * time.Second
+	// closeWait is that bound for a Close, which a stopping container gives little time.
+	closeWait = probeTimeout + time.Second
 )
 
 // Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
-// removes it. filesafe.EnsurePrivateDir creates the directory at 0700 or
+// removes it unless another server has taken its place. filesafe.EnsurePrivateDir creates the directory at 0700 or
 // judges it, and filesafe.Trust{}.CheckCustody refuses it if anyone but root
 // and the server's user can modify it or a directory above. On a path over
 // 107 bytes, not absolute or not clean, it fails before touching the
@@ -114,26 +121,11 @@ func Listen(c Config) (net.Listener, error) {
 	if err != nil {
 		return nil, newOpError("opening the socket's directory", err)
 	}
-	defer root.Close()
-	lease, err := lockSocket(root, filepath.Base(path)+".lock", pd.Reach != nil)
+	name := filepath.Base(path)
+	ul, own, err := bindOwn(root, path, name, pd.Reach != nil)
 	if err != nil {
+		_ = root.Close()
 		return nil, err
-	}
-	ul, err := bind(path)
-	// The lock file holds no data, and closing the descriptor drops the flock
-	// whatever Close reports, so its error says nothing about the bind.
-	_ = lease.Close()
-	if err != nil {
-		return nil, err
-	}
-	// The socket is born with the umask's mode and set to 0600 only now, after
-	// the bind. Accept refuses every uid but the server's, so the mode is a
-	// second guard. Through the root, a name swapped since the bind is never
-	// followed out of the directory.
-	if err := chmod(root, filepath.Base(path), 0o600); err != nil {
-		// A listener bound a line earlier has nothing to report on Close.
-		_ = ul.Close()
-		return nil, newOpError("setting the socket's mode", err)
 	}
 	warns := slogx.NewLimited(warnEvery, warnUIDs)
 	warns.Now = now
@@ -143,7 +135,40 @@ func Listen(c Config) (net.Listener, error) {
 		peerUID: peerUID,
 		log:     logger,
 		warns:   warns,
+		root:    root,
+		name:    name,
+		own:     own,
 	}, nil
+}
+
+// bindOwn binds the socket, sets its mode and notes which file it is, all under the
+// socket's lease.
+func bindOwn(root *os.Root, path, name string, dirReached bool) (*net.UnixListener, os.FileInfo, error) {
+	lease, err := lockSocket(root, name+".lock", dirReached)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The lock file holds no data, and closing the descriptor drops the flock
+	// whatever Close reports.
+	defer lease.Close()
+	ul, err := bind(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The socket is born with the umask's mode. Accept refuses every uid but the
+	// server's, so the mode is a second guard. Through the root, a name swapped
+	// since the bind is never followed out of the directory.
+	if err = chmod(root, name, 0o600); err != nil {
+		_ = ul.Close()
+		return nil, nil, newOpError("setting the socket's mode", err)
+	}
+	own, err := root.Lstat(name)
+	if err != nil {
+		_ = ul.Close()
+		return nil, nil, newOpError("reading the socket path", err)
+	}
+	ul.SetUnlinkOnClose(false) // it would remove whatever has the name then
+	return ul, own, nil
 }
 
 // lockSocket takes the socket's lease within leaseWait, so a holder that never
@@ -352,7 +377,11 @@ type listener struct {
 	peerUID func(*net.UnixConn) (int, error)
 	log     *slog.Logger
 	warns   *slogx.Limited
+	root    *os.Root    // the socket's directory
+	own     os.FileInfo // the socket Listen bound
+	name    string
 	uid     int
+	closed  sync.Once
 }
 
 // Accept returns the next connection whose peer is the server's uid. A
@@ -376,8 +405,28 @@ func (l *listener) Accept() (net.Conn, error) {
 	}
 }
 
-// Close stops the listener and removes the socket file.
-func (l *listener) Close() error { return withoutAddr(l.ul.Close()) }
+// Close stops the listener and removes the socket file if it is still its own.
+func (l *listener) Close() error {
+	l.closed.Do(l.removeOwn)
+	return withoutAddr(l.ul.Close())
+}
+
+// removeOwn removes the socket under its lease, so that no start puts another one there
+// between the look and the removal. A socket it has to leave behind is a dead one, which
+// the next start replaces.
+func (l *listener) removeOwn() {
+	defer l.root.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
+	lease, err := filesafe.AcquireLeaseInRoot(ctx, l.root, l.name+".lock")
+	if err != nil {
+		return
+	}
+	defer lease.Close()
+	if fi, err := l.root.Lstat(l.name); err == nil && os.SameFile(fi, l.own) {
+		_ = l.root.Remove(l.name)
+	}
+}
 
 // Addr is the socket's address.
 func (l *listener) Addr() net.Addr { return l.ul.Addr() }
@@ -391,6 +440,8 @@ func (l *listener) warn(uid int, cause error) {
 		switch {
 		case errors.Is(cause, errOverflowPeer):
 			reason = "the peer's uid is the kernel's overflow uid, which every unmapped uid also reads as"
+		case errors.Is(cause, errOverflowUnknown):
+			reason = "/proc/sys/kernel/overflowuid cannot be read, so no peer's uid can be told from an unmapped one"
 		case reason == "":
 			reason = "the peer's uid could not be read"
 		}

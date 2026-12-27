@@ -272,7 +272,7 @@ func TestAccept_servesItsOwnUser(t *testing.T) {
 // uid, so the real credential reader meets that number on both sides.
 func TestPeerUID_refusesTheOverflowUID(t *testing.T) {
 	old := overflowUID
-	overflowUID = func() int64 { return int64(os.Geteuid()) }
+	overflowUID = func() (int64, error) { return int64(os.Geteuid()), nil }
 	t.Cleanup(func() { overflowUID = old })
 	logs := &syncBuffer{}
 	_, path := sockPaths(t)
@@ -288,5 +288,30 @@ func TestPeerUID_refusesTheOverflowUID(t *testing.T) {
 	}
 	if n := s.hits.Load(); n != 0 {
 		t.Errorf("%d requests reached the handler, want 0", n)
+	}
+}
+
+// While the kernel's setting cannot be read, any uid could stand for an unmapped one.
+func TestAccept_refusesWhileTheOverflowUIDIsUnknown(t *testing.T) {
+	old := overflowUID
+	var readable atomic.Bool
+	overflowUID = func() (int64, error) {
+		if !readable.Load() {
+			return 0, os.ErrPermission
+		}
+		return old()
+	}
+	t.Cleanup(func() { overflowUID = old })
+	trustServer(t)
+	logs := &syncBuffer{}
+	_, path := sockPaths(t)
+	s := serve(t, listens(t, path, slog.New(slog.NewTextHandler(logs, nil))))
+	refusedBeforeAnyByte(t, path)
+	if n := s.hits.Load(); n != 0 || !strings.Contains(logs.String(), "/proc/sys/kernel/overflowuid cannot be read") {
+		t.Errorf("%d requests reached the handler, want none and a line that names the setting:\n%s", n, logs)
+	}
+	readable.Store(true)
+	if body, err := get(t, path); err != nil || s.hits.Load() != 1 {
+		t.Errorf("once the setting can be read again = %q, %v", body, err)
 	}
 }
