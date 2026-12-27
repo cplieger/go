@@ -1,0 +1,98 @@
+package sqlitestore
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+)
+
+// Errors of opening a store. No text of this package holds a path or a stored
+// value.
+var (
+	// ErrLocked: another program has the store open.
+	ErrLocked = errors.New("sqlitestore: another program has this store open")
+	// ErrNetworkFolder: the folder lies on NFS or SMB, where SQLite's log does
+	// not work.
+	ErrNetworkFolder = errors.New("sqlitestore: the folder is on a network share, move it to a local disk")
+	// ErrExists: Create found files of a store.
+	ErrExists = errors.New("sqlitestore: there is a store already")
+	// ErrMissing: a file that has to be there is not. It is never a first start.
+	ErrMissing = errors.New("sqlitestore: the file is missing")
+	// ErrCopied: the file was copied or moved while an app had it open. [Confirm]
+	// takes it when a person says that it was moved.
+	ErrCopied = errors.New("sqlitestore: this is a copy of a running app's file, use a backup the app made")
+	// ErrLogMissing: the app was cut off and the log beside the file is gone, so
+	// the newest saves are lost.
+	ErrLogMissing = errors.New("sqlitestore: the log beside the file is missing, its newest saves are lost")
+	// ErrDamaged: the file is no SQLite file, or SQLite cannot read it.
+	ErrDamaged = errors.New("sqlitestore: the file is damaged")
+	// ErrNewer: a newer version of the app has changed the file.
+	ErrNewer = errors.New("sqlitestore: a newer version of the app wrote this file")
+	// ErrTooOld: the file has to go through a version in between first.
+	ErrTooOld = errors.New("sqlitestore: the file is too old for this version of the app")
+	// ErrEdited: a step the file has gone through reads differently now.
+	ErrEdited = errors.New("sqlitestore: a step this file has gone through was changed afterwards")
+	// ErrRule: stored data breaks a rule of a new step. Nothing was changed.
+	ErrRule = errors.New("sqlitestore: stored data breaks a rule of this version")
+	// ErrNoRoom: the disk has no room for the copy an update needs.
+	ErrNoRoom = errors.New("sqlitestore: not enough room on the disk for an update")
+	// ErrNothingBefore: there is no earlier state to go back to.
+	ErrNothingBefore = errors.New("sqlitestore: there is no earlier state")
+)
+
+// Errors of a save or a read.
+var (
+	// ErrClosed: the store is closed.
+	ErrClosed = errors.New("sqlitestore: the store is closed")
+	// ErrBusy: something else holds the file or a read is still open.
+	ErrBusy = errors.New("sqlitestore: the store is busy")
+	// ErrFull: the disk or the file's limit is full. Nothing was saved.
+	ErrFull = errors.New("sqlitestore: no room to save")
+	// ErrNested: a save inside a save of the same file.
+	ErrNested = errors.New("sqlitestore: a save inside a save")
+	// ErrUnknown: nobody knows whether the save is on the disk. The store takes
+	// no more work until it is opened again.
+	ErrUnknown = errors.New("sqlitestore: nobody knows whether this was saved")
+)
+
+// Conflict reports that err comes from a unique, foreign key, check or not null
+// rule, and names the columns or the rule when SQLite does.
+func Conflict(err error) (name string, ok bool) {
+	var e *sqlite.Error
+	if !errors.As(err, &e) || e.Code()&0xff != lib.SQLITE_CONSTRAINT {
+		return "", false
+	}
+	_, name, _ = strings.Cut(e.Error(), "constraint failed: ")
+	if _, n, found := strings.Cut(name, "constraint failed: "); found {
+		name = n
+	} else if strings.Contains(name, "constraint failed") {
+		return "", true
+	}
+	name, _, _ = strings.Cut(name, " (")
+	return name, true
+}
+
+// code is SQLite's primary code of an error, 0 when it has none.
+func code(err error) int {
+	var e *sqlite.Error
+	if errors.As(err, &e) {
+		return e.Code() & 0xff
+	}
+	return 0
+}
+
+// known puts this package's error in front of SQLite's, where there is one.
+func known(err error) error {
+	switch code(err) {
+	case lib.SQLITE_FULL:
+		return fmt.Errorf("%w: %w", ErrFull, err)
+	case lib.SQLITE_BUSY, lib.SQLITE_LOCKED:
+		return fmt.Errorf("%w: %w", ErrBusy, err)
+	case lib.SQLITE_CORRUPT, lib.SQLITE_NOTADB:
+		return fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
+	return err
+}

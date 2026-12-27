@@ -1,0 +1,128 @@
+package sqlitestore
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync/atomic"
+
+	"modernc.org/sqlite"
+)
+
+// conn is one connection to a file. While app is set, statements of the app run
+// on it and may not end the transaction or touch the store's own tables.
+type conn struct {
+	pool *sql.DB
+	*sql.Conn
+	app atomic.Bool
+}
+
+// openConn opens a file that exists. The log is told to stay before the first
+// command: a connection that fails while it opens would delete it.
+func openConn(ctx context.Context, path string, readOnly bool) (*conn, error) {
+	c := &conn{}
+	c.pool = sql.OpenDB(connector{c: c, path: path, readOnly: readOnly})
+	c.pool.SetMaxOpenConns(1)
+	var err error
+	if c.Conn, err = c.pool.Conn(ctx); err != nil {
+		return nil, errors.Join(known(err), c.pool.Close())
+	}
+	return c, nil
+}
+
+func (c *conn) close() error { return errors.Join(c.Conn.Close(), c.pool.Close()) }
+
+// do runs a command of the store itself.
+func (c *conn) do(ctx context.Context, query string, args ...any) error {
+	_, err := c.ExecContext(ctx, query, args...)
+	return err
+}
+
+// settle carries the log into the main file and empties it.
+func (c *conn) settle(ctx context.Context) error {
+	var busy, frames, carried int
+	if err := c.QueryRowContext(ctx, "pragma wal_checkpoint(truncate)").Scan(&busy, &frames, &carried); err != nil {
+		return known(err)
+	}
+	if busy != 0 {
+		return ErrBusy
+	}
+	return nil
+}
+
+type connector struct {
+	c        *conn
+	path     string
+	readOnly bool
+}
+
+func (connector) Driver() driver.Driver { return &sqlite.Driver{} }
+
+func (o connector) Connect(ctx context.Context) (driver.Conn, error) {
+	u := url.URL{Scheme: "file", Path: o.path, RawQuery: "mode=rw&_dqs=0&_defensive=1"}
+	d, err := o.Driver().Open(u.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := o.prepare(ctx, d); err != nil {
+		return nil, errors.Join(err, d.Close())
+	}
+	return d, nil
+}
+
+func (o connector) prepare(ctx context.Context, d driver.Conn) error {
+	if n, err := d.(sqlite.FileControl).FileControlPersistWAL("main", 1); err != nil || n != 1 {
+		return errors.Join(errors.New("sqlitestore: the log cannot be kept"), err)
+	}
+	// auto_vacuum has no effect once the log is on.
+	for _, p := range []string{"busy_timeout=10000", "auto_vacuum=incremental", "journal_mode=wal", "synchronous=full", "foreign_keys=1", "secure_delete=1", "journal_size_limit=1048576"} {
+		if _, err := d.(driver.ExecerContext).ExecContext(ctx, "pragma "+p, nil); err != nil {
+			return err
+		}
+	}
+	if o.readOnly {
+		if _, err := d.(driver.ExecerContext).ExecContext(ctx, "pragma query_only=1", nil); err != nil {
+			return err
+		}
+	}
+	// SQLite ignores a setting it does not take, so what counts is read back.
+	for p, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "foreign_keys": "1"} {
+		if got, err := pragma(ctx, d, p); err != nil || got != want {
+			return errors.Join(fmt.Errorf("sqlitestore: %s is %q", p, got), err)
+		}
+	}
+	return d.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(o.c.allow)
+}
+
+func pragma(ctx context.Context, d driver.Conn, name string) (string, error) {
+	rows, err := d.(driver.QueryerContext).QueryContext(ctx, "pragma "+name, nil)
+	if err != nil {
+		return "", err
+	}
+	v := make([]driver.Value, 1)
+	err = rows.Next(v)
+	return fmt.Sprint(v[0]), errors.Join(err, rows.Close())
+}
+
+func (c *conn) allow(op sqlite.AuthorizerActionCode, a, _, _, _ string) sqlite.AuthorizerReturnCode {
+	if !c.app.Load() {
+		return sqlite.AuthorizerOK
+	}
+	switch op {
+	case sqlite.AuthTransaction, sqlite.AuthSavepoint, sqlite.AuthAttach, sqlite.AuthDetach:
+		return sqlite.AuthorizerDeny
+	case sqlite.AuthPragma: // these two SQLite runs itself, for a search table and for ALTER TABLE
+		if a != "data_version" && a != "quick_check" {
+			return sqlite.AuthorizerDeny
+		}
+	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthDropTable:
+		if strings.HasPrefix(a, ownTables) {
+			return sqlite.AuthorizerDeny
+		}
+	}
+	return sqlite.AuthorizerOK
+}

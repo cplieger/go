@@ -1,0 +1,338 @@
+package sqlitestore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	lib "modernc.org/sqlite/lib"
+)
+
+// DB is one open file: one save at a time, several reads beside it.
+type DB struct {
+	name, path string
+	log        *slog.Logger
+
+	turn    chan struct{} // held by the one that saves
+	w       *conn
+	readers chan *conn
+
+	mu      sync.Mutex
+	users   int
+	idle    chan struct{} // closed when the last user has left, once closing
+	failed  error
+	over    bool
+	stopped chan struct{}
+
+	behind bool     // lacks a step of the program
+	files  []string // the files of its set, as it knows them
+}
+
+const (
+	readerCount = 4
+	readLimit   = 30 * time.Second // the log cannot get shorter while a read is open
+	longSave    = time.Second
+)
+
+// open opens one file. judge is false for a file that is only made whole.
+func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
+	p := s.path(f.Name)
+	if here, err := exists(p); err != nil || !here {
+		return nil, errors.Join(err, ErrMissing)
+	}
+	if err := s.usable(f.Name, p); err != nil {
+		return nil, err
+	}
+	if err := inOrder(
+		func() error { return freshLog(walOf(p)) },
+		func() error { return remove(shmOf(p)) },
+		func() error { return syncPath(s.c.Dir) },
+	); err != nil {
+		return nil, err
+	}
+	d := &DB{name: f.Name, path: p, log: s.c.Logger, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{})}
+	var err error
+	if d.w, err = openConn(ctx, p, false); err != nil {
+		return nil, err
+	}
+	if err := d.start(ctx, s, f, judge); err != nil {
+		return nil, errors.Join(err, d.shut(context.WithoutCancel(ctx)))
+	}
+	return d, nil
+}
+
+// usable looks at the mark in the file before SQLite does.
+func (s *Set) usable(name, p string) error {
+	mark, err := readMark(p)
+	if err != nil || mark == 0 {
+		return err
+	}
+	own, err := markOf(p)
+	if err != nil {
+		return err
+	}
+	if mark != own && !s.fuse && s.moved != name {
+		return ErrCopied
+	}
+	if here, err := exists(walOf(p)); err != nil || !here {
+		return errors.Join(err, ErrLogMissing)
+	}
+	return nil
+}
+
+func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
+	h, files, err := readParts(ctx, d.w)
+	if err != nil {
+		return err
+	}
+	if judge {
+		if d.behind, err = h.judge(f.Parts); err != nil {
+			return err
+		}
+		d.behind = d.behind || slices.ContainsFunc(s.c.Files, func(o File) bool { return !slices.Contains(files, o.Name) })
+	}
+	d.files = files
+	own, err := markOf(d.path)
+	if err != nil {
+		return err
+	}
+	// The mark has to be in the main file before the first save: that is where a
+	// copy of the file alone will have it.
+	if err := d.w.do(ctx, fmt.Sprint("pragma application_id=", own)); err != nil {
+		return known(err)
+	}
+	if err := d.w.settle(ctx); err != nil {
+		return err
+	}
+	for range readerCount {
+		r, err := openConn(ctx, d.path, true)
+		if err != nil {
+			return err
+		}
+		d.readers <- r
+	}
+	return nil
+}
+
+func (d *DB) enter() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case d.failed != nil:
+		return d.failed
+	case d.over:
+		return ErrClosed
+	}
+	d.users++
+	return nil
+}
+
+func (d *DB) leave() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.users--; d.users == 0 && d.idle != nil {
+		close(d.idle)
+		d.idle = nil
+	}
+}
+
+func (d *DB) failure() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.failed
+}
+
+// fail stops the file: from here on nobody knows what a save or a read would
+// rest on.
+func (d *DB) fail(cause error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failed == nil {
+		d.failed = fmt.Errorf("%w: %w", ErrUnknown, cause)
+		close(d.stopped)
+		d.log.Error("sqlitestore.save.unknown", "file", d.name, "error", cause)
+	}
+	return d.failed
+}
+
+// Stopped is closed when nobody knows how a save ended. Every save and read is
+// refused from then on. The app ends itself, or closes the set and opens it
+// again.
+func (d *DB) Stopped() <-chan struct{} { return d.stopped }
+
+type saving struct{ d *DB }
+
+// Save runs fn once, in a transaction that nobody else saves beside, and
+// returns nil when it is on the disk. When fn returns an error, panics, or the
+// context ends before the commit, nothing is saved. [ErrUnknown] means that
+// nobody knows.
+//
+// Saves wait for each other, so fn does nothing slow: no network, no other
+// file, no person. A save inside a save of the same file is [ErrNested].
+func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) error {
+	if ctx.Value(saving{d}) != nil {
+		return ErrNested
+	}
+	if err := d.enter(); err != nil {
+		return err
+	}
+	defer d.leave()
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-d.turn }()
+	if err := errors.Join(d.failure(), ctx.Err()); err != nil {
+		return err
+	}
+	start := time.Now()
+	err := d.save(ctx, fn)
+	if took := time.Since(start); took > longSave {
+		d.log.Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds())
+	}
+	return err
+}
+
+func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
+	tx, committing := &Tx{c: d.w}, false
+	// Runs after a panic or runtime.Goexit in fn too, and the panic goes on.
+	defer func() {
+		if !committing {
+			tx.end()
+			d.w.app.Store(false)
+			d.takeBack()
+		}
+	}()
+	if err := d.w.do(ctx, "begin immediate"); err != nil {
+		return known(err)
+	}
+	d.w.app.Store(true)
+	err := fn(context.WithValue(ctx, saving{d}, true), tx)
+	err = errors.Join(err, tx.end())
+	d.w.app.Store(false)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	committing = true
+	// Never broken off: a commit that is interrupted could have ended either way.
+	err = d.w.do(context.WithoutCancel(ctx), "commit")
+	switch code(err) {
+	case 0:
+		if err == nil {
+			return nil
+		}
+	case lib.SQLITE_BUSY, lib.SQLITE_FULL, lib.SQLITE_CONSTRAINT: // refused, nothing written
+		if e := d.takeBack(); e != nil {
+			return e
+		}
+		return known(err)
+	}
+	return d.fail(err)
+}
+
+// takeBack ends the transaction. SQLite has done so by itself after some errors.
+func (d *DB) takeBack() error {
+	err := d.w.do(context.Background(), "rollback")
+	if err != nil && code(err) != lib.SQLITE_ERROR { // no transaction is active
+		return d.fail(err)
+	}
+	return nil
+}
+
+// Read runs fn on one moment of the file: all its queries see the same state,
+// whatever is saved meanwhile. It has at most 30 seconds. Read what is needed
+// into memory and return; do not answer a request from inside.
+func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) error {
+	if err := d.enter(); err != nil {
+		return err
+	}
+	defer d.leave()
+	ctx, cancel := context.WithTimeout(ctx, readLimit)
+	defer cancel()
+	var r *conn
+	select {
+	case r = <-d.readers:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	tx := &Tx{c: r}
+	defer func() {
+		tx.end()
+		r.app.Store(false)
+		if err := r.do(context.Background(), "rollback"); err != nil && code(err) != lib.SQLITE_ERROR {
+			d.log.Warn("sqlitestore.read.end_failed", "file", d.name, "error", err)
+		}
+		d.readers <- r
+	}()
+	if err := r.do(ctx, "begin"); err != nil {
+		return known(err)
+	}
+	r.app.Store(true)
+	err := errors.Join(fn(ctx, tx), tx.end())
+	// What was read may rest on a save that is not there after a power cut.
+	if e := d.failure(); e != nil {
+		return e
+	}
+	return err
+}
+
+// close waits until nobody uses the file and closes it.
+func (d *DB) close(ctx context.Context) error {
+	d.mu.Lock()
+	d.over = true
+	var idle chan struct{}
+	if d.users > 0 {
+		if d.idle == nil {
+			d.idle = make(chan struct{})
+		}
+		idle = d.idle
+	}
+	d.mu.Unlock()
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", ErrBusy, ctx.Err())
+		}
+	}
+	return d.shut(ctx)
+}
+
+// shut closes the connections. In good order the log is carried into the file
+// and the mark is taken off; after a save whose end nobody knows the log stays
+// as it is, for the next opening to write anew.
+func (d *DB) shut(ctx context.Context) error {
+	var errs []error
+	if d.failure() != nil {
+		out, err := keepOut(d.path)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+	}
+	for {
+		select {
+		case r := <-d.readers:
+			errs = append(errs, r.close())
+			continue
+		default:
+		}
+		break
+	}
+	if d.failure() == nil && len(d.files) > 0 {
+		errs = append(errs, inOrder(
+			func() error { return d.w.settle(ctx) }, // before the mark says so
+			func() error { return known(d.w.do(ctx, "pragma application_id=0")) },
+			func() error { return d.w.settle(ctx) },
+		))
+	}
+	return errors.Join(append(errs, d.w.close())...)
+}

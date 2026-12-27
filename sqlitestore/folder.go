@@ -1,0 +1,171 @@
+package sqlitestore
+
+import (
+	"encoding/binary"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
+)
+
+// The kinds of file system that need a word, by statfs(2).
+const (
+	nfsMagic  = 0x6969
+	smbMagic  = 0x517b
+	cifsMagic = 0xff534d42
+	smb2Magic = 0xfe534d42
+	fuseMagic = 0x65735546
+)
+
+// kind refuses a network folder and says whether file numbers can change under
+// a running system, as they do on FUSE.
+func kind(dir string) (fuse bool, err error) {
+	var s unix.Statfs_t
+	if err := unix.Statfs(dir, &s); err != nil {
+		return false, err
+	}
+	switch uint32(s.Type) {
+	case nfsMagic, smbMagic, cifsMagic, smb2Magic:
+		return false, ErrNetworkFolder
+	}
+	return uint32(s.Type) == fuseMagic, nil
+}
+
+func room(dir string) (int64, error) {
+	var s unix.Statfs_t
+	if err := unix.Statfs(dir, &s); err != nil {
+		return 0, err
+	}
+	return int64(s.Bavail) * s.Bsize, nil
+}
+
+func syncPath(p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
+func exists(p string) (bool, error) {
+	_, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func remove(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// put writes from into the file at to, which is made when it is not there, and
+// syncs it.
+func put(from io.Reader, to string) error {
+	f, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, from)
+	return errors.Join(err, f.Sync(), f.Close())
+}
+
+// copyFile copies a file no connection has open: closing a second handle would
+// drop SQLite's locks.
+func copyFile(from, to string) error {
+	f, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	return errors.Join(put(f, to), f.Close())
+}
+
+// Each file is marked while an app has it open: application_id, in the file's
+// header, is made from the file's number, and 0 after an orderly close.
+const (
+	headerSize = 100
+	markAt     = 68
+)
+
+func markOf(p string) (int64, error) {
+	var s unix.Stat_t
+	if err := unix.Lstat(p, &s); err != nil {
+		return 0, err
+	}
+	return int64(s.Ino&0x3fffffff | 0x40000000), nil
+}
+
+// readMark reads the mark without SQLite, so before a connection is open.
+func readMark(p string) (int64, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	h := make([]byte, headerSize)
+	if _, err := io.ReadFull(f, h); err != nil || string(h[:16]) != "SQLite format 3\x00" {
+		return 0, ErrDamaged
+	}
+	return int64(binary.BigEndian.Uint32(h[markAt:])), nil
+}
+
+// freshLog writes what the log holds once more and syncs it. After a failed
+// sync the system can show bytes that never reached the disk, and SQLite would
+// take them for saved.
+func freshLog(p string) error {
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	st, err := f.Stat()
+	if err == nil && st.Size() == 0 { // that it is empty has to be certain too
+		_, err = f.WriteAt(make([]byte, 512), 0)
+		err = errors.Join(err, f.Sync(), f.Truncate(0))
+	}
+	buf := make([]byte, 1<<20)
+	for at := int64(0); err == nil && at < st.Size(); at += int64(len(buf)) {
+		var n int
+		n, err = f.ReadAt(buf, at)
+		if err == nil || errors.Is(err, io.EOF) {
+			_, err = f.WriteAt(buf[:n], at)
+		}
+	}
+	return errors.Join(err, f.Sync(), f.Close())
+}
+
+// emptyLog throws away what the log holds.
+func emptyLog(p string) error { return put(eof{}, p) }
+
+type eof struct{}
+
+func (eof) Read([]byte) (int, error) { return 0, io.EOF }
+
+// keepOut takes a lock that keeps SQLite from carrying the log into the file
+// when its last connection closes. After a save whose end nobody knows, that
+// copy could be cut short with the log already lost.
+func keepOut(p string) (io.Closer, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	const sharedFirst, sharedSize = 0x40000002, 510 // SQLite, os.h
+	l := unix.Flock_t{Type: unix.F_RDLCK, Whence: io.SeekStart, Start: sharedFirst, Len: sharedSize}
+	if err := unix.FcntlFlock(f.Fd(), unix.F_OFD_SETLK, &l); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+func walOf(db string) string { return db + "-wal" }
+func shmOf(db string) string { return db + "-shm" }
+func (s *Set) path(name string) string {
+	return filepath.Join(s.c.Dir, name+".db")
+}
