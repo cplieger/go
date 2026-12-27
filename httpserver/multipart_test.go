@@ -258,6 +258,36 @@ func TestMultipartParts_time(t *testing.T) {
 					}
 				})
 			})
+			t.Run("refused by its length and a silent client", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					start := time.Now()
+					status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
+						if _, err := readUpload(w, r, httpserver.MultipartLimits{MaxBytes: 100}); uploadReason(err) != httpserver.MultipartTooLarge {
+							t.Errorf("read = %v, want too_large", err)
+						}
+						w.WriteHeader(http.StatusRequestEntityTooLarge)
+					}, 0, head+"fi", "")
+					if waited := time.Since(start); status != http.StatusRequestEntityTooLarge || err != nil || waited > time.Minute+time.Second {
+						t.Errorf("answer = %d, %v after %v", status, err, waited)
+					}
+				})
+			})
+			t.Run("no form and a long answer", func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					if status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
+						r.Header.Set("Content-Type", "text/plain")
+						if _, err := readUpload(w, r, httpserver.MultipartLimits{}); uploadReason(err) != httpserver.MultipartNotMultipart {
+							t.Errorf("read = %v, want not_multipart", err)
+						}
+						time.Sleep(10 * time.Minute)
+						if err := r.Context().Err(); err != nil {
+							t.Errorf("the request ended while it was answered: %v", err)
+						}
+					}, 0); status != http.StatusOK || err != nil {
+						t.Errorf("answer = %d, %v", status, err)
+					}
+				})
+			})
 			t.Run("no body and a long answer", func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					if status, err := uploadOver(t, http2, func(w http.ResponseWriter, r *http.Request) {
