@@ -46,7 +46,7 @@ func TestPropTolerantWideBound(t *testing.T) {
 	wide.MaxValue = math.MaxInt64
 	rapid.Check(t, func(rt *rapid.T) {
 		n := rapid.Int64().Draw(rt, "n")
-		v, err := jsonx.ParseInt64([]byte(strconv.FormatInt(n, 10)), wide)
+		v, err := jsonx.ParseInt[int64]([]byte(strconv.FormatInt(n, 10)), wide)
 		if err != nil {
 			rt.Fatalf("wide TolerantZero(%d) error: %v", n, err)
 		}

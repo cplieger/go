@@ -2,21 +2,20 @@ package jsonx_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"reflect"
-	"strings"
 
 	"github.com/cplieger/go/jsonx/v2"
 )
 
-// ExampleParseInt64 shows the same wire value under two policies: the
+// ExampleParseInt shows the same wire value under two policies: the
 // tolerant policy accepts the integral float form, the strict one
 // rejects it.
-func ExampleParseInt64() {
-	v, _ := jsonx.ParseInt64([]byte(`"9.0"`), jsonx.TolerantZero())
+func ExampleParseInt() {
+	v, _ := jsonx.ParseInt[int64]([]byte(`"9.0"`), jsonx.TolerantZero())
 	fmt.Println(v)
 
-	_, err := jsonx.ParseInt64([]byte(`"9.0"`), jsonx.Strict())
+	_, err := jsonx.ParseInt[int64]([]byte(`"9.0"`), jsonx.Strict())
 	fmt.Println(err)
 	// Output:
 	// 9
@@ -44,14 +43,14 @@ func ExamplePolicy() {
 	p.EmptyString = jsonx.Reject
 	p.MinValue = 1
 
-	_, err := jsonx.ParseInt64([]byte(`0`), p)
+	_, err := jsonx.ParseInt[int64]([]byte(`0`), p)
 	fmt.Println(err)
 	// Output: jsonx: out of range
 }
 
 // ExampleClassify shows the escape hatch: a caller that needs a fact no
 // Policy can report - which wire form the value arrived in - reads it off
-// Facts. ParseInt64 returns the integer and nothing about the shape it
+// Facts. ParseInt returns the integer and nothing about the shape it
 // came from.
 func ExampleClassify() {
 	for _, data := range [][]byte{[]byte(`14`), []byte(`"14"`), []byte(`"unknown"`)} {
@@ -65,24 +64,21 @@ func ExampleClassify() {
 	// "unknown"  quoted=true  numeric=false value=0
 }
 
-// ExampleFault renders an encoding/json failure for a log line: the map key
-// the document sent stays out of the text unless the hook names it.
-func ExampleFault() {
-	type item struct {
-		Tags map[string]int `json:"tags"`
+// ExampleUnmarshal reads one answer within limits. A refusal names the place by
+// the names of the Go types, and says nothing the document said.
+func ExampleUnmarshal() {
+	type host struct {
+		Ports []int `json:"ports"`
 	}
-	type doc struct {
-		Items []item `json:"items"`
+	var answer struct {
+		Hosts map[string]host `json:"hosts"`
 	}
-	err := json.Unmarshal([]byte(`{"items":[{"tags":{"private":"x"}}]}`), new(doc))
-	f, ok := jsonx.Fault(err, reflect.TypeFor[doc]())
-	fmt.Println(ok)
-	fmt.Println(f)
-	fmt.Println(f.Path(func(key string) (string, bool) { return "len " + fmt.Sprint(len(key)), true }))
-	fmt.Println(strings.Contains(f.Error(), "private"))
+	err := jsonx.Unmarshal([]byte(`{"hosts":{"private-name":{"ports":[80,"x"]}}}`), &answer, jsonx.Limits{MaxElements: 1000})
+	fmt.Println(err)
+	if refused, ok := errors.AsType[*jsonx.Error](err); ok {
+		fmt.Println(refused.Kind, refused.Offset, refused.Path(nil))
+	}
 	// Output:
-	// true
-	// jsonx: value does not fit its Go type at byte 32 in items[0].tags[*]: want number, got string
-	// items[0].tags[len 7]
-	// false
+	// jsonx: wrong type at byte 38 in hosts[*].ports[1]: want number, got string
+	// wrong_type 38 hosts[*].ports[1]
 }

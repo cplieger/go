@@ -21,7 +21,7 @@ const (
 	Accept
 )
 
-// Policy decides, fact by fact, how ParseInt64 treats one number-or-string
+// Policy decides, fact by fact, how ParseInt treats one number-or-string
 // JSON value; copy a ready-made one and adjust fields for a variant. The zero
 // Policy rejects every fact and accepts only 0, and MinValue and MaxValue are
 // never defaulted. A number passes PaddedString, FloatForm, Fractional, then
@@ -122,30 +122,46 @@ func StrictAbsentZero() Policy {
 	return p
 }
 
-// ParseInt64 classifies one JSON value's raw bytes and applies the policy:
-// the parsed value on acceptance, 0 on a tolerated fact, or a *ParseError
-// naming the rejecting gate. This is the functional core; the ready-made
-// field types (TolerantZeroInt, StrictInt, StrictAbsentZeroInt) wrap it for
-// struct-tag use.
-func ParseInt64(data []byte, p Policy) (int64, error) {
+// Integer is any whole-number type.
+type Integer interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64
+}
+
+// ParseInt classifies one JSON value's raw bytes and applies the policy: the
+// parsed value on acceptance, 0 on a tolerated fact, or a *ParseError naming the
+// rejecting gate. A value that T cannot hold is out of range, and so is any above
+// [math.MaxInt64], whatever T is. The ready-made field types (TolerantZeroInt,
+// StrictInt, StrictAbsentZeroInt) wrap it for struct-tag use.
+func ParseInt[T Integer](data []byte, p Policy) (T, error) {
 	facts := Classify(data)
-	if facts.Shape != ShapeNumber && facts.Shape != ShapeNumericString {
+	d, r := p.gate(facts)
+	switch v := T(facts.Value); {
+	case d != Accept:
+		return 0, refuse(d, r, facts)
+	case int64(v) != facts.Value || (v < 0) != (facts.Value < 0):
+		return 0, refuse(p.OutOfRange, ReasonOutOfRange, facts)
+	default:
+		return v, nil
+	}
+}
+
+// gate is what the policy says to a value's facts, Accept where every gate lets
+// it pass, and the gate that did not.
+func (p Policy) gate(facts Facts) (Disposition, Reason) {
+	switch {
+	case facts.Shape != ShapeNumber && facts.Shape != ShapeNumericString:
 		d, r := p.shapeGate(facts.Shape)
-		return resolve(d, r, facts)
+		return noValue(d), r
+	case facts.Padded && p.PaddedString != Accept:
+		return p.PaddedString, ReasonPaddedString
+	case facts.FloatForm && p.FloatForm != Accept:
+		return p.FloatForm, ReasonFloatForm
+	case facts.Fractional:
+		return noValue(p.Fractional), ReasonFractional
+	case facts.Overflow || facts.Value < p.MinValue || facts.Value > p.MaxValue:
+		return noValue(p.OutOfRange), ReasonOutOfRange
 	}
-	if facts.Padded && p.PaddedString != Accept {
-		return resolve(p.PaddedString, ReasonPaddedString, facts)
-	}
-	if facts.FloatForm && p.FloatForm != Accept {
-		return resolve(p.FloatForm, ReasonFloatForm, facts)
-	}
-	if facts.Fractional {
-		return resolve(p.Fractional, ReasonFractional, facts)
-	}
-	if facts.Overflow || facts.Value < p.MinValue || facts.Value > p.MaxValue {
-		return resolve(p.OutOfRange, ReasonOutOfRange, facts)
-	}
-	return facts.Value, nil
+	return Accept, ""
 }
 
 // shapeGate maps a non-numeric shape to its policy disposition and
@@ -167,12 +183,19 @@ func (p Policy) shapeGate(s Shape) (Disposition, Reason) {
 	}
 }
 
-// resolve maps a non-Accept disposition to its outcome: Zero tolerates as
-// 0, anything else (Reject, or a meaningless Accept - see Disposition)
-// rejects with a typed error.
-func resolve(d Disposition, r Reason, facts Facts) (int64, error) {
+// noValue is d for a fact that leaves nothing to accept, where Accept is a
+// mistake and refuses ([Disposition]).
+func noValue(d Disposition) Disposition {
 	if d == Zero {
-		return 0, nil
+		return Zero
 	}
-	return 0, &ParseError{Reason: r, Facts: facts}
+	return Reject
+}
+
+// refuse is nil where the policy tolerates the fact as 0.
+func refuse(d Disposition, r Reason, facts Facts) error {
+	if d == Zero {
+		return nil
+	}
+	return &ParseError{Reason: r, Facts: facts}
 }

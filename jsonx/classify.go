@@ -101,7 +101,7 @@ const jsonWhitespace = " \t\r\n"
 // Classify inspects the raw bytes of one JSON value and returns its
 // syntactic Facts. It is total: any input, including garbage, yields a
 // classification and never a panic or an error. Callers wanting a
-// policied integer use ParseInt64; Classify is the escape hatch for
+// policied integer use ParseInt; Classify is the escape hatch for
 // consumers composing their own logic on the facts.
 func Classify(data []byte) Facts {
 	data = bytes.Trim(data, jsonWhitespace)
