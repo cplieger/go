@@ -49,7 +49,7 @@ func FuzzCanonicalHost(f *testing.F) {
 		}
 		// Canonical output is pure ASCII, which the allowlist's byte-exact
 		// match depends on; a non-ASCII byte here means a rune survived the
-		// ASCII fold and validHostname.
+		// ASCII fold and the name check.
 		for i := range len(got) {
 			if got[i] >= utf8.RuneSelf {
 				t.Errorf("CanonicalHost(%q)=%q carries a non-ASCII byte %#x at %d", in, got, got[i], i)

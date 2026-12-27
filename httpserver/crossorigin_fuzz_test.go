@@ -114,7 +114,7 @@ func FuzzCrossOriginAdmitsOnlyConfiguredOrigin(f *testing.F) {
 		if u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "bank.example") || (u.Port() != "" && u.Port() != "443") {
 			t.Fatalf("Origin %q admitted, want only https://bank.example with port 443 or none", origin)
 		}
-		if _, authority, _ := strings.Cut(origin, "://"); strings.ContainsAny(authority, "/?#@%") {
+		if _, authority, _ := strings.Cut(strings.TrimSuffix(origin, "/"), "://"); strings.ContainsAny(authority, "/?#@%") {
 			t.Fatalf("Origin %q admitted with more than an authority", origin)
 		}
 		for i := range len(u.Hostname()) {
@@ -168,7 +168,7 @@ func FuzzCrossOriginAdmitsSelfOriginOnlyOnListedHost(f *testing.F) {
 		if sent.Scheme != "http" || !strings.EqualFold(sent.Hostname(), own.Hostname()) || defaultPort(sent.Port()) != defaultPort(own.Port()) {
 			t.Fatalf("Origin %q admitted for Host %q, want http on Host's host and port", origin, host)
 		}
-		if _, authority, _ := strings.Cut(origin, "://"); strings.ContainsAny(authority, "/?#@%") {
+		if _, authority, _ := strings.Cut(strings.TrimSuffix(origin, "/"), "://"); strings.ContainsAny(authority, "/?#@%") {
 			t.Fatalf("Origin %q admitted with more than an authority", origin)
 		}
 		for i := range len(sent.Hostname()) {

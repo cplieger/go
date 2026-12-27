@@ -79,7 +79,7 @@ func prefixProblem(p string) string {
 		return `Prefix "/" matches no path`
 	case path.Clean(p) != p || !decodesClean(p):
 		return "Prefix is not a clean path, escaped or decoded"
-	case escapesSeparator(p):
+	case strings.Contains(lowerASCIIString(p), "%2f"), strings.Contains(lowerASCIIString(p), "%5c"):
 		return `Prefix holds an encoded "/" or "\"`
 	}
 	return ""

@@ -72,7 +72,7 @@ func TestCrossOriginRefusesUnprovenCookieWrite(t *testing.T) {
 		{"Origin with the http scheme", http.MethodPost, []string{"Origin", "http://example.com"}},
 		{"Origin on another port", http.MethodPost, []string{"Origin", "https://example.com:8443"}},
 		{"Origin of another host", http.MethodPost, []string{"Origin", "https://evil.example"}},
-		{"Origin with a path", http.MethodPost, []string{"Origin", "https://example.com/"}},
+		{"Origin with a path", http.MethodPost, []string{"Origin", "https://example.com/x"}},
 		{"Origin with userinfo", http.MethodPost, []string{"Origin", "https://user@example.com"}},
 		{"Origin with a percent-escape", http.MethodPost, []string{"Origin", "https://exa%6dple.com"}},
 		{"Origin with a non-ASCII rune lowercasing to ASCII", http.MethodPost, []string{"Origin", "https://ban\u212A.example"}},
@@ -327,7 +327,7 @@ func TestCrossOriginHostsRefusesOtherOrigin(t *testing.T) {
 		{"another listed host", self + "/api", []string{"Origin", "http://terminal.lan:8080"}},
 		{"cross-site beside the own Origin", self + "/api", []string{"Sec-Fetch-Site", "cross-site", "Origin", self}},
 		{"two Origin lines", self + "/api", []string{"Origin", self, "Origin", self}},
-		{"Origin with a path", self + "/api", []string{"Origin", self + "/"}},
+		{"Origin with a path", self + "/api", []string{"Origin", self + "/x"}},
 		{"no Origin", self + "/api", nil},
 	}
 	for _, tc := range cases {

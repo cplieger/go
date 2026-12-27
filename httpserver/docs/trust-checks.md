@@ -93,7 +93,7 @@ Place the middleware before any cross-origin or CSRF check. A rebinding request 
 
 `CanonicalHost(hostport)` is the strict canonicalizer that both the entries and each request's `Host` go through. It lowercases ASCII only, drops the port and the brackets, allows at most one trailing FQDN dot and normalizes IP literals so different spellings of one address compare equal. It returns `""` for anything malformed.
 
-A name is ASCII labels of letters, digits, hyphens and underscores (Docker Compose service names carry underscores), each at most 63 bytes, with an optional `:port` up to 65535. An IPv6 literal takes a port only in brackets, and brackets hold only IPv6. Refused shapes include a second port, an empty label, an all-numeric dotted value that is not an IPv4 address (`127.0.0.001`, `0177.0.0.1`, which HTTP clients read differently) and a zoned IPv6 address.
+A name is ASCII labels of letters, digits, hyphens and underscores (Docker Compose service names carry underscores), with an optional `:port` up to 65535. Each label is at most 63 bytes and neither starts nor ends with a hyphen. The whole name is at most 253 bytes. An IPv6 literal takes a port only in brackets, and brackets hold only IPv6. Refused shapes include a second port, an empty label, a name whose last label is a number, and a zoned IPv6 address. A browser takes `web.1`, `127.0.0.001` or `a.0x1f` for an IPv4 address, and HTTP clients read `0177.0.0.1` differently.
 
 The lowercasing stops at ASCII on purpose. `strings.ToLower` maps U+212A and U+0130 to `k` and `i`, which would let a non-ASCII name canonicalize onto an allowlisted ASCII one. Configure a non-ASCII name as its Punycode A-label, because matching is byte-exact.
 
@@ -147,12 +147,12 @@ It checks a request only when both of these hold:
 A checked request passes in three cases:
 
 - it has one `Sec-Fetch-Site`, and its value is `same-origin`
-- it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
+- it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, IPv6 addresses by value, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
 - it has no `Sec-Fetch-Site` and one `Origin`, equal in the same way to the request's own origin, and `Hosts` lists the request's `Host`. The request's own origin is `https` when the request arrived over TLS and `http` otherwise, with the host and port of `Host`.
 
-Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header. An `Origin` with a path, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
+Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header. An `Origin` with a path beyond one closing slash, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
 
-`CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `scheme://host[:port]`, and an entry in another form matches nothing.
+`CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `http://` or `https://` with a host and an optional port, and one slash may close it. An entry in another form matches nothing.
 
 A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback address such as localhost or 127.0.0.1. A write to an app reached over plain HTTP, such as `http://192.0.2.10:8080` on a LAN, therefore passes only by `Origin`, through `Origins()` or `Hosts`. With both left nil, every such write is refused.
 
