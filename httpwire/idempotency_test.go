@@ -552,6 +552,9 @@ func TestAKeyedRowTakesASessionAndAnAPIKey(t *testing.T) {
 	if first.Code != http.StatusCreated || again.Body.String() != first.Body.String() {
 		t.Errorf("an API key's write answered %d %q and its replay %q", first.Code, first.Body, again.Body)
 	}
+	if lost := register("bob", testKey("two"), append(program, "Without-Scope", "write")...); codeOf(t, lost) != "auth_forbidden" || strings.Contains(lost.Body.String(), "bob") {
+		t.Errorf("a key that lost the right since answered %d %q, want auth_forbidden and nothing of the kept answer", lost.Code, lost.Body)
+	}
 	if back := register("ada", testKey("one")); back.Body.String() != page.Body.String() || kf.runsOf("users.register") != 2 {
 		t.Errorf("the session's replay %q after %d runs, want its own answer and two runs", back.Body, kf.runsOf("users.register"))
 	}
