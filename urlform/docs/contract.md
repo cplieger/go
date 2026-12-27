@@ -135,7 +135,7 @@ These checks judge one part that you already hold. They read it once and never r
 
 Pass the escaped path, such as `u.EscapedPath()`, without the query. A byte that no escaped path holds is a `bad_escape`: a space, a control character, `?`, `#` and everything that is not ASCII. The decoded `u.Path` hides an encoded separator.
 
-Publish what you checked, so `u.String()` and not the raw link. A browser trims a raw link and drops tabs before it reads it, and `/a/.. ` with a space at its end is `/a/..` then.
+Publish what you checked, so `u.String()` and not the raw link. A browser trims a raw link and drops tabs before it reads it, so a space behind `/a/..` changes nothing for it.
 
 `IsCanonicalPath(u)` says whether `http.ServeMux` has nothing to clean in the path of a request. The path starts with `/`, has no empty segment before the last and nothing that `CheckSegments` refuses. It also refuses a path that Go had to escape anew, such as `/a%2Fb{`: `EscapedPath` gives `/a/b%7B` for it, with a separator nobody sent.
 
