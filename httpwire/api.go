@@ -447,10 +447,12 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 		defer aw.report.close()
 	}
 	markRan(r)
-	// strip left no form, so one here is the producer's: net/http removes
-	// only the served request's temporary files.
+	// net/http removes only the served request's temporary files, so a form
+	// the producer parsed goes here. strip left it none; an admitted row can
+	// carry one a middleware parsed, which stays the middleware's.
+	given := r.MultipartForm
 	defer func() {
-		if r.MultipartForm != nil {
+		if r.MultipartForm != nil && r.MultipartForm != given {
 			_ = r.MultipartForm.RemoveAll()
 		}
 	}()

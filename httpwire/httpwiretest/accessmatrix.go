@@ -94,6 +94,9 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 	tb := api.Table()
 	m.api, m.catalog, m.table, m.guard = api, tb.Catalog, tb, guard
 	for i := range tb.Endpoints {
+		if tb.AdmittedBy(&tb.Endpoints[i]) != "" {
+			continue
+		}
 		for _, c := range creds {
 			m.cell(&tb.Endpoints[i], c)
 		}
@@ -112,14 +115,12 @@ func stubAdapters(table *httpwire.Table) *httpwire.Table {
 			continue
 		}
 		a := *u.Adapter
-		if u.Admits {
-			// Its rows never ask the guard: the adapter's own tests cover them.
-			a.Endpoints, a.Topics, a.SessionTopics = nil, nil, nil
-			u.Mount, u.Skip, u.Admits = nil, nil, false
-		}
 		a.Bindings = make([]httpwire.Binding, 0, len(a.Endpoints))
 		for j := range a.Endpoints {
 			b, _ := wirelink.Stub(&a.Endpoints[j]).(httpwire.Binding)
+			if u.Admits {
+				b = httpwire.BindHandler(a.Endpoints[j].Name, http.NotFoundHandler())
+			}
 			a.Bindings = append(a.Bindings, b)
 		}
 		u.Adapter = &a

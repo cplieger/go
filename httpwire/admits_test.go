@@ -127,9 +127,11 @@ func TestAnAdaptersOwnDoorGetsTheRequestWhole(t *testing.T) {
 	if string(body) != big || got.PathValue("id") != "7" || got.URL.RawQuery != "a=1&a=2" {
 		t.Errorf("the handler read %d bytes, id %q, query %q, want what was sent", len(body), got.PathValue("id"), got.URL.RawQuery)
 	}
-	for _, name := range []string{"Cookie", "Authorization", "Idempotency-Key", "Account-Expect"} {
-		if got.Header.Get(name) != r.Header.Get(name) {
-			t.Errorf("the handler read %s %q, want %q", name, got.Header.Get(name), r.Header.Get(name))
+	for name, want := range map[string]string{
+		"Cookie": "sid=one; other=two", "Authorization": "Bearer k", "Idempotency-Key": `"k"`, "Account-Expect": `"` + hintAda + `"`,
+	} {
+		if got.Header.Get(name) != want {
+			t.Errorf("the handler read %s %q, want %q", name, got.Header.Get(name), want)
 		}
 	}
 	h2 := rec.Header()
@@ -142,16 +144,19 @@ func TestAnAdaptersOwnDoorGetsTheRequestWhole(t *testing.T) {
 // handler's one question, and the answer names the person signed in.
 func TestExpectAccount(t *testing.T) {
 	for name, tc := range map[string]struct {
-		method, hint, sent string // sent "" is no Account-Expect
-		refused            bool
+		method, hint string
+		sent         string // Account-Expect's lines, split at "|"
+		refused      bool
 	}{
-		"a write of the page's own account":   {http.MethodPost, hintBert, hintBert, false},
-		"a write of another account's page":   {http.MethodPost, hintBert, hintAda, true},
-		"a write that names no account":       {http.MethodPost, hintBert, "", true},
-		"a read that names no account":        {http.MethodGet, hintBert, "", false},
-		"a read of another account's page":    {http.MethodGet, hintBert, hintAda, true},
-		"a key's write that names no account": {http.MethodPost, "", "", false},
-		"a key's write that names an account": {http.MethodPost, "", hintAda, true},
+		"a write of a page signed out":         {http.MethodPost, hintBert, `""`, true},
+		"a write that names the account twice": {http.MethodPost, hintBert, `"` + hintBert + `"|"` + hintBert + `"`, true},
+		"a write of the page's own account":    {http.MethodPost, hintBert, `"` + hintBert + `"`, false},
+		"a write of another account's page":    {http.MethodPost, hintBert, `"` + hintAda + `"`, true},
+		"a write that names no account":        {http.MethodPost, hintBert, "", true},
+		"a read that names no account":         {http.MethodGet, hintBert, "", false},
+		"a read of another account's page":     {http.MethodGet, hintBert, `"` + hintAda + `"`, true},
+		"a key's write that names no account":  {http.MethodPost, "", "", false},
+		"a key's write that names an account":  {http.MethodPost, "", `"` + hintAda + `"`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			acted := false
@@ -169,8 +174,10 @@ func TestExpectAccount(t *testing.T) {
 			}))
 			api, _ := newDoor(t, u)
 			r := httptest.NewRequest(tc.method, "/api/door/act", nil)
-			if tc.sent != "" {
-				r.Header.Set("Account-Expect", `"`+tc.sent+`"`)
+			for line := range strings.SplitSeq(tc.sent, "|") {
+				if line != "" {
+					r.Header.Add("Account-Expect", line)
+				}
 			}
 			rec := answer(api, r)
 			if acted == tc.refused {
@@ -205,14 +212,20 @@ func TestOnlyAnOutdatedPageIsRefusedBeforeAnAdaptersDoor(t *testing.T) {
 	})
 	api, _ := newDoor(t, doorUse(h,
 		doorRow("door.enter", http.MethodPost, "/door/enter", signsIn),
-		doorRow("door.back", http.MethodGet, "/door/back", redirects),
+		doorRow("door.back", http.MethodGet, "/door/back", redirects, func(ep *httpwire.Endpoint) { ep.SetsCredential = true }),
+		doorRow("door.change_password", http.MethodGet, "/.well-known/change-password", redirects),
 	), floor)
+	version := httpwire.WireVersion(apiDoc(t))
 	for name, tc := range map[string]struct {
 		method, path string
 		header       []string
 		code         errcode.Code
 	}{
-		"a write for this version":          {http.MethodPost, "/api/door/enter", []string{"Client-Version", "2.0.0"}, ""},
+		"a write for this version":          {http.MethodPost, "/api/door/enter", []string{"Client-Version", "2.0.0", "Wire-Version", version}, ""},
+		"a write that names no version":     {http.MethodPost, "/api/door/enter", []string{"Client-Version", "2.0.0"}, ""},
+		"a browser that reads a known path": {http.MethodGet, "/.well-known/change-password", nil, ""},
+		"a HEAD to a row that signs in":     {http.MethodHead, "/api/door/back", nil, "method_not_allowed"},
+		"another method on a redirect row":  {http.MethodPost, "/api/door/back", nil, "upgrade_required"},
 		"a write for another wire version":  {http.MethodPost, "/api/door/enter", []string{"Client-Version", "2.0.0", "Wire-Version", "other"}, "wire_mismatch"},
 		"a client below the floor":          {http.MethodPost, "/api/door/enter", []string{"Client-Version", "1.0.0"}, "upgrade_required"},
 		"a client with no version":          {http.MethodPost, "/api/door/enter", nil, "upgrade_required"},
@@ -231,8 +244,15 @@ func TestOnlyAnOutdatedPageIsRefusedBeforeAnAdaptersDoor(t *testing.T) {
 			if got := codeOf(t, rec); got != tc.code {
 				t.Errorf("answered %d %q, want %q", rec.Code, got, tc.code)
 			}
-			if tc.code != "" && ran != before {
-				t.Error("the handler ran, want it refused in front")
+			ranNow, runs := ran-before, 0
+			if tc.code == "" && tc.path != "/api/sso" {
+				runs = 1
+			}
+			if ranNow != runs {
+				t.Errorf("the door's handler ran %d times, want %d", ranNow, runs)
+			}
+			if tc.code == "" && tc.method == http.MethodGet && (rec.Code != http.StatusFound || rec.Header().Get("Location") == "") {
+				t.Errorf("answered %d to %q, want the redirect", rec.Code, rec.Header().Get("Location"))
 			}
 		})
 	}
@@ -260,6 +280,41 @@ func TestAnAdaptersSignInIsWholeOrNothing(t *testing.T) {
 				t.Errorf("answered %d with cookie %q and hint %q, want %d, %q, %q", rec.Code, rec.Header().Get("Set-Cookie"), rec.Header().Get("Account-Hint"), status, cookie, hint)
 			}
 		})
+	}
+}
+
+// The way back from a provider redirects, sets its cookie and names the new
+// person in one answer.
+func TestAnAdaptersRedirectSignsIn(t *testing.T) {
+	api, _ := newDoor(t, doorUse(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "sid=new; Path=/; HttpOnly")
+		httpwire.SetAccountHint(r.Context(), hintBert)
+		http.Redirect(w, r, "/home", http.StatusFound)
+	}, doorRow("door.back", http.MethodGet, "/door/back", redirects, func(ep *httpwire.Endpoint) { ep.SetsCredential = true })))
+	rec := answer(api, httptest.NewRequest(http.MethodGet, "/api/door/back", nil))
+	h := rec.Header()
+	if rec.Code != http.StatusFound || h.Get("Location") != "/home" || h.Get("Set-Cookie") != "sid=new; Path=/; HttpOnly" || h.Get("Account-Hint") != `"`+hintBert+`"` {
+		t.Errorf("answered %d with %v, want 302 to /home with the cookie and the new account", rec.Code, h)
+	}
+}
+
+// Whatever a door wrote before it broke off stays inside, on a row that
+// signs nobody in too, and the answer names the person it had found.
+func TestNothingOfABrokenDoorGoesOut(t *testing.T) {
+	catalog := fixtureCatalog(t)
+	api, _ := newDoor(t, doorUse(func(w http.ResponseWriter, r *http.Request) {
+		_ = httpwire.ExpectAccount(r, hintBert)
+		w.Header().Set("Set-Cookie", "sid=; Max-Age=0")
+		catalog.WriteError(w, r, &httpwire.Error{Code: "auth_forbidden", Message: "no"})
+		_ = http.NewResponseController(w).Flush()
+		panic("audit")
+	}, doorRow("door.act", http.MethodPost, "/door/act", func(ep *httpwire.Endpoint) { ep.Codes = []errcode.Code{"auth_forbidden", "account_mismatch"} })))
+	rec := answer(api, httptest.NewRequest(http.MethodPost, "/api/door/act", nil))
+	if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" || rec.Header().Values("Set-Cookie") != nil {
+		t.Errorf("answered %d %s with cookies %q, want 500 internal_error and none", rec.Code, rec.Body, rec.Header().Values("Set-Cookie"))
+	}
+	if got := rec.Header().Get("Account-Hint"); got != `"`+hintBert+`"` {
+		t.Errorf("Account-Hint = %s, want the person the door had found", got)
 	}
 }
 
@@ -314,7 +369,14 @@ func TestDeriveHoldsAnAdmittedRowToItsAdaptersDoor(t *testing.T) {
 			},
 			`adapter "door": BindHandler binds 1 of its 2 rows; an adapter admits all its rows itself or none`,
 		},
-		"a Held row": {doorEdit(func(ep *httpwire.Endpoint) { ep.Held = true }), "Held is set, which the binder acts on"},
+		"codes of its own": {
+			func(_ *httpwire.Table, u *httpwire.AdapterUse) {
+				u.Adapter.Specs = map[errcode.Code]httpwire.Spec{"door_shut": {Status: http.StatusConflict, Remediation: "Wait."}}
+			},
+			`adapter "door": Specs is set, and its handlers write refusals with a catalog built before Derive folds them in; give its codes to NewCatalog`,
+		},
+		"a Keyed row": {doorEdit(func(ep *httpwire.Endpoint) { ep.Keyed = true }), "Keyed is set, which the binder acts on"},
+		"a Held row":  {doorEdit(func(ep *httpwire.Endpoint) { ep.Held = true }), "Held is set, which the binder acts on"},
 		"a Raw row": {doorEdit(func(ep *httpwire.Endpoint) {
 			ep.Kind, ep.Response, ep.ContentTypes = httpwire.Raw, nil, []string{"text/plain"}
 		}), "Kind Raw is set"},
@@ -366,7 +428,7 @@ func TestATableOfAdmittedRowsNeedsNoGuard(t *testing.T) {
 	u := doorUse(writeToast, doorRow("door.list", http.MethodPost, "/door/list", func(ep *httpwire.Endpoint) {
 		ep.Access, ep.Codes = key, []errcode.Code{"auth_required", "invalid_path"}
 		ep.Request = reflect.TypeFor[otherBody]()
-	}))
+	}), doorRow("door.enter", http.MethodPost, "/door/enter", signsIn))
 	tb := doorTable(t, u)
 	tb.Endpoints, tb.Areas, tb.ClientVersion = nil, nil, false
 	tb.Schemes = append(tb.Schemes, keyScheme)

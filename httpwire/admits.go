@@ -50,8 +50,7 @@ func (c *tableChecker) admitted(ep *Endpoint, at string) {
 }
 
 // handOver gives ep's handler the request as it reached the API: whole and
-// with no principal, since that handler decides who may call. Its answer is
-// held as a producer's is.
+// with no principal, since that handler decides who may call.
 func (a *API) handOver(ep *Endpoint, b *Binding) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		aw := rowWriter(w)
@@ -61,15 +60,12 @@ func (a *API) handOver(ep *Endpoint, b *Binding) http.Handler {
 	})
 }
 
-// ExpectAccount says that r is answered for the session with this account
-// hint, or with "" for an API key, and refuses with account_mismatch a
+// ExpectAccount names the session with this account hint, or "" for an API
+// key, in every later answer to r, and refuses with account_mismatch a
 // request built for another account: its Account-Expect names one, or a
-// session's write names none. Every later answer to r carries the hint as
-// its Account-Hint, a refusal and a 500 included, so a handler gives it only
-// for a credential r carried and the handler verified. A handler bound with
-// BindHandler calls it before it acts on a session or a key; the binder
-// does it on every other row. It panics on a hint that is neither "" nor
-// 128 bits of base64url.
+// session's write names none. A handler bound with BindHandler calls it
+// before it acts on a session or a key that r carried and it verified. It
+// panics on a hint that is neither "" nor 128 bits of base64url.
 func ExpectAccount(r *http.Request, hint string) *Error {
 	if hint != "" && !isAccountHint(hint) {
 		panic("httpwire: ExpectAccount needs a 128-bit base64url hint, or \"\" for an API key")

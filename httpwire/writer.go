@@ -37,8 +37,8 @@ const (
 	nosniff = "nosniff"
 )
 
-// maxHeldWhole bounds an answer held whole: a Redirect's and a
-// SetsCredential row's are small by nature, and nothing spills to disk.
+// maxHeldWhole bounds an answer held whole: a Redirect's, a SetsCredential
+// row's and an admitted row's are small by nature, and nothing spills to disk.
 const maxHeldWhole = 1 << 20
 
 var errHeldTooLarge = errors.New("httpwire: an answer held whole is over 1 MiB")
@@ -127,14 +127,15 @@ func (w *wireWriter) route(a *API, r *http.Request, ep *Endpoint) {
 
 // produce readies w for a producer, holding a Raw or Redirect row's
 // answer: its end, a HEAD's final headers, and a Redirect, SetsCredential
-// or 3xx answer whole.
+// or 3xx answer whole, as every answer of a row its adapter admits, any of
+// which may set a cookie.
 func (w *wireWriter) produce(r *http.Request) {
 	w.own = true
 	if w.ep.Kind == Stream {
 		return
 	}
 	w.hold, w.head = true, r.Method == http.MethodHead
-	w.whole = w.ep.Kind == Redirect || w.ep.SetsCredential
+	w.whole = w.ep.Kind == Redirect || w.ep.SetsCredential || w.a.table.AdmittedBy(w.ep) != ""
 }
 
 func (w *wireWriter) Header() http.Header { return w.w.Header() }

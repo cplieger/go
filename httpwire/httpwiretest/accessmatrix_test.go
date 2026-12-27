@@ -313,11 +313,13 @@ func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 // matrix leaves them out and still serves the table's other rows.
 func TestAccessMatrixLeavesOutTheRowsAnAdapterAdmits(t *testing.T) {
 	tb, g := matrixTable(t), newMatrixGuard()
+	// Only the door's row takes this scheme, so the table derives with it alone.
+	tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "certificate", Kind: httpwire.SchemeMutualTLS})
 	tb.Adapters = append(tb.Adapters, httpwire.AdapterUse{Admits: true, Mount: []string{"me.enter"}, Adapter: &httpwire.Adapter{
 		Name: "door",
 		Endpoints: []httpwire.Endpoint{{
 			Name: "me.enter", Method: http.MethodPost, Path: "/me/enter", Summary: "Sign in", Description: "Signs in.",
-			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Adapter: "door",
+			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"certificate"}}, Adapter: "door",
 		}},
 		Bindings: []httpwire.Binding{httpwire.BindHandler("me.enter", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 			t.Error("the matrix called the adapter's own door")

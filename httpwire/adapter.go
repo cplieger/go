@@ -323,6 +323,8 @@ func (ac *adapterChecker) admits(u *AdapterUse) {
 		ac.fail("adapter %q: BindHandler binds %d of its %d rows; an adapter admits all its rows itself or none", a.Name, own, len(a.Bindings))
 	case own > 0 && !u.Admits:
 		ac.fail("adapter %q: its handlers decide themselves who may call its rows, and the table's Guard is not asked; set AdapterUse.Admits to agree", a.Name)
+	case own > 0 && len(a.Specs) > 0:
+		ac.fail("adapter %q: Specs is set, and its handlers write refusals with a catalog built before Derive folds them in; give its codes to NewCatalog", a.Name)
 	case own == 0 && u.Admits:
 		ac.fail("adapter %q: AdapterUse.Admits is set, and none of its rows is bound with BindHandler, so nobody would decide who may call them", a.Name)
 	}

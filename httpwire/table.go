@@ -110,8 +110,8 @@ type Endpoint struct {
 	List        bool // a list read: takes Page, answers List[T]
 	// SetsCredential marks a row whose answer signs a principal in or out,
 	// naming the new account with SetAccountHint. Its writes need
-	// Account-Expect even signed out, and a HEAD to it answers
-	// method_not_allowed.
+	// Account-Expect even signed out, unless its adapter admits it, and a
+	// HEAD to it answers method_not_allowed.
 	SetsCredential bool
 	// Feed marks the one Stream row serving the table's change feed, on a
 	// table with Sources.
