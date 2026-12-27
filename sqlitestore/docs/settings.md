@@ -18,10 +18,10 @@ mail := &settings.Section[Mail]{
     Check:   checkMail,
     Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port"}}},
 }
-all, err := settings.New(sealer, mail)
+all, err := settings.New("notes", sealer, mail)
 ```
 
-Put `all.Part()` into the `Parts` of your file, before your own. The sealer comes from [`sealed`](https://pkg.go.dev/github.com/cplieger/go/sealed/v2) and seals the secrets.
+"notes" is the name of your app. An exported file has it, so no other app takes that file. Put `all.Part()` into the `Parts` of your file, before your own. The sealer comes from [`sealed`](https://pkg.go.dev/github.com/cplieger/go/sealed/v2) and seals the secrets.
 
 ## Reading and saving
 
@@ -86,7 +86,7 @@ The settings of the backup hold, with these exceptions:
 - A section with `Local` belongs to this installation: its address, the mail server, the sign-in service, the trusted proxies. It stays as it is today. What the backup has stands in `Stored.Offered` and has no effect. Show both to an owner, and let only an owner take them, after signing in once more. The next `Set` ends the offer, whether it takes the values or not. Without this, a backup from somewhere else could send the next link for a new password through its own mail server.
 - A secret of today stays where all fields in its `For` say the same. The others have to be given again, also those that only the backup knows of.
 
-Going back with `sqlitestore.Back` brings the secrets of then, each with the address of then. One that a person has cleared since is there again.
+Going back with `sqlitestore.Back` brings the secrets of then, each with the address of then. One that a person has cleared since is there again. A section with `Local` keeps today's values and today's secrets.
 
 ## Export and import
 

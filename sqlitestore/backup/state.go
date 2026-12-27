@@ -31,7 +31,7 @@ type FileState struct {
 	// that took. LastNightly is when the last nightly one was.
 	LastGood, LastNightly time.Time
 	Took                  time.Duration
-	// LastFailed is later than LastGood while the last try has failed.
+	// LastFailed is when the last try has failed, and zero when it has not.
 	LastFailed time.Time
 }
 
@@ -63,7 +63,7 @@ func (b *Backups) State(now time.Time) State {
 		last, _ := b.plan(now.Add(-late))
 		add(b.missing(last), CondLate)
 	}
-	failed := slices.ContainsFunc(slices.Collect(maps.Values(b.files)), func(x FileState) bool { return x.LastFailed.After(x.LastGood) })
+	failed := slices.ContainsFunc(slices.Collect(maps.Values(b.files)), func(x FileState) bool { return !x.LastFailed.IsZero() })
 	add(failed && !b.gone, CondFailed) // the folder is where to look, not the app
 	add(b.gone, CondFolderGone)
 	return s
@@ -157,7 +157,7 @@ func (b *Backups) note(ctx context.Context, file string, made Backup, err error)
 		if err != nil {
 			s.LastFailed = now
 		} else {
-			s.LastGood, s.Took = now, made.Took
+			s.LastGood, s.LastFailed, s.Took = now, time.Time{}, made.Took
 		}
 		if err == nil && made.Why == Nightly {
 			s.LastNightly = now

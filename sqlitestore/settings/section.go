@@ -147,7 +147,12 @@ func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, b
 	if err != nil {
 		return err
 	}
-	today.tag, today.offered = newTag(), sql.NullString{String: body, Valid: len(diff) > 0}
+	// Only the fields there are: one that nobody knows can hold a secret.
+	known, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	today.tag, today.offered = newTag(), sql.NullString{String: string(known), Valid: len(diff) > 0}
 	return today.put(ctx, tx, s.Name)
 }
 

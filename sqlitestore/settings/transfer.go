@@ -37,7 +37,7 @@ const form = 1
 // settings, such as its connections, as one JSON text. No secret is in it: the
 // columns a backup leaves out are missing here too.
 func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...string) ([]byte, error) {
-	f := file{Form: form, Sections: map[string]json.RawMessage{}, Tables: map[string][]map[string]any{}}
+	f := file{Form: form, App: s.app, Sections: map[string]json.RawMessage{}, Tables: map[string][]map[string]any{}}
 	err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if err := f.stand(ctx, tx); err != nil {
 			return err
@@ -69,13 +69,9 @@ func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...str
 	return json.MarshalIndent(f, "", "  ")
 }
 
-// stand reads which app this is and where its tables stand.
+// stand reads where the tables of the app stand.
 func (f *file) stand(ctx context.Context, q sqlitestore.Queryer) error {
-	name, _, err := sqlitestore.One(ctx, q, text1, "select name from sqlitestore_files where this")
-	if err != nil {
-		return err
-	}
-	f.App, f.Steps = name, map[string]string{}
+	f.Steps = map[string]string{}
 	return sqlitestore.Each(ctx, q, func(r *sql.Rows) error {
 		var part, sums string
 		var step int
@@ -154,7 +150,7 @@ func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who Actor, b 
 	if e := here.stand(ctx, tx); e != nil {
 		return rep, e
 	}
-	if in.App != here.App || !maps.Equal(in.Steps, here.Steps) {
+	if in.App != s.app || !maps.Equal(in.Steps, here.Steps) {
 		return rep, fmt.Errorf("%w (%.40q)", ErrOtherForm, in.Version)
 	}
 	for _, d := range s.sections {

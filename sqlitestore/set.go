@@ -270,11 +270,11 @@ func (s *Set) update(ctx context.Context) error {
 }
 
 // together says whether every file can have its part in an update. Without one of
-// another version, or one that opens a moment later, there would be no way back for all
-// of them.
+// another version, one that opens a moment later, or one that a person has still to
+// confirm, there would be no way back for all of them.
 func (s *Set) together() error {
 	for name, err := range s.errs {
-		if !lost(err) {
+		if !lost(err) || errors.Is(err, ErrCopied) || errors.Is(err, ErrLogMissing) {
 			return fmt.Errorf("sqlitestore: nothing is updated because of %q: %w", name, err)
 		}
 	}

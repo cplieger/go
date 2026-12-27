@@ -321,6 +321,9 @@ func (b *Backups) finished(ctx context.Context, dir, name string) (Backup, error
 	if err == nil && x.Fits != "" {
 		err = fmt.Errorf("backup: what was made cannot be read (%s)", x.Fits)
 	}
+	if err == nil { // a share can have gone meanwhile, and what lies below it nobody will find
+		_, err = b.folder(false)
+	}
 	if err != nil {
 		return Backup{}, errors.Join(err, filesafe.ReduceOSError(os.Remove(filepath.Join(dir, name))))
 	}
