@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -322,9 +323,13 @@ func TestCreate_looksAtWhatBackupsLeaveOut(t *testing.T) {
 		{"a column that is not there", sqlitestore.Part{Secret: []string{"people.hash"}}},
 		{"a column that cannot be empty", sqlitestore.Part{Secret: []string{"people.mail"}}},
 		{"a table others point at", sqlitestore.Part{NoBackup: []string{"people"}}},
+		{"a search table nobody can read", sqlitestore.Part{Steps: []sqlitestore.Step{{SQL: "create virtual table ft using /* words */ fts5(body)"}}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.p.Name, tt.p.Steps = "app", people
+			tt.p.Name = "app"
+			if tt.p.Steps == nil {
+				tt.p.Steps = people
+			}
 			if _, err := sqlitestore.Create(t.Context(), config(t, sqlitestore.File{Name: "app", Parts: []sqlitestore.Part{tt.p}})); err == nil {
 				t.Error("Create() took it")
 			}
@@ -495,5 +500,84 @@ func TestBackup_leavesSQLitesNotesOut(t *testing.T) {
 	}
 	if bytes.Contains(b, []byte("privateword")) {
 		t.Error("a secret is in SQLite's notes in the backup")
+	}
+}
+
+func TestRestore_panicWithRowsOfTodayOpen(t *testing.T) {
+	f := file("app", people...)
+	f.Parts[0].Restored = func(_ context.Context, today, _ *sqlitestore.Tx) error {
+		if _, err := today.QueryContext(context.Background(), "select 1 union all select 2"); err != nil {
+			return err
+		}
+		panic("fault")
+	}
+	c := config(t, f)
+	s := create(t, c)
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	done := make(chan error, 1)
+	go func() {
+		done <- sqlitestore.Restore(context.Background(), c, sqlitestore.Restoring{File: "app", Backup: to})
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Restore() went well after a panic")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Restore() hangs")
+	}
+}
+
+func TestRestore_damagedBackup(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	b, err := os.ReadFile(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := (rootOf(t, c, "people") - 1) * 4096
+	copy(b[at:], bytes.Repeat([]byte{0xff}, 200))
+	if err := os.WriteFile(to, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: to}); !errors.Is(err, sqlitestore.ErrDamaged) {
+		t.Errorf("Restore() error = %v, want %v", err, sqlitestore.ErrDamaged)
+	}
+	want(t, db(t, open(t, c), "app"), "a")
+}
+
+func TestRestore_stepsGiveNoNumberTwice(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	to := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	c.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{SQL: "insert into people(mail) values('made by a step')"})}
+	s = open(t, c)
+	for _, m := range []string{"b", "c"} {
+		if err := add(db(t, s, "app"), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed(t, s)
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: to}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(t, db(t, open(t, c), "app"), "select id from people"); got != "4" {
+		t.Errorf("the row of the step has number %s, want 4", got)
 	}
 }

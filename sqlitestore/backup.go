@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,8 +18,8 @@ import (
 // such files out.
 const partial = ".partial-"
 
-// scratchName begins the name of a copy in the live folder.
-const scratchName = "scratch-"
+// scratchName is the folder of the first copies, inside the live one.
+const scratchName = "scratch"
 
 // Backup writes the file as it is at one moment to a new file at to, while saves
 // go on. It holds every table. Rows of the tables in [Part.NoBackup] are left
@@ -39,10 +40,14 @@ func (d *DB) Backup(ctx context.Context, to string) (err error) {
 	defer d.backing.Unlock()
 	// The first copy still holds every secret, so it lies in the live folder,
 	// which no backup tool takes, and goes at the next start at the latest.
-	all := filepath.Join(d.dir, scratchName+rand.Text())
-	mine := filepath.Join(filepath.Dir(to), partial+d.name+"-")
-	wanted := mine + rand.Text()
-	left, err := filepath.Glob(mine + "*") // of a backup that was cut short
+	room := filepath.Join(d.dir, scratchName)
+	if e := os.Mkdir(room, 0o700); e != nil && !errors.Is(e, fs.ErrExist) {
+		return plain(e)
+	}
+	all := filepath.Join(room, rand.Text())
+	mine := partial + d.name + "." // no name has a dot
+	wanted := filepath.Join(filepath.Dir(to), mine+rand.Text())
+	left, err := list(filepath.Dir(to), func(name string) bool { return strings.HasPrefix(name, mine) }) // of a backup that was cut short
 	if err != nil {
 		return err
 	}
@@ -93,8 +98,13 @@ func searchTables(ctx context.Context, q Queryer) ([]searchTable, error) {
 	all, err := All(ctx, q, func(r *sql.Rows) (t [2]string, err error) { err = r.Scan(&t[0], &t[1]); return t, err }, "select name, sql from sqlite_schema where type = 'table' and sql like 'create virtual%'")
 	var search []searchTable
 	for _, t := range all {
-		// How a declaration is laid out is up to its author.
-		_, options, is := strings.Cut(strings.ToLower(strings.Join(strings.Fields(t[1]), "")), "usingfts5(")
+		// How a declaration is laid out is up to its author. One that cannot be
+		// read is refused: an index of words nobody knows of would go into a backup.
+		text := strings.ToLower(strings.Join(strings.Fields(t[1]), ""))
+		_, options, is := strings.Cut(text, "usingfts5(")
+		if !is && strings.Contains(text, "fts5") || strings.Contains(text, "/*") || strings.Contains(text, "--") {
+			return nil, fmt.Errorf("sqlitestore: declare %q with USING fts5(...) and without a comment", t[0])
+		}
 		_, content, outside := strings.Cut(","+options, ",content=")
 		if is {
 			blind := outside && (strings.HasPrefix(content, "''") || strings.HasPrefix(content, `""`))
@@ -107,29 +117,43 @@ func searchTables(ctx context.Context, q Queryer) ([]searchTable, error) {
 // leavesOut looks at what the parts want to leave out of a backup, so that a
 // mistake shows at the first start and not in the night of the first backup.
 func leavesOut(ctx context.Context, c *conn, f File) error {
-	out := map[string]bool{}
+	var out []string
 	for _, p := range f.Parts {
-		for _, t := range p.NoBackup {
-			out[strings.ToLower(t)] = true
-			if is, err := texts(ctx, c, "select name from pragma_table_info(?)", t); err != nil || len(is) == 0 {
-				return errors.Join(fmt.Errorf("sqlitestore: NoBackup of %q names %q, which is no table", p.Name, t), err)
-			}
+		if err := p.exists(ctx, c); err != nil {
+			return err
 		}
-		for _, s := range p.Secret {
-			t, col, _ := strings.Cut(s, ".")
-			if is, err := texts(ctx, c, `select name from pragma_table_info(?) where name = ? collate nocase and not "notnull" and not pk`, t, col); err != nil || len(is) == 0 {
-				return errors.Join(fmt.Errorf("sqlitestore: Secret of %q names %q, which is no column that can be NULL", p.Name, s), err)
-			}
-		}
+		out = append(out, p.NoBackup...)
+	}
+	if _, err := searchTables(ctx, c); err != nil {
+		return err
 	}
 	return Each(ctx, c, func(r *sql.Rows) error {
 		var from, to string
 		err := r.Scan(&from, &to)
-		if err == nil && out[strings.ToLower(to)] && !out[strings.ToLower(from)] {
+		is := func(name string) bool {
+			return slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, name) })
+		}
+		if err == nil && is(to) && !is(from) {
 			err = fmt.Errorf("sqlitestore: a backup would hold the rows of %q without those of %q they point at", from, to)
 		}
 		return err
 	}, `select t.name, k."table" from sqlite_schema t, pragma_foreign_key_list(t.name) k where t.type = 'table'`)
+}
+
+// exists looks for the tables and columns that stay out of a backup.
+func (p *Part) exists(ctx context.Context, c *conn) error {
+	for _, t := range p.NoBackup {
+		if is, err := texts(ctx, c, "select name from sqlite_schema where type = 'table' and name = ?", t); err != nil || len(is) == 0 {
+			return errors.Join(fmt.Errorf("sqlitestore: NoBackup of %q names %q, which is no table", p.Name, t), err)
+		}
+	}
+	for _, s := range p.Secret {
+		t, col, _ := strings.Cut(s, ".")
+		if is, err := texts(ctx, c, `select t.name from sqlite_schema t, pragma_table_info(t.name) c where t.type = 'table' and t.name = ? and c.name = ? and not c."notnull" and not c.pk`, t, col); err != nil || len(is) == 0 {
+			return errors.Join(fmt.Errorf("sqlitestore: Secret of %q names %q, which is no column that can be NULL", p.Name, s), err)
+		}
+	}
+	return nil
 }
 
 type trigger struct{ name, sql string }
@@ -164,37 +188,15 @@ func (d *DB) stripping(triggers []trigger, search []searchTable, stats []string)
 	for _, t := range triggers { // they would act on every row taken out
 		do = append(do, "drop trigger "+quote(t.name))
 	}
-	tell := func(t, what string) {
-		do = append(do, fmt.Sprintf("insert into %s(%[1]s) values('%s')", quote(t), what))
-	}
 	kind := map[string]searchTable{}
 	for _, t := range search {
 		kind[t.name] = t
 		if t.over {
-			tell(t.name, "delete-all")
+			do = append(do, tell(t.name, "delete-all"))
 		}
 	}
-	var changed []string
 	for _, p := range d.parts {
-		for _, t := range p.NoBackup {
-			switch {
-			case kind[t].blind:
-				tell(t, "delete-all")
-			case !kind[t].over:
-				do = append(do, "delete from "+quote(t))
-				changed = append(changed, t)
-			}
-		}
-		for _, s := range p.Secret {
-			t, col, _ := strings.Cut(s, ".")
-			do = append(do, fmt.Sprintf("update %s set %s = null", quote(t), quote(col)))
-			changed = append(changed, t)
-		}
-	}
-	for _, t := range changed {
-		if _, is := kind[t]; is { // its index still has the words of the rows
-			tell(t, "rebuild")
-		}
+		do = append(do, p.leaveOut(kind)...)
 	}
 	for _, t := range triggers {
 		do = append(do, t.sql)
@@ -206,15 +208,46 @@ func (d *DB) stripping(triggers []trigger, search []searchTable, stats []string)
 	return append(do, "pragma application_id=0")
 }
 
+func (p *Part) leaveOut(kind map[string]searchTable) (do []string) {
+	var changed []string
+	for _, t := range p.NoBackup {
+		switch {
+		case kind[t].blind:
+			do = append(do, tell(t, "delete-all"))
+		case !kind[t].over:
+			do = append(do, "delete from "+quote(t))
+			changed = append(changed, t)
+		}
+	}
+	for _, s := range p.Secret {
+		t, col, _ := strings.Cut(s, ".")
+		do = append(do, fmt.Sprintf("update %s set %s = null", quote(t), quote(col)))
+		changed = append(changed, t)
+	}
+	for _, t := range changed {
+		if _, is := kind[t]; is { // its index still has the words of the rows
+			do = append(do, tell(t, "rebuild"))
+		}
+	}
+	return do
+}
+
+// tell is a command to a search table.
+func tell(table, what string) string {
+	return fmt.Sprintf("insert into %s(%[1]s) values('%s')", quote(table), what)
+}
+
 // whole reads all of a file and checks it.
 func whole(ctx context.Context, p string, as role) error {
-	return with(ctx, p, as, func(c *conn) error {
-		problems, err := check(ctx, c)
-		if err == nil && len(problems) > 0 {
-			err = fmt.Errorf("%w: %s", ErrDamaged, strings.Join(problems, "; "))
-		}
-		return err
-	})
+	return with(ctx, p, as, func(c *conn) error { return sound(ctx, c) })
+}
+
+func sound(ctx context.Context, c *conn) error {
+	problems, err := check(ctx, c)
+	if err == nil && len(problems) > 0 {
+		err = fmt.Errorf("%w: %s", ErrDamaged, strings.Join(problems, "; "))
+	}
+	return err
 }
 
 func check(ctx context.Context, c *conn) ([]string, error) {
@@ -296,7 +329,7 @@ func Restore(ctx context.Context, c Config, r Restoring) error {
 	}
 	why := bad
 	if here && bad == nil {
-		if ok, e := current(ctx, s.path(r.File), c.Files[i]); !ok {
+		if ok, e := s.current(ctx, s.path(r.File), c.Files[i]); !ok {
 			why = cmp.Or(e, errors.New("it has not gone through all steps of this version"))
 		}
 	}
@@ -321,24 +354,30 @@ func Restore(ctx context.Context, c Config, r Restoring) error {
 }
 
 // takeOver makes a restored file one of this version, with today's file at hand.
+// known is set when the parts can read that one.
 func (s *Set) takeOver(ctx context.Context, f File, today string, known bool) error {
+	before, err := s.numbers(ctx, today, known)
+	if err != nil {
+		return err
+	}
 	return with(ctx, s.path(f.Name), making, func(c *conn) error {
+		h, in, err := readParts(ctx, c)
+		if err != nil {
+			return err
+		}
+		if in.this != f.Name {
+			return fmt.Errorf("%w: it is of %q", ErrOther, in.this)
+		}
+		if _, err := s.judge(h, in, f); err != nil {
+			return err
+		}
 		return inOrder(
-			func() error {
-				h, in, err := readParts(ctx, c)
-				if err != nil {
-					return err
-				}
-				if in.this != f.Name {
-					return fmt.Errorf("%w: it is of %q", ErrOther, in.this)
-				}
-				if _, err = h.judge(f); err != nil {
-					return err
-				}
-				return s.run(ctx, c, f, h, false)
-			},
+			func() error { return sound(ctx, c) },
+			func() error { return raise(ctx, c, before) }, // a step can add rows
+			func() error { return s.run(ctx, c, f, h, false) },
+			func() error { return raise(ctx, c, before) }, // and tables
 			func() error { return refill(ctx, c) },
-			func() error { return s.goOn(ctx, c, f, today, known, func(p Part) hook { return p.Restored }) },
+			func() error { return s.hooks(ctx, c, f, today, known, func(p Part) hook { return p.Restored }) },
 			func() error { return c.settle(ctx) },
 		)
 	})
@@ -349,7 +388,7 @@ func refill(ctx context.Context, c *conn) error {
 	search, err := searchTables(ctx, c)
 	for _, t := range search {
 		if t.over {
-			err = errors.Join(err, c.do(ctx, fmt.Sprintf("insert into %s(%[1]s) values('rebuild')", quote(t.name))))
+			err = errors.Join(err, c.do(ctx, tell(t.name, "rebuild")))
 		}
 	}
 	return err
@@ -362,10 +401,10 @@ func given(ctx context.Context, c *conn) (map[string]int64, error) {
 		return nil, err
 	}
 	all := map[string]int64{}
-	err = Each(ctx, c, func(r *sql.Rows) error {
+	err = Each(ctx, c, func(r *sql.Rows) (err error) {
 		var table string
 		var n int64
-		err := r.Scan(&table, &n)
+		err = r.Scan(&table, &n)
 		all[table] = n
 		return err
 	}, "select name, seq from sqlite_sequence")
@@ -394,29 +433,28 @@ func raise(ctx context.Context, c *conn, before map[string]int64) error {
 
 type hook = func(ctx context.Context, today, tx *Tx) error
 
-// goOn lets a file that takes the place of today's go on where that one ended:
-// no number is given twice, and every part takes over what it has to. known is
-// set when the parts can read today's file.
-func (s *Set) goOn(ctx context.Context, c *conn, f File, today string, known bool, of func(Part) hook) error {
+// numbers are the highest that today's file has given. When it cannot be read and
+// the parts do not need it either, a number can come again.
+func (s *Set) numbers(ctx context.Context, today string, known bool) (n map[string]int64, err error) {
 	if today == "" {
+		return nil, nil
+	}
+	err = with(ctx, today, reading, func(old *conn) (err error) { n, err = given(ctx, old); return err })
+	if err != nil && known {
+		return nil, fmt.Errorf("%w: %w", ErrToday, err)
+	}
+	if err != nil {
+		s.c.Logger.Warn("sqlitestore.numbers.unknown", "error", err)
+	}
+	return n, nil
+}
+
+// hooks lets every part take over what it has to, before the app runs.
+func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, known bool, of func(Part) hook) error {
+	if today == "" || !known {
 		return s.runHooks(ctx, c, nil, f, of)
 	}
-	return with(ctx, today, reading, func(old *conn) error {
-		before, err := given(ctx, old)
-		if err != nil && known {
-			return fmt.Errorf("%w: %w", ErrToday, err)
-		}
-		if err != nil {
-			s.c.Logger.Warn("sqlitestore.numbers.unknown", "file", f.Name, "error", err)
-		}
-		if err := raise(ctx, c, before); err != nil {
-			return err
-		}
-		if !known {
-			old = nil
-		}
-		return s.runHooks(ctx, c, old, f, of)
-	})
+	return with(ctx, today, reading, func(old *conn) error { return s.runHooks(ctx, c, old, f, of) })
 }
 
 func (s *Set) runHooks(ctx context.Context, c, old *conn, f File, of func(Part) hook) error {
@@ -426,23 +464,24 @@ func (s *Set) runHooks(ctx context.Context, c, old *conn, f File, of func(Part) 
 			if do == nil {
 				continue
 			}
-			err := s.step(ctx, c, Step{Do: func(ctx context.Context, tx *Tx) error {
-				if old == nil {
-					return do(ctx, nil, tx)
-				}
-				today := &Tx{c: old}
-				old.app.Store(true)
-				defer old.app.Store(false)
-				err := do(ctx, today, tx)
-				if e := today.end(); e != nil {
-					return fmt.Errorf("%w: %w", ErrToday, e)
-				}
-				return err
-			}})
-			if err != nil {
+			if err := s.step(ctx, c, Step{Do: func(ctx context.Context, tx *Tx) error { return s.besideToday(ctx, old, tx, do) }}); err != nil {
 				return fmt.Errorf("sqlitestore: %s cannot take over what today's file has: %w", p.Name, err)
 			}
 		}
 		return links(ctx, c)
 	})
+}
+
+func (s *Set) besideToday(ctx context.Context, old *conn, tx *Tx, do hook) error {
+	if old == nil {
+		return do(ctx, nil, tx)
+	}
+	today := &Tx{c: old}
+	old.app.Store(true)
+	defer old.app.Store(false)
+	err := s.guarded(func() error { return do(ctx, today, tx) })
+	if e := today.end(); e != nil {
+		return fmt.Errorf("%w: %w", ErrToday, e)
+	}
+	return err
 }

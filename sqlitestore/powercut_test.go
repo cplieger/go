@@ -915,7 +915,6 @@ func backupHolds(p string) (string, error) {
 	}
 	defer os.RemoveAll(top)
 	c := version(filepath.Join(top, "sqlite-live"), 1)
-	c.Files = c.Files[1:]
 	if err := sqlitestore.Restore(context.Background(), c, sqlitestore.Restoring{File: "app", Backup: p}); err != nil {
 		return "", err
 	}
@@ -925,4 +924,66 @@ func backupHolds(p string) (string, error) {
 	}
 	got, err := content(s, "app")
 	return got, errors.Join(err, s.Close(context.Background()))
+}
+
+// TestPowerCut_eachSync leaves out one sync after the other and lists those whose
+// loss no power cut shows: nothing needs them, or the judge does not see it.
+func TestPowerCut_eachSync(t *testing.T) {
+	needsStrace(t)
+	for _, job := range []string{"create", "saves", "update", "backup", "restore"} {
+		t.Run(job, func(t *testing.T) {
+			dir, n := filepath.Join(t.TempDir(), "sqlite-live"), 0
+			if job != "create" {
+				dir, n = grown(t)
+			}
+			if job == "backup" || job == "restore" {
+				saved(t, dir)
+			}
+			if job == "restore" {
+				further(t, dir, n)
+			}
+			r, err := record(t, job, dir, n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(at int, dir string) error {
+				switch job {
+				case "restore":
+					return restored(r, at, n, dir)
+				case "backup":
+					return errors.Join(r.backups(at, dir), holds(r, at, 1, n, dir))
+				case "update":
+					return holds(r, at, 2, n, dir)
+				}
+				err := holds(r, at, 1, n, dir)
+				if job == "create" && errors.Is(err, sqlitestore.ErrMissing) && r.told("done", at) == 0 {
+					return nil
+				}
+				return err
+			}
+			all, silent := 0, []string{}
+			for k, p := range r.paths() {
+				syncs := k.syncs
+				for i, s := range syncs {
+					all++
+					var after []int
+					for _, m := range r.marks {
+						if m > s.exit {
+							after = append(after, m-1, m)
+						}
+					}
+					const most = 40
+					if len(after) > most { // the loss shows soon, or at the end
+						after = append(after[:most-2:most-2], after[len(after)-2:]...)
+					}
+					k.syncs = slices.Concat(syncs[:i:i], syncs[i+1:])
+					if _, faults := cuts(r, after, 1, check); len(faults) == 0 {
+						silent = append(silent, fmt.Sprintf("%d %s", s.exit, p))
+					}
+				}
+				k.syncs = syncs
+			}
+			t.Logf("%d of %d syncs can be left out and nothing shows:\n%s", len(silent), all, strings.Join(silent, "\n"))
+		})
+	}
 }

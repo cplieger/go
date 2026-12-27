@@ -56,7 +56,7 @@ err = notes.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 })
 ```
 
-One `Save` can hold thousands of rows: loop over `ExecContext`, or pass them as one JSON text to SQLite's [`json_each`](https://www.sqlite.org/json1.html#jeach). Temporary tables work too.
+One `Save` can hold thousands of rows: loop over `ExecContext`, or pass them as one JSON text to SQLite's [`json_each`](https://www.sqlite.org/json1.html#jeach). Temporary tables work too. SQLite writes over what is deleted, so delete values of several megabytes in saves of their own.
 
 `Open` never makes a file that was there before, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`. A file that is new in a version of your app is made by the update.
 
@@ -74,7 +74,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 ## What to tell your users
 
 - The folder of the live files belongs on a local disk. On NFS or SMB sqlitestore refuses to start, because SQLite's log does not work there.
-- A backup tool saves your app's own backups and leaves the live folder out. A copy of the live folder made while the app ran is refused.
+- A backup tool saves your app's own backups and leaves the live folder out. A copy of the live folder made while the app ran is refused, except on FUSE.
 - Moving the app means: stop it, move the whole folder, start it.
 
 ## Unsupported by design

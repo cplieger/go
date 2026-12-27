@@ -73,17 +73,42 @@ func remove(paths ...string) error {
 	return nil
 }
 
-// makeDir makes a folder and those above it, each certain in the one above.
+// makeDir makes a folder and those above it, and makes each certain in the one
+// above. One that is there can be from a start that was cut short before that.
 func makeDir(p string) error {
+	up := filepath.Dir(p)
+	if up == p {
+		return nil
+	}
 	here, err := exists(p)
-	if err != nil || here {
+	if err == nil {
+		err = makeDir(up)
+	}
+	if err == nil && !here {
+		err = plain(os.Mkdir(p, 0o700))
+	}
+	if err != nil {
 		return err
 	}
-	return inOrder(
-		func() error { return makeDir(filepath.Dir(p)) },
-		func() error { return plain(os.Mkdir(p, 0o700)) },
-		func() error { return syncPath(filepath.Dir(p)) },
-	)
+	if err = syncPath(up); here && !errors.Is(err, unix.EIO) { // not every folder above lets itself be opened
+		return nil
+	}
+	return err
+}
+
+// list returns the paths of what a folder holds that is so. A folder that is not
+// there holds nothing.
+func list(dir string, is func(name string) bool) (all []string, err error) {
+	es, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	for _, e := range es {
+		if is(e.Name()) {
+			all = append(all, filepath.Join(dir, e.Name()))
+		}
+	}
+	return all, plain(err)
 }
 
 func removeAll(p string) error     { return plain(os.RemoveAll(p)) }

@@ -472,8 +472,8 @@ func TestOpen_panicInAStep(t *testing.T) {
 		}
 		panic("fault")
 	}})}
-	if _, err := sqlitestore.Open(t.Context(), next); err == nil || !strings.Contains(err.Error(), "fault") {
-		t.Errorf("Open() error = %v, want the panic", err)
+	if _, err := sqlitestore.Open(t.Context(), next); err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Errorf("Open() error = %v, want one of the panic", err)
 	}
 	want(t, db(t, open(t, old), "app"))
 }
@@ -502,5 +502,78 @@ func TestOpen_unreadableIsNotMissing(t *testing.T) {
 	}
 	if _, err := sqlitestore.Open(t.Context(), c); errors.Is(err, sqlitestore.ErrMissing) {
 		t.Errorf("Open() error = %v, but nobody has seen that it is missing", err)
+	}
+}
+
+func TestOpen_namesLikeTheStoresOwn(t *testing.T) {
+	names := []string{"scratch-notes", "scratch", "before", "changing", "lock", "Notes_2"}
+	c := config(t)
+	for _, n := range names {
+		c.Files = append(c.Files, file(n, people...))
+	}
+	s := create(t, c)
+	for _, n := range names {
+		if err := add(db(t, s, n), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed(t, s)
+	s = open(t, c)
+	for _, n := range names {
+		want(t, db(t, s, n), n)
+	}
+	for _, n := range []string{"", "a.b", "a/b", "..", "a b"} {
+		if _, err := sqlitestore.Create(t.Context(), config(t, file(n, people...))); err == nil {
+			t.Errorf("Create() took a file named %q", n)
+		}
+	}
+}
+
+func TestBack_keepsAFileThatOnlyTheNewVersionHas(t *testing.T) {
+	old := config(t, file("app", people...))
+	closed(t, create(t, old))
+	next := old
+	next.Files = append(next.Files, file("chats", people...)) // and no new step for the first one
+	s := open(t, next)
+	if err := add(db(t, s, "chats"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Back(t.Context(), next); !errors.Is(err, sqlitestore.ErrOlder) {
+		t.Errorf("Back() by the version that updated error = %v, want %v", err, sqlitestore.ErrOlder)
+	}
+	want(t, db(t, open(t, next), "chats"), "a")
+}
+
+func TestStore_folderWithSignsOfAPattern(t *testing.T) {
+	c := config(t, file("app", people...))
+	c.Dir = filepath.Join(t.TempDir(), "live[2026", "a*?%#")
+	s := create(t, c)
+	if err := add(db(t, s, "app"), "a"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(filepath.Dir(c.Dir), "backups [")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mine, other := filepath.Join(dir, ".partial-app.X"), filepath.Join(dir, ".partial-app-cache.X")
+	if err := errors.Join(os.WriteFile(mine, nil, 0o600), os.WriteFile(other, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db(t, s, "app").Backup(t.Context(), filepath.Join(dir, "b.db")); err != nil {
+		t.Errorf("Backup() error = %v", err)
+	}
+	if _, err := os.Stat(mine); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the rest of a backup cut short is still there: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("the backup of another file is gone: %v", err)
+	}
+	closed(t, s)
+	if err := os.Remove(filepath.Join(c.Dir, "app.db")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlitestore.Create(t.Context(), c); !errors.Is(err, sqlitestore.ErrExists) {
+		t.Errorf("Create() beside a log error = %v, want %v", err, sqlitestore.ErrExists)
 	}
 }

@@ -280,6 +280,10 @@ func (r *recording) call(name string, a []string, ret, res string, at span, fds 
 			delete(fds, a[0])
 		}
 	case "pread64":
+	case "writev":
+		if h != nil && h.n != nil {
+			return fmt.Errorf("writev is not modelled")
+		}
 	case "read":
 		if h != nil {
 			h.pos += number(ret)
@@ -623,9 +627,8 @@ func differ(at string, got, want *node) error {
 	return nil
 }
 
-// forget takes every sync of one kind out of the recording, as if the library
-// had left it out. The judge has to notice.
-func (r *recording) forget(what string) (n int) {
+// paths are the names of all files and folders below the root.
+func (r *recording) paths() map[*node]string {
 	paths := map[*node]string{r.base: ""}
 	var walk func(d *node, at string)
 	walk = func(d *node, at string) {
@@ -642,8 +645,18 @@ func (r *recording) forget(what string) (n int) {
 			paths[op.n] = paths[op.to] + "/" + op.toName
 		}
 	}
+	for n, p := range paths {
+		paths[n] = strings.TrimPrefix(p, "/")
+	}
+	return paths
+}
+
+// forget takes every sync of one kind out of the recording, as if the library
+// had left it out. The judge has to notice.
+func (r *recording) forget(what string) (n int) {
+	paths := r.paths()
 	for _, k := range r.nodes {
-		p := strings.TrimPrefix(paths[k], "/")
+		p := paths[k]
 		depth := strings.Count(p, "/")
 		is := map[string]bool{
 			"folder above": p == "",

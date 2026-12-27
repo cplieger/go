@@ -95,10 +95,10 @@ func readParts(ctx context.Context, c *conn) (have, members, error) {
 	if err != nil {
 		return nil, m, known(err)
 	}
-	err = Each(ctx, c, func(r *sql.Rows) error {
+	err = Each(ctx, c, func(r *sql.Rows) (err error) {
 		var name string
 		var this bool
-		err := r.Scan(&name, &this)
+		err = r.Scan(&name, &this)
 		m.all = append(m.all, name)
 		if this {
 			m.this = name
@@ -131,13 +131,22 @@ func (h have) judge(f File) (behind bool, err error) {
 	return behind, nil
 }
 
-// current says whether a file has gone through exactly the steps of this version.
-func current(ctx context.Context, p string, f File) (bool, error) {
+// judge looks at the files of the set too, as one of them knows it.
+func (s *Set) judge(h have, in members, f File) (behind bool, err error) {
+	if slices.ContainsFunc(in.all, func(n string) bool { return !slices.ContainsFunc(s.c.Files, func(o File) bool { return o.Name == n }) }) {
+		return false, ErrNewer
+	}
+	behind, err = h.judge(f)
+	return behind || len(in.all) < len(s.c.Files), err
+}
+
+// current says whether a file is just as this version leaves it.
+func (s *Set) current(ctx context.Context, p string, f File) (bool, error) {
 	var behind bool
 	err := with(ctx, p, reading, func(c *conn) error {
-		h, _, err := readParts(ctx, c)
+		h, in, err := readParts(ctx, c)
 		if err == nil {
-			behind, err = h.judge(f)
+			behind, err = s.judge(h, in, f)
 		}
 		return err
 	})
@@ -220,22 +229,10 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 				return fmt.Errorf("sqlitestore: %s, step %d: %w", p.Name, i+1, err)
 			}
 		}
-		if err := c.do(ctx, "insert into sqlitestore_parts values(?1, ?2, ?3, ?4) on conflict do update set step=?2, sums=?3, version=?4", p.Name, len(p.Steps), sums(p.Steps), s.c.Version); err != nil {
-			return known(err)
-		}
-	}
-	for _, n := range f.Gone {
-		if err := c.do(ctx, "delete from sqlitestore_parts where name = ?", n); err != nil {
-			return known(err)
-		}
-	}
-	for _, o := range s.c.Files {
-		if err := c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name); err != nil {
-			return known(err)
-		}
 	}
 	// A table replaced by a new one of its name goes on counting.
 	return inOrder(
+		func() error { return known(s.note(ctx, c, f)) },
 		func() error { return known(raise(ctx, c, before)) },
 		func() error { return links(ctx, c) },
 		func() error { return leavesOut(ctx, c, f) },
@@ -244,11 +241,25 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 	)
 }
 
+// note writes down where the parts of a file stand and which files belong to it.
+func (s *Set) note(ctx context.Context, c *conn, f File) (err error) {
+	for _, p := range f.Parts {
+		err = errors.Join(err, c.do(ctx, "insert into sqlitestore_parts values(?1, ?2, ?3, ?4) on conflict do update set step=?2, sums=?3, version=?4", p.Name, len(p.Steps), sums(p.Steps), s.c.Version))
+	}
+	for _, n := range f.Gone {
+		err = errors.Join(err, c.do(ctx, "delete from sqlitestore_parts where name = ?", n))
+	}
+	for _, o := range s.c.Files {
+		err = errors.Join(err, c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name))
+	}
+	return err
+}
+
 func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 	tx := &Tx{c: c}
 	c.app.Store(true)
 	defer c.app.Store(false)
-	err := guarded(func() error {
+	err := s.guarded(func() error {
 		if st.SQL != "" {
 			if _, err := tx.ExecContext(ctx, st.SQL); err != nil {
 				return err
@@ -269,11 +280,12 @@ func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 }
 
 // guarded makes an error of a panic, so that a change is undone like after any
-// other error.
-func guarded(do func() error) (err error) {
+// other error. What the panic says can hold a value, so only the log has it.
+func (s *Set) guarded(do func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("sqlitestore: panic: %v\n%s", r, debug.Stack())
+			s.c.Logger.Error("sqlitestore.step.panic", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			err = errors.New("sqlitestore: a function of the app ended in a panic, the log has it")
 		}
 	}()
 	return do()

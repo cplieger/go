@@ -12,6 +12,7 @@ sqlite-live/
   notes.db-shm    shared memory, made again at every start
   before/         the files as they were before the newest update, restore or way back
   changing        only while files are being changed
+  scratch/        only used while a backup is made
 ```
 
 Give the folder nothing else to hold. Whoever backs up the machine leaves it out and saves your app's own backups.
@@ -37,7 +38,7 @@ It cannot tell when a file and its log, both copied while the app ran, are writt
 | `ErrRule` | stored data breaks a rule of a new step | stops, and shows the text, which names the rows or the column |
 | `ErrNoRoom` | an update needs more room | stops, and shows how much is missing |
 
-No text of an error holds a path or a stored value.
+No text of an error holds a path or a stored value. When a function of your app ends in a panic during an update, the log has what it said.
 
 ## Errors of a save
 
@@ -51,3 +52,7 @@ No text of an error holds a path or a stored value.
 | `ErrUnknown` | nobody knows | ends itself, or closes the set and opens it again |
 
 After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` is closed. The reason is a disk that failed at the last step of a save. What the system then shows can differ from what the disk has. Opening again writes the log anew first, so what your app reads afterwards is on the disk.
+
+## What stays of deleted rows
+
+SQLite writes over deleted rows in the file. Three places can hold them longer: the log, until later saves have filled it again; the index of a search table, until `DB.Shrink` has run; and the files in `before`, for 30 days.

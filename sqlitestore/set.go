@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,7 +35,7 @@ type Config struct {
 
 // File is one SQLite file of an app.
 type File struct {
-	// Name makes the file: "notes" is notes.db.
+	// Name makes the file: "notes" is notes.db. It has letters, digits, - and _.
 	Name string
 	// Parts are the owners of the tables in it, libraries first.
 	Parts []Part
@@ -128,16 +129,23 @@ func (c *Config) valid() error {
 		return errors.New("sqlitestore: a store needs an absolute folder and at least one file")
 	}
 	for i, f := range c.Files {
-		if f.Name == "" || filepath.Base(f.Name) != f.Name || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
-			return fmt.Errorf("sqlitestore: file %d has no name of its own", i+1)
+		if f.Name == "" || strings.Trim(strings.ToLower(f.Name), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
+			return fmt.Errorf("sqlitestore: file %d has no name of its own, of letters, digits, - and _", i+1)
 		}
-		for i, p := range f.Parts {
-			if p.Name == "" || slices.Contains(f.Gone, p.Name) || slices.ContainsFunc(f.Parts[:i], func(o Part) bool { return o.Name == p.Name }) {
-				return fmt.Errorf("sqlitestore: part %d of %q has no name of its own", i+1, f.Name)
-			}
-			if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
-				return fmt.Errorf("sqlitestore: a secret is named table.column, not %q", p.Secret[i])
-			}
+		if err := f.valid(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *File) valid() error {
+	for i, p := range f.Parts {
+		if p.Name == "" || slices.Contains(f.Gone, p.Name) || slices.ContainsFunc(f.Parts[:i], func(o Part) bool { return o.Name == p.Name }) {
+			return fmt.Errorf("sqlitestore: part %d of %q has no name of its own", i+1, f.Name)
+		}
+		if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
+			return fmt.Errorf("sqlitestore: a secret is named table.column, not %q", p.Secret[i])
 		}
 	}
 	return nil
@@ -151,10 +159,11 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, of := range []string{"*.db", "*.db-wal", filepath.Join(pastName, "*.db")} {
-		if left, err := filepath.Glob(s.in(of)); err != nil || len(left) > 0 {
+	for _, dir := range []string{c.Dir, s.in(pastName)} {
+		left, e := list(dir, func(name string) bool { return strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal") })
+		if e != nil || len(left) > 0 {
 			s.release()
-			return nil, errors.Join(err, ErrExists)
+			return nil, cmp.Or(e, ErrExists)
 		}
 	}
 	files := make([]changed, len(c.Files))
@@ -218,10 +227,7 @@ func (s *Set) openAll(ctx context.Context) error {
 }
 
 // sweep removes copies that a backup cut short has left in the live folder.
-func (s *Set) sweep() error {
-	left, err := filepath.Glob(s.in(scratchName + "*"))
-	return errors.Join(err, remove(left...))
-}
+func (s *Set) sweep() error { return removeAll(s.in(scratchName)) }
 
 // update takes the open files that lack a step through it, and makes a file
 // that is new in this version.

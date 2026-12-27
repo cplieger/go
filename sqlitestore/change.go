@@ -15,16 +15,17 @@ import (
 )
 
 // Files are changed where they lie, after a copy. While the mark holds, a start
-// puts the copies back. It is taken off by its first byte, which no power cut can
-// tear, and synced before the file is deleted: a deletion whose sync failed can
-// come back, and would undo what was saved since.
+// puts the copies back. Its first byte says so, which no power cut can tear. It
+// is set once the mark and the copies are certain in their folders, so that no
+// file is touched before, and taken off and synced before the mark is deleted: a
+// deletion whose sync failed can come back, and would undo what was saved since.
 const (
 	markName = "changing"
 	nextName = "before.new"
 	pastName = "before"
 	listName = "files"
 
-	holds, off = "+", "-" // the first byte of a list
+	pending, holds, off = "?", "+", "-" // the first byte of a mark
 )
 
 // changed is one file of a change. A new one has no copy. The copy of a bad one,
@@ -61,26 +62,27 @@ func (s *Set) change(files []changed, do func() error) error {
 	if err != nil {
 		return err
 	}
-	list = append([]byte(holds), list...)
-	// The mark appears whole or not at all, and only once every copy is safe.
+	list = append([]byte(pending), list...)
+	// The mark appears whole or not at all.
 	err = inOrder(
 		func() error { return syncPath(s.in(nextName)) },
 		func() error { return put(bytes.NewReader(list), s.in(markName+".new")) },
 		func() error { return syncPath(s.c.Dir) },
 		func() error { return rename(s.in(markName+".new"), s.in(markName)) },
 		func() error { return syncPath(s.c.Dir) },
+		func() error { return s.turn(holds) },
 	)
-	if err == nil {
-		err = do()
+	if err != nil { // no file was touched
+		return errors.Join(err, s.disarm())
 	}
-	if err == nil {
+	if err = do(); err == nil {
 		err = syncPath(s.c.Dir)
 	}
 	if err != nil {
 		return errors.Join(err, s.undo())
 	}
 	return inOrder(
-		func() error { return put(bytes.NewReader(list), s.in(nextName, listName)) },
+		func() error { return put(bytes.NewReader(list[1:]), s.in(nextName, listName)) },
 		func() error { return syncPath(s.in(nextName)) },
 		s.disarm,
 		s.keep,
@@ -110,16 +112,22 @@ func (f changed) copy(from, to string) error {
 	return both(copyFile) // not every file system gives a file two names
 }
 
+// turn writes the first byte of the mark.
+func (s *Set) turn(to string) error {
+	f, err := os.OpenFile(s.in(markName), os.O_WRONLY, 0)
+	if err != nil {
+		return plain(err)
+	}
+	_, err = f.WriteAt([]byte(to), 0)
+	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
+}
+
 func (s *Set) disarm() error {
+	if here, err := exists(s.in(markName)); err != nil || !here {
+		return err
+	}
 	return inOrder(
-		func() error {
-			f, err := os.OpenFile(s.in(markName), os.O_WRONLY, 0)
-			if err != nil {
-				return plain(err)
-			}
-			_, err = f.WriteAt([]byte(off), 0)
-			return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
-		},
+		func() error { return s.turn(off) },
 		func() error { return remove(s.in(markName)) },
 		func() error { return syncPath(s.c.Dir) },
 	)
@@ -134,6 +142,12 @@ func (s *Set) undo() error {
 	}
 	if err != nil {
 		return err
+	}
+	if len(files) > 0 {
+		// The system can show a mark whose sync has failed.
+		if err := s.turn(holds); err != nil {
+			return err
+		}
 	}
 	for _, f := range files { // all of them, before the first is touched
 		if here, err := exists(s.in(nextName, f.Name+".db")); err != nil || !here && !f.New {
@@ -206,13 +220,18 @@ func (s *Set) expire() error {
 	return removeAll(s.in(pastName))
 }
 
+// readList reads the files of a mark that holds, or of a finished change.
 func readList(p string) ([]changed, error) {
 	b, err := os.ReadFile(p)
-	if err != nil || bytes.HasPrefix(b, []byte(off)) {
+	if err != nil {
 		return nil, plain(err)
 	}
+	list, is := bytes.CutPrefix(b, []byte(holds))
+	if !is && filepath.Base(p) == markName {
+		return nil, nil
+	}
 	var files []changed
-	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte(holds)), &files); err != nil {
+	if err := json.Unmarshal(list, &files); err != nil {
 		return nil, fmt.Errorf("sqlitestore: the list of a change cannot be read: %w", err)
 	}
 	return files, nil
@@ -283,25 +302,32 @@ func (s *Set) bring(ctx context.Context, past []changed, today map[string]string
 
 func (s *Set) bringOne(ctx context.Context, f File, today string) error {
 	p := s.path(f.Name)
-	if ok, err := current(ctx, p, f); err != nil {
+	if ok, err := s.current(ctx, p, f); err != nil {
 		return err
 	} else if !ok {
 		return ErrOlder
 	}
 	known := false
 	if today != "" {
-		known, _ = current(ctx, today, f)
+		known, _ = s.current(ctx, today, f)
+	}
+	before, err := s.numbers(ctx, today, false)
+	if err != nil {
+		return err
 	}
 	of := func(p Part) hook { return p.WentBack }
 	return with(ctx, p, writing, func(c *conn) error {
-		err := s.goOn(ctx, c, f, today, known, of)
-		if errors.Is(err, ErrToday) { // damaged further in
-			err = s.goOn(ctx, c, f, today, false, of)
-		}
-		if err != nil {
-			return err
-		}
-		return c.settle(ctx)
+		return inOrder(
+			func() error { return raise(ctx, c, before) },
+			func() error {
+				err := s.hooks(ctx, c, f, today, known, of)
+				if errors.Is(err, ErrToday) { // damaged further in
+					err = s.hooks(ctx, c, f, "", false, of)
+				}
+				return err
+			},
+			func() error { return c.settle(ctx) },
+		)
 	})
 }
 
@@ -313,7 +339,7 @@ func (s *Set) settled(ctx context.Context, name string) (here bool, bad, err err
 	if errors.Is(err, ErrMissing) {
 		return false, nil, nil
 	}
-	if e := ctx.Err(); e != nil {
+	if e := ctx.Err(); err != nil && e != nil {
 		return true, nil, errors.Join(e, err)
 	}
 	if err != nil {

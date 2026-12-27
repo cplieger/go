@@ -152,25 +152,9 @@ func (d *DB) Shrink(ctx context.Context) error {
 	if err := d.asStore(ctx, func(c *conn) (err error) { search, err = searchTables(ctx, c); return err }); err != nil {
 		return err
 	}
-	const pages = 64
 	for _, t := range search {
-		for n := -pages; ; n = pages { // the first one asks for all of the index
-			var before, after int64
-			err := d.saveOwn(ctx, func(c *conn) error {
-				return inOrder(
-					func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&before) },
-					func() error {
-						return c.do(ctx, fmt.Sprintf("insert into %s(%[1]s, rank) values('merge', %d)", quote(t.name), n))
-					},
-					func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&after) },
-				)
-			})
-			if err != nil {
-				return err
-			}
-			if after-before < 2 { // nothing was left to do, as FTS5 tells it
-				break
-			}
+		if err := d.mergeWords(ctx, t.name); err != nil {
+			return err
 		}
 	}
 	for {
@@ -178,11 +162,31 @@ func (d *DB) Shrink(ctx context.Context) error {
 		err := d.saveOwn(ctx, func(c *conn) error {
 			err := c.QueryRowContext(ctx, "pragma freelist_count").Scan(&before)
 			if err == nil && before > 0 {
-				err = errors.Join(c.do(ctx, fmt.Sprintf("pragma incremental_vacuum(%d)", 4*pages)), c.QueryRowContext(ctx, "pragma freelist_count").Scan(&after))
+				err = errors.Join(c.do(ctx, "pragma incremental_vacuum(256)"), c.QueryRowContext(ctx, "pragma freelist_count").Scan(&after))
 			}
 			return err
 		})
 		if err != nil || after == 0 || after >= before {
+			return err
+		}
+	}
+}
+
+// mergeWords puts the index of a search table together, which is when the words
+// of deleted rows go.
+func (d *DB) mergeWords(ctx context.Context, table string) error {
+	for pages := -64; ; pages = 64 { // below zero it begins on all of the index
+		var before, after int64
+		err := d.saveOwn(ctx, func(c *conn) error {
+			return inOrder(
+				func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&before) },
+				func() error {
+					return c.do(ctx, fmt.Sprintf("insert into %s(%[1]s, rank) values('merge', %d)", quote(table), pages))
+				},
+				func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&after) },
+			)
+		})
+		if err != nil || after-before < 2 { // nothing was left to do, as FTS5 tells it
 			return err
 		}
 	}

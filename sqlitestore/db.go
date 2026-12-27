@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
@@ -107,17 +106,11 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 		return err
 	}
 	if judge {
-		if d.behind, err = h.judge(f); err != nil {
+		if d.behind, err = s.judge(h, in, f); err == nil && !d.behind { // an update looks at it after its steps
+			err = leavesOut(ctx, d.w, f)
+		}
+		if err != nil {
 			return err
-		}
-		if slices.ContainsFunc(in.all, func(n string) bool { return !slices.ContainsFunc(s.c.Files, func(o File) bool { return o.Name == n }) }) {
-			return ErrNewer // it has a file this version does not know
-		}
-		d.behind = d.behind || len(in.all) < len(s.c.Files)
-		if !d.behind { // an update looks at it after its steps
-			if err := leavesOut(ctx, d.w, f); err != nil {
-				return err
-			}
 		}
 	}
 	d.in = in
@@ -136,6 +129,10 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 	if !judge { // it is only made whole
 		return nil
 	}
+	return d.openReaders(ctx)
+}
+
+func (d *DB) openReaders(ctx context.Context) error {
 	for range readerCount {
 		r, err := openConn(ctx, d.path, reading)
 		if err != nil {
