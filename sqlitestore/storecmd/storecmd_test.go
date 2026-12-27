@@ -3,6 +3,7 @@ package storecmd_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -87,7 +88,7 @@ func TestRun_aDayWithTheStore(t *testing.T) {
 	if n := with(t, c, sqlitestore.Open, ""); n != 1 {
 		t.Errorf("after the restore there are %d rows, want 1", n)
 	}
-	store(t, c, storecmd.Done, "To undo this", "back")
+	store(t, c, storecmd.Done, "What was there before stays until", "back")
 	if n := with(t, c, sqlitestore.Open, ""); n != 2 {
 		t.Errorf("after going back there are %d rows, want 2", n)
 	}
@@ -110,7 +111,7 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	store(t, c, storecmd.Done, "There is no backup in", "backups")
 	store(t, c, storecmd.Usage, "no command", "repair")
 	store(t, c, storecmd.Usage, "takes no --force", "check", "--force")
-	store(t, c, storecmd.Usage, "restore NAME... [--trusted] [--without-today]", "restore")
+	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--trusted] [--without-today]", "restore")
 	store(t, c, storecmd.Failed, "no file", "reset", "nobody")
 	store(t, c, storecmd.Done, "The files of the store are: notes, accounts.")
 
@@ -150,4 +151,89 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	store(t, c, storecmd.Failed, "add --trusted", "restore", name, "--without-today")
 	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today", "--trusted")
 	store(t, c, storecmd.Done, "notes: in order.", "check")
+}
+
+// first is the first word of each line.
+func first(out string) (all []string) {
+	for l := range strings.Lines(out) {
+		w, _, _ := strings.Cut(strings.TrimSpace(l), " ")
+		all = append(all, w)
+	}
+	return all
+}
+
+func TestRun_theWrongBackupFirst(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	with(t, c, sqlitestore.Open, "since the backup")
+	for range 2 {
+		store(t, c, storecmd.Done, "What was there before stays until", "restore", name)
+	}
+	list := first(store(t, c, storecmd.Done, "by: restore  notes", "backups"))
+	if len(list) != 4 || list[2] != "before" {
+		t.Fatalf("backups lists %v, want two backups and two states", list)
+	}
+	store(t, c, storecmd.Done, "Done", "back", list[3])
+	if n := with(t, c, sqlitestore.Open, ""); n != 2 {
+		t.Errorf("there are %d rows, want what was saved since the backup too", n)
+	}
+	store(t, c, storecmd.Failed, "nothing to go back to", "back", "nobody")
+}
+
+func TestRun_theShareIsGone(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	b, err := backup.New(backup.Config{App: c.App, Dir: c.Dir, Store: c.Store, Open: func() *sqlitestore.Set { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nas := filepath.Join(t.TempDir(), "nas")
+	if err := errors.Join(os.Mkdir(nas, 0o700), b.MoveTo(t.Context(), nas), os.RemoveAll(nas)); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, nas+", is not there", "backups")
+	store(t, c, storecmd.Failed, "store backups --from="+c.Dir, "restore", name)
+	store(t, c, storecmd.Done, name, "backups", "--from="+c.Dir)
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--from="+c.Dir)
+	store(t, c, storecmd.Usage, "takes no --from=", "backups", "--from=")
+}
+
+func TestRun_otherVersions(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	next := at(filepath.Dir(c.Dir), "create table two(x int) strict")
+	with(t, next, sqlitestore.Open, "b")
+	// It is the file of today that is newer, not the backup.
+	store(t, c, storecmd.Failed, "cannot read today's file", "restore", name)
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today")
+}
+
+func TestRun_openedElsewhereAndMoved(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	s, err := sqlitestore.Open(t.Context(), c.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(t.Context())
+	moved := at(t.TempDir())
+	if err := os.MkdirAll(moved.Store.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"notes.db", "accounts.db"} { // of a store that is in use, without the logs
+		b, err := os.ReadFile(filepath.Join(c.Store.Dir, f))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(moved.Store.Dir, f), b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	store(t, moved, storecmd.Failed, "store confirm FILE.", "check")
+	store(t, moved, storecmd.Failed, "store confirm FILE --without-log", "confirm", "notes")
+	store(t, moved, storecmd.Done, "newest entries", "confirm", "notes", "--without-log")
+	store(t, moved, storecmd.Failed, "notes: in order.", "check")
 }

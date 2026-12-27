@@ -2,7 +2,7 @@
 // store on the server while the app is stopped, above all on the day it does not
 // start. It needs no shell in the image:
 //
-//	docker run --rm -v notes:/data example/notes store check
+//	docker compose run --rm notes store check
 package storecmd
 
 import (
@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 )
@@ -42,24 +44,18 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 	}
 	v := verbs[i]
 	r.verb = v.name
-	var flags []string
-	for _, a := range args[1:] {
-		if !strings.HasPrefix(a, "-") {
-			r.names = append(r.names, a)
-			continue
-		}
-		if !slices.Contains(v.flags, a) {
-			fmt.Fprintf(errs, "store: %s takes no %s.\n", v.name, a)
-			return Usage
-		}
-		flags = append(flags, a)
+	if a := r.take(v, args[1:]); a != "" {
+		fmt.Fprintf(errs, "store: %s takes no %s.\n", v.name, a)
+		return Usage
 	}
-	r.flags = flags
 	if len(r.names) < v.least || len(r.names) > v.most {
 		fmt.Fprintf(errs, "store: write it as: %s store %s\n", c.App, v.usage())
 		return Usage
 	}
 	if err := v.do(r, ctx); err != nil {
+		if errors.Is(err, backup.ErrFolderGone) {
+			r.dir = r.folder(ctx)
+		}
 		fmt.Fprintln(errs, "store:", r.words(err))
 		return Failed
 	}
@@ -73,6 +69,26 @@ type run struct {
 	verb  string
 	names []string
 	flags []string
+	from  string
+	dir   string // where the backups are
+}
+
+// take sorts the words after the verb, and returns one the verb does not know.
+func (r *run) take(v verb, words []string) (unknown string) {
+	for _, a := range words {
+		dir, is := strings.CutPrefix(a, from)
+		switch {
+		case !strings.HasPrefix(a, "-"):
+			r.names = append(r.names, a)
+		case is && dir != "" && slices.Contains(v.flags, from):
+			r.from = dir
+		case a != from && slices.Contains(v.flags, a):
+			r.flags = append(r.flags, a)
+		default:
+			return a
+		}
+	}
+	return ""
 }
 
 type verb struct {
@@ -89,6 +105,9 @@ func (v verb) usage() string {
 		all = append(all, v.args)
 	}
 	for _, f := range v.flags {
+		if f == from {
+			f += "FOLDER"
+		}
 		all = append(all, "["+f+"]")
 	}
 	return strings.Join(all, " ")
@@ -97,6 +116,8 @@ func (v verb) usage() string {
 const (
 	trusted      = "--trusted"
 	withoutToday = "--without-today"
+	withoutLog   = "--without-log"
+	from         = "--from="
 	many         = 99
 
 	restoring = "restore"
@@ -105,11 +126,11 @@ const (
 var verbs = []verb{
 	{name: "check", says: "reads every file of the store and says what is wrong. It runs no update.", do: (*run).check},
 	{name: "backup", says: "makes a backup of every file.", do: (*run).backup},
-	{name: "backups", says: "lists the backups, the newest first.", do: (*run).list},
-	{name: restoring, args: "NAME...", least: 1, most: many, flags: []string{trusted, withoutToday}, says: "takes backups of the list back, one for each file, all of them or none.", do: (*run).restore},
-	{name: "back", says: "returns to how the store was before the last update, restore or reset.", do: (*run).back},
-	{name: "confirm", args: "FILE", least: 1, most: 1, says: "takes a file that you have moved here together with its log.", do: (*run).confirm},
-	{name: "reset", args: "FILE...", least: 1, most: many, says: "puts new, empty files in the place of these. \"back\" returns to the old ones.", do: (*run).reset},
+	{name: "backups", flags: []string{from}, says: "lists the backups, the newest first, and what was replaced and can come back.", do: (*run).list},
+	{name: restoring, args: "NAME...", least: 1, most: many, flags: []string{from, trusted, withoutToday}, says: "takes backups of the list back, one for each file, all of them or none. What was saved since is no longer in the store. It is set aside, and \"back\" returns to it.", do: (*run).restore},
+	{name: "back", args: "[NAME]", most: 1, says: "returns to how the store was before the last update, restore or reset, or to an older one that \"backups\" lists.", do: (*run).back},
+	{name: "confirm", args: "FILE", least: 1, most: 1, flags: []string{withoutLog}, says: "takes a file that you have moved here together with its log. With " + withoutLog + " it takes one that you have opened with another SQLite program.", do: (*run).confirm},
+	{name: "reset", args: "FILE...", least: 1, most: many, says: "puts new, empty files in the place of these. What was in them is set aside, and \"back\" returns to it.", do: (*run).reset},
 }
 
 func (r *run) say(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", args...) }
@@ -144,7 +165,7 @@ func (r *run) check(ctx context.Context) error {
 				r.say("    %s", p)
 			}
 		case x.Behind:
-			r.say("%s: in order. The next start of this version updates it.", x.File)
+			r.say("%s: in order. The next start of this version updates it. If that start fails, the version before still works.", x.File)
 		default:
 			r.say("%s: in order.", x.File)
 		}
@@ -178,22 +199,45 @@ func (r *run) backup(ctx context.Context) error {
 	return errors.Join(err, r.set.Close(context.WithoutCancel(ctx)))
 }
 
-func (r *run) list(ctx context.Context) error {
+func (r *run) backups() (*backup.Backups, error) {
 	b, err := backup.New(r.c)
+	if err == nil && r.from != "" {
+		b = b.From(r.from)
+	}
+	return b, err
+}
+
+// folder is where the backups are.
+func (r *run) folder(ctx context.Context) string {
+	b, err := r.backups()
+	if err != nil {
+		return ""
+	}
+	f, _ := b.List(ctx) // it names the folder even when that is gone
+	return f.Dir
+}
+
+func (r *run) list(ctx context.Context) error {
+	b, err := r.backups()
 	if err != nil {
 		return err
 	}
 	f, err := b.List(ctx)
-	if err != nil {
-		return err
-	}
-	if len(f.Backups) == 0 {
-		r.say("There is no backup in %s.", f.Dir)
-	}
 	for _, x := range f.Backups {
 		r.say("%s", line(x))
 	}
-	return nil
+	if err == nil && len(f.Backups) == 0 {
+		r.say("There is no backup in %s.", f.Dir)
+	}
+	past, e := sqlitestore.Earlier(r.c.Store)
+	for _, x := range past {
+		until := x.Until.Format(time.DateOnly)
+		if x.By == "update" {
+			until += ", or the next change"
+		}
+		r.say("%s  replaced at %s by: %s  %s  stays until %s", x.Name, x.At.Format(time.DateTime+" MST"), x.By, strings.Join(x.Files, ", "), until)
+	}
+	return errors.Join(err, e)
 }
 
 func line(x backup.Backup) string {
@@ -205,30 +249,43 @@ func line(x backup.Backup) string {
 }
 
 func (r *run) restore(ctx context.Context) error {
-	b, err := backup.New(r.c)
+	b, err := r.backups()
 	if err != nil {
 		return err
 	}
 	if err := b.Restore(ctx, backup.Choice{Names: r.names, Trusted: slices.Contains(r.flags, trusted), WithoutToday: slices.Contains(r.flags, withoutToday)}); err != nil {
 		return err
 	}
-	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %[1]s store back returns to how it was.", r.c.App)
+	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %s", r.c.App, r.setAside())
 	return nil
 }
 
+// setAside says where what was replaced is now.
+func (r *run) setAside() string {
+	past, err := sqlitestore.Earlier(r.c.Store)
+	if err != nil || len(past) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("What was there before stays until %s, and %s store back returns to it.", past[0].Until.Format(time.DateOnly), r.c.App)
+}
+
 func (r *run) back(ctx context.Context) error {
-	if err := sqlitestore.Back(ctx, r.c.Store); err != nil {
+	if err := sqlitestore.Back(ctx, r.c.Store, strings.Join(r.names, "")); err != nil {
 		return err
 	}
-	r.say("Done. To undo this, run the command once more, after an update with the newer version.")
+	r.say("Done. %s A newer version has to do that itself if it has updated the store.", r.setAside())
 	return nil
 }
 
 func (r *run) confirm(ctx context.Context) error {
-	if err := sqlitestore.Confirm(ctx, r.c.Store, r.names[0]); err != nil {
+	log := slices.Contains(r.flags, withoutLog)
+	if err := sqlitestore.Confirm(ctx, r.c.Store, r.names[0], log); err != nil {
 		return err
 	}
 	r.say("%s: taken.", r.names[0])
+	if log {
+		r.say("Look whether the newest entries are in it. If not, take a backup back.")
+	}
 	return nil
 }
 
@@ -236,17 +293,18 @@ func (r *run) reset(ctx context.Context) error {
 	if err := sqlitestore.Reset(ctx, r.c.Store, r.names...); err != nil {
 		return err
 	}
-	r.say("%s: new and empty. %s store back returns to the old ones, until the next update.", strings.Join(r.names, ", "), r.c.App)
+	r.say("%s: new and empty. %s", strings.Join(r.names, ", "), r.setAside())
 	return nil
 }
 
 // words says what a person can do about an error.
 func (r *run) words(err error) string {
 	app := r.c.App
-	if r.verb == restoring && errors.Is(err, sqlitestore.ErrNewer) {
+	today := errors.Is(err, sqlitestore.ErrToday)
+	if r.verb == restoring && errors.Is(err, sqlitestore.ErrNewer) && !today {
 		return "a newer version of " + app + " made this backup. Install that version, then take it back."
 	}
-	if r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged) && !errors.Is(err, sqlitestore.ErrToday) {
+	if r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged) && !today {
 		return "this backup is damaged. Nothing was changed. Take another one."
 	}
 	for _, x := range []struct {
@@ -257,18 +315,23 @@ func (r *run) words(err error) string {
 		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + app + " store backups lists them."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},
 		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. Take a backup back. If you have moved it here with its log: " + app + " store confirm FILE."},
-		{sqlitestore.ErrLogMissing, "its log is gone, so its newest data is lost, or it is a copy of a file that was in use. Take a backup back. If you have opened it with another SQLite program: " + app + " store confirm FILE."},
-		{sqlitestore.ErrNewer, "a newer version of " + app + " wrote it. Install that version again, or: " + app + " store back."},
+		{sqlitestore.ErrLogMissing, "its log is gone, so its newest data is lost, or it is a copy of a file that was in use. Take a backup back. If you have opened it with another SQLite program: " + app + " store confirm FILE " + withoutLog + "."},
+		{sqlitestore.ErrNewer, "a newer version of " + app + " wrote it. Install that version again, or: " + app + " store back. What was saved since the update is then set aside."},
 		{sqlitestore.ErrOlder, "an older version of " + app + " wrote what was before. Run this command with that version."},
 		{sqlitestore.ErrNothingBefore, "there is nothing to go back to."},
-		{sqlitestore.ErrToday, "what only today's file has would be lost, such as passwords for other services. If that is fine: add " + withoutToday + "."},
+		{sqlitestore.ErrToday, "this version cannot read today's file. What only that has would be lost, such as passwords for other services. If that is fine: add " + withoutToday + "."},
+		{sqlitestore.ErrRule, "what is stored does not fit this version. Nothing was changed, and the version before still works. " + err.Error()},
+		{sqlitestore.ErrNoRoom, err.Error() + ". What was set aside takes room too: " + app + " store backups lists it, and its folder can be deleted."},
+		{sqlitestore.ErrFull, "the disk is full. Make room, then try again."},
+		{filesafe.ErrNotOwned, "the store belongs to another user than this command runs as. Run it as the user " + app + " runs as. docker compose run does that."},
+		{fs.ErrPermission, "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."},
 		{backup.ErrOthersCanChange, "somebody else could have changed this backup, by the rights of the file or its folder. If you trust it: add " + trusted + "."},
 		{backup.ErrNotOurs, "there is no such backup. " + app + " store backups lists them."},
-		{backup.ErrFolderGone, "the folder for the backups is not there. Is the share mounted?"},
+		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + app + " store backups " + from + r.c.Dir},
 		{sqlitestore.ErrDamaged, "damaged. Take a backup back: " + app + " store backups lists them."},
 	} {
 		if errors.Is(err, x.is) {
-			if errors.Is(err, sqlitestore.ErrToday) && x.is != sqlitestore.ErrToday {
+			if today && x.is != sqlitestore.ErrToday {
 				continue // why today's file cannot be read is not the question here
 			}
 			return x.says

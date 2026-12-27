@@ -44,8 +44,7 @@ func Examine(ctx context.Context, c Config) ([]Examined, error) {
 }
 
 // Reset puts new, empty files in the place of these, all of them or none. The store
-// is closed while it runs. What was there is kept as before an update, and [Back]
-// returns to it.
+// is closed while it runs. What was there is set aside, and [Back] returns to it.
 func Reset(ctx context.Context, c Config, names ...string) error {
 	s, err := take(ctx, c, false)
 	if err != nil {
@@ -67,7 +66,7 @@ func Reset(ctx context.Context, c Config, names ...string) error {
 	for i, name := range names {
 		anew[i] = changed{Name: name, New: true}
 	}
-	return s.change(files, func() error {
+	return s.change(change{By: byReset, Files: files}, func() error {
 		for _, name := range names {
 			p := s.path(name)
 			if err := remove(p, walOf(p), shmOf(p)); err != nil {
