@@ -348,7 +348,7 @@ var payloadLadder = []int{16, 256, 4096, 65536}
 
 // legalNameLadder and legalLabelLadder span the sizes an ACCEPTED host can take
 // under the canonical-host gate: a name at most maxDNSName bytes, a label at
-// most maxDNSLabel. They exist because the accept path can no longer be fed a
+// most 63 bytes. They exist because the accept path can no longer be fed a
 // 64 KiB host, so an accept-path ladder that used payloadLadder would be
 // measuring a refusal and asserting it was an acceptance. Each still spans a
 // wide range (16 to 250 bytes, 8 to 63 bytes), which is what the flatness
@@ -584,7 +584,7 @@ func TestValidateURLCostIsIndependentOfURLSize(t *testing.T) {
 		},
 		// These two grow the HOST rather than the path, so they run on the legal
 		// ladders: the canonical-host gate bounds an accepted name at
-		// maxDNSName and a label at maxDNSLabel, and a fixture past either
+		// maxDNSName and a label at 63 bytes, and a fixture past either
 		// bound would be measuring a refusal while asserting an acceptance.
 		"accepts_hostname_with_many_labels": {
 			build:  func(n int) string { return "https://" + strings.Repeat("a.", n/2) + "com/x" },
@@ -674,7 +674,7 @@ func TestHostValidationCostIsIndependentOfHostSize(t *testing.T) {
 			build:  func(n int) string { return strings.Repeat("a.", n/2) + "com" },
 			ladder: legalNameLadder,
 		},
-		// One label up to maxDNSLabel, so the ladder spans 8 to 63 bytes in a
+		// One label up to 63 bytes, so the ladder spans 8 to 63 bytes in a
 		// single label rather than growing the name.
 		"one_long_label": {
 			build:  func(n int) string { return strings.Repeat("d", n) + ".example.com" },
