@@ -41,6 +41,7 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 		return Usage
 	}
 	v := verbs[i]
+	r.verb = v.name
 	var flags []string
 	for _, a := range args[1:] {
 		if !strings.HasPrefix(a, "-") {
@@ -69,6 +70,7 @@ type run struct {
 	c     backup.Config
 	set   *sqlitestore.Set
 	out   io.Writer
+	verb  string
 	names []string
 	flags []string
 }
@@ -96,13 +98,15 @@ const (
 	trusted      = "--trusted"
 	withoutToday = "--without-today"
 	many         = 99
+
+	restoring = "restore"
 )
 
 var verbs = []verb{
-	{name: "check", says: "reads every file of the store and says what is wrong. It changes no data.", do: (*run).check},
+	{name: "check", says: "reads every file of the store and says what is wrong. It runs no update.", do: (*run).check},
 	{name: "backup", says: "makes a backup of every file.", do: (*run).backup},
 	{name: "backups", says: "lists the backups, the newest first.", do: (*run).list},
-	{name: "restore", args: "NAME...", least: 1, most: many, flags: []string{trusted, withoutToday}, says: "takes backups of the list back, one for each file, all of them or none.", do: (*run).restore},
+	{name: restoring, args: "NAME...", least: 1, most: many, flags: []string{trusted, withoutToday}, says: "takes backups of the list back, one for each file, all of them or none.", do: (*run).restore},
 	{name: "back", says: "returns to how the store was before the last update, restore or reset.", do: (*run).back},
 	{name: "confirm", args: "FILE", least: 1, most: 1, says: "takes a file that you have moved here together with its log.", do: (*run).confirm},
 	{name: "reset", args: "FILE...", least: 1, most: many, says: "puts new, empty files in the place of these. \"back\" returns to the old ones.", do: (*run).reset},
@@ -216,7 +220,7 @@ func (r *run) back(ctx context.Context) error {
 	if err := sqlitestore.Back(ctx, r.c.Store); err != nil {
 		return err
 	}
-	r.say("Done. The same command again returns to how it was.")
+	r.say("Done. To undo this, run the command once more, after an update with the newer version.")
 	return nil
 }
 
@@ -239,6 +243,12 @@ func (r *run) reset(ctx context.Context) error {
 // words says what a person can do about an error.
 func (r *run) words(err error) string {
 	app := r.c.App
+	if r.verb == restoring && errors.Is(err, sqlitestore.ErrNewer) {
+		return "a newer version of " + app + " made this backup. Install that version, then take it back."
+	}
+	if r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged) && !errors.Is(err, sqlitestore.ErrToday) {
+		return "this backup is damaged. Nothing was changed. Take another one."
+	}
 	for _, x := range []struct {
 		is   error
 		says string

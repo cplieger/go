@@ -19,7 +19,7 @@ docker run --rm -v notes:/data example/notes store check
 
 | Command | What it does |
 | --- | --- |
-| `store check` | reads every file and says what is wrong. It changes no data and runs no update |
+| `store check` | reads every file and says what is wrong. It runs no update |
 | `store backup` | makes a backup of every file |
 | `store backups` | lists the backups, the newest first |
 | `store restore NAME...` | takes backups back, one for each file, all of them or none |

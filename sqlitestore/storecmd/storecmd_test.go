@@ -87,7 +87,7 @@ func TestRun_aDayWithTheStore(t *testing.T) {
 	if n := with(t, c, sqlitestore.Open, ""); n != 1 {
 		t.Errorf("after the restore there are %d rows, want 1", n)
 	}
-	store(t, c, storecmd.Done, "returns to how it was", "back")
+	store(t, c, storecmd.Done, "To undo this", "back")
 	if n := with(t, c, sqlitestore.Open, ""); n != 2 {
 		t.Errorf("after going back there are %d rows, want 2", n)
 	}
@@ -130,12 +130,15 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	store(t, c, storecmd.Done, "notes: in order.\n", "check")
 	with(t, next, sqlitestore.Open, "")
 	store(t, c, storecmd.Failed, "a newer version of notes wrote it", "check")
+	made := store(t, next, storecmd.Done, "", "backup")
+	newer, _, _ := strings.Cut(made, " ")
 	store(t, next, storecmd.Failed, "Run this command with that version", "back")
 	store(t, c, storecmd.Done, "Done", "back")
 	store(t, c, storecmd.Done, "notes: in order.", "check")
 
-	store(t, c, storecmd.Done, "", "backup")
-	name, _, _ := strings.Cut(store(t, c, storecmd.Done, "", "backups"), " ")
+	store(t, c, storecmd.Failed, "Install that version, then take it back", "restore", newer)
+	made = store(t, c, storecmd.Done, "", "backup")
+	name, _, _ := strings.Cut(made, " ")
 	if err := os.WriteFile(filepath.Join(c.Store.Dir, "notes.db"), []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
