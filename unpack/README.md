@@ -61,7 +61,9 @@ for _, f := range files {
 }
 ```
 
-If you choose one file, you need only the first check: without an error `files[0].Data` is its content. If you choose none, there is no file and no error. A broken file does not cost you the others, except those behind it in a solid RAR or a compressed tar.
+If you choose one file, you need only the first check: without an error `files[0].Data` is its content. If you choose none, there is no file and no error.
+
+The list comes first and needs a whole archive. A compressed tar that is damaged anywhere gives no file at all, nor does a solid RAR that cannot be unpacked to its end. Once your function has the list, a broken file costs you only those that build on it in a solid RAR.
 
 Decompress a gzip response body, and tell a limit from a corrupt body:
 

@@ -346,6 +346,38 @@ func TestPick_RefusesAnotherArchive(t *testing.T) {
 	}
 }
 
+// TestPick_NamesKeepNoHeader pins that a name keeps nothing else of its header in memory: what the bound on all names
+// counts is what they take.
+func TestPick_NamesKeepNoHeader(t *testing.T) { // not in parallel: it measures the memory of the whole program
+	var ents bytes.Buffer
+	tw := tar.NewWriter(&ents)
+	for i := range 60 {
+		hdr := &tar.Header{Name: "\u00e9" + strconv.Itoa(i), Format: tar.FormatPAX, PAXRecords: map[string]string{"comment": strings.Repeat("x", 900_000)}}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l := generous
+	l.MaxEntries, l.MaxBytes = 100, 1<<30
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	if _, err := Pick(t.Context(), bytes.NewReader(ents.Bytes()), int64(ents.Len()), l, func(es []Entry) ([]int, error) {
+		runtime.GC()
+		runtime.ReadMemStats(&after)
+		runtime.KeepAlive(es)
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if held := int64(after.HeapAlloc) - int64(before.HeapAlloc); held > 5<<20 {
+		t.Errorf("60 short names hold %d MiB, want next to nothing", held>>20)
+	}
+}
+
 // several reads the entries at the indexes of data.
 func several(t *testing.T, data []byte, l Limits, indexes ...int) ([]File, error) {
 	t.Helper()

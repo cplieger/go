@@ -20,6 +20,7 @@ import (
 type Program struct {
 	Path      string
 	Args, Env []string
+	Used      *time.Duration // gets the time of the processor it took, unless nil
 	Bounds    Bounds
 	Go        bool // it is a Go program, whose runtime says why it gave up
 }
@@ -74,6 +75,9 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 	}()
 	go func() {
 		err := cmd.Wait()
+		if p.Used != nil {
+			*p.Used += cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+		}
 		err = p.end(err, said.b)
 		_ = cmd.Cancel()         // what it started
 		_ = inW.Close()          // a feeder that still writes fails now

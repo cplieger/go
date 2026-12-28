@@ -41,7 +41,7 @@ func decode(ctx context.Context, b *budget, src io.Reader, ds decoders, ask seal
 		if err != nil {
 			return nil, err
 		}
-		ask.MaxBytes, ask.MaxDict = b.lim.MaxBytes, b.lim.MaxDict
+		ask.MaxBytes, ask.MaxDict, ask.Used = b.lim.MaxBytes, b.lim.MaxDict, &b.used
 		rc, err := open(ctx, d.in, ask)
 		if err != nil {
 			return nil, b.refusal(err)

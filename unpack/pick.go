@@ -24,6 +24,8 @@ type Entry struct {
 	Size, Packed int64
 	// Dir reports a directory, and Regular a regular file, the only kind [Pick] reads. An Encrypted one it refuses.
 	Dir, Regular, Encrypted bool
+
+	solid bool // it builds on those before it, in a Rar
 }
 
 // File is one file that [Pick] read: its content, or why it could not be read.
@@ -37,8 +39,9 @@ type File struct {
 // order of these indexes. An error of choose is Pick's own answer.
 //
 // An error says that not one chosen file could be read: it is the first one's. Else each file has its content or an
-// error of its own, so a broken one costs no other, as far as the format allows: in a solid Rar and in a compressed tar
-// it costs those behind it. When choose names none, there is no file and no error.
+// error of its own. The list comes first and needs a whole archive, so a compressed tar that is damaged anywhere gives no
+// file, nor does a solid Rar that cannot be unpacked to its end. Behind the list a broken file costs no other, but in a
+// solid Rar it costs those that build on it. When choose names none, there is no file and no error.
 //
 // The format is known by the first bytes: every tar format, Zip and Rar, these two also behind something else as in a
 // self-extracting archive. Input that is none of them is [ErrNotArchive], also a compressed file that holds no tar, and
@@ -195,7 +198,7 @@ func (p *picker) zip() ([]File, error) {
 	files := make([]File, len(chosen))
 	for k, i := range chosen {
 		files[k] = p.zipFile(view, zr.File[i])
-		p.b.fault = nil // the next one is judged by itself
+		p.b.fault, p.b.in = nil, nil // the next one is judged by itself
 	}
 	return p.picked(files)
 }
@@ -247,25 +250,9 @@ func (p *picker) tar(ctx context.Context, ds decoders) ([]File, error) {
 	if len(chosen) == 0 {
 		return p.picked(nil)
 	}
-	p.b.entries = 0 // the second walk counts anew
-	inOrder := slices.Sorted(slices.Values(chosen))
-	t, err := p.open(ctx, ds, seal.Call{What: seal.Chosen, Files: inOrder})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = t.Close() }()
 	got := make(map[int]File, len(chosen))
-	next, goesOn := 0, true
-	var f File
-	for _, i := range inOrder {
-		if goesOn {
-			skip := i - next
-			if next = i + 1; p.b.f == Rar {
-				skip = 0 // its reader gives the chosen ones alone
-			}
-			f, goesOn = p.tarFile(t, skip, list[i])
-		}
-		got[i] = f // the stream ended with the last error: so it is for all that follow
+	for rest := slices.Sorted(slices.Values(chosen)); len(rest) > 0; {
+		rest = p.pass(ctx, ds, list, rest, got)
 	}
 	files := make([]File, len(chosen))
 	for k, i := range chosen {
@@ -274,30 +261,59 @@ func (p *picker) tar(ctx context.Context, ds decoders) ([]File, error) {
 	return p.picked(files)
 }
 
-// tarFile reads the entry behind the next skip ones, which the list has as want. goesOn says that another can follow.
-func (p *picker) tarFile(t *tarStream, skip int, want Entry) (f File, goesOn bool) {
+// pass reads the entries rest of the list in one way through the archive and puts them into got. A Rar ends at a broken
+// file: then pass returns those that another one can read, all that do not build on it.
+func (p *picker) pass(ctx context.Context, ds decoders, list []Entry, rest []int, got map[int]File) []int {
+	p.b.entries = 0 // each walk counts anew
+	t, err := p.open(ctx, ds, seal.Call{What: seal.Chosen, Files: rest})
+	if err == nil {
+		defer func() { _ = t.Close() }()
+	}
+	next := 0
+	for n, i := range rest {
+		if err != nil {
+			got[i] = File{Err: err} // the stream has ended, for all that follow
+			continue
+		}
+		skip := i - next
+		if next = i + 1; p.b.f == Rar {
+			skip = 0 // its reader gives the chosen ones alone
+		}
+		got[i] = p.tarFile(t, skip, list[i])
+		err = got[i].Err
+		if f, ok := err.(*failure); ok && f.why == corrupted && p.b.f == Rar { //nolint:errorlint // this package's own value
+			return slices.DeleteFunc(slices.Clone(rest[n+1:]), func(j int) bool {
+				if list[j].solid {
+					got[j] = File{Err: err}
+				}
+				return list[j].solid
+			})
+		}
+	}
+	return nil
+}
+
+// tarFile reads the entry behind the next skip ones, which the list has as want.
+func (p *picker) tarFile(t *tarStream, skip int, want Entry) File {
 	var got Entry
 	for range skip + 1 {
 		var err error
 		if got, err = p.next(t); err != nil {
-			return File{Err: changed(err)}, false
+			return File{Err: changed(err)}
 		}
 	}
 	if got != want {
-		return File{Err: errChanged}, false
+		return File{Err: errChanged}
 	}
-	f = read(p.b.content(t.tr, false))
+	f := read(p.b.content(t.tr, false))
 	if f.Err != nil || p.b.f != Rar {
-		return f, f.Err == nil
+		return f
 	}
-	// The file's sum is checked behind its last byte, and the reader says then whether it was right.
-	switch hdr, err := t.next(); {
-	case err != nil && !end(err):
-		return File{Err: err}, false
-	case err == nil && hdr.Typeflag == seal.FlagWhole:
-		return f, true
+	// The file's sum is checked behind its last byte, and the reader says then that it was right.
+	if hdr, err := t.next(); err != nil || hdr.Typeflag != seal.FlagWhole {
+		return File{Err: p.b.project(changed(err))}
 	}
-	return File{Err: corrupt(Rar)}, true
+	return f
 }
 
 func (p *picker) open(ctx context.Context, ds decoders, ask seal.Call) (*tarStream, error) {
@@ -371,6 +387,7 @@ func (p *picker) entry(hdr *tar.Header) Entry {
 	case seal.FlagUnknown:
 		e.Size = -1
 	}
+	e.solid = hdr.PAXRecords[seal.RecordSolid] != ""
 	if n, err := strconv.ParseInt(hdr.PAXRecords[seal.RecordSize], 10, 64); err == nil && e.Regular {
 		e.Size = n
 	}

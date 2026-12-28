@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"syscall"
+	"time"
 )
 
 // Kind is the compression or the archive an [Option] reads.
@@ -21,16 +22,17 @@ const (
 
 // Call is what a call asks of a decoder.
 type Call struct {
-	Files    []int  // for Chosen: the entries' indexes, in the archive's order
-	MaxBytes int64  // what may come out
-	MaxDict  uint32 // the bytes of dictionary it may hold
-	What     What   // for Rar alone
+	Used     *time.Duration `json:"-"` // of the processor, by the decoders of this call before; a Rar adds its own
+	Files    []int          // for Chosen: the entries' indexes, in the archive's order
+	MaxBytes int64          // what may come out
+	MaxDict  uint32         // the bytes of dictionary it may hold
+	What     What           // for Rar alone
 }
 
 // What says which entries of an archive a decoder gives.
 type What uint8
 
-// The answers. Each chosen entry is followed by one of the type FlagWhole or FlagBroken, which judges it.
+// The answers. Behind each chosen entry that was whole comes one of the type FlagWhole. A broken one ends the stream.
 const (
 	All    What = iota // each with its content
 	List               // each without
@@ -75,9 +77,9 @@ const (
 	FlagEncrypted = 'E'
 	FlagUnknown   = 'U' // an entry without a size, or of a kind that is not unpacked
 	FlagWhole     = 'W'
-	FlagBroken    = 'B'
 	RecordSize    = "CPLIEGER.unpack.size"
 	RecordPacked  = "CPLIEGER.unpack.packed"
+	RecordSolid   = "CPLIEGER.unpack.solid" // there when the entry builds on those before it
 )
 
 // Option brings one format to a call.

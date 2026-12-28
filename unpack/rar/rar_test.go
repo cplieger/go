@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/unpack"
 	"github.com/cplieger/go/unpack/internal/process"
@@ -133,7 +134,11 @@ func TestReader_Several(t *testing.T) {
 				if err != nil || len(files) != 3 {
 					t.Fatalf("Pick = %d files, %v; want 3", len(files), err)
 				}
-				if most := 4*int64(len(tc.data)) + 1024; src.n > most { // twice for the archive, and to find where it begins
+				ways := int64(2) // one for the list and one for all files
+				if tc.bad {
+					ways++ // for those behind the broken one
+				}
+				if most := (ways+2)*int64(len(tc.data)) + 1024; src.n > most { // and to find where it begins
 					t.Errorf("%d bytes of %d were read, want at most %d", src.n, len(tc.data), most)
 				}
 				if files[0].Err != nil || len(files[0].Data) != 0 || files[1].Err != nil || string(files[1].Data) != "#!" {
@@ -156,9 +161,13 @@ func TestReader_SeveralBroken(t *testing.T) {
 	t.Parallel()
 	const solid = 1 << 6
 	whole := []file{{name: "a", content: "first"}, {name: "b", content: "second", packed: solid}, {name: "c", content: "third"}, {name: "e", packed: solid}}
+	twice := bytes.Replace(bytes.Replace(rar5(0, whole...), []byte("first"), []byte("FIRST"), 1), []byte("third"), []byte("THIRD"), 1)
 	short := slices.Clone(whole)
 	short[0].size = 9
 	short[1].packed = 0
+	if _, err := pick(t, twice, index(2)); err == nil {
+		t.Error("a broken file alone = nil, want an error")
+	}
 	for name, tc := range map[string]struct {
 		data []byte
 		want []string // "" for a broken one
@@ -166,6 +175,7 @@ func TestReader_SeveralBroken(t *testing.T) {
 		"whole":                {rar5(0, whole...), []string{"first", "second", "third"}},
 		"broken, then solid":   {bytes.Replace(rar5(0, whole...), []byte("first"), []byte("FIRST"), 1), []string{"", "", "third"}},
 		"shorter than it says": {rar5(0, short...), []string{"", "second", "third"}},
+		"broken in the middle": {bytes.Replace(rar5(0, short[1:]...), []byte("third"), []byte("THIRD"), 1), []string{"second", "", ""}},
 	} {
 		files, err := unpack.Pick(t.Context(), bytes.NewReader(tc.data), int64(len(tc.data)), limits, func([]unpack.Entry) ([]int, error) { return []int{0, 1, 2}, nil }, Reader())
 		if err != nil {
@@ -173,7 +183,7 @@ func TestReader_SeveralBroken(t *testing.T) {
 			continue
 		}
 		for k, want := range tc.want {
-			if f := files[k]; string(f.Data) != want || (f.Err == nil) != (want != "") {
+			if f := files[k]; string(f.Data) != want || (f.Err == nil) != (want != "") || f.Err != nil && f.Err.Error() != "unpack: corrupt rar stream" {
 				t.Errorf("%s: file %d = %+v, want %q", name, k, f, want)
 			}
 		}
@@ -384,16 +394,59 @@ func childOf(t *testing.T) string {
 	return "/nonexistent"
 }
 
-// read reads a small RAR in a child of its own, which look sees before it gets the first byte of it.
+// read reads a small RAR in a child of its own, which look sees before it gets the first byte of it. Of the 20 seconds
+// that the call has, 5 are used.
 func read(t *testing.T, dict uint32, look func(proc string)) error {
 	t.Helper()
 	src := &asked{bytes.NewReader(rar5(0, three...)), func() { look(childOf(t)) }}
-	r, err := start(t.Context(), src, seal.Call{MaxBytes: 40 << 20, MaxDict: dict, What: seal.List})
+	const before = 5 * time.Second
+	used := before
+	r, err := start(t.Context(), src, seal.Call{MaxBytes: 40 << 20, MaxDict: dict, What: seal.List, Used: &used})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = io.Copy(io.Discard, r)
+	if used <= before {
+		t.Error("the child's time was not counted")
+	}
 	return err
+}
+
+// TestReader_SharesItsTime pins that the children of one call have one bound on their time together.
+func TestReader_SharesItsTime(t *testing.T) {
+	t.Parallel()
+	used := 20 * time.Second                                                                                                              // all there is for 40 MiB
+	if _, err := start(t.Context(), strings.NewReader(""), seal.Call{MaxBytes: 40 << 20, MaxDict: 1, Used: &used}); err != seal.ErrTime { //nolint:errorlint // the value itself, by contract
+		t.Errorf("start = %v, want ErrTime", err)
+	}
+}
+
+// TestReader_SourceFails pins that a source which fails inside a chosen file says nothing about the archive.
+func TestReader_SourceFails(t *testing.T) {
+	t.Parallel()
+	data := rar5(0, file{name: "a", content: strings.Repeat("large", 50_000)}, file{name: "b", content: "x"})
+	l := limits
+	src := &failing{ReaderAt: bytes.NewReader(data)}
+	files, err := unpack.Pick(t.Context(), src, int64(len(data)), l, func([]unpack.Entry) ([]int, error) {
+		src.from = 100_000
+		return []int{0, 1}, nil
+	}, Reader())
+	if !errors.Is(err, unpack.ErrSource) || files != nil {
+		t.Errorf("Pick = %d files, %v; want ErrSource alone", len(files), err)
+	}
+}
+
+// failing is a source that fails from a place on, once that is set.
+type failing struct {
+	io.ReaderAt
+	from int64
+}
+
+func (f *failing) ReadAt(p []byte, off int64) (int, error) {
+	if f.from > 0 && off+int64(len(p)) > f.from {
+		return 0, errors.New("the share is gone")
+	}
+	return f.ReaderAt.ReadAt(p, off)
 }
 
 // TestReader_BoundsItsChild pins that the child is bounded before it gets the first byte, and that a machine without
@@ -420,8 +473,8 @@ func TestReader_BoundsItsChild(t *testing.T) {
 	if process.Raced {
 		wantMemory = "unlimited"
 	}
-	if seconds != "20" || memory != wantMemory || first != "1000" {
-		t.Errorf("the child has %q seconds, %q bytes and %q, want 20, %s and 1000", seconds, memory, first, wantMemory)
+	if seconds != "15" || memory != wantMemory || first != "1000" {
+		t.Errorf("the child has %q seconds, %q bytes and %q, want 15, %s and 1000", seconds, memory, first, wantMemory)
 	}
 }
 

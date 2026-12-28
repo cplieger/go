@@ -47,7 +47,13 @@ func start(ctx context.Context, r io.Reader, c seal.Call) (io.ReadCloser, error)
 	}
 	// Reading is one thread's work. In an app with cgo each thread takes 8 MiB, so one for each core could fill the bound.
 	env := []string{"GOMAXPROCS=2"}
-	child := process.Program{Path: "/proc/self/exe", Args: []string{childName}, Env: env, Bounds: bounds(c), Go: true}
+	b := bounds(c)
+	if used := uint64(c.Used.Seconds()); used < b.Seconds {
+		b.Seconds -= used
+	} else {
+		return nil, seal.ErrTime
+	}
+	child := process.Program{Path: "/proc/self/exe", Args: []string{childName}, Env: env, Used: c.Used, Bounds: b, Go: true}
 	p, err := process.Start(ctx, child, io.MultiReader(bytes.NewReader(append(ask, '\n')), r))
 	if err != nil {
 		return nil, err

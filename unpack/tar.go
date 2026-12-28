@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/cplieger/go/unpack/internal/seal"
 )
@@ -44,6 +45,8 @@ func (t *tarStream) next() (*tar.Header, error) {
 	hdr, err := t.tr.Next()
 	switch {
 	case err == nil:
+		// Both can be a few bytes of a string that holds the whole PAX header, up to 1 MiB, and would keep it in memory.
+		hdr.Name, hdr.Linkname = strings.Clone(hdr.Name), strings.Clone(hdr.Linkname)
 		if t.left = hdr.Size; headerOnly(hdr.Typeflag) {
 			t.left = 0 // a size here describes nothing that follows
 		}

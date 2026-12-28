@@ -1,6 +1,6 @@
 // Package unpack unpacks archives and compressed files from strangers, within limits the caller sets.
 //
-// [Extract] writes a whole tar, zip or RAR into an [os.Root], [Pick] reads one file out of one, and [Decompress] reads a
+// [Extract] writes a whole tar, zip or RAR into an [os.Root], [Pick] reads files out of one, and [Decompress] reads a
 // single compressed file. [FormatOf] tells a format by a file name. Extract and Pick take [Limits]: decompressed bytes,
 // entries, bytes of one entry and the dictionary; Decompress takes the first and the last. Crossing one is a
 // [*LimitError] and nothing else is, so a caller tells a limit from a corrupt archive with [errors.As]. Input that was

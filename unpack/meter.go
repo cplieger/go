@@ -3,6 +3,7 @@ package unpack
 import (
 	"io"
 	"sync/atomic"
+	"time"
 )
 
 // budget is one call's spend against its Limits, and the only way the call counts an entry or reads past its input:
@@ -22,6 +23,7 @@ type budget struct {
 	written  int64
 	stepped  int64 // the declared sizes of the tar entries that were stepped over, in every walk
 	names    int64
+	used     time.Duration // of the processor, by the children of this call
 }
 
 // project is err, which a source, a decoder or a parser returned, as the call reports it: the context's error once
