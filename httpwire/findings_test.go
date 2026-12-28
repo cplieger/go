@@ -432,18 +432,22 @@ func TestACheckNeverHidesAFault(t *testing.T) {
 // changed, whatever else in the map has.
 func TestAFindingOfAMapEntryRestsOnThatEntry(t *testing.T) {
 	type sites struct {
-		Sites  map[label]site  `json:"sites"`
-		Labels map[label]label `json:"labels"`
+		Sites  map[label]site           `json:"sites"`
+		Labels map[label]label          `json:"labels"`
+		Days   map[label]map[label]site `json:"days"`
 	}
 	stored := sites{
 		Sites:  map[label]site{"a": {Address: "http:a", Port: 1}, "b": {Address: "b", Port: 1}, "x].y[z": {Address: "http:x", Port: 1}},
 		Labels: map[label]label{"a": "old", "a].b[c": "old"},
+		Days:   map[label]map[label]site{"a": {"mon": {Address: "http:a", Port: 1}, "tue": {Address: "t", Port: 1}}, "b": {}},
 	}
 	for name, tc := range map[string]struct {
 		edit   func(*sites)
 		field  string
 		stands bool
 	}{
+		"another entry of an entry":          {func(s *sites) { s.Days["a"] = map[label]site{"mon": {Address: "http:a", Port: 1}} }, "days[a][mon].address", false},
+		"that entry of an entry":             {func(s *sites) { s.Days["a"] = map[label]site{"mon": {Address: "http:c", Port: 1}} }, "days[a][mon].address", true},
 		"another entry":                      {func(s *sites) { s.Sites["b"] = site{Address: "c", Port: 1} }, "sites[a].address", false},
 		"a new entry":                        {func(s *sites) { s.Sites["c"] = site{Address: "c", Port: 1} }, "sites[a].address", false},
 		"another field of the entry":         {func(s *sites) { s.Sites["a"] = site{Address: "http:a", Port: 2} }, "sites[a].address", false},
@@ -453,7 +457,7 @@ func TestAFindingOfAMapEntryRestsOnThatEntry(t *testing.T) {
 		"a key that a path reads as another": {func(s *sites) { s.Labels["a].b[c"] = "new" }, "labels[a].b[c]", true},
 		"nothing of a key that is no path":   {func(*sites) {}, "labels[a].b[c]", false},
 	} {
-		sent := sites{Sites: maps.Clone(stored.Sites), Labels: maps.Clone(stored.Labels)}
+		sent := sites{Sites: maps.Clone(stored.Sites), Labels: maps.Clone(stored.Labels), Days: maps.Clone(stored.Days)}
 		tc.edit(&sent)
 		f := httpwire.FindingsOf(t.Context(), &stored, sent, func(f *httpwire.Findings, _ sites) { f.Refuse(tc.field, "unknown", tc.field) })
 		if got := f.Refusal() != nil; got != tc.stands {
