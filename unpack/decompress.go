@@ -30,7 +30,7 @@ func Decompress(ctx context.Context, src io.Reader, f Format, maxOut int64, maxD
 		return nil, err
 	}
 	b := &budget{ctxErr: ctx.Err, lim: Limits{MaxBytes: maxOut, MaxDict: maxDict}, f: f}
-	d, err := decode(ctx, b, src, ds, seal.Call{})
+	d, err := decode(ctx, b, src, ds, seal.Call{What: seal.All})
 	if err != nil {
 		return nil, err
 	}
