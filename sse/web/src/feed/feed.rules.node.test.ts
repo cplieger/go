@@ -62,22 +62,25 @@ describe("rule 1: seed", () => {
     ]);
   });
 
-  it("a read on another epoch is read again once per listening frame and a second waits for the next frame", async () => {
-    const h = harness();
+  it("a read on another epoch is read again at once, then on the curve, until a frame names that epoch", async () => {
+    const h = harness({ random: () => 1 });
     h.feed.onFrame(store({ runs: 100 }));
     const s = sink();
     await watchAt(h.feed, "runs", s, position(["store", E2, 7]));
     expect(s.log).toEqual(["read", "read"]);
 
-    await s.reads[1]?.answer(position(["store", E2, 8]));
-    await advance(1_000);
+    await s.reads[1]?.answer(position(["store", E2, 7]));
+    await advance(499);
     expect(s.log).toEqual(["read", "read"]);
+    await advance(1);
+    expect(s.log).toEqual(["read", "read", "read"]);
     expect(h.calls).toHaveLength(0);
 
-    // The next frame names the epoch the server serves: the read's, so it is checked.
+    // The next frame names the epoch the read found, so the read is checked and not made again.
+    await s.reads[2]?.answer(position(["store", E2, 8]));
     h.feed.onFrame(store({ runs: 9 }, E2));
-    await advance(COALESCE);
-    expect(s.log).toEqual(["read", "read"]);
+    await advance(100_000);
+    expect(s.log).toEqual(["read", "read", "read"]);
     expect(h.calls.map((c) => c.q)).toEqual([
       { source: "store", epoch: E2, since: 8, kinds: ["runs"] },
     ]);
