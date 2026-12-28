@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/cplieger/go/measure/v3"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -19,12 +22,13 @@ const (
 	admins = "admins"
 )
 
-// rig is a Harness over a MemStore with a log capture and a registry, for
+// rig is a Harness over a file with a log capture and a registry, for
 // the tests that call the raise entries.
 type rig struct {
 	t     *testing.T
 	h     *Harness
-	store *MemStore
+	db    *sqlitestore.DB
+	bound int
 	clock *Clock
 	log   *capture
 	reg   *measure.Registry
@@ -45,7 +49,7 @@ func newRigOn(t *testing.T, table *toast.Table, bound int, opts ...HarnessOption
 func newRigAt(t *testing.T, start time.Time, table *toast.Table, bound int, opts ...HarnessOption) *rig {
 	t.Helper()
 	clk := NewClock(start)
-	r := &rig{t: t, clock: clk, log: newCapture(), store: NewMemStore(bound, clk.Now)}
+	r := &rig{t: t, clock: clk, log: newCapture(), db: newDB(t), bound: bound}
 	r.h = r.harness(table, opts...)
 	r.svc = r.h.Service()
 	r.reg = measure.NewRegistry("fixture", measure.WithLogger(slog.New(slog.DiscardHandler)))
@@ -57,33 +61,40 @@ func newRigAt(t *testing.T, start time.Time, table *toast.Table, bound int, opts
 	return r
 }
 
+// newDB is a file with toast's tables.
+func newDB(t *testing.T) *sqlitestore.DB {
+	t.Helper()
+	return storetest.DB(t, toast.Part())
+}
+
 // harness builds a Harness over the rig's clock and store, as a process
 // that starts on them; the rig's own Harness is the first.
 func (r *rig) harness(table *toast.Table, opts ...HarnessOption) *Harness {
 	r.t.Helper()
 	members := WithConfig(func(cfg *toast.Config) {
-		cfg.Members = func(_ context.Context, role string) ([]string, error) {
+		cfg.Members = func(_ context.Context, _ *sqlitestore.Tx, role string) ([]string, error) {
 			if role == admins {
 				return []string{alice, bob}, nil
 			}
 			return nil, nil
 		}
 	})
-	return NewHarness(r.t, table, r.clock, r.store, r.store.Expire, append([]HarnessOption{withLogger(r.log), members}, opts...)...)
+	bound := func(o *harnessOptions) { o.bound = r.bound }
+	return NewHarness(r.t, table, r.clock, r.db, append([]HarnessOption{withLogger(r.log), members, bound}, opts...)...)
 }
 
 // commit runs fn in one app transaction.
-func (r *rig) commit(fn func(s *toast.Service, txn toast.Txn) error) {
+func (r *rig) commit(fn func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error) {
 	r.t.Helper()
-	r.h.Commit(func(txn toast.Txn) error { return fn(r.svc, txn) })
+	r.h.Commit(func(ctx context.Context, tx *sqlitestore.Tx) error { return fn(ctx, r.svc, tx) })
 }
 
 // raise commits each toast in one transaction.
 func (r *rig) raise(ts ...toast.Toast) {
 	r.t.Helper()
-	r.commit(func(s *toast.Service, txn toast.Txn) error {
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
 		for _, t := range ts {
-			if err := s.Raise(txn, t); err != nil {
+			if err := s.Raise(ctx, tx, t); err != nil {
 				return err
 			}
 		}
@@ -93,39 +104,66 @@ func (r *rig) raise(ts ...toast.Toast) {
 
 func (r *rig) sync(kind string, present ...toast.Present) {
 	r.t.Helper()
-	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.Sync(txn, kind, present) })
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.Sync(ctx, tx, kind, present)
+	})
 }
 
 func (r *rig) closeSubject(subject string, cause toast.Cause) {
 	r.t.Helper()
-	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.Close(txn, subject, cause) })
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.Close(ctx, tx, subject, cause)
+	})
 }
 
 func (r *rig) closePrefix(prefix string, cause toast.Cause) {
 	r.t.Helper()
-	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.ClosePrefix(txn, prefix, cause) })
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.ClosePrefix(ctx, tx, prefix, cause)
+	})
+}
+
+// try runs fn in a save on toast's tables, and look in a read.
+func (r *rig) try(fn func(tx *store.Tx) error) error {
+	return save(r.t.Context(), r.db, r.clock, r.bound, fn)
+}
+
+func (r *rig) look(fn func(tx *store.Tx) error) error { return read(r.t.Context(), r.db, r.clock, fn) }
+
+func save(ctx context.Context, db *sqlitestore.DB, clk *Clock, bound int, fn func(tx *store.Tx) error) error {
+	return db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		t := store.In(ctx, tx, clk.Now, bound)
+		if err := fn(t); err != nil {
+			return err
+		}
+		return t.Told()
+	})
+}
+
+func read(ctx context.Context, db *sqlitestore.DB, clk *Clock, fn func(tx *store.Tx) error) error {
+	return db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return fn(store.In(ctx, tx, clk.Now, 0)) })
 }
 
 // update writes rows directly, as a test's setup.
-func (r *rig) update(fn func(tx toast.Tx) error) {
+func (r *rig) update(fn func(tx *store.Tx) error) {
 	r.t.Helper()
-	if err := r.store.Update(r.t.Context(), fn); err != nil {
+	if err := r.try(fn); err != nil {
 		r.t.Fatalf("Update: %v", err)
 	}
 }
 
-func (r *rig) prefs(row toast.PreferencesRow) {
+func (r *rig) prefs(row store.Preferences) {
 	r.t.Helper()
-	r.update(func(tx toast.Tx) error { return tx.PutPreferences(row) })
+	r.update(func(tx *store.Tx) error { return tx.PutPreferences(&row) })
 }
 
 // rows answers every row of receiver, newest first.
-func (r *rig) rows(receiver string) []toast.ToastRow {
+func (r *rig) rows(receiver string) []store.Toast {
 	r.t.Helper()
-	var out []toast.ToastRow
-	err := r.store.View(r.t.Context(), func(tx toast.Tx) error {
+	var out []store.Toast
+	err := r.look(func(tx *store.Tx) error {
 		for from := ""; ; {
-			page, next, err := tx.ToastsOf(receiver, toast.Range{From: from, Limit: 100})
+			page, next, err := tx.ToastsOf(receiver, store.Range{From: from, Limit: 100})
 			if err != nil {
 				return err
 			}
@@ -142,9 +180,9 @@ func (r *rig) rows(receiver string) []toast.ToastRow {
 }
 
 // ofKind answers receiver's rows of kind, oldest first.
-func (r *rig) ofKind(receiver, kind string) []toast.ToastRow {
+func (r *rig) ofKind(receiver, kind string) []store.Toast {
 	r.t.Helper()
-	var out []toast.ToastRow
+	var out []store.Toast
 	for _, row := range r.rows(receiver) {
 		if row.Kind == kind {
 			out = append(out, row)
@@ -154,10 +192,10 @@ func (r *rig) ofKind(receiver, kind string) []toast.ToastRow {
 	return out
 }
 
-func (r *rig) toast(id string) toast.ToastRow {
+func (r *rig) toast(id string) store.Toast {
 	r.t.Helper()
-	var row toast.ToastRow
-	err := r.store.View(r.t.Context(), func(tx toast.Tx) error {
+	var row store.Toast
+	err := r.look(func(tx *store.Tx) error {
 		var err error
 		row, _, err = tx.Toast(id)
 		return err
@@ -168,13 +206,13 @@ func (r *rig) toast(id string) toast.ToastRow {
 	return row
 }
 
-func (r *rig) open(receiver, subject string) (toast.ToastRow, bool) {
+func (r *rig) open(receiver, subject string) (store.Toast, bool) {
 	r.t.Helper()
 	var (
-		row   toast.ToastRow
+		row   store.Toast
 		found bool
 	)
-	err := r.store.View(r.t.Context(), func(tx toast.Tx) error {
+	err := r.look(func(tx *store.Tx) error {
 		var err error
 		row, found, err = tx.OpenToast(receiver, subject)
 		return err
@@ -185,13 +223,13 @@ func (r *rig) open(receiver, subject string) (toast.ToastRow, bool) {
 	return row, found
 }
 
-func (r *rig) window(id string) (toast.WindowRow, bool) {
+func (r *rig) window(id string) (store.Window, bool) {
 	r.t.Helper()
 	var (
-		w     toast.WindowRow
+		w     store.Window
 		found bool
 	)
-	err := r.store.View(r.t.Context(), func(tx toast.Tx) error {
+	err := r.look(func(tx *store.Tx) error {
 		var err error
 		w, found, err = tx.Window(id)
 		return err
@@ -202,10 +240,10 @@ func (r *rig) window(id string) (toast.WindowRow, bool) {
 	return w, found
 }
 
-func (r *rig) deliveries(toastID string) []toast.DeliveryRow {
+func (r *rig) deliveries(toastID string) []store.Delivery {
 	r.t.Helper()
-	var ds []toast.DeliveryRow
-	err := r.store.View(r.t.Context(), func(tx toast.Tx) error {
+	var ds []store.Delivery
+	err := r.look(func(tx *store.Tx) error {
 		var err error
 		ds, err = tx.DeliveriesOf(toastID)
 		return err
@@ -235,9 +273,9 @@ func (r *rig) counter(family, label string) float64 {
 // the raise entries can stand for a push already sent.
 func (r *rig) pushed(ids ...string) {
 	r.t.Helper()
-	r.update(func(tx toast.Tx) error {
+	r.update(func(tx *store.Tx) error {
 		for _, id := range ids {
-			if err := tx.PutPush(id, toast.Push{State: toast.PushSent}); err != nil {
+			if err := tx.PutPush(id, store.Push{State: toast.PushSent}); err != nil {
 				return err
 			}
 		}
@@ -249,7 +287,7 @@ func (r *rig) advance(d time.Duration) { r.clock.Advance(d) }
 
 // offered reports the delivery loop's decision for a fresh row raised at the
 // process start, when every page counts as open: offered for 10 seconds.
-func offered(p toast.Push) bool {
+func offered(p store.Push) bool {
 	return p.State == toast.PushOffered && p.HoldUntil.Equal(serviceStart.Add(10*time.Second))
 }
 
@@ -276,5 +314,5 @@ func password(subject string) toast.Toast {
 
 // everything makes account's preferences the loudest preset.
 func (r *rig) everything(account string) {
-	r.prefs(toast.PreferencesRow{Account: account, Preset: testdata.PresetEverything})
+	r.prefs(store.Preferences{Account: account, Preset: testdata.PresetEverything})
 }

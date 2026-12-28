@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast/internal/clock"
 	"github.com/cplieger/go/toast/internal/policy"
 	"github.com/cplieger/go/toast/internal/testhook"
@@ -44,27 +45,29 @@ type PushConfig struct {
 }
 
 // Config wires a Service. A function field may run on toast's goroutines or
-// on the caller's, Members inside the caller's transaction; none may block
-// on the network or open a write transaction on the app's store.
+// on the caller's. Each that takes a tx runs inside an open save or read of DB:
+// it asks the app's own tables with that tx, and never DB itself, which would
+// refuse a save or a read inside another. None may block on the network.
 type Config struct {
-	Store Store
+	// DB is the app's file with Part in it.
+	DB *sqlitestore.DB
 	// Authorize is the app's one read check: the kind's Read permission
 	// through the app's gate, then its object check for the subject, for
 	// p's current rights.
-	Authorize func(ctx context.Context, p Principal, kind, subject string) bool
+	Authorize func(ctx context.Context, tx *sqlitestore.Tx, p Principal, kind, subject string) bool
 	// Active reports whether an account exists and is enabled now. It is
 	// asked at each send attempt; an error holds that attempt, which retries
 	// within its budget, and nothing is sent on an unread answer.
-	Active func(ctx context.Context, account string) (bool, error)
+	Active func(ctx context.Context, tx *sqlitestore.Tx, account string) (bool, error)
 	// Members resolves a role to account ids, for a To of Role. Required
 	// when the table declares a Role kind.
-	Members func(ctx context.Context, role string) ([]string, error)
+	Members func(ctx context.Context, tx *sqlitestore.Tx, role string) ([]string, error)
 	// Muted reports whether the person muted the item behind a subject,
 	// asked again at each send attempt; an error holds that attempt as for
 	// Active. It is never asked for a LockedBoth kind. nil is never muted.
-	Muted func(ctx context.Context, account, kind, subject string) (bool, error)
+	Muted func(ctx context.Context, tx *sqlitestore.Tx, account, kind, subject string) (bool, error)
 	// Head reads the security log's head Seq. An error counts as behind.
-	Head func(ctx context.Context) (uint64, error)
+	Head func(ctx context.Context, tx *sqlitestore.Tx) (uint64, error)
 	// Loops is the app's health owner. New adds toast's loops to it in one
 	// AddAll, ids toast_delivery, toast_sender_1 to toast_sender_4 and
 	// toast_calendar, each with its own lease, so the app calls New before
@@ -122,9 +125,11 @@ type Service struct {
 	capped     policy.Cap // owned by the delivery loop
 	loop       loopState  // owned by the delivery loop
 	calendarAt time.Time  // when the calendar pass started failing; owned by the calendar loop
+	agedAt     time.Time  // when what is over was deleted last; owned by the calendar loop
 	keyRetry   keyRetry   // owned by the goroutine that opens the key
 	sendWords  sendWords
 	sendHold   sendBackoff
+	bound      int        // toasts for one person, 0 for the store's own
 	mu         sync.Mutex // guards onChange, running and started
 	running    bool
 	ready      atomic.Bool
@@ -143,8 +148,8 @@ type loopBeats struct {
 // refuses among them, as in every process under GODEBUG=fips140=only. Once
 // the rest of cfg passes, a refused Loops.AddAll (an id already taken, as by
 // a second New on one Loops, or New after Loops.Run) is its error. A failed
-// New leaves cfg.Loops untouched. It reads nothing from the store, so it
-// never fails for a store, key or network reason.
+// New leaves cfg.Loops untouched. It reads nothing from DB, so it never
+// fails for a store, key or network reason.
 func New(cfg Config) (*Service, error) {
 	return newService(&cfg, testhook.Hooks{Clock: clock.Wall, NewSender: newWebpush})
 }
@@ -161,7 +166,7 @@ func newWebpush(cfg webpush.Config) (pushSender, error) {
 
 func newService(cfg *Config, h testhook.Hooks) (*Service, error) {
 	errs := checkConfig(cfg)
-	s := &Service{cfg: *cfg, clock: h.Clock, newSender: h.NewSender}
+	s := &Service{cfg: *cfg, clock: h.Clock, newSender: h.NewSender, bound: h.Bound}
 	// Loops has no Remove, so New adds no loop until the rest of cfg passes.
 	if len(errs) == 0 {
 		add := h.AddLoops
@@ -182,7 +187,7 @@ func newService(cfg *Config, h testhook.Hooks) (*Service, error) {
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, errors.Join(errs...))
 	}
-	s.metrics = newMetrics(s.cfg.Store)
+	s.metrics = newMetrics(s.subscriptions)
 	s.kinds = newKindIndex(s.cfg.Table)
 	s.queue, s.wake = newSendQueue(), make(chan struct{}, 1)
 	return s, nil
@@ -195,7 +200,7 @@ func checkConfig(cfg *Config) []error {
 		nil  bool
 	}{
 		{"Table", cfg.Table == nil},
-		{"Store", cfg.Store == nil},
+		{"DB", cfg.DB == nil},
 		{"Sealer", cfg.Sealer == nil},
 		{"Authorize", cfg.Authorize == nil},
 		{"Active", cfg.Active == nil},
@@ -251,9 +256,10 @@ func (s *Service) addLoops(addAll func([]health.LoopSpec) ([]beat, error)) error
 	return nil
 }
 
-// OnChange registers the one function the delivery loop calls, once per
-// receiver and pass, after commits that wrote that receiver's toast rows
-// (Store.Changed). A second call, or a call after Run, answers ErrConfig.
+// OnChange registers the one function that hears, after a save that wrote a
+// receiver's toasts, of that receiver, so their pages read again. It returns
+// soon and calls no save. A second call, or a call after Run, answers
+// ErrConfig.
 func (s *Service) OnChange(fn func(receiver string)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

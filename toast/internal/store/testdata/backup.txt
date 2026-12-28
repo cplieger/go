@@ -1,0 +1,12 @@
+toast_batches: no rows
+toast_browsers: no rows
+toast_choices: account, preset, custom, zone, revision
+toast_conditions: no rows
+toast_devices: no rows
+toast_gone: no rows
+toast_key: no rows
+toast_log: no rows
+toast_messages: no rows
+toast_seen_values: no rows
+toast_sends: no rows
+toast_stamp: no rows

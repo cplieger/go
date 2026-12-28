@@ -1,17 +1,21 @@
 package toast
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/cplieger/go/toast/internal/store"
+)
 
 // eligible reports whether row's Devices filter makes sub eligible now.
 // Under AtSeq a grant must predate the entry; a locked row also reaches a
 // grant this entry or a later one ended, an unlocked one only a grant still
 // live after it.
-func eligible(sub *SubscriptionRow, row *ToastRow) bool {
+func eligible(sub *store.Subscription, row *store.Toast) bool {
 	switch row.Devices {
-	case DevicesAtSeq:
+	case store.DevicesAtSeq:
 		live := sub.EndSeq == 0 || sub.EndSeq > row.Seq || row.Locked && sub.EndSeq == row.Seq
 		return sub.CreatedSeq < row.Seq && live
-	case DevicesCurrent:
+	case store.DevicesCurrent:
 		return sub.EndSeq == 0 && slices.Contains(row.Grants, sub.ID)
 	default:
 		return sub.EndSeq == 0
@@ -19,7 +23,7 @@ func eligible(sub *SubscriptionRow, row *ToastRow) bool {
 }
 
 // liveGrants answers the ids of account's live subscriptions.
-func liveGrants(tx Tx, account string) ([]string, error) {
+func liveGrants(tx *store.Tx, account string) ([]string, error) {
 	subs, err := tx.SubscriptionsOf(account)
 	if err != nil {
 		return nil, err
@@ -34,24 +38,24 @@ func liveGrants(tx Tx, account string) ([]string, error) {
 }
 
 // lockedDeliveries writes a locked row's deliveries in the raise's own
-// transaction, one pending now per eligible subscription, with no hold, and
+// save, one pending now per eligible subscription, with no hold, and
 // sets the row's push state from them.
-func (s *Service) lockedDeliveries(tx Tx, row *ToastRow) error {
+func (s *Service) lockedDeliveries(tx *store.Tx, row *store.Toast) error {
 	subs, err := tx.SubscriptionsOf(row.Receiver)
 	if err != nil {
 		return err
 	}
 	now := s.clock.Now()
-	row.Push = Push{State: PushNone}
+	row.Push = store.Push{State: PushNone}
 	for i := range subs {
 		if !eligible(&subs[i], row) {
 			continue
 		}
-		d := DeliveryRow{ToastID: row.ID, SubscriptionID: subs[i].ID, NextAt: now, State: DeliveryPending, Locked: true}
-		if err := tx.PutDelivery(d); err != nil {
+		d := store.Delivery{ToastID: row.ID, SubscriptionID: subs[i].ID, NextAt: now, State: store.DeliveryPending, Locked: true}
+		if err := tx.PutDelivery(&d); err != nil {
 			return err
 		}
-		row.Push = Push{State: PushSent}
+		row.Push = store.Push{State: PushSent}
 	}
 	return nil
 }

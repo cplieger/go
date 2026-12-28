@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/webpush"
 	"golang.org/x/text/language"
 )
@@ -19,13 +20,13 @@ import (
 type subscribing struct {
 	now     time.Time
 	req     *SubscribeRequest
-	headNow func() (uint64, error) // Config.Head over the call's context, read in the write's transaction
+	s       *Service
 	account string
 	session string
 	device  string
 	host    string
-	epoch   string // read in the write's transaction
-	keyID   string // read in the write's transaction
+	epoch   string // read in the write's save
+	keyID   string // read in the write's save
 	private bool
 	// conflicted is set when the write met an endpoint conflict.
 	conflicted bool
@@ -47,7 +48,7 @@ var (
 // ErrPushHost, an errcode.FieldErrors, ErrLimit at the 21st live grant, or
 // *RateLimitError past 10 subscribes an hour, and writes nothing then.
 func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeRequest) (Created, error) {
-	w, err := s.admit(ctx, p, &req)
+	w, err := s.admit(p, &req)
 	if err != nil {
 		return Created{}, err
 	}
@@ -60,7 +61,7 @@ func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeReque
 		return Created{}, err
 	}
 	var out Created
-	if err = s.cfg.Store.Update(ctx, func(tx Tx) (txErr error) {
+	if err = s.save(ctx, func(tx *store.Tx) (txErr error) {
 		out, txErr = w.subscribe(tx, &proof)
 		return txErr
 	}); err != nil {
@@ -71,17 +72,17 @@ func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeReque
 }
 
 // subscribe writes a press under a new installation for proof.
-func (w *subscribing) subscribe(tx Tx, proof *Proof) (Created, error) {
+func (w *subscribing) subscribe(tx *store.Tx, proof *Proof) (Created, error) {
 	if err := w.load(tx); err != nil {
 		return Created{}, err
 	}
-	stored, found, err := tx.SubscriptionByEndpoint(w.req.Endpoint)
+	stored, found, same, err := w.stored(tx)
 	switch {
 	case err != nil:
 		return Created{}, err
 	case found && stored.Account != w.account:
 		return Created{}, w.conflict(endpointMalformed)
-	case found && !sameKeys(&stored, &w.req.Subscription):
+	case found && !same:
 		return Created{}, w.conflict(keysMalformed)
 	case !found || stored.EndSeq != 0:
 		err = w.underCap(tx)
@@ -89,22 +90,22 @@ func (w *subscribing) subscribe(tx Tx, proof *Proof) (Created, error) {
 			return Created{}, err
 		}
 	}
-	inst := InstallationRow{ID: proof.Installation, Account: w.account, Epoch: w.epoch, ProofHash: proofHash(proof), CreatedAt: w.now}
-	err = tx.PutInstallation(inst)
+	inst := store.Installation{ID: proof.Installation, Account: w.account, Epoch: w.epoch, ProofHash: proofHash(proof), CreatedAt: w.now}
+	err = tx.PutInstallation(&inst)
 	if err != nil {
 		return Created{}, err
 	}
-	row, err := w.place(tx, &stored, found, inst.ID)
+	row, err := w.place(tx, &stored, found, same, inst.ID)
 	return Created{ID: row.ID, Binding: row.Binding, Installation: inst.ID, Proof: proof.header()}, err
 }
 
 // Resubscribe is the silent subscribe on load or a refresh: it joins the
 // installation the proof names and never makes one. A missing proof is
 // Unknown. A refresh replaces only the proven installation's old binding,
-// in one transaction; an exact repeat answers the stored row. Its errors
+// in one save; an exact repeat answers the stored row. Its errors
 // are Subscribe's.
 func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, req SubscribeRequest) (Resubscribed, error) {
-	w, err := s.admit(ctx, p, &req)
+	w, err := s.admit(p, &req)
 	if err != nil {
 		return Resubscribed{}, err
 	}
@@ -116,7 +117,7 @@ func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, re
 		return Resubscribed{}, err
 	}
 	var out Resubscribed
-	if err = s.cfg.Store.Update(ctx, func(tx Tx) (txErr error) {
+	if err = s.save(ctx, func(tx *store.Tx) (txErr error) {
 		out, txErr = s.resubscribe(tx, w, proof)
 		return txErr
 	}); err != nil {
@@ -127,7 +128,7 @@ func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, re
 }
 
 // resubscribe writes w's subscription under the installation proof proves.
-func (s *Service) resubscribe(tx Tx, w *subscribing, proof *Proof) (Resubscribed, error) {
+func (s *Service) resubscribe(tx *store.Tx, w *subscribing, proof *Proof) (Resubscribed, error) {
 	if err := w.load(tx); err != nil {
 		return Resubscribed{}, err
 	}
@@ -139,18 +140,18 @@ func (s *Service) resubscribe(tx Tx, w *subscribing, proof *Proof) (Resubscribed
 	if err != nil {
 		return Resubscribed{}, err
 	}
-	stored, found, err := tx.SubscriptionByEndpoint(w.req.Endpoint)
+	stored, found, same, err := w.stored(tx)
 	if err != nil {
 		return Resubscribed{}, err
 	}
-	repeat, err := w.meet(tx, &stored, found, inst.ID, old, oldLive)
+	repeat, err := w.meet(tx, &stored, found, same, inst.ID, old, oldLive)
 	switch {
 	case err != nil:
 		return Resubscribed{}, err
 	case repeat:
 		return Resubscribed{Outcome: Repeat, Binding: Binding{ID: stored.ID, Binding: stored.Binding}}, nil
 	}
-	row, err := w.place(tx, &stored, found, inst.ID)
+	row, err := w.place(tx, &stored, found, same, inst.ID)
 	if err != nil {
 		return Resubscribed{}, err
 	}
@@ -162,7 +163,7 @@ func (s *Service) resubscribe(tx Tx, w *subscribing, proof *Proof) (Resubscribed
 	}
 	if !inst.EndedAt.IsZero() {
 		inst.EndedAt = time.Time{}
-		err = tx.PutInstallation(inst)
+		err = tx.PutInstallation(&inst)
 		if err != nil {
 			return Resubscribed{}, err
 		}
@@ -173,7 +174,7 @@ func (s *Service) resubscribe(tx Tx, w *subscribing, proof *Proof) (Resubscribed
 // replaced answers the id of the subscription a refresh's Replaces names,
 // "" for none, and whether it is a live grant, refusing one that is not
 // inst's with that binding.
-func (w *subscribing) replaced(tx Tx, inst string) (id string, live bool, err error) {
+func (w *subscribing) replaced(tx *store.Tx, inst string) (id string, live bool, err error) {
 	b := w.req.Replaces
 	if b == nil {
 		return "", false, nil
@@ -192,8 +193,7 @@ func (w *subscribing) replaced(tx Tx, inst string) (id string, live bool, err er
 // refuses another account's endpoint and changed keys another installation
 // holds, reports an exact repeat of inst's live row, and holds a new grant
 // to the cap unless it replaces old, a live grant whose slot it takes.
-func (w *subscribing) meet(tx Tx, stored *SubscriptionRow, found bool, inst, old string, oldLive bool) (repeat bool, err error) {
-	same := found && sameKeys(stored, &w.req.Subscription)
+func (w *subscribing) meet(tx *store.Tx, stored *store.Subscription, found, same bool, inst, old string, oldLive bool) (repeat bool, err error) {
 	switch {
 	case found && stored.Account != w.account:
 		return false, w.conflict(endpointMalformed)
@@ -210,7 +210,7 @@ func (w *subscribing) meet(tx Tx, stored *SubscriptionRow, found bool, inst, old
 // takesSlot reports whether a write at stored's endpoint adds a live grant
 // that no live grant it replaces frees: none is stored there, or an ended
 // one is, and old is none or ended.
-func takesSlot(stored *SubscriptionRow, found bool, old string, oldLive bool) bool {
+func takesSlot(stored *store.Subscription, found bool, old string, oldLive bool) bool {
 	return (!found || stored.EndSeq != 0) && (old == "" || !oldLive)
 }
 
@@ -221,8 +221,8 @@ func (w *subscribing) conflict(field errcode.Field) error {
 	return errcode.FieldErrors{field}
 }
 
-// admit runs a subscribe's checks before its transaction.
-func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest) (*subscribing, error) {
+// admit runs a subscribe's checks before its save.
+func (s *Service) admit(p Principal, req *SubscribeRequest) (*subscribing, error) {
 	if !s.Ready() || s.key.Load() == nil {
 		return nil, ErrStarting
 	}
@@ -236,7 +236,7 @@ func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest)
 	return &subscribing{
 		now: s.clock.Now(), req: req, account: p.Account, session: p.Session, device: p.Device,
 		host: ep.Host, private: req.Private == nil || *req.Private,
-		headNow: func() (uint64, error) { return s.cfg.Head(ctx) },
+		s: s,
 	}, nil
 }
 
@@ -290,9 +290,9 @@ func validZone(tz string) bool {
 	return err == nil
 }
 
-// load reads the accounts epoch and the key id in the write's transaction,
+// load reads the accounts epoch and the key id in the write's save,
 // and seeds the person's zone.
-func (w *subscribing) load(tx Tx) error {
+func (w *subscribing) load(tx *store.Tx) error {
 	c, _, err := tx.Cursor()
 	if err != nil {
 		return err
@@ -317,12 +317,12 @@ func (w *subscribing) load(tx Tx) error {
 	if prefs.Revision, err = newID(); err != nil {
 		return err
 	}
-	return tx.PutPreferences(prefs)
+	return tx.PutPreferences(&prefs)
 }
 
 // underCap answers ErrLimit when the account already holds its 20 live
 // grants; an ended grant holds no slot.
-func (w *subscribing) underCap(tx Tx) error {
+func (w *subscribing) underCap(tx *store.Tx) error {
 	rows, err := tx.SubscriptionsOf(w.account)
 	if err != nil {
 		return err
@@ -342,47 +342,57 @@ func (w *subscribing) underCap(tx Tx) error {
 // place writes the request's subscription under installation inst: stored,
 // when found, is the account's row at the endpoint, rewritten in place with
 // a new binding as a live grant, and otherwise a new row is made.
-func (w *subscribing) place(tx Tx, stored *SubscriptionRow, found bool, inst string) (SubscriptionRow, error) {
+func (w *subscribing) place(tx *store.Tx, stored *store.Subscription, found, same bool, inst string) (store.Subscription, error) {
 	row := *stored
 	moved := ""
 	switch {
 	case !found:
 		id, err := newID()
 		if err != nil {
-			return SubscriptionRow{}, err
+			return store.Subscription{}, err
 		}
-		row = SubscriptionRow{ID: id, Account: w.account, CreatedAt: w.now, KeyID: w.keyID}
+		row = store.Subscription{ID: id, Account: w.account, CreatedAt: w.now}
 	case row.Installation != inst:
 		moved = row.Installation
 	}
-	if found && !sameKeys(stored, &w.req.Subscription) {
+	if !same {
+		if err := row.Seal(w.s.cfg.Sealer, store.Keys(w.req.Subscription)); err != nil {
+			return store.Subscription{}, err
+		}
 		row.KeyID = w.keyID
 	}
 	binding, err := newID()
 	if err != nil {
-		return SubscriptionRow{}, err
+		return store.Subscription{}, err
 	}
 	r := w.req
-	row.Epoch, row.Endpoint, row.P256dh, row.Auth, row.Installation = w.epoch, r.Endpoint, r.P256dh, r.Auth, inst
+	row.Epoch, row.Installation = w.epoch, inst
 	row.PushHost, row.Origin, row.Lang, row.Private, row.ExpiresAt = w.host, r.Origin, r.Lang, w.private, r.Expires
 	row.Binding, row.RenewedBy, row.Device, row.RenewedAt = binding, w.session, w.device, w.now
-	head, err := w.headNow()
+	head, err := w.s.cfg.Head(tx.Context(), tx.DB())
 	if err != nil {
-		return SubscriptionRow{}, fmt.Errorf("%w: %w", ErrStarting, err)
+		return store.Subscription{}, fmt.Errorf("%w: %w", ErrStarting, err)
 	}
 	row.CreatedSeq, row.EndSeq = head, 0
-	err = tx.PutSubscription(row)
+	err = tx.PutSubscription(&row)
 	if err != nil {
-		return SubscriptionRow{}, err
+		return store.Subscription{}, err
 	}
 	if moved == "" {
 		return row, nil
 	}
-	return row, endIfEmpty(tx, w.account, moved, w.now)
+	return row, tx.EndEmptyInstallation(moved)
 }
 
-func sameKeys(row *SubscriptionRow, sub *Subscription) bool {
-	return row.P256dh == sub.P256dh && row.Auth == sub.Auth
+// stored answers the subscription at the request's address, and whether its
+// keys are the request's too.
+func (w *subscribing) stored(tx *store.Tx) (row store.Subscription, found, same bool, err error) {
+	row, found, err = tx.SubscriptionAt(w.req.Endpoint)
+	if err != nil || !found {
+		return row, false, false, err
+	}
+	keys, err := row.Open(w.s.cfg.Sealer)
+	return row, true, keys == store.Keys(w.req.Subscription), err
 }
 
 // conflictLogged logs an endpoint conflict, at most once an hour per

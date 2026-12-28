@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
@@ -88,10 +90,10 @@ func TestCalendar(t *testing.T) {
 	})
 	t.Run("Run's calendar loop passes at start, beats and never reads C", func(t *testing.T) {
 		clk := NewClock(serviceStart)
-		store := NewMemStore(0, clk.Now)
+		db := newDB(t)
 		f := &FakeSender{}
 		loops := &loopRecord{}
-		h := &Harness{t: t, store: store, clock: clk}
+		h := &Harness{t: t, db: db, clock: clk}
 		d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoops: loops.add})
 		if err != nil {
 			t.Fatalf("testhook.New: %v", err)
@@ -111,10 +113,19 @@ func TestCalendar(t *testing.T) {
 	})
 	t.Run("a calendar pass cut by Run's cancel logs no failure", func(t *testing.T) {
 		clk := NewClock(serviceStart)
-		store := &blockingStore{MemStore: NewMemStore(0, clk.Now)}
+		db := newDB(t)
+		held, release := make(chan struct{}), make(chan struct{})
+		go func() {
+			_ = db.Save(context.WithoutCancel(t.Context()), func(context.Context, *sqlitestore.Tx) error {
+				close(held)
+				<-release
+				return nil
+			})
+		}()
+		<-held
 		logs := newCapture()
 		f := &FakeSender{}
-		h := &Harness{t: t, store: store, clock: clk}
+		h := &Harness{t: t, db: db, clock: clk}
 		cfg := h.config(testdata.Table(), &harnessOptions{sender: f, config: []func(*toast.Config){func(cfg *toast.Config) { cfg.Logger = slog.New(logs) }}})
 		d, err := testhook.New(cfg, testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoops: idleLoops})
 		if err != nil {
@@ -123,11 +134,15 @@ func TestCalendar(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- d.Run(ctx) }()
-		eventually(t, "the calendar's start pass waiting in Update", func() bool { return store.waiting.Load() >= 1 })
+		eventually(t, "the start's passes waiting for their save", func() bool {
+			s, err := db.State(t.Context())
+			return err == nil && s.Waiting >= 2
+		})
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("Run = %v, want nil", err)
 		}
+		close(release)
 		if lines := logs.named("toast.calendar.failing"); len(lines) != 0 {
 			t.Errorf("toast.calendar.failing lines = %+v, want none for a pass the cancel cut", lines)
 		}
@@ -155,7 +170,7 @@ func TestCalendar(t *testing.T) {
 }
 
 func TestWindowFoldDelivery(t *testing.T) {
-	foldOf := func(r *rig) []toast.ToastRow { return r.ofKind(alice, testdata.KindReviewFold) }
+	foldOf := func(r *rig) []store.Toast { return r.ofKind(alice, testdata.KindReviewFold) }
 	t.Run("members push nothing and list nowhere, and the window's end delivers one fold with the counts", func(t *testing.T) {
 		r, f, _ := newPushRig(t)
 		r.raise(review("review:1", alice, "octo"), review("review:2", alice, "octo"))
@@ -220,7 +235,7 @@ func TestGathererUnwritten(t *testing.T) {
 	ended := func(r *rig, ids []string, window string) {
 		r.t.Helper()
 		for _, id := range ids {
-			if m := r.toast(id); m.State != toast.Closed || m.Cause != toast.CauseFolded {
+			if m := r.toast(id); m.State != toast.Closed || m.Cause != store.CauseFolded {
 				r.t.Errorf("member %s = %v %v, want closed folded", id, m.State, m.Cause)
 			}
 		}
@@ -280,7 +295,7 @@ func TestGathererUnwritten(t *testing.T) {
 		m, _ := r.open(alice, "review:1")
 		r.h.Advance(time.Hour)
 		ended(r, []string{m.ID}, m.Window)
-		if got := r.toast(burst.ID); got.Kind != testdata.KindReleaseFold || got.Cause == toast.CauseSuperseded {
+		if got := r.toast(burst.ID); got.Kind != testdata.KindReleaseFold || got.Cause == store.CauseSuperseded {
 			t.Errorf("the burst fold = %s %v, want it kept", got.Kind, got.Cause)
 		}
 		if got := r.counter("toast_dropped_total", "subject"); got != 1 {
@@ -312,9 +327,9 @@ func TestGathererReplacesInPlace(t *testing.T) {
 
 func TestAlignedFoldAcrossDaylightSaving(t *testing.T) {
 	paris := func(r *rig) {
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything, TZ: "Europe/Paris"})
+		r.prefs(store.Preferences{Account: alice, Preset: testdata.PresetEverything, TZ: "Europe/Paris"})
 	}
-	folds := func(r *rig) []toast.ToastRow { return r.ofKind(alice, testdata.KindReviewFold) }
+	folds := func(r *rig) []store.Toast { return r.ofKind(alice, testdata.KindReviewFold) }
 	t.Run("29 Mar 2026: the 01:00 window runs to 03:00, one hour, with no 02:00 window", func(t *testing.T) {
 		r := newRigAt(t, testdata.SpringStart(), testdata.Table(), 0)
 		paris(r)
@@ -374,7 +389,7 @@ func TestAlignedFoldAcrossDaylightSaving(t *testing.T) {
 
 func TestDigest(t *testing.T) {
 	early := serviceStart.Add(-2 * time.Hour) // 07:00 UTC, before the 08:30 trigger
-	picks := func(r *rig) []toast.ToastRow { return r.ofKind(alice, testdata.KindPickDigest) }
+	picks := func(r *rig) []store.Toast { return r.ofKind(alice, testdata.KindPickDigest) }
 	longPicks := tableWith(t, testdata.KindPickDigest, func(k *toast.Kind) { k.TTL = 72 * time.Hour })
 	t.Run("members wait unseen until the local time, then one digest delivers", func(t *testing.T) {
 		r := newRigAt(t, early, testdata.Table(), 0)
@@ -410,7 +425,7 @@ func TestDigest(t *testing.T) {
 		r.h.Advance(24*time.Hour - 90*time.Minute) // 07:00 on 18 Dec
 		r.raise(waitingPick("pick:3", alice, "C"))
 		r.h.Advance(90 * time.Minute)
-		if got := r.toast(day1.ID); got.State != toast.Closed || got.Cause != toast.CauseSuperseded {
+		if got := r.toast(day1.ID); got.State != toast.Closed || got.Cause != store.CauseSuperseded {
 			t.Errorf("day 1's digest = %v %v, want closed superseded", got.State, got.Cause)
 		}
 		day2, ok := r.open(alice, "picks:2026-12-18")
@@ -425,7 +440,7 @@ func TestDigest(t *testing.T) {
 		if _, found := r.window(day1.Window); found {
 			t.Error("day 1's window, emptied by the carry, is still stored")
 		}
-		r.update(func(tx toast.Tx) error {
+		r.update(func(tx *store.Tx) error {
 			sum := sha256.Sum256([]byte("A"))
 			added, err := tx.AddSeen(day2.Window, [8]byte(sum[:8]))
 			if added {
@@ -440,7 +455,7 @@ func TestDigest(t *testing.T) {
 		}
 		r.closeSubject("pick:1", toast.Resolved)
 		r.h.Advance(24 * time.Hour) // 08:30 on 19 Dec, no new member
-		if got := r.toast(day2.ID); got.State != toast.Closed || got.Cause != toast.CauseSuperseded {
+		if got := r.toast(day2.ID); got.State != toast.Closed || got.Cause != store.CauseSuperseded {
 			t.Errorf("day 2's digest = %v %v, want closed superseded", got.State, got.Cause)
 		}
 		if _, found := r.window(day2.Window); found {
@@ -469,7 +484,7 @@ func TestDigest(t *testing.T) {
 		if got := r.toast(d.ID); got.State != toast.Expired {
 			t.Errorf("digest = %v, want expired", got.State)
 		}
-		if m := r.ofKind(alice, testdata.KindRound)[0]; m.State != toast.Closed || m.Cause != toast.CauseFolded {
+		if m := r.ofKind(alice, testdata.KindRound)[0]; m.State != toast.Closed || m.Cause != store.CauseFolded {
 			t.Errorf("member = %v %v, want closed folded", m.State, m.Cause)
 		}
 		r.h.Advance(16 * time.Hour) // 21:00 on 18 Dec
@@ -482,9 +497,11 @@ func TestDigest(t *testing.T) {
 func TestDigestEvent(t *testing.T) {
 	due := func(r *rig) {
 		r.t.Helper()
-		r.commit(func(s *toast.Service, txn toast.Txn) error { return s.DigestDue(txn, testdata.KindRoundDigest) })
+		r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+			return s.DigestDue(ctx, tx, testdata.KindRoundDigest)
+		})
 	}
-	rounds := func(r *rig) []toast.ToastRow { return r.ofKind(alice, testdata.KindRoundDigest) }
+	rounds := func(r *rig) []store.Toast { return r.ofKind(alice, testdata.KindRoundDigest) }
 	t.Run("DigestDue delivers and the fallback adds none that date", func(t *testing.T) {
 		r := newRig(t)
 		r.everything(alice)
@@ -538,10 +555,10 @@ func TestDigestAcrossDaylightSaving(t *testing.T) {
 	at230 := tableWith(t, testdata.KindPickDigest, func(k *toast.Kind) { k.Digest.At = toast.LocalTime{Hour: 2, Minute: 30} })
 	newParis := func(t *testing.T, start time.Time) *rig {
 		r := newRigAt(t, start, at230, 0)
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything, TZ: "Europe/Paris"})
+		r.prefs(store.Preferences{Account: alice, Preset: testdata.PresetEverything, TZ: "Europe/Paris"})
 		return r
 	}
-	picks := func(r *rig) []toast.ToastRow { return r.ofKind(alice, testdata.KindPickDigest) }
+	picks := func(r *rig) []store.Toast { return r.ofKind(alice, testdata.KindPickDigest) }
 	t.Run("a skipped 02:30 runs at the first minute after it", func(t *testing.T) {
 		r := newParis(t, testdata.SpringStart())
 		r.raise(waitingPick("pick:1", alice, "A"))
@@ -581,7 +598,7 @@ func TestCapFold(t *testing.T) {
 		known[k.Name] = true
 	}
 	r, f, _ := newPushRig(t, WithConfig(func(cfg *toast.Config) {
-		cfg.Authorize = func(_ context.Context, _ toast.Principal, kind, _ string) bool { return known[kind] }
+		cfg.Authorize = func(_ context.Context, _ *sqlitestore.Tx, _ toast.Principal, kind, _ string) bool { return known[kind] }
 	}))
 	for i := range 23 {
 		r.raise(itemFailed(fmt.Sprintf("item:%d", i)))
@@ -621,8 +638,8 @@ func TestCapFold(t *testing.T) {
 		t.Errorf("Get = %+v, %v, want the fold with its words", v, err)
 	}
 	var due int
-	r.update(func(tx toast.Tx) error {
-		rows, err := tx.CappedDue(end.Add(time.Hour), 10)
+	r.update(func(tx *store.Tx) error {
+		rows, err := tx.Capped(end.Add(time.Hour), 10)
 		due = len(rows)
 		return err
 	})
@@ -647,17 +664,4 @@ func TestCapFoldSubjectTaken(t *testing.T) {
 	if n := len(f.Sent()); n != 20 {
 		t.Errorf("pushes = %d, want the 20 under the cap and no fold", n)
 	}
-}
-
-// blockingStore holds every Update until its context ends and answers the
-// context's error, as a store does when shutdown cuts a write.
-type blockingStore struct {
-	*MemStore
-	waiting atomic.Int64
-}
-
-func (b *blockingStore) Update(ctx context.Context, _ func(toast.Tx) error) error {
-	b.waiting.Add(1)
-	<-ctx.Done()
-	return ctx.Err()
 }

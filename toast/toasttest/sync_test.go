@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -30,7 +31,7 @@ func TestSettleWindow(t *testing.T) {
 		t.Errorf("Push = %+v, want held for the default 10 minutes", row.Push)
 	}
 	r.sync(testdata.KindItemStalled, itemStalled("job:1", "copy"))
-	if got := r.toast(row.ID); got.State != toast.Closed || got.Cause != toast.CauseResolved {
+	if got := r.toast(row.ID); got.State != toast.Closed || got.Cause != store.CauseResolved {
 		t.Errorf("an absent subject = state %v cause %v, want closed resolved", got.State, got.Cause)
 	}
 	r.sync(testdata.KindItemStalled)
@@ -59,9 +60,9 @@ func TestMaterial(t *testing.T) {
 	if got.Rev <= first.Rev || got.Facts["code"] != "timeout" || !got.RaisedAt.Equal(serviceStart.Add(time.Minute)) || got.Push != first.Push {
 		t.Errorf("after a material change = %+v, want the facts in place under a higher rev, raised now, the hold kept", got)
 	}
-	r.update(func(tx toast.Tx) error {
-		got.State = toast.Dismissed
-		return tx.PutToast(got)
+	r.update(func(tx *store.Tx) error {
+		got.State, got.ClosedAt = toast.Dismissed, r.clock.Now()
+		return tx.PutToast(&got)
 	})
 	r.sync(testdata.KindArrDown, arrDown("sonarr", "dns"))
 	got = r.toast(first.ID)

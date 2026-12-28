@@ -1,16 +1,14 @@
 package toasttest
 
 import (
-	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 	"github.com/cplieger/go/webpush"
 	"github.com/cplieger/go/webpush/pushtest"
@@ -18,14 +16,14 @@ import (
 
 // sendOnce raises in for alice after scripting f, and answers the row and
 // its delivery to alice's device.
-func sendOnce(t *testing.T, script func(f *FakeSender), in toast.Toast) (*rig, *FakeSender, toast.Created, toast.ToastRow, toast.DeliveryRow) {
+func sendOnce(t *testing.T, script func(f *FakeSender), in toast.Toast) (*rig, *FakeSender, toast.Created, store.Toast, store.Delivery) {
 	t.Helper()
 	f := &FakeSender{}
 	script(f)
 	r, _, c := newPushRig(t, WithSender(f))
 	r.raise(in)
 	row, _ := r.open(alice, in.Subject)
-	var d toast.DeliveryRow
+	var d store.Delivery
 	for _, ds := range r.deliveries(row.ID) {
 		if ds.SubscriptionID == c.ID {
 			d = ds
@@ -48,7 +46,7 @@ func TestAnswers(t *testing.T) {
 	t.Run("2xx accepts the delivery and records the subscription's last success", func(t *testing.T) {
 		r, f, c, _, d := sendOnce(t, answering(http.StatusCreated, 0), itemFailed("item:1"))
 		sub, _ := r.subscription(c.ID)
-		if d.State != toast.DeliveryAccepted || len(f.Sent()) != 1 || !sub.LastOKAt.Equal(r.clock.Now()) || !sub.LastPushAt.Equal(r.clock.Now()) {
+		if d.State != store.DeliveryAccepted || len(f.Sent()) != 1 || !sub.LastOKAt.Equal(r.clock.Now()) || !sub.LastPushAt.Equal(r.clock.Now()) {
 			t.Errorf("delivery %v, subscription %+v", d.State, sub)
 		}
 	})
@@ -78,7 +76,7 @@ func TestAnswers(t *testing.T) {
 			r, _, c := newPushRig(t, WithSender(f))
 			r.raise(itemFailed("item:1"), itemFailed("item:2"))
 			row, _ := r.open(alice, "item:1")
-			if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryFailed {
+			if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed {
 				t.Errorf("deliveries = %+v, want failed", ds)
 			}
 			if _, found := r.subscription(c.ID); !found {
@@ -96,13 +94,13 @@ func TestAnswers(t *testing.T) {
 	}
 	t.Run("a locked delivery a 401 refuses retries on its schedule", func(t *testing.T) {
 		r, _, _, _, d := sendOnce(t, answering(http.StatusUnauthorized, 0), password("acc:1"))
-		if d.State != toast.DeliveryPending || !d.NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
+		if d.State != store.DeliveryPending || !d.NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
 			t.Errorf("delivery = %+v, want pending for 2 s", d)
 		}
 	})
 	t.Run("a 413 fails the delivery and is logged once per kind", func(t *testing.T) {
 		r, _, _, _, d := sendOnce(t, answering(http.StatusRequestEntityTooLarge, 0), itemFailed("item:1"))
-		if d.State != toast.DeliveryFailed {
+		if d.State != store.DeliveryFailed {
 			t.Errorf("delivery = %v, want failed", d.State)
 		}
 		if lines := r.log.named("toast.payload.oversize"); len(lines) != 1 || lines[0].attrs["kind"] != testdata.KindItemFailed {
@@ -113,26 +111,26 @@ func TestAnswers(t *testing.T) {
 		t.Run("a "+http.StatusText(status)+" with Retry-After retries then and holds the host's gate", func(t *testing.T) {
 			r, f, _, _, d := sendOnce(t, answering(status, 30*time.Second), itemFailed("item:1"))
 			now := r.clock.Now()
-			if d.State != toast.DeliveryPending || !d.NextAt.Equal(now.Add(30*time.Second)) {
+			if d.State != store.DeliveryPending || !d.NextAt.Equal(now.Add(30*time.Second)) {
 				t.Errorf("delivery = %+v, want pending for the Retry-After", d)
 			}
 			r.raise(itemFailed("item:2"))
 			second, _ := r.open(alice, "item:2")
 			ds := r.deliveries(second.ID)
-			if len(f.Sent()) != 1 || len(ds) != 1 || ds[0].State != toast.DeliveryPending || ds[0].NextAt.Before(now.Add(29*time.Second)) {
+			if len(f.Sent()) != 1 || len(ds) != 1 || ds[0].State != store.DeliveryPending || ds[0].NextAt.Before(now.Add(29*time.Second)) {
 				t.Errorf("pushes %d, second delivery %+v; want it held by the gate, unsent", len(f.Sent()), ds)
 			}
 		})
 	}
 	t.Run("a 5xx retries after 2 s", func(t *testing.T) {
 		r, _, _, _, d := sendOnce(t, answering(http.StatusServiceUnavailable, 0), itemFailed("item:1"))
-		if d.State != toast.DeliveryPending || d.Attempts != 1 || !d.NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
+		if d.State != store.DeliveryPending || d.Attempts != 1 || !d.NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
 			t.Errorf("delivery = %+v, want pending for 2 s", d)
 		}
 	})
 	t.Run("a transport failure retries as a 5xx and its debug line carries the cause, never the endpoint", func(t *testing.T) {
 		r, _, _, _, d := sendOnce(t, failing(t, webpush.ReasonTransport), itemFailed("item:1"))
-		if d.State != toast.DeliveryPending || !d.NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
+		if d.State != store.DeliveryPending || !d.NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
 			t.Errorf("delivery = %+v, want pending for 2 s", d)
 		}
 		lines := r.log.named("toast.delivery.attempt")
@@ -161,12 +159,12 @@ func TestAnswers(t *testing.T) {
 		r.raise(itemFailed("item:2"), password("acc:1"))
 		for _, s := range []string{"item:1", "item:2"} {
 			row, _ := r.open(alice, s)
-			if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryFailed {
+			if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed {
 				t.Errorf("%s deliveries = %+v, want failed", s, ds)
 			}
 		}
 		locked, _ := r.open(alice, "acc:1")
-		if ds := r.deliveries(locked.ID); len(ds) != 1 || ds[0].State != toast.DeliveryPending {
+		if ds := r.deliveries(locked.ID); len(ds) != 1 || ds[0].State != store.DeliveryPending {
 			t.Errorf("locked deliveries = %+v, want kept pending", ds)
 		}
 		if lines := r.log.named("toast.host.refusing"); len(lines) != 1 || lines[0].attrs["code"] != "proxy" {
@@ -175,7 +173,7 @@ func TestAnswers(t *testing.T) {
 	})
 	t.Run("a payload refusal fails the delivery", func(t *testing.T) {
 		r, _, _, _, d := sendOnce(t, failing(t, webpush.ReasonPayload), itemFailed("item:1"))
-		if d.State != toast.DeliveryFailed || len(r.log.named("toast.payload.oversize")) != 1 {
+		if d.State != store.DeliveryFailed || len(r.log.named("toast.payload.oversize")) != 1 {
 			t.Errorf("delivery %v, oversize lines %d", d.State, len(r.log.named("toast.payload.oversize")))
 		}
 	})
@@ -183,7 +181,7 @@ func TestAnswers(t *testing.T) {
 		t.Run("a "+string(reason)+" refusal fails the delivery as toast's bug, never retried", func(t *testing.T) {
 			r, f, _, _, d := sendOnce(t, failing(t, reason), itemFailed("item:1"))
 			r.h.Advance(time.Minute)
-			if d.State != toast.DeliveryFailed || len(f.Sent()) != 1 {
+			if d.State != store.DeliveryFailed || len(f.Sent()) != 1 {
 				t.Errorf("delivery %v after %d pushes, want failed after 1", d.State, len(f.Sent()))
 			}
 			if lines := r.log.named("toast.send.refused"); len(lines) != 1 || lines[0].attrs["code"] != string(reason) {
@@ -193,9 +191,7 @@ func TestAnswers(t *testing.T) {
 	}
 	t.Run("a host off the list is pruned with no send", func(t *testing.T) {
 		r, f, c := newPushRig(t)
-		sub, _ := r.subscription(c.ID)
-		sub.Endpoint = "https://push.example.com/device"
-		r.update(func(tx toast.Tx) error { return tx.PutSubscription(sub) })
+		r.moveSub(c.ID, func(k *store.Keys) { k.Endpoint = "https://push.example.com/device" })
 		r.raise(itemFailed("item:1"))
 		if _, found := r.subscription(c.ID); found || len(f.Sent()) != 0 {
 			t.Errorf("subscription kept %v, pushes %d; want pruned unsent", found, len(f.Sent()))
@@ -206,9 +202,7 @@ func TestAnswers(t *testing.T) {
 	})
 	t.Run("a stored row webpush refuses is pruned with no send", func(t *testing.T) {
 		r, f, c := newPushRig(t)
-		sub, _ := r.subscription(c.ID)
-		sub.Auth = "AAAA"
-		r.update(func(tx toast.Tx) error { return tx.PutSubscription(sub) })
+		r.moveSub(c.ID, func(k *store.Keys) { k.Auth = "AAAA" })
 		r.raise(itemFailed("item:1"))
 		if _, found := r.subscription(c.ID); found || len(f.Sent()) != 0 {
 			t.Errorf("subscription kept %v, pushes %d; want pruned unsent", found, len(f.Sent()))
@@ -221,7 +215,7 @@ func TestAnswers(t *testing.T) {
 		r, f, c := newPushRig(t)
 		sub, _ := r.subscription(c.ID)
 		sub.KeyID = "another-key"
-		r.update(func(tx toast.Tx) error { return tx.PutSubscription(sub) })
+		r.update(func(tx *store.Tx) error { return tx.PutSubscription(&sub) })
 		r.raise(itemFailed("item:1"))
 		if _, found := r.subscription(c.ID); found || len(f.Sent()) != 0 {
 			t.Errorf("subscription kept %v, pushes %d; want pruned unsent", found, len(f.Sent()))
@@ -234,7 +228,7 @@ func TestAnswers(t *testing.T) {
 		in := itemFailed("item:1")
 		in.At = serviceStart.Add(time.Minute - 4*time.Hour + 500*time.Millisecond)
 		r, f, _, _, d := sendOnce(t, func(*FakeSender) {}, in)
-		if d.State != toast.DeliveryExpired || len(f.Sent()) != 0 || r.counter("toast_push_total", "expired") != 1 {
+		if d.State != store.DeliveryExpired || len(f.Sent()) != 0 || r.counter("toast_push_total", "expired") != 1 {
 			t.Errorf("delivery %v, pushes %d; want expired unsent and counted", d.State, len(f.Sent()))
 		}
 	})
@@ -266,7 +260,7 @@ func TestRetries(t *testing.T) {
 			r.h.Advance(time.Hour)
 		}
 		ds := r.deliveries(row.ID)
-		if len(ds) != 1 || ds[0].State != toast.DeliveryPending || ds[0].Attempts < 100 {
+		if len(ds) != 1 || ds[0].State != store.DeliveryPending || ds[0].Attempts < 100 {
 			t.Errorf("deliveries on day 6 = %+v, want still pending after hourly attempts", ds)
 		}
 	})
@@ -281,7 +275,7 @@ func TestRetries(t *testing.T) {
 		r.h.Advance(8 * time.Second)
 		r.h.Advance(time.Minute)
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryFailed || len(f.Sent()) != 3 {
+		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed || len(f.Sent()) != 3 {
 			t.Errorf("deliveries = %+v after %d pushes, want failed after 3", ds, len(f.Sent()))
 		}
 		if lines := r.log.named("toast.delivery.budget_spent"); len(lines) != 1 || lines[0].attrs["kind"] != testdata.KindItemFailed {
@@ -297,13 +291,13 @@ func TestRetries(t *testing.T) {
 		r.raise(itemFailed("item:2"))
 		r.h.Advance(2 * time.Second)
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryFailed || len(f.Sent()) != 2 {
+		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed || len(f.Sent()) != 2 {
 			t.Errorf("deliveries = %+v after %d pushes; want the held retry failed unsent", ds, len(f.Sent()))
 		}
 	})
 	t.Run("a Retry-After past 60 s ends an unlocked delivery's budget", func(t *testing.T) {
 		_, _, _, _, d := sendOnce(t, answering(http.StatusTooManyRequests, 2*time.Minute), itemFailed("item:1"))
-		if d.State != toast.DeliveryFailed {
+		if d.State != store.DeliveryFailed {
 			t.Errorf("delivery = %v, want failed", d.State)
 		}
 	})
@@ -403,112 +397,6 @@ func TestSubscriptionExpiryPrune(t *testing.T) {
 	}
 }
 
-// racingStore commits a replacement raise once the first transaction the
-// loop opens after the armed commit returns, and fails the test on a
-// PutPush for a row no read of the same Update answered.
-type racingStore struct {
-	*MemStore
-	t       *testing.T
-	replace func(tx toast.Tx) error
-	skip    atomic.Int64 // transactions to let return before the replace
-}
-
-func (s *racingStore) Update(ctx context.Context, fn func(toast.Tx) error) error {
-	err := s.MemStore.Update(ctx, func(tx toast.Tx) error { return fn(&watchTx{Tx: tx, t: s.t, read: map[string]bool{}}) })
-	s.returned(ctx)
-	return err
-}
-
-func (s *racingStore) View(ctx context.Context, fn func(toast.Tx) error) error {
-	err := s.MemStore.View(ctx, fn)
-	s.returned(ctx)
-	return err
-}
-
-func (s *racingStore) In(txn toast.Txn) (toast.Tx, error) {
-	if w, ok := txn.Unwrap().(*watchTx); ok {
-		return w, nil
-	}
-	return s.MemStore.In(txn)
-}
-
-func (s *racingStore) returned(ctx context.Context) {
-	if s.replace == nil || s.skip.Add(-1) >= 0 {
-		return
-	}
-	replace := s.replace
-	s.replace = nil
-	if err := s.MemStore.Update(ctx, replace); err != nil {
-		s.t.Errorf("replace: %v", err)
-	}
-}
-
-// watchTx records the rows its reads answered.
-type watchTx struct {
-	toast.Tx
-	t    *testing.T
-	read map[string]bool
-}
-
-func (w *watchTx) seen(rows []toast.ToastRow, err error) ([]toast.ToastRow, error) {
-	for i := range rows {
-		w.read[rows[i].ID] = true
-	}
-	return rows, err
-}
-
-func (w *watchTx) Undecided(limit int) ([]toast.ToastRow, error) {
-	return w.seen(w.Tx.Undecided(limit))
-}
-
-func (w *watchTx) HeldDue(before time.Time, limit int) ([]toast.ToastRow, error) {
-	return w.seen(w.Tx.HeldDue(before, limit))
-}
-
-func (w *watchTx) ToastsOf(receiver string, r toast.Range) ([]toast.ToastRow, string, error) {
-	rows, next, err := w.Tx.ToastsOf(receiver, r)
-	_, _ = w.seen(rows, nil)
-	return rows, next, err
-}
-
-func (w *watchTx) PutPush(id string, p toast.Push) error {
-	if !w.read[id] {
-		w.t.Errorf("PutPush(%s) for a row no read of this Update answered", id)
-	}
-	return w.Tx.PutPush(id, p)
-}
-
-func TestDecisionInOneUpdate(t *testing.T) {
-	clk := NewClock(serviceStart)
-	store := &racingStore{MemStore: NewMemStore(0, clk.Now), t: t}
-	f := &FakeSender{}
-	h := NewHarness(t, testdata.Table(), clk, store, store.Expire, WithSender(f))
-	svc := h.Service()
-	svc.MarkReady()
-	if err := store.Update(t.Context(), func(tx toast.Tx) error {
-		return tx.PutPreferences(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything})
-	}); err != nil {
-		t.Fatalf("PutPreferences: %v", err)
-	}
-	if _, err := svc.Subscribe(t.Context(), testdata.Session(alice), subscribeReq(newDevice(t, 1))); err != nil {
-		t.Fatalf("Subscribe: %v", err)
-	}
-	h.Advance(time.Minute)
-	raise := func(item string) func(toast.Txn) error {
-		return func(txn toast.Txn) error {
-			return svc.Raise(txn, toast.Toast{Kind: testdata.KindItemFailed, Subject: "item:1", To: toast.Starter(alice), Facts: map[string]any{"item": item}})
-		}
-	}
-	store.replace = func(tx toast.Tx) error { return raise("replaced")(toast.WrapTxn(tx)) }
-	store.skip.Store(1)
-	h.Commit(raise("first"))
-	h.Advance(2 * time.Minute)
-	sent := f.Sent()
-	if len(sent) == 0 || notification(t, sent[len(sent)-1])["title"] != "replaced failed" {
-		t.Fatalf("pushes = %d, want the replacement pushed with its own words", len(sent))
-	}
-}
-
 // appleRig is a ready rig whose alice's only subscription shows names and
 // is on Apple's declarative host with an origin of n bytes after https://,
 // as a hand-edited file could hold.
@@ -521,9 +409,10 @@ func appleRig(t *testing.T, n int) (*rig, *FakeSender) {
 	req := subscribeReq(newDevice(t, 1))
 	req.Private = &shown
 	c := r.subscribe(testdata.Session(alice), req)
+	r.moveSub(c.ID, func(k *store.Keys) { k.Endpoint = "https://web.push.apple.com/device" })
 	sub, _ := r.subscription(c.ID)
-	sub.Endpoint, sub.Origin = "https://web.push.apple.com/device", "https://"+strings.Repeat("a", n)
-	r.update(func(tx toast.Tx) error { return tx.PutSubscription(sub) })
+	sub.Origin = "https://" + strings.Repeat("a", n)
+	r.update(func(tx *store.Tx) error { return tx.PutSubscription(&sub) })
 	r.h.Advance(time.Minute)
 	return r, f
 }
@@ -554,7 +443,7 @@ func TestPayloadCuts(t *testing.T) {
 			t.Errorf("pushes = %d, want none", n)
 		}
 		row, _ := r.open(alice, "post:2")
-		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryFailed {
+		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed {
 			t.Errorf("deliveries = %+v, want failed", ds)
 		}
 		if lines := r.log.named("toast.payload.oversize"); len(lines) != 1 || lines[0].attrs["kind"] != testdata.KindMention {
@@ -567,10 +456,10 @@ func TestUndecodableRow(t *testing.T) {
 	r, _, _ := newPushRig(t)
 	now := r.clock.Now()
 	for _, id := range []string{"gone-1", "gone-2"} {
-		r.update(func(tx toast.Tx) error {
-			return tx.PutToast(toast.ToastRow{
+		r.update(func(tx *store.Tx) error {
+			return tx.PutToast(&store.Toast{
 				ID: id, Receiver: alice, Kind: "kind.removed", Subject: "s:" + id, Route: "/x",
-				RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), State: toast.Open, Push: toast.Push{State: toast.PushNew},
+				RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), State: toast.Open, Push: store.Push{State: toast.PushNew},
 			})
 		})
 	}
@@ -582,41 +471,5 @@ func TestUndecodableRow(t *testing.T) {
 	}
 	if lines := r.log.named("toast.row.undecodable"); len(lines) != 1 || lines[0].attrs["kind"] != "kind.removed" {
 		t.Errorf("undecodable lines = %+v, want one for the kind", lines)
-	}
-}
-
-// missingStore answers ErrNoToast to every PutPush, as a store bug would.
-type missingStore struct{ *MemStore }
-
-func (s *missingStore) Update(ctx context.Context, fn func(toast.Tx) error) error {
-	return s.MemStore.Update(ctx, func(tx toast.Tx) error { return fn(&missingTx{Tx: tx}) })
-}
-
-func (s *missingStore) In(txn toast.Txn) (toast.Tx, error) {
-	if m, ok := txn.Unwrap().(*missingTx); ok {
-		return m, nil
-	}
-	return s.MemStore.In(txn)
-}
-
-type missingTx struct{ toast.Tx }
-
-func (*missingTx) PutPush(string, toast.Push) error { return toast.ErrNoToast }
-
-func TestStoreMissing(t *testing.T) {
-	clk := NewClock(serviceStart)
-	store := &missingStore{MemStore: NewMemStore(0, clk.Now)}
-	logs := newCapture()
-	h := NewHarness(t, testdata.Table(), clk, store, store.Expire, withLogger(logs))
-	svc := h.Service()
-	h.Commit(func(txn toast.Txn) error {
-		return errors.Join(svc.Raise(txn, itemFailed("item:1")), svc.Raise(txn, itemFailed("item:2")))
-	})
-	lines := logs.named("toast.store.missing")
-	if len(lines) != 1 || lines[0].level != slog.LevelError || lines[0].attrs["toast_id"] == "" {
-		t.Errorf("missing lines = %+v, want one error naming a toast", lines)
-	}
-	if lines := logs.named("toast.store.unavailable"); len(lines) != 0 {
-		t.Errorf("store.unavailable lines = %+v; the Update commits the other decisions", lines)
 	}
 }

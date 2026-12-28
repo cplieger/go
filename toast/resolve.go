@@ -2,22 +2,24 @@ package toast
 
 import (
 	"time"
+
+	"github.com/cplieger/go/toast/internal/store"
 )
 
-// presetCustom is PreferencesRow.Preset for a person who manages each kind.
+// presetCustom is store.Preferences.Preset for a person who manages each kind.
 const presetCustom = "custom"
 
 // person is one receiver's stored preferences and the zone their times
 // render in.
 type person struct {
 	loc   *time.Location
-	prefs PreferencesRow
+	prefs store.Preferences
 	found bool
 }
 
 // person reads account's preferences in tx. The zone is the document's tz,
 // else Config.Zone's answer, else UTC.
-func (s *Service) person(tx Tx, account string) (person, error) {
+func (s *Service) person(tx *store.Tx, account string) (person, error) {
 	prefs, found, err := tx.Preferences(account)
 	if err != nil {
 		return person{}, err
@@ -55,7 +57,7 @@ func (s *Service) switches(p *person, k *Kind) Switches {
 	}
 	var sw Switches
 	if c, ok := p.prefs.Custom[k.Name]; ok && preset == presetCustom {
-		sw = c
+		sw = Switches(c)
 	} else {
 		if preset == presetCustom {
 			preset = s.cfg.Table.Default

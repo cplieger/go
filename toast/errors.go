@@ -33,11 +33,6 @@ var (
 	// ErrProofShape answers an installation proof that is not in its shape;
 	// it never carries the value.
 	ErrProofShape = errors.New("toast: malformed installation proof")
-	// ErrBound is a Store's PutToast refusal of a new unlocked row for a
-	// receiver at its bound.
-	ErrBound = errors.New("toast: receiver at its bound")
-	// ErrNoToast is a Store's PutPush refusal of an id with no row.
-	ErrNoToast = errors.New("toast: no toast row")
 )
 
 // RateLimitError is a subscribe refusal with its wait.

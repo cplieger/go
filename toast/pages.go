@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 const (
@@ -88,13 +89,13 @@ func (s *Service) Shown(ctx context.Context, p Principal, shown []Shown) error {
 		return nil
 	}
 	s.uncounted()
-	return s.cfg.Store.Update(ctx, func(tx Tx) error {
+	return s.save(ctx, func(tx *store.Tx) error {
 		for _, one := range shown {
 			row, found, err := tx.Toast(one.ID)
 			if err != nil {
 				return err
 			}
-			if _, ok := s.readable(ctx, p, &row); !found || !ok || row.Locked || row.Rev != one.Rev {
+			if _, ok := s.readable(tx, p, &row); !found || !ok || row.Locked || row.Rev != one.Rev {
 				continue
 			}
 			if err := s.cancelPush(tx, &row); err != nil {
@@ -134,7 +135,7 @@ func (s *Service) pageOpen(account string, now time.Time) bool {
 
 // actsAt is when the loop acts on a held or offered row: its own time, and
 // no sooner than pageLinger after the process start.
-func (s *Service) actsAt(p Push) time.Time {
+func (s *Service) actsAt(p store.Push) time.Time {
 	if floor := s.startUntil(); floor.After(p.HoldUntil) {
 		return floor
 	}
