@@ -191,8 +191,8 @@ func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st
 func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string, had []string) (again []string, err error) {
 	a, _, e1 := s.decode(today.body)
 	b, _, e2 := s.decode(body)
-	if err = errors.Join(e1, e2); err != nil {
-		return nil, err
+	if e := errors.Join(e1, e2); e != nil {
+		return nil, e
 	}
 	if at := s.openText(b); len(at) > 0 {
 		return nil, errcode.FieldErrors{{Path: Join(s.Name, sayable(reflect.TypeFor[T](), at[0])), Code: FieldOpenSecret}}
