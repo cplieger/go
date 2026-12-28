@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,8 +118,8 @@ func TestCommand_NotStarted(t *testing.T) {
 	t.Parallel()
 	const want = "unpack: the program could not be started: no such file or directory"
 	opt := Command(Xz, "/nonexistent/xz", nil)
-	if _, err := decompress(t, []byte("input"), Xz, 1<<20, opt); !errors.Is(err, ErrProgram) || err.Error() != want {
-		t.Errorf("Decompress = %v, want ErrProgram, %q", err, want)
+	if _, err := decompress(t, []byte("input"), Xz, 1<<20, opt); !errors.Is(err, ErrProgram) || !errors.Is(err, fs.ErrNotExist) || err.Error() != want {
+		t.Errorf("Decompress = %v, want ErrProgram and fs.ErrNotExist, %q", err, want)
 	}
 	if _, err := extract(t, TarXz, []byte("input"), roomy, opt); !errors.Is(err, ErrProgram) || err.Error() != want {
 		t.Errorf("Extract = %v, want ErrProgram, %q", err, want)
@@ -284,7 +285,7 @@ func TestCommand_ZstdReadsXz(t *testing.T) {
 	for dict, fits := range map[string]bool{"1MiB": true, "512MiB": false} {
 		data := append(bytes.Clone(first), packed(t, []byte("second"), xz, "-c", "--lzma2=preset=0,dict="+dict)...)
 		got, err := decompress(t, data, Zstd, 1<<20, Command(Zstd, zstd, nil))
-		if fits && err == nil && string(got) != "first second" || !fits && err == nil {
+		if (err == nil) != fits || fits && string(got) != "first second" {
 			t.Errorf("a dictionary of %s = %q, %v; want it read: %v", dict, got, err, fits)
 		}
 	}

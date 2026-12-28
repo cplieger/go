@@ -203,12 +203,12 @@ func TestPick_Limits(t *testing.T) {
 			if b, err := pick(t.Context(), three, l, 2); err != nil || string(b) != "z" {
 				t.Errorf("a small file beside a large one = %q, %v; want z", b, err)
 			}
-			if _, err := pick(t.Context(), three, l, 1); !isLimit(err, MaxEntryBytes, 10) {
-				t.Errorf("the large file itself: %v, want *LimitError{MaxEntryBytes, 10}", err)
+			if b, err := pick(t.Context(), three, l, 1); !isLimit(err, MaxEntryBytes, 10) || b != nil {
+				t.Errorf("the large file itself: %d bytes, %v, want none and *LimitError{MaxEntryBytes, 10}", len(b), err)
 			}
 			l.MaxBytes, l.MaxEntryBytes = 1000, 4000
-			if _, err := pick(t.Context(), three, l, 1); !isLimit(err, MaxBytes, 1000) {
-				t.Errorf("the large file under a small MaxBytes: %v, want *LimitError{MaxBytes, 1000}", err)
+			if b, err := pick(t.Context(), three, l, 1); !isLimit(err, MaxBytes, 1000) || b != nil {
+				t.Errorf("the large file under a small MaxBytes: %d bytes, %v, want none and *LimitError{MaxBytes, 1000}", len(b), err)
 			}
 		})
 	}

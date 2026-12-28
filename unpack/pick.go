@@ -36,8 +36,8 @@ type Entry struct {
 // alone, so a large file beside it does no harm. A name over 4096 bytes is refused, and all names together stay under
 // 64 MiB.
 //
-// The content is whole and has the archive's own checksum where the format has one. Of the rest of the archive Pick
-// promises nothing. src must not change during the call.
+// The content is whole and has the archive's own checksum where a Zip or a Rar gives one, but for the BLAKE2 one of a
+// Rar, which is not checked. Of the rest of the archive Pick promises nothing. src must not change during the call.
 func Pick(ctx context.Context, src io.ReaderAt, size int64, l Limits, choose func([]Entry) (int, error), opts ...Option) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -163,7 +163,11 @@ func (p *picker) zip() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return io.ReadAll(p.b.content(p.b.stream(r), false))
+	content, err := io.ReadAll(p.b.content(p.b.stream(r), false))
+	if err != nil {
+		return nil, err // what was read so far is no file
+	}
+	return content, nil
 }
 
 // declaredSize is a zip's unsigned size as an int64, -1 when it does not fit: a wrapped size would read as small.

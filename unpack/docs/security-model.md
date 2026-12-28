@@ -39,7 +39,7 @@ An input that was cut off is refused, wherever it was cut:
 - **RAR:** it must end with its closing block, and each file with its declared size and checksum. RAR before version 5 may have no closing block. There the input must end exactly behind the last file, so a cut between two files cannot be seen. RAR 5 can leave a file's checksum out or have a BLAKE2 one in its place. Of such a file only the size is checked.
 - **gzip, bzip2, xz, zstd:** the stream must reach its own end with its checksums, and nothing may follow it but the zero padding that `gzip -d` and `xz -d` ignore.
 
-`Extract` promises this for the whole archive once it returns nil. `Decompress` promises it once a read has returned `io.EOF`. `Pick` promises it for the entry you chose: its size, and its checksum in a zip or RAR. A tar has no checksum for a file's content.
+`Extract` promises this for the whole archive once it returns nil. `Decompress` promises it once a read has returned `io.EOF`. `Pick` promises it for the entry you chose: its size, and in a zip or RAR its checksum, with the exceptions above. A tar has no checksum for a file's content.
 
 ## Error text
 
@@ -48,7 +48,7 @@ An error names no path, entry name, link target or input bytes. An entry is name
 unpack builds every error itself, so neither its text nor its chain holds an error that your source, a decoder or a parser made:
 
 - A failed read of your source is `ErrSource`. The input may be fine, so another try makes sense. If you need the cause, keep it in your own reader. Only `io.EOF` itself ends a stream, and an error that wraps it is a failed read.
-- A program that could not be started is `ErrProgram`, with the operating system's reason. The input was not looked at, so do not mark it as bad.
+- A program that could not be started is `ErrProgram`, with the operating system's reason, its `syscall.Errno`, beside it. The input was not looked at, so do not mark it as bad.
 - Once the call's context is done, the call returns the context's error, `context.Canceled` or `context.DeadlineExceeded`.
 - A destination failure keeps only the operating system's reason, its `syscall.Errno`, so `errors.Is(err, fs.ErrExist)` works but no `*fs.PathError` naming the entry is reachable.
 - A zip entry whose compression method is neither stored nor deflated is refused with `zip.ErrAlgorithm` in its chain.

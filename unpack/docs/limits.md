@@ -52,7 +52,7 @@ Each block costs a decoder and a dictionary of its own, so a small file of very 
 
 `Command` gives the limit to the program: in the variable `XZ_DEFAULTS` for xz, with 4 MiB for the program's own needs, and as `--memory` for zstd. The program then refuses the stream, which reads as a corrupt one, since only the program knows why it stopped.
 
-A program can pass that limit by. The `xz` of BusyBox ignores the variable, and `zstd` reads a part in the format of xz without its limit. So the system also gives the program no more memory than `MaxDict` and 64 MiB. `zstd` 1.5.7 needs 20 MiB beside the dictionary, and `xz` 5.8.1 and BusyBox 1.37 need 1 MiB.
+A program can pass that limit by. The `xz` of BusyBox ignores the variable, and `zstd` reads a part in the format of xz without its limit. So the system also bounds what the program may write to, its heap above all, at `MaxDict` and 64 MiB. `zstd` 1.5.7 needs 20 MiB beside the dictionary, and `xz` 5.8.1 and BusyBox 1.37 need 1 MiB.
 
 ## Names in Pick
 

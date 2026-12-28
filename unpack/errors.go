@@ -88,13 +88,16 @@ func (e *failure) Error() string {
 	return s
 }
 
-// Unwrap returns the sentinel, or else the destination's errno, so errors.Is matches fs.ErrExist and the like.
+// Unwrap returns the system's errno, so errors.Is matches fs.ErrExist and the like, or else the sentinel.
 func (e *failure) Unwrap() error {
-	if e.sentinel == nil && e.errno != 0 {
+	if e.errno != 0 {
 		return e.errno
 	}
 	return e.sentinel
 }
+
+// Is finds the sentinel also beside an errno.
+func (e *failure) Is(target error) bool { return e.sentinel != nil && target == e.sentinel } //nolint:errorlint // the sentinel itself
 
 // refuse refuses entry, 0 for none, for why.
 func refuse(entry int64, why reason) error { return &failure{why: why, entry: entry} }

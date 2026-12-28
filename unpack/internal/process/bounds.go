@@ -8,7 +8,7 @@ import (
 // Bounds is what a program may take before the system ends it or gives it no more. 0 is no bound.
 type Bounds struct {
 	Seconds uint64 // of the processor
-	Memory  uint64 // the bytes it may write to: its heap, its stacks and its private maps
+	Memory  uint64 // the bytes it may write to: its heap, its private maps and the stacks of its threads but the first
 }
 
 // set bounds the program pid. It never raises a bound that stands, which takes a right the app may not have.
