@@ -708,6 +708,9 @@ var (
 	testNet3        = netip.MustParsePrefix("203.0.113.0/24")  // RFC 5737 TEST-NET-3
 	benchmarking4   = netip.MustParsePrefix("198.18.0.0/15")   // RFC 2544 Benchmarking
 	sixToFourRelay  = netip.MustParsePrefix("192.88.99.0/24")  // RFC 7526 deprecated 6to4 relay
+	// Every Azure machine reaches its host's services here, and nobody else does:
+	// https://learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16
+	azureHost = netip.MustParsePrefix("168.63.129.16/32")
 )
 
 // IPv6 is judged by what is public: 2000::/3, the one block that IANA gives
@@ -811,7 +814,8 @@ func isNonRoutableV4(addr netip.Addr) bool {
 		testNet2.Contains(addr) ||
 		testNet3.Contains(addr) ||
 		benchmarking4.Contains(addr) ||
-		sixToFourRelay.Contains(addr)
+		sixToFourRelay.Contains(addr) ||
+		azureHost.Contains(addr)
 }
 
 // teredoClientIPv4 extracts the Teredo client IPv4 (RFC 4380 sec 4, bytes

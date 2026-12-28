@@ -153,16 +153,15 @@ func baseConfig(t *testing.T) toast.Config {
 	t.Helper()
 	loops, _ := newLoops(t)
 	return toast.Config{
-		Table:        testdata.Table(),
-		Store:        NewMemStore(0, NewClock(serviceStart).Now),
-		Sealer:       testdata.Sealer(),
-		Push:         toast.PushConfig{Contact: fixtureContact},
-		Authorize:    testdata.NewRights().Authorize,
-		Active:       func(context.Context, string) (bool, error) { return true, nil },
-		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
-		FilterValues: testdata.NewOwners().FilterValues,
-		Head:         func(context.Context) (uint64, error) { return 0, nil },
-		Loops:        loops,
+		Table:     testdata.Table(),
+		Store:     NewMemStore(0, NewClock(serviceStart).Now),
+		Sealer:    testdata.Sealer(),
+		Push:      toast.PushConfig{Contact: fixtureContact},
+		Authorize: testdata.NewRights().Authorize,
+		Active:    func(context.Context, string) (bool, error) { return true, nil },
+		Members:   func(context.Context, string) ([]string, error) { return nil, nil },
+		Head:      func(context.Context) (uint64, error) { return 0, nil },
+		Loops:     loops,
 	}
 }
 
@@ -268,13 +267,6 @@ func TestNewConfig(t *testing.T) {
 			if !strings.Contains(err.Error(), field) {
 				t.Errorf("New(zero) = %q, missing %s", err, field)
 			}
-		}
-	})
-	t.Run("a table with filters needs FilterValues", func(t *testing.T) {
-		cfg := baseConfig(t)
-		cfg.FilterValues = nil
-		if _, err := toast.New(cfg); !errors.Is(err, toast.ErrConfig) || !strings.Contains(err.Error(), "FilterValues") {
-			t.Errorf("New = %v, want ErrConfig naming FilterValues", err)
 		}
 	})
 	t.Run("a table with a Role kind needs Members", func(t *testing.T) {
@@ -413,7 +405,7 @@ func TestMetrics(t *testing.T) {
 		fams := gather(t, reg)
 		for name, values := range map[string][]string{
 			"fixture_toast_raised_total":  {"critical", "important", "info"},
-			"fixture_toast_dropped_total": {"unknown_kind", "subject", "fact_missing", "filter_value", "route", "receiver_rule", "bound"},
+			"fixture_toast_dropped_total": {"unknown_kind", "subject", "fact_missing", "route", "receiver_rule", "bound"},
 			"fixture_toast_push_total":    {"accepted", "retried", "failed", "expired", "pruned", "capped", "unauthorized"},
 		} {
 			f, ok := measure.Find(fams, name)

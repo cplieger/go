@@ -1,0 +1,62 @@
+# Files and errors
+
+This page says what sqlitestore keeps in its folder, and what your app does when a file does not open. It is for the developer of an app.
+
+## The folder
+
+```text
+sqlite-live/
+  lock
+  notes.db        your data
+  notes.db-wal    the log: saves that are not in notes.db yet
+  notes.db-shm    shared memory, made again at every start
+  before-7/       the files that an update, a restore or a way back has replaced
+  changing        only while files are being changed
+  scratch/        only used while a backup is made
+```
+
+Give the folder nothing else to hold. Whoever backs up the machine leaves it out and saves your app's own backups.
+
+While your app runs, the file says so in its header, with the number the file has on the disk, and the log is never empty. After an orderly close the header says that the file is whole. That is how sqlitestore tells a lost log and a copied file from a good one.
+
+It cannot tell when a file and its log, both copied while the app ran, are written over the old ones in place. Restore a backup of your app instead.
+
+A backup that a person copies over a file counts as it is. A log of the old file that lies beside it is thrown away. `Restore` does more than such a copy, see [Backups](backups.md). For the same reason a change that another SQLite program has made while your app was stopped counts only when that program has closed the file in order.
+
+## Errors of opening
+
+`Open` returns an error of the folder, of the lock or of an update. A single file that does not open leaves the others usable, and `Set.DB` returns why.
+
+| Error | What happened | What your app does |
+| --- | --- | --- |
+| `ErrConfig` | your program names a file, a part or a secret in a way that cannot work | is a mistake of the developer |
+| `ErrLocked` | another program has the folder open | stops, and says so |
+| `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
+| `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
+| `ErrLogAlone`, with `ErrMissing` | the file is not there, and its log is | asks for the file, which belongs back beside the log. Nothing removes the log unless a person restores with `WithoutToday` |
+| `ErrLogMissing` | the app was cut off and its log is gone, or a copy of a running app's file was put here | offers the newest backup, or calls `Confirm` with `withoutLog` when a person says that they opened the file with another SQLite program, which carries the log into the file |
+| `ErrCopied` | the file was copied while an app had it open, or moved after a crash | asks for a backup, or calls `Confirm` when a person says that the file was moved with its log |
+| `ErrDamaged` | SQLite cannot read the file | offers the newest backup |
+| `ErrNewer` | a newer version of your app wrote it, or added a file | says which version, and names `Back` |
+| `ErrEdited` | a step it has gone through was changed afterwards | is a mistake of the developer |
+| `ErrRule` | stored data breaks a rule of a new step | stops, and shows the text, which names the rows or the column |
+| `ErrNoRoom` | an update needs more room | stops, and shows how much is missing |
+
+No text of an error holds a path or a stored value. When a function of your app ends in a panic during an update, the log has what it said.
+
+## Errors of a save
+
+| Error | Was it saved? | What your app does |
+| --- | --- | --- |
+| an error of your function | no | what it meant |
+| the context's error | no | nothing |
+| `ErrFull`, `ErrBusy` | no | answers "try again later" |
+| `Conflict(err)` is true | no | answers what was not unique, or what a row still points at |
+| `ErrClosed` | no | nothing, it is closing |
+| `ErrUnknown` | nobody knows | ends itself, or closes the set and opens it again |
+
+After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` is closed. The reason is a disk that failed at the last step of a save. What the system then shows can differ from what the disk has. Opening again writes the log anew first, so what your app reads afterwards is on the disk.
+
+## What stays of deleted rows
+
+SQLite writes over deleted rows in the file. Three places can hold them longer: the log, until later saves have filled it again; the index of a search table, until `DB.Shrink` has run; and the files that a change has replaced, until the first start or change after 30 days.
