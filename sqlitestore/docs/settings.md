@@ -54,7 +54,7 @@ A switch that saves by itself uses `Change`, which reads the section inside the 
 
 Make a field a pointer when "never chosen" has to stay apart from "off": it follows your default until a person chooses. Setting it to `nil` in `Change` goes back to never chosen.
 
-A path names a field as the page has it: a field of a struct after a dot, the key of a map in brackets. So `Changed` says `retry.times`, `headers[X-App]` or, in a section that is a map, `[medium].memory`. Let `Check` answer in the same form.
+A path names a field as the page has it: a field of a struct after a dot, the key of a map in brackets. So `Changed` says `retry.times`, `headers[X-App]` or, in a section that is a map, `[medium].memory`. Let `Check` answer in the same form. A key that cannot stand in the path of an error, such as `/config`, is told at its map.
 
 A check of two sections runs in the same save, after `Set`. Return `errcode.FieldErrors` with the name of the section before each path: `settings.Join("profiles", "[medium].memory")` is `profiles[medium].memory`.
 

@@ -592,6 +592,27 @@ func TestSet_findingThatRestsOnTwoFields(t *testing.T) {
 	}
 }
 
+// What a person has typed is a key, and not every key can stand in a path.
+func TestSet_findingAtAKeyOfAPerson(t *testing.T) {
+	for key, want := range map[string]string{"A": "headers[A]", "/config": "headers", "a[b": "headers", "a]b": "headers", "a].b[c": "headers", "": "headers"} {
+		a := newApp(t, sealed.NewEphemeral())
+		a.mail.Check = func(f settings.Findings, m mail) {
+			for k, v := range m.Headers {
+				if v == "bad" {
+					f.Refuse("headers["+k+"]", errcode.FieldPattern, "headers")
+				}
+			}
+		}
+		in := withPassword("", "a", "")
+		in.Value.Headers = map[string]string{key: "bad"}
+		_, err := set(t, a, a.mail, alice, in)
+		bad, _ := errors.AsType[errcode.FieldErrors](err)
+		if len(bad) != 1 || bad[0].Path != want || !bad[0].Valid() {
+			t.Errorf("a finding at %q is told at %+v, want %q", key, []errcode.Field(bad), want)
+		}
+	}
+}
+
 func TestSection_mapOfEntries(t *testing.T) {
 	type profile struct {
 		Memory int               `json:"memory"`

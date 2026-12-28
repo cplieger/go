@@ -209,6 +209,9 @@ func (s *Section[T]) check(v T) (all findings) {
 	if s.Check != nil {
 		s.Check(&all, v)
 	}
+	for i := range all {
+		all[i].Path = sayable(reflect.TypeFor[T](), all[i].Path)
+	}
 	return all
 }
 

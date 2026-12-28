@@ -377,6 +377,19 @@ func Join(section, path string) string {
 	return section + "." + path
 }
 
+// sayable is a path as an answer can have it. An entry of a map whose key cannot stand in
+// one, such as "/config" or "a].b[c", is answered at its map.
+func sayable(t reflect.Type, path string) string {
+	for !(errcode.Field{Path: Join("s", path), Code: errcode.FieldMalformed}).Valid() || !has(t, path) {
+		i := strings.LastIndex(path, "[")
+		if i < 0 {
+			break
+		}
+		path = path[:i]
+	}
+	return path
+}
+
 // has says whether a value of type t can have something at path.
 func has(t reflect.Type, path string) bool {
 	for t.Kind() == reflect.Pointer {
