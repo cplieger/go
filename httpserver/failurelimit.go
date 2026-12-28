@@ -29,7 +29,8 @@ type FailureLimits struct {
 	// positive.
 	MaxKeys int
 	// TrustPerGroup is how many keys one group trusts at once, and
-	// TrustWindow how long a mark lasts. Both must be positive.
+	// TrustWindow how long a mark lasts. Both must be positive with Global,
+	// which is all that a mark exempts from, and have no effect without it.
 	TrustPerGroup int
 	TrustWindow   time.Duration
 	// IPv6Prefix is how many leading bits of a public IPv6 address make its
@@ -130,8 +131,8 @@ func (l FailureLimits) validate() error {
 		return errors.New("httpserver: FailureLimits.Global and GlobalWindow must both be positive, or both zero to turn the global window off")
 	case l.MaxKeys <= 0:
 		return errors.New("httpserver: FailureLimits.MaxKeys must be positive")
-	case l.TrustPerGroup <= 0 || l.TrustWindow <= 0:
-		return errors.New("httpserver: FailureLimits.TrustPerGroup and TrustWindow must be positive")
+	case l.Global > 0 && (l.TrustPerGroup <= 0 || l.TrustWindow <= 0):
+		return errors.New("httpserver: FailureLimits.TrustPerGroup and TrustWindow must be positive with Global")
 	case l.IPv6Prefix < 0 || l.IPv6Prefix > 128:
 		return errors.New("httpserver: FailureLimits.IPv6Prefix is not 0 to 128")
 	}
@@ -173,8 +174,11 @@ func (f *FailureLimiter) Decide(client netip.Addr, failure bool) (throttled bool
 // already holds has its mark refreshed; a new key joins the group, replacing
 // the group's own oldest mark when it already holds TrustPerGroup keys and
 // never touching another group's. Call it only after a request the limiter
-// did not throttle succeeded.
+// did not throttle succeeded. Without the global window it does nothing.
 func (f *FailureLimiter) MarkGood(group string, client netip.Addr) {
+	if f.limits.Global == 0 {
+		return
+	}
 	key := f.keyOf(client)
 	f.mu.Lock()
 	defer f.mu.Unlock()

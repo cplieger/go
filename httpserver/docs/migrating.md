@@ -6,10 +6,10 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 `FailedAuthRateLimit` is gone. `FailureLimiter` and its `Middleware` ask before your handler checks a credential, and count each client by itself.
 
-1. Build one limiter when your program starts, such as `NewFailureLimiter(FailureLimits{PerKey: 10, PerKeyWindow: time.Minute, MaxKeys: 4096})`, and put `limiter.Middleware(client, credential, errs)` where `FailedAuthRateLimit(when, msg)` stood. `client` answers the address to count by, and `credential` whether the request presents a key and whether it is right. [Failed-authentication limits](trust-checks.md#failed-authentication-limits) has the whole example.
-2. Behind a proxy, give `ResolveClient` every proxy on the way in, or all clients count as one.
-3. The code stays `too_many_auth_failures`. The message is `too many failed authentication attempts`. For words of your own, or another form, pass your `ErrorResponder` as `errs`.
-4. In a test that sends wrong keys and then the right one, expect 429 for the right one too while the client is held.
+1. Build one limiter when your program starts and put `limiter.Middleware(client, credential, errs)` where `FailedAuthRateLimit(when, msg)` stood. [Failed-authentication limits](trust-checks.md#failed-authentication-limits) has the whole example. `client` answers the address to count by. `credential` takes over what `when` did: it answers whether the request presents a key, and whether the key is right.
+2. Behind a proxy, give `ResolveClient` every proxy on the way in, and make sure that each one sends `X-Forwarded-For` on with the address it saw ([Client IP](trust-checks.md)). Otherwise all clients count as one.
+3. Pass what you gave to `WithRateLimitResponder` as `errs`. The code stays `too_many_auth_failures`, and the message is `too many failed authentication attempts`. If you set words or a code of your own with `msg` or `WithRateLimitError`, put them into your `errs`, and keep the status 429 and the `Retry-After` it finds.
+4. In your tests, expect 429 for the right key too while the client is held. A client that failed ten times waits until its oldest failure is a minute old, where one more try came free every six seconds. A request without a key is never counted and goes on to your handler.
 
 ## What may stand in a header is textsafe's
 

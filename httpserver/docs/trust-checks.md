@@ -273,7 +273,7 @@ That writes `Bearer realm="myapp"`. Each parameter's value is written as a quote
 | `PerKey`, `PerKeyWindow` | Failures one client key may make per window before it is throttled. Both must be positive |
 | `Global`, `GlobalWindow` | Failures every key together may make per window before keys that are not exempt are throttled. Both zero turns the global window off |
 | `MaxKeys` | How many keys' failures are held. Charging a new key past it forgets the least recently charged one, a throttled one too. With the global window off, a client with more addresses than that is never throttled |
-| `TrustPerGroup`, `TrustWindow` | How many keys one group trusts at once, and how long a mark lasts |
+| `TrustPerGroup`, `TrustWindow` | How many keys one group trusts at once, and how long a mark lasts. Needed with the global window alone |
 | `IPv6Prefix` | Leading bits of a public IPv6 address that make its key, 1 to 128. Zero means 64, one subnet |
 | `Now` | The clock. Nil means `time.Now`, and a test passes a fake one |
 
@@ -287,6 +287,13 @@ For a route guarded by one key or token, `Middleware(client, credential, errs)` 
 
 ```go
 keys := httpserver.NewStaticTokenVerifier(apiKey)
+
+limiter, err := httpserver.NewFailureLimiter(httpserver.FailureLimits{
+    PerKey: 10, PerKeyWindow: time.Minute, MaxKeys: 4096,
+})
+if err != nil {
+    return err
+}
 
 limit := limiter.Middleware(
     func(r *http.Request) netip.Addr { return httpserver.ResolveClient(r, proxies...).IP },

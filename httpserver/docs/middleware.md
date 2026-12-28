@@ -108,7 +108,7 @@ A call `h` makes with `r.Context()` returns at the deadline only if it watches t
 
 ## RateLimiter
 
-`RateLimiter(burst, interval, opts...)` throttles the wrapped handler through one token bucket for the whole process. The bucket holds `burst` tokens, gains one every `interval`, and each admitted request takes one.
+`RateLimiter(burst, interval, opts...)` throttles the wrapped handler through one token bucket. Each call of `RateLimiter` makes a bucket of its own, which holds `burst` tokens, gains one every `interval`, and each admitted request takes one.
 
 An empty bucket answers 429 with the code `rate_limited`, the message `rate limit exceeded` and a `Retry-After` header. The hint is the whole seconds until the missing fraction of a token refills, rounded up and never below 1.
 
