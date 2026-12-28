@@ -101,22 +101,24 @@ describe("a read's position is its lowest seed", () => {
     ["E1 then E2", [at(100), at(5, E2)]],
     ["E2 then E1", [at(5, E2), at(100)]],
   ])(
-    "a read seeded on two epochs (%s) is read again at once, then waits for the source's next listening frame",
+    "a read seeded on two epochs (%s) is read again at once, then on the curve, and by the source's next listening frame",
     async (_, pages) => {
-      const h = harness();
+      const h = harness({ random: () => 1 });
       h.feed.onFrame(store({ runs: 100 }));
       const s = sink();
       await watchAt(h.feed, "runs", s, ...pages);
       expect(s.reads).toHaveLength(2);
 
       await lastRead(s).answer(...pages);
-      await advance(1_000);
+      await advance(499);
       expect(s.reads).toHaveLength(2);
+      await advance(1);
+      expect(s.reads).toHaveLength(3);
       expect(h.calls).toHaveLength(0);
 
+      await lastRead(s).answer(...pages);
       h.feed.onFrame(store({ runs: 100 }));
-      await advance(COALESCE);
-      expect(s.reads).toHaveLength(3);
+      expect(s.reads).toHaveLength(4);
     },
   );
 

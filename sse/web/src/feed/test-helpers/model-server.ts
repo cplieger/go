@@ -297,15 +297,8 @@ export class ModelWorld {
     this.sinks[pick % Math.max(1, this.sinks.length)]?.sub?.reread();
   }
 
-  /**
-   * Quiesces: answers everything, then gives each sink whose failed re-read nothing has retried
-   * one commit of its kind, since only a frame retries a failed read that heard none (rule 3).
-   */
+  /** Answers everything, with no further commit: a failed read is made again by itself (rule 3). */
   async quiesce(): Promise<void> {
-    await this.drain();
-    for (const s of this.sinks.filter((x) => x.failed && !x.heard)) {
-      this.commit(s.kind, s.kind === "settings" ? "doc" : s.kind === "queue" ? "q" : "a", false);
-    }
     await this.drain();
   }
 
