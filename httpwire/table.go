@@ -104,6 +104,10 @@ type Endpoint struct {
 	// session's and an API key's, beside at most one SchemeAmbient scheme.
 	Keyed   bool
 	IfMatch bool // takes If-Match naming the tag it was read at
+	// Gone is the code, 404 or 410, by which a DELETE row under If-Match says
+	// that its thing is not there. A client that sent the DELETE before and
+	// got no answer takes it for done.
+	Gone errcode.Code
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool

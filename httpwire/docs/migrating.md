@@ -2,6 +2,25 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A client sends a save again by itself after a lost answer
+
+A connection that breaks before the answer to a save arrives leaves the page asking whether it was saved. Clients now send such a save again on their own ([Sending a write again](concepts/resend.md)), and the server does it once.
+
+### Source
+
+1. Give each `DELETE` row under `If-Match` its `Gone`: the code, at 404 or 410, by which the handler says that the thing is not there. `Derive` refuses the row without it. `not_found` is refused, since it also says that the server has no such call.
+2. In the handler of each `PUT` and `DELETE` row under `If-Match`, hand `httpwire.Attempt(ctx)` to the store together with the tag. A store of your own keeps two values more beside a thing's tag: the tag that its newest change started from, and that change's attempt. A write whose tag is no longer the current one was here already when both are its own. An empty attempt is equal to none.
+3. For a write that was here already, run nothing and answer a success with what is there now. Look at who may write the thing before you compare.
+4. Give a new tag with every save that lands, also when nothing in it is new, and never give a thing a tag it had before.
+5. Run `httpwiretest.Resend` for each of these rows ([Testing an API](testing.md#resend)).
+6. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)).
+
+A row whose handler does not do steps 2 to 4 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
+
+### Wire
+
+Nothing changes until you generate the document with a wiregen version that writes `x-resend`.
+
 ## A row that never runs twice takes a session and an API key
 
 A `Keyed` row may now name several cookie, header or bearer schemes in `Access.Schemes`, so a page and a program start the same job at one address. Each is a caller of its own: neither gets the other's kept answer.

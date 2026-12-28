@@ -22,6 +22,10 @@ Each header's rules are in the concept that owns it: [`Wire-Version`](concepts/w
 
 [Tags and `If-Match`](concepts/if-match.md) gives a tag's form and how a stale one is refused.
 
+## Sending a write again
+
+[Sending a write again](concepts/resend.md) says which writes a client repeats on its own after a lost answer, for how long, and what each answer means then.
+
 ## The document
 
 wiregen writes the OpenAPI 3.1 document from the table and its Go types. The server serves its bytes as committed, and `info.version` holds the table's `Version` ([the wire version](concepts/wire-version.md)). Its schema keywords are:
@@ -35,4 +39,4 @@ Each comes from a Go method or kind: `minimum` and `maximum` from `Range` or the
 
 A success declared with no body, a 204 or a JSON operation's 202 for work not done when it answers (RFC 9110 section 15.3.3), has no `content` in the document and is sent with no `Content-Type`.
 
-A `Keyed` operation carries `x-idempotency`, the policy the binder enforces (`PolicyOf` answers it for a row): `window_s`, the row's window in whole seconds, rounded down. A shorter window raises the first number of the API's version. A query parameter that repeats is `type: array` with `items`, `minItems`, `maxItems`, `style: form` and `explode: true`; a client sends one `name=value` per element.
+A `Keyed` operation carries `x-idempotency`, the policy the binder enforces (`PolicyOf` answers it for a row): `window_s`, the row's window in whole seconds, rounded down. A shorter window raises the first number of the API's version. Every operation that writes carries `x-resend`: `by`, which is `key`, `tag` or `never`, and `gone`, the code by which a `DELETE` under a tag says that the thing is not there (`ResendOf` and `Endpoint.Gone` answer them for a row). A write that may no longer be repeated raises the first number too. A query parameter that repeats is `type: array` with `items`, `minItems`, `maxItems`, `style: form` and `explode: true`; a client sends one `name=value` per element.

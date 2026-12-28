@@ -151,7 +151,9 @@ type scope struct {
 	// reads none.
 	guardSent map[string][]string
 	p         Principal
-	scheme    string // the Scheme the guard admitted p by, "" on a Public row
+	scheme    string   // the Scheme the guard admitted p by, "" on a Public row
+	sent      *decoded // the request, on a row whose Attempt is asked for
+	built     APIVersion
 	public    bool
 }
 

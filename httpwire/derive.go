@@ -489,6 +489,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.refusalCodes(ep, at)
 	c.codes(ep, at)
 	c.reasons(ep, at)
+	c.gone(ep, at)
 }
 
 // reservedVerbs ties each reserved verb to its row shape (app-api-layer.md

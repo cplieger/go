@@ -536,6 +536,10 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		a.keyed(aw, r, ep, d, run)
 		return
 	}
+	if s := scopeOf(r.Context()); s != nil && ResendOf(ep) == ResendTag {
+		s.sent = d
+		s.built, _, _ = builtFor(r.Header)
+	}
 	markRan(r)
 	run(aw, r)
 }

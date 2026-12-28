@@ -68,9 +68,9 @@ The domain owner is the one package that owns the effect, so the effect and ever
 
 ### 2.2 Open the one transaction in the domain owner
 
-The domain owner MUST open the one transaction a local write runs in, and commit the effect and its receipt together. On a `Keyed` row it MUST insert the row's replay record, the answer a resend with the same key gets back, in that same transaction, so the key is unique within the effect's transaction. The app's store MUST keep that record for the whole window the row advertises, across a restart. A table whose `Keyed` rows each refuse a resend after a restart through their own state, such as a join row whose token the first use spends, MAY keep its records for the process's life only, and its rows' descriptions say so, including what a resend after a restart answers.
+The domain owner MUST open the one transaction a local write runs in, and commit the effect and its receipt together. On a `Keyed` row it MUST insert the row's replay record, the answer a resend with the same key gets back, in that same transaction, so the key is unique within the effect's transaction. The app's store MUST keep that record for the whole window the row advertises, across a restart. A row whose answer cannot be kept that way is not `Keyed`.
 
-A replay record written in another transaction can commit without the effect, or the effect without the record. A resend then either repeats the effect or replays an answer for something that did not happen. A row whose own state refuses the resend after a restart is safe without the record, because the resend meets that state.
+A replay record written in another transaction can commit without the effect, or the effect without the record. A resend then either repeats the effect or replays an answer for something that did not happen. That a second create under one name is refused does not help: after a restart and a rename the name is free again, and the resend makes a second item.
 
 - Rests on: [Zalando rule 230][z230], which asks that the resource and the key store be updated with transaction semantics.
 - API: Inside a `Keyed` row's handler the domain owner calls [`httpwire.KeepAnswer`][KeepAnswer] with the answer and the error, and commits the returned `KeptAnswer` in the effect's transaction when `kept` is true. On `tooLarge` it rolls back and returns the error, so a row whose answers can pass `IdempotencyOptions.MaxAnswer` is not `Keyed`. The app passes httpwire its own [`httpwire.IdempotencyStore`][IdempotencyStore] through [`httpwire.WithIdempotency`][WithIdempotency], one store value for each `New`, since httpwire ships none. [Idempotency](binder.md#idempotency) gives the store's calls and what each exit of a run answers.
@@ -185,18 +185,27 @@ A write that claims the next free task, for example, gets a different task on ea
 A write SHOULD be safe to repeat by its shape before any key is added. The shapes that are safe are these:
 
 - a `PUT` that sets state, with a client-supplied id where the row creates something. It is safe across another write in between only when its overwrite or create precondition allows that result.
-- a save under a revision, which sends `If-Match`. The domain owner MUST compare the complete `Call.IfMatch` with the current tag inside the transaction that applies the edit, and on a mismatch return `stale_version` (412) and change nothing.
+- a save under a revision, which sends `If-Match`. The domain owner MUST compare the complete `Call.IfMatch` with the current tag inside the transaction that applies the edit, and on a mismatch return `stale_version` (412) and change nothing, unless the request repeats the newest change (below).
 - a start that refuses a second start of a running scope with a 409, while the client reads the running job from the job list (the [jobs guide][jobs] owns the start's codes)
 - a write whose own row claims a unique, lasting state before it acts, such as a flow row moved to `converting`, so that no resend and no restart can send it again. Its row exposes an unresolved outcome as a state with its recovery action (2.3). The state alone proves neither success nor failure.
 
 A shape that holds its own answer needs no key store and no window.
 
+A client repeats a `PUT` or a `DELETE` under `If-Match` by itself after a lost answer (4.4), so the store MUST know that repeat from another caller's older edit:
+
+1. With each change it keeps the tag that the change started from and its `httpwire.Attempt`, a mark that two sendings of one write by one caller share.
+2. A write whose tag is no longer the current one was here already exactly when the newest change started from that tag with the same mark. The handler then runs nothing, also not its own part beside the tagged thing, and answers a success with the tag that the thing has now. It would write over what somebody else changed since.
+3. The checks of who may write this thing come before that comparison.
+4. Every write that lands gives a new tag, also one that changes nothing in the tagged part, and a thing never has one tag twice.
+
+A `DELETE` row under `If-Match` MUST name in `Endpoint.Gone` the code, at 404 or 410, by which its handler says that the thing is not there. On a repeat that code means done.
+
 - Rests on: [Zalando rule 229][z229], which prefers conditional and secondary keys to an idempotency key. [AIP-133][aip133], user-specified ids on create. [RFC 9110 section 15.5.13][rfc9110-412] and [RFC 6585 section 3][rfc6585] for 412 and 428.
-- API: [`Endpoint.IfMatch`][Endpoint.IfMatch], [`Call`][Call] `IfMatch`, the text inside the request's `If-Match` quotes. The owner compares the tag with the current one byte for byte, as [Tags and If-Match](concepts/if-match.md) gives the header's rules. A tag read before a restore or a restart MUST never match after it: the store's revisions increase strictly across both, or its tag carries a per-open epoch, as bolttable's settingstore does with `db.Epoch()`. The binder does not compare the tag with the current one, so a well-formed stale tag reaches the handler, and `stale_version` is the owner's to return.
+- API: [`Endpoint.IfMatch`][Endpoint.IfMatch], [`Endpoint.Gone`][Endpoint.Gone], [`httpwire.Attempt`][Attempt], [`httpwiretest.Resend`][Resend] (13.3), [`Call`][Call] `IfMatch`, the text inside the request's `If-Match` quotes. The owner compares the tag with the current one byte for byte, as [Tags and If-Match](concepts/if-match.md) gives the header's rules. A tag read before a restore or a restart MUST never match after it: the store's revisions increase strictly across both, or its tag carries a per-open epoch, as bolttable's settingstore does with `db.Epoch()`. The binder does not compare the tag with the current one, so a well-formed stale tag reaches the handler, and `stale_version` is the owner's to return.
 
 ### 4.3 Key only a write whose repeat makes a second effect
 
-A row MUST be `Keyed`, taking an `Idempotency-Key`, when a repeat would create a second effect that its shape cannot prevent and that the duplicate makes someone act on. Three cases qualify:
+A row MUST be `Keyed`, taking an `Idempotency-Key`, when a repeat would create a second effect that its shape cannot prevent and that the duplicate makes someone act on, and when its answer commits together with its effect (2.2). Three cases qualify:
 
 - an effect outside the app, such as a posted comment, unless its target is a row that records the outcome (the last shape of 4.2)
 - an effect inside the app where the server assigns the new item's id or picks the item, and the duplicate is acted on and is neither removable nor self-voiding, such as a post others read, a reservation that others are refused behind, or claiming the next task
@@ -207,14 +216,16 @@ A server-assigned create whose duplicate the owner can see and remove, that expi
 - Rests on: [Zalando rules 230][z230] and [231][z231], the [Idempotency-Key draft][idem], [AIP-155][aip155], and [Stripe's idempotent requests][stripe] for the server-assigned id case.
 - API: [`Endpoint.Keyed`][Endpoint.Keyed], [`httpwire.PolicyOf`][PolicyOf], and [Idempotency keys](concepts/idempotency.md) for the key a request sends.
 
-### 4.4 Never resend a write automatically
+### 4.4 Repeat a write by itself only as its operation says
 
-A client MUST NOT resend a write on its own, except the one retry 10.2 allows a command a person or a client ran. A write that may have run, because no answer came or the answer is `outcome_unknown`, MUST be shown to the person once as "may have run". A person's act that 4.7 covers is shown as in progress instead. A same-key resend of it is answered from its key (2.3) and sends nothing, and a further press is refused `action_unresolved` (4.7) until the act settles or its bound passes. A resend is the choice of the person or client, and it MUST reuse the same credential, key and request, inside the row's window. After the window has passed, a client MUST NOT resend it silently. The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8.
+After a lost answer a client MUST send a write again by itself where the document's `x-resend` says `key` or `tag`, and MUST NOT where it says `never`. It follows [Sending a write again](concepts/resend.md): the same bytes, credential, and key or tag, for half of the key's window or for 2 minutes under a tag, and what each answer means then. A page and a program follow the same rules.
 
-A key makes an automatic resend safe on paper, but a person who sees "may have run" can check first, and a resend after the window would run the write again.
+A write that may have run, because it is `never` or because its time is over, MUST be shown to the person once as "may have run", and the client reads what is there now. A person's act that 4.7 covers is shown as in progress instead. Sending it again is then the choice of the person or client. The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8.
 
-- Rests on: [RFC 9110 section 9.2.2][rfc9110-idem], which this rule exceeds, and the [Idempotency-Key draft][idem], section 2.7.
-- API: the code `outcome_unknown` (502).
+The person who saved a form cannot know more than the page does. Where the server knows a repeat, asking them only hands them the question whether it landed.
+
+- Rests on: [RFC 9110 section 9.2.2][rfc9110-idem], which allows an automatic repeat where the client knows that the request is idempotent, and its [section 13.1.1][rfc9110-ifmatch], which lets a server answer a success to a repeat whose change was applied already. [Google Cloud Storage][gcsretry] repeats a write with a precondition by default and does not repeat one without.
+- API: [`httpwire.ResendOf`][ResendOf] and the code `outcome_unknown` (502).
 
 ### 4.5 Read a start's outcome before offering another start
 
@@ -230,7 +241,7 @@ Each of access's account rows has one of five resend classes: `replaces_secret`,
 
 A resend of a single-use answer or of a session rotation would hand out one-time material twice.
 
-- API: none. httpwire declares no resend class on a row, and the document publishes none.
+- API: none. The document does not publish the class. `x-resend` is `never` on each of these rows, since none takes a key or a tag, so no client repeats one by itself; the class says whether to offer the person another press.
 
 ### 4.7 Refuse a further press while an outside act is unresolved
 
@@ -394,21 +405,21 @@ A command line has its own verbs and output, which a row-per-command mapping wou
 
 - API: [`httpwire.DecodeEnvelope`][DecodeEnvelope].
 
-### 10.2 Send keyed writes from Go as a person would
+### 10.2 Send writes from Go
 
-A Go client that sends keyed writes MUST follow these steps:
+A Go client that sends writes MUST follow these steps:
 
-1. Make one key per command from a cryptographic source, such as `crypto/rand.Text`, and send it as one quoted Structured Fields string, for example `Idempotency-Key: "K7Q2..."`. Send no key on a row that is not `Keyed`.
+1. On a `Keyed` row, make one key per command from a cryptographic source, such as `crypto/rand.Text`, and send it as one quoted Structured Fields string, for example `Idempotency-Key: "K7Q2..."`. Send no key on a row that is not `Keyed`.
 2. Keep the request's bytes and its `Wire-Version`, so any resend sends the same request.
-3. Resend by itself at most once, and only when no answer arrived at all: `Client.Do` returned an error and no response. The one retry stays inside the row's window and uses a fresh connection, the same credential, the same key and the same request.
-4. Never resend by itself once response headers have arrived. A later timeout while reading the body, a redirect it did not follow, and any answer, `outcome_unknown` included, end automatic retry. Report a confirmed success, a definite refusal or "may have run" by what arrived, and leave any resend to the person or client that ran the command, with the same key and request.
+3. After a lost answer, send it again as [Sending a write again](concepts/resend.md) says for the operation's `x-resend`: at the same address, with the same credential, key or tag and bytes, over a fresh connection, until its time is over.
+4. Judge each answer by that page. A timeout while reading the body is an answer that broke off, so it counts as none. A redirect it did not follow ends the write as "may have run", as a refusal of a repeat does. When the time is over, say "may have run", and leave any further sending to the person or client that ran the command.
 5. Send on every write the version of the API the client was built for, as `Wire-Version`, from the table's `Version` or the `info.version` of an embedded `docs/openapi.json`. Read `GET /api/version` at the start, and stop when `APIVersion.Serves` says that the server does not serve this client: a write would answer `wire_mismatch` (409) until the client is rebuilt.
 6. Refuse redirects: `CheckRedirect` returns `http.ErrUseLastResponse` ([security standard rule 11.8][std]).
 7. Use a fresh HTTP/1.1 connection for each attempt.
 8. Never send it through `github.com/cplieger/go/httpclient`, whose transport retries any request carrying an `Idempotency-Key`.
 9. Before it attaches a credential, check that the request's destination is HTTPS with a host name, and verify the server through the app's local root or a verified pin, under [security standard rules 5.1 and 5.2][std]. Plain HTTP is only for a probe of the ops listener that rule 5.2 allows, which carries no credential. The app's HTTP port (5.2) is for browsers and a reverse proxy, never for this client.
 
-Go's own transport treats a request that carries `Idempotency-Key` as replayable, and may resend it by itself when a reused connection fails, which is a resend no person chose. A fresh connection per attempt removes that resend. The certificate pool takes effect only when the request uses TLS, so the scheme check is what keeps a key off a plain connection. A client built this way looks like this:
+Go's own transport treats a request that carries `Idempotency-Key` as replayable, and may resend it by itself when a reused connection fails, which is a resend that no step above counts or times. A fresh connection per attempt removes it. The certificate pool takes effect only when the request uses TLS, so the scheme check is what keeps a key off a plain connection. A client built this way looks like this:
 
 ```go
 client := &http.Client{
@@ -431,7 +442,7 @@ func send(client *http.Client, req *http.Request, token string) (*http.Response,
 }
 ```
 
-`appRoot` is a pool holding only the app's local root. A transport with its own TLS configuration and `ForceAttemptHTTP2` unset speaks HTTP/1.1 only, and `DisableKeepAlives` gives each attempt its own connection. `Client.Timeout` also covers reading the body, so a timeout after `Do` returned a response is an answer cut short, never "no answer".
+`appRoot` is a pool holding only the app's local root. A transport with its own TLS configuration and `ForceAttemptHTTP2` unset speaks HTTP/1.1 only, and `DisableKeepAlives` gives each attempt its own connection. `Client.Timeout` also covers reading the body, so a timeout after `Do` returned a response is an answer that broke off.
 
 - Rests on: the [Idempotency-Key draft][idem], sections 2.1 (a Structured Fields string) and 2.2 (a unique key), [RFC 9110 section 9.2.2][rfc9110-idem], and Go's [`crypto/rand.Text`][randText], [`http.ErrUseLastResponse`][ErrUseLastResponse], [`Client.Timeout`][Client] and [`Transport`][Transport] `DisableKeepAlives` and `ForceAttemptHTTP2`.
 - API: Go's standard library and [`httpwire.DecodeEnvelope`][DecodeEnvelope]. httpwire ships no Go client. [Idempotency keys](concepts/idempotency.md) gives the key's grammar, which `crypto/rand.Text` meets. [`httpwire.APIVersion`][APIVersion] is the `Wire-Version` value the client sends and compares, by the rules of [The wire version](concepts/wire-version.md).
@@ -492,13 +503,13 @@ A test from outside meets the same router, checks and listener a client meets.
 
 ### 13.3 Run httpwire's checks on the app's table
 
-The app's tests MUST run `httpwiretest.Contract` against each table and `httpwiretest.Sentinels` in each owner package.
+The app's tests MUST run `httpwiretest.Contract` against each table, `httpwiretest.Sentinels` in each owner package, and `httpwiretest.Resend` for each `PUT` and `DELETE` row under `If-Match`.
 
-They catch a row whose answers leave its shapes, and a sentinel with no code, before the binary is built.
+They catch a row whose answers leave its shapes, a sentinel with no code, and a repeated save that is refused or writes over somebody else's change, before the binary is built.
 
 An unkeyed write whose store commit is unknown answers `outcome_unknown` through its owner (2.3), and `Contract` passes it.
 
-- API: [`httpwiretest.Contract`][Contract], [`httpwiretest.Sentinels`][Sentinels].
+- API: [`httpwiretest.Contract`][Contract], [`httpwiretest.Sentinels`][Sentinels], [`httpwiretest.Resend`][Resend]. [Testing an API](testing.md) says what each checks.
 
 ## Reviewer checklist
 
@@ -507,14 +518,14 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with its reference pages and each other table's document and reference beside it under their own names, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema` (1.2).
 - The product table's prefix is `/api`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, the proxy passes the header through unchanged, `/healthz`, `/readyz` and `/metrics` stay outside the prefix on the ops listener, and remediation text names a path through the table's one `Prefix` constant, never as a literal (1.3).
 - No handler opens a transaction or calls an upstream, and every adapter error is translated before it leaves the owner (2.1).
-- A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, unless each row's own state refuses a resend after one, and the app passes its own store (2.2).
+- A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, and the app passes its own store (2.2).
 - A replay record is bound to the credential identity, row, key and request, each key and session is named by its id, never a secret, and httpwire binds its kind, a resend passes the guard, class and scope and expected-account checks before a replay, a kept answer is a receipt or a kept refusal, object access that must end inside the window ends by revoking the credential or its scope, and no `ShownOnce` row is keyed (2.4).
 - An outside write whose repeat makes a second effect commits its intent before dispatch, never dispatches it twice, answers `outcome_unknown` on a keyed row or after an unknown store commit, or records an unresolved state on its own row or job when it cannot tell, and resumes from committed state after a restart (2.3).
 - Each owner package declares its own codes, named `<area>_<condition>` with no app prefix, and imports neither `internal/wirespec` nor `internal/wire` (3.1).
 - Each row lists the owners it reaches, a store outage reaches the wire through `Owners`, every 429 and retryable 503 the app's own code answers has its default wait in its catalog entry, and the tests check `Retry-After` on every 429 and retryable 503 the rows can answer (3.2). The app has one catalog, built in one `NewCatalog` call (3.3).
 - Refusals are read with `DecodeEnvelope`, no client branches on `message`, a code that carries facts declares its detail type, and the web UI words each code itself (3.4, 3.5).
-- Each write states what a repeat can change (4.1) and is safe by shape unless 4.3 keys it, and a job start is keyed as its kind declares (4.2, 4.3). A save under a revision compares `Call.IfMatch` in its transaction and answers `stale_version` (4.2).
-- No client resends a write automatically beyond 10.2's one retry, and a "may have run" write is shown once (4.4).
+- Each write states what a repeat can change (4.1) and is safe by shape unless 4.3 keys it, and a job start is keyed as its kind declares (4.2, 4.3). A save under a revision compares `Call.IfMatch` in its transaction and answers `stale_version`, knows a repeat of the newest change by its `Attempt` and runs nothing for it, and gives a new tag each time it lands (4.2). A `DELETE` under `If-Match` names its `Gone` (4.2).
+- A client sends a write again by itself exactly as the operation's `x-resend` says, and a "may have run" write is shown once (4.4).
 - A start's client reads the job list, or the row that records the outcome, after an ambiguous answer (4.5).
 - access's rows keep their resend classes (4.6).
 - A further press on an object with an unresolved outside act answers `action_unresolved` (409) with `action_id` and `since` and sends nothing, and the web UI shows the act as in progress, never as an error (4.7).
@@ -529,13 +540,13 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - A surface whose wire an outside protocol fixes sits on the product listener behind the API's ingress controls, takes only its own credential, sets its two headers and pins its bad-credential answer (8.2).
 - Wire types are in `internal/wire`, owners and rows are assembled in `internal/wirespec`, a second table's types are in its own package, and every JSON member and query parameter is snake_case (9).
 - The CLI is hand-written and decodes errors with `DecodeEnvelope` (10.1).
-- A Go client of keyed writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and retries at most once before any answer.
+- A Go client that writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and stops sending again when the time of the operation's `x-resend` is over.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, on a table whose `ClientVersion` is set the CLI and other clients the app ships send their version in `Client-Version`, and an app with clients it does not ship never requires that header (10.3).
 - A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included, and no table serves an upgrade (11).
 - An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
-- The tests run `Contract` on each table and `Sentinels` in each owner package (13.3).
+- The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each `PUT` and `DELETE` row under `If-Match` (13.3).
 
 [std]: https://github.com/cplieger/access/blob/446302f/docs/app-security-standard.md
 [jobs]: https://github.com/cplieger/go/blob/dev/scheduler/docs/app-jobs.md
@@ -546,6 +557,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [rfc8174]: https://www.rfc-editor.org/rfc/rfc8174
 [rfc9110-safe]: https://www.rfc-editor.org/rfc/rfc9110#section-9.2.1
 [rfc9110-idem]: https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2
+[rfc9110-ifmatch]: https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1
 [rfc9110-ra]: https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3
 [rfc9110-409]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.10
 [rfc9110-412]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.13
@@ -575,6 +587,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [z229]: https://opensource.zalando.com/restful-api-guidelines/#229
 [z230]: https://opensource.zalando.com/restful-api-guidelines/#230
 [z231]: https://opensource.zalando.com/restful-api-guidelines/#231
+[gcsretry]: https://docs.cloud.google.com/storage/docs/retry-strategy
 [stripe]: https://docs.stripe.com/api/idempotent_requests
 [golayout]: https://go.dev/doc/modules/layout
 [jsonUnmarshal]: https://pkg.go.dev/encoding/json#Unmarshal
@@ -590,6 +603,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [Endpoint.Owners]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Owners
 [Endpoint.Codes]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Codes
 [Endpoint.IfMatch]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.IfMatch
+[Endpoint.Gone]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Gone
 [Endpoint.Keyed]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Keyed
 [Endpoint.Held]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.Held
 [Endpoint.ShownOnce]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Endpoint.ShownOnce
@@ -616,6 +630,8 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [Envelope]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Envelope
 [DecodeEnvelope]: https://pkg.go.dev/github.com/cplieger/go/httpwire#DecodeEnvelope
 [APIVersion]: https://pkg.go.dev/github.com/cplieger/go/httpwire#APIVersion
+[ResendOf]: https://pkg.go.dev/github.com/cplieger/go/httpwire#ResendOf
+[Attempt]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Attempt
 [PolicyOf]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PolicyOf
 [KeepAnswer]: https://pkg.go.dev/github.com/cplieger/go/httpwire#KeepAnswer
 [IdempotencyStore]: https://pkg.go.dev/github.com/cplieger/go/httpwire#IdempotencyStore
@@ -633,6 +649,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [WithClientFloor]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithClientFloor
 [WithHold]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithHold
 [Contract]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Contract
+[Resend]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Resend
 [Sentinels]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Sentinels
 [httpserverNew]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#New
 [ResolveClient]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#ResolveClient
