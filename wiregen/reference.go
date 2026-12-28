@@ -657,7 +657,11 @@ func (b *refBuilder) resend(op *refOp, m map[string]any, at string) error {
 	if err != nil {
 		return err
 	}
-	how := map[string]string{"key": "a client sends it again by itself, with the same key", "tag": "a client sends it again by itself, with the same tag", "never": "no client sends it again by itself"}[str(r, "by")]
+	how := map[string]string{
+		httpwire.ResendKey.String():   "a client sends it again by itself, with the same key",
+		httpwire.ResendTag.String():   "a client sends it again by itself, with the same tag",
+		httpwire.ResendNever.String(): "no client sends it again by itself",
+	}[str(r, "by")]
 	if how == "" {
 		return noRendering(str(r, "by"), at+"/x-resend/by")
 	}
