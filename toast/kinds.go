@@ -1,7 +1,6 @@
 package toast
 
 import (
-	"iter"
 	"slices"
 	"strconv"
 	"time"
@@ -88,17 +87,4 @@ func renderText(tpl string, facts map[string]any) string {
 		slots[name] = factText(v)
 	}
 	return words.Render(tpl, slots)
-}
-
-// drain collects an iterator inside its transaction, so the caller may
-// write while it walks the rows.
-func drain[R any](seq iter.Seq2[R, error]) ([]R, error) {
-	var out []R
-	for r, err := range seq {
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, nil
 }

@@ -1,5 +1,2 @@
+// Package toast stands for the engine.
 package toast
-
-import (
-	_ "github.com/cplieger/bolttable/v2"
-)

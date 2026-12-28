@@ -22,7 +22,9 @@ type Push struct {
 	Topic          string
 	Urgency        string
 	TTL            time.Duration
-	size           int // the payload's length in bytes as Send received it
+	// size is the payload's length in bytes as Send received it.
+	//deadset:ignore DS1301 -- This package's own tests read it, to see that a payload is cut to the push library's limit.
+	size int
 }
 
 // FakeSender records each push and answers from a script. Its zero value
@@ -33,8 +35,10 @@ type FakeSender struct {
 	lookup  func(endpoint string) string
 	answers []fakeAnswer
 	sent    []Push
-	keys    []string // the public keys of the senders built, one per key pair
-	sending func()   // what a test does while a push is on its way
+	// keys are the public keys of the senders built, one per key pair.
+	//deadset:ignore DS1301 -- This package's own tests read it, to see which key pair a sender was built over.
+	keys    []string
+	sending func() // what a test does while a push is on its way
 	mu      sync.Mutex
 }
 

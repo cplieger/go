@@ -178,7 +178,6 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 func TestErrorResponseKeys(t *testing.T) {
 	hosts, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
 	limited := httpserver.RateLimiter(1, time.Hour)(okHandler())
-	authLimited := httpserver.FailedAuthRateLimit(nil, "")(okHandler())
 	failures, err := httpserver.NewFailureLimiter(knellLimits)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +208,6 @@ func TestErrorResponseKeys(t *testing.T) {
 		}), 0, "", 400, "bad_request"},
 		{"LoopbackOnly", httpserver.LoopbackOnly()(okHandler()), 0, "", 403, "loopback_only"},
 		{"RateLimiter", limited, 1, "", 429, "rate_limited"},
-		{"FailedAuthRateLimit", authLimited, 10, "", 429, "too_many_auth_failures"},
 		{"FailureLimiter.Middleware", keyLimited, 10, "", 429, "too_many_auth_failures"},
 		{"HostPolicy", hosts.Middleware(nil)(okHandler()), 0, "evil.example", 403, "host_not_allowed"},
 		{"RouteTimeout", httpserver.RouteTimeout(slow, time.Millisecond, ""), 0, "", 503, "timeout"},

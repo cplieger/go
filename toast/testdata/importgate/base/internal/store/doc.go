@@ -1,5 +1,2 @@
+// Package store stands for toast's tables.
 package store
-
-import (
-	_ "github.com/cplieger/bolttable/v2"
-)

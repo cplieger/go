@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/urlform"
 )
 
@@ -15,11 +16,13 @@ import (
 // Config.WriteOf and its write-cap count from WriteCap.Mutates, after
 // refusing a write's method-changing redirect and an attempt outside
 // Config.Destinations (docs/write-cap.md). A sent attempt's time counts at its
-// body's end or its transport error. next and its client must not retry, the
+// body's end or its transport error. An [http.Transport] as next is watched, so
+// [httpclient.Unsent] can judge an attempt's error, and an attempt ended with a cause
+// of the context's own fails with ctx.Err(). next and its client must not retry, the
 // gate's hold being the retry policy: [http.Transport] resends on a failed
 // reused HTTP/1 connection and retries HTTP/2 streams (docs/actions.md).
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
-	return &gateTransport{g: g, next: next}
+	return &gateTransport{g: g, next: httpclient.WitnessSend(next)}
 }
 
 type gateTransport struct {
@@ -29,14 +32,14 @@ type gateTransport struct {
 
 func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	g := t.g
-	cfg := g.config()
 	seen := g.attemptsOf(r.Context())
+	cfg := g.config(seen)
 	// net/http sets r.Response only on a redirect it follows.
 	rewritten := r.Response != nil && r.Response.Request != nil && r.Method != r.Response.Request.Method
 	if seen != nil {
 		seen.arrive(rewritten)
 	}
-	a, err := g.admitRequest(r, &cfg, seen, rewritten)
+	a, err := g.admitRequest(r, cfg, seen, rewritten)
 	if err != nil {
 		if r.Body != nil {
 			_ = r.Body.Close()
@@ -74,13 +77,9 @@ func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewrit
 	if err := ended(); err != nil {
 		return nil, err
 	}
-	poolOf := cfg.PoolOf
-	if seen != nil {
-		poolOf = seen.poolOf
-	}
 	var at Attempt
-	if poolOf != nil {
-		at.Pool = poolOf(r)
+	if cfg.PoolOf != nil {
+		at.Pool = cfg.PoolOf(r)
 		if err := ended(); err != nil {
 			return nil, err
 		}
@@ -103,7 +102,7 @@ func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewrit
 		// Before the destination rule: when both match, the write before
 		// this redirect may have run, which only write_redirect says.
 		return nil, &RefusedError{Code: CodeWriteRedirect, Service: cfg.Service, Err: ErrWriteRedirect}
-	case !inside(destsOf(cfg, seen), r.URL):
+	case !inside(cfg.Destinations.list, r.URL):
 		// On a redirect net/http drops only its own credential headers, and
 		// only off the first host's domain: a key in the client's own header
 		// goes along.
@@ -111,15 +110,6 @@ func (g *Gate) admitRequest(r *http.Request, cfg *Config, seen *attempts, rewrit
 	}
 	counts := cfg.WriteCap != nil && mutates(cfg.WriteCap, r, at.Write, at.Known)
 	return g.admit(r.Context(), cfg, seen, at, counts, r.Method)
-}
-
-// destsOf is the Destinations an attempt is judged by: its call's, from the
-// Config the call was admitted under, else cfg's.
-func destsOf(cfg *Config, seen *attempts) []destination {
-	if seen != nil {
-		return seen.dests
-	}
-	return cfg.Destinations.list
 }
 
 // origin is u's scheme, host and port, an http or https scheme and the host
@@ -163,11 +153,16 @@ func (c *Config) mayWrite(r *http.Request) bool {
 	return write || !known
 }
 
-// config is the gate's Config now.
-func (g *Gate) config() Config {
+// config is the Config an attempt of seen is judged by: the one its call was admitted
+// under, since its client may have been replaced meanwhile, else the gate's now.
+func (g *Gate) config(seen *attempts) *Config {
+	if seen != nil {
+		return seen.cfg
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.cfg
+	cfg := g.cfg
+	return &cfg
 }
 
 // WithPriority marks a Background call to be served in Person order: a
