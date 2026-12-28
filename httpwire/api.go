@@ -480,9 +480,12 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	case aw.replaced == "" && aw.readOverCap():
 		a.failRow(aw, "httpwire: a row's producer read past its upload cap after its answer started")
 		return
-	case err != nil:
+	case err != nil && !aw.untouched():
 		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
 		return
+	case err != nil:
+		aw.restore()
+		a.writeError(aw, r, aw.ep, err)
 	}
 	aw.returned()
 	if !aw.complete() {
