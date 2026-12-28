@@ -46,6 +46,22 @@ A component containing neither reserved character (`:` and `\`) is emitted verba
 
 Calling `split` on a key `join` returned recovers the original parts, as long as `join` did not hash that set. A malformed escape, a backslash before an ordinary character or a trailing backslash, throws `MalformedKeyError` rather than being normalized. A digest, `sha256:` followed by 64 lowercase hex characters, throws `HashedKeyError`, because a hashed identity keeps no components to recover. Any other `sha256:`-prefixed key throws `MalformedKeyError`, because `join` never writes one. `split` does not check the size bound, so a key larger than `join` would hash still splits to its fields.
 
+### SHA-256 without waiting
+
+`@cplieger/keyenc/sha256` has the SHA-256 this package uses. Take it on a page that has no `crypto.subtle`, as over plain HTTP, or where you cannot wait for a digest:
+
+```ts
+import { sha256Hex, Sha256 } from "@cplieger/keyenc/sha256";
+
+const id = `sha256:${sha256Hex(bytes)}`;
+
+const digest = new Sha256();
+for (const part of parts) digest.update(part);
+const whole = digest.hex();
+```
+
+It hashes the bytes you give it and adds nothing between two of them, so put a length in front of each part when a list has to stay a list. Do not use it for a password or a signature, because its running time depends on the data.
+
 ## Full documentation
 
 The grammar, the nesting rule and the size bound are in [How keyenc encodes a key](https://github.com/cplieger/go/blob/main/keyenc/docs/how-it-works.md). The cross-language parity contract and the API table are in the [repository README](https://github.com/cplieger/go/tree/main/keyenc#readme).
