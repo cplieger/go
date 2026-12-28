@@ -23,15 +23,15 @@ type ChangeRow struct {
 	Fields []string
 }
 
-func note(ctx context.Context, tx *sqlitestore.Tx, who Actor, section string, fields []string) error {
-	if len(fields) == 0 { // an offer was turned down
+func note(ctx context.Context, tx *sqlitestore.Tx, who, section string, fields []string) error {
+	if len(fields) == 0 { // an offer was turned down, or only rows of the app were saved
 		return nil
 	}
 	list, err := json.Marshal(fields) // the key of a map can have a line break
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "insert into settings_changes(at, who, section, fields) values(?, ?, ?, ?)", now(), who.Name, section, string(list)); err != nil {
+	if _, err = tx.ExecContext(ctx, "insert into settings_changes(at, who, section, fields) values(?, ?, ?, ?)", now(), who, section, string(list)); err != nil {
 		return err
 	}
 	// Counted, not reckoned: after a restore the numbers have a gap.

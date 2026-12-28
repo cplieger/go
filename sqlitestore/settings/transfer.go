@@ -140,7 +140,7 @@ type Report struct {
 // same steps of all parts, else the error is [ErrOtherForm]. An
 // [errcode.FieldErrors] has the name of the section before each path. Secrets of
 // today stay where they were given for the same.
-func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who Actor, b []byte, take map[string]TakeRows) (Report, error) {
+func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who string, b []byte, take map[string]TakeRows) (Report, error) {
 	rep := Report{Unknown: map[string]int{}}
 	var here file
 	in, err := parse(b)
@@ -206,7 +206,7 @@ func parse(b []byte) (f file, err error) {
 	return f, nil
 }
 
-func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who Actor, d Definition, body []byte) error {
+func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who string, d Definition, body []byte) error {
 	a := d.about()
 	if a.local {
 		today, err := d.stored(ctx, tx)

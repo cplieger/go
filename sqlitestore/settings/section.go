@@ -56,11 +56,13 @@ type Stored[T any] struct {
 	// Local, when they differ. They have no effect. The next Set ends the offer,
 	// whether it takes them or not. Who may take them is for the app to say.
 	Offered *T
-	// Changed are the paths of the fields a Set or Change has changed. It is empty
-	// when nothing of the section had to be saved, also when a page sends the same
-	// save twice after a broken connection. Work that follows from the section
-	// hangs on it. What else the same button saves does not.
+	// Changed are the paths of the fields a Set or Change has changed. Work that
+	// follows from the section hangs on it. What else the same button saves does not.
 	Changed []string
+	// Repeated says that a page has sent this save once more after a broken
+	// connection. It was saved then with all that the app has saved beside it, and
+	// somebody can have changed that since: the app saves nothing now.
+	Repeated bool
 	// Invalid is what this version no longer takes of the stored value. Value has
 	// it all the same, but for a field that has another type now, which has its
 	// default.
@@ -71,7 +73,11 @@ type Stored[T any] struct {
 
 // Input is a section as a page sends it.
 type Input[T any] struct {
-	Tag   string
+	Tag string
+	// Mark is equal for two sendings of one save and for nothing else: a digest of who
+	// sends it and of all they send. It is stored, and a save can hold a password, so
+	// it is made with a key. Without one no save is known again.
+	Mark  string
 	Value T
 	// Secrets are the ones to change. One that is not named stays.
 	Secrets map[string]SecretChange
@@ -79,13 +85,13 @@ type Input[T any] struct {
 
 // row is a section as a row.
 type row struct {
-	body, tag, was, by, who string
-	at                      int64
-	offered                 sql.NullString
+	body, tag, was, mark, who string
+	at                        int64
+	offered                   sql.NullString
 }
 
 func (r row) put(ctx context.Context, tx *sqlitestore.Tx, name string) error {
-	_, err := tx.ExecContext(ctx, "insert into settings_sections values(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) on conflict do update set body=?2, tag=?3, was=?4, by=?5, who=?6, at=?7, offered=?8", name, r.body, r.tag, r.was, r.by, r.who, r.at, r.offered)
+	_, err := tx.ExecContext(ctx, "insert into settings_sections values(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) on conflict do update set body=?2, tag=?3, was=?4, mark=?5, who=?6, at=?7, offered=?8", name, r.body, r.tag, r.was, r.mark, r.who, r.at, r.offered)
 	return err
 }
 
@@ -93,9 +99,9 @@ func (s *Section[T]) about() about { return about{name: s.Name, local: s.Local, 
 
 func (s *Section[T]) stored(ctx context.Context, q sqlitestore.Queryer) (row, error) {
 	r, _, err := sqlitestore.One(ctx, q, func(rows *sql.Rows) (r row, err error) {
-		err = rows.Scan(&r.body, &r.tag, &r.was, &r.by, &r.who, &r.at, &r.offered)
+		err = rows.Scan(&r.body, &r.tag, &r.was, &r.mark, &r.who, &r.at, &r.offered)
 		return r, err
-	}, "select body, tag, was, by, who, at, offered from settings_sections where name = ?", s.Name)
+	}, "select body, tag, was, mark, who, at, offered from settings_sections where name = ?", s.Name)
 	return r, err
 }
 
@@ -169,10 +175,13 @@ func (s *Section[T]) check(v T) errcode.FieldErrors {
 }
 
 // Set puts the section into the app's save, which has to end well for it to be
-// saved. Its error is [ErrStale], with the stored section, when the tag is an old
-// one, or an [errcode.FieldErrors]. Whoever goes on after an error saves nothing
-// of the section.
-func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who Actor, in Input[T]) (Stored[T], error) {
+// saved. who stands in the history, such as a person's name. The error is [ErrStale],
+// with the stored section, when the tag is an old one, or an [errcode.FieldErrors].
+// Whoever goes on after an error saves nothing of the section.
+//
+// Every Set gives a new tag, also when nothing of the section is new: the app can save
+// rows of its own beside it, and the next page must not write over them unseen.
+func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in Input[T]) (Stored[T], error) {
 	r, err := s.stored(ctx, tx)
 	if err != nil {
 		return Stored[T]{}, err
@@ -180,6 +189,13 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who Actor, in 
 	old, err := s.read(ctx, tx, r)
 	if err != nil {
 		return old, err
+	}
+	if in.Tag != r.tag {
+		old.Repeated = in.Mark != "" && in.Mark == r.mark && in.Tag == r.was
+		if old.Repeated {
+			return old, nil
+		}
+		return old, ErrStale
 	}
 	diff, err := s.differences(old.Value, in.Value)
 	if err != nil {
@@ -189,21 +205,20 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who Actor, in 
 	if err != nil {
 		return old, err
 	}
-	if in.Tag != r.tag {
-		if in.Tag == r.was && r.tag != "" && who.By != "" && digest(who.By) == r.by && len(diff) == 0 && len(todo) == 0 {
-			return old, nil // sent twice
-		}
-		return old, ErrStale
-	}
 	if bad = append(s.refused(in.Value, old, diff), bad...); len(bad) > 0 {
 		return old, bad
 	}
-	return s.write(ctx, tx, who, r, old, in.Value, diff, todo)
+	next := row{tag: newTag(), was: r.tag, mark: in.Mark, who: who, at: now()}
+	if !anew(r, diff, todo) {
+		next.who, next.at = r.who, r.at
+	}
+	return s.write(ctx, tx, who, r, next, old, in.Value, diff, todo)
 }
 
 // Change changes one thing in the section as it is now, for a switch that saves
-// by itself: two people with two switches never get in each other's way.
-func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who Actor, do func(*T) error) (Stored[T], error) {
+// by itself: two people with two switches never get in each other's way. When it
+// changes nothing, the tag stays.
+func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error) (Stored[T], error) {
 	r, err := s.stored(ctx, tx)
 	if err != nil {
 		return Stored[T]{}, err
@@ -226,7 +241,7 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who Actor, 
 	if bad := s.refused(next, old, diff); len(bad) > 0 {
 		return old, bad
 	}
-	return s.write(ctx, tx, who, r, old, next, diff, nil)
+	return s.replace(ctx, tx, who, r, old, next, diff, nil)
 }
 
 // refused is what Check has against a value, but for what was wrong before and is
@@ -239,10 +254,21 @@ func (s *Section[T]) refused(v T, old Stored[T], diff []string) errcode.FieldErr
 	})
 }
 
-func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
-	if len(diff) == 0 && len(todo) == 0 && r.tag != "" && !r.offered.Valid { // there is nothing to save
+// anew says whether a save has anything for the section.
+func anew(r row, diff []string, todo []secretRow) bool {
+	return len(diff) > 0 || len(todo) > 0 || r.tag == "" || r.offered.Valid
+}
+
+// replace is for a save that no page has sent, so it needs no tag when it has nothing.
+func (s *Section[T]) replace(ctx context.Context, tx *sqlitestore.Tx, who string, r row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
+	if !anew(r, diff, todo) {
 		return old, nil
 	}
+	return s.write(ctx, tx, who, r, row{tag: newTag(), was: r.tag, who: who, at: now()}, old, v, diff, todo)
+}
+
+// write puts v into next and saves that in the place of r.
+func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who string, r, next row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
 	if at := s.openText(v); at != "" {
 		return old, s.errOpen(at)
 	}
@@ -255,7 +281,7 @@ func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r
 	if err != nil {
 		return old, err
 	}
-	next := row{body: string(body), tag: newTag(), was: r.tag, by: digest(who.By), who: who.Name, at: now()}
+	next.body = string(body)
 	diff, err = s.put(ctx, tx, who, r, next, old.Secrets, diff, todo)
 	if err != nil {
 		return old, err
@@ -273,7 +299,7 @@ func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who Actor, r
 
 // put writes a section with its secrets and its line in the history, and returns
 // all that has changed.
-func (s *Section[T]) put(ctx context.Context, tx *sqlitestore.Tx, who Actor, before, next row, have map[string]SecretState, diff []string, todo []secretRow) ([]string, error) {
+func (s *Section[T]) put(ctx context.Context, tx *sqlitestore.Tx, who string, before, next row, have map[string]SecretState, diff []string, todo []secretRow) ([]string, error) {
 	err := next.put(ctx, tx, s.Name)
 	for _, c := range todo {
 		if err == nil {
@@ -358,7 +384,7 @@ type taken struct {
 
 // take puts the body of an exported section in the place of the stored one. A
 // secret that was given for something else has to be given again.
-func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who Actor, body []byte) (t taken, err error) {
+func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte) (t taken, err error) {
 	v, bad, err := s.decode(string(body))
 	if err != nil {
 		return t, err
@@ -395,7 +421,7 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who Actor, bo
 			t.again = append(t.again, s.Name+"."+x.Name)
 		}
 	}
-	_, err = s.write(ctx, tx, who, r, old, v, diff, todo)
+	_, err = s.replace(ctx, tx, who, r, old, v, diff, todo)
 	return t, err
 }
 
