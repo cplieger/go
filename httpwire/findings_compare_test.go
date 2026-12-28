@@ -37,7 +37,16 @@ type (
 		Network *network               `json:"network,omitempty"`
 		Config  any                    `json:"config,omitempty"`
 		Volumes map[string]volume      `json:"volumes,omitempty"`
-		Limits  map[string]int         `json:"limits,omitempty"`
+		Limits  map[meter]int          `json:"limits,omitempty"`
+		Quotas  httpwire.Null[quotas]  `json:"quotas"`
+		Tokens  []httpwire.Secret      `json:"tokens,omitempty"`
+		Shelves map[string][]volume    `json:"shelves,omitempty"`
+		*Tuning
+	}
+	meter  string
+	quotas map[meter]int
+	Tuning struct {
+		Speed int `json:"speed"`
 	}
 	network struct {
 		Isolated bool `json:"isolated"`
@@ -49,6 +58,8 @@ type (
 )
 
 func (groups) Set() bool { return true }
+
+func (meter) Values() []string { return []string{"cpu", "disk"} }
 
 func relayWith(key string) httpwire.Null[relay] {
 	return httpwire.Null[relay]{V: relay{Host: "r", Key: httpwire.NewSecret(key)}, Valid: true}
@@ -79,6 +90,8 @@ func TestWhatCountsAsChanged(t *testing.T) {
 		"every repository, as before":         {server{}, server{}, "repos", false},
 		"none, made and never made":           {server{Repos: reposOf()}, server{Repos: reposOf([]label{}...)}, "repos", false},
 		"a list behind a pointer, left out":   {server{Only: &[]label{}}, server{}, "only", true},
+		"every quota in place of none":        {server{Quotas: httpwire.Null[quotas]{Valid: true}}, server{}, "quotas", true},
+		"what an embedded pointer brings":     {server{}, server{Tuning: &Tuning{}}, "speed", true},
 		"a value of any form":                 {server{Config: map[string]any{"port": 1}}, server{Config: map[string]any{"port": 2}}, "config.prot", true},
 		"the same value of any form":          {server{Config: map[string]any{"port": 1}}, server{Config: map[string]any{"port": 1}}, "config.port", false},
 		"what stands behind a pointer":        {server{Network: &network{MTU: 1}}, server{Network: &network{MTU: 2}}, "network.mtu", true},
@@ -94,8 +107,8 @@ func TestWhatCountsAsChanged(t *testing.T) {
 	}
 }
 
-// Whatever key a person chose for an entry, the rule names it in brackets, and
-// the answer names it where it can.
+// A key that a person chose can be read as any path, and may be a secret in the
+// wrong place. So the answer names the map, whatever the key is.
 func TestAFindingOnAnEntryOfAMap(t *testing.T) {
 	sized := func(f *httpwire.Findings, s server) {
 		for key, v := range s.Volumes {
@@ -103,47 +116,30 @@ func TestAFindingOnAnEntryOfAMap(t *testing.T) {
 				f.Refuse("volumes["+key+"].size", "over_host", "volumes["+key+"].size")
 			}
 		}
-		for key := range s.Limits {
-			f.Close("limits["+key+"]", 0, "needs_a_list")
-		}
-	}
-	for key, at := range map[string]string{
-		"data":                   "volumes[data].size",
-		"/config":                "volumes",
-		"app.kubernetes.io/name": "volumes",
-		"":                       "volumes",
-		"a]b":                    "volumes",
-		"a].b":                   "volumes",
-		"a[b":                    "volumes",
-		"#3":                     "volumes",
-		strings.Repeat("k", 200): "volumes",
-	} {
-		sent := server{Volumes: map[string]volume{key: {10}}}
-		f := httpwire.FindingsOf(t.Context(), nil, sent, sized)
-		if got := fields(t, f.Refusal()); !reflect.DeepEqual(got, map[string]errcode.Code{at: "over_host"}) {
-			t.Errorf("the key %q: refused %v, want %s", key, got, at)
-		}
-		stored := server{Volumes: map[string]volume{key: {10}}}
-		sent.Name = "another"
-		if got := fields(t, httpwire.FindingsOf(t.Context(), &stored, sent, sized).Refusal()); got != nil {
-			t.Errorf("the key %q, as it was stored: refused %v", key, got)
-		}
-		for _, size := range []int{0, 1} {
-			got := fields(t, httpwire.FindingsOf(t.Context(), nil, server{Limits: map[string]int{key: size}}, sized).Refusal())
-			if len(got) != 1-size {
-				t.Errorf("the key %q with %d, where 0 is closed: refused %v", key, size, got)
+		for key, all := range s.Shelves {
+			for range all {
+				f.Refuse("shelves["+key+"][0].size", "over_host", "shelves["+key+"]")
 			}
 		}
 	}
-}
-
-// Such a path can be read in two ways, and neither leads to what was sent.
-func TestACloseThatNobodyFinds(t *testing.T) {
-	f := httpwire.FindingsOf(t.Context(), nil, server{Volumes: map[string]volume{"a": {0}}}, func(f *httpwire.Findings, _ server) {
-		f.Close("volumes[a].sizes[/b]", volume{}, "over_host")
+	for _, key := range []string{"data", "/config", "app.kubernetes.io/name", "", "a]b", "a].b", "a[b", "a][b", "123].b", "#3", strings.Repeat("k", 200)} {
+		for at, sent := range map[string]server{"volumes": {Volumes: map[string]volume{key: {10}}}, "shelves": {Shelves: map[string][]volume{key: {{10}}}}} {
+			stored := sent
+			if got := fields(t, httpwire.FindingsOf(t.Context(), nil, sent, sized).Refusal()); !reflect.DeepEqual(got, map[string]errcode.Code{at: "over_host"}) {
+				t.Errorf("the key %q: refused %v, want %s", key, got, at)
+			}
+			sent.Name = "another"
+			if got := fields(t, httpwire.FindingsOf(t.Context(), &stored, sent, sized).Refusal()); got != nil {
+				t.Errorf("the key %q, as it was stored: refused %v", key, got)
+			}
+		}
+	}
+	f := httpwire.FindingsOf(t.Context(), nil, server{Limits: map[meter]int{"cpu": 0}}, func(f *httpwire.Findings, _ server) {
+		f.Close("limits[cpu]", 0, "over_host")
+		f.Refuse("config.port", "over_host")
 	})
-	if got := fields(t, f.Refusal()); got["volumes"] != "over_host" {
-		t.Errorf("refused %v, want volumes", got)
+	if got := fields(t, f.Refusal()); !reflect.DeepEqual(got, map[string]errcode.Code{"limits[cpu]": "over_host", "config": "over_host"}) {
+		t.Errorf("a key of the app and a value of any form: refused %v", got)
 	}
 }
 
@@ -168,8 +164,11 @@ func TestACloseThatClosesNothing(t *testing.T) {
 		"a text for a number":  func(f *httpwire.Findings, _ server) { f.Close("limits[cpu]", "8", "over_host") },
 		"a text for an object": func(f *httpwire.Findings, _ server) { f.Close("mirrors", "a", "over_host") },
 		"a secret":             func(f *httpwire.Findings, _ server) { f.Close("mirrors[0].key", "a", "over_host") },
+		"one in a list":        func(f *httpwire.Findings, _ server) { f.Close("tokens", "a", "over_host") },
+		"what holds one":       func(f *httpwire.Findings, _ server) { f.Close("mirrors", mirror{}, "over_host") },
+		"an entry of a map":    func(f *httpwire.Findings, _ server) { f.Close("volumes[a]", volume{}, "over_host") },
 	} {
-		sent := server{Mirrors: []mirror{{Address: "a", Key: httpwire.NewSecret("a")}}, Limits: map[string]int{"cpu": 8}}
+		sent := server{Mirrors: []mirror{{Address: "a", Key: httpwire.NewSecret("a")}}, Limits: map[meter]int{"cpu": 8}}
 		if err := httpwire.FindingsOf(t.Context(), nil, sent, rule).Refusal(); err == nil || fieldsHeld(err) {
 			t.Errorf("%s: %v, want the request to fail", name, err)
 		}
@@ -182,10 +181,10 @@ func TestALogOfAMistakeHoldsNoKey(t *testing.T) {
 	old := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(old) })
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	for _, at := range []string{"nothing[hunter2]", "nothing[a].hunter2]", "mirrors[0].nothing[hunter2", "mirrors[1].street"} {
+	for _, at := range []string{"nothing[hunter2]", "volumes.hunter2", "mirrors[0].nothing[hunter2", "mirrors[1].street"} {
 		_ = httpwire.FindingsOf(t.Context(), nil, server{}, func(f *httpwire.Findings, _ server) { f.Refuse(at, "over_host") })
 	}
-	if s := log.String(); strings.Contains(s, "hunter2") || !strings.Contains(s, "mirrors[1].street") || strings.Count(s, "\n") != 4 {
+	if s := log.String(); strings.Contains(s, "hunter2") || !strings.Contains(s, "code=over_host below=mirrors[1]") || strings.Count(s, "\n") != 4 {
 		t.Errorf("the log holds %s", s)
 	}
 }
@@ -193,17 +192,22 @@ func TestALogOfAMistakeHoldsNoKey(t *testing.T) {
 type (
 	source struct {
 		Kind   label           `json:"kind"`
-		Config json.RawMessage `json:"config"`
+		Config json.RawMessage `json:"config,omitempty"`
+		Limit  json.RawMessage `json:"limit,omitempty"`
+		Rate   json.RawMessage `json:"rate,omitempty"`
 	}
 	gitSource struct {
 		Config struct {
 			Host label `json:"host"`
 		} `json:"config"`
+		Limit int `json:"limit,string"`
 	}
 	fileSource struct {
 		Config struct {
 			Folder label `json:"folder"`
 		} `json:"config"`
+		Limit int     `json:"limit"`
+		Rate  float64 `json:"rate"`
 	}
 	holder struct {
 		Source source `json:"source"`
@@ -227,7 +231,7 @@ func (leaky) Cases() (tag string, cases map[string]reflect.Type) {
 
 func TestAFindingInACaseOfAUnion(t *testing.T) {
 	git := func(host string) holder {
-		return holder{source{"git", json.RawMessage(`{"host": "` + host + `"}`)}}
+		return holder{source{Kind: "git", Config: json.RawMessage(`{"host": "` + host + `"}`)}}
 	}
 	rule := func(f *httpwire.Findings, _ holder) {
 		f.Refuse("source.config.host", "over_host", "source.config.host")
@@ -240,6 +244,19 @@ func TestAFindingInACaseOfAUnion(t *testing.T) {
 	}
 	if err := httpwire.FindingsOf(t.Context(), &stored, git("a"), rule).Refusal(); err != nil {
 		t.Errorf("as it was stored: %v", err)
+	}
+	// Each case has limit in a form of its own.
+	for kind, sent := range map[string]string{"git": `"3"`, "file": `3`} {
+		s := holder{source{Kind: label(kind), Limit: json.RawMessage(sent)}}
+		f := httpwire.FindingsOf(t.Context(), nil, s, func(f *httpwire.Findings, _ holder) { f.Close("source.limit", 3, "over_host") })
+		c, err := f.Answer()
+		if at := c.Fields["source.limit"]; err != nil || at.Code != "over_host" || string(at.Closed[0].Value) != sent {
+			t.Errorf("%s: %+v, %v, want 3 closed as the case writes it", kind, at, err)
+		}
+	}
+	slow, same := holder{source{Kind: "file", Rate: json.RawMessage(`1.0`)}}, holder{source{Kind: "file", Rate: json.RawMessage(`1`)}}
+	if err := httpwire.FindingsOf(t.Context(), &slow, same, func(f *httpwire.Findings, _ holder) { f.Refuse("source.rate", "over_host", "source.rate") }).Refusal(); err != nil {
+		t.Errorf("one number in two spellings: %v", err)
 	}
 }
 

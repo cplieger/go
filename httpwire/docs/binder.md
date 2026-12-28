@@ -280,9 +280,9 @@ return found.Answer() // the check
 - **The check finds the thing as the save does.** It asks whether this caller may change it and returns the same refusal when they may not. What belongs to no field, such as "no more than 20 machines", both handlers return before the rule runs.
 - **The check asks for no step-up.** Call `RequirePerson` in the save alone, after the thing is found.
 - **The rule asks nobody.** It gets what it needs, and a check stays quick. Whether another service answers is a call of its own.
-- `Close` closes one value of a field, or one entry of a list. Where it was sent, the field is refused with the same code. Close only what this caller could choose from, because the answer names it. A value that the field cannot have, such as a text for a number, fails the request.
+- `Close` closes one value of a field, or one entry of a list. Where it was sent, the field is refused with the same code. Close only what this caller could choose from, because the answer names it. A value that the field cannot have, such as a text for a number, fails the request, and so does one that would name a secret.
 - `Refuse` refuses what stands in a field, `RefuseRange` does so for a value outside of a limit and says the limit, and `Warn` stops nobody. The codes of `Close` and `Refuse` are codes of the row, those of `Warn` stand in the row's `Warns`.
-- A field is named as a refused save names it: `sites[2].address` for an entry of a list, `volumes[data].size` for one of a map. Put the key in the brackets as it is. A path cannot hold every key, `/config` for example, and such an entry is answered at its map.
+- A field is named as a refused save names it, such as `sites[2].address`. What a rule says of an entry of a map is answered at the map, because the key is the sender's own text. Only where the app knows the keys, as numbers or by a `Values` method, the entry keeps its name (`limits[cpu]`). Take a list where each row of a form needs an answer of its own. A finding below a value of any form (`any`) is answered at that value.
 - An adapter brings a check with its row: the adapter's `Bindings` hold the `BindCheck` too.
 
 ### What was wrong before a rule came

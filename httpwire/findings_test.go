@@ -171,9 +171,9 @@ func TestAMistakeOfARuleFailsTheRequest(t *testing.T) {
 			}
 		})
 	}
-	for _, at := range []string{"sites[12].port", "labels[x.y]", "extra[X-App]", "sites"} {
+	for at, want := range map[string]string{"sites[12].port": "sites[12].port", "labels[x.y]": "labels", "extra[X-App]": "extra", "sites": "sites"} {
 		f := httpwire.FindingsOf(t.Context(), nil, machine{}, func(f *httpwire.Findings, _ machine) { f.Refuse(at, "required") })
-		if got := fields(t, f.Refusal()); got[at] != "required" {
+		if got := fields(t, f.Refusal()); got[want] != "required" {
 			t.Errorf("Refuse(%q) gives %v", at, got)
 		}
 	}
@@ -387,17 +387,12 @@ func TestOddFieldsOfARule(t *testing.T) {
 			t.Errorf("%s: refused %v, want %q", name, got, tc.at)
 		}
 	}
-	// No limits and an empty list of them are two things to a rule.
-	f := httpwire.FindingsOf(t.Context(), &odd{}, odd{Limits: map[string]int{}}, func(f *httpwire.Findings, o odd) { f.Refuse("limits", "over_host", "limits") })
-	if got := fields(t, f.Refusal()); len(got) != 0 {
-		t.Errorf("limits left out where they are empty: %v, want them unchanged", got)
-	}
 	type kept struct {
 		Limits map[string]int `json:"limits"`
 	}
-	g := httpwire.FindingsOf(t.Context(), &kept{}, kept{Limits: map[string]int{}}, func(f *httpwire.Findings, _ kept) { f.Refuse("limits", "over_host", "limits") })
-	if got := fields(t, g.Refusal()); got["limits"] != "over_host" {
-		t.Errorf("an empty map in place of none: %v, want it refused", got)
+	f := httpwire.FindingsOf(t.Context(), &kept{}, kept{Limits: map[string]int{}}, func(f *httpwire.Findings, _ kept) { f.Refuse("limits", "over_host", "limits") })
+	if got := fields(t, f.Refusal()); len(got) != 0 {
+		t.Errorf("an empty map where none was made: %v, want it unchanged", got)
 	}
 	if err := httpwire.FindingsOf(t.Context(), nil, odd{}, func(f *httpwire.Findings, _ odd) { f.Refuse("slots[1].port", "over_host") }).Refusal(); err == nil || fieldsHeld(err) {
 		t.Errorf("an entry past the end of an array: %v, want the request to fail", err)

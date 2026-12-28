@@ -92,9 +92,9 @@ type closing struct {
 	finding
 }
 
-// comparedAs writes a list that was never made as an empty one, since a type
-// that holds no pointer to it means the same by both.
-var comparedAs = jsonv2.JoinOptions(answerOptions, jsonv2.FormatNilSliceAsNull(false))
+// comparedAs writes a list or a map that was never made as an empty one, since
+// a type that holds no pointer to it means the same by both.
+var comparedAs = jsonv2.JoinOptions(answerOptions, jsonv2.FormatNilSliceAsNull(false), jsonv2.FormatNilMapAsNull(false))
 
 // FindingsOf runs rule on sent, what a request asks to save. stored is what
 // is stored now, nil for something new. rule is a plain function that asks
@@ -120,7 +120,7 @@ func FindingsOf[T any](ctx context.Context, stored *T, sent T, rule func(*Findin
 	}
 	f.sent, f.stored = whole(f.sent, f.types[0], false), whole(f.stored, f.types[0], true)
 	if err != nil {
-		f.mistake("a value of a rule cannot be written as JSON", "error_type", errType(err))
+		f.mistake("a value of a rule cannot be written as JSON", "", "error_type", errType(err))
 		return f
 	}
 	rule(f, sent)
@@ -170,11 +170,35 @@ func wholeMembers(in map[string]any, t reflect.Type, stored bool) {
 		return
 	}
 	for name, m := range membersOf(t, in) {
-		if _, there := in[name]; !there {
-			_, in[name], _ = memberPlace(m).asSent(reflect.Zero(m.t).Interface())
+		x, there := in[name]
+		switch {
+		case there:
+			x = readAs(x, jsonMembers(t)[name].t, m.t)
+		case m.Omittable:
+			_, x, _ = memberPlace(m).asSent(reflect.Zero(m.t).Interface())
+		default:
+			// It stands behind an embedded pointer that is nil.
+			continue
 		}
-		in[name] = whole(in[name], m.t, stored)
+		in[name] = whole(x, m.t, stored)
 	}
+}
+
+// readAs is x, which a union holds in a member of type own, as its case has it
+// in one of type t: held as raw JSON, one value can be written in two ways.
+func readAs(x any, own, t reflect.Type) any {
+	if own == t {
+		return x
+	}
+	b, err := json.Marshal(x)
+	v := reflect.New(t)
+	if err != nil || json.Unmarshal(b, v.Interface()) != nil {
+		return x
+	}
+	if y, err := plainOf(v.Elem().Interface()); err == nil {
+		return y
+	}
+	return x
 }
 
 // membersOf is the members of struct t, and those of the case that in, a value
@@ -201,14 +225,17 @@ func plainJSON(b []byte) (v any, err error) {
 	return v, err
 }
 
-func (f *Findings) mistake(msg string, args ...any) {
-	f.wrong = cmp.Or(f.wrong, fmt.Sprint(append([]any{msg + ": "}, args...)...))
+// mistake fails the request. path is for a test alone, since it can hold the
+// text of the sender.
+func (f *Findings) mistake(msg, path string, args ...any) {
+	f.wrong = cmp.Or(f.wrong, strings.TrimSpace(msg+" "+path))
 	f.log("httpwire: a rule cannot be used, and its request fails: "+msg, args...)
 }
 
 // Refuse refuses what stands in field, a path of the body as a refused save
-// names it. An entry of a map is its key in brackets, whatever the key is: one
-// that no path can hold, such as /config, is answered at the map.
+// names it. What it says of an entry of a map is answered at the map, but where
+// the app knows the keys, as numbers or by their Values: any other key is the
+// sender's own text. So is a finding below a value of any form.
 //
 // restsOn names every field the finding rests on, field itself among them
 // where it does. When none of them has changed since the thing was stored,
@@ -229,7 +256,7 @@ func (f *Findings) RefuseRange(field string, limit errcode.Range, restsOn ...str
 	switch {
 	case !ok:
 	case !limit.Valid():
-		f.mistake("it refuses with a limit that no answer can carry", "field", shape(field))
+		f.mistake("it refuses with a limit that no answer can carry", field, "field", of.at)
 	default:
 		of.limit = &limit
 		f.found = append(f.found, of)
@@ -241,29 +268,26 @@ func (f *Findings) RefuseRange(field string, limit errcode.Range, restsOn ...str
 // does. Close only what this caller could choose from, since the answer
 // names it.
 func (f *Findings) Close(field string, value any, code errcode.Code, restsOn ...string) {
-	of, steps, ok := f.finding(code, field, restsOn)
+	of, at, ok := f.finding(code, field, restsOn)
 	if !ok {
 		return
 	}
-	at, _ := placeIn(f.types[0], steps)
 	b, shut, err := at.asSent(value)
 	switch {
 	case err != nil:
-		f.mistake("a closed value cannot be written as JSON", "field", shape(field), "error_type", errType(err))
+		f.mistake("a closed value cannot be written as JSON", field, "field", of.at, "error_type", errType(err))
+		return
+	case of.at != field:
+		f.mistake("it closes a value where no answer can name it, which Refuse can refuse", field, "field", of.at)
 		return
 	case !at.takes(value):
-		f.mistake("it closes a value that the field cannot have", "field", shape(field))
+		f.mistake("it closes a value that the field cannot have", field, "field", of.at)
 		return
 	}
-	if of.at == field {
-		f.closed = append(f.closed, closing{b, of})
-	}
-	sent, there := valueAt(f.sent, steps)
+	f.closed = append(f.closed, closing{b, of})
+	sent, there := valueAt(f.sent, stepsOf(field))
 	entries, _ := sent.([]any)
-	// Where a key holds brackets itself, a path can be read in two ways, so what
-	// is not found may still have been sent.
-	unsure := !there && of.at != field && strings.Count(field[len(of.at):], "[") > 1
-	if unsure || there && reflect.DeepEqual(sent, shut) || slices.ContainsFunc(entries, func(e any) bool { return reflect.DeepEqual(e, shut) }) {
+	if there && reflect.DeepEqual(sent, shut) || slices.ContainsFunc(entries, func(e any) bool { return reflect.DeepEqual(e, shut) }) {
 		f.found = append(f.found, of)
 	}
 }
@@ -272,83 +296,54 @@ func (f *Findings) Close(field string, value any, code errcode.Code, restsOn ...
 // Warns.
 func (f *Findings) Warn(code errcode.Code) {
 	if f.ep != nil && !slices.Contains(f.ep.Warns, code) {
-		f.mistake("it warns with a code outside the row's Warns", "code_bytes", len(code))
+		f.mistake("it warns with a code outside the row's Warns", string(code), "code_bytes", len(code))
 		return
 	}
 	f.warns = append(f.warns, code)
 }
 
-// finding is what a rule says of field, and the steps to it. ok is false where
+// finding is what a rule says of field, and what stands there. ok is false where
 // it cannot be answered: its code is none of the row's own or of errcode's, or a
 // field is none of the body. A finding left out would show an open form for a
 // save that is refused.
-func (f *Findings) finding(code errcode.Code, field string, restsOn []string) (of finding, steps []step, ok bool) {
+func (f *Findings) finding(code errcode.Code, field string, restsOn []string) (of finding, p place, ok bool) {
 	if f.ep != nil && !slices.Contains(FieldCodes(), code) && !slices.Contains(ownCodes(f.ep), code) {
-		f.mistake("it refuses with a code that is none of the row's own", "field", shape(field))
-		return of, nil, false
+		f.mistake("it refuses with a code that is none of the row's own", string(code), "code_bytes", len(code))
+		return of, p, false
 	}
 	of = finding{code: code, restOn: slices.Clone(restsOn)}
 	for i, path := range append([]string{field}, restsOn...) {
 		at, to, ok := f.named(path)
 		switch {
 		case !ok:
-			f.mistake("it names a field the body does not have", "field", shape(path))
-			return of, nil, false
+			f.mistake("it names a field the body does not have", path, "code", code, "below", at)
+			return of, p, false
 		case i == 0:
-			of.at, steps = at, to
+			of.at, p = at, to
 		default:
 			of.restOn[i-1] = at
 		}
 	}
-	return of, steps, true
+	return of, p, true
 }
 
-// named is path as an answer can name it, and the steps it says. Where the key
-// of an entry is one that no path can hold, that is the entry's map, by which
-// the binder names it too.
-func (f *Findings) named(path string) (at string, steps []step, ok bool) {
-	at, steps = path, stepsOf(path)
-	for strings.Contains(at, "[#") || !(errcode.Field{Path: at, Code: errcode.FieldRequired}).Valid() || !f.leads(steps) {
-		i := strings.LastIndexByte(at, '[')
-		if i < 0 {
-			return "", nil, false
+// named is path as far as the types of the body know it, and what stands there.
+// It ends where the text of the sender begins, which can hold a dot or a bracket
+// of its own, or a secret in the wrong place. ok is false where a type knows no
+// such field.
+func (f *Findings) named(path string) (at string, p place, ok bool) {
+	steps := stepsOf(path)
+	for i, t := range f.types {
+		to, leads := placeIn(t, f.sent, steps)
+		if i == 0 {
+			at, p, ok = "", to, true
+			if to.depth > 0 {
+				at = path[:steps[to.depth-1].end]
+			}
 		}
-		at = at[:i]
-		steps = stepsOf(at)
+		ok = ok && leads
 	}
-	if at == path {
-		return at, steps, true
-	}
-	p, _ := placeIn(f.types[0], steps)
-	end := strings.LastIndexByte(path, ']')
-	if t, _ := through(p.t, jsonshape.SideWrite); t.Kind() != reflect.Map || end < len(at) {
-		return "", nil, false
-	}
-	steps = append(append(steps, step{path[len(at)+1 : end], true}), stepsOf(strings.TrimPrefix(path[end+1:], "."))...)
-	return at, steps, f.leads(steps)
-}
-
-// leads reports whether steps lead to a field of the rule's value and of the
-// row's Request.
-func (f *Findings) leads(steps []step) bool {
-	return !slices.ContainsFunc(f.types, func(t reflect.Type) bool { _, ok := placeIn(t, steps); return !ok })
-}
-
-// shape is path for a log line, up to the first entry of a map, whose key is the
-// sender's own text and may be a secret in the wrong place.
-func shape(path string) string {
-	for at := 0; ; {
-		i := strings.IndexByte(path[at:], '[')
-		if i < 0 {
-			return path
-		}
-		at += i + 1
-		n := max(strings.IndexByte(path[at:], ']'), 0)
-		if _, err := strconv.ParseUint(path[at:at+n], 10, 31); err != nil {
-			return path[:at] + "]"
-		}
-		at += n
-	}
+	return at, p, ok && errcode.Field{Path: at, Code: errcode.FieldRequired}.Valid()
 }
 
 // judged is the findings that stand, the first of each field, and those that
@@ -370,11 +365,10 @@ func (f *Findings) judged() (stand []finding, warn []CheckedWarning) {
 }
 
 // faulty reports whether of speaks of a field whose value the types refused,
-// or rests on one, which the rule got as empty. For an entry named by its
-// place, #3, it got the whole map so.
+// or rests on one, which the rule got as empty.
 func (f *Findings) faulty(of finding) bool {
 	return slices.ContainsFunc(f.faults, func(x errcode.Field) bool {
-		at, _, _ := strings.Cut(x.Path, "[#")
+		at, _, _ := f.named(x.Path)
 		return within(of.at, at) || slices.ContainsFunc(of.restOn, func(r string) bool { return within(r, at) || within(at, r) })
 	})
 }
@@ -386,13 +380,10 @@ func within(at, outer string) bool {
 }
 
 // before reports whether nothing of rests on has changed. A list or a map
-// counts as one value, so what rests on an entry rests on all of them, and so
-// does a value of any form.
+// counts as one value, so what rests on an entry rests on all of them.
 func (f *Findings) before(of finding) bool {
 	return !f.isNew && len(of.restOn) > 0 && !slices.ContainsFunc(of.restOn, func(at string) bool {
 		steps := stepsOf(at)
-		p, _ := placeIn(f.types[0], steps)
-		steps = steps[:p.depth]
 		if i := slices.IndexFunc(steps, func(s step) bool { return s.entry }); i >= 0 {
 			steps = steps[:i]
 		}
@@ -447,28 +438,33 @@ func (f *Findings) Answer() (Checked, error) {
 }
 
 // step is one step of a field's path: a member, or an entry of a list or a
-// map.
+// map, and where it ends in the path.
 type step struct {
 	name  string
+	end   int
 	entry bool
 }
 
 // stepsOf reads path in errcode's grammar. A path that is none has steps no
 // type follows.
 func stepsOf(path string) (all []step) {
-	for path != "" {
-		if path[0] == '[' {
-			name, rest, _ := strings.Cut(path[1:], "]")
-			all = append(all, step{name, true})
-			path = strings.TrimPrefix(rest, ".")
-			continue
+	for at := 0; at < len(path); {
+		s := step{entry: path[at] == '['}
+		if s.entry {
+			s.name, _, _ = strings.Cut(path[at+1:], "]")
+			s.end = min(at+len(s.name)+2, len(path))
+		} else {
+			s.name = path[at:]
+			if n := strings.IndexAny(s.name, ".["); n >= 0 {
+				s.name = s.name[:n]
+			}
+			s.end = at + len(s.name)
 		}
-		end := strings.IndexAny(path, ".[")
-		if end < 0 {
-			return append(all, step{name: path})
+		all = append(all, s)
+		at = s.end
+		if at < len(path) && path[at] == '.' {
+			at++
 		}
-		all = append(all, step{name: path[:end]})
-		path = strings.TrimPrefix(path[end:], ".")
 	}
 	return all
 }
@@ -477,7 +473,7 @@ func stepsOf(path string) (all []step) {
 // its member writes it inside a string.
 type place struct {
 	t      reflect.Type
-	depth  int // how many steps the types know, the rest being below a value of any form
+	depth  int // how many steps lead there, fewer than all where the types end
 	quoted bool
 }
 
@@ -500,57 +496,79 @@ func (p place) asSent(v any) (b json.RawMessage, plain any, err error) {
 }
 
 // takes reports whether v can be a value of p, or an entry of the list there.
-// A secret has none that an answer may name.
+// Where a secret stands, none is one that an answer may name.
 func (p place) takes(v any) bool {
 	b, err := jsonv2.Marshal(v, answerOptions)
 	fits := func(t reflect.Type) bool {
 		return t != nil && json.Unmarshal(b, reflect.New(t).Interface()) == nil
 	}
 	t, _ := through(p.t, jsonshape.SideWrite)
-	return err == nil && !IsSecret(t) && (fits(p.t) || fits(elemOf(t)))
+	return err == nil && !holdsSecret(t) && (fits(p.t) || fits(elemOf(t)))
 }
 
-// placeIn is where steps lead to in a t, false where t has no such field.
-// Below a value of any form every step leads somewhere. An entry of a set has
-// no place, since the binder sorts it.
-func placeIn(t reflect.Type, steps []step) (p place, ok bool) {
+// placeIn is where steps lead to in v, a t, and false where t has no such
+// field. They end early at a value of any form and at a map whose keys the app
+// does not know. An entry of a set has no place, since the binder sorts it.
+func placeIn(t reflect.Type, v any, steps []step) (p place, ok bool) {
 	if len(steps) == 0 {
 		return place{t: t}, true
 	}
-	t, _ = through(t, jsonshape.SideWrite)
-	if t.Kind() == reflect.Interface || t == rawMessageType {
+	to, _ := through(t, jsonshape.SideWrite)
+	s := steps[0]
+	if to.Kind() == reflect.Interface || to == rawMessageType || to.Kind() == reflect.Map && s.entry && !known(to.Key(), s.name) {
 		return place{t: t}, true
 	}
-	t = reachable(t, jsonshape.SideWrite)
-	s := steps[0]
-	switch {
-	case !s.entry:
-		for _, m := range membersNamed(t, s.name) {
-			if p, ok = placeIn(m.t, steps[1:]); ok {
-				p.quoted = p.quoted || len(steps) == 1 && m.QuotedOn(jsonshape.SideWrite)
-				break
-			}
-		}
-	case kindOf(t) == reflect.Map:
-		p, ok = placeIn(t.Elem(), steps[1:])
-	default:
-		if e := entryIn(t, s.name); e != nil {
-			p, ok = placeIn(e, steps[1:])
+	next := membersAt(reachable(to, jsonshape.SideWrite), s, v)
+	inside, _ := valueAt(v, steps[:1])
+	for _, m := range next {
+		if p, ok = placeIn(m.t, inside, steps[1:]); ok {
+			p.quoted = p.quoted || len(steps) == 1 && m.QuotedOn(jsonshape.SideWrite)
+			break
 		}
 	}
-	p.depth++
+	if len(next) > 0 {
+		p.depth++
+	}
 	return p, ok
 }
 
-// membersNamed is the members of struct t of that name: those of the cases of
-// a union first, which t may hold in any form, then its own.
-func membersNamed(t reflect.Type, name string) (all []jsonMember) {
+// membersAt is what s can lead to in v, a t.
+func membersAt(t reflect.Type, s step, v any) []jsonMember {
+	if !s.entry {
+		return membersNamed(t, s.name, v)
+	}
+	e := entryIn(t, s.name)
+	if kindOf(t) == reflect.Map {
+		e = t.Elem()
+	}
+	if e == nil {
+		return nil
+	}
+	return []jsonMember{{t: e}}
+}
+
+// known reports whether the app itself words the key of a map, of type t.
+func known(t reflect.Type, key string) bool {
+	plan, _ := jsonshape.PlanKeyOf(t, jsonshape.SideRead)
+	return ownKeys(plan, t, jsonshape.SideRead) && understood(t, jsonshape.SideRead, key)
+}
+
+// membersNamed is the members of that name in v, a struct t: those of the case
+// of a union that v is, or of any while v says none, which t may hold in any
+// form, then its own.
+func membersNamed(t reflect.Type, name string, v any) (all []jsonMember) {
 	if kindOf(t) != reflect.Struct {
 		return nil
 	}
 	if u, ok := methodOf[unioned](t); ok {
-		_, cases := u.Cases()
-		for _, of := range slices.Sorted(maps.Keys(cases)) {
+		tag, cases := u.Cases()
+		names := slices.Sorted(maps.Keys(cases))
+		if in, ok := v.(map[string]any); ok {
+			if of, _ := in[tag].(string); cases[of] != nil {
+				names = []string{of}
+			}
+		}
+		for _, of := range names {
 			if m, ok := jsonMembers(cases[of])[name]; ok {
 				all = append(all, m)
 			}
