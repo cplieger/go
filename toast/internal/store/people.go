@@ -331,6 +331,9 @@ func (t *Tx) Age() (more bool, err error) {
 			where present = 0 and cleared_at <= ? limit ?)`, now.Add(-keepCleared)},
 		{`delete from toast_batches where id in (select b.id from toast_batches b
 			where b.start_at <= ? and not exists(select 1 from toast_messages m where m.batch = b.id) limit ?)`, now.Add(-keepClosed)},
+		{`delete from toast_browsers where id in (select b.id from toast_browsers b
+			where b.end_seq <> 0 and b.renewed_at <= ?
+			and not exists(select 1 from toast_sends s where s.browser = b.id and s.state = 1) limit ?)`, now.Add(-keepEnded)},
 	} {
 		var n int
 		if n, err = t.exec(one.statement, one.before.UnixMilli(), piece); err != nil {
@@ -338,9 +341,7 @@ func (t *Tx) Age() (more bool, err error) {
 		}
 		more = more || n == piece
 	}
-	_, err = t.exec(`delete from toast_browsers where end_seq <> 0 and renewed_at <= ?
-		and not exists(select 1 from toast_sends s where s.browser = toast_browsers.id and s.state = 1)`, now.Add(-keepEnded).UnixMilli())
-	return more, err
+	return more, nil
 }
 
 // ServerKey is the stored key pair.

@@ -747,11 +747,31 @@ func TestAFailingQuestionHoldsNobodyElse(t *testing.T) {
 		t.Errorf("pushes beside the one whose question fails = %d, want the notice at once", n)
 	}
 	row, _ := r.open(alice, "item:1")
-	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].Attempts == 0 {
-		t.Errorf("deliveries = %+v, want its attempt counted", ds)
+	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].Attempts != 1 || ds[0].State != store.DeliveryPending {
+		t.Errorf("deliveries = %+v, want one attempt counted and another to come", ds)
 	}
 	r.h.Advance(5 * time.Minute)
 	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed {
 		t.Errorf("deliveries after the budget = %+v, want failed", ds)
+	}
+}
+
+// TestADamagedToastIsPutOff lets a toast's facts be unreadable once its push is
+// due: the push ends within its budget and is not handed off for ever.
+func TestADamagedToastIsPutOff(t *testing.T) {
+	r, f, _ := newPushRig(t)
+	f.Answer(http.StatusServiceUnavailable, 0)
+	r.h.Advance(30 * time.Second)
+	r.raise(itemFailed("item:1"))
+	row, _ := r.open(alice, "item:1")
+	if err := r.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `update toast_messages set facts = '"a secret"' where id = ?`, row.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("damage the row: %v", err)
+	}
+	r.h.Advance(5 * time.Minute)
+	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed || ds[0].Attempts < 2 {
+		t.Errorf("deliveries after the budget = %+v, want failed after its attempts", ds)
 	}
 }

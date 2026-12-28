@@ -76,7 +76,7 @@ func earliestAfter(now, next time.Time, retries ...time.Time) time.Time {
 // A head that could not be read counts as behind, and moves the loop's Head
 // backoff out. stale reports a stored key the Service has not opened.
 func (s *Service) sendable(tx *store.Tx) (ok, stale bool, err error) {
-	caught, headErr, err := s.caughtUpIn(tx)
+	_, caught, headErr, err := s.caughtUpIn(tx)
 	if err != nil {
 		return false, false, err
 	}

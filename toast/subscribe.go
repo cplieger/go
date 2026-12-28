@@ -26,8 +26,9 @@ type subscribing struct {
 	session string
 	device  string
 	host    string
-	epoch   string // read in the write's save
-	keyID   string // read in the write's save
+	epoch   string // read in the write's save, like keyID and head
+	keyID   string
+	head    uint64
 	private bool
 	// conflicted is set when the write met an endpoint conflict.
 	conflicted bool
@@ -49,7 +50,7 @@ var (
 // ErrPushHost, an errcode.FieldErrors, ErrLimit at the 21st live grant, or
 // *RateLimitError past 10 subscribes an hour, and writes nothing then.
 func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeRequest) (Created, error) {
-	w, err := s.admit(ctx, p, &req)
+	w, err := s.admit(p, &req)
 	if err != nil {
 		return Created{}, err
 	}
@@ -62,7 +63,8 @@ func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeReque
 		return Created{}, err
 	}
 	var out Created
-	if err = s.save(ctx, func(tx *store.Tx) (txErr error) {
+	if err = s.saveRead(ctx, func(tx *store.Tx, head uint64) (txErr error) {
+		w.head = head
 		out, txErr = w.subscribe(tx, &proof)
 		return txErr
 	}); err != nil {
@@ -106,7 +108,7 @@ func (w *subscribing) subscribe(tx *store.Tx, proof *Proof) (Created, error) {
 // in one save; an exact repeat answers the stored row. Its errors
 // are Subscribe's.
 func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, req SubscribeRequest) (Resubscribed, error) {
-	w, err := s.admit(ctx, p, &req)
+	w, err := s.admit(p, &req)
 	if err != nil {
 		return Resubscribed{}, err
 	}
@@ -118,7 +120,8 @@ func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, re
 		return Resubscribed{}, err
 	}
 	var out Resubscribed
-	if err = s.save(ctx, func(tx *store.Tx) (txErr error) {
+	if err = s.saveRead(ctx, func(tx *store.Tx, head uint64) (txErr error) {
+		w.head = head
 		out, txErr = s.resubscribe(tx, w, proof)
 		return txErr
 	}); err != nil {
@@ -223,7 +226,7 @@ func (w *subscribing) conflict(field errcode.Field) error {
 }
 
 // admit runs a subscribe's checks before its save.
-func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest) (*subscribing, error) {
+func (s *Service) admit(p Principal, req *SubscribeRequest) (*subscribing, error) {
 	if !s.Ready() || s.key.Load() == nil {
 		return nil, ErrStarting
 	}
@@ -233,11 +236,6 @@ func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest)
 	}
 	if fields = append(fields, checkBody(req)...); len(fields) > 0 {
 		return nil, fields
-	}
-	// Every end in the log until now is applied before the grant is made, so
-	// none of them ends it afterwards.
-	if err := s.awaitCursor(ctx); err != nil {
-		return nil, err
 	}
 	return &subscribing{
 		now: s.clock.Now(), req: req, account: p.Account, session: p.Session, device: p.Device,
@@ -378,11 +376,7 @@ func (w *subscribing) place(tx *store.Tx, stored *store.Subscription, found, sam
 	row.Installation = inst
 	row.PushHost, row.Origin, row.Lang, row.Private, row.ExpiresAt = w.host, r.Origin, r.Lang, w.private, r.Expires
 	row.Binding, row.RenewedBy, row.Device, row.RenewedAt = binding, w.session, w.device, w.now
-	head, err := w.s.cfg.Head(tx.Context(), tx.DB())
-	if err != nil {
-		return store.Subscription{}, fmt.Errorf("%w: %w", ErrStarting, err)
-	}
-	row.CreatedSeq, row.EndSeq = head, 0
+	row.CreatedSeq, row.EndSeq = w.head, 0
 	err = tx.PutSubscription(&row)
 	if err != nil {
 		return store.Subscription{}, err

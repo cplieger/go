@@ -164,7 +164,7 @@ func (s *Service) clear(ctx context.Context, d *store.Delivery, b *built, then f
 	)
 	if err := s.save(ctx, func(tx *store.Tx) (err error) {
 		a, ok = &attempt{}, false
-		caught, _, err := s.caughtUpIn(tx)
+		_, caught, _, err := s.caughtUpIn(tx)
 		if err != nil || !caught {
 			return err
 		}
@@ -185,24 +185,20 @@ func (s *Service) clear(ctx context.Context, d *store.Delivery, b *built, then f
 // putOff counts a failed attempt of d after cause, a failed query of toast or
 // of the app that ended the read or the save it was in, in a save of its own.
 // Without it one such delivery would be handed off again and again, and enough
-// of them keep every later one waiting. It answers cause when that fails too.
+// of them keep every later one waiting. It answers cause when that fails too,
+// and logs no cause, whose text can hold a toast's facts.
 func (s *Service) putOff(ctx context.Context, d *store.Delivery, cause error) error {
 	a := &attempt{delivery: *d}
 	if err := s.save(ctx, func(tx *store.Tx) (err error) {
 		a.outcomes = nil
-		if a.row, _, err = tx.Toast(d.ToastID); err != nil {
+		if a.row.Kind, a.host, a.row.ExpiresAt, err = tx.Budget(d); err != nil {
 			return err
 		}
-		sub, _, err := tx.Subscription(d.SubscriptionID)
-		if err != nil {
-			return err
-		}
-		a.host = sub.PushHost
 		return s.retry(ctx, tx, a, 0)
 	}); err != nil {
 		return cause
 	}
-	s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", "toast_id", d.ToastID, "subscription_id", d.SubscriptionID, "code", "held", "error", cause)
+	s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", "toast_id", d.ToastID, "subscription_id", d.SubscriptionID, "code", "held")
 	s.countOutcomes(a)
 	return nil
 }

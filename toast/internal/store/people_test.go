@@ -275,31 +275,33 @@ func TestEndedGrantGoes(t *testing.T) {
 	send := store.Delivery{ToastID: "t", SubscriptionID: "over", State: store.DeliveryPending, NextAt: start}
 	e.save(func(tx *store.Tx) error {
 		sub, _, err := tx.Subscription("over")
-		sub.EndSeq = 5
+		sub.EndSeq, sub.Installation = 5, "device-of-live"
 		return errors.Join(err, tx.PutSubscription(&sub), tx.PutDelivery(&send))
 	})
-	left := func() (n int64) {
+	left := func() (out string) {
 		e.save(func(tx *store.Tx) error {
 			_, err := tx.Age()
-			count, err2 := tx.SubscriptionCount()
-			n = count
+			rows, err2 := tx.SubscriptionsOf("a")
+			for i := range rows {
+				out += rows[i].ID + " "
+			}
 			return errors.Join(err, err2)
 		})
-		return n
+		return out
 	}
 	e.now = start.Add(30 * 24 * time.Hour)
-	if n := left(); n != 2 {
-		t.Errorf("grants while a notice is owed = %d, want both", n)
+	if got := left(); got != "live over " {
+		t.Errorf("grants while a notice is owed = %q, want both", got)
 	}
 	send.State = store.DeliveryAccepted
 	e.save(func(tx *store.Tx) error { return tx.PutDelivery(&send) })
 	e.now = e.now.Add(-time.Millisecond)
-	if n := left(); n != 2 {
-		t.Errorf("grants before 30 days = %d, want both", n)
+	if got := left(); got != "live over " {
+		t.Errorf("grants before 30 days = %q, want both", got)
 	}
 	e.now = e.now.Add(time.Millisecond)
-	if n := left(); n != 1 {
-		t.Errorf("grants after the notice went and 30 days = %d, want the live one", n)
+	if got := left(); got != "live " {
+		t.Errorf("grants after the notice went and 30 days = %q, want the live one", got)
 	}
 }
 

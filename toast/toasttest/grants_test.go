@@ -214,17 +214,6 @@ func TestSubscribe(t *testing.T) {
 			t.Errorf("reviving an ended grant at 20 live = %v, want ErrLimit", err)
 		}
 	})
-	t.Run("an entry appended while the subscribe waits counts as before the grant", func(t *testing.T) {
-		var reads atomic.Uint64
-		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
-			cfg.Head = func(context.Context, *sqlitestore.Tx) (uint64, error) { return 5 + reads.Add(1)/2, nil }
-		}))
-		reads.Store(0) // the first read, before the save, is 5, and the one in it 6
-		c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
-		if row, _ := r.subscription(c.ID); row.CreatedSeq != 6 {
-			t.Errorf("CreatedSeq = %d, want the head read in the save, 6", row.CreatedSeq)
-		}
-	})
 	t.Run("an end in the log from before the subscribe does not end the new grant", func(t *testing.T) {
 		r := newGrantRig(t)
 		r.h.SetHead(6) // the end of every sign-in, not read by the follower yet
@@ -1011,36 +1000,100 @@ func TestKeyWrapsAFailedRead(t *testing.T) {
 	}
 }
 
-// TestSignedOutMeanwhile ends the session after the app's check of the call and
-// before the grant is written: it gets none, and an ended one stays ended.
-func TestSignedOutMeanwhile(t *testing.T) {
-	var out atomic.Bool
-	r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
-		cfg.SignedIn = func(_ context.Context, _ *sqlitestore.Tx, p toast.Principal) (bool, error) {
-			return !out.Load() || p.Session != "session-alice", nil
-		}
-	}))
-	dev := newDevice(t, 1)
-	c := r.subscribe(testdata.Session(alice), subscribeReq(dev))
-	r.endGrants(toast.End{Account: alice, Seq: 6, Sessions: []string{"session-alice"}})
-	out.Store(true)
+// grantCalls are the calls that make or renew alice's grant from session-alice,
+// each on the device of c.
+func grantCalls(dev, another toast.Subscription) map[string]func(*rig, toast.Created) error {
 	me := testdata.Session(alice)
-	if _, err := r.svc.Resubscribe(t.Context(), me, r.proof(c), subscribeReq(dev)); !errors.Is(err, toast.ErrSignedOut) {
-		t.Errorf("Resubscribe = %v, want ErrSignedOut", err)
+	return map[string]func(*rig, toast.Created) error{
+		"Subscribe": func(r *rig, _ toast.Created) error {
+			_, err := r.svc.Subscribe(r.t.Context(), me, subscribeReq(another))
+			return err
+		},
+		"Resubscribe": func(r *rig, c toast.Created) error {
+			_, err := r.svc.Resubscribe(r.t.Context(), me, r.proof(c), subscribeReq(dev))
+			return err
+		},
+		"Rebind": func(r *rig, c toast.Created) error {
+			_, err := r.svc.Rebind(r.t.Context(), me, r.proof(c), c.ID, toast.RebindRequest{Lang: "en"})
+			return err
+		},
 	}
-	if _, err := r.svc.Subscribe(t.Context(), me, subscribeReq(newDevice(t, 2))); !errors.Is(err, toast.ErrSignedOut) {
-		t.Errorf("Subscribe = %v, want ErrSignedOut", err)
+}
+
+// TestSignedOutMeanwhile ends the session after the app's check of the call and
+// while the call waits for the log: it gets no grant, and its ended one stays
+// ended.
+func TestSignedOutMeanwhile(t *testing.T) {
+	dev := newDevice(t, 1)
+	for name, call := range grantCalls(dev, newDevice(t, 2)) {
+		t.Run(name, func(t *testing.T) {
+			var out atomic.Bool
+			r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
+				cfg.SignedIn = func(_ context.Context, _ *sqlitestore.Tx, p toast.Principal) (bool, error) {
+					return !out.Load() || p.Session != "session-alice", nil
+				}
+			}))
+			c := r.subscribe(testdata.Session(alice), subscribeReq(dev))
+			r.h.SetHead(6)
+			_, moved, err := r.rebindAsync(func() (toast.Rebound, error) { return toast.Rebound{}, call(r, c) }, func(moved time.Duration) {
+				if moved < time.Second || out.Swap(true) {
+					return
+				}
+				r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+					return errors.Join(
+						s.EndGrants(ctx, tx, toast.End{Account: alice, Seq: 6, Sessions: []string{"session-alice"}}),
+						s.Advance(ctx, tx, toast.Cursor{Seq: 6}),
+					)
+				})
+			})
+			if !errors.Is(err, toast.ErrSignedOut) || moved < time.Second {
+				t.Errorf("%s = %v after %v, want ErrSignedOut once the log is read", name, err, moved)
+			}
+			if row, _ := r.subscription(c.ID); row.EndSeq != 6 || r.subscriptionCount() != 1 {
+				t.Errorf("the grant = ended by %d of %d, want still ended by 6 and no other", row.EndSeq, r.subscriptionCount())
+			}
+		})
 	}
-	if row, _ := r.subscription(c.ID); row.EndSeq != 6 || r.subscriptionCount() != 1 {
-		t.Errorf("the grant = ended by %d of %d, want still ended by 6 and no other", row.EndSeq, r.subscriptionCount())
-	}
-	out.Store(false)
-	again, err := r.svc.Resubscribe(t.Context(), me, r.proof(c), subscribeReq(dev))
-	if err != nil || again.Outcome != toast.Written {
-		t.Fatalf("Resubscribe while signed in = %+v, %v; want Written", again, err)
-	}
-	out.Store(true)
-	if _, err := r.svc.Rebind(t.Context(), me, r.proof(c), c.ID, toast.RebindRequest{Lang: "en"}); !errors.Is(err, toast.ErrSignedOut) {
-		t.Errorf("Rebind = %v, want ErrSignedOut", err)
+}
+
+// TestSignedOutAfterTheQuestion ends the session in another file right after
+// SignedIn has answered, which no save of toast's can hold up: the end in the
+// log still takes the grant.
+func TestSignedOutAfterTheQuestion(t *testing.T) {
+	dev := newDevice(t, 1)
+	for name, call := range grantCalls(dev, newDevice(t, 2)) {
+		t.Run(name, func(t *testing.T) {
+			var (
+				r     *rig
+				armed bool
+				asked *sqlitestore.Tx
+			)
+			r = newGrantRig(t, WithConfig(func(cfg *toast.Config) {
+				head := cfg.Head
+				cfg.Head = func(ctx context.Context, tx *sqlitestore.Tx) (uint64, error) {
+					asked = tx
+					return head(ctx, tx)
+				}
+				cfg.SignedIn = func(_ context.Context, tx *sqlitestore.Tx, _ toast.Principal) (bool, error) {
+					if tx != asked {
+						t.Error("SignedIn was asked before the head, or in another save")
+					}
+					if armed {
+						r.h.SetHead(6)
+					}
+					return true, nil
+				}
+			}))
+			c := r.subscribe(testdata.Session(alice), subscribeReq(dev))
+			armed = true
+			if err := call(r, c); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			r.endGrants(toast.End{Account: alice, Seq: 6, Sessions: []string{"session-alice"}})
+			live, err := r.svc.Grants(t.Context(), testdata.Session(alice), nil)
+			if err != nil || len(live) != 0 {
+				t.Errorf("live grants after the end = %+v, %v; want none", live, err)
+			}
+		})
 	}
 }

@@ -221,6 +221,17 @@ func (t *Tx) Delivery(toastID, subscriptionID string) (Delivery, bool, error) {
 	return one(t, scanDelivery, "select "+deliveryColumns+" from toast_sends s where s.message = ? and s.browser = ?", toastID, subscriptionID)
 }
 
+// Budget is what a retry of d goes by. It reads neither the facts of the toast nor
+// the keys of the subscription: one that cannot be read is put off with it.
+func (t *Tx) Budget(d *Delivery) (kind, host string, expires time.Time, err error) {
+	_, _, err = one(t, func(r *sql.Rows) (none struct{}, err error) {
+		err = r.Scan(&kind, &host, moment{&expires})
+		return none, err
+	}, `select m.kind, b.push_host, m.expires_at from toast_messages m join toast_browsers b on b.id = ?
+		where m.id = ?`, d.SubscriptionID, d.ToastID)
+	return kind, host, expires, err
+}
+
 // Due are the pending deliveries whose time has come by until, the earliest
 // first.
 func (t *Tx) Due(until time.Time, limit int) ([]Delivery, error) {

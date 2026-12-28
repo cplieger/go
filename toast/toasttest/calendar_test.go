@@ -156,7 +156,13 @@ func TestCalendar(t *testing.T) {
 		var zone atomic.Pointer[time.Location]
 		zone.Store(newYork)
 		r := newRig(t, WithConfig(func(cfg *toast.Config) {
-			cfg.Zone = func(context.Context, *sqlitestore.Tx) *time.Location { return zone.Load() }
+			cfg.Zone = func(ctx context.Context, tx *sqlitestore.Tx) *time.Location { // the app's setting, in the same file
+				var n int
+				if err := tx.QueryRowContext(ctx, "select count(*) from toast_messages").Scan(&n); err != nil {
+					t.Errorf("a query in Zone: %v", err)
+				}
+				return zone.Load()
+			}
 		}))
 		r.everything(alice)
 		r.raise(waitingPick("pick:1", alice, "Show"))

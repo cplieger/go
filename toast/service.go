@@ -56,8 +56,9 @@ type Config struct {
 	// p's current rights.
 	Authorize func(ctx context.Context, tx *sqlitestore.Tx, p Principal, kind, subject string) bool
 	// SignedIn reports whether p's session still stands. It is asked in the
-	// save that makes or renews a push grant, since a session can end between
-	// your own check of the call and that save.
+	// save that makes or renews a push grant, right after Head, since a session
+	// can end between your own check of the call and that save. ctx is the
+	// call's.
 	SignedIn func(ctx context.Context, tx *sqlitestore.Tx, p Principal) (bool, error)
 	// Active reports whether an account exists and is enabled now. It is
 	// asked at each send attempt; an error holds that attempt, which retries
@@ -70,7 +71,8 @@ type Config struct {
 	// asked again at each send attempt; an error holds that attempt as for
 	// Active. It is never asked for a LockedBoth kind. nil is never muted.
 	Muted func(ctx context.Context, tx *sqlitestore.Tx, account, kind, subject string) (bool, error)
-	// Head reads the security log's head Seq. An error counts as behind.
+	// Head reads the security log's head: the highest Seq it has ever given,
+	// also when that entry is gone. An error counts as behind.
 	Head func(ctx context.Context, tx *sqlitestore.Tx) (uint64, error)
 	// Loops is the app's health owner. New adds toast's loops to it in one
 	// AddAll, ids toast_delivery, toast_sender_1 to toast_sender_4 and
