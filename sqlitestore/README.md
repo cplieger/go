@@ -11,10 +11,10 @@ You write your own SQL. sqlitestore opens the files, changes their tables with a
 sqlitestore is built for self-hosted apps: one program, its own files, and users who pull the plug, move folders and skip versions.
 
 - When `Save` returns nil, the save is on the disk. When nobody can know that, the error says so.
-- A lost log and a copy of a running app's file are refused by name. SQLite alone opens them and shows an older or a mixed state. On FUSE a copy with its log is not noticed.
+- A lost log and a copy of a running app's file are refused by name. SQLite alone opens them and shows an older or a mixed state.
 - An update changes all files of your app or none of them, and one call returns to the state before it.
-- A backup is one checked file. It leaves out the tables you name and holds no secret.
-- Its tests cut the power thousands of times around every sync, let disk calls fail one after the other, and open what is left.
+- A backup is one checked file without a secret. Three more packages make it every night, keep your app's settings, and add a command for a bad day.
+- Its tests cut the power around every sync and let each disk call fail.
 
 Consider the driver alone if your data can be made again. Consider [Litestream](https://litestream.io) if you want every change copied to another place within seconds.
 
@@ -84,17 +84,17 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Unsupported by design
 
-sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows by itself, repairs no single row and has no schedule. Two programs cannot share a file. No save covers two files, and no save runs inside another.
+sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows by itself and repairs no single row. Its one schedule is the hour of the nightly backups. Two programs cannot share a file. No save covers two files, and no save runs inside another.
 
 ## Documentation
 
-- [Files and errors](docs/files.md) says what lies in the folder, and what each error asks of your app and of its user.
-- [Updates](docs/updates.md) explains the steps, what an update does and the way back.
-- [Backups](docs/backups.md) explains what a backup holds, and restoring.
-- [Nightly backups](docs/nightly-backups.md) shows how your app makes them every night and by a button.
-- [Commands for the server](docs/commands.md) shows how your app gets the command `store`, for the day it does not start.
-- [Settings](docs/settings.md) shows how your app keeps its settings in the store.
-- [Testing your app](docs/testing.md) shows the package `storetest`: failing saves and reads, your queries and tables, and the last release's files.
+- [Files and errors](docs/files.md): the folder, and what each error asks of your app.
+- [Updates](docs/updates.md): the steps, and the way back.
+- [Backups](docs/backups.md): what one holds, and restoring.
+- [Nightly backups](docs/nightly-backups.md): every night, and by a button.
+- [Commands for the server](docs/commands.md): the command `store`, for the day your app does not start.
+- [Settings](docs/settings.md): stored, checked and sealed.
+- [Testing your app](docs/testing.md): failing saves, your queries and tables, and the last release's files.
 
 ## Contributing
 

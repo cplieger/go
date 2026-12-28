@@ -129,6 +129,9 @@ func (s *Set) copyAll(files []changed, to string) error {
 	}
 	for _, f := range files {
 		if f.New {
+			if err := copyLostLog(s.path(f.Name), filepath.Join(to, f.Name+".db"), false); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := copyBoth(s.path(f.Name), filepath.Join(to, f.Name+".db"), f.Bad); err != nil {
@@ -249,6 +252,19 @@ func copyBoth(from, to string, link bool) error {
 	return both(copyFile) // not every file system gives a file two names
 }
 
+// copyLostLog copies the log of a file that is not there, if it has one. It can be all
+// that is left of the last saves, so it is there again after a change that has failed.
+// [Back] leaves it with the copies: a log alone would close the way to go back once more. With link it gets a second name, as in copyBoth.
+func copyLostLog(from, to string, link bool) error {
+	if link && os.Link(walOf(from), walOf(to)) == nil {
+		return nil
+	}
+	if err := copyFile(walOf(from), walOf(to)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // turn writes the first byte of the mark.
 func (s *Set) turn(to string) error {
 	f, err := os.OpenFile(s.in(markName), os.O_WRONLY, 0)
@@ -300,7 +316,11 @@ func (s *Set) putBack(x change) error {
 	for _, f := range x.Files {
 		// A second name is enough, since the first goes with its folder. A disk that
 		// is full by now could not take a copy.
-		if err := s.place(x.In, f, true); err != nil {
+		err := s.place(x.In, f, true)
+		if err == nil && f.New {
+			err = copyLostLog(s.in(x.In, f.Name+".db"), s.path(f.Name), true)
+		}
+		if err != nil {
 			return fmt.Errorf("sqlitestore: a change was cut short and cannot be undone yet: %w", err)
 		}
 	}

@@ -823,3 +823,29 @@ func TestRestore_overAllVersions(t *testing.T) {
 	}
 	closed(t, s)
 }
+
+// Of a part that is given up nobody knows the steps, so a strange table can be in the
+// backup. It must not be read, and does not hold the restore up.
+func TestRestore_strangeWordOfTheBackup(t *testing.T) {
+	c := config(t, file("app", people...))
+	c.Files[0].Parts = append(c.Files[0].Parts, sqlitestore.Part{Name: "lib", Steps: []sqlitestore.Step{{SQL: "create table lib(x int) strict"}}})
+	b := backupOf(t, c, "a", create)
+	d, err := sql.Open("sqlite", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.ExecContext(t.Context(), "create table sqlitestore_about(other int) strict; insert into sqlitestore_about values(1)")
+	if err := errors.Join(err, d.Close()); err != nil {
+		t.Fatal(err)
+	}
+	c.Files[0].Parts, c.Files[0].Gone = c.Files[0].Parts[:1], []string{"lib"}
+	closed(t, open(t, c)) // the version that has given the part up has run
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: b}); err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	s := open(t, c)
+	defer closed(t, s)
+	if text, at, err := db(t, s, "app").From(t.Context()); err != nil || text != "" || !at.IsZero() {
+		t.Errorf("From() = %q, %v, %v, want nothing", text, at, err)
+	}
+}

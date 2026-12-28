@@ -78,7 +78,11 @@ sessions: no rows
 users: id, name, token = NULL
 ```
 
-So whoever adds a column sees that it goes into the backups of your users, and asks whether it is a secret. An empty table fails the test. A column without a value reads `never filled`, because nobody can tell then what the backup makes of it. The file tells whether a column has a value in the backup, not in how many rows, and it does not list the columns of a table that is left out. An FTS5 search table stands there as the tables SQLite makes for it: `<name>_content` holds a text of its own, and `<name>_docsize` has rows when the backup keeps its index. The test also fails when a rule of a table does not take what a backup changes, such as a `check` on a secret column. It finds that only for the rows you filled, so fill one of each kind.
+So whoever adds a column sees that it goes into the backups of your users, and asks whether it is a secret. An empty table fails the test. A column without a value reads `never filled`, because nobody can tell then what the backup makes of it. The file tells whether a column has a value in the backup, not in how many rows, and it does not list the columns of a table that is left out.
+
+An FTS5 search table stands there as the tables SQLite makes for it. `<name>_content` holds a text of its own, and `<name>_docsize` has rows when the backup keeps its index.
+
+The test also fails when a rule of a table does not take what a backup changes, such as a `check` on a secret column. It finds that only for the rows you filled, so fill one of each kind.
 
 ## The last release
 

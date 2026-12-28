@@ -21,7 +21,7 @@ Put your backups beside the live folder, never into it. While a backup is made, 
 
 `Restore` puts a backup in the place of a file while the set is closed. Give it one for each file that has to come back: it takes all of them or none. For each it does this:
 
-1. It refuses a file that was copied while an app ran, and a backup of another file. It also refuses one with a table, a trigger or a view that your steps do not make, with `ErrForeign`: a backup can come from anybody, and a trigger in it would act during the restore. To know that, it runs your steps on an empty file, as `Create` does.
+1. It refuses a file that was copied while an app ran, and a backup of another file. It also refuses one with a table, a trigger or a view that your steps do not make, with `ErrForeign`. A backup can come from anybody, and a trigger in it would act during the restore. To know that, it runs your steps on an empty file, as `Create` does.
 2. It keeps the file of today beside the new one, so `Back` returns to it.
 3. It runs the steps the backup lacks.
 4. It raises the highest number given in each table to that of today, so no number is given twice.

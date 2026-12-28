@@ -253,3 +253,27 @@ func TestRun_onlyTheLogIsLeft(t *testing.T) {
 		t.Errorf("the log is %q, %v", b, err)
 	}
 }
+
+// The whole folder can be lost, and a person wants to begin anew.
+func TestRun_resetWithoutAFolder(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	if err := os.RemoveAll(c.Store.Dir); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Done, "new and empty", "reset", "notes", "accounts")
+	if n := with(t, c, sqlitestore.Open, "b"); n != 1 {
+		t.Errorf("the new store has %d rows, want 1", n)
+	}
+}
+
+func TestExplain(t *testing.T) {
+	_, err := sqlitestore.Open(t.Context(), config(t).Store)
+	if got := storecmd.Explain("notes", err); !strings.Contains(got, "notes store backups lists them") {
+		t.Errorf("Explain(%v) = %q", err, got)
+	}
+	other := errors.New("of somebody else")
+	if got := storecmd.Explain("notes", other); got != other.Error() {
+		t.Errorf("Explain(%v) = %q", other, got)
+	}
+}
