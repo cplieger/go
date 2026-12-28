@@ -27,6 +27,7 @@ func TestSanitizeError(t *testing.T) {
 		"the secret":                 {"key s3cr3t is wrong", "key [redacted] is wrong", 100},
 		"too long":                   {strings.Repeat("a", 50), "aaaaaaa...", 10},
 		"nothing to change":          {"plain", "plain", 100},
+		"no limit named":             {strings.Repeat("a", 2000), strings.Repeat("a", 1021) + "...", 0},
 	} {
 		if got := textsafe.SanitizeError(errors.New(c.in), c.n, "...", "s3cr3t", ""); got.Error() != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -57,8 +58,8 @@ func TestSanitizeError_everyVerb(t *testing.T) {
 			t.Errorf("%s prints %q", verb, got)
 		}
 	}
-	if got := log.String(); strings.Contains(got, "s3cr3t") || strings.Count(got, "\n") != 2 {
-		t.Errorf("the log holds %q", got)
+	if got := log.String(); strings.Contains(got, "s3cr3t") || strings.Count(got, "refused: [redacted] fake line") != 2 || strings.Count(got, "\n") != 2 {
+		t.Errorf("the log holds %q, want the safe text once in each form", got)
 	}
 	if got := fmt.Sprintf("%-8s|", textsafe.SanitizeError(errors.New("ab"), 9, "...")); got != "ab      |" {
 		t.Errorf("a width gives %q", got)

@@ -72,7 +72,7 @@ The package has 16 runnable examples on pkg.go.dev, and `go test` keeps them tru
 - `CapBytes` keeps the head and `CapBytesTail` keeps the tail, both cut on a rune boundary.
 - `IsUnsafeMultiLine`, `IsUnsafeSingleLine`, `IsUnsafeNonASCII` and `IsBidiControl` classify one rune, for a policy of your own.
 - `Untrusted`, created with `NewUntrusted` or by decoding, has `Raw` and `SingleLine`, plus the `LogValue`, `String`, `Format`, `MarshalText` and `UnmarshalText` methods that slog, `fmt` and encoders call.
-- `CheckFieldValue` says whether a value can stand in an HTTP header and arrive unchanged, with the reason and the place in a `*FieldValueError`, and `IsToken` whether a string is a header's name. `Challenge` with its `AuthParam` writes the `WWW-Authenticate` line of a `401`.
+- `CheckFieldValue` says whether a value can stand in an HTTP header and arrive unchanged, with the reason and the place in a `*FieldValueError`, and `IsToken` whether a string is a header's name. `Challenge` with its `AuthParam` renders the value of a `401`'s `WWW-Authenticate` header.
 - `BearerCredential` returns the one bearer credential a request header presents. It takes the header as a `map[string][]string`, so `r.Header` passes as it is and textsafe links no `net/http`. `IsToken68` reports whether a string is a token68, the alphabet that reader accepts, for a config check.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/textsafe).
@@ -101,7 +101,7 @@ An error of another service can quote what it was sent, over many lines and at a
 err = textsafe.SanitizeError(err, 500, "...", apiKey)
 ```
 
-`errors.Is` and `errors.As` still find the cause, which keeps its own text. So log this error, and not what you take out of it.
+`errors.Is` and `errors.As` still find the cause, which keeps its own text. So log this error, and not what you take out of it. `errors.Join` puts a line break between two errors, so make the joined one safe, and not each part.
 
 ## Check a key before you send it
 

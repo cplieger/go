@@ -35,7 +35,7 @@
 // [SanitizeError] does the same for an error and keeps its cause.
 //
 // The HTTP grammar is RFC 9110's. [CheckFieldValue] and [IsToken] say what may
-// stand in a header, [Challenge] writes one for a 401, [IsToken68] checks a
+// stand in a header, [Challenge] renders the one a 401 needs, [IsToken68] checks a
 // token68 credential, and [BearerCredential] reads the one bearer credential a
 // request header presents under RFC 6750 section 2.1, refusing every other
 // shape. The package does not import net/http.
