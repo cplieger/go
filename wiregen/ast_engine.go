@@ -1404,14 +1404,10 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 	if declaresPattern(ut) {
 		fi.refuse(fullName + " " + patternRefusal)
 	}
-	if stdlibWireType(pkgPath, name, fi) {
+	if stdlibWireType(pkgPath, name, fi) || e.resolveSecret(ut, ref, fi, fullName) {
 		return
 	}
 	c := jsonCodecs(ut)
-	if isSecret(ut) {
-		e.resolveSecret(ut, ref, fi, c, fullName)
-		return
-	}
 	unplanned := false
 	if !registered && c.Write == jsonshape.CodecKind && structOrMap(ut) {
 		why := e.registerReached(ut)
@@ -1454,12 +1450,16 @@ func isSecret(t *types.Named) bool {
 	return types.NewMethodSet(t).Lookup(secretMark, "secretText") != nil
 }
 
-// resolveSecret plans ut as the text a request carries. Its writer masks it,
-// so the plan rests on its reader alone.
-func (e *astEngine) resolveSecret(ut *types.Named, ref Type, fi *fieldInfo, c jsonshape.Codecs, fullName string) {
+// resolveSecret plans ut, where it is a secret, as the text a request carries,
+// and reports whether it is one. Its writer masks it, so the plan rests on its
+// reader alone.
+func (e *astEngine) resolveSecret(ut *types.Named, ref Type, fi *fieldInfo, fullName string) bool {
+	if !isSecret(ut) {
+		return false
+	}
 	fi.Kind, fi.TSType, fi.Secret = kindString, tsString, true
 	fi.OutRefusals = append(fi.OutRefusals, fullName+" is an httpwire.Secret, which a request carries and no answer; answer whether one is stored")
-	if c.Read != jsonshape.CodecText {
+	if jsonCodecs(ut).Read != jsonshape.CodecText {
 		fi.refuse(fullName + " is an httpwire.Secret but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read its text")
 	}
 	if why := embeddedMethodRefusal(ut, jsonshape.MethodUnmarshalText); why != "" {
@@ -1469,6 +1469,7 @@ func (e *astEngine) resolveSecret(ut *types.Named, ref Type, fi *fieldInfo, c js
 		fi.refuse(fullName + " " + why)
 	}
 	e.applyBounds(ut, fullName, fi)
+	return true
 }
 
 // resolveByWriter plans unregistered named type ut, whose codecs are c, at
