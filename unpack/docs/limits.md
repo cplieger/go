@@ -56,9 +56,9 @@ Each block costs a decoder and a dictionary of its own, so a small file of very 
 
 A program can pass that limit by. The `xz` of BusyBox ignores the variable, and `zstd` reads a part in the format of xz without its limit. So the system also bounds what the program may write to, its heap above all, at `MaxDict` and 64 MiB. `zstd` 1.5.7 needs 20 MiB beside the dictionary, and `xz` 5.8.1 and BusyBox 1.37 need 1 MiB.
 
-## Names in Pick
+## Names
 
-`Pick` holds the whole list in memory for your function. It refuses a name over 4096 bytes, and names of more than 64 MiB together.
+`Pick` holds the whole list in memory for your function, and `Extract` the names of what it wrote. Both refuse a name over 4096 bytes, and names of more than 64 MiB together.
 
 ## Cancellation
 

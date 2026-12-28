@@ -596,6 +596,27 @@ func TestExtract_TarBz2(t *testing.T) {
 	}
 }
 
+// TestExtract_NamesTogether pins the bound on the names that a call keeps.
+func TestExtract_NamesTogether(t *testing.T) {
+	t.Parallel()
+	name := strings.Repeat(strings.Repeat("d", 249)+"/", 16) // 4000 bytes, the same folder over and over
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	for range maxNames/len(name) + 1 {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: name, Mode: 0o755}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l := roomy
+	l.MaxEntries, l.MaxBytes = 1<<20, 1<<30
+	if _, err := extract(t, Tar, b.Bytes(), l); err == nil || !strings.HasSuffix(err.Error(), "the names together are over 64 MiB") {
+		t.Errorf("Extract = %v, want the names refused", err)
+	}
+}
+
 func TestExtract_Report(t *testing.T) {
 	t.Parallel()
 	for _, f := range allFmts {

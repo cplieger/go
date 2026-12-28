@@ -63,7 +63,7 @@ for _, f := range files {
 
 If you choose one file, you need only the first check: without an error `files[0].Data` is its content. If you choose none, there is no file and no error.
 
-The list comes first and needs a whole archive. A compressed tar that is damaged anywhere gives no file at all, nor does a solid RAR that cannot be unpacked to its end. Once your function has the list, a broken file costs you only those that build on it in a solid RAR.
+The list comes first and has to reach the end of the archive. A compressed tar that is damaged anywhere gives no file at all, nor does a solid RAR that cannot be unpacked to its end. Once your function has the list, a broken file costs you no other, except in a solid RAR, where it costs the solid ones behind it.
 
 Decompress a gzip response body, and tell a limit from a corrupt body:
 
@@ -106,7 +106,7 @@ The examples on pkg.go.dev are runnable but for `ExampleCommand`, which reads a 
 ## API
 
 - `Extract(ctx, root, src, format, limits, opts...)` writes a whole tar, zip or RAR into an `os.Root` and returns a `Report` of the entries and bytes it wrote.
-- `Pick(ctx, src, size, limits, choose, opts...)` gives `choose` the list of entries and returns the contents of the ones it names, in that order. It reads the archive once for the list and once for all of them, and finds out the format by itself.
+- `Pick(ctx, src, size, limits, choose, opts...)` gives `choose` the list of entries and returns the contents of the ones it names, in that order. It reads the archive once for the list and once for all of them, and once more behind each broken file of a RAR. It finds out the format by itself.
 - `Decompress(ctx, src, format, maxOut, maxDict, opts...)` returns the content of one compressed file as an `io.ReadCloser`.
 - `FormatOf(name)` returns a file name without its extension, and the `Format` the extension names.
 - `xz.Decoder()` and `Command(format, path, env)` are the options that read xz and zstd, and `rar.Reader()` the one that reads RAR.

@@ -436,6 +436,33 @@ func TestReader_SourceFails(t *testing.T) {
 	}
 }
 
+// TestReader_SourceFailsBehindABrokenFile pins that the call then names the source, for which another try can help.
+func TestReader_SourceFailsBehindABrokenFile(t *testing.T) {
+	t.Parallel()
+	data := bytes.Replace(rar5(0, file{name: "a", content: "first"}, file{name: "b", content: strings.Repeat("large", 180_000)}), []byte("first"), []byte("FIRST"), 1)
+	src := &spent{ReaderAt: bytes.NewReader(data), left: 1 << 40}
+	files, err := unpack.Pick(t.Context(), src, int64(len(data)), limits, func([]unpack.Entry) ([]int, error) {
+		src.left = 500_000 // enough to meet the broken one, and not for the other behind it
+		return []int{0, 1}, nil
+	}, Reader())
+	if !errors.Is(err, unpack.ErrSource) || files != nil {
+		t.Errorf("Pick = %d files, %v; want ErrSource alone", len(files), err)
+	}
+}
+
+// spent is a source that fails once left bytes were read.
+type spent struct {
+	io.ReaderAt
+	left int64
+}
+
+func (s *spent) ReadAt(p []byte, off int64) (int, error) {
+	if s.left -= int64(len(p)); s.left < 0 {
+		return 0, errors.New("the share is gone")
+	}
+	return s.ReaderAt.ReadAt(p, off)
+}
+
 // failing is a source that fails from a place on, once that is set.
 type failing struct {
 	io.ReaderAt

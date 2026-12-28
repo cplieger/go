@@ -516,10 +516,10 @@ func TestPick_Names(t *testing.T) {
 		t.Errorf("a name of 4097 bytes = %v, want it refused", err)
 	}
 	b := &budget{ctxErr: noContext, lim: generous, names: maxNames - 3}
-	if err := b.name("abc"); err != nil {
+	if err := b.name(1, "abc"); err != nil {
 		t.Errorf("names that fill 64 MiB = %v, want nil", err)
 	}
-	if err := b.name("a"); err == nil || !strings.Contains(err.Error(), "over 64 MiB") {
+	if err := b.name(1, "a"); err == nil || !strings.Contains(err.Error(), "over 64 MiB") {
 		t.Errorf("one byte more = %v, want it refused", err)
 	}
 }

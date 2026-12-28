@@ -35,13 +35,14 @@ type File struct {
 }
 
 // Pick returns files of the archive in src, size bytes long. It calls choose once with every entry in archive order,
-// and reads the entries at the indexes that choose returns, in one way through the archive. The files come back in the
-// order of these indexes. An error of choose is Pick's own answer.
+// and reads the entries at the indexes that choose returns, in one way through the archive and another behind each broken
+// file of a Rar. The files come back in the order of these indexes. An error of choose is Pick's own answer.
 //
-// An error says that not one chosen file could be read: it is the first one's. Else each file has its content or an
-// error of its own. The list comes first and needs a whole archive, so a compressed tar that is damaged anywhere gives no
-// file, nor does a solid Rar that cannot be unpacked to its end. Behind the list a broken file costs no other, but in a
-// solid Rar it costs those that build on it. When choose names none, there is no file and no error.
+// An error says that not one chosen file could be read: it is what ended the call, or else the first file's. Else each
+// file has its content or an error of its own. The list comes first and has to reach the archive's end, so a compressed
+// tar that is damaged anywhere gives no file, nor does a solid Rar that cannot be unpacked to its end. Behind the list a
+// broken file costs no other, but in a solid Rar it costs the solid ones behind it. When choose names none, there is no
+// file and no error.
 //
 // The format is known by the first bytes: every tar format, Zip and Rar, these two also behind something else as in a
 // self-extracting archive. Input that is none of them is [ErrNotArchive], also a compressed file that holds no tar, and
@@ -175,7 +176,19 @@ func (p *picker) picked(files []File) ([]File, error) {
 	if len(files) == 0 || slices.ContainsFunc(files, func(f File) bool { return f.Err == nil }) {
 		return files, nil
 	}
+	// What ended the call says more than a broken file before it: after a failed source another try can help.
+	for _, f := range files {
+		if !broken(f.Err) {
+			return nil, f.Err
+		}
+	}
 	return nil, files[0].Err
+}
+
+// broken reports whether err is about the archive's own content.
+func broken(err error) bool {
+	f, ok := err.(*failure) //nolint:errorlint // this package's own value
+	return ok && f.why == corrupted
 }
 
 func (p *picker) zip() ([]File, error) {
@@ -281,7 +294,7 @@ func (p *picker) pass(ctx context.Context, ds decoders, list []Entry, rest []int
 		}
 		got[i] = p.tarFile(t, skip, list[i])
 		err = got[i].Err
-		if f, ok := err.(*failure); ok && f.why == corrupted && p.b.f == Rar { //nolint:errorlint // this package's own value
+		if broken(err) && p.b.f == Rar {
 			return slices.DeleteFunc(slices.Clone(rest[n+1:]), func(j int) bool {
 				if list[j].solid {
 					got[j] = File{Err: err}
@@ -346,7 +359,7 @@ func (p *picker) tarList(ctx context.Context, ds decoders) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := p.b.name(e.Name); err != nil {
+		if err := p.b.name(p.b.entries, e.Name); err != nil {
 			return nil, err
 		}
 		list = append(list, e)
@@ -407,16 +420,16 @@ func changed(err error) error {
 	return err
 }
 
-// maxNames bounds the names that Pick holds in memory.
+// maxNames bounds the names that a call holds in memory.
 const maxNames = 64 << 20
 
-// name charges one listed name.
-func (b *budget) name(name string) error {
+// name charges the name of an entry, which the call keeps.
+func (b *budget) name(entry int64, name string) error {
 	if len(name) > maxName {
-		return refuse(b.entries, "the name is over 4096 bytes")
+		return refuse(entry, "the name is over 4096 bytes")
 	}
 	if b.names += int64(len(name)); b.names > maxNames {
-		return refuse(b.entries, "the names together are over 64 MiB")
+		return refuse(entry, "the names together are over 64 MiB")
 	}
 	return nil
 }

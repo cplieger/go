@@ -113,6 +113,9 @@ func (x *extractor) untar(ctx context.Context, src io.Reader, ds decoders) error
 		if err := x.next(); err != nil {
 			return err
 		}
+		if err := x.b.name(x.entry, hdr.Name); err != nil {
+			return err
+		}
 		if err := x.tarEntry(hdr, t.tr); err != nil {
 			return err
 		}
