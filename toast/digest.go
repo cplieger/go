@@ -1,28 +1,29 @@
 package toast
 
 import (
+	"context"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast/internal/policy"
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 // DigestDue reports the app event an Event digest kind declares, in the
-// app's own transaction: each receiver with a member waiting, a member a
+// app's own save: each receiver with a member waiting, a member a
 // Carry digest carries included, gets the digest now, unless one already
 // went on that receiver's local date. A kind that is not an Event digest is
 // dropped as a declaration bug.
-func (s *Service) DigestDue(txn Txn, kind string) error {
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return err
-	}
+func (s *Service) DigestDue(ctx context.Context, tx *sqlitestore.Tx, kind string) error {
 	gk, ok := s.kinds.byName[kind]
 	if !ok || gk.Digest == nil || !gk.Digest.Event {
 		s.drop(kind, dropUnknownKind)
 		return nil
 	}
-	return s.digestPass(tx, gk, func(now time.Time, loc *time.Location, last time.Time) bool {
-		return last.IsZero() || !policy.SameDate(last, now, loc)
+	return s.in(ctx, tx, func(tx *store.Tx) error {
+		return s.digestPass(tx, gk, func(now time.Time, loc *time.Location, last time.Time) bool {
+			return last.IsZero() || !policy.SameDate(last, now, loc)
+		})
 	})
 }
 
@@ -33,33 +34,26 @@ type dueFunc func(now time.Time, loc *time.Location, last time.Time) bool
 // digestPass delivers gk's digests whose trigger due reports come: each
 // undelivered window, then for a Carry kind each group whose latest digest
 // still has an open member, in a new window that takes them.
-func (s *Service) digestPass(tx Tx, gk *Kind, due dueFunc) error {
+func (s *Service) digestPass(tx *store.Tx, gk *Kind, due dueFunc) error {
 	now := s.clock.Now()
-	windows, readErr := drain(tx.OpenWindows(gk.Name))
+	windows, readErr := tx.WaitingWindows(gk.Name)
 	if readErr != nil {
 		return readErr
 	}
-	for i := range windows {
-		if err := s.digestIfDue(tx, &windows[i], gk, due, now); err != nil {
-			return err
-		}
+	if err := eachWindow(tx, windows, func(w *store.Window) error { return s.digestIfDue(tx, w, gk, due, now) }); err != nil {
+		return err
 	}
 	if !gk.Digest.Carry {
 		return nil
 	}
-	carried, err := drain(tx.CarriedWindows(gk.Name))
+	carried, err := tx.CarriedWindows(gk.Name)
 	if err != nil {
 		return err
 	}
-	for i := range carried {
-		if err := s.carryIfDue(tx, &carried[i], gk, due, now); err != nil {
-			return err
-		}
-	}
-	return nil
+	return eachWindow(tx, carried, func(w *store.Window) error { return s.carryIfDue(tx, w, gk, due, now) })
 }
 
-func (s *Service) digestIfDue(tx Tx, w *WindowRow, gk *Kind, due dueFunc, now time.Time) error {
+func (s *Service) digestIfDue(tx *store.Tx, w *store.Window, gk *Kind, due dueFunc, now time.Time) error {
 	p, err := s.person(tx, w.Receiver)
 	if err != nil || !due(now, p.loc, w.Last) {
 		return err
@@ -69,7 +63,7 @@ func (s *Service) digestIfDue(tx Tx, w *WindowRow, gk *Kind, due dueFunc, now ti
 
 // carryIfDue delivers cw's open members again in a new window when cw is
 // its group's latest and the group's digest is due.
-func (s *Service) carryIfDue(tx Tx, cw *WindowRow, gk *Kind, due dueFunc, now time.Time) error {
+func (s *Service) carryIfDue(tx *store.Tx, cw *store.Window, gk *Kind, due dueFunc, now time.Time) error {
 	latest, _, err := tx.LatestWindow(cw.Receiver, gk.Name, cw.Group)
 	if err != nil || latest.ID != cw.ID {
 		return err
@@ -82,7 +76,7 @@ func (s *Service) carryIfDue(tx Tx, cw *WindowRow, gk *Kind, due dueFunc, now ti
 	if err != nil {
 		return err
 	}
-	w := WindowRow{ID: id, Receiver: cw.Receiver, Kind: gk.Name, Group: cw.Group, Label: cw.Label, Start: now, Last: cw.Delivered}
+	w := store.Window{ID: id, Receiver: cw.Receiver, Kind: gk.Name, Group: cw.Group, Label: cw.Label, Start: now, Last: cw.Delivered}
 	return s.deliverDigest(tx, &w, gk, &p, now)
 }
 
@@ -91,12 +85,12 @@ func (s *Service) carryIfDue(tx Tx, cw *WindowRow, gk *Kind, due dueFunc, now ti
 // nothing; and the group's earlier digests close superseded. A digest
 // already on the receiver's local date stops it, since its subject holds
 // that date. A digest that cannot be written drops w (writeDigest).
-func (s *Service) deliverDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now time.Time) error {
+func (s *Service) deliverDigest(tx *store.Tx, w *store.Window, gk *Kind, p *person, now time.Time) error {
 	g := groupOf(gk)
 	if last, found, err := tx.LastToast(w.Receiver, gathererSubject(gk, g, w, p.loc, now)); err != nil || found && last.Kind == gk.Name {
 		return err
 	}
-	prev, err := s.earlierDigests(tx, w)
+	prev, err := tx.EarlierWindows(w)
 	if err != nil {
 		return err
 	}
@@ -108,7 +102,7 @@ func (s *Service) deliverDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now ti
 		return err
 	}
 	for i := range prev {
-		if err := s.closeIfOpen(tx, prev[i].Toast, CauseSuperseded); err != nil {
+		if err := s.closeIfOpen(tx, prev[i].Toast, store.CauseSuperseded); err != nil {
 			return err
 		}
 	}
@@ -119,7 +113,7 @@ func (s *Service) deliverDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now ti
 // the digest cannot be written. It reports whether the group's earlier
 // digests close: always after a write, and after a drop only for a Carry
 // digest, whose earlier digests' members moved into w.
-func (s *Service) writeDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now time.Time) (bool, error) {
+func (s *Service) writeDigest(tx *store.Tx, w *store.Window, gk *Kind, p *person, now time.Time) (bool, error) {
 	wrote, err := s.writeGatherer(tx, w, gk, p, now)
 	switch {
 	case err != nil:
@@ -128,29 +122,17 @@ func (s *Service) writeDigest(tx Tx, w *WindowRow, gk *Kind, p *person, now time
 		return gk.Digest.Carry, s.dropWindow(tx, w)
 	}
 	w.Delivered, w.Settled = now, true
-	return true, tx.PutWindow(*w)
-}
-
-// earlierDigests answers the receiver's and group's delivered windows of
-// w's kind that still hold an open member.
-func (*Service) earlierDigests(tx Tx, w *WindowRow) ([]WindowRow, error) {
-	all, err := drain(tx.CarriedWindows(w.Kind))
-	if err != nil {
-		return nil, err
-	}
-	var out []WindowRow
-	for i := range all {
-		if all[i].ID != w.ID && all[i].Receiver == w.Receiver && all[i].Group == w.Group {
-			out = append(out, all[i])
-		}
-	}
-	return out, nil
+	return true, tx.PutWindow(w)
 }
 
 // carryAll moves the open members of a Carry digest's earlier windows into w.
-func (s *Service) carryAll(tx Tx, gk *Kind, prev []WindowRow, w *WindowRow) error {
-	if !gk.Digest.Carry {
+func (s *Service) carryAll(tx *store.Tx, gk *Kind, prev []store.Window, w *store.Window) error {
+	if !gk.Digest.Carry || len(prev) == 0 {
 		return nil
+	}
+	// The members name it.
+	if err := tx.PutWindow(w); err != nil {
+		return err
 	}
 	for i := range prev {
 		if err := s.carry(tx, &prev[i], w, groupOf(gk)); err != nil {
@@ -164,8 +146,8 @@ func (s *Service) carryAll(tx Tx, gk *Kind, prev []WindowRow, w *WindowRow) erro
 // does; from loses them from Open only, so its digest's words keep their
 // tallies, and is deleted once settled with none open. The digest row
 // shows from too, and is no member.
-func (s *Service) carry(tx Tx, from, to *WindowRow, g *Group) error {
-	members, err := drain(tx.Members(from.ID))
+func (s *Service) carry(tx *store.Tx, from, to *store.Window, g *Group) error {
+	members, err := tx.Members(from.ID)
 	if err != nil {
 		return err
 	}
@@ -175,7 +157,7 @@ func (s *Service) carry(tx Tx, from, to *WindowRow, g *Group) error {
 			continue
 		}
 		m.Window, m.Fold = to.ID, ""
-		if err := tx.PutToast(*m); err != nil {
+		if err := tx.PutToast(m); err != nil {
 			return err
 		}
 		if err := s.count(tx, to, g, m); err != nil {
@@ -186,5 +168,5 @@ func (s *Service) carry(tx Tx, from, to *WindowRow, g *Group) error {
 	if from.Open <= 0 {
 		return tx.DeleteWindow(from.ID)
 	}
-	return tx.PutWindow(*from)
+	return tx.PutWindow(from)
 }

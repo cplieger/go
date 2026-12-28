@@ -19,7 +19,7 @@ var engine = []string{".", "./internal/..."}
 // importRules are the module's import rules. Each counts test files too, so
 // no engine test reaches for an HTTP or access type either.
 func importRules() []importrules.Rule {
-	rules := make([]importrules.Rule, 0, 9)
+	rules := make([]importrules.Rule, 0, 8)
 	for _, m := range []string{
 		"github.com/cplieger/go/httpwire/...",
 		"github.com/cplieger/go/httpserver/...",
@@ -36,10 +36,8 @@ func importRules() []importrules.Rule {
 			Because("only the adapters and the harness build on the follower"),
 		importrules.OnlyFrom("github.com/cplieger/go/wiregen/...").
 			Because("the TypeScript generator is a build tool, never linked into an app"),
-		importrules.NotFrom("github.com/cplieger/bolttable/boltwire/...", engine...).
-			Because("the engine takes bolttable's tables, never its HTTP rows"),
-		importrules.NotFrom("github.com/cplieger/bolttable/v2/boltwire/...", engine...).
-			Because("the engine takes bolttable's tables, never its HTTP rows"),
+		importrules.OnlyFrom("./internal/store", ".", "./toasttest/...").
+			Because("only the engine and its test kit read toast's tables"),
 	)
 }
 
@@ -117,8 +115,7 @@ func TestImportGateFindsViolations(t *testing.T) {
 		{"engine_toastaccess", []string{"importrules: . imports toastaccess (rules[5]"}},
 		{"toastaccess_toasthttp", []string{"importrules: toastaccess imports toasthttp (rules[4]"}},
 		{"wiregen", []string{"importrules: toasthttp imports a package outside the module (rules[6]"}},
-		{"engine_boltwire", []string{"importrules: internal/ledger imports a package outside the module (rules[7]"}},
-		{"engine_v2_boltwire", []string{"importrules: internal/store imports a package outside the module (rules[8]"}},
+		{"toasthttp_tables", []string{"importrules: toasthttp imports internal/store (rules[7]"}},
 	}
 	for _, tt := range tests {
 		t.Run("case="+tt.name, func(t *testing.T) {

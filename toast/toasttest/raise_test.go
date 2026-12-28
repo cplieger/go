@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -122,10 +124,10 @@ func TestRaiseDrops(t *testing.T) {
 func TestRaiseMembersError(t *testing.T) {
 	errMembers := errors.New("members unreadable")
 	r := newRig(t, WithConfig(func(cfg *toast.Config) {
-		cfg.Members = func(context.Context, string) ([]string, error) { return nil, errMembers }
+		cfg.Members = func(context.Context, *sqlitestore.Tx, string) ([]string, error) { return nil, errMembers }
 	}))
-	err := r.store.Update(t.Context(), func(tx toast.Tx) error {
-		return r.svc.Raise(toast.WrapTxn(tx), release(testdata.KindReleaseBetter, "release:1", "sonarr", "Show"))
+	err := r.try(func(tx *store.Tx) error {
+		return r.svc.Raise(tx.Context(), tx.DB(), release(testdata.KindReleaseBetter, "release:1", "sonarr", "Show"))
 	})
 	if !errors.Is(err, errMembers) {
 		t.Errorf("Raise = %v, want the Members error", err)
@@ -180,7 +182,7 @@ func TestCrossKindReplace(t *testing.T) {
 	})
 	t.Run("a receiver whose preferences leave B out has A closed Resolved", func(t *testing.T) {
 		r := newRig(t)
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Custom: map[string]toast.Switches{
+		r.prefs(store.Preferences{Account: alice, Preset: "custom", Custom: map[string]store.Switches{
 			testdata.KindItemStalled: {InApp: true, Browser: true},
 			testdata.KindItemFailed:  {},
 		}})
@@ -188,7 +190,7 @@ func TestCrossKindReplace(t *testing.T) {
 		r.sync(testdata.KindItemStalled, itemStalled("item:1", "copy"))
 		a, _ := r.open(alice, "item:1")
 		r.raise(itemFailed("item:1"))
-		if got := r.toast(a.ID); got.State != toast.Closed || got.Cause != toast.CauseResolved || got.Kind != testdata.KindItemStalled {
+		if got := r.toast(a.ID); got.State != toast.Closed || got.Cause != store.CauseResolved || got.Kind != testdata.KindItemStalled {
 			t.Errorf("A = %+v, want closed Resolved", got)
 		}
 		if _, ok := r.open(alice, "item:1"); ok {
@@ -211,17 +213,17 @@ func TestCrossKindReplace(t *testing.T) {
 
 func TestDevices(t *testing.T) {
 	subs := func(r *rig) {
-		r.update(func(tx toast.Tx) error {
+		r.update(func(tx *store.Tx) error {
 			return errors.Join(
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-before", Account: alice, Endpoint: "https://e/1", CreatedSeq: 4}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-after", Account: alice, Endpoint: "https://e/2", CreatedSeq: 5}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-ended-here", Account: alice, Endpoint: "https://e/3", CreatedSeq: 1, EndSeq: 5}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-ended-later", Account: alice, Endpoint: "https://e/4", CreatedSeq: 1, EndSeq: 6}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-ended-before", Account: alice, Endpoint: "https://e/5", CreatedSeq: 1, EndSeq: 3}),
+				putSub(tx, store.Subscription{ID: "s-before", Account: alice, CreatedSeq: 4}, ""),
+				putSub(tx, store.Subscription{ID: "s-after", Account: alice, CreatedSeq: 5}, ""),
+				putSub(tx, store.Subscription{ID: "s-ended-here", Account: alice, CreatedSeq: 1, EndSeq: 5}, ""),
+				putSub(tx, store.Subscription{ID: "s-ended-later", Account: alice, CreatedSeq: 1, EndSeq: 6}, ""),
+				putSub(tx, store.Subscription{ID: "s-ended-before", Account: alice, CreatedSeq: 1, EndSeq: 3}, ""),
 			)
 		})
 	}
-	ids := func(ds []toast.DeliveryRow) []string {
+	ids := func(ds []store.Delivery) []string {
 		out := make([]string, len(ds))
 		for i := range ds {
 			out[i] = ds[i].SubscriptionID
@@ -240,11 +242,11 @@ func TestDevices(t *testing.T) {
 			t.Errorf("deliveries = %s, want %s", got, want)
 		}
 		for _, d := range ds {
-			if d.State != toast.DeliveryPending || !d.Locked || !d.NextAt.Equal(serviceStart) {
+			if d.State != store.DeliveryPending || !d.Locked || !d.NextAt.Equal(serviceStart) {
 				t.Errorf("delivery = %+v, want pending, locked, due now", d)
 			}
 		}
-		if row.Push.State != toast.PushSent || row.Devices != toast.DevicesAtSeq || row.Seq != 5 {
+		if row.Push.State != toast.PushSent || row.Devices != store.DevicesAtSeq || row.Seq != 5 {
 			t.Errorf("row = %+v", row)
 		}
 	})
@@ -266,7 +268,7 @@ func TestDevices(t *testing.T) {
 		in.Devices = toast.CurrentGrants
 		r.raise(in)
 		row, _ := r.open(alice, "item:1")
-		if got, want := strings.Join(row.Grants, ","), "s-after,s-before"; got != want || row.Devices != toast.DevicesCurrent {
+		if got, want := strings.Join(row.Grants, ","), "s-after,s-before"; got != want || row.Devices != store.DevicesCurrent {
 			t.Errorf("Grants = %s (devices %v), want %s", got, row.Devices, want)
 		}
 	})

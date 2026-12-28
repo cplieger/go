@@ -5,27 +5,24 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"time"
+
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/toast/internal/store"
 )
 
-// ReadCursor answers the stored cursor; found is false after a first start,
-// a clear of the grants' group or a restore.
-func (s *Service) ReadCursor(txn Txn) (c Cursor, found bool, err error) {
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return Cursor{}, false, err
-	}
-	return tx.Cursor()
+// ReadCursor answers the stored cursor; found is false after a first start.
+// After a restore or a way back Seq is 0 under the epoch of that state: the log
+// is read again from its beginning, or [Service.Discontinue] skips what it no
+// longer holds, or [Service.Reset] a store of other accounts.
+func (s *Service) ReadCursor(ctx context.Context, tx *sqlitestore.Tx) (c Cursor, found bool, err error) {
+	stored, found, err := store.In(ctx, tx, s.clock.Now, s.bound).Cursor()
+	return Cursor(stored), found, err
 }
 
-// Advance writes the cursor and the revocation checkpoint to c.Seq, in the
-// transaction that raised c's entries and applied their ends.
-func (s *Service) Advance(txn Txn, c Cursor) error {
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return err
-	}
-	return tx.PutCursorAndCheckpoint(c)
+// Advance writes the cursor, in the save that raised its entries' toasts and
+// applied their ends. No push goes out while it lies behind Config.Head.
+func (s *Service) Advance(ctx context.Context, tx *sqlitestore.Tx, c Cursor) error {
+	return s.in(ctx, tx, func(tx *store.Tx) error { return tx.PutCursor(store.Cursor(c)) })
 }
 
 // End is one security-log entry's end of sessions.
@@ -47,43 +44,34 @@ var errEndSeq = errors.New("toast: EndGrants with Seq 0, which no log entry has"
 // session, so it ends every grant of the account. An ended grant keeps its
 // row, owed its locked deliveries up to its end_seq, and its installation
 // is ended once it holds no live grant.
-func (s *Service) EndGrants(txn Txn, e End) error {
+func (s *Service) EndGrants(ctx context.Context, tx *sqlitestore.Tx, e End) error {
 	if e.Seq == 0 {
 		return errEndSeq
 	}
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return err
-	}
-	rows, err := tx.SubscriptionsOf(e.Account)
-	if err != nil {
-		return err
-	}
-	var touched []string
-	for i := range rows {
-		r := &rows[i]
-		if r.EndSeq != 0 || !e.ends(r) {
-			continue
-		}
-		r.EndSeq = e.Seq
-		if err := tx.PutSubscription(*r); err != nil {
+	return s.in(ctx, tx, func(tx *store.Tx) error {
+		rows, err := tx.SubscriptionsOf(e.Account)
+		if err != nil {
 			return err
 		}
-		if !slices.Contains(touched, r.Installation) {
-			touched = append(touched, r.Installation)
+		for i := range rows {
+			r := &rows[i]
+			if r.EndSeq != 0 || !e.ends(r) {
+				continue
+			}
+			r.EndSeq = e.Seq
+			if err := tx.PutSubscription(r); err != nil {
+				return err
+			}
+			if err := tx.EndEmptyInstallation(r.Installation); err != nil {
+				return err
+			}
 		}
-	}
-	now := s.clock.Now()
-	for _, id := range touched {
-		if err := endIfEmpty(tx, e.Account, id, now); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // ends reports whether e ends grant r.
-func (e *End) ends(r *SubscriptionRow) bool {
+func (e *End) ends(r *store.Subscription) bool {
 	if !e.AccountWide {
 		return slices.Contains(e.Sessions, r.RenewedBy)
 	}
@@ -93,149 +81,76 @@ func (e *End) ends(r *SubscriptionRow) bool {
 
 // Forget marks a deleted account's data for removal; toast deletes its
 // toasts, windows, deliveries, installations, subscriptions and preferences
-// in one transaction once every locked delivery owed to it has settled.
-// Call it after EndGrants, in the cursor's transaction.
-func (s *Service) Forget(txn Txn, account string) error {
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return err
-	}
-	return tx.MarkForgotten(account)
+// once every locked delivery owed to it has settled. Call it after EndGrants,
+// in the cursor's save.
+func (s *Service) Forget(ctx context.Context, tx *sqlitestore.Tx, account string) error {
+	return s.in(ctx, tx, func(tx *store.Tx) error { return tx.Forget(account) })
 }
 
-// forgetPass deletes, in one Update, the data of each forgotten account
-// that is owed no pending locked delivery. A View decides which accounts
-// are ready, so a pass with none ready writes nothing; the Update checks
-// each again before it deletes.
+// forgetPass deletes the data of each forgotten account that is owed no
+// pending locked delivery, a piece in each save. A read finds them, so a pass
+// with none writes nothing. The mark goes with the last piece, so a stop in
+// between goes on at the next start.
 func (s *Service) forgetPass(ctx context.Context) error {
-	now := s.clock.Now()
 	var ready []string
-	if err := s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
-		ready, txErr = readyToForget(tx, now)
-		return txErr
-	}); err != nil || len(ready) == 0 {
+	if err := s.read(ctx, func(tx *store.Tx) (err error) {
+		ready, err = tx.Forgettable(s.clock.Now())
+		return err
+	}); err != nil {
 		return err
 	}
-	return s.cfg.Store.Update(ctx, func(tx Tx) error {
-		for _, a := range ready {
-			owed, err := owesLocked(tx, a, now)
-			if err == nil && !owed {
-				err = tx.DeleteAccount(a)
-			}
-			if err != nil {
+	for _, account := range ready {
+		for done := false; !done; {
+			if err := s.save(ctx, func(tx *store.Tx) (err error) {
+				done, err = tx.DeleteAccount(account)
+				return err
+			}); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// Discontinue ends every grant, deleting its subscriptions with what was
+// still to be sent to them, and sets the cursor to head; installations and
+// stop markers stay. For a lost continuity.
+func (s *Service) Discontinue(ctx context.Context, tx *sqlitestore.Tx, head uint64) error {
+	return s.in(ctx, tx, func(tx *store.Tx) error {
+		c, _, err := tx.Cursor()
+		if err != nil {
+			return err
+		}
+		n, err := tx.DeleteSubscriptions()
+		if err != nil {
+			return err
+		}
+		if err := tx.PutCursor(store.Cursor{Seq: head, Epoch: c.Epoch}); err != nil {
+			return err
+		}
+		s.log().Log(ctx, slog.LevelWarn, "toast.grants.discontinued", "head", head, "grants", n)
 		return nil
 	})
 }
 
-// readyToForget answers the forgotten accounts owed no pending locked
-// delivery in the first page that holds any, reading on past pages whose
-// accounts all still owe one, so those never hide the accounts after them.
-// It answers none when no page holds one.
-func readyToForget(tx Tx, now time.Time) ([]string, error) {
-	for from := ""; ; {
-		accounts, next, err := tx.Forgotten(from, batch)
-		if err != nil {
-			return nil, err
-		}
-		var ready []string
-		for _, a := range accounts {
-			owed, err := owesLocked(tx, a, now)
-			if err != nil {
-				return nil, err
-			}
-			if !owed {
-				ready = append(ready, a)
-			}
-		}
-		if from = next; len(ready) > 0 || from == "" {
-			return ready, nil
-		}
-	}
-}
-
-// owesLocked reports whether a locked toast of account still has a pending
-// delivery.
-func owesLocked(tx Tx, account string, now time.Time) (bool, error) {
-	for from := ""; ; {
-		rows, next, err := tx.ToastsOf(account, Range{From: from, Limit: batch})
-		if err != nil {
-			return false, err
-		}
-		if owed, err := pendingLocked(tx, rows, now); err != nil || owed {
-			return owed, err
-		}
-		if from = next; from == "" {
-			return false, nil
-		}
-	}
-}
-
-// pendingLocked reports whether a locked row of rows has a pending delivery
-// within its TTL at now: one past it is sent no more.
-func pendingLocked(tx Tx, rows []ToastRow, now time.Time) (bool, error) {
-	for i := range rows {
-		if end := rows[i].ExpiresAt; !rows[i].Locked || !end.IsZero() && !end.After(now) {
-			continue
-		}
-		ds, err := tx.DeliveriesOf(rows[i].ID)
-		if err != nil {
-			return false, err
-		}
-		if slices.ContainsFunc(ds, func(d DeliveryRow) bool { return d.State == DeliveryPending }) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// Discontinue ends every grant, deleting its subscriptions and settling
-// their pending deliveries as expired, and sets the cursor and the
-// checkpoint to head; installations and stop markers stay. For a lost
-// continuity.
-func (s *Service) Discontinue(txn Txn, head uint64) error {
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return err
-	}
-	c, _, err := tx.Cursor()
-	if err != nil {
-		return err
-	}
-	n, err := endEveryGrant(tx, s.clock.Now())
-	if err != nil {
-		return err
-	}
-	if err := tx.PutCursorAndCheckpoint(Cursor{Seq: head, Epoch: c.Epoch}); err != nil {
-		return err
-	}
-	s.log().Log(context.Background(), slog.LevelWarn, "toast.grants.discontinued", "head", head, "grants", n)
-	return nil
-}
-
 // Reset deletes every installation, subscription, delivery, preference,
-// condition, window and toast row, makes a new VAPID key pair under epoch,
-// and sets the cursor and checkpoint to head. For a replaced accounts
-// store. The senders and Key move to the new pair once the transaction
-// commits.
-func (s *Service) Reset(txn Txn, epoch string, head uint64) error {
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return err
-	}
-	if err := tx.DeletePeople(); err != nil {
-		return err
-	}
-	if err := tx.PutCursorAndCheckpoint(Cursor{Seq: head, Epoch: epoch}); err != nil {
-		return err
-	}
-	if _, err := s.newKey(tx); err != nil {
-		return err
-	}
-	s.log().Log(context.Background(), slog.LevelWarn, "toast.people.reset", "head", head)
-	return nil
+// condition, window and toast, makes a new VAPID key pair, and sets
+// the cursor to head under epoch. For a replaced accounts store. The senders and
+// Key move to the new pair once the save is stored.
+func (s *Service) Reset(ctx context.Context, tx *sqlitestore.Tx, epoch string, head uint64) error {
+	return s.in(ctx, tx, func(tx *store.Tx) error {
+		if err := tx.DeletePeople(); err != nil {
+			return err
+		}
+		if err := tx.PutCursor(store.Cursor{Seq: head, Epoch: epoch}); err != nil {
+			return err
+		}
+		if _, err := s.newKey(tx); err != nil {
+			return err
+		}
+		s.log().Log(ctx, slog.LevelWarn, "toast.people.reset", "head", head)
+		return nil
+	})
 }
 
 // VerifyProof answers the installation id when header is a proof of an
@@ -250,7 +165,7 @@ func (s *Service) VerifyProof(ctx context.Context, account, header string) (inst
 		return "", nil //nolint:nilerr // a malformed header proves no installation
 	}
 	var proven bool
-	err = s.cfg.Store.View(ctx, func(tx Tx) error {
+	err = s.read(ctx, func(tx *store.Tx) error {
 		_, refused, txErr := s.proveIn(tx, account, &proof, false)
 		proven = refused != Unknown
 		return txErr
