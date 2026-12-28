@@ -2,6 +2,32 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## A WebSocket has to prove where it comes from
+
+`CrossOrigin`, and with it the gates, look at a request that opens a WebSocket as at a write. A page on another site could open one to your app, the browser sent the cookie along, and the page could read what came back. So a WebSocket that names its page in `Origin` is checked without a cookie too, and by a gate whose `CredentialNames` are empty.
+
+1. If your app has no gate, put the route that opens the WebSocket inside `CrossOrigin`. It is a `GET`, so it may stand outside today. A gate looks at every route by itself.
+2. Let each proxy in front of your app pass `Host` on as the browser sent it, with its port. In nginx that is `proxy_set_header Host $http_host;`, since `$host` leaves the port out. If a proxy cannot do that, list each address people type, with its port: in `Origins`, or with a gate in its `Authorities`. The name the proxy sends in `Host` has to pass your Host check as before.
+3. Let a program that opens a WebSocket with a cookie send your app's address in `Origin`, or `Authorization: Bearer` in place of the cookie. With `EveryWrite` a program without a cookie needs one of the two as well. If a program names an `Origin`, let it be your app's address.
+4. A check of the `Origin` that your WebSocket library makes can stay. It is no longer the only one.
+
+`ResolveClient` also reads `X-Forwarded-Proto: wss` from a trusted proxy as HTTPS. Traefik sends it for a WebSocket.
+
+## FailureLimiter takes the place of FailedAuthRateLimit
+
+`FailedAuthRateLimit` is gone. `FailureLimiter` and its `Middleware` ask before your handler checks a credential, and count each client by itself.
+
+1. Build one limiter when your program starts and put `limiter.Middleware(client, credential, errs)` where `FailedAuthRateLimit(when, msg)` stood. [Failed-authentication limits](trust-checks.md#failed-authentication-limits) has the whole example. `client` answers the address to count by. `credential` takes over what `when` did: it answers whether the request presents a key, and whether the key is right. If `when` was nil, your own check stood in front: put the new middleware in front of that check, or the right key never meets it.
+2. Behind a proxy, give `ResolveClient` every proxy on the way in, and make sure that each one sends `X-Forwarded-For` on with the address it saw ([Client IP](trust-checks.md#client-ip)). Otherwise all clients count as one.
+3. Pass what you gave to `WithRateLimitResponder` as `errs`. The code stays `too_many_auth_failures`, and the message is `too many failed authentication attempts`. If you set words or a code of your own with `msg` or `WithRateLimitError`, put them into your `errs`, and keep the status 429 and the `Retry-After` it finds.
+4. In your tests, expect 429 for the right key too while the client is held. A client that failed ten times waits until its oldest failure is a minute old, where one more try came free every six seconds. A request without a key is never counted and goes on to your handler.
+
+## What may stand in a header is textsafe's
+
+`CheckFieldValue`, `FieldValueError`, the four `ErrField` reasons, `Challenge` and `AuthParam` are gone from httpserver. textsafe has them under the same names, so a client can use them without a server library. `SetChallenge` stays and takes `textsafe.Challenge`.
+
+1. Replace `httpserver.` by `textsafe.` in front of those names. An error's text begins with `textsafe:`.
+
 ## The warning about the folder of the certificate keys has new words
 
 `OpenCerts` writes `httpserver: others can reach the folder of the certificate keys` where filesafe wrote `filesafe: private directory is not shown owner-only`. The level, the logger and the `reach` attribute are the same.
