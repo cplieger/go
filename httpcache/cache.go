@@ -276,7 +276,9 @@ func (*Cache) key(cred, variant string, r *http.Request) string {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		fields = append(fields, name, strings.Join(r.Header[name], "\n"))
+		for _, value := range r.Header[name] {
+			fields = append(fields, name, value)
+		}
 	}
 	sum := keyenc.FieldDigest(fields...)
 	return hex.EncodeToString(sum[:])
