@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/cplieger/go/keyenc"
 )
 
 const (
@@ -246,16 +247,19 @@ func (p *pageEntry) answers(t heldTable, h http.Header) bool {
 }
 
 // credential is r's Authorization lines under every name net/http sends them by,
-// in sorted-name order: the request's credential, which [Cache.key] folds only
-// as its digest.
+// in sorted-name order and each with a line end, so that an empty line is not none:
+// the request's credential, which [Cache.key] folds only as its digest.
 func credential(r *http.Request) string {
-	var lines []string
+	var lines strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(r.Header)) {
 		if http.CanonicalHeaderKey(name) == "Authorization" {
-			lines = append(lines, r.Header[name]...)
+			for _, line := range r.Header[name] {
+				lines.WriteString(line)
+				lines.WriteByte('\n')
+			}
 		}
 	}
-	return strings.Join(lines, "\n")
+	return lines.String()
 }
 
 // key is one GET's key: the credential folded as its digest, never as itself, the
@@ -275,19 +279,16 @@ func (*Cache) key(cred, variant string, r *http.Request) string {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		fields = append(fields, name, strings.Join(r.Header[name], "\n"))
+		values := r.Header[name]
+		if len(values) == 0 && http.CanonicalHeaderKey(name) == "User-Agent" {
+			values = []string{""} // net/http then sends none in place of its own
+		}
+		for _, value := range values {
+			fields = append(fields, name, value)
+		}
 	}
-	return digest([]byte(lengthPrefixed(fields...)))
-}
-
-func lengthPrefixed(fields ...string) string {
-	var b strings.Builder
-	for _, f := range fields {
-		b.WriteString(strconv.Itoa(len(f)))
-		b.WriteByte(':')
-		b.WriteString(f)
-	}
-	return b.String()
+	sum := keyenc.FieldDigest(fields...)
+	return hex.EncodeToString(sum[:])
 }
 
 func digest(b []byte) string {
