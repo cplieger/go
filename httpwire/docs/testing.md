@@ -44,7 +44,7 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 
 ## Resend
 
-`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each row whose `x-resend` is `tag`: a `PUT` or a `DELETE` under `If-Match` that takes JSON or no body, is not `Public` and signs nobody in or out. It fails the test where a repeat does more than the first sending or gets no success:
+`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each row whose `x-resend` is `tag`: a `PUT` or a `DELETE` under `If-Match` that takes JSON or no body, is neither `Public` nor `ShownOnce`, and signs nobody in or out. It sends about a hundred requests as one caller in a moment, so give a limit of requests that the app sets room for them, as for `AccessMatrix`. It fails the test where a repeat does more than the first sending or gets no success:
 
 - sent again at once, after a restart, and four times at the same moment;
 - sent again after another row wrote what the save writes beside the tagged thing (`Beside`): that write stays;

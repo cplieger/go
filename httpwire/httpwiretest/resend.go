@@ -2,6 +2,7 @@ package httpwiretest
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 // Rewrite is a write that a client repeats under its tag
 // (httpwire.ResendTag), with what Resend needs to see what a repeat does.
 // Its requests carry their own principal, and Resend gives each the
-// If-Match its row takes.
+// If-Match or the new Idempotency-Key its row takes.
 type Rewrite struct {
 	// Start serves the app over the data of this test, where the thing is
 	// there. A second call is a restart: the API before it gets no request
@@ -91,6 +92,7 @@ type resender struct {
 	w    *Rewrite
 	c    *checker
 	tags map[string]bool // every tag the thing had
+	made string          // the last one a write gave
 	gone errcode.Code
 }
 
@@ -125,6 +127,8 @@ func (s *resender) send(r *http.Request, tag string) *httptest.ResponseRecorder 
 	}
 	if ep := s.row(r); ep != nil && ep.IfMatch {
 		r.Header.Set("If-Match", `"`+tag+`"`)
+	} else if ep != nil && ep.Keyed {
+		r.Header.Set("Idempotency-Key", `"`+rand.Text()+`"`)
 	}
 	rec := httptest.NewRecorder()
 	s.c.api.ServeHTTP(rec, r)
@@ -187,6 +191,9 @@ func (s *resender) lands(what string, r *http.Request, covered bool) (string, *h
 	s.tags[before] = true
 	rec := s.send(r, before)
 	after := s.now().tag
+	if after != "" {
+		s.made = after
+	}
 	switch {
 	case !landed(rec):
 		s.t.Fatalf("httpwiretest: Resend: %s answered %d %s, so there is nothing to repeat", what, rec.Code, clip(rec.Body.Bytes()))
@@ -195,7 +202,9 @@ func (s *resender) lands(what string, r *http.Request, covered bool) (string, *h
 	case covered && after != "" && s.tags[after]:
 		s.t.Errorf("httpwiretest: Resend: %s gave the thing the tag %q again, so an old write under it lands: a tag never comes back", what, after)
 	}
-	s.answersTag(what, rec, after)
+	if covered {
+		s.answersTag(what, rec, after)
+	}
 	return before, rec
 }
 
@@ -313,6 +322,10 @@ func (s *resender) remove() {
 	if w.Remake != nil {
 		s.lands("the new thing at the old one's place", w.Remake, true)
 		s.refused("sent again after a new thing has the old one's place", w.Write, tag, stale)
+		// Tags that count from one for each thing show only on a second one.
+		s.lands("the DELETE of the new thing", w.Write, false)
+		s.tags[s.made] = true
+		s.lands("one more new thing at that place", w.Remake, true)
 	}
 }
 

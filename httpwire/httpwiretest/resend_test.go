@@ -278,6 +278,7 @@ func (s *notes) rewrite(t testing.TB, method string) *httpwiretest.Rewrite {
 		Revoke: func() { s.gone["alice"] = true },
 	}
 	if method == http.MethodDelete {
+		s.n, s.note["a"].n = 7, 7 // the thing was saved before
 		w.Write = send(http.MethodDelete, "/api/notes/a", "")
 	}
 	return w

@@ -4,9 +4,10 @@ export type ResendAnswer =
       /**
        * `lost`: the connection failed, or the client's own timeout ended the wait. `cut`: an
        * answer began and broke off. `proxy`: a 502, 503 or 504 that is no error envelope.
-       * `success`: a declared success.
+       * `other`: any other answer that is neither a declared success nor an error envelope, such
+       * as a redirect or a proxy's web page. `success`: a declared success.
        */
-      readonly kind: "lost" | "cut" | "proxy" | "success";
+      readonly kind: "lost" | "cut" | "proxy" | "other" | "success";
       /** How long after the sending it came, in milliseconds; 0 when absent. */
       readonly afterMs?: number;
     }
@@ -43,7 +44,7 @@ const KEY = { windowMs: 600_000 } as const;
 const TAG = { tag: true } as const;
 const GONE = { tag: true, gone: "note_missing" } as const;
 const STALE = { kind: "refusal", status: 412, code: "stale_version", noEffect: true } as const;
-const MISSING = { kind: "refusal", status: 404, code: "note_missing", noEffect: false } as const;
+const MISSING = { kind: "refusal", status: 404, code: "note_missing", noEffect: true } as const;
 const CLOSED = { kind: "refusal", status: 503, code: "store_unavailable", noEffect: true } as const;
 
 /**
@@ -120,6 +121,39 @@ export const RESEND_CASES: readonly ResendCase[] = [
     want: "done",
   },
   {
+    name: "the first sending still runs past its own time: the pauses go on",
+    method: "POST",
+    replay: { windowMs: 60_000 },
+    answers: [
+      { kind: "lost" },
+      {
+        kind: "refusal",
+        status: 409,
+        code: "idempotency_in_flight",
+        noEffect: true,
+        retryAfterMs: 1,
+      },
+    ],
+    sendings: 5,
+    want: "mayHaveRun",
+  },
+  {
+    name: "another sending of it still runs, and the time is short",
+    method: "POST",
+    replay: { windowMs: 60_000 },
+    answers: [
+      {
+        kind: "refusal",
+        status: 409,
+        code: "idempotency_in_flight",
+        noEffect: true,
+        retryAfterMs: 90_000,
+      },
+    ],
+    sendings: 1,
+    want: "mayHaveRun",
+  },
+  {
     name: "a store that is still closed is asked again",
     method: "PUT",
     replay: TAG,
@@ -134,6 +168,33 @@ export const RESEND_CASES: readonly ResendCase[] = [
     answers: [{ ...CLOSED, retryAfterMs: 300_000 }],
     sendings: 1,
     want: "refused",
+  },
+  {
+    name: "a store that was closed, and then somebody else was faster",
+    method: "PUT",
+    replay: TAG,
+    answers: [{ ...CLOSED, retryAfterMs: 5000 }, STALE],
+    sendings: 2,
+    want: "refused",
+  },
+  {
+    name: "a store that was closed, and then the server fails",
+    method: "PUT",
+    replay: TAG,
+    answers: [
+      { ...CLOSED, retryAfterMs: 5000 },
+      { kind: "refusal", status: 500, code: "internal_error", noEffect: false },
+    ],
+    sendings: 2,
+    want: "mayHaveRun",
+  },
+  {
+    name: "a proxy's sign-in page is no success and no reason to send again",
+    method: "PUT",
+    replay: TAG,
+    answers: [{ kind: "other" }],
+    sendings: 1,
+    want: "mayHaveRun",
   },
   {
     name: "somebody else was faster, and the first sending says so",

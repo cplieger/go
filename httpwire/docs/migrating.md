@@ -8,19 +8,18 @@ A connection that breaks before the answer to a save arrives leaves the page ask
 
 ### Source
 
-The steps concern each `PUT` and `DELETE` row under `If-Match`, but for an upload, a sign-in and a `Public` row, which no client sends again by itself.
+The steps concern each `PUT` and `DELETE` row under `If-Match`, but for an upload, a sign-in, a `ShownOnce` row and a `Public` row, which no client sends again by itself.
 
 1. Give each such `DELETE` row its `Gone`: the code, at 404 or 410, by which the handler says that the thing is not there. `Derive` refuses the row without it. `not_found` is refused, since it also says that the server has no such call.
 2. Give `New` the option `WithSealer` with the `Sealer` of a `sealed.KeyFile`, if your app does not yet. The key makes the mark by which a repeat is known, and it has to be the same after a restart. `New` refuses the table without it.
 3. In the handler of each such row, hand `httpwire.Attempt(ctx)` to the store together with the tag. A store of your own keeps two values more beside a thing's tag: the tag that its newest change started from, and that change's attempt. A write whose tag is no longer the current one was here already when both are its own. An empty attempt is equal to none.
-4. For a write that was here already, run nothing and answer a success with what is there now. Look at who may write the thing before you compare.
-5. Give a new tag with every save that lands, also when nothing in it is new. No two states of a thing share a tag, so never make it from the content.
+4. For a write that was here already, run nothing and answer a success with what is there now. Look at who may write the thing before you compare. This is right only where one transaction has everything the save does: save what has to happen outside as an intent in it, or take `If-Match` off the row ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
+5. Give a new tag with every save that lands, also when nothing in it is new. No two states of a thing share a tag, so never make it from the content alone. Do this step before you generate the document: with a tag that comes back, a repeat can land over somebody else's newer change.
 6. Run `httpwiretest.Resend` for each of these rows ([Testing an API](testing.md#resend)).
-7. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)).
-
+7. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)). A `Keyed` row that calls another service before it has saved, or that answers `outcome_unknown` for such a call, would do it again at each repeat: let it save the intent with its answer, and send it from somewhere else ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
 8. `ShapeGuard` holds `Shape` alone. Nothing called `Shapes` and `Admits`, so a guard may drop both.
 
-A row whose handler does not do steps 3 to 5 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
+A row whose handler does not do steps 3 and 4 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
 
 ### Wire
 

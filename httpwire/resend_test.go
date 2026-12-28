@@ -152,6 +152,7 @@ func TestResendOf(t *testing.T) {
 		"a PUT with no tag":        {edit(func(ep *httpwire.Endpoint) { ep.IfMatch = false }), httpwire.ResendNever},
 		"an upload under a tag":    {edit(func(ep *httpwire.Endpoint) { ep.RequestTypes = []string{"text/csv"} }), httpwire.ResendNever},
 		"a sign-in under a tag":    {edit(func(ep *httpwire.Endpoint) { ep.SetsCredential = true }), httpwire.ResendNever},
+		"a secret shown once":      {edit(func(ep *httpwire.Endpoint) { ep.ShownOnce = true }), httpwire.ResendNever},
 		"nobody's PUT under a tag": {edit(func(ep *httpwire.Endpoint) { ep.Access = public }), httpwire.ResendNever},
 		"a row with a key":         {&httpwire.Endpoint{Method: http.MethodPost, Keyed: true, Access: session}, httpwire.ResendKey},
 	} {

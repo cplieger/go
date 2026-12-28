@@ -10,30 +10,26 @@ function run(c: ResendCase): { sendings: number; want: ResendCase["want"] } {
   const gone = replay !== undefined && "tag" in replay ? replay.gone : undefined;
   let now = 0;
   let pause = 1000;
-  let uncertain = false;
+  let nothing = true;
   for (let sendings = 1; ; sendings++) {
     const a: ResendAnswer =
       c.answers[sendings - 1] ?? c.answers[c.answers.length - 1] ?? c.answers[0];
     now += a.afterMs ?? 0;
-    let wait = pause;
-    if (a.kind === "success") {
+    const refused = a.kind === "refusal" ? a : undefined;
+    if (a.kind === "success" || (sendings > 1 && gone !== undefined && refused?.code === gone)) {
       return { sendings, want: "done" };
     }
-    if (a.kind === "refusal" && a.code !== "outcome_unknown") {
-      if (sendings > 1 && a.code === gone) {
-        return { sendings, want: "done" };
-      }
-      const again =
-        a.code === "idempotency_in_flight" || (a.noEffect && [429, 503].includes(a.status));
-      if (!again) {
-        return { sendings, want: uncertain ? "mayHaveRun" : "refused" };
-      }
-      wait = a.retryAfterMs ?? pause;
-    } else {
-      uncertain = true;
-    }
-    if (now + wait >= until) {
-      return { sendings, want: uncertain ? "mayHaveRun" : "refused" };
+    const running = refused?.code === "idempotency_in_flight";
+    nothing &&= refused?.noEffect === true && !running;
+    const again =
+      refused === undefined
+        ? a.kind !== "other"
+        : running ||
+          refused.code === "outcome_unknown" ||
+          (refused.noEffect && [429, 503].includes(refused.status));
+    const wait = Math.max(refused?.retryAfterMs ?? 0, pause);
+    if (!again || now + wait >= until) {
+      return { sendings, want: nothing ? "refused" : "mayHaveRun" };
     }
     now += wait;
     pause *= 2;

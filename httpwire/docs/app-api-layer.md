@@ -77,14 +77,18 @@ A replay record written in another transaction can commit without the effect, or
 
 ### 2.3 Commit an outside write's intent before dispatch
 
-For a write whose effect lands outside the app and whose repeat would create a second effect, such as a comment posted to a forge, the domain owner MUST commit the intent first, send the request outside that transaction, then record the confirmed or unresolved outcome. An outside write that is idempotent, such as a refresh the upstream merges, needs none of this. To confirm it, the owner MUST reuse an operation key the provider supports, or settle the outcome with an authoritative read of the upstream where one exists. When the request may have succeeded and neither way can tell:
+For a write whose effect lands outside the app and whose repeat would create a second effect, such as a comment posted to a forge, the domain owner MUST commit the intent first, send the request outside that transaction, then record the confirmed or unresolved outcome. An outside write that is idempotent, such as a refresh the upstream merges, needs no intent for the upstream's sake, but a `Keyed` row and a row under a tag need one all the same (below). To confirm it, the owner MUST reuse an operation key the provider supports, or settle the outcome with an authoritative read of the upstream where one exists. When the request may have succeeded and neither way can tell:
 
-- a `Keyed` row, or a row whose own store commit returned without saying whether it landed, MUST answer `outcome_unknown`, with the recovery action for that operation;
-- an unkeyed row that records its own outcome (the last shape of 4.2) MUST record the outcome as unresolved and answer a success whose body names that state and its recovery action, and it MUST NOT answer the `outcome_unknown` code, unless the commit that records that outcome itself returned unknown, which the first bullet covers.
+- a row whose own store commit returned without saying whether it landed MUST answer `outcome_unknown`;
+- any other row MUST record the outcome as unresolved and answer a success whose body names that state and its recovery action, and it MUST NOT answer the `outcome_unknown` code, unless the commit that records that outcome itself returned unknown, which the first bullet covers.
 
 The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8. When a job carries the outside write, the job's record holds the confirmed or unresolved outcome with its recovery action, and the start answers as the [jobs guide][jobs] says.
 
-A resend MUST NOT send that intent again, and a resend of an unresolved flow returns its recorded state and recovery action. Where the write is a person's press that 4.7 covers, a further press under a new intent is refused `action_unresolved`, whose `action_id` names the row that holds that state and its recovery action. A same-key resend on a `Keyed` row is answered by httpwire from its key and never reaches the domain owner: it replays the kept answer when the first run kept one (2.2), such as a job start's receipt, answers `idempotency_in_flight` at once while a first run is still in flight (2.4), and otherwise answers `outcome_unknown` again. After a restart, the app MUST resume outstanding work from its committed state.
+A resend MUST NOT send that intent again, and a resend of an unresolved flow returns its recorded state and recovery action. Where the write is a person's press that 4.7 covers, a further press under a new intent is refused `action_unresolved`, whose `action_id` names the row that holds that state and its recovery action.
+
+A client repeats a `Keyed` row and a row under a tag by itself (4.4). So such a row MUST NOT wait for an outside write: in one transaction it commits its effect, the intent of everything that has to happen outside, and its kept answer or its `Attempt`. Then it answers, and something else sends the intent and records how it went. A repeat gets the first answer from its key (2.2), or `idempotency_in_flight` while the first run lasts (2.4), or is known by its tag (4.2), and never reaches the outside. Where the first run kept nothing, the repeat runs, which does no harm, because nothing was committed and so nothing was sent. A row that calls an upstream before its commit, or does something outside after it and before the answer, takes neither a key nor `If-Match`.
+
+After a restart, the app MUST resume outstanding work from its committed state.
 
 The upstream can act before the app records anything, so a kept answer alone cannot make an outside write safe to repeat.
 
@@ -191,12 +195,14 @@ A write SHOULD be safe to repeat by its shape before any key is added. The shape
 
 A shape that holds its own answer needs no key store and no window.
 
-A client sends a `PUT` or a `DELETE` under `If-Match` again by itself after a lost answer (4.4), but for an upload, a sign-in and a `Public` row (`ResendOf` answers it for a row). So the store of such a row MUST know that repeat from another caller's older edit:
+A client sends a `PUT` or a `DELETE` under `If-Match` again by itself after a lost answer (4.4), but for an upload, a sign-in, a `ShownOnce` row and a `Public` row (`ResendOf` answers it for a row). So the store of such a row MUST know that repeat from another caller's older edit:
 
 1. With each change it keeps the tag that the change started from and its `httpwire.Attempt`, a mark that two sendings of one write by one caller share.
-2. A write whose tag is no longer the current one was here already exactly when the newest change started from that tag with the same mark. The handler then runs nothing, also not its own part beside the tagged thing, and answers a success with the tag that the thing has now. It would write over what somebody else changed since.
+2. A write whose tag is no longer the current one was here already exactly when the newest change started from that tag with the same mark. The handler then runs nothing, also not its own part beside the tagged thing, since it would write over what somebody else changed since. It answers a success with the tag that the thing has now, and a `DELETE` its `Gone`. This holds only where one transaction has everything the save does (2.3).
 3. The checks of who may write this thing come before that comparison.
-4. Every write that lands gives a new tag, also one that changes nothing in the tagged part, and no two states of a thing share a tag. So a tag is never made from the content.
+4. Every write that lands gives a new tag, also one that changes nothing in the tagged part, and no two states of a thing share a tag, also not a new thing at the place of a removed one. So a tag is never made from the content alone.
+
+A file on disk is not written in the transaction of the store, and other programs change it too. Its tag is the hash of its content together with a number of the app's own, which rises with each write of the app and never comes twice, also not after the file was removed. The app commits its plan to write the file before it touches it, with the tag the change starts from and its `Attempt`, and finishes the plan after a restart. So a repeat is known after a crash as well.
 
 Such a `DELETE` row MUST name in `Endpoint.Gone` the code, at 404 or 410, by which its handler says that the thing is not there. On a repeat that code means done.
 
@@ -207,7 +213,7 @@ Such a `DELETE` row MUST name in `Endpoint.Gone` the code, at 404 or 410, by whi
 
 A row MUST be `Keyed`, taking an `Idempotency-Key`, when a repeat would create a second effect that its shape cannot prevent and that the duplicate makes someone act on, and when its answer commits together with its effect (2.2). Three cases qualify:
 
-- an effect outside the app, such as a posted comment, unless its target is a row that records the outcome (the last shape of 4.2)
+- an effect outside the app, such as a posted comment, whose intent the row commits together with its answer (2.3), unless its target is a row that records the outcome (the last shape of 4.2)
 - an effect inside the app where the server assigns the new item's id or picks the item, and the duplicate is acted on and is neither removable nor self-voiding, such as a post others read, a reservation that others are refused behind, or claiming the next task
 - a job start whose kind declares it keyed; whether a kind's start is keyed is the kind's, by the effect of a duplicate run ([jobs guide][jobs] 3.4)
 
@@ -245,7 +251,7 @@ A resend of a single-use answer or of a session rotation would hand out one-time
 
 ### 4.7 Refuse a further press while an outside act is unresolved
 
-While an object has an outside act whose outcome is unresolved, as the [callgate guide][upstreams]'s rule 8 defines it, the domain owner MUST answer `action_unresolved` (409) to a further press on that object of any act that keeps a row, and send nothing. The code is answered with no effect. Its detail carries `action_id`, the unresolved act's row, and `since`, the time of the press the row waits on. The answer MAY carry `Retry-After`, set to the time left in the act's bound, after which the block ends. The client reads the act's row and shows the act as in progress, never as an error, in the web UI's own words (3.5). The callgate guide's rule 8 lists what that line says. A same-key resend on a `Keyed` row never reaches the domain owner: httpwire answers it from its key (2.3).
+While an object has an outside act whose outcome is unresolved, as the [callgate guide][upstreams]'s rule 8 defines it, the domain owner MUST answer `action_unresolved` (409) to a further press on that object of any act that keeps a row, and send nothing. The code is answered with no effect. Its detail carries `action_id`, the unresolved act's row, and `since`, the time of the press the row waits on. The answer MAY carry `Retry-After`, set to the time left in the act's bound, after which the block ends. The client reads the act's row and shows the act as in progress, never as an error, in the web UI's own words (3.5). The callgate guide's rule 8 lists what that line says. A same-key resend on a `Keyed` row whose answer was kept never reaches the domain owner: httpwire answers it from its key (2.3).
 
 A person who sees no answer presses again, and a second send of a write that takes no key can make a second effect. The refusal sends nothing, so a second tab or a reload cannot repeat the write. A 409 says the request conflicts with the target's current state, and the unresolved act is that state.
 
@@ -520,7 +526,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - No handler opens a transaction or calls an upstream, and every adapter error is translated before it leaves the owner (2.1).
 - A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, and the app passes its own store (2.2).
 - A replay record is bound to the credential identity, row, key and request, each key and session is named by its id, never a secret, and httpwire binds its kind, a resend passes the guard, class and scope and expected-account checks before a replay, a kept answer is a receipt or a kept refusal, object access that must end inside the window ends by revoking the credential or its scope, and no `ShownOnce` row is keyed (2.4).
-- An outside write whose repeat makes a second effect commits its intent before dispatch, never dispatches it twice, answers `outcome_unknown` on a keyed row or after an unknown store commit, or records an unresolved state on its own row or job when it cannot tell, and resumes from committed state after a restart (2.3).
+- An outside write whose repeat makes a second effect commits its intent before dispatch, never dispatches it twice, answers `outcome_unknown` only after an unknown store commit, records an unresolved state on its own row or job when it cannot tell, is never waited for by a `Keyed` row or a row under a tag, and resumes from committed state after a restart (2.3).
 - Each owner package declares its own codes, named `<area>_<condition>` with no app prefix, and imports neither `internal/wirespec` nor `internal/wire` (3.1).
 - Each row lists the owners it reaches, a store outage reaches the wire through `Owners`, every 429 and retryable 503 the app's own code answers has its default wait in its catalog entry, and the tests check `Retry-After` on every 429 and retryable 503 the rows can answer (3.2). The app has one catalog, built in one `NewCatalog` call (3.3).
 - Refusals are read with `DecodeEnvelope`, no client branches on `message`, a code that carries facts declares its detail type, and the web UI words each code itself (3.4, 3.5).

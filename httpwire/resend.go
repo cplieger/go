@@ -46,13 +46,13 @@ func (r Resend) String() string {
 // Keyed row, and ResendTag on a PUT or DELETE row under If-Match, whose
 // store knows a repeat by its Attempt. An upload is ResendNever, since its
 // bytes are not read before the handler, and so is a row that signs a
-// principal in or out.
+// principal in or out, and a ShownOnce row, whose repeat has nothing to show.
 func ResendOf(ep *Endpoint) Resend {
 	switch {
 	case ep.Keyed:
 		return ResendKey
 	case ep.IfMatch && ep.Kind == JSON && (ep.Method == http.MethodPut || ep.Method == http.MethodDelete) &&
-		ep.Access.Class != Public && len(ep.RequestTypes) == 0 && !ep.SetsCredential:
+		ep.Access.Class != Public && len(ep.RequestTypes) == 0 && !ep.SetsCredential && !ep.ShownOnce:
 		return ResendTag
 	}
 	return ResendNever
