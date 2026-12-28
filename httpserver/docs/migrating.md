@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## What may stand in a header is textsafe's
+
+`CheckFieldValue`, `FieldValueError`, the four `ErrField` reasons, `Challenge` and `AuthParam` are gone from httpserver. textsafe has them under the same names, so a client can use them without a server library. `SetChallenge` stays and takes `textsafe.Challenge`.
+
+1. Replace `httpserver.` by `textsafe.` in front of those names. An error's text begins with `textsafe:`.
+
 ## A request body is read by the rules of encoding/json/v2
 
 `DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.

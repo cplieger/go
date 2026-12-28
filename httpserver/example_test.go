@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/textsafe"
 )
 
 func ExampleValidRequestID() {
@@ -116,16 +117,10 @@ func ExampleGzip() {
 
 func ExampleSetChallenge() {
 	h := http.Header{}
-	httpserver.SetChallenge(h, httpserver.Challenge{
+	httpserver.SetChallenge(h, textsafe.Challenge{
 		Scheme: "Bearer",
-		Params: []httpserver.AuthParam{{Name: "realm", Value: "myapp"}},
+		Params: []textsafe.AuthParam{{Name: "realm", Value: "myapp"}},
 	})
 	fmt.Println(h.Get("WWW-Authenticate"))
 	// Output: Bearer realm="myapp"
-}
-
-func ExampleCheckFieldValue() {
-	err := httpserver.CheckFieldValue("a-token-pasted-with-a-newline\n")
-	fmt.Println(errors.Is(err, httpserver.ErrFieldControl), err)
-	// Output: true httpserver: field value holds an ASCII control byte or DEL at byte 29
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/textsafe"
 )
 
 // The gates' own refusals.
@@ -259,7 +260,7 @@ func cloneSurfaces(ss []ProtocolSurface) []ProtocolSurface {
 func (g *gate) build(a *Authorities) (http.Handler, error) {
 	n := g.names()
 	for i, name := range n.Cookies {
-		if !isToken(name) {
+		if !textsafe.IsToken(name) {
 			return nil, fmt.Errorf("httpserver: %s: CredentialNames().Cookies[%d] is not an HTTP token", g.spec.name, i)
 		}
 	}

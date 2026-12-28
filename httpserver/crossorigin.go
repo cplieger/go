@@ -57,7 +57,7 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 		panic("httpserver: CrossOrigin needs a credential cookie name or EveryWrite")
 	}
 	for i, name := range cfg.CredentialCookies {
-		if !isToken(name) {
+		if !textsafe.IsToken(name) {
 			panic("httpserver: CrossOrigin CredentialCookies[" + strconv.Itoa(i) + "] is not an HTTP token")
 		}
 	}

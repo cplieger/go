@@ -245,33 +245,22 @@ Each secret is hashed with SHA-256 once, at construction. `Match` hashes the pre
 
 `NewTokenSet` never fails. A credential list only restricts who gets in, so a bad entry is dropped and refuses only the caller who holds it, and the set keeps every other secret.
 
-It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one `CheckFieldValue` refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
+It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one [`textsafe.CheckFieldValue`](https://github.com/cplieger/go/tree/main/textsafe#check-a-key-before-you-send-it) refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
 
 The second return, `TokenSetRefusals`, holds each dropped secret's zero-based index in `Positions`, ascending, and the instant the call ran in `Since`, in UTC to the second. It never holds a secret. Report it at start, as a condition naming each position or, in an app with no API, one Warn line naming the setting and the positions, and keep serving.
-
-## A value that must travel in a header
-
-`CheckFieldValue(v)` reports whether `v` can be sent as an HTTP field value (RFC 9110 section 5.5) and arrive unchanged and unambiguous. Use it at startup on a configured credential that a client sends in a header, so a value that could never match is refused there rather than on every request. It refuses:
-
-- an ASCII control byte other than HTAB, or DEL, which the grammar forbids and `net/http` refuses to send
-- a space or tab at either edge, which a recipient strips, so the value read back is not the one sent
-- invalid UTF-8
-- an invisible rune: a C1 control, a Unicode format character (bidi controls, zero-width characters, the byte order mark) or a line or paragraph separator. Each is legal on the wire but invisible where a person reads or pastes the value.
-
-The refusal is a `*FieldValueError`. Its `Err` is `ErrFieldControl`, `ErrFieldEdgeSpace`, `ErrFieldInvalidUTF8` or `ErrFieldInvisible`, which `errors.Is` matches, and `Offset` is the byte offset of the first refused byte. The error never quotes the value, so it can name a secret's problem without leaking it. Length limits, blank values and the message the operator reads stay your app's policy. The empty string passes.
 
 ## The 401 challenge
 
 A `401` must carry at least one `WWW-Authenticate` challenge (RFC 9110 section 11.6.1). `SetChallenge(h, c, more...)` replaces `h`'s `WWW-Authenticate` field with one line per challenge, in order, and sets nothing else, so the status and body stay yours:
 
 ```go
-httpserver.SetChallenge(w.Header(), httpserver.Challenge{
+httpserver.SetChallenge(w.Header(), textsafe.Challenge{
     Scheme: "Bearer",
-    Params: []httpserver.AuthParam{{Name: "realm", Value: "myapp"}},
+    Params: []textsafe.AuthParam{{Name: "realm", Value: "myapp"}},
 })
 ```
 
-That writes `Bearer realm="myapp"`. Each parameter's value is written as a quoted-string, with `"` and `\` escaped. A scheme or parameter name that is not an HTTP token, or a value no quoted-string can carry, panics, since those come from your program. Check a value taken from configuration with `CheckFieldValue` first.
+That writes `Bearer realm="myapp"`. Each parameter's value is written as a quoted-string, with `"` and `\` escaped. A scheme or parameter name that is not an HTTP token, or a value no quoted-string can carry, panics, since those come from your program. Check a value taken from configuration with `textsafe.CheckFieldValue` first.
 
 ## Failed-authentication limits
 
