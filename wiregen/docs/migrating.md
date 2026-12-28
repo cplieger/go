@@ -2,6 +2,10 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A WebSocket is in the document, and the client gives its address
+
+This release builds on httpwire v1.0.0-dev.116 and changes nothing for a table with no `Socket` row. Such a row is a `GET` that answers 101, with `x-check` naming the call that says why it did not open. The client gets both: `terminalsOpenAddress` for `new WebSocket()`, and `terminalsOpenCheck` ([Endpoints](http-client.md#transport-module)).
+
 ## The document names a save's check, and marks a secret
 
 This release builds on httpwire v1.0.0-dev.115 and changes nothing for a table that uses neither.
