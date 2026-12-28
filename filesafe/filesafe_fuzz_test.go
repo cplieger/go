@@ -389,6 +389,7 @@ func FuzzPendingFileRoundTrip(f *testing.F) {
 func FuzzCleanupStaleTemps(f *testing.F) {
 	f.Add(".atomicfile-123456.tmp\nregular.json\n.atomicfile-notes.tmp", uint(60))
 	f.Add(".atomicfile-987654321.tmp\n.atomicfilebackup.tmp\nkeep.json", uint(60))
+	f.Add(".atomicfile-1.tmp", uint(0))
 
 	f.Fuzz(func(t *testing.T, fileNames string, maxAgeSec uint) {
 		if maxAgeSec > 86400*365 {
@@ -429,8 +430,8 @@ func FuzzCleanupStaleTemps(f *testing.F) {
 		}
 
 		removed, err := CleanupStaleTemps(t.Context(), dir, maxAge)
-		if err != nil {
-			t.Fatalf("CleanupStaleTemps: %v", err)
+		if refused := maxAge == 0; refused != errors.Is(err, ErrInvalidArgument) || !refused && err != nil {
+			t.Fatalf("CleanupStaleTemps with a maxAge of %s: %v", maxAge, err)
 		}
 
 		postEntries, _ := os.ReadDir(dir)
@@ -439,11 +440,18 @@ func FuzzCleanupStaleTemps(f *testing.F) {
 			postSet[e.Name()] = true
 		}
 
-		// Only genuine stale temps may be removed, and the count must match.
+		// The genuine stale temps are removed and nothing else, none of them when the age was refused, and the count
+		// must match.
 		gone := 0
 		for name := range preSet {
 			if postSet[name] {
+				if maxAge > 0 && isStaleTempName(name) {
+					t.Fatalf("stale temp %q was kept", name)
+				}
 				continue
+			}
+			if maxAge == 0 {
+				t.Fatalf("%q was removed by a call that was refused", name)
 			}
 			gone++
 			if !isStaleTempName(name) {
