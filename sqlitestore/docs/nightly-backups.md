@@ -57,6 +57,7 @@ Backups of one run have the same `Made` and belong together. `Restore` takes one
 | `sqlitestore.ErrToday` | what only today's file has would be lost, such as keys | asks a person, and sets `WithoutToday` |
 | `sqlitestore.ErrNewer` | a newer version of your app made it | says which version |
 | `sqlitestore.ErrDamaged` | the backup is damaged | names another one |
+| `sqlitestore.ErrForeign` | somebody has changed the backup: it has tables or triggers your app does not make | says so, and names another one |
 
 Look for `ErrToday` first. It can hold one of the last two, and then that is about the file of today.
 
