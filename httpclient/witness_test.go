@@ -491,6 +491,9 @@ func TestWitnessSend_plainServer(t *testing.T) {
 	if !errors.Is(err, http.ErrSchemeMismatch) {
 		t.Errorf("err = %v, want http.ErrSchemeMismatch", err)
 	}
+	if !httpclient.Unsent(err) {
+		t.Errorf("Unsent(%v) = false, want true: the handshake failed", err)
+	}
 }
 
 // A redirect's second hop follows a request that was answered.
