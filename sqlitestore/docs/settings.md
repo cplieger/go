@@ -27,21 +27,26 @@ all, err := settings.New("notes", sealer, mail)
 
 ```go
 err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-    saved, err := mail.Set(ctx, tx, who, settings.Input[Mail]{Tag: tag, Value: value})
-    if err != nil || len(saved.Changed) == 0 {
+    saved, err := mail.Set(ctx, tx, "Alice", settings.Input[Mail]{Tag: tag, Mark: mark, Value: value})
+    if err != nil || saved.Repeated || len(saved.Changed) == 0 {
         return err
     }
     return planDeliveries(ctx, tx, saved.Value)
 })
 ```
 
-`Set` is a part of your own save. What follows from a setting is saved together with it, or nothing is. Only that hangs on `Changed`. What else the same button saves, you save in any case, so it has to end the same when it runs twice: a page sends a save again by itself when no answer came.
+`Set` is a part of your own save. What follows from a setting is saved together with it, or nothing is. Only that hangs on `Changed`. What else the same button saves, you save also when `Changed` is empty.
+
+A page can send a save again by itself when no answer came. `Mark` tells you: a text that is equal for two sendings of one save and for nothing else. Make it from who sends the save and from everything they send. Use a key for it, because it is stored and a save can hold a password. When `Repeated` is set, that save has already landed with everything beside it. Save nothing then, and answer with what `Set` returns. Without a mark such a save gets `ErrStale`.
+
+Every `Set` gives a new tag, also when nothing of the section is new. So two people who change only your rows beside it do not write over each other.
 
 | `Set` returns | What happened | What your app does |
 | --- | --- | --- |
 | `ErrStale` | somebody else has saved the section since the page was loaded | shows the stored values, which `Set` returns too |
 | `errcode.FieldErrors` | a value is not right | marks the fields |
-| an empty `Changed` | nothing of the section is new, or the page sent the same save twice after a broken connection | nothing that follows from the section |
+| `Repeated` | the page sent the same save once more after a broken connection | saves nothing, and answers as if it had |
+| an empty `Changed` | nothing of the section is new | nothing that follows from the section |
 
 `Check` has to take the default, for example a mail server that nobody has named yet. `New` refuses a struct with `omitempty`, because a chosen "off" would then read as the default. It also refuses the option `string`, and a password in the open.
 

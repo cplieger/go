@@ -9,8 +9,6 @@ package settings
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -26,7 +24,7 @@ import (
 const partName = "settings"
 
 const tables = `
-create table settings_sections(name text primary key, body text not null, tag text not null, was text not null, by text not null, who text not null, at int not null, offered text) strict, without rowid;
+create table settings_sections(name text primary key, body text not null, tag text not null, was text not null, mark text not null, who text not null, at int not null, offered text) strict, without rowid;
 create table settings_secrets(section text not null, name text not null, binding int not null, text text, at int not null, primary key(section, name)) strict, without rowid;
 create table settings_changes(id integer primary key autoincrement, at int not null, who text not null, section text not null, fields text not null) strict;`
 
@@ -37,22 +35,12 @@ var ErrConfig = errors.New("settings: the configuration is wrong")
 // loaded. Nothing was changed.
 var ErrStale = errors.New("settings: this was saved elsewhere in the meantime")
 
-// Actor is who saves.
-type Actor struct {
-	// By names the session or API key. It tells a repeated save from one of
-	// somebody else. Only a digest of it is stored.
-	By string
-	// Name stands in the history. It is free text, such as a person's name or
-	// "taken over from version 2".
-	Name string
-}
-
 // Definition is a [Section] of any type.
 type Definition interface {
 	bind(*sealed.Sealer) error
 	about() about
 	stored(ctx context.Context, q sqlitestore.Queryer) (row, error)
-	take(ctx context.Context, tx *sqlitestore.Tx, who Actor, body []byte) (taken, error)
+	take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte) (taken, error)
 	same(s Secret, a, b string) (bool, error)
 	offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string) error
 	invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error)
@@ -171,11 +159,6 @@ func takeSecrets(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, n
 func newTag() string { return rand.Text() }
 
 func now() int64 { return time.Now().UnixMilli() }
-
-func digest(by string) string {
-	h := sha256.Sum256([]byte(by))
-	return hex.EncodeToString(h[:16])
-}
 
 // Invalid returns, by the name of the section, the stored values this version no
 // longer takes. The app decides what it stops until a person has looked.

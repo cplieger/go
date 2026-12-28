@@ -106,9 +106,9 @@ func (a *app) between(t *testing.T, do func() error) {
 	a.use(t, set, err)
 }
 
-var alice = settings.Actor{By: "session-1", Name: "Alice"}
+const alice = "Alice"
 
-func set[T any](t *testing.T, a *app, s *settings.Section[T], who settings.Actor, in settings.Input[T]) (st settings.Stored[T], err error) {
+func set[T any](t *testing.T, a *app, s *settings.Section[T], who string, in settings.Input[T]) (st settings.Stored[T], err error) {
 	t.Helper()
 	err = a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		st, err = s.Set(ctx, tx, who, in)
@@ -183,7 +183,7 @@ func TestSet_oldTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := set(t, a, a.mail, settings.Actor{By: "session-2", Name: "Bob"}, withPassword(one.Tag, "b", ""))
+	two, err := set(t, a, a.mail, "Bob", withPassword(one.Tag, "b", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,27 +201,99 @@ func TestSet_oldTag(t *testing.T) {
 func TestSet_repeated(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	in := withPassword("", "a", "hunter2")
+	in.Mark = "one"
 	first, err := set(t, a, a.mail, alice, in)
+	if err != nil || first.Repeated {
+		t.Fatalf("Set() = %+v, %v", first, err)
+	}
+	again, err := set(t, a, a.mail, alice, in)
+	if err != nil || !again.Repeated || len(again.Changed) != 0 || again.Tag != first.Tag {
+		t.Errorf("the same save again = %+v, %v, want it known and nothing changed", again, err)
+	}
+	other := in
+	other.Mark = "two"
+	none := in
+	none.Mark = ""
+	for name, in := range map[string]settings.Input[mail]{"another one": other, "without a mark": none} {
+		if st, err := set(t, a, a.mail, alice, in); !errors.Is(err, settings.ErrStale) || st.Repeated {
+			t.Errorf("%s: Set() = %v, %v, want %v", name, st.Repeated, err, settings.ErrStale)
+		}
+	}
+	if _, err := set(t, a, a.mail, "Bob", withPassword(first.Tag, "b", "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, a, a.mail, alice, in); !errors.Is(err, settings.ErrStale) {
+		t.Errorf("after somebody else's: error = %v, want %v", err, settings.ErrStale)
+	}
+}
+
+// One button saves the section and rows beside it, and only the rows are new.
+func TestSet_onlyTheRowsBeside(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	loaded, err := set(t, a, a.mail, alice, withPassword("", "a", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := set(t, a, a.mail, alice, in)
-	if err != nil || len(again.Changed) != 0 || again.Tag != first.Tag {
-		t.Errorf("the same save again = %+v, %v, want nothing changed", again, err)
+	save := func(who, mark string, urls ...string) error {
+		return a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			st, err := a.mail.Set(ctx, tx, who, settings.Input[mail]{Tag: loaded.Tag, Mark: mark, Value: loaded.Value})
+			if err != nil || st.Repeated {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "delete from connections"); err != nil {
+				return err
+			}
+			for _, u := range urls {
+				if _, err := tx.ExecContext(ctx, "insert into connections values(?1, ?1, 1, null)", u); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	}
-	for name, tt := range map[string]struct {
-		who settings.Actor
-		in  settings.Input[mail]
-	}{
-		"by somebody else":      {settings.Actor{By: "session-2", Name: "Alice"}, in},
-		"by nobody":             {settings.Actor{Name: "Alice"}, in},
-		"with another value":    {alice, withPassword("", "b", "hunter2")},
-		"with another password": {alice, withPassword("", "a", "other")},
-	} {
-		if _, err := set(t, a, a.mail, tt.who, tt.in); !errors.Is(err, settings.ErrStale) {
-			t.Errorf("%s: error = %v, want %v", name, err, settings.ErrStale)
-		}
+	if err := save("Bob", "bob", "a", "b"); err != nil { // and no answer comes
+		t.Fatal(err)
 	}
+	if got := get(t, a, a.mail); got.Tag == loaded.Tag || got.Who != alice || !got.At.Equal(loaded.At) {
+		t.Errorf("after it = %+v, want a new tag, and the section saved last by %s", got, alice)
+	}
+	if err := save(alice, "alice", "a"); !errors.Is(err, settings.ErrStale) {
+		t.Errorf("a page from before: error = %v, want %v", err, settings.ErrStale)
+	}
+	if err := save("Bob", "bob", "a", "b"); err != nil {
+		t.Errorf("the same once more: error = %v", err)
+	}
+	later := get(t, a, a.mail)
+	was := loaded
+	loaded = later
+	if err := save(alice, "alice 2", "a", "b", "c"); err != nil {
+		t.Fatal(err)
+	}
+	loaded = was
+	if err := save("Bob", "bob", "a", "b"); !errors.Is(err, settings.ErrStale) {
+		t.Errorf("the same once more, after somebody else's: error = %v, want %v", err, settings.ErrStale)
+	}
+	var n int
+	if err := a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return tx.QueryRowContext(ctx, "select count(*) from connections").Scan(&n)
+	}); err != nil || n != 3 {
+		t.Errorf("there are %d rows, %v, want the last three", n, err)
+	}
+	if lines := changes(t, a); lines != 1 {
+		t.Errorf("the history has %d lines, want the one of the section", lines)
+	}
+}
+
+func changes(t *testing.T, a *app) int {
+	t.Helper()
+	var all []settings.ChangeRow
+	if err := a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		all, err = a.all.Changes(ctx, tx, 0, 100)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return len(all)
 }
 
 func TestSet_refusesFields(t *testing.T) {
@@ -429,11 +501,11 @@ func TestSection_embeddedAndLists(t *testing.T) {
 		t.Errorf("stored = %+v, want %+v", got, v)
 	}
 	same, err := set(t, a, s, alice, settings.Input[form]{Tag: st.Tag, Value: v})
-	if err != nil || same.Tag != st.Tag || len(same.Changed) != 0 {
-		t.Errorf("the same values again: %v, %v, want nothing new", same.Changed, err)
+	if err != nil || same.Tag == st.Tag || len(same.Changed) != 0 {
+		t.Errorf("the same values again: %v, %v, want a new tag and nothing else", same.Changed, err)
 	}
 	v.Limits = map[string]item{"x.y": {"n", false}}
-	if st, err = set(t, a, s, alice, settings.Input[form]{Tag: st.Tag, Value: v}); err != nil || fmt.Sprint(st.Changed) != "[limits[x.y].on]" {
+	if st, err = set(t, a, s, alice, settings.Input[form]{Tag: same.Tag, Value: v}); err != nil || fmt.Sprint(st.Changed) != "[limits[x.y].on]" {
 		t.Errorf("changed = %v, %v", st.Changed, err)
 	}
 }
