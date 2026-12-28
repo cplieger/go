@@ -702,7 +702,7 @@ func TestRestore_twoFilesOrNone(t *testing.T) {
 // A stranger hands somebody a backup they have changed. Whatever is declared in it would
 // act while it is restored.
 func TestRestore_changedByAStranger(t *testing.T) {
-	const guests = "create table guests(id integer primary key autoincrement, mail text not null unique, off int not null default 0) strict; create table visits(id integer primary key, who int not null references guests(id) on delete cascade) strict; create index visits_who on visits(who)"
+	const guests = "create table /* all of them */ guests(id integer primary key autoincrement, mail text not null unique, off int not null default 0) strict; create table visits(id integer primary key, who int not null references guests(id) on delete cascade) strict; create index visits_who on visits(who)"
 	part := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: guests}}, Restored: func(ctx context.Context, _, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, "update guests set off = 1") // no backup lets anybody in
 		return err
@@ -726,6 +726,10 @@ func TestRestore_changedByAStranger(t *testing.T) {
 		"a table":                   "create table evil(x)",
 		"a link that is gone":       "pragma writable_schema=1; update sqlite_schema set sql = replace(sql, 'references guests(id) on delete cascade', '') where name = 'visits'",
 		"an index that is gone":     "drop index visits_who",
+		"steps below zero":          "update sqlitestore_parts set step = -1",
+		"a view for the steps":      "alter table sqlitestore_parts rename to real; create view sqlitestore_parts as select * from real",
+		"steps that are computed":   "drop table sqlitestore_store; create table sqlitestore_store(x int, id text as (hex(zeroblob(9))))",
+		"a link behind a comment":   "pragma writable_schema=1; update sqlite_schema set sql = replace(sql, 'references', '-- references') where name = 'visits'",
 		"SQL behind a declaration":  "pragma writable_schema=1; update sqlite_schema set sql = sql || '; update guests set off = 0' where name = 'visits_who'",
 		"a trigger called a table":  "create trigger evil after update on guests when new.off = 1 begin update guests set off = 0; end; pragma writable_schema=1; update sqlite_schema set type = 'table' where name = 'evil'",
 		"a trigger called SQLite's": "create trigger evil after update on guests when new.off = 1 begin update guests set off = 0; end; pragma writable_schema=1; update sqlite_schema set name = 'sqlite_evil' where name = 'evil'",
@@ -798,15 +802,24 @@ func TestRestore_overAllVersions(t *testing.T) {
 			}
 		}
 	}
+	// Nobody can say whether a trigger is of the part that is gone, so none of them stays.
 	d, err := sql.Open("sqlite", backups[2])
 	if err == nil {
-		_, err = d.ExecContext(t.Context(), "create trigger lib_evil after update on notes begin delete from lib_rows; end")
+		_, err = d.ExecContext(t.Context(), "create trigger lib_evil after insert on notes begin delete from notes; end; create view lib_view as select 1; create unique index lib_one on notes(done)")
 		err = errors.Join(err, d.Close())
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sqlitestore.Restore(t.Context(), version(len(steps), false), sqlitestore.Restoring{File: "app", Backup: backups[2], WithoutToday: true}); !errors.Is(err, sqlitestore.ErrForeign) {
-		t.Errorf("a trigger beside a part that is gone: error = %v, want %v", err, sqlitestore.ErrForeign)
+	if err := sqlitestore.Restore(t.Context(), version(len(steps), false), sqlitestore.Restoring{File: "app", Backup: backups[2], WithoutToday: true}); err != nil {
+		t.Fatal(err)
 	}
+	s, err := sqlitestore.Open(t.Context(), version(len(steps), false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(t, db(t, s, "app"), "select count(*) || ' ' || (select count(*) from sqlite_schema where name = 'lib_rows') from sqlite_schema where name in ('lib_evil', 'lib_view', 'lib_one', 'lib_n')"); got != "0 1" {
+		t.Errorf("triggers, views and indexes, and tables of the part: %s, want 0 1", got)
+	}
+	closed(t, s)
 }

@@ -92,11 +92,17 @@ func readParts(ctx context.Context, c *conn) (have, members, error) {
 	case form < 1: // a SQLite file, but not one of ours
 		return nil, m, ErrDamaged
 	}
+	if err := ownAsMade(ctx, c); err != nil {
+		return nil, m, err
+	}
 	h := have{}
 	err := Each(ctx, c, func(r *sql.Rows) error {
 		var n string
 		p := h[n]
 		err := r.Scan(&n, &p.step, &p.sums, &p.version)
+		if err == nil && p.step < 0 {
+			err = ErrDamaged
+		}
 		h[n] = p
 		return err
 	}, "select name, step, sums, version from sqlitestore_parts")
