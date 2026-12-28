@@ -132,7 +132,7 @@ describe("a catch-up answer is checked before a sink sees it", () => {
 describe("a list that is newer than the answer", () => {
   /** `runs` read at 100 and `budgets` at 120, both behind, with one catch-up from 100. */
   async function uneven(): Promise<{ h: Harness; runs: RecordingSink; budgets: RecordingSink }> {
-    const h = harness();
+    const h = harness({ random: () => 1 });
     h.feed.onFrame(store({ runs: 100, budgets: 100 }));
     const runs = sink();
     const budgets = sink();
@@ -154,7 +154,10 @@ describe("a list that is newer than the answer", () => {
       await answer(h, members);
       expect(runs.log).toEqual(["read", "read"]);
       expect(budgets.log).toEqual(["read"]);
-      await advance(COALESCE);
+      // The answer is from before the change at 121, so the next request waits its step.
+      await advance(499);
+      expect(h.calls).toHaveLength(1);
+      await advance(1);
       expect(h.calls.at(-1)?.q).toEqual({
         source: "store",
         epoch: E1,
@@ -163,4 +166,101 @@ describe("a list that is newer than the answer", () => {
       });
     },
   );
+});
+
+describe("a round that brings no list nearer waits longer each time", () => {
+  /** The clock at each entry of `made`, sampled every 10 ms for `ms`, answering each new call. */
+  async function times(
+    ms: number,
+    made: () => number,
+    answerNext: () => Promise<void>,
+  ): Promise<number[]> {
+    const start = Date.now();
+    const at: number[] = [];
+    while (Date.now() - start < ms) {
+      if (made() > at.length) {
+        at.push(Date.now() - start);
+        await answerNext();
+      }
+      await advance(10);
+    }
+    return at;
+  }
+
+  async function one(source: "store" | "live"): Promise<{ h: Harness; s: RecordingSink }> {
+    const kind = source === "store" ? "runs" : "queue";
+    const h = harness({ random: () => 1 });
+    h.feed.onFrame(listening([{ source, epoch: E1, floors: { [kind]: 100 } }]));
+    const s = sink();
+    await watchAt(h.feed, kind, s, position([source, E1, 100]));
+    h.feed.onFrame(changed(source, E1, 110, [kind]));
+    return { h, s };
+  }
+
+  it("a server that answers catch-ups from before the change is asked on the curve, and its rows apply", async () => {
+    const { h, s } = await one("store");
+    const at = await times(
+      8_000,
+      () => h.calls.length,
+      () => answer(h, { rev: 105, upserts: { runs: [row] } }),
+    );
+    expect(at).toEqual([50, 550, 1_550, 3_550, 7_550]);
+    expect(h.calls.map((c) => c.q.since)).toEqual([100, 105, 105, 105, 105]);
+    expect(s.log.slice(0, 2)).toEqual(["read", "upsert r1"]);
+
+    // One that is up to date ends it, and the next change is asked for at once.
+    await advance(8_000);
+    await answer(h, { rev: 110 });
+    const calls = h.calls.length;
+    h.feed.onFrame(changed("store", E1, 111, ["runs"]));
+    await advance(COALESCE);
+    expect(h.calls).toHaveLength(calls + 1);
+  });
+
+  it.each([
+    ["is refused", (h: Harness) => h.calls.at(-1)?.fail("refused")],
+    ["names another epoch", (h: Harness) => h.calls.at(-1)?.answer({ epoch: E2, rev: 5 })],
+  ])(
+    "a catch-up that %s, with a full read that stays below the floor, is made on the curve",
+    async (_, settleCall) => {
+      const { h, s } = await one("store");
+      const reads: number[] = [];
+      let calls = 0;
+      const start = Date.now();
+      while (Date.now() - start < 8_000) {
+        if (h.calls.length > calls) {
+          calls = h.calls.length;
+          await settleCall(h);
+        }
+        if (s.reads.length - 1 > reads.length) {
+          reads.push(Date.now() - start);
+          await lastRead(s).answer(position(["store", E1, 100]));
+        }
+        await advance(10);
+      }
+      // The first at once, then 1,000, 2,000 and 4,000 ms after the catch-up before each.
+      expect(reads).toEqual([50, 1_100, 3_150, 7_200]);
+      expect(calls).toBe(5);
+
+      // A read that reaches the floor ends it: the next refusal is answered by a read at once.
+      await advance(10_000);
+      expect(s.reads).toHaveLength(6);
+      await lastRead(s).answer(position(["store", E1, 110]));
+      const before = s.reads.length;
+      h.feed.onFrame(changed("store", E1, 111, ["runs"]));
+      await advance(COALESCE);
+      await settleCall(h);
+      expect(s.reads).toHaveLength(before + 1);
+    },
+  );
+
+  it("a source with no log whose reads answer from before the change is read on the curve", async () => {
+    const { s } = await one("live");
+    const at = await times(
+      8_000,
+      () => s.reads.length - 1,
+      () => lastRead(s).answer(position(["live", E1, 100])),
+    );
+    expect(at).toEqual([50, 550, 1_550, 3_550, 7_550]);
+  });
 });

@@ -50,6 +50,8 @@ interface Read {
   at: Watermark | "two" | null;
   /** A frame of its kind or source arrived while it was in flight. */
   dirty: boolean;
+  /** Where its source stood when it began: a server that is up to date answers no less. */
+  readonly from: Watermark | null;
 }
 
 interface Sub {
@@ -58,6 +60,8 @@ interface Sub {
   readonly sink: FeedSink<unknown>;
   watermark: Watermark | null;
   marked: boolean;
+  /** A full read is owed once the source's retry wait ends, whatever its frames say. */
+  due: boolean;
   /** The read in flight: frames only mark the subscription until it settles. */
   read: Read | null;
   /** An other-epoch read was read again at once since the source's last listening frame. */
@@ -75,6 +79,8 @@ type Held = Sub & { watermark: Watermark };
 interface Flight {
   readonly epoch: string;
   readonly since: number;
+  /** The highest floor of its kinds when it was sent: a server that is up to date answers it. */
+  readonly floor: number;
   /** The subscriptions its answer applies to: one the feed starts reading leaves it. */
   readonly subs: Set<Sub>;
   readonly controller: AbortController;
@@ -84,14 +90,16 @@ interface Src {
   readonly name: string;
   readonly logged: boolean;
   epoch: string | null;
+  /** The epoch its rows were read under, kept through a lost track, where `epoch` is not. */
+  shown: string | null;
   floors: Map<string, number>;
   readonly subs: Set<Sub>;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: Flight | null;
   again: boolean;
-  /** Consecutive `retry` catch-ups; an applied answer resets it. */
+  /** Consecutive catch-ups that brought no list up to its floor; one that does resets it. */
   retries: number;
-  /** The backoff wait after a `retry` catch-up: no catch-up of the source goes out during it. */
+  /** The backoff wait after such a catch-up: none of the source's goes out during it. */
   retryWait: ReturnType<typeof setTimeout> | null;
 }
 
@@ -247,6 +255,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         name: source,
         logged: logged.has(source),
         epoch: null,
+        shown: null,
         floors: new Map(),
         subs: new Set(),
         timer: null,
@@ -316,25 +325,36 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     schedule(sub.src);
   }
 
-  function compare(sub: Sub, wm: Watermark): void {
-    if (wm.rev >= (sub.src.floors.get(sub.kind) ?? 0)) {
-      sub.marked = false;
-    } else {
+  function floorOf(src: Src, kind: string): number {
+    return src.floors.get(kind) ?? 0;
+  }
+
+  /** Marks the subscription when it is below its floor, and answers whether it is not. */
+  function compare(sub: Sub, wm: Watermark): boolean {
+    if (wm.rev < floorOf(sub.src, sub.kind)) {
       mark(sub);
+      return false;
     }
+    sub.marked = false;
+    return true;
   }
 
   // Rule 1. A position before the source's first listening frame waits for that frame.
-  function check(sub: Sub, wm: Watermark): void {
+  function check(sub: Sub, wm: Watermark, from: Watermark | null): void {
     sub.watermark = wm;
-    const epoch = sub.src.epoch;
-    if (epoch !== null && wm.epoch !== epoch) {
+    const { src } = sub;
+    if (src.epoch !== null && wm.epoch !== src.epoch) {
       otherEpoch(sub);
       return;
     }
+    if (!src.logged && from?.epoch === wm.epoch && wm.rev < from.rev) {
+      // The server answered from before a frame it had sent, so reading at once may give the same.
+      waitToRead(sub);
+      return;
+    }
     sub.failures = 0;
-    if (epoch !== null) {
-      compare(sub, wm);
+    if (src.epoch !== null && compare(sub, wm)) {
+      src.retries = 0;
     }
   }
 
@@ -358,8 +378,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       if (sub.src.retryWait === null) {
         stale(sub);
       } else {
-        // The end of the source's retry wait flushes it.
-        sub.marked = true;
+        sub.due = true;
       }
     }, backoff(sub.failures));
   }
@@ -382,9 +401,13 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     sub.read?.controller.abort();
     sub.watermark = null;
     sub.marked = false;
+    sub.due = false;
     // After the reset above: leaving may flush the source, which must not ask for this sub.
     leaveFlight(sub);
-    const r: Read = { controller: new AbortController(), missing: false, at: null, dirty: false };
+    const { src } = sub;
+    const from = src.epoch === null ? null : { epoch: src.epoch, rev: floorOf(src, sub.kind) };
+    const controller = new AbortController();
+    const r: Read = { controller, missing: false, at: null, dirty: false, from };
     sub.read = r;
     // A seed after the read settled or aborted folds into a read nothing reads again.
     const seed = (headers: Headers): void => {
@@ -425,7 +448,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         mark(sub);
       }
     } else if (r.at !== null) {
-      check(sub, r.at);
+      check(sub, r.at, r.from);
     }
   }
 
@@ -452,13 +475,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
     const ask: Sub[] = [];
     for (const sub of src.subs) {
-      if (!sub.marked || sub.read !== null || sub.wait !== null) {
-        continue;
-      }
-      if (src.logged && src.epoch !== null && sub.watermark?.epoch === src.epoch) {
-        ask.push(sub);
-      } else {
+      if (sub.due) {
         stale(sub);
+      } else if (!sub.marked || sub.read !== null || sub.wait !== null) {
+        continue;
+      } else if (sub.watermark === null || !src.logged) {
+        stale(sub);
+      } else if (sub.watermark.epoch === src.epoch) {
+        ask.push(sub);
       }
     }
     if (ask.length === 0 || src.epoch === null) {
@@ -477,7 +501,9 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     for (const s of subs) {
       s.marked = false;
     }
-    const flight: Flight = { epoch, since, subs: new Set(subs), controller: new AbortController() };
+    const floor = Math.max(...kinds.map((k) => floorOf(src, k)));
+    const controller = new AbortController();
+    const flight: Flight = { epoch, since, floor, subs: new Set(subs), controller };
     src.inFlight = flight;
     let answer: Promise<CatchUpResult>;
     try {
@@ -548,37 +574,56 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       if (fault !== null) {
         reportError(new Error(`feed: the catch-up answer is refused: ${fault}`));
       }
-      if (r.ok && fault === null) {
-        src.retries = 0;
+      if (r.ok && fault === null && r.answer.epoch === flight.epoch) {
+        if (r.answer.rev < flight.floor) {
+          // Its rows are right, but asking at once may give the same answer again.
+          waitToAsk(src);
+        } else {
+          src.retries = 0;
+        }
         applyAnswer(flight, r.answer);
       } else if (r.ok || r.failure === "refused") {
-        eachHeld(flight, stale);
+        // Rule 5: an answer on another epoch cannot be placed in the request's numbering, so it is
+        // one of the server that restored the source, and each list reads in full.
+        const moved = r.ok && fault === null;
+        eachHeld(flight, (s) => {
+          s.otherEpochStaled ||= moved;
+        });
+        readInFull(src, flight);
       } else {
+        waitToAsk(src);
         eachHeld(flight, (s) => {
           s.marked = true;
         });
-        src.retries++;
-        src.retryWait = setTimeout(() => {
-          src.retryWait = null;
-          flush(src);
-        }, backoff(src.retries));
       }
     } finally {
       endFlight(src, flight);
     }
   }
 
-  // Rule 5. An answer on another epoch than its request's cannot be placed in the request's
-  // numbering, so it reads as a full answer from the server that restored the source.
-  function applyAnswer(flight: Flight, a: ChangesAnswer<R>): void {
-    const epoch = flight.epoch;
-    if (a.epoch !== epoch) {
-      eachHeld(flight, (s) => {
-        s.otherEpochStaled = true;
-        stale(s);
-      });
+  function waitToAsk(src: Src): void {
+    src.retries++;
+    src.retryWait = setTimeout(() => {
+      src.retryWait = null;
+      flush(src);
+    }, backoff(src.retries));
+  }
+
+  // At once the first time, and on the curve when the reads before brought no list to its floor.
+  function readInFull(src: Src, flight: Flight): void {
+    if (src.retries === 0) {
+      src.retries = 1;
+      eachHeld(flight, stale);
       return;
     }
+    waitToAsk(src);
+    eachHeld(flight, (s) => {
+      s.due = true;
+    });
+  }
+
+  // Rule 5, for an answer on the request's epoch.
+  function applyAnswer(flight: Flight, a: ChangesAnswer<R>): void {
     if (a.full) {
       eachHeld(flight, (s) => {
         if (!newer(s, a.rev)) {
@@ -592,7 +637,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     const removed = a.removed as ByKind<string>;
     eachHeld(flight, (s) => {
       try {
-        applyRows(s, epoch, a.rev, signals.has(s.kind), own(upserts, s.kind), own(removed, s.kind));
+        applyRows(
+          s,
+          flight.epoch,
+          a.rev,
+          signals.has(s.kind),
+          own(upserts, s.kind),
+          own(removed, s.kind),
+        );
       } catch (e: unknown) {
         reportError(e);
         if (!s.stopped && s.read === null) {
@@ -730,10 +782,11 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       const floors = [...ls.floors].filter(([k]) => kindSource.get(k) === src);
       // A connection's view may have narrowed under the same source name: what was read or is
       // being read under the old epoch may hold rows the new view withholds.
-      const moved = l.wire !== null && src.epoch !== null && src.epoch !== ls.epoch;
+      const moved = l.wire !== null && src.shown !== null && src.shown !== ls.epoch;
       if (moved) {
         lose(src);
       }
+      src.shown = ls.epoch;
       if (src.retryWait !== null) {
         clearTimeout(src.retryWait);
         src.retryWait = null;
@@ -792,6 +845,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
   // The source's subscriptions wait with no position for the next listening frame that names it.
   function lose(src: Src): void {
     src.epoch = null;
+    src.shown = null;
     src.floors = new Map();
     src.again = false;
     for (const t of [src.timer, src.retryWait]) {
@@ -809,6 +863,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       endWait(sub);
       sub.watermark = null;
       sub.marked = false;
+      sub.due = false;
       callApp(() => {
         sub.sink.clear();
       });
@@ -889,6 +944,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         sink,
         watermark: null,
         marked: false,
+        due: false,
         read: null,
         otherEpochStaled: false,
         failures: 0,

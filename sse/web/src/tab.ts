@@ -449,7 +449,10 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         }
         return;
       case "lifecycle":
-        emit(message.event);
+        // Until the host answers the reset, a lost sign-in is the account's the tab has left.
+        if (fence === null || message.event.kind !== "auth_lost") {
+          emit(message.event);
+        }
         return;
       case "revalidate_run":
         if (fence !== null) {

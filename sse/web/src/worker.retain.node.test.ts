@@ -26,7 +26,10 @@ const changedData = (rev: number): string =>
 
 const hosts: WorkerHost[] = [];
 
-function hostWith(retain: WorkerHostOptions["retain"]): { host: WorkerHost; sf: ScriptedFetch } {
+function hostWith(
+  retain: WorkerHostOptions["retain"],
+  deliver?: WorkerHostOptions["deliver"],
+): { host: WorkerHost; sf: ScriptedFetch } {
   const sf = scriptedFetch();
   const host = createWorkerHost({
     url: "/events",
@@ -35,10 +38,13 @@ function hostWith(retain: WorkerHostOptions["retain"]): { host: WorkerHost; sf: 
     heartbeatMs: HB,
     revalidate: () => Promise.resolve(),
     ...(retain === undefined ? {} : { retain }),
+    ...(deliver === undefined ? {} : { deliver }),
   });
   hosts.push(host);
   return { host, sf };
 }
+
+type Attach = Extract<TabToWorker, { type: "attach" }>;
 
 interface Tab {
   /** Every frame, state message and record the host posted, in order. */
@@ -48,7 +54,7 @@ interface Tab {
 }
 
 /** A tab's port, which answers each heartbeat while it is awake. */
-function tab(host: WorkerHost, tabId: string): Tab {
+function tab(host: WorkerHost, tabId: string, over: Partial<Attach> = {}): Tab {
   const channel = new MessageChannel();
   const got: WorkerToTab[] = [];
   const self: Tab = { got, asleep: false };
@@ -69,6 +75,7 @@ function tab(host: WorkerHost, tabId: string): Tab {
     online: true,
     hadWorker: false,
     tag: "",
+    ...over,
   };
   channel.port2.postMessage(attach);
   return self;
@@ -230,10 +237,58 @@ describe("createWorkerHost: a tab that slept", () => {
     second.asleep = false;
     vi.advanceTimersByTime(HB);
     await settle();
-    const state = second.got.find((m) => m.type === "state");
-    const record = records(second.got).find((e) => e.kind === "state");
-    expect(state?.state.kind).toBe(record?.to);
-    expect(record?.from).toBe("open");
+    const present = host.stream().state();
+    expect(second.got.slice(0, 2)).toEqual([
+      { type: "state", state: present, scope: true },
+      {
+        type: "lifecycle",
+        event: { kind: "state", from: "open", to: present.kind, generation: present.generation },
+      },
+    ]);
+  });
+
+  it("hears once of a change that its own return causes", async () => {
+    const { host, sf } = hostWith(retainListening);
+    const only = tab(host, "t1");
+    await open(sf);
+    await push(sf, "listening", LISTENING, null);
+    only.asleep = true;
+    await beats(3, sf);
+    only.got.length = 0;
+    // The one tab is out of reach, so its last beat leaves the stream with nobody who looks at it.
+    vi.advanceTimersByTime(HB * 2);
+    await settle();
+    expect(host.stream().state().kind).not.toBe("open");
+    only.asleep = false;
+    vi.advanceTimersByTime(HB);
+    await settle();
+    const moves = records(only.got).filter((e) => e.kind === "state");
+    expect(moves[0]?.from).toBe("open");
+    // Each begins where the one before ended, so none is told twice.
+    expect(moves.slice(1).map((e) => e.from)).toEqual(moves.slice(0, -1).map((e) => e.to));
+  });
+
+  it("gets no retained frame outside its scope, neither when it attaches nor when it wakes", async () => {
+    const last: WorkerHostOptions["retain"] = (_held, f) => f;
+    const { host, sf } = hostWith(last, (f, scope) => scope.has(f.data));
+    tab(host, "t1");
+    await open(sf);
+    await push(sf, "note", "b", null);
+    const other = tab(host, "t2", { scope: ["a"] });
+    const its = tab(host, "t3", { scope: ["b"] });
+    await settle();
+    expect([frames(other.got).length, frames(its.got).length]).toEqual([0, 1]);
+
+    other.asleep = true;
+    its.asleep = true;
+    await beats(5, sf);
+    other.got.length = 0;
+    its.got.length = 0;
+    other.asleep = false;
+    its.asleep = false;
+    await beats(1, sf);
+    expect(records(other.got).some((e) => e.kind === "port_repaired")).toBe(true);
+    expect([frames(other.got).length, frames(its.got).length]).toEqual([0, 1]);
   });
 
   it("hears of the sign-in that ended meanwhile, once", async () => {

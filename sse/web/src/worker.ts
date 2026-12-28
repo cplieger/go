@@ -539,10 +539,11 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     if (entry.tabId === null) {
       return;
     }
-    entry.expired = false;
-    entry.unacked = 0;
+    // Still expired while its readings are folded, so a change they cause reaches it once, below.
     visibility.attach(entry.tabId, entry.visible);
     online.attach(entry.tabId, entry.online);
+    entry.expired = false;
+    entry.unacked = 0;
     post(entry, { type: "stale" });
     postPresent(entry);
     postMissed(entry);
@@ -556,7 +557,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
    */
   function postPresent(entry: PortEntry): void {
     const state = stream.state();
-    if (retained !== null) {
+    if (retained !== null && draws(entry, retained)) {
       post(entry, { type: "frame", frame: retained, generation: state.generation });
       entry.unacked++;
     }

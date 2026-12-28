@@ -199,6 +199,27 @@ describe("what an older or newer side sends", () => {
     expect(isWorkerMessage({ type: "lifecycle", event: { kind: "later" } })).toBe(true);
   });
 
+  it.each([
+    ["state", { kind: "state", from: "open", to: "backoff", generation: 1 }],
+    ["auth_lost", { kind: "auth_lost", route: "stream", status: 401 }],
+  ])("a %s record, which a page acts on, passes only whole", (_kind, event) => {
+    expect(isWorkerMessage({ type: "lifecycle", event })).toBe(true);
+    for (const name of Object.keys(event)) {
+      const rest = Object.fromEntries(Object.entries(event).filter(([n]) => n !== name));
+      const other = { ...event, [name]: { other: 1 } };
+      expect([
+        name,
+        isWorkerMessage({ type: "lifecycle", event: rest }),
+        isWorkerMessage({ type: "lifecycle", event: other }),
+      ]).toEqual([name, false, false]);
+    }
+  });
+
+  it("a failed run is answered whatever number its error held as its status", () => {
+    const failed = { type: "revalidate_failed", runId: 1, cause: "no", status: Number.NaN };
+    expect(isTabMessage(failed)).toBe(true);
+  });
+
   it("the members that may be none take null", () => {
     expect(isTabMessage({ ...FROM_TAB.attach, scope: null })).toBe(true);
     expect(isTabMessage({ ...FROM_TAB.set_scope, topics: null })).toBe(true);

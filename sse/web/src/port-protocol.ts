@@ -204,6 +204,28 @@ const streamState = variant("kind", {
   hidden_closed: record<StateMembers<"hidden_closed">>({ ...attempt, online: flag }),
 } satisfies Variants<PortStreamState, "kind">);
 
+type RecordMembers<K> = Members<LifecycleEvent, "kind", K>;
+const stateRecord = record<RecordMembers<"state">>({ from: text, to: text, generation: whole });
+const authLostRecord = record<RecordMembers<"auth_lost">>({ route: text, status: whole });
+
+/**
+ * The two kinds a page acts on are checked whole. The tab hands every other on unread, a kind of a
+ * newer host included.
+ */
+const lifecycleRecord: Check = (v) => {
+  if (!record<Pick<LifecycleEvent, "kind">>({ kind: text })(v)) {
+    return false;
+  }
+  switch ((v as { readonly kind: string }).kind) {
+    case "state":
+      return stateRecord(v);
+    case "auth_lost":
+      return authLostRecord(v);
+    default:
+      return true;
+  }
+};
+
 type TabMembers<T> = Members<TabToWorker, "type", T>;
 const tabMessage = variant("type", {
   attach: record<TabMembers<"attach">>({
@@ -235,7 +257,8 @@ const tabMessage = variant("type", {
   revalidate_failed: record<TabMembers<"revalidate_failed">>({
     runId: whole,
     cause: text,
-    status: optional(amount),
+    // Whatever number the app's error held: refusing it would leave the run waiting for its answer.
+    status: optional((v) => typeof v === "number"),
   }),
   frame_failed: record<TabMembers<"frame_failed">>({ generation: whole, cursor: orNull(cursor) }),
   set_scope: record<TabMembers<"set_scope">>({ seq: whole, topics: scope }),
@@ -247,10 +270,7 @@ const workerMessage = variant("type", {
     frame: record<Frame>({ type: text, data: text, id: orNull(cursor) }),
     generation: whole,
   }),
-  // The tab hands a record on and reads none of it, and a newer host may report a kind of its own.
-  lifecycle: record<WorkerMembers<"lifecycle">>({
-    event: record<Pick<LifecycleEvent, "kind">>({ kind: text }),
-  }),
+  lifecycle: record<WorkerMembers<"lifecycle">>({ event: lifecycleRecord }),
   heartbeat: record<WorkerMembers<"heartbeat">>({ seq: whole }),
   pong: record<WorkerMembers<"pong">>({ seq: whole }),
   revalidate_run: record<WorkerMembers<"revalidate_run">>({ runId: whole, ctx: runContext }),

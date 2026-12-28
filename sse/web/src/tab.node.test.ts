@@ -813,6 +813,25 @@ describe("attachToWorker: the tab's verbs", () => {
     });
   });
 
+  it("a lost sign-in the host posted before it took a reset is the former account's, and is not handed on", async () => {
+    const h = harness({ supported: true });
+    h.attachment.reset("b");
+    h.latest().host({
+      type: "lifecycle",
+      event: { kind: "auth_lost", route: "stream", status: 401 },
+    });
+    h.latest().host({ type: "lifecycle", event: { kind: "reopened" } });
+    await waitFor("the other record", () => h.events.some((e) => e.kind === "reopened"));
+    expect(h.events.filter((e) => e.kind === "auth_lost")).toEqual([]);
+
+    h.latest().host({ type: "reset_done", change: "b" });
+    h.latest().host({
+      type: "lifecycle",
+      event: { kind: "auth_lost", route: "stream", status: 401 },
+    });
+    await waitFor("the new account's", () => h.events.some((e) => e.kind === "auth_lost"));
+  });
+
   it("reset in fallback mode drops the cursor and starts the stopped stream", () => {
     const h = harness({ supported: false });
     h.attachment.reset("b");
