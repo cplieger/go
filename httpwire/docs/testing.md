@@ -44,7 +44,7 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 
 ## Resend
 
-`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each `PUT` and `DELETE` row under `If-Match`. It fails the test where a repeat does more than the first sending or gets no success:
+`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each row whose `x-resend` is `tag`: a `PUT` or a `DELETE` under `If-Match` that takes JSON or no body, is not `Public` and signs nobody in or out. It fails the test where a repeat does more than the first sending or gets no success:
 
 - sent again at once, after a restart, and four times at the same moment;
 - sent again after another row wrote what the save writes beside the tagged thing (`Beside`): that write stays;
@@ -65,6 +65,7 @@ The `@cplieger/httpwire/testing` entry holds what a client's tests need, describ
 - `ENVELOPE_FIXTURES`, the envelopes both decoders accept or refuse;
 - `PAGE_FIXTURES`, three page tables with the answer a listener gives for each path, which a client-side router is held to: the gates' 400 `non_canonical_path` (`refused`) for a path `httpserver.CanonicalPaths` refuses, else the match `httpserver.PageMatcher` gives;
 - `TRANSPORT_FIXTURE` and `serveTransportCase`, which serve each case's exchanges so a transport can be called with the case's spec and its requests and result compared;
+- `RESEND_CASES`, each a write whose answer may be lost, what every sending of it gets back, and how it ends: saved, refused, or shown as "may have run", after how many sendings ([Sending a write again](concepts/resend.md));
 - `createFakeServer`, which answers a generated endpoint list by the rules `Contract` checks.
 
 The envelope and page fixtures are written by the Go tests that pin them, `TestEnvelopeFixtures` and `TestPageFixtures`, and `UPDATE_GOLDEN=1 go test . -run <test>` regenerates one; a mismatch names that command. The transport fixture's one hand-written source is `web/testdata/transport.json`: a case carrying `params`, a list of `{ "name", "patch" }`, stands for one case per entry, named `<case> (<name>)`, its `patch` merged over the case as an RFC 7396 merge patch. The Go suite reads the expanded cases, and `TestTransportFixtureModule` writes them to `web/src/testing/transport-cases.ts`, which `TRANSPORT_FIXTURE` is built from (`UPDATE_GOLDEN=1 go test . -run TestTransportFixtureModule` after an edit).

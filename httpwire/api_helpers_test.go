@@ -19,6 +19,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // apiDoc is the fixture table's document, as wiregen would write it.
@@ -187,7 +188,8 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 			Below:   func(string) bool { return false },
 			Message: "install a newer client",
 		}),
-		"feed": httpwire.WithFeed(fixtureFeed{}),
+		"feed":   httpwire.WithFeed(fixtureFeed{}),
+		"sealer": httpwire.WithSealer(sealed.New([32]byte{1})),
 	}
 }
 

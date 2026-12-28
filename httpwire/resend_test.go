@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -26,12 +27,12 @@ type (
 	}
 )
 
-// attemptAPI serves things.save, a PUT under If-Match for a session or a key,
-// whose handler hands its Attempt to got.
-func attemptAPI(t *testing.T, got *[]string, sealer *sealed.Sealer) *httpwire.API {
+// attemptAPI serves things.save under prefix, a PUT under If-Match for a
+// session or a key, whose handler hands its Attempt to got.
+func attemptAPI(t *testing.T, got *[]string, prefix string, more ...httpwire.Option) (*httpwire.API, error) {
 	t.Helper()
 	tb := &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Prefix: prefix, Catalog: fixtureCatalog(t),
 		Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, keyScheme},
 		Endpoints: []httpwire.Endpoint{{
 			Name: "things.save", Method: http.MethodPut, Path: "/things/{id}", Summary: "Save a thing", Description: "Save a thing.",
@@ -44,7 +45,7 @@ func attemptAPI(t *testing.T, got *[]string, sealer *sealed.Sealer) *httpwire.AP
 		"components": map[string]any{"securitySchemes": map[string]any{
 			"session": map[string]any{"type": "apiKey", "in": "cookie", "name": "sid"}, "key": map[string]any{"type": "http", "scheme": "bearer"},
 		}},
-		"paths": map[string]any{"/api/things/{id}": map[string]any{"put": map[string]any{
+		"paths": map[string]any{prefix + "/things/{id}": map[string]any{"put": map[string]any{
 			"operationId": "things.save", "summary": "Save a thing", "description": "Save a thing.",
 			"security":  []any{map[string]any{"session": []any{"write"}}, map[string]any{"key": []any{"write"}}},
 			"responses": map[string]any{"204": map[string]any{"description": "No Content"}},
@@ -57,23 +58,16 @@ func attemptAPI(t *testing.T, got *[]string, sealer *sealed.Sealer) *httpwire.AP
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := []httpwire.Option{
+	opts := append([]httpwire.Option{
 		httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{}), httpwire.WithKeyRate(limiter),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
-	}
-	if sealer != nil {
-		opts = append(opts, httpwire.WithSealer(sealer))
-	}
-	api, err := httpwire.New(described(tb), []httpwire.Binding{
+	}, more...)
+	return httpwire.New(described(tb), []httpwire.Binding{
 		httpwire.Bind("things.save", func(ctx context.Context, _ httpwire.Call[thingParams, thingQuery, thingBody, noH]) (httpwire.None, error) {
 			*got = append(*got, httpwire.Attempt(ctx))
 			return httpwire.None{}, nil
 		}),
 	}, opts...)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return api
 }
 
 // Two sendings of one save by one caller have one mark, also over a restart
@@ -81,8 +75,16 @@ func attemptAPI(t *testing.T, got *[]string, sealer *sealed.Sealer) *httpwire.AP
 func TestAnAttemptIsOneCallersOneSave(t *testing.T) {
 	const path, body = "/api/things/a", `{"text":"x"}`
 	var got []string
+	start := func(prefix string, sealer *sealed.Sealer) *httpwire.API {
+		t.Helper()
+		api, err := attemptAPI(t, &got, prefix, httpwire.WithSealer(sealer))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return api
+	}
 	key := [32]byte{1}
-	api := attemptAPI(t, &got, sealed.New(key))
+	api := start("/api", sealed.New(key))
 	send := func(api *httpwire.API, target, tag, body string, header ...string) string {
 		t.Helper()
 		n := len(got)
@@ -100,7 +102,7 @@ func TestAnAttemptIsOneCallersOneSave(t *testing.T) {
 	for name, again := range map[string]string{
 		"sent again":                 send(api, path, "t1", body),
 		"under another request id":   send(api, path, "t1", body, "X-Request-Id", "bfdace21a3ad37e7631f342f292d38ff"),
-		"sent again after a restart": send(attemptAPI(t, &got, sealed.New(key)), path, "t1", body),
+		"sent again after a restart": send(start("/api", sealed.New(key)), path, "t1", body),
 	} {
 		if again != first {
 			t.Errorf("%s: %q, want the first one's %q", name, again, first)
@@ -113,15 +115,27 @@ func TestAnAttemptIsOneCallersOneSave(t *testing.T) {
 		"another body":                    send(api, path, "t1", `{"text":"y"}`),
 		"another session":                 send(api, path, "t1", body, "Credential", "s:other"),
 		"an API key with the same text":   send(api, path, "t1", body, "Scheme", "key", "Credential", "s:fixture"),
-		"another key of the app":          send(attemptAPI(t, &got, sealed.New([32]byte{2})), path, "t1", body),
-		"a restart that kept no key file": send(attemptAPI(t, &got, nil), path, "t1", body),
+		"another key of the app":          send(start("/api", sealed.New([32]byte{2})), path, "t1", body),
+		"another API with a row so named": send(start("/host", sealed.New(key)), "/host/things/a", "t1", body),
 	} {
 		if other == first || other == "" {
 			t.Errorf("%s: %q, want a mark of its own", name, other)
 		}
 	}
+	if mark := send(start("/api", nil), path, "t1", body); mark != "" {
+		t.Errorf("while the sealer holds no key: %q, want none", mark)
+	}
 	if got := httpwire.Attempt(t.Context()); got != "" {
 		t.Errorf("outside a request: %q, want none", got)
+	}
+}
+
+// A repeat after a restart is known only by a key that outlives it.
+func TestNewNeedsASealerForAWriteSentAgain(t *testing.T) {
+	var got []string
+	_, err := attemptAPI(t, &got, "/api")
+	if err == nil || !strings.Contains(err.Error(), `row "things.save"`) || !strings.Contains(err.Error(), "WithSealer") {
+		t.Errorf("New with no WithSealer = %v, want it to name the row and the option", err)
 	}
 }
 

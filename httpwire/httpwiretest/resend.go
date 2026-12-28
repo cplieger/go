@@ -29,10 +29,12 @@ type Rewrite struct {
 	// content: of the same row, or for a DELETE of the row that saves.
 	Change *http.Request
 	// Other answers a copy of a request as another caller who may do the
-	// same.
+	// same: another account, or an API key. Nil where the row admits one
+	// caller alone.
 	Other func(*http.Request) *http.Request
-	// Reads read everything Write saves. The first reads the thing, with
-	// its tag in the answer's tag field.
+	// Reads read everything Write saves, and answer the same until something
+	// is written. The first reads the thing, with its tag in the answer's
+	// tag field.
 	Reads []*http.Request
 	// Beside are writes of other rows to what Write saves and no tag covers.
 	Beside []*http.Request
@@ -68,6 +70,10 @@ func Resend(t testing.TB, w *Rewrite) {
 	s.gone = row.Gone
 	if len(w.Reads) == 0 || s.now().tag == "" {
 		t.Fatalf("httpwiretest: Resend: the first of Reads answers no tag, so no write can name one")
+		return
+	}
+	if a, b := s.now(), s.now(); !reflect.DeepEqual(a, b) {
+		t.Fatalf("httpwiretest: Resend: Reads answer %v and then %v with no write between, so they cannot show what a write changed", a.answers, b.answers)
 		return
 	}
 	if row.Method == http.MethodDelete {
@@ -215,8 +221,11 @@ func (s *resender) still(when string, r *http.Request, tag string) *httptest.Res
 func (s *resender) here(when, tag string, first *httptest.ResponseRecorder) {
 	s.t.Helper()
 	rec := s.still(when, s.w.Write, tag)
-	if rec.Code != first.Code {
+	switch {
+	case rec.Code != first.Code:
 		s.wrong(when, rec, "the first one's success, as httpwire.Attempt says it was here already")
+	case tagOf(first) != "" && tagOf(rec) == "":
+		s.wrong(when, rec, "the thing's tag as the first one answered")
 	}
 	s.answersTag(when, rec, s.now().tag)
 }
@@ -236,10 +245,12 @@ func (s *resender) save() {
 	tag, first := s.lands("the write", w.Write, true)
 	s.here("sent again", tag, first)
 	s.refused("sent again with other content", w.Change, tag, stale)
-	right := s.refused("another caller's with the same content", w.Other(w.Write), tag, stale)
-	wrong := s.refused("another caller's with other content", w.Other(w.Change), tag, stale)
-	if !reflect.DeepEqual(said(right), said(wrong)) {
-		s.t.Errorf("httpwiretest: Resend: another caller who guesses what was saved gets %s, and one who guesses wrong %s, want one answer", clip(right.Body.Bytes()), clip(wrong.Body.Bytes()))
+	if w.Other != nil {
+		right := s.refused("another caller's with the same content", w.Other(w.Write), tag, stale)
+		wrong := s.refused("another caller's with other content", w.Other(w.Change), tag, stale)
+		if !reflect.DeepEqual(said(right), said(wrong)) {
+			s.t.Errorf("httpwiretest: Resend: another caller who guesses what was saved gets %s, and one who guesses wrong %s, want one answer", clip(right.Body.Bytes()), clip(wrong.Body.Bytes()))
+		}
 	}
 	s.start()
 	s.here("sent again after a restart", tag, first)
@@ -248,8 +259,10 @@ func (s *resender) save() {
 	s.refused("sent again after the caller's own change", w.Write, tag, stale)
 	back, _ := s.lands("the write once more", w.Write, true)
 	s.refused("sent again after the content was changed and changed back", w.Write, tag, stale)
-	s.lands("another caller's change", w.Other(w.Change), true)
-	s.refused("sent again after another caller's change", w.Write, back, stale)
+	if w.Other != nil {
+		s.lands("another caller's change", w.Other(w.Change), true)
+		s.refused("sent again after another caller's change", w.Write, back, stale)
+	}
 
 	s.lands("the write", w.Write, true)
 	tag, _ = s.lands("the write with nothing new in it", w.Write, true)
@@ -269,7 +282,7 @@ func (s *resender) save() {
 	}
 	if w.Revoke != nil {
 		w.Revoke()
-		if rec := s.send(w.Write, tag); landed(rec) {
+		if rec := s.send(w.Write, tag); landed(rec) || answerCode(rec) == stale {
 			s.wrong("sent again after the caller lost the right to it", rec, "the refusal: look at who may write the thing before you look for a repeat")
 		}
 	}

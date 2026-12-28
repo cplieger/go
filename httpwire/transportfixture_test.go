@@ -21,6 +21,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // The TS half's TRANSPORT_FIXTURE is held to this file, so every header a
@@ -643,6 +644,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	api, err := httpwire.New(described(table), s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:transport" }),
+		httpwire.WithSealer(sealed.New([32]byte{1})),
 		httpwire.WithKeyRate(fixtureLimiter(t)),
 		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s.store}))

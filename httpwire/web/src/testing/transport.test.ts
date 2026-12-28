@@ -153,7 +153,7 @@ function invalid(c: TransportCase): boolean {
         Object.values(spec.answers).some((a) => a.body === "bytes"))) ||
     Object.keys(spec.answers).some((s) => Number(s) < 200 || Number(s) > 299) ||
     !routeMatches(spec.route, spec.method, url.pathname) ||
-    (opts?.key !== undefined) !== (spec.replay !== undefined) ||
+    (opts?.key !== undefined) !== (spec.replay !== undefined && "windowMs" in spec.replay) ||
     (opts?.key !== undefined && !KEY.test(opts.key))
   );
 }

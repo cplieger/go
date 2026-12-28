@@ -38,8 +38,11 @@ export interface TransportSpec {
   readonly noEffect: readonly string[];
   /** The codes of `codes` the catalog flags `PreLookup`, set apart from `noEffect`. */
   readonly preLookup: readonly string[];
-  /** A Keyed row's published x-idempotency. */
-  readonly replay?: { readonly windowMs: number };
+  /**
+   * How a client sends the write again after a lost answer: under its key, for a Keyed row's
+   * published x-idempotency, or under its tag, with the code that means done on a DELETE.
+   */
+  readonly replay?: { readonly windowMs: number } | { readonly tag: true; readonly gone?: string };
 }
 
 /** The transport's options for one call. */

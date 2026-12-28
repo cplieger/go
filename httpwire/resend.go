@@ -65,8 +65,8 @@ const attemptLabel sealed.Label = "attempt"
 // ResendOf answers ResendTag for: 43 characters that two sendings of one
 // write by one caller share, and nothing else. It covers who sends it (the
 // scheme, the kind of principal and its credential) and what they send (the
-// row, the path, the query, the headers, the If-Match and the bytes of the
-// body).
+// row and its path, the query, the headers, the If-Match and the bytes of
+// the body).
 //
 // The store keeps it with each change, beside the tag the change started
 // from. A write whose If-Match is no longer the current tag was here already
@@ -74,17 +74,18 @@ const attemptLabel sealed.Label = "attempt"
 // the handler then runs nothing and answers what is there now. Any other is
 // stale_version.
 //
-// It is "" on any other row, and where the app's sealer holds no key. An
-// empty mark is nobody's: never take it for equal to another. Without
-// WithSealer a restart makes other marks, so a repeat across one is
-// stale_version.
+// It is "" on any other row, and while WithSealer's sealer holds no key. An
+// empty mark is nobody's: never take it for equal to another. After a
+// change of that key a repeat is stale_version.
 func Attempt(ctx context.Context) string {
 	s := scopeOf(ctx)
 	if s == nil || s.sent == nil {
 		return ""
 	}
 	fp, cred := fingerprint(s.ep.Name, s.built, s.sent, s.guardSent), credentialSum(s.p, s.scheme)
-	_, mark, err := s.api.sealer.MAC(attemptLabel, append(fp[:], cred[:]...))
+	// Two tables of one app may each have a row of this name.
+	at := s.api.table.Path(s.ep)
+	_, mark, err := s.api.sealer.MAC(attemptLabel, slices.Concat(fp[:], cred[:], []byte(at)))
 	if err != nil {
 		return ""
 	}

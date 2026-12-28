@@ -191,17 +191,17 @@ A write SHOULD be safe to repeat by its shape before any key is added. The shape
 
 A shape that holds its own answer needs no key store and no window.
 
-A client repeats a `PUT` or a `DELETE` under `If-Match` by itself after a lost answer (4.4), so the store MUST know that repeat from another caller's older edit:
+A client sends a `PUT` or a `DELETE` under `If-Match` again by itself after a lost answer (4.4), but for an upload, a sign-in and a `Public` row (`ResendOf` answers it for a row). So the store of such a row MUST know that repeat from another caller's older edit:
 
 1. With each change it keeps the tag that the change started from and its `httpwire.Attempt`, a mark that two sendings of one write by one caller share.
 2. A write whose tag is no longer the current one was here already exactly when the newest change started from that tag with the same mark. The handler then runs nothing, also not its own part beside the tagged thing, and answers a success with the tag that the thing has now. It would write over what somebody else changed since.
 3. The checks of who may write this thing come before that comparison.
-4. Every write that lands gives a new tag, also one that changes nothing in the tagged part, and a thing never has one tag twice.
+4. Every write that lands gives a new tag, also one that changes nothing in the tagged part, and no two states of a thing share a tag. So a tag is never made from the content.
 
-A `DELETE` row under `If-Match` MUST name in `Endpoint.Gone` the code, at 404 or 410, by which its handler says that the thing is not there. On a repeat that code means done.
+Such a `DELETE` row MUST name in `Endpoint.Gone` the code, at 404 or 410, by which its handler says that the thing is not there. On a repeat that code means done.
 
 - Rests on: [Zalando rule 229][z229], which prefers conditional and secondary keys to an idempotency key. [AIP-133][aip133], user-specified ids on create. [RFC 9110 section 15.5.13][rfc9110-412] and [RFC 6585 section 3][rfc6585] for 412 and 428.
-- API: [`Endpoint.IfMatch`][Endpoint.IfMatch], [`Endpoint.Gone`][Endpoint.Gone], [`httpwire.Attempt`][Attempt], [`httpwiretest.Resend`][Resend] (13.3), [`Call`][Call] `IfMatch`, the text inside the request's `If-Match` quotes. The owner compares the tag with the current one byte for byte, as [Tags and If-Match](concepts/if-match.md) gives the header's rules. A tag read before a restore or a restart MUST never match after it: the store's revisions increase strictly across both, or its tag carries a per-open epoch, as bolttable's settingstore does with `db.Epoch()`. The binder does not compare the tag with the current one, so a well-formed stale tag reaches the handler, and `stale_version` is the owner's to return.
+- API: [`Endpoint.IfMatch`][Endpoint.IfMatch], [`Endpoint.Gone`][Endpoint.Gone], [`httpwire.Attempt`][Attempt], [`httpwiretest.Resend`][Resend] (13.3), [`Call`][Call] `IfMatch`, the text inside the request's `If-Match` quotes. The owner compares the tag with the current one byte for byte, as [Tags and If-Match](concepts/if-match.md) gives the header's rules. No two states of a thing MAY share a tag, also across a restore, and a restart leaves the tags that are there as they are: a client may send a save again right after one. The binder does not compare the tag with the current one, so a well-formed stale tag reaches the handler, and `stale_version` is the owner's to return.
 
 ### 4.3 Key only a write whose repeat makes a second effect
 
@@ -218,7 +218,7 @@ A server-assigned create whose duplicate the owner can see and remove, that expi
 
 ### 4.4 Repeat a write by itself only as its operation says
 
-After a lost answer a client MUST send a write again by itself where the document's `x-resend` says `key` or `tag`, and MUST NOT where it says `never`. It follows [Sending a write again](concepts/resend.md): the same bytes, credential, and key or tag, for half of the key's window or for 2 minutes under a tag, and what each answer means then. A page and a program follow the same rules.
+After a lost answer a client MUST send a write again by itself where the document's `x-resend` says `key` or `tag`, and MUST NOT where it says `never`. It follows [Sending a write again](concepts/resend.md): the same request from the same credential, with the same key or tag, for half of the key's window or for 2 minutes under a tag, and what each answer means then. A page and a program follow the same rules.
 
 A write that may have run, because it is `never` or because its time is over, MUST be shown to the person once as "may have run", and the client reads what is there now. A person's act that 4.7 covers is shown as in progress instead. Sending it again is then the choice of the person or client. The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8.
 
@@ -411,7 +411,7 @@ A Go client that sends writes MUST follow these steps:
 
 1. On a `Keyed` row, make one key per command from a cryptographic source, such as `crypto/rand.Text`, and send it as one quoted Structured Fields string, for example `Idempotency-Key: "K7Q2..."`. Send no key on a row that is not `Keyed`.
 2. Keep the request's bytes and its `Wire-Version`, so any resend sends the same request.
-3. After a lost answer, send it again as [Sending a write again](concepts/resend.md) says for the operation's `x-resend`: at the same address, with the same credential, key or tag and bytes, over a fresh connection, until its time is over.
+3. After a lost answer, send it again as [Sending a write again](concepts/resend.md) says for the operation's `x-resend`: at the same address, from the same credential, with the same key or tag and bytes, over a fresh connection, until its time is over.
 4. Judge each answer by that page. A timeout while reading the body is an answer that broke off, so it counts as none. A redirect it did not follow ends the write as "may have run", as a refusal of a repeat does. When the time is over, say "may have run", and leave any further sending to the person or client that ran the command.
 5. Send on every write the version of the API the client was built for, as `Wire-Version`, from the table's `Version` or the `info.version` of an embedded `docs/openapi.json`. Read `GET /api/version` at the start, and stop when `APIVersion.Serves` says that the server does not serve this client: a write would answer `wire_mismatch` (409) until the client is rebuilt.
 6. Refuse redirects: `CheckRedirect` returns `http.ErrUseLastResponse` ([security standard rule 11.8][std]).
@@ -503,7 +503,7 @@ A test from outside meets the same router, checks and listener a client meets.
 
 ### 13.3 Run httpwire's checks on the app's table
 
-The app's tests MUST run `httpwiretest.Contract` against each table, `httpwiretest.Sentinels` in each owner package, and `httpwiretest.Resend` for each `PUT` and `DELETE` row under `If-Match`.
+The app's tests MUST run `httpwiretest.Contract` against each table, `httpwiretest.Sentinels` in each owner package, and `httpwiretest.Resend` for each row whose `x-resend` is `tag` (4.2).
 
 They catch a row whose answers leave its shapes, a sentinel with no code, and a repeated save that is refused or writes over somebody else's change, before the binary is built.
 
@@ -524,7 +524,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - Each owner package declares its own codes, named `<area>_<condition>` with no app prefix, and imports neither `internal/wirespec` nor `internal/wire` (3.1).
 - Each row lists the owners it reaches, a store outage reaches the wire through `Owners`, every 429 and retryable 503 the app's own code answers has its default wait in its catalog entry, and the tests check `Retry-After` on every 429 and retryable 503 the rows can answer (3.2). The app has one catalog, built in one `NewCatalog` call (3.3).
 - Refusals are read with `DecodeEnvelope`, no client branches on `message`, a code that carries facts declares its detail type, and the web UI words each code itself (3.4, 3.5).
-- Each write states what a repeat can change (4.1) and is safe by shape unless 4.3 keys it, and a job start is keyed as its kind declares (4.2, 4.3). A save under a revision compares `Call.IfMatch` in its transaction and answers `stale_version`, knows a repeat of the newest change by its `Attempt` and runs nothing for it, and gives a new tag each time it lands (4.2). A `DELETE` under `If-Match` names its `Gone` (4.2).
+- Each write states what a repeat can change (4.1) and is safe by shape unless 4.3 keys it, and a job start is keyed as its kind declares (4.2, 4.3). A save under a revision compares `Call.IfMatch` in its transaction and answers `stale_version`, knows a repeat of the newest change by its `Attempt` and runs nothing for it, and gives a new tag each time it lands (4.2). A `DELETE` that is sent again under its tag names its `Gone` (4.2).
 - A client sends a write again by itself exactly as the operation's `x-resend` says, and a "may have run" write is shown once (4.4).
 - A start's client reads the job list, or the row that records the outcome, after an ambiguous answer (4.5).
 - access's rows keep their resend classes (4.6).
@@ -546,7 +546,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
-- The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each `PUT` and `DELETE` row under `If-Match` (13.3).
+- The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each row whose `x-resend` is `tag` (13.3).
 
 [std]: https://github.com/cplieger/access/blob/446302f/docs/app-security-standard.md
 [jobs]: https://github.com/cplieger/go/blob/dev/scheduler/docs/app-jobs.md

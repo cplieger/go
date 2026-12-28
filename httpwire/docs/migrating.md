@@ -8,16 +8,19 @@ A connection that breaks before the answer to a save arrives leaves the page ask
 
 ### Source
 
-1. Give each `DELETE` row under `If-Match` its `Gone`: the code, at 404 or 410, by which the handler says that the thing is not there. `Derive` refuses the row without it. `not_found` is refused, since it also says that the server has no such call.
-2. In the handler of each `PUT` and `DELETE` row under `If-Match`, hand `httpwire.Attempt(ctx)` to the store together with the tag. A store of your own keeps two values more beside a thing's tag: the tag that its newest change started from, and that change's attempt. A write whose tag is no longer the current one was here already when both are its own. An empty attempt is equal to none.
-3. For a write that was here already, run nothing and answer a success with what is there now. Look at who may write the thing before you compare.
-4. Give a new tag with every save that lands, also when nothing in it is new, and never give a thing a tag it had before.
-5. Run `httpwiretest.Resend` for each of these rows ([Testing an API](testing.md#resend)).
-6. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)).
+The steps concern each `PUT` and `DELETE` row under `If-Match`, but for an upload, a sign-in and a `Public` row, which no client sends again by itself.
 
-7. `ShapeGuard` holds `Shape` alone. Nothing called `Shapes` and `Admits`, so a guard may drop both.
+1. Give each such `DELETE` row its `Gone`: the code, at 404 or 410, by which the handler says that the thing is not there. `Derive` refuses the row without it. `not_found` is refused, since it also says that the server has no such call.
+2. Give `New` the option `WithSealer` with the `Sealer` of a `sealed.KeyFile`, if your app does not yet. The key makes the mark by which a repeat is known, and it has to be the same after a restart. `New` refuses the table without it.
+3. In the handler of each such row, hand `httpwire.Attempt(ctx)` to the store together with the tag. A store of your own keeps two values more beside a thing's tag: the tag that its newest change started from, and that change's attempt. A write whose tag is no longer the current one was here already when both are its own. An empty attempt is equal to none.
+4. For a write that was here already, run nothing and answer a success with what is there now. Look at who may write the thing before you compare.
+5. Give a new tag with every save that lands, also when nothing in it is new. No two states of a thing share a tag, so never make it from the content.
+6. Run `httpwiretest.Resend` for each of these rows ([Testing an API](testing.md#resend)).
+7. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)).
 
-A row whose handler does not do steps 2 to 4 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
+8. `ShapeGuard` holds `Shape` alone. Nothing called `Shapes` and `Admits`, so a guard may drop both.
+
+A row whose handler does not do steps 3 to 5 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
 
 ### Wire
 
