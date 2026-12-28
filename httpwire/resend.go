@@ -15,13 +15,14 @@ import (
 type Resend uint8
 
 const (
-	// ResendNever is a write that no client repeats the write by itself. It shows that the
-	// write may have run, and reads again.
+	// ResendNever is a write that no client sends again by itself: it shows
+	// that the write may have run, and reads again.
 	ResendNever Resend = iota
-	// ResendKey is a repeat with the same bytes and Idempotency-Key, until half of the
-	// row's Window has passed.
+	// ResendKey is a write sent again with the same bytes and
+	// Idempotency-Key, until half of the row's Window has passed.
 	ResendKey
-	// ResendTag is a repeat with the same bytes and If-Match, for ResendTagFor.
+	// ResendTag is a write sent again with the same bytes and If-Match, for
+	// ResendTagFor.
 	ResendTag
 )
 
