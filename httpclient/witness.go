@@ -198,6 +198,15 @@ func afterSends(err error, left bool) error {
 	return err
 }
 
+// endedAfter marks err, which ended a call between two tries, with the proof that no try
+// before it left.
+func endedAfter(err error, left bool) error {
+	if left {
+		return err
+	}
+	return &sendError{Err: err}
+}
+
 // sendError marks an error as [Unsent]'s proof, or takes that proof away where a try
 // before this one left. It says nothing else.
 type sendError struct {

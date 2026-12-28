@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -115,4 +117,48 @@ func TestUnsent_canceledAfterATryThatLeft(t *testing.T) {
 	if served.Load() != 1 || Unsent(err) {
 		t.Errorf("the server saw %d tries, Unsent(%v) = %v, want 1 and false", served.Load(), err, Unsent(err))
 	}
+}
+
+// The end of a call between two tries keeps the proof of the tries before it.
+func TestUnsent_endedBetweenTries(t *testing.T) {
+	answering := func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+	}
+	always := func(context.Context, *http.Response, error) (bool, error) { return true, nil }
+	for name, c := range map[string]struct {
+		next  http.RoundTripper
+		check CheckRetry
+		want  bool
+	}{
+		"in the wait after a refused connection": {refusedTransport(), nil, true},
+		"in the wait after an answer":            {roundTripperFunc(answering), nil, false},
+		"by a policy that would go on":           {refusedTransport(), always, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rt := NewRetryRoundTripper(c.next, TransportConfig{
+				MaxAttempts: 3, BaseDelay: time.Hour, RetryNonIdempotent: true, CheckRetry: c.check,
+				OnRetry: func(int, *http.Request, *http.Response, error) { cancel() },
+			})
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://app.example/", http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := rt.RoundTrip(req)
+			if err == nil {
+				_ = resp.Body.Close()
+				t.Fatal("RoundTrip answers")
+			}
+			if !errors.Is(err, context.Canceled) || Unsent(err) != c.want {
+				t.Errorf("Unsent(%v) = %v, want %v and context.Canceled", err, Unsent(err), c.want)
+			}
+		})
+	}
+}
+
+func refusedTransport() http.RoundTripper {
+	return &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	}}
 }
