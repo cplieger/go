@@ -379,8 +379,8 @@ func TestKeyRate(t *testing.T) {
 				break
 			}
 		}
-		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" {
-			t.Errorf("answer %d Retry-After %q, want 429 and 1", rec.Code, rec.Header().Get("Retry-After"))
+		if ms := envelopeOf(t, rec).RetryAfterMS; rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" || ms < 1 || ms > 10 {
+			t.Errorf("answer %d Retry-After %q and %d ms, want 429, 1 and the token's own time", rec.Code, rec.Header().Get("Retry-After"), ms)
 		}
 	})
 	t.Run("a session is never counted", func(t *testing.T) {

@@ -509,7 +509,7 @@ A test from outside meets the same router, checks and listener a client meets.
 
 ### 13.3 Run httpwire's checks on the app's table
 
-The app's tests MUST run `httpwiretest.Contract` against each table, `httpwiretest.Sentinels` in each owner package, and `httpwiretest.Resend` for each row whose `x-resend` is `tag` (4.2).
+The app's tests MUST run `httpwiretest.Contract` against each table, `httpwiretest.Sentinels` in each owner package, and `httpwiretest.Resend` for each row whose `x-resend` is `tag` or `key` (4.2).
 
 They catch a row whose answers leave its shapes, a sentinel with no code, and a repeated save that is refused or writes over somebody else's change, before the binary is built.
 
@@ -552,7 +552,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
-- The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each row whose `x-resend` is `tag` (13.3).
+- The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each row whose `x-resend` is `tag` or `key` (13.3).
 
 [std]: https://github.com/cplieger/access/blob/446302f/docs/app-security-standard.md
 [jobs]: https://github.com/cplieger/go/blob/9294599ace7b3d4a31fa16965bb8488beff91dd8/scheduler/docs/app-jobs.md

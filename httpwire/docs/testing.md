@@ -50,7 +50,7 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 
 ## Resend
 
-`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each row whose `x-resend` is `tag`: a `PUT` or a `DELETE` under `If-Match` that takes JSON or no body, is neither `Public` nor `ShownOnce`, and signs nobody in or out. It sends about a hundred requests as one caller in a moment, so give a limit of requests that the app sets room for them, as for `AccessMatrix`. It fails the test where a repeat does more than the first sending or gets no success:
+`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each row whose `x-resend` is `tag` or `key`. Under a tag that is a `PUT` or a `DELETE` with `If-Match` that takes JSON or no body, is neither `Public` nor `ShownOnce`, and signs nobody in or out. It sends about a hundred requests as one caller in a moment, so give a limit of requests that the app sets room for them, as for `AccessMatrix`. It fails the test where a repeat does more than the first sending or gets no success:
 
 - sent again at once, after a restart, and four times at the same moment;
 - sent again after another row wrote what the save writes beside the tagged thing (`Beside`): that write stays;
@@ -61,6 +61,8 @@ and where a write that is no repeat passes for one, or a tag cannot tell:
 - the first write once more after the caller's own change, after another caller's, and after the content was changed back;
 - a save that lands and leaves the tag as it was, and a tag that the thing had before;
 - a repeat after the caller lost the right to the thing (`Revoke`).
+
+A write under a key it sends four times at the same moment, again, and after a restart, and wants one effect and one answer. The key with other content has to answer `idempotency_key_reused`, and from another caller `idempotency_credential_changed`. `Reads` have to show the effect, such as the list that a new entry stands in. That finds an app that keeps its answers in memory alone.
 
 A `DELETE` sent again answers the row's `Gone`, and never removes a new thing that has the old one's place (`Remake`).
 
