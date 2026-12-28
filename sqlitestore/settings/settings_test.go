@@ -1118,6 +1118,67 @@ func TestBack_localKeepsTheSecretsOfToday(t *testing.T) {
 	}
 }
 
+// The answer to a save is lost, and then an earlier copy comes back. The rows beside the
+// section are gone with it, so the page must not hear that it was saved.
+func TestSet_repeatedAfterARestore(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	loaded, err := set(t, a, a.place, alice, settings.Input[address]{Value: address{URL: "https://here"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := a.db.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	in := settings.Input[address]{Tag: loaded.Tag, Mark: "one", Value: loaded.Value}
+	if _, err := set(t, a, a.place, alice, in); err != nil {
+		t.Fatal(err)
+	}
+	a.between(t, func() error {
+		return sqlitestore.Restore(t.Context(), a.c, sqlitestore.Restoring{File: "app", Backup: backup})
+	})
+	if st, err := set(t, a, a.place, alice, in); !errors.Is(err, settings.ErrStale) || st.Repeated {
+		t.Errorf("after the restore Set() = %v, %v, want %v", st.Repeated, err, settings.ErrStale)
+	}
+	in.Tag, in.Mark = get(t, a, a.place).Tag, "two"
+	if _, err := set(t, a, a.place, alice, in); err != nil {
+		t.Fatal(err)
+	}
+	a.between(t, func() error { return sqlitestore.Back(t.Context(), a.c, "") })
+	if st, err := set(t, a, a.place, alice, in); !errors.Is(err, settings.ErrStale) || st.Repeated {
+		t.Errorf("after going back Set() = %v, %v, want %v", st.Repeated, err, settings.ErrStale)
+	}
+}
+
+// The field the secret was given for is gone today, and the secret with it.
+func TestBack_localOfAMap(t *testing.T) {
+	relay := &settings.Section[map[string]any]{Name: "relay", Local: true, Secrets: []settings.Secret{{Name: "key", For: []string{"host"}}}}
+	all, err := settings.New("notes", sealed.NewEphemeral(), relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{all: all, c: sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Logger: slog.New(slog.DiscardHandler), Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}}}}
+	store, err := sqlitestore.Create(t.Context(), a.c)
+	a.use(t, store, err)
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := a.db.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, a, relay, alice, settings.Input[map[string]any]{Value: map[string]any{"host": "then"}, Secrets: map[string]settings.SecretChange{"key": settings.Replace(masked.NewSecret("of then"))}}); err != nil {
+		t.Fatal(err)
+	}
+	a.between(t, func() error {
+		return sqlitestore.Restore(t.Context(), a.c, sqlitestore.Restoring{File: "app", Backup: backup})
+	})
+	if _, err := set(t, a, relay, alice, settings.Input[map[string]any]{Tag: get(t, a, relay).Tag, Value: map[string]any{}, Secrets: map[string]settings.SecretChange{"key": settings.Clear()}}); err != nil {
+		t.Fatal(err)
+	}
+	a.between(t, func() error { return sqlitestore.Back(t.Context(), a.c, "") })
+	if got := get(t, a, relay); len(got.Value) != 0 || got.Secrets["key"] != settings.NotSet {
+		t.Errorf("after going back = %v, %s, want today's: nothing", got.Value, got.Secrets["key"])
+	}
+}
+
 // A field this version does not know can hold a secret, and what is offered goes
 // into every backup.
 func TestImport_offersOnlyWhatIsKnown(t *testing.T) {

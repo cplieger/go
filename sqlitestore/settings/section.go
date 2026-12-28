@@ -90,6 +90,10 @@ type row struct {
 	offered                   sql.NullString
 }
 
+// anew gives a row a new tag that no save has led to: what a page has sent before may
+// not have landed in this file.
+func (r *row) anew() { r.tag, r.was, r.mark = newTag(), "", "" }
+
 func (r row) put(ctx context.Context, tx *sqlitestore.Tx, name string) error {
 	_, err := tx.ExecContext(ctx, "insert into settings_sections values(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) on conflict do update set body=?2, tag=?3, was=?4, mark=?5, who=?6, at=?7, offered=?8", name, r.body, r.tag, r.was, r.mark, r.who, r.at, r.offered)
 	return err
@@ -158,7 +162,8 @@ func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, b
 	if err != nil {
 		return err
 	}
-	today.tag, today.offered = newTag(), sql.NullString{String: string(known), Valid: len(diff) > 0}
+	today.anew()
+	today.offered = sql.NullString{String: string(known), Valid: len(diff) > 0}
 	return today.put(ctx, tx, s.Name)
 }
 
@@ -209,7 +214,7 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in
 		return old, bad
 	}
 	next := row{tag: newTag(), was: r.tag, mark: in.Mark, who: who, at: now()}
-	if !anew(r, diff, todo) {
+	if !news(r, diff, todo) {
 		next.who, next.at = r.who, r.at
 	}
 	return s.write(ctx, tx, who, r, next, old, in.Value, diff, todo)
@@ -254,14 +259,14 @@ func (s *Section[T]) refused(v T, old Stored[T], diff []string) errcode.FieldErr
 	})
 }
 
-// anew says whether a save has anything for the section.
-func anew(r row, diff []string, todo []secretRow) bool {
+// news says whether a save has anything for the section.
+func news(r row, diff []string, todo []secretRow) bool {
 	return len(diff) > 0 || len(todo) > 0 || r.tag == "" || r.offered.Valid
 }
 
 // replace is for a save that no page has sent, so it needs no tag when it has nothing.
 func (s *Section[T]) replace(ctx context.Context, tx *sqlitestore.Tx, who string, r row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
-	if !anew(r, diff, todo) {
+	if !news(r, diff, todo) {
 		return old, nil
 	}
 	return s.write(ctx, tx, who, r, row{tag: newTag(), was: r.tag, who: who, at: now()}, old, v, diff, todo)

@@ -317,15 +317,25 @@ func (b *Backups) one(ctx context.Context, file, dir string, have []Backup, r re
 // finished looks at a backup that was just made. One that cannot be read is none, and
 // must not push out a good one.
 func (b *Backups) finished(ctx context.Context, dir, name string) (Backup, error) {
+	p := filepath.Join(dir, name)
 	x, err := b.look(ctx, dir, name)
 	if err == nil && x.Fits != "" {
 		err = fmt.Errorf("backup: what was made cannot be read (%s)", x.Fits)
 	}
 	if err == nil { // a share can have gone meanwhile, and what lies below it nobody will find
-		_, err = b.folder(false)
+		if _, err = b.folder(false); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return Backup{}, err // it may be there all the same
+		}
+	}
+	if err == nil { // or it has gone and come back
+		_, err = os.Lstat(p)
+		err = filesafe.ReduceOSError(err)
 	}
 	if err != nil {
-		return Backup{}, errors.Join(err, filesafe.ReduceOSError(os.Remove(filepath.Join(dir, name))))
+		if e := os.Remove(p); !errors.Is(e, fs.ErrNotExist) {
+			err = errors.Join(err, filesafe.ReduceOSError(e))
+		}
+		return Backup{}, err
 	}
 	return x, nil
 }
