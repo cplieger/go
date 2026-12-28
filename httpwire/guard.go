@@ -12,8 +12,9 @@ import (
 type Guard interface {
 	// Admit decides one request on one row, before any decoding. r is a
 	// bodiless copy and a a copy of the row's Access; holds is true on a
-	// Held or Stream row, which runs only under a non-nil admission
-	// context that ends with the credential.
+	// Held, Stream or Socket row and on a Socket's check, which run only
+	// under a non-nil admission context that ends with the credential. There
+	// Admit may also refuse with held_limit, which Codes does not name.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
 	// Access; on a row listing PersonActions it is also asked for a Session
@@ -29,6 +30,28 @@ type Guard interface {
 type ShapeGuard interface {
 	// Shape is the shape of a principal Admit admitted.
 	Shape(p Principal) Shape
+}
+
+// HoldGuard is a Guard whose Admit counts what is held, by session or key, and
+// refuses with held_limit past its cap. A Held or Socket row then needs no
+// WithHold, which stays for a cap over all callers.
+type HoldGuard interface {
+	Guard
+	CountsHolds()
+}
+
+// counts reports whether g counts the holds of ep, which a Public row's caller
+// is not among.
+func counts(g Guard, ep *Endpoint) bool {
+	_, ok := g.(HoldGuard)
+	return ok && ep.Access.Class != Public
+}
+
+func heldKind(ep *Endpoint) string {
+	if ep.Kind == Socket {
+		return kindNames[Socket]
+	}
+	return "Held"
 }
 
 // PersonGuard is the optional part of a Guard that decides an action a row

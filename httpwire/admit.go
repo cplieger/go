@@ -17,6 +17,9 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	}
 	codes := slices.Clone(g.Codes(cloneAccess(ep.Access)))
 	public, holds := ep.Access.Class == Public, rowHolds(ep)
+	if holds {
+		codes = append(codes, CodeHeldLimit)
+	}
 	reads := guardReads(a.table, ep)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		adm := g.Admit(bodiless(r), ep.Name, cloneAccess(ep.Access), holds)
@@ -113,7 +116,9 @@ func eligible(a Access, p Principal, scheme string) bool {
 }
 
 // rowHolds reports whether ep holds its connection past an ordinary answer.
-func rowHolds(ep *Endpoint) bool { return ep.Held || ep.Kind == Stream }
+func rowHolds(ep *Endpoint) bool {
+	return ep.Held || ep.Kind == Stream || ep.Kind == Socket || checksSocket(ep)
+}
 
 // schemeAttr names scheme in a log line when the table declares it, else
 // only its length: a name no table scheme holds may come from the request.

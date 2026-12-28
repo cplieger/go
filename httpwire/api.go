@@ -27,11 +27,12 @@ import (
 // Prefix, or at the root for a /.well-known/ row. It is safe for concurrent
 // use.
 type API struct {
-	table  *Table
-	mux    *http.ServeMux
-	logger *slog.Logger
-	sealer *sealed.Sealer
-	idem   *keyedRuns
+	sockets sockets
+	table   *Table
+	mux     *http.ServeMux
+	logger  *slog.Logger
+	sealer  *sealed.Sealer
+	idem    *keyedRuns
 	// scripts answer named rows in place of the binder: httpwiretest's own
 	// tests set them, through wirelink, to hold Contract to answers no
 	// binder writes.
@@ -125,7 +126,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h, p := a.mux.Handler(r)
-	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
+	if rt, ok := h.(*route); ok && !refusedHead(r, rt) {
 		pattern = p
 		if rt.ep.Keyed {
 			r, cw.id = a.runID(r, rt.ep, id)
@@ -181,10 +182,10 @@ func (a *API) runID(r *http.Request, ep *Endpoint, inbound string) (out *http.Re
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 
-// headToCredential reports a HEAD the mux routes to a SetsCredential GET
-// row: HEAD never sets a credential.
-func headToCredential(r *http.Request, rt *route) bool {
-	return r.Method == http.MethodHead && rt.ep.SetsCredential
+// refusedHead reports a HEAD the mux routes to a GET row that has none: HEAD
+// never sets a credential, and opens no socket.
+func refusedHead(r *http.Request, rt *route) bool {
+	return r.Method == http.MethodHead && (rt.ep.SetsCredential || rt.ep.Kind == Socket)
 }
 
 // allowMethods is sorted, as Allow lists them.
@@ -198,7 +199,7 @@ func (a *API) allowed(r *http.Request) string {
 		probe := r.WithContext(r.Context())
 		probe.Method = m
 		h, _ := a.mux.Handler(probe)
-		if rt, ok := h.(*route); ok && !headToCredential(probe, rt) {
+		if rt, ok := h.(*route); ok && !refusedHead(probe, rt) {
 			allow = append(allow, m)
 		}
 	}
@@ -249,11 +250,11 @@ func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
 		}
 		if _, ok := httpserver.MatchedAuthority(r.Context()); !ok {
 			ungated.Do(func() {
-				a.log().ErrorContext(r.Context(), "httpwire: a write reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, CodeInternalNotRun)
+				a.log().ErrorContext(r.Context(), "httpwire: a write or a WebSocket reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, CodeInternalNotRun)
 			})
 		} else {
 			uncovered.Do(func() {
-				a.log().ErrorContext(r.Context(), "httpwire: a write's gate does not check it for cross-origin over every credential the table names; build GateConfig.CredentialNames from Table.CredentialNames",
+				a.log().ErrorContext(r.Context(), "httpwire: the gate of a write or a WebSocket does not check it for cross-origin over every credential the table names; build GateConfig.CredentialNames from Table.CredentialNames",
 					attrRow, ep.Name, attrCode, CodeInternalNotRun, "credential", uncoveredCredential(r, names))
 			})
 		}
@@ -291,18 +292,22 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	if isWrite(ep.Method) {
 		h = a.wireCheck(ep.Keyed, h)
 	}
-	if ep.Held {
+	if (ep.Held || ep.Kind == Socket || checksSocket(ep)) && a.o.hold != nil {
 		h = a.hold(ep, h)
 	}
 	if admitsKey(ep.Access.Class) {
 		h = a.keyRate(h)
 	}
 	h = a.admit(ep, a.expected(ep, h))
-	if isWrite(ep.Method) && gateChecksWrites(a.table) {
+	if ep.Kind == Socket || isWrite(ep.Method) && gateChecksWrites(a.table) {
 		h = a.gated(ep, h)
 	}
-	if ep.Kind == Raw {
+	switch ep.Kind {
+	case Raw:
 		h = a.http11(h)
+	case Socket:
+		h = a.webSocket(h)
+	default:
 	}
 	return h
 }
@@ -318,7 +323,7 @@ func (a *API) http11(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		put(w.Header(), fieldValue{"Upgrade", "HTTP/1.1"}, fieldValue{headerConnection, "Upgrade, close"})
+		put(w.Header(), fieldValue{headerUpgrade, "HTTP/1.1"}, fieldValue{headerConnection, "Upgrade, close"})
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeHTTP11Required, Message: "this answer needs HTTP/1.1 or HTTP/2"})
 	})
 }
@@ -411,11 +416,14 @@ func handBody(aw *wireWriter, w http.ResponseWriter, r *http.Request, d *decoded
 }
 
 func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
-	if b.kind == bindJSON {
+	switch b.kind {
+	case bindJSON:
 		a.runJSON(aw, r, b, d)
-		return
+	case bindSocket:
+		a.runSocket(aw, r, b, d)
+	default:
+		a.runOwn(aw, r, b, d)
 	}
-	a.runOwn(aw, r, b, d)
 }
 
 // recoverRow, deferred, answers a row's panic as its upload cap does
@@ -697,12 +705,12 @@ func (a *API) asksVersion(r *http.Request) bool {
 }
 
 // followed reports whether r reaches a row a browser calls by itself, a
-// Redirect it follows a link to or a /.well-known/ one: such a request
+// Redirect it follows a link to, a Socket or a /.well-known/ one: such a request
 // carries no header of a page, whatever version of the page is open.
 func (a *API) followed(r *http.Request) bool {
 	h, _ := a.mux.Handler(r)
 	rt, ok := h.(*route)
-	return ok && (rt.ep.Kind == Redirect || isWellKnown(rt.ep.Path))
+	return ok && (rt.ep.Kind == Redirect || rt.ep.Kind == Socket || isWellKnown(rt.ep.Path))
 }
 
 // hold runs next under the app's hold, writing the hold's refusal, or
@@ -758,7 +766,12 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 		return true
 	}
 	p := PrincipalOf(r.Context())
-	ok := expectsAccount(r.Header, p.hint, isWrite(ep.Method) && (p.kind == ShapeSession || ep.SetsCredential))
+	ok := false
+	if ep.Kind == Socket {
+		ok = socketAccount(r, p.hint, p.kind == ShapeSession)
+	} else {
+		ok = expectsAccount(r.Header, p.hint, isWrite(ep.Method) && (p.kind == ShapeSession || ep.SetsCredential))
+	}
 	if !ok {
 		a.table.Catalog.WriteError(w, r, accountMismatch())
 	}
@@ -848,6 +861,7 @@ func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 			bound[b.name] = &own
 		}
 	}
+	c.socketChecks(bound)
 	c.checkBound(bs, bound)
 	return bound
 }
@@ -863,7 +877,7 @@ func (c *newChecker) checkBound(bs []Binding, bound map[string]*Binding) {
 			for _, p := range bindingProblems(ep, b) {
 				c.fail("%s", p)
 			}
-		case ep.Adapter == "" && !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }):
+		case ep.Adapter == "" && !checksSocket(ep) && !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }):
 			c.fail("row %q has no binding", ep.Name)
 		}
 	}
@@ -1019,9 +1033,7 @@ func nilLimiter(l KeyLimiter) bool {
 
 func (c *newChecker) rowOptions(ep *Endpoint) {
 	o := c.o
-	if ep.Held && o.hold == nil {
-		c.fail("row %q: a Held row needs WithHold", ep.Name)
-	}
+	c.places(ep)
 	if ep.SetsCredential && ep.Access.Class == Public && o.guard == nil && c.t.AdmittedBy(ep) == "" {
 		c.fail("row %q: a Public SetsCredential row needs WithGuard", ep.Name)
 	}
@@ -1033,6 +1045,13 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	}
 	if len(ep.Changes) > 0 && o.feed == nil {
 		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)
+	}
+}
+
+// places refuses a row that is held where nobody counts how many are.
+func (c *newChecker) places(ep *Endpoint) {
+	if (ep.Held || ep.Kind == Socket) && c.o.hold == nil && !counts(c.o.guard, ep) {
+		c.fail("row %q: a %s row needs WithHold, or a guard that counts what it holds (HoldGuard)", ep.Name, heldKind(ep))
 	}
 }
 
