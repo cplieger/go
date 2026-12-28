@@ -532,7 +532,7 @@ Decided by vote 13412, amended by vote 14367.
 ### Source
 
 1. An app with its own guard adds `Refused(r *http.Request, row string, e *httpwire.Error)`, making it an `httpwire.RefusalAuditor`, and records each refusal there as it records its `Admit` and `Person` refusals. The binder hands it each 403 refusal the catalog writes after admission and the answer sends, that neither its `Admit` nor its `Person` returned (not a 403 a producer writes itself, nor a kept answer a resend replays), as [Refusals the guard did not decide](binder.md#refusals-the-guard-did-not-decide) lists, once, just before the answer is sent; `r` holds only the method, the socket peer's address (`RemoteAddr`) and the handler's context, with `PrincipalOf(r.Context())` the admitted principal. Record the code, the row and the principal, never the refusal's message, field paths or `Upstream` as written. An app on access/fleet's guard has nothing to wire once it takes the access release whose guard implements it.
-2. Drop any security-log call an app put in a binding or predicate for the same refusal, such as jobhttp's admin test, or the refusal is recorded twice.
+2. Drop any security-log call an app put in a binding or predicate for the same refusal, such as an admin test, or the refusal is recorded twice.
 
 ### Testing
 
