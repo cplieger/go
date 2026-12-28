@@ -54,11 +54,12 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // Origin, which only a program sends: a page cannot attach one to a request to
 // another site without asking first, and a browser that asks names its Origin. HTTP
 // Basic is no such proof, since a browser sends it again by itself. Else it passes
-// only with Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins or
-// cfg.Hosts admits by scheme, host and port, or for a WebSocket one with the host and
-// port the request was sent to; where Host has no port and cfg.Origins names that host,
-// cfg.Origins decides. Any other answers cross_origin_refused (403) through errs (nil:
-// WriteError), and for a WebSocket a warning names what it sent. It panics when
+// only with Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins
+// lists by scheme, host and port, or that cfg.Hosts admits so for a write, or that has
+// for a WebSocket the host and port the request was sent to. Where Host has no port and
+// cfg.Origins names that host, cfg.Origins alone decides on a WebSocket. Any other
+// answers cross_origin_refused (403) through errs (nil: WriteError), and for a WebSocket
+// a warning names what it sent. It panics when
 // cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
@@ -86,7 +87,7 @@ func checkOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 			socket && len(r.Header.Values("Origin")) > 0
 		if checked && !provesOrigin(r, origins, hosts) {
 			if socket {
-				logSocketRefusal(r, hosts)
+				logSocketRefusal(r, hosts, origins != nil)
 			}
 			errs(w, r, http.StatusForbidden, codeCrossOriginRefused, "cross-origin request refused")
 			return
@@ -156,8 +157,9 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 }
 
 // logSocketRefusal says what the request named, since a page learns nothing of a WebSocket
-// that was refused. The logger is that of the host policy.
-func logSocketRefusal(r *http.Request, hosts *HostPolicy) {
+// that was refused. The logger is that of the host policy, whose list a WebSocket does not
+// ask, so the advice names a list only where there is one of origins.
+func logSocketRefusal(r *http.Request, hosts *HostPolicy, hasOrigins bool) {
 	attrs := []slog.Attr{
 		slog.String("origin", boundLoggedPath(r.Header.Get("Origin"), maxLoggedHost)),
 		slog.String("host", boundLoggedPath(r.Host, maxLoggedHost)),
@@ -166,7 +168,11 @@ func logSocketRefusal(r *http.Request, hosts *HostPolicy) {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
 		attrs = append(attrs, slog.String("sec_fetch_site", boundLoggedPath(site, maxLoggedHost)))
 	} else if r.Header.Get("Origin") != "" {
-		attrs = append(attrs, slog.String("fix", "when the page is this app's own, let the proxy pass Host on with its port, or list the page's address"))
+		fix := "when the page is this app's own, let the proxy pass Host on with its port"
+		if hasOrigins {
+			fix += ", or list the page's address"
+		}
+		attrs = append(attrs, slog.String("fix", fix))
 	}
 	if id := RequestIDFromContext(r.Context()); id != "" {
 		attrs = append(attrs, slog.String("request_id", id))
