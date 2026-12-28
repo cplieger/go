@@ -109,6 +109,8 @@ type fieldInfo struct {
 	// ViaEmbedPtr: promoted through an embedded pointer, whose fields
 	// encoding/json skips when it is nil.
 	ViaEmbedPtr bool
+	// Secret: an httpwire.Secret, or a type that embeds one.
+	Secret bool
 	// RawNull: raw JSON typed as another shape (a union payload), whose bytes
 	// can be JSON null, which no omit option drops.
 	RawNull bool
@@ -1388,11 +1390,6 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo, at place) {
 // discoverEnums checked), a registered struct or map, a writer, otherwise
 // its underlying type.
 func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
-	name := ut.Obj().Name()
-	pkgPath := ""
-	if ut.Obj().Pkg() != nil {
-		pkgPath = ut.Obj().Pkg().Path()
-	}
 	ref, key, fullName, registered := e.gen.namedRef(ut)
 
 	if e.offers[ref] {
@@ -1402,7 +1399,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 	if declaresPattern(ut) {
 		fi.refuse(fullName + " " + patternRefusal)
 	}
-	if stdlibWireType(pkgPath, name, fi) {
+	if e.resolveKnown(ut, ref, fi, fullName) {
 		return
 	}
 	c := jsonCodecs(ut)
@@ -1439,6 +1436,45 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 		return
 	}
 	e.resolveByWriter(ut, fi, c, fullName, at)
+}
+
+// resolveKnown plans ut where it is a type of the standard library that
+// encoding/json encodes specially, or a secret, and reports whether it is.
+func (e *astEngine) resolveKnown(ut *types.Named, ref Type, fi *fieldInfo, fullName string) bool {
+	pkgPath := ""
+	if ut.Obj().Pkg() != nil {
+		pkgPath = ut.Obj().Pkg().Path()
+	}
+	return stdlibWireType(pkgPath, ut.Obj().Name(), fi) || e.resolveSecret(ut, ref, fi, fullName)
+}
+
+var secretMark = types.NewPackage(httpwirePath, "httpwire")
+
+// isSecret is httpwire.IsSecret over go/types.
+func isSecret(t *types.Named) bool {
+	return types.NewMethodSet(t).Lookup(secretMark, "secretText") != nil
+}
+
+// resolveSecret plans ut, where it is a secret, as the text a request carries,
+// and reports whether it is one. Its writer masks it, so the plan rests on its
+// reader alone.
+func (e *astEngine) resolveSecret(ut *types.Named, ref Type, fi *fieldInfo, fullName string) bool {
+	if !isSecret(ut) {
+		return false
+	}
+	fi.Kind, fi.TSType, fi.Secret = kindString, tsString, true
+	fi.OutRefusals = append(fi.OutRefusals, fullName+" is an httpwire.Secret, which a request carries and no answer; answer whether one is stored")
+	if jsonCodecs(ut).Read != jsonshape.CodecText {
+		fi.refuse(fullName + " is an httpwire.Secret but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read its text")
+	}
+	if why := embeddedMethodRefusal(ut, jsonshape.MethodUnmarshalText); why != "" {
+		fi.refuse(fullName + " " + why)
+	}
+	for _, why := range e.closedSetRefusals(ut, ref) {
+		fi.refuse(fullName + " " + why)
+	}
+	e.applyBounds(ut, fullName, fi)
+	return true
 }
 
 // resolveByWriter plans unregistered named type ut, whose codecs are c, at
