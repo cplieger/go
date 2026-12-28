@@ -140,7 +140,7 @@ A password can hold a `/`, `?` or `#` that nobody escaped. The authority then en
 
 So an honest address is withheld at times, for example `http://ntfy:8080/t?email=a@b.example`. Write an `@` as `%40` where you build an address yourself, as `url.Values.Encode` does.
 
-Two cases look like an ordinary path and are not found. One is a password that holds a slash and ends with another, before a host without a dot, as in `http://bob:12/a/@nas/`. The other is a token without a user name that ends with a slash, holds two of them, or holds one and then a `?` or `#`. Keep a password out of an address where you can.
+Two cases look like an ordinary path and are not found. One is a password that holds a slash and ends with another, before a host without a dot, as in `http://bob:12/a/@nas/`. The other is a token without a user name whose first part has a dot, and that ends with a slash, holds two of them, or holds one and then a `?` or `#`. Keep a password out of an address where you can.
 
 ## Query names and values
 
