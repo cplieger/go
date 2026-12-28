@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/cplieger/go/keyenc"
 )
 
 const (
@@ -277,17 +278,8 @@ func (*Cache) key(cred, variant string, r *http.Request) string {
 	for _, name := range names {
 		fields = append(fields, name, strings.Join(r.Header[name], "\n"))
 	}
-	return digest([]byte(lengthPrefixed(fields...)))
-}
-
-func lengthPrefixed(fields ...string) string {
-	var b strings.Builder
-	for _, f := range fields {
-		b.WriteString(strconv.Itoa(len(f)))
-		b.WriteByte(':')
-		b.WriteString(f)
-	}
-	return b.String()
+	sum := keyenc.FieldDigest(fields...)
+	return hex.EncodeToString(sum[:])
 }
 
 func digest(b []byte) string {
