@@ -134,12 +134,12 @@ func TestOutcomeOfTable(t *testing.T) {
 			row{fmt.Sprintf("transient_%d_unattributed", status), sendErr, callgate.Answer{Kind: callgate.Transient, Status: status}, callgate.OutcomeUnknown},
 		)
 	}
-	for _, c := range []httpclient.Cause{httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS} {
+	for _, c := range []httpclient.Cause{httpclient.CauseDNS, httpclient.CauseRefused} {
 		for _, attributed := range []bool{false, true} {
 			rows = append(rows, row{fmt.Sprintf("before_send_%v_attributed%v", c, attributed), sendErr, callgate.Answer{Kind: callgate.Transient, Cause: c, Attributed: attributed}, callgate.OutcomeRefused})
 		}
 	}
-	for _, c := range []httpclient.Cause{httpclient.CauseTimeout, httpclient.CauseReset, httpclient.CauseTooLarge, httpclient.CauseUnknown} {
+	for _, c := range []httpclient.Cause{httpclient.CauseTLS, httpclient.CauseTimeout, httpclient.CauseReset, httpclient.CauseTooLarge, httpclient.CauseUnknown} {
 		for _, attributed := range []bool{false, true} {
 			rows = append(rows, row{fmt.Sprintf("after_send_%v_attributed%v", c, attributed), sendErr, callgate.Answer{Kind: callgate.Transient, Cause: c, Attributed: attributed}, callgate.OutcomeUnknown})
 		}
@@ -191,7 +191,7 @@ func TestOutcomeOfCommandTable(t *testing.T) {
 		{"403", callgate.Answer{Kind: callgate.OK, Status: http.StatusForbidden}, callgate.OutcomeRefused},
 		{"dns_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS}, callgate.OutcomeRefused},
 		{"refused_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseRefused}, callgate.OutcomeRefused},
-		{"tls_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTLS}, callgate.OutcomeRefused},
+		{"tls_fault_of_an_open_connection", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTLS}, callgate.OutcomeUnknown},
 		{"timeout_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout}, callgate.OutcomeUnknown},
 		{"reset_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseReset}, callgate.OutcomeUnknown},
 		{"unknown_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseUnknown}, callgate.OutcomeUnknown},

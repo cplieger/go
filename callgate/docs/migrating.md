@@ -2,6 +2,13 @@
 
 This page lists, newest first, what each breaking change of callgate changed and the edits an app makes for it. To find the steps between your pin and the new one, run `git diff callgate/<your version>..callgate/<new version> -- callgate/docs/migrating.md` in a clone of cplieger/go, such as `git diff callgate/v1.0.0-dev.22..callgate/v1.0.0-dev.29 -- callgate/docs/migrating.md`, and do the edits it adds oldest first.
 
+## A write that provably never left did not run
+
+`Act` and `OutcomeOf` answer `OutcomeRefused` for a write whose error `httpclient.Unsent` proves unsent, such as a connection that took too long to open. They answered `OutcomeUnknown`. A TLS fault nobody watched is `OutcomeUnknown` now, because a server can send one after it read the write. `Wrap` watches an `*http.Transport` for the proof.
+
+1. When you hand `Wrap` a transport of your own, put `httpclient.WitnessSend` around the `*http.Transport` inside it. Without it a refused certificate counts as a write that may have run.
+2. When you end a context with a cause of your own (`context.WithCancelCause`), match an attempt's error with `context.Canceled` and read the cause with `context.Cause(ctx)`.
+
 ## callgate requires a newer httpwire, and its 429 codes carry a default wait
 
 callgate's go.mod requires httpwire v1.0.0-dev.87, whose catalog refuses a 429 code with no default wait. callwire's `upstream_reserve`, `upstream_paced`, `write_cap_reached` and `cooldown_active` now declare one second, so a refusal of theirs with no `Until` ahead answers `Retry-After: 1` and `retry_after_ms` 1000, where it carried no wait, and the remediations of `upstream_reserve` and `write_cap_reached` say to wait for that delay. A client that honours `Retry-After` needs no change. Make this edit:

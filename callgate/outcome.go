@@ -59,7 +59,8 @@ func (r Result) Error() error {
 // err, which follows a write that may have run, OutcomeUnknown, any other gate refusal
 // OutcomeRefused, then an Unsure answer OutcomeUnknown, an answer that
 // refused OutcomeRefused, and a Transient answer by its attribution, by
-// its cause or by [httpclient.Unsent]. It needs no Binding, so a write that crosses no gate builds its
+// its cause or by [httpclient.Unsent]. err must come from one send: where one
+// before it may have run, as after a retry, a is Unsure. It needs no Binding, so a write that crosses no gate builds its
 // own Answer. An answer of no Kind is OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
@@ -93,14 +94,10 @@ func OutcomeOf(err error, a Answer) Outcome {
 }
 
 // neverLeft reports an error that proves its request unsent ([httpclient.Unsent]), or a
-// cause that comes before a request byte is written.
+// cause that only a connection being opened has. CauseTLS is none: a server can end
+// an open connection with a TLS alert after it read the request.
 func neverLeft(err error, c httpclient.Cause) bool {
-	switch c {
-	case httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS:
-		return true
-	default:
-		return httpclient.Unsent(err)
-	}
+	return c == httpclient.CauseDNS || c == httpclient.CauseRefused || httpclient.Unsent(err)
 }
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
@@ -131,10 +128,12 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		// attribution, unless another attempt followed the write or the
 		// client deferred one unsent after it. Then only the classifier's
 		// doubt of fn's error moves the write's outcome; a deferred
-		// follow-up was never sent, so the write's trail decides.
+		// follow-up was never sent, so the write's trail decides. An error
+		// without a status is no answer, so an answered write keeps its own.
 		deferred := own.answer.Kind == Deferred
 		answers := !tr.afterWrite && !deferred
-		if !answers || !w.answered {
+		unanswered := own.answer.Kind == Transient && own.answer.Status == 0
+		if !answers || !w.answered || unanswered {
 			o = lessSure(o, w.outcome)
 		}
 		switch {

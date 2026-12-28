@@ -640,6 +640,8 @@ func TestAct_aFailureReturnedAfterTheDeadlineKeepsTheLiveOutcome(t *testing.T) {
 		{"write_200_refused", wrote(http.StatusOK, answer(callgate.Answer{Kind: callgate.Refused})), refusedOut, false},
 		{"write_200_limited", wrote(http.StatusOK, limited(callgate.Answer{})), refusedOut, false},
 		{"write_unanswered_refused", wrote(0, refused()), unknown, false},
+		{"write_200_then_another_read_that_never_left", wrote(http.StatusOK, transient(httpclient.CauseRefused)), unknown, false},
+		{"write_400_then_another_read_that_never_left", wrote(http.StatusBadRequest, transient(httpclient.CauseRefused)), refusedOut, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, late := range []bool{false, true} {
