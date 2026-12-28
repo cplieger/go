@@ -25,6 +25,7 @@ export type {
   TransportCalls,
   TransportCase,
   TransportExchange,
+  TransportFailure,
   TransportFixture,
   TransportOptions,
   TransportRequest,

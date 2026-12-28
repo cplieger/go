@@ -112,8 +112,8 @@ type transportCase struct {
 		NoEffect  []string                  `json:"noEffect"`
 		PreLookup []string                  `json:"preLookup"`
 	} `json:"spec"`
+	Key  *string `json:"key"`
 	Opts *struct {
-		Key     *string `json:"key"`
 		Account *struct {
 			Expect *string `json:"expect"`
 		} `json:"account"`
@@ -129,21 +129,15 @@ type transportCase struct {
 	} `json:"exchanges"`
 	Hint *string `json:"hint"`
 	Want struct {
-		Sent      *bool  `json:"sent"`
-		Failure   string `json:"failure"`
-		Code      string `json:"code"`
-		Status    int    `json:"status"`
-		OK        bool   `json:"ok"`
-		NoEffect  bool   `json:"noEffect"`
-		PreLookup bool   `json:"preLookup"`
+		Sent       *bool  `json:"sent"`
+		MayHaveRun *bool  `json:"mayHaveRun"`
+		Failure    string `json:"failure"`
+		Code       string `json:"code"`
+		Status     int    `json:"status"`
+		OK         bool   `json:"ok"`
+		NoEffect   bool   `json:"noEffect"`
+		PreLookup  bool   `json:"preLookup"`
 	} `json:"want"`
-}
-
-func (c *transportCase) key() *string {
-	if c.Opts == nil {
-		return nil
-	}
-	return c.Opts.Key
 }
 
 // expect is the call's opts.expect, nil when it names no account.
@@ -195,6 +189,27 @@ func (c *transportCase) last() *transportAnswer {
 	return a
 }
 
+// Expected values from docs/concepts/resend.md: a write did nothing only if
+// it was never sent, or was refused with a code that ran nothing.
+func TestTransportFixtureMayHaveRun(t *testing.T) {
+	f, _ := readTransport(t)
+	for _, c := range f.Cases {
+		w := c.Want
+		if w.OK {
+			if w.MayHaveRun != nil {
+				t.Errorf("%s: a success says nothing of mayHaveRun", c.Name)
+			}
+			continue
+		}
+		read := c.Spec.Method == http.MethodGet || c.Spec.Method == http.MethodHead
+		refused := w.Failure == "http" && w.NoEffect && w.Code != "idempotency_in_flight"
+		want := !read && len(c.Exchanges) > 0 && !refused
+		if w.MayHaveRun == nil || *w.MayHaveRun != want {
+			t.Errorf("%s: mayHaveRun %v, want %v", c.Name, w.MayHaveRun, want)
+		}
+	}
+}
+
 func TestTransportFixtureHeadersParse(t *testing.T) {
 	f, _ := readTransport(t)
 	methods := map[string]string{}
@@ -230,9 +245,9 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 			if _, ok := httpwire.ParseIfMatch(tag); hasTag && !ok {
 				t.Errorf("%s: If-Match %q does not parse", c.Name, tag)
 			}
-			key := c.key()
+			key := c.Key
 			if (key != nil) != (h["Idempotency-Key"] != "") {
-				t.Errorf("%s: an attempt key and an Idempotency-Key header go together", c.Name)
+				t.Errorf("%s: a case's key and an Idempotency-Key header go together", c.Name)
 			}
 			if key != nil {
 				got, ok := httpwire.ParseIdempotencyKey(h["Idempotency-Key"])
