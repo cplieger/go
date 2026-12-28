@@ -11,7 +11,7 @@ It stands in front of `archive/zip` and hands you that package's own reader. It 
 A ZIP file ends with a list of what is in it, and `zip.NewReader` reads that list whole before it returns. An entry can take 46 bytes in the file and several hundred in memory, so a crafted upload of a few hundred megabytes costs your program more than a gigabyte before you can look at it.
 
 - `NewReader` takes the number of entries you allow and gives up as soon as the list goes past it.
-- The names and notes in the list are limited too: 512 bytes for each entry you allow, on average, and 1 MiB in any case.
+- The names and notes in the list are limited too: 512 bytes for each entry you allow, on average, and 1 MiB in any case. Go keeps most of them twice, so plan for about double that.
 - What you get back is a `*zip.Reader`. The rest of your code stays as it is.
 - You can tell a file that is no ZIP at all from one that was refused.
 
