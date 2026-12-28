@@ -180,6 +180,7 @@ func TestDeriveHoldsADeleteToItsGoneCode(t *testing.T) {
 		"the router's own code":   {remove("not_found", nil), []string{`Gone "not_found"`, "a code of its own"}},
 		"a code at 409":           {remove("job_running", nil), []string{`Gone "job_running"`, "404 or 410"}},
 		"a code it never answers": {remove("setup_incomplete", nil), []string{`Gone "setup_incomplete"`}},
+		"with an answer to give":  {remove("job_missing", func(ep *httpwire.Endpoint) { ep.Response = reflect.TypeFor[job]() }), []string{`"jobs.delete"`, "answers 204 alone"}},
 		"on a row with no tag":    {remove("job_missing", func(ep *httpwire.Endpoint) { ep.IfMatch = false }), []string{"Gone is set only on a DELETE row under If-Match"}},
 	})
 	tb := fixtureTable(t)
