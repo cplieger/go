@@ -111,7 +111,7 @@ if err != nil && !httpclient.Unsent(err) {
 It is true where no connection came about, such as a name that does not resolve, a refused connection or a certificate you do not trust, and where a connection broke before the first header was written. False means only that the write may have left.
 
 - The retrying transport gives each of its errors that answer. Over several tries it is true only when none of them left.
-- For a client without retries, wrap its transport in `WitnessSend`.
+- For a client without retries, wrap its transport in `WitnessSend`. If a round tripper of yours sends a request more than once, put a second `WitnessSend` around yours too, since the error speaks for the last try alone otherwise.
 - Only net/http's own `*http.Transport` can be watched, also under `StallTimeout`. If a round tripper of yours stands between it and the retries, put `WitnessSend` right around the transport. Yours must then send everything through it, and with the context of the request it was given, because a request that goes another way is not seen. If yours sends more than once, the answer is true only when none of them left.
 - After a redirect the answer is false, since a server has answered the first request. An `http.Client` returns the error of your own `CheckRedirect` or `GetBody` as it is. When yours can return the error of another call, that error speaks for the other call, so give the hook to `RedirectPolicy` with `WithNext`, which takes the proof away.
 - When your context ended while the request had a connection, the answer is false too. HTTP/2 may still be sending the request at that moment. `http.Client.Timeout` ends a context as well, and its own error proves nothing.
