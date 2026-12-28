@@ -18,8 +18,7 @@ type LoopOptions struct {
 	// RunLoop arms its timer, on RunLoop's goroutine after the arm, so a
 	// Scheduled still running at that time delays that run only.
 	Scheduled func(next time.Time)
-	// Cadence times the runs. Its Retry is unused, since a job reports no
-	// result; RunLoop returns at once on TriggerOnly.
+	// Cadence times the runs. RunLoop returns at once on the zero Cadence.
 	Cadence Cadence
 	// Jitter spreads each wait of an interval cadence, the first included,
 	// uniformly across ±(Jitter × interval), so instances restarted together
@@ -43,7 +42,7 @@ func RunLoop(ctx context.Context, job func(ctx context.Context), opts LoopOption
 	last := opts.Last
 	for {
 		now := time.Now()
-		next := opts.Cadence.Next(last, true, opts.Jitter)
+		next := opts.Cadence.next(last, opts.Jitter)
 		if next.Before(now) {
 			next = now
 		}
