@@ -22,7 +22,7 @@ Nothing changes for an API that does not use it. Give a password or a key in a `
 
 ## A form can learn what is wrong before it is sent
 
-Nothing changes for an API that does not use it. `Endpoint.Check` and `Warns`, `BindCheck`, `FindingsOf`, `Findings` and `Checked` are new, and so are `httpwiretest.Rule` and `httpwiretest.Check` ([What a form learns before it is sent](binder.md#what-a-form-learns-before-it-is-sent)). Generate with the wiregen version that names them.
+Nothing changes for an API that does not use it. `Endpoint.Check` and `Warns`, `BindCheck`, `FindingsOf`, `Findings`, `Checked` and `FieldsRefused` are new, and so are `httpwiretest.Rule` and `httpwiretest.Check` ([What a form learns before it is sent](binder.md#what-a-form-learns-before-it-is-sent)). Generate with the wiregen version that names them.
 
 ## A refusal says one waiting time, and an answer is kept only in the row's type
 
