@@ -587,9 +587,9 @@ func (c *check) resend(was, is map[string]any) {
 		return
 	}
 	o, n := str(was, "by"), str(is, "by")
-	switch {
-	case o == n:
-	case o == "never":
+	switch o {
+	case n:
+	case "never":
 		c.second("a client may now send the write again by itself, by its %s", n)
 	default:
 		c.first("a client may no longer send the write again by its %s", o)
