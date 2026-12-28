@@ -3,10 +3,10 @@ module github.com/cplieger/go/sqlitestore
 go 1.27.5
 
 require (
-	github.com/cplieger/go/errcode v1.0.0-dev.9
+	github.com/cplieger/go/errcode v1.0.0-dev.10
 	github.com/cplieger/go/filesafe v1.3.0-dev.24
-	github.com/cplieger/go/masked v1.1.0-dev.4
-	github.com/cplieger/go/sealed/v2 v2.0.0-dev.20
+	github.com/cplieger/go/masked v1.1.0-dev.5
+	github.com/cplieger/go/sealed/v2 v2.0.0-dev.21
 	github.com/cplieger/go/slogx v1.2.0-dev.8
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
