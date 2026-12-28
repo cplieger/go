@@ -58,6 +58,7 @@ var known = []struct {
 	{name: "ErrExists", err: sqlitestore.ErrExists, why: "only a first start makes the files, and it answers no call"},
 	{name: "ErrNested", err: sqlitestore.ErrNested, why: "a save inside a save is the handler's mistake"},
 	{name: "ErrOther", err: sqlitestore.ErrOther, why: "only restoring a backup meets it, and the call that restores says it in its own words"},
+	{name: "ErrForeign", err: sqlitestore.ErrForeign, why: "only restoring a backup meets it, and the call that restores says that somebody has changed the file"},
 	{name: "ErrToday", err: sqlitestore.ErrToday, why: "only restoring a backup meets it, and the call that restores asks the person"},
 	{name: "ErrNothingBefore", err: sqlitestore.ErrNothingBefore, why: "the app asks for the earlier states before it offers one"},
 }
