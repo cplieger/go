@@ -427,6 +427,42 @@ func TestACheckNeverHidesAFault(t *testing.T) {
 	}
 }
 
+// A judge that needs the whole form waits until it is there.
+func TestARuleKnowsWhetherTheFormIsFinished(t *testing.T) {
+	tb := &httpwire.Table{Prefix: "/api", Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{{
+		Name: "sites.set", Method: http.MethodPost, Path: "/sites/set", Summary: "Set a site", Description: "Sets a site.",
+		Request: reflect.TypeFor[site](), Access: public, Check: true,
+	}}}
+	judge := func(ctx context.Context, sent site) *httpwire.Findings {
+		return httpwire.FindingsOf(ctx, nil, sent, func(f *httpwire.Findings, _ site) {
+			if !f.Unfinished() {
+				f.Refuse("address", "unknown")
+			}
+		})
+	}
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
+		httpwire.Bind("sites.set", func(ctx context.Context, c httpwire.Call[noP, noQ, site, noH]) (httpwire.None, error) {
+			return httpwire.None{}, judge(ctx, c.Body).Refusal()
+		}),
+		httpwire.BindCheck("sites.set", func(ctx context.Context, c httpwire.Call[noP, noQ, site, noH]) (httpwire.Checked, error) {
+			return judge(ctx, c.Body).Answer()
+		}),
+	}, httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]string{
+		`{"address":"a"}`:          `{"fields":{"port":{"code":"required"}},"warnings":[]}`,
+		`{"address":"a","port":1}`: `{"fields":{"address":{"code":"unknown"}},"warnings":[]}`,
+	} {
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, request(http.MethodPost, "/api/sites/set/check", body))
+		if got := strings.TrimSpace(rec.Body.String()); got != want {
+			t.Errorf("%s: the check answers %s, want %s", body, got, want)
+		}
+	}
+}
+
 func TestARuleSaysItsLimit(t *testing.T) {
 	lo, hi := int64(7), int64(400)
 	limit := errcode.Range{Min: &lo, Max: &hi, Of: errcode.RangeValue}
