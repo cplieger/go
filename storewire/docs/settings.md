@@ -99,7 +99,7 @@ Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, 
 
 The codes you refuse with, here `mail_no_password`, stand in the `Codes` of the row and in the catalog of your table, and those you warn with in `Warns`. That goes for the section's own `Check` too. A code that is missing there fails the call with `internal_error`, and the log says which row it was.
 
-It runs in the save, in the check and in an import, so all three say the same. It reads and changes nothing. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
+It runs in the save, in the check and in an import, so all three say the same. It reads and changes nothing. It finds the rows of your app as they were, since every `Saved` runs after it, also in an import. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
 
 The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else. A limit in a type, such as `Range`, has no such mercy: a stored value that is outside of it has to be put right with the next save. Refuse with `RefuseRange` where stored values may break the limit.
 
@@ -117,7 +117,7 @@ Settings that ask for more than a right, such as a fresh sign-in, belong in a se
 
 The file has every section that somebody has saved, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
 
-An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type.
+An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type.
 
 ## Calls of your own
 

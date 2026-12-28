@@ -23,8 +23,11 @@ const (
 type Findings struct {
 	of      *httpwire.Findings
 	secrets map[string]settings.SecretState
-	// quiet drops the warnings: an import has nobody who reads them.
-	quiet bool
+	// typed are the secrets that the request changes or removes.
+	typed []string
+	// file is set for an import: it has nobody who reads a warning, and it can
+	// bring no secret along, so what a person has to type its answer names.
+	file bool
 	// form is set where the values are a map[string]any, whose outermost keys the
 	// store calls fields.
 	form bool
@@ -79,7 +82,7 @@ func (f *Findings) Close(path string, value any, code errcode.Code, restsOn ...s
 // Warn warns of something that stops no save. code is one of the section's
 // Warns.
 func (f *Findings) Warn(code errcode.Code) {
-	if !f.quiet {
+	if !f.file {
 		f.of.Warn(code)
 	}
 }
@@ -88,11 +91,18 @@ func (f *Findings) Warn(code errcode.Code) {
 func (f *Findings) Secret(name string) settings.SecretState { return f.secrets[name] }
 
 // RefuseSecret refuses at a secret, such as one that is missing beside a user
-// name. restsOn names the fields of the values the finding rests on. A change of
-// the secret itself counts as well.
+// name. restsOn names the fields of the values the finding rests on. It always
+// stands where the request changes that secret itself. An import is never
+// refused at a secret, since a file has none.
 func (f *Findings) RefuseSecret(name string, code errcode.Code, restsOn ...string) {
 	at := secretsMember + "." + name
-	f.of.Refuse(at, code, append(f.all(restsOn), at, clearMember)...)
+	switch {
+	case f.file:
+	case slices.Contains(f.typed, name):
+		f.of.Refuse(at, code)
+	default:
+		f.of.Refuse(at, code, append(f.all(restsOn), at)...)
+	}
 }
 
 // store takes over what the section's own Check, or the store itself, says of a

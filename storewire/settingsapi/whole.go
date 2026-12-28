@@ -187,9 +187,9 @@ func (s *Set) changes(ctx context.Context, c httpwire.Call[httpwire.None, Change
 		return out, err
 	}
 	all = slices.DeleteFunc(all, func(r settings.ChangeRow) bool {
-		// A section that is no more has a line that only its right could show.
+		// Nobody knows any more what right a section asked for that is gone.
 		p := s.section(r.Section)
-		return p == nil && s.hasAll(ctx, s.readAll) != nil || p != nil && !s.mayRead(ctx, p)
+		return p == nil || !s.mayRead(ctx, p)
 	})
 	start, err := pageStart(all, pos, back, c.Limit)
 	if err != nil {
@@ -304,9 +304,15 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, b []byte) (rep s
 	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
 		return rep, &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
 	}
+	taken := func(p *sectionPart) bool { return err == nil && slices.Contains(rep.Sections, p.name) }
 	for i, p := range s.sections {
-		if err == nil && slices.Contains(rep.Sections, p.name) {
+		if taken(p) {
 			err = p.imported(ctx, tx, before[i], rep.Changed[p.name])
+		}
+	}
+	for _, p := range s.sections {
+		if taken(p) {
+			err = p.landed(ctx, tx, rep.Changed[p.name])
 		}
 	}
 	return rep, err

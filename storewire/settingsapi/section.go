@@ -26,7 +26,9 @@ type Section[T, S any] struct {
 	Section *settings.Section[T]
 	// Rule judges what the section's own Check cannot see: another section, the
 	// app's rows, whether a secret is there. It reads through q, in the save, in
-	// the check and in an import alike, and changes nothing. was is the section
+	// the check and in an import alike, and changes nothing. It runs before Saved,
+	// and in an import before the Saved of every section, so it finds the app's rows
+	// as they were. was is the section
 	// from before, nil when nobody has saved it: q holds the new one already in a
 	// save, so compare with was. An error is answered by the section's Codes and
 	// Owners.
@@ -68,6 +70,7 @@ type sectionPart struct {
 	view      func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
 	before    func(ctx context.Context, q sqlitestore.Queryer) (any, error)
 	imported  func(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string) error
+	landed    func(ctx context.Context, tx *sqlitestore.Tx, changed []string) error
 	viewType  reflect.Type
 	name      string
 	readRight string
@@ -153,6 +156,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			},
 			before:   func(ctx context.Context, q sqlitestore.Queryer) (any, error) { return s.Section.Get(ctx, q) },
 			imported: s.imported,
+			landed:   s.landed,
 		},
 	}, nil
 }
@@ -217,8 +221,7 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 	return f.Answer()
 }
 
-// imported judges the section after an import, with before as it was, and saves
-// what follows from it.
+// imported judges the section after an import, with before as it was.
 func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string) error {
 	old, _ := before.(settings.Stored[T])
 	st, err := s.Section.Get(ctx, tx)
@@ -231,7 +234,7 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 	}
 	body := Save[T, S]{Value: st.Value}
 	f, err := s.judge(ctx, body, &old, st.Secrets, func(f *Findings) error {
-		f.quiet = true
+		f.file = true
 		// The file was held to no type before. What stood here already is not its doing.
 		f.store(slices.DeleteFunc(refused, func(x errcode.Field) bool { return !touched(x.Path, changed) }))
 		return s.rule(ctx, tx, f, &old, st.Value)
@@ -239,12 +242,19 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 	if err != nil {
 		return err
 	}
-	if err := f.Refusal(); err != nil {
-		return inFile(s.Section.Name, err)
-	}
-	if st.Changed = changed; s.Saved == nil || len(changed) == 0 {
+	return inFile(s.Section.Name, f.Refusal())
+}
+
+// landed saves what follows from a section that an import has taken.
+func (s *Section[T, S]) landed(ctx context.Context, tx *sqlitestore.Tx, changed []string) error {
+	if s.Saved == nil {
 		return nil
 	}
+	st, err := s.Section.Get(ctx, tx)
+	if err != nil {
+		return err
+	}
+	st.Changed = changed
 	return s.Saved(ctx, tx, st)
 }
 
@@ -256,8 +266,11 @@ func (s *Section[T, S]) judge(ctx context.Context, body Save[T, S], old *setting
 	}
 	var err error
 	of := httpwire.FindingsOf(ctx, stored, body, func(of *httpwire.Findings, _ Save[T, S]) {
-		f := &Findings{of: of, secrets: secrets, form: isForm(reflect.TypeFor[T]())}
-		f.cleared(body.Clear, sentSecrets(body.Secrets))
+		f := &Findings{of: of, secrets: secrets, typed: sentSecrets(body.Secrets), form: isForm(reflect.TypeFor[T]())}
+		f.cleared(body.Clear, f.typed)
+		for _, name := range body.Clear {
+			f.typed = append(f.typed, string(name))
+		}
 		err = say(f)
 	})
 	return of, err

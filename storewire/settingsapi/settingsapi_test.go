@@ -83,8 +83,13 @@ func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_
 
 func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 	t.Helper()
+	return appIn(t, filepath.Join(t.TempDir(), "live"), sqlitestore.Create, edit...)
+}
+
+func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), edit ...func(*settingsapi.Set)) *app {
+	t.Helper()
 	a := &app{lacks: "nothing"}
-	seal := sealed.NewEphemeral()
+	seal := sealed.New([32]byte{1}) // the same after a restart
 	a.mail = &settings.Section[mail]{
 		Name: "mail", Default: func() mail { return mail{Port: 25} },
 		Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port", "user"}}},
@@ -154,11 +159,10 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 	for _, e := range edit {
 		e(&set)
 	}
-	dir := filepath.Join(t.TempDir(), "live")
 	a.config = func() sqlitestore.Config {
 		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), notes}}}}
 	}
-	if a.set, err = sqlitestore.Create(t.Context(), a.config()); err != nil {
+	if a.set, err = open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.set.Close(context.Background()) })
@@ -426,7 +430,7 @@ func TestAFileGoesOutAndComesIn(t *testing.T) {
 	if err := json.Unmarshal([]byte(got.body), &said); err != nil || got.status != http.StatusOK {
 		t.Fatalf("the import: %d %s", got.status, got.body)
 	}
-	if !slices.Equal(said.Sections, []string{"mail", "scan"}) || !slices.Equal(said.Kept, []string{"site"}) || !slices.Equal(said.SecretsMissing, []string{"mail.password"}) || len(other.saved) != 1 {
+	if !slices.Equal(said.Sections, []string{"mail", "scan"}) || !slices.Equal(said.Kept, []string{"site"}) || !slices.Equal(said.SecretsMissing, []string{"mail.password"}) || len(other.saved) != 1 || other.saved[0] != "host user secrets.password" {
 		t.Errorf("the import says %s, and Saved ran %d times", got.body, len(other.saved))
 	}
 	if v := view[site](t, other.call(t, http.MethodGet, "site", "", "")); v.Value.Address != "" || v.Offered == nil || v.Offered.Address != "old.example.org" {
@@ -655,14 +659,27 @@ func TestASecretIsNowhere(t *testing.T) {
 	const planted = "correct-horse-battery"
 	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
 	body := `{"value":{"host":"one","user":"ada","port":26,"headers":{}},"secrets":{"password":"` + planted + `"}}`
-	said := []string{
-		a.call(t, http.MethodPost, "mail/check", "", body).body, a.call(t, http.MethodPut, "mail", tag, body).body,
-		a.call(t, http.MethodPut, "mail", "old", body).body,
-		a.call(t, http.MethodPut, "mail", tag, strings.Replace(body, "26", "0", 1)).body,
-		a.call(t, http.MethodPost, "mail/check", "", strings.Replace(body, `"ada"`, `"root"`, 1)).body,
-	}
-	for _, path := range []string{"mail", "sections", "changes", "export", "all"} {
-		said = append(said, a.call(t, http.MethodGet, path, "", "").body)
+	var said []string
+	for _, c := range []struct {
+		method, path, tag, body string
+		status                  int
+	}{
+		{http.MethodPost, "mail/check", "", body, http.StatusOK},
+		{http.MethodPut, "mail", tag, body, http.StatusOK},
+		{http.MethodPut, "mail", "old", body, http.StatusPreconditionFailed},
+		{http.MethodPut, "mail", tag, strings.Replace(body, "26", "0", 1), http.StatusBadRequest},
+		{http.MethodPost, "mail/check", "", strings.Replace(body, `"ada"`, `"root"`, 1), http.StatusOK},
+		{http.MethodGet, "mail", "", "", http.StatusOK},
+		{http.MethodGet, "sections", "", "", http.StatusOK},
+		{http.MethodGet, "changes", "", "", http.StatusOK},
+		{http.MethodGet, "export", "", "", http.StatusOK},
+		{http.MethodGet, "all", "", "", http.StatusOK},
+	} {
+		got := a.call(t, c.method, c.path, c.tag, c.body)
+		if got.status != c.status {
+			t.Fatalf("%s %s: %d %s, want %d", c.method, c.path, got.status, got.body, c.status)
+		}
+		said = append(said, got.body)
 	}
 	said = append(said, a.log.String())
 	for _, s := range said {
@@ -755,5 +772,37 @@ func TestASectionThatIsAFormOfTheApp(t *testing.T) {
 	}
 	if v := view[map[string]any](t, a.call(t, http.MethodPut, "forge", tag, `{"value":{"host":"here"}}`)); v.Value["host"] != "here" {
 		t.Errorf("saved %+v", v)
+	}
+}
+
+// An import into a new app runs Saved also for a section that is at its
+// defaults, and a rule about a secret holds up no file.
+func TestAnImportSavesWhatFollows(t *testing.T) {
+	a := newApp(t)
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"host":"","user":"","port":25,"headers":{}}}`))
+	other := newApp(t)
+	if got := other.call(t, http.MethodPost, "import", "", a.call(t, http.MethodGet, "export", "", "").body); got.status != http.StatusOK || !slices.Equal(other.saved, []string{""}) {
+		t.Errorf("%d %s, and Saved heard %q, want it once with nothing changed", got.status, got.body, other.saved)
+	}
+
+	strict := newApp(t, func(s *settingsapi.Set) {
+		row, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+		row.Rule = func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, m mail) error {
+			if m.User != "" && f.Secret("password") != settings.Usable {
+				f.RefuseSecret("password", "mail_no_password", "user")
+			}
+			return nil
+		}
+	})
+	tag = view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"host":"one","user":"ada","port":26,"headers":{}},"secrets":{"password":"x"}}`))
+	got := strict.call(t, http.MethodPost, "import", "", a.call(t, http.MethodGet, "export", "", "").body)
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"secrets_missing":["mail.password"]`) {
+		t.Errorf("%d %s, want the file taken and the password asked for", got.status, got.body)
+	}
+	v := view[mail](t, strict.call(t, http.MethodGet, "mail", "", ""))
+	if got := strict.call(t, http.MethodPut, "mail", v.Tag, `{"value":{"host":"one","user":"ada","port":27,"headers":{}}}`); got.status != http.StatusOK {
+		t.Errorf("another field beside a password that is still to be typed: %d %s", got.status, got.body)
 	}
 }
