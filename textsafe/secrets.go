@@ -18,19 +18,8 @@ type Marker string
 // value takes out nothing.
 type knownSecrets struct {
 	mark  string // stands in the place of a secret, and holds none of them
-	list  []secret
+	list  []string
 	reach int // the longest spelling of one of them
-}
-
-type secret struct {
-	text  string
-	chars []secretChar
-}
-
-// secretChar is a rune of a secret, or a single byte where the secret is no UTF-8.
-type secretChar struct {
-	text    string
-	cleaned rune
 }
 
 // longestForm is the longest spelling of one character: two \u escapes.
@@ -41,13 +30,8 @@ func newSecrets(texts []string) (s knownSecrets) {
 		if text == "" {
 			continue
 		}
-		k := secret{text: text}
-		for rest := text; rest != ""; {
-			char, size := utf8.DecodeRuneInString(rest)
-			k.chars, rest = append(k.chars, secretChar{rest[:size], mapSingleLine(char)}), rest[size:]
-		}
-		s.list = append(s.list, k)
-		s.reach = max(s.reach, len(k.chars)*longestForm)
+		s.list = append(s.list, text)
+		s.reach = max(s.reach, utf8.RuneCountInString(text)*longestForm)
 	}
 	for _, mark := range []string{"[redacted]", "***"} {
 		if s.mark = mark; s.find(mark) == nil {
@@ -106,6 +90,7 @@ func (s *knownSecrets) clean(text string, from, to int, policy func(rune) rune) 
 // write is text as clean gives it, with the bytes of its marks.
 func (s *knownSecrets) write(text string, gone []bool, policy func(rune) rune) (out string, marks []bool) {
 	var b strings.Builder
+	b.Grow(len(text))
 	marks = make([]bool, 0, len(text)+len(s.mark))
 	add := func(part string, mark bool) {
 		b.WriteString(part)
@@ -146,11 +131,11 @@ func (s *knownSecrets) find(text string) (hit []bool) {
 		}
 	}
 	plain := !strings.ContainsAny(text, `\%+`) && !strings.ContainsFunc(text, cleaningChanges)
-	for _, k := range s.list {
-		if plain && !strings.ContainsFunc(k.text, cleaningChanges) {
-			k.asItIs(text, flag)
+	for _, secret := range s.list {
+		if plain && !strings.ContainsFunc(secret, cleaningChanges) {
+			asItIs(text, secret, flag)
 		} else {
-			k.spellings(text, flag)
+			spellings(text, charsOf(secret), flag)
 		}
 	}
 	return hit
@@ -158,39 +143,54 @@ func (s *knownSecrets) find(text string) (hit []bool) {
 
 func cleaningChanges(r rune) bool { return mapSingleLine(r) != r || r == utf8.RuneError }
 
-// asItIs calls found for each place of k in a text that escapes nothing.
-func (k *secret) asItIs(text string, found func(from, to int)) {
+// asItIs calls found for each place of secret in a text that escapes nothing.
+func asItIs(text, secret string, found func(from, to int)) {
 	for from := 0; ; from++ {
-		i := strings.Index(text[from:], k.text)
+		i := strings.Index(text[from:], secret)
 		if i < 0 {
 			return
 		}
 		from += i
-		found(from, from+len(k.text))
+		found(from, from+len(secret))
 	}
+}
+
+// secretChar is a rune of a secret, or a single byte where the secret is no UTF-8.
+type secretChar struct {
+	text    string
+	cleaned rune
+}
+
+func charsOf(secret string) []secretChar {
+	chars := make([]secretChar, 0, len(secret))
+	for secret != "" {
+		char, size := utf8.DecodeRuneInString(secret)
+		chars, secret = append(chars, secretChar{secret[:size], mapSingleLine(char)}), secret[size:]
+	}
+	return chars
 }
 
 // begun[i%len(begun)][n] is one more than the first place at which a spelling of the
 // first n characters of a secret begins that ends at i, 0 for none.
 type begun [longestForm + 1][]int
 
-// spellings calls found for the longest spelling of k that ends at each place of text.
-// Writers differ in what they escape, so each character may stand in any of its forms,
-// and a backslash may stand for itself or begin an escape. The work grows with the
-// length of text times that of k.
-func (k *secret) spellings(text string, found func(from, to int)) {
+// spellings calls found for the longest spelling of a secret that ends at each place of
+// text. Writers differ in what they escape, so each character may stand in any of its
+// forms, and a backslash may stand for itself or begin an escape. The work grows with
+// the length of text times that of the secret.
+func spellings(text string, secret []secretChar, found func(from, to int)) {
 	var b begun
 	for i := range b {
-		b[i] = make([]int, len(k.chars)+1)
+		b[i] = make([]int, len(secret)+1)
 	}
 	edge := 0 // where the next rune of text begins
 	for i := range len(text) + 1 {
 		here := b[i%len(b)]
-		if from := here[len(k.chars)]; from > 0 {
+		if from := here[len(secret)]; from > 0 {
 			found(from-1, i)
 		}
 		here[0] = i + 1
-		k.step(&b, i, text[i:], i == edge)
+		b.step(secret, i, text[i:], i == edge)
 		if i == edge {
 			_, size := utf8.DecodeRuneInString(text[i:])
 			edge += size
@@ -199,11 +199,11 @@ func (k *secret) spellings(text string, found func(from, to int)) {
 	}
 }
 
-// step takes each spelling that ends at i one character of k further into rest.
-func (k *secret) step(b *begun, i int, rest string, whole bool) {
+// step takes each spelling that ends at i one character of the secret further into rest.
+func (b *begun) step(secret []secretChar, i int, rest string, whole bool) {
 	here := b[i%len(b)]
 	raw, escaped := readings(rest, whole)
-	for n, char := range k.chars {
+	for n, char := range secret {
 		if here[n] == 0 {
 			continue
 		}
