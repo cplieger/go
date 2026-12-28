@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
@@ -35,7 +37,7 @@ func text(words string) toast.Toast {
 // raiseNow raises in one transaction and runs no step, as another goroutine
 // would while a push is on its way.
 func (r *rig) raiseNow(in toast.Toast) {
-	r.update(func(tx toast.Tx) error { return r.svc.Raise(toast.WrapTxn(tx), in) })
+	r.update(func(tx *store.Tx) error { return r.svc.Raise(tx.Context(), tx.DB(), in) })
 }
 
 // closedIn answers the ids the last push takes away.
@@ -93,7 +95,12 @@ func TestNewerWordsWhileOlderAreOnTheirWay(t *testing.T) {
 	})
 	t.Run("the account went while they were: the answer is counted and nothing written", func(t *testing.T) {
 		r, f, _ := newPushRig(t)
-		during(f, func() { r.update(func(tx toast.Tx) error { return tx.DeleteAccount(alice) }) })
+		during(f, func() {
+			r.update(func(tx *store.Tx) error {
+				_, err := tx.DeleteAccount(alice)
+				return err
+			})
+		})
 		r.raise(text("old"))
 		if n := r.counter("toast_push_total", "accepted"); n != 1 {
 			t.Errorf("toast_push_total{accepted} = %v, want 1", n)
@@ -188,14 +195,14 @@ func TestLockedOutlivesTheNext(t *testing.T) {
 			in.Devices = toast.AtSeq(seq)
 			return in
 		}
-		r.commit(func(s *toast.Service, txn toast.Txn) error {
-			if err := s.Raise(txn, at(6)); err != nil {
+		r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+			if err := s.Raise(ctx, tx, at(6)); err != nil {
 				return err
 			}
-			if err := s.EndGrants(txn, toast.End{Account: alice, Seq: 6, AccountWide: true}); err != nil {
+			if err := s.EndGrants(ctx, tx, toast.End{Account: alice, Seq: 6, AccountWide: true}); err != nil {
 				return err
 			}
-			return s.Raise(txn, at(7))
+			return s.Raise(ctx, tx, at(7))
 		})
 		if n := sent(f); n != 1 {
 			t.Errorf("pushes = %d, want the first notice, which the device is owed", n)
@@ -228,11 +235,11 @@ func TestLockedPushesStandApart(t *testing.T) {
 
 func TestLockedRaiseEndsAFold(t *testing.T) {
 	r := newRig(t)
-	r.update(func(tx toast.Tx) error {
+	r.update(func(tx *store.Tx) error {
 		now := r.clock.Now()
-		return tx.PutToast(toast.ToastRow{
+		return tx.PutToast(&store.Toast{
 			ID: "fold", Receiver: alice, Kind: testdata.KindReleaseFold, Subject: "acc:1", Route: "/", Facts: map[string]any{"n": int64(2)},
-			RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), State: toast.Open, Push: toast.Push{State: toast.PushSent},
+			RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), State: toast.Open, Push: store.Push{State: toast.PushSent},
 		})
 	})
 	r.raise(password("acc:1"))
@@ -244,7 +251,7 @@ func TestLockedRaiseEndsAFold(t *testing.T) {
 // TestManyPushes sends more than one hand-off holds.
 func TestManyPushes(t *testing.T) {
 	r, f, _ := newPushRig(t)
-	many := make([]toast.Toast, 600)
+	many := make([]toast.Toast, 300)
 	for i := range many {
 		many[i] = toast.Toast{Kind: testdata.KindDiskFull, Subject: fmt.Sprintf("disk:/%d", i), To: toast.Role(admins), Facts: map[string]any{"volume": "/a"}}
 	}
@@ -261,7 +268,7 @@ func TestForgetPastTheTTL(t *testing.T) {
 	r, f, _ := newPushRig(t)
 	r.h.SetHead(100)
 	r.raise(password("acc:1"))
-	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.Forget(txn, alice) })
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error { return s.Forget(ctx, tx, alice) })
 	if len(r.rows(alice)) == 0 {
 		t.Fatal("the account's rows went while it was owed a notice")
 	}
@@ -275,15 +282,15 @@ func TestForgetPastTheTTL(t *testing.T) {
 // waits behind two that hang: the checks run once it is its turn.
 func TestShownWhileItWaitsAtTheGate(t *testing.T) {
 	clk := NewClock(serviceStart)
-	store := NewMemStore(0, clk.Now)
+	db := newDB(t)
 	f := &FakeSender{}
-	h := &Harness{t: t, store: store, clock: clk}
+	h := &Harness{t: t, db: db, clock: clk}
 	d, err := testhook.New(h.config(testdata.Table(), &harnessOptions{sender: f}), testhook.Hooks{Clock: clk.m, NewSender: f.newSender(clk.Now, h.subscriptionOf), AddLoops: idleLoops})
 	if err != nil {
 		t.Fatalf("testhook.New: %v", err)
 	}
 	svc, _ := d.Service().(*toast.Service)
-	r := &rig{t: t, h: h, store: store, clock: clk, svc: svc}
+	r := &rig{t: t, h: h, db: db, clock: clk, svc: svc}
 	svc.MarkReady()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)

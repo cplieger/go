@@ -553,7 +553,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each row whose `x-resend` is `tag` or `key` (13.3).
 
 [std]: https://github.com/cplieger/access/blob/446302f/docs/app-security-standard.md
-[jobs]: https://github.com/cplieger/go/blob/dev/scheduler/docs/app-jobs.md
+[jobs]: https://github.com/cplieger/go/blob/9294599ace7b3d4a31fa16965bb8488beff91dd8/scheduler/docs/app-jobs.md
 [store]: https://github.com/cplieger/bolttable/blob/dev/docs/app-store.md
 [upstreams]: https://github.com/cplieger/go/blob/dev/callgate/docs/app-upstreams.md
 [torznab]: https://torznab.github.io/spec-1.3-draft/torznab/Specification-v1.3.html

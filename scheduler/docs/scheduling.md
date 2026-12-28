@@ -36,14 +36,12 @@ No `ParseInterval` warning renders the value it was given. The interval field ca
 
 `LoopOptions` has four fields:
 
-- `Cadence` times the runs: `scheduler.Scheduled(every)` on an interval, or `scheduler.Daily(hour, minute, loc)` each day at that wall-clock time in `loc`, the same values `Executor.Schedule` takes. `RunLoop` returns at once on `TriggerOnly()`, the zero value. A cadence's `Retry` has no effect here, because the job reports no result.
+- `Cadence` times the runs: `scheduler.Scheduled(every)` on an interval, or `scheduler.Daily(hour, minute, loc)` each day at that wall-clock time in `loc`. `RunLoop` returns at once on the zero value.
 - `Last` is when the last run that counts ended. `RunLoop` runs the job at once when the cadence's next instant after `Last` has passed, and a zero `Last` has always passed, so a loop with no `Last` runs at start. Otherwise it waits for that instant: `Last: time.Now()` counts the first wake from now, one interval spread by `Jitter` or the next `Daily` time. Each later run comes at the cadence's next instant after the previous run ended, so a long run pushes an interval loop back, never a `Daily` one.
 - `Jitter` spreads each wait of an interval cadence, the first included, across plus or minus that fraction of the interval, so instances that restart together do not all reach a shared upstream at once. `0.10` spreads waits by 10 percent, and `0` turns jitter off. A `Daily` cadence is never jittered.
 - `Scheduled`, when set, is called each time the loop arms its timer, with the time the job will run, for example to export a "next run" gauge. It runs on the loop's goroutine after the timer is armed, so a `Scheduled` still running at the fire time delays that run but not the next fire time.
 
 `JitteredDelay(interval, fraction)` is the jitter calculation on its own, for code and tests that need the same spread.
-
-For a timer of your own on a `Cadence`, `Cadence.Next(from, done, jitter)` computes the next wake with the executor's arithmetic. Pass `done` true for a startup or settings-change base, and false after an end whose work was not done, which takes the `Retry` wait. A `TriggerOnly` cadence has no wake, so arm a timer only when `Every` reports one. For a deadline, add your lease to `Cadence.Anchor(at)`, the instant it counts from.
 
 ## Restart-aware startup runs
 

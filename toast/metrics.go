@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/cplieger/go/measure/v3"
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 // The label values of toast's metric families, each seeded at 0.
@@ -45,12 +46,12 @@ func seeds(values []string) measure.Option {
 	return measure.WithSeed(sets...)
 }
 
-func newMetrics(store Store) *metrics {
+func newMetrics(subscriptions func(context.Context) (int64, error)) *metrics {
 	count := measure.NewGaugeDesc("toast_subscriptions", "Stored push subscriptions.", measure.UnitCount, nil)
 	return &metrics{
-		raised: measure.NewLabeledCounter("toast_raised_total", "Toast rows raised, by level, counted when raised whether or not the transaction commits.",
+		raised: measure.NewLabeledCounter("toast_raised_total", "Toast rows raised, by level, counted when raised whether or not the save is stored.",
 			measure.UnitCount, []string{"level"}, seeds(levelLabels)),
-		dropped: measure.NewLabeledCounter("toast_dropped_total", "Raises dropped, by reason, counted when dropped whether or not the transaction commits.",
+		dropped: measure.NewLabeledCounter("toast_dropped_total", "Raises dropped, by reason, counted when dropped whether or not the save is stored.",
 			measure.UnitCount, []string{"reason"}, seeds(dropReasons)),
 		pushed: measure.NewLabeledCounter("toast_push_total", "Push attempts and settlements, by outcome.",
 			measure.UnitCount, []string{"outcome"}, seeds(pushOutcomes)),
@@ -61,12 +62,7 @@ func newMetrics(store Store) *metrics {
 		// A failed read returns its error, so measure serves the last good
 		// count again, or no sample before the first.
 		subscriptions: measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
-			var n int64
-			err := store.View(ctx, func(tx Tx) error {
-				var err error
-				n, err = tx.SubscriptionCount()
-				return err
-			})
+			n, err := subscriptions(ctx)
 			if err != nil {
 				return err
 			}
@@ -74,6 +70,14 @@ func newMetrics(store Store) *metrics {
 			return nil
 		}, count),
 	}
+}
+
+func (s *Service) subscriptions(ctx context.Context) (n int64, err error) {
+	err = s.read(ctx, func(tx *store.Tx) (err error) {
+		n, err = tx.SubscriptionCount()
+		return err
+	})
+	return n, err
 }
 
 // Metrics returns toast's instruments and one collector for the

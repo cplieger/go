@@ -1,8 +1,12 @@
 package toast
 
 import (
+	"context"
 	"maps"
 	"time"
+
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 // Present is one subject a condition-backed kind found present, with its facts.
@@ -18,14 +22,14 @@ type Present struct {
 // would; a changed material fact updates the kind's toast in place; an absent
 // one clears and closes Resolved. A subject another kind's raise took over is
 // left to that kind, its presence still tracked. The kind's first Sync after
-// a first start or a clear baselines, unless the kind sets RaiseAfterClear.
+// a first start or a restore baselines, unless the kind sets RaiseAfterClear.
 // Only Sync reads Material, Hold and RaiseAfterClear; it answers errors as
 // Raise does.
-func (s *Service) Sync(txn Txn, kind string, present []Present) error {
-	tx, err := s.cfg.Store.In(txn)
-	if err != nil {
-		return err
-	}
+func (s *Service) Sync(ctx context.Context, tx *sqlitestore.Tx, kind string, present []Present) error {
+	return s.in(ctx, tx, func(tx *store.Tx) error { return s.sync(tx, kind, present) })
+}
+
+func (s *Service) sync(tx *store.Tx, kind string, present []Present) error {
 	k, ok := s.kinds.appKind(kind)
 	if !ok {
 		s.drop(kind, dropUnknownKind)
@@ -51,15 +55,15 @@ func (s *Service) Sync(txn Txn, kind string, present []Present) error {
 		return err
 	}
 	if baseline {
-		return tx.PutCondition(ConditionRow{Kind: k.Name, Present: true, Since: s.clock.Now()})
+		return tx.PutCondition(&store.Condition{Kind: k.Name, Present: true, Since: s.clock.Now()})
 	}
 	return nil
 }
 
 // syncOne checks one present subject, dropping it as Raise drops a toast,
 // and applies its transition.
-func (s *Service) syncOne(tx Tx, k *Kind, pr *Present, quiet bool) error {
-	r, err := s.prepare(k, pr.Subject, "", pr.Facts, pr.To)
+func (s *Service) syncOne(tx *store.Tx, k *Kind, pr *Present, quiet bool) error {
+	r, err := s.prepare(tx, k, pr.Subject, "", pr.Facts, pr.To)
 	if err != nil {
 		return s.dropped(k.Name, err)
 	}
@@ -70,7 +74,7 @@ func (s *Service) syncOne(tx Tx, k *Kind, pr *Present, quiet bool) error {
 // syncPresent applies one present subject's transition: a new or cleared
 // condition is marked present and raises, unless quiet (a baseline); a
 // changed material fact updates the kind's toasts in place.
-func (s *Service) syncPresent(tx Tx, r *raising, quiet bool) error {
+func (s *Service) syncPresent(tx *store.Tx, r *raising, quiet bool) error {
 	k := r.kind
 	cond, found, err := tx.Condition(k.Name, r.subject)
 	if err != nil {
@@ -82,21 +86,21 @@ func (s *Service) syncPresent(tx Tx, r *raising, quiet bool) error {
 			return nil
 		}
 		cond.Material = material
-		if err := tx.PutCondition(cond); err != nil {
+		if err := tx.PutCondition(&cond); err != nil {
 			return err
 		}
 		return s.syncUpdate(tx, r)
 	}
 	now := s.clock.Now()
-	cond = ConditionRow{Kind: k.Name, Subject: r.subject, Present: true, Since: now, Material: material}
-	if err := tx.PutCondition(cond); err != nil || quiet {
+	cond = store.Condition{Kind: k.Name, Subject: r.subject, Present: true, Since: now, Material: material}
+	if err := tx.PutCondition(&cond); err != nil || quiet {
 		return err
 	}
 	return s.raise(tx, r)
 }
 
-// factEqual compares two fact values; a time compares by instant, since a
-// store may read it back in another Location.
+// factEqual compares two fact values; a time compares by instant, whatever
+// its Location.
 func factEqual(a, b any) bool {
 	if at, ok := a.(time.Time); ok {
 		bt, ok := b.(time.Time)
@@ -117,7 +121,7 @@ func materialOf(k *Kind, facts map[string]any) map[string]any {
 // kind on the subject: an open one is replaced in place as a same-kind raise
 // replaces it, and a dismissed or seen one takes the facts and keeps its
 // state.
-func (s *Service) syncUpdate(tx Tx, r *raising) error {
+func (s *Service) syncUpdate(tx *store.Tx, r *raising) error {
 	now := s.clock.Now()
 	for _, receiver := range r.receivers {
 		row, found, err := tx.LastToast(receiver, r.subject)
@@ -131,7 +135,7 @@ func (s *Service) syncUpdate(tx Tx, r *raising) error {
 			replaceInPlace(&row, r.kind, now)
 		}
 		row.Facts, row.Route, row.UpdatedAt = r.facts, r.route, now
-		if err := tx.PutToast(row); err != nil {
+		if err := tx.PutToast(&row); err != nil {
 			return err
 		}
 	}
@@ -140,31 +144,31 @@ func (s *Service) syncUpdate(tx Tx, r *raising) error {
 
 // replaceInPlace moves an open row's raise to now, as a same-kind raise's replace does:
 // its TTL restarts and a row on its own is decided again.
-func replaceInPlace(row *ToastRow, k *Kind, now time.Time) {
+func replaceInPlace(row *store.Toast, k *Kind, now time.Time) {
 	row.RaisedAt = now
 	if !row.ExpiresAt.IsZero() {
 		row.ExpiresAt = now.Add(kindTTL(k))
 	}
 	if row.Fold == "" {
-		row.Push = replacePush(row.Push, Push{State: PushNew})
+		row.Push = replacePush(row.Push, store.Push{State: PushNew})
 	}
 }
 
 // syncAbsent clears each present condition of k the pass did not report
 // and closes its open toasts of k Resolved.
-func (s *Service) syncAbsent(tx Tx, k *Kind, present map[string]bool) error {
-	conds, err := drain(tx.ConditionsOf(k.Name))
+func (s *Service) syncAbsent(tx *store.Tx, k *Kind, present map[string]bool) error {
+	conds, err := tx.PresentConditions(k.Name)
 	if err != nil {
 		return err
 	}
 	now := s.clock.Now()
 	for i := range conds {
 		c := &conds[i]
-		if c.Subject == "" || !c.Present || present[c.Subject] {
+		if present[c.Subject] {
 			continue
 		}
-		c.Present, c.ClearedAt, c.Toast = false, now, ""
-		if err := tx.PutCondition(*c); err != nil {
+		c.Present, c.ClearedAt = false, now
+		if err := tx.PutCondition(c); err != nil {
 			return err
 		}
 		if err := s.closeKindOn(tx, k, c.Subject); err != nil {
@@ -175,8 +179,8 @@ func (s *Service) syncAbsent(tx Tx, k *Kind, present map[string]bool) error {
 }
 
 // closeKindOn closes the subject's open toasts of k Resolved.
-func (s *Service) closeKindOn(tx Tx, k *Kind, subject string) error {
-	rows, err := drain(tx.ToastsBySubject(subject))
+func (s *Service) closeKindOn(tx *store.Tx, k *Kind, subject string) error {
+	rows, err := tx.ToastsToClose(subject)
 	if err != nil {
 		return err
 	}

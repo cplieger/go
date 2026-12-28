@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
 )
 
@@ -59,7 +60,7 @@ func (r *Rights) Demote(account string) {
 }
 
 // Authorize answers whether p may read a toast now.
-func (r *Rights) Authorize(_ context.Context, p toast.Principal, _, _ string) bool {
+func (r *Rights) Authorize(_ context.Context, _ *sqlitestore.Tx, p toast.Principal, _, _ string) bool {
 	if s, ok := p.Ref.(Scope); ok && !s.Read {
 		return false
 	}
