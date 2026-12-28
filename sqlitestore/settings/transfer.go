@@ -73,7 +73,7 @@ func (f *file) read(ctx context.Context, tx *sqlitestore.Tx) error {
 			err := r.Scan(&name, &body)
 			f.Sections[name] = json.RawMessage(body)
 			return err
-		}, "select name, body from settings_sections"),
+		}, "select name, body from settings_sections where body <> ''"),
 		sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
 			var section, name string
 			err := r.Scan(&section, &name)
@@ -231,8 +231,9 @@ func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who string, 
 		if err != nil {
 			return err
 		}
-		rep.Kept = append(rep.Kept, a.name)
-		return d.offer(ctx, tx, today, string(body))
+		again, err := d.offer(ctx, tx, today, string(body), had)
+		rep.Kept, rep.Again = append(rep.Kept, a.name), append(rep.Again, again...)
+		return err
 	}
 	t, err := d.take(ctx, tx, who, body, had)
 	if err != nil {

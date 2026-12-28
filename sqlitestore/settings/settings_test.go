@@ -690,8 +690,9 @@ func TestSet_noListIsAnEmptyOne(t *testing.T) {
 		Env   map[string]string `json:"env"`
 	}
 	type form struct {
-		Jobs   []job     `json:"jobs"`
-		Chosen *[]string `json:"chosen"`
+		Jobs   []job          `json:"jobs"`
+		Chosen *[]string      `json:"chosen"`
+		Free   map[string]any `json:"free"`
 	}
 	s := &settings.Section[form]{Name: "jobs"}
 	all, err := settings.New("notes", nil, s)
@@ -701,7 +702,7 @@ func TestSet_noListIsAnEmptyOne(t *testing.T) {
 	a := &app{}
 	made, err := sqlitestore.Create(t.Context(), sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}}, Logger: slog.New(slog.DiscardHandler)})
 	a.use(t, made, err)
-	st, err := set(t, a, s, alice, settings.Input[form]{Value: form{Jobs: []job{{Name: "a"}}}})
+	st, err := set(t, a, s, alice, settings.Input[form]{Value: form{Jobs: []job{{Name: "a"}}, Free: map[string]any{"list": nil}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,12 +710,12 @@ func TestSet_noListIsAnEmptyOne(t *testing.T) {
 		v    form
 		want string
 	}{
-		"empty ones":       {form{Jobs: []job{{Name: "a", Words: []string{}, Env: map[string]string{}}}}, "[]"},
-		"an entry more":    {form{Jobs: []job{{Name: "a", Words: []string{""}}}}, "[jobs]"},
-		"chosen: none":     {form{Jobs: []job{{Name: "a"}}, Chosen: &[]string{}}, "[chosen]"},
-		"another name":     {form{Jobs: []job{{Name: "b"}}}, "[jobs]"},
-		"no job at all":    {form{}, "[jobs]"},
-		"the order counts": {form{Jobs: []job{{Name: "b"}, {Name: "a"}}}, "[jobs]"},
+		"empty ones":       {form{Jobs: []job{{Name: "a", Words: []string{}, Env: map[string]string{}}}, Free: map[string]any{"list": []any{}}}, "[]"},
+		"an entry more":    {form{Jobs: []job{{Name: "a", Words: []string{""}}}, Free: map[string]any{"list": nil}}, "[jobs]"},
+		"chosen: none":     {form{Jobs: []job{{Name: "a"}}, Chosen: &[]string{}, Free: map[string]any{"list": nil}}, "[chosen]"},
+		"another name":     {form{Jobs: []job{{Name: "b"}}, Free: map[string]any{"list": nil}}, "[jobs]"},
+		"no job at all":    {form{Free: map[string]any{"list": nil}}, "[jobs]"},
+		"the order counts": {form{Jobs: []job{{Name: "b"}, {Name: "a"}}, Free: map[string]any{"list": nil}}, "[jobs]"},
 	} {
 		back := errors.New("back")
 		if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
@@ -807,6 +808,10 @@ func TestSet_secretInTheOpen(t *testing.T) {
 	// An older version took it. It keeps nobody from saving something else.
 	stored(t, a, `{"host":"a","headers":{"Authorization":"Bearer x"}}`)
 	old := get(t, a, a.mail)
+	old.Value.Headers["Cookie"] = "y"
+	_, err = set(t, a, a.mail, alice, settings.Input[mail]{Tag: old.Tag, Value: old.Value})
+	want("a second one beside an old one: Set()", err, "headers[Cookie]")
+	delete(old.Value.Headers, "Cookie")
 	old.Value.From = "x"
 	if _, err := set(t, a, a.mail, alice, settings.Input[mail]{Tag: old.Tag, Value: old.Value}); err != nil || len(old.Invalid) != 1 {
 		t.Errorf("beside an old one: error = %v, invalid = %v", err, old.Invalid)
@@ -817,6 +822,9 @@ func TestSet_secretInTheOpen(t *testing.T) {
 func TestImport_onANewMachine(t *testing.T) {
 	from := newApp(t, sealed.NewEphemeral())
 	if _, err := set(t, from, from.mail, alice, withPassword("", "a", "hunter2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, from, from.place, alice, settings.Input[address]{Value: address{URL: "https://there"}, Secrets: map[string]settings.SecretChange{"token": settings.Replace(masked.NewSecret("hunter2"))}}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := from.all.Export(t.Context(), from.db)
@@ -832,9 +840,49 @@ func TestImport_onANewMachine(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, state := password(t, to); state != settings.Again || fmt.Sprint(rep.Again) != "[mail.password]" {
-			t.Errorf("the password is %s, again = %v, want it asked for", state, rep.Again)
+		if _, state := password(t, to); state != settings.Again || fmt.Sprint(rep.Again) != "[mail.password address.token]" {
+			t.Errorf("the password is %s, again = %v, want both asked for", state, rep.Again)
 		}
+		got := get(t, to, to.place)
+		if got.Value.URL != "" || got.Offered == nil || got.Offered.URL != "https://there" || !got.At.IsZero() || got.Secrets["token"] != settings.Again {
+			t.Errorf("the address = %+v, want nothing saved, an offer, and the token asked for", got)
+		}
+		if out, err := to.all.Export(t.Context(), to.db); err != nil || strings.Contains(string(out), "https://there") {
+			t.Errorf("Export() beside an offer = %s, %v", out, err)
+		}
+	}
+	// Whoever had the page open before the offer has to look again.
+	got := get(t, to, to.place)
+	if _, err := set(t, to, to.place, alice, settings.Input[address]{Tag: "before", Value: address{URL: "x"}}); !errors.Is(err, settings.ErrStale) {
+		t.Errorf("a page from before: error = %v, want %v", err, settings.ErrStale)
+	}
+	if st, err := set(t, to, to.place, alice, settings.Input[address]{Tag: got.Tag, Value: *got.Offered}); err != nil || st.Offered != nil || st.At.IsZero() {
+		t.Errorf("the offer taken = %+v, %v", st, err)
+	}
+}
+
+// Today nobody has saved what belongs to this installation, and an older state has it.
+func TestBack_localThatNobodyHasSavedToday(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := a.db.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, a, a.place, alice, settings.Input[address]{Value: address{URL: "https://then"}, Secrets: map[string]settings.SecretChange{"token": settings.Replace(masked.NewSecret("of then"))}}); err != nil {
+		t.Fatal(err)
+	}
+	a.between(t, func() error {
+		return sqlitestore.Restore(t.Context(), a.c, sqlitestore.Restoring{File: "app", Backup: backup})
+	})
+	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error { // as a step of a newer version
+		_, err := tx.ExecContext(ctx, "delete from settings_sections; delete from settings_secrets")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.between(t, func() error { return sqlitestore.Back(t.Context(), a.c, "") })
+	if got := get(t, a, a.place); got.Value.URL != "" || !got.At.IsZero() || got.Secrets["token"] != settings.NotSet {
+		t.Errorf("after going back = %+v, want nothing, as today", got)
 	}
 }
 

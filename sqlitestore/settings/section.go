@@ -145,8 +145,8 @@ func (s *Section[T]) stored(ctx context.Context, q sqlitestore.Queryer) (row, er
 		err = rows.Scan(&r.body, &r.tag, &r.was, &r.mark, &r.who, &r.at, &r.offered)
 		return r, err
 	}, "select body, tag, was, mark, who, at, offered from settings_sections where name = ?", s.Name)
+	r.isNew = r.body == "" // there can be an offer for a section that nobody has saved
 	if err == nil && !there {
-		r.isNew = true
 		r.tag, _, err = sqlitestore.One(ctx, q, text1, "select tag from settings_unsaved")
 	}
 	return r, err
@@ -186,32 +186,45 @@ func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st
 	return st, nil
 }
 
-// offer lays the values of a file beside those of today, which stay.
-func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string) error {
+// offer lays the values of a file beside those of today, which stay. Of the secrets that
+// the other side had it says which ones a person has to give.
+func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string, had []string) (again []string, err error) {
 	a, _, e1 := s.decode(today.body)
 	b, _, e2 := s.decode(body)
-	if err := errors.Join(e1, e2); err != nil {
-		return err
+	if err = errors.Join(e1, e2); err != nil {
+		return nil, err
 	}
-	if at := s.openText(b); at != "" {
-		return errcode.FieldErrors{{Path: Join(s.Name, sayable(reflect.TypeFor[T](), at)), Code: FieldOpenSecret}}
+	if at := s.openText(b); len(at) > 0 {
+		return nil, errcode.FieldErrors{{Path: Join(s.Name, sayable(reflect.TypeFor[T](), at[0])), Code: FieldOpenSecret}}
 	}
 	diff, err := s.differences(a, b)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Only the fields there are: one that nobody knows can hold a secret.
 	known, err := json.Marshal(b)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	today.anew()
 	today.offered = sql.NullString{String: string(known), Valid: len(diff) > 0}
-	err = today.put(ctx, tx, s.Name)
+	have, err := s.states(ctx, tx)
+	if err == nil {
+		err = today.put(ctx, tx, s.Name)
+	}
+	for _, x := range s.Secrets {
+		if err != nil || have[x.Name] == Usable || have[x.Name] == NotSet && !slices.Contains(had, x.Name) {
+			continue
+		}
+		again = append(again, s.Name+"."+x.Name)
+		if have[x.Name] == NotSet {
+			err = secretRow{name: x.Name, binding: newBinding(), at: now()}.put(ctx, tx, s.Name)
+		}
+	}
 	if err == nil {
 		_, err = tx.Changed(ctx, partName+"."+s.Name)
 	}
-	return err
+	return again, err
 }
 
 func (s *Section[T]) invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error) {
@@ -223,7 +236,7 @@ func (s *Section[T]) check(v T) (all findings) {
 	if s.Check != nil {
 		s.Check(&all, v)
 	}
-	if at := s.openText(v); at != "" {
+	for _, at := range s.openText(v) {
 		all.Refuse(at, FieldOpenSecret, at)
 	}
 	for i := range all {

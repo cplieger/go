@@ -44,7 +44,7 @@ type Definition interface {
 	stored(ctx context.Context, q sqlitestore.Queryer) (row, error)
 	take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte, had []string) (taken, error)
 	same(s Secret, a, b string) (bool, error)
-	offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string) error
+	offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string, had []string) (again []string, err error)
 	invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error)
 }
 
@@ -115,10 +115,10 @@ func takeOne(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, resto
 		now, err = d.stored(ctx, today)
 	}
 	if err == nil && d.about().local {
-		err = takeLocal(ctx, tx, d, now, restored)
+		err = takeLocal(ctx, tx, d, now, restored, today != nil)
 	}
 	if err == nil && today != nil {
-		err = takeSecrets(ctx, today, tx, d, now)
+		err = takeSecrets(ctx, today, tx, d, now, restored)
 	}
 	return err
 }
@@ -126,35 +126,36 @@ func takeOne(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, resto
 // takeLocal keeps what belongs to this installation. The values of a backup are only
 // offered: with a mail server of its own, whoever made the backup would get the next
 // link for a new password.
-func takeLocal(ctx context.Context, tx *sqlitestore.Tx, d Definition, now row, restored bool) error {
+func takeLocal(ctx context.Context, tx *sqlitestore.Tx, d Definition, now row, restored, known bool) error {
 	then, err := d.stored(ctx, tx)
 	if err != nil {
 		return err
 	}
 	if restored && !then.isNew {
-		err := d.offer(ctx, tx, now, then.body)
+		_, err = d.offer(ctx, tx, now, then.body, nil)
 		if _, open := errors.AsType[errcode.FieldErrors](err); !open {
 			return err
 		}
-		if now.isNew { // what cannot even be offered does not hold either
-			_, err = tx.ExecContext(ctx, "delete from settings_sections where name = ?", d.about().name)
-			return err
-		}
+		known = true // what cannot even be offered does not hold either
 	}
-	if now.isNew {
-		return nil
+	if !now.isNew || now.offered.Valid {
+		now.anew()
+		return now.put(ctx, tx, d.about().name)
 	}
-	now.anew()
-	return now.put(ctx, tx, d.about().name)
+	if known { // today nobody has saved it
+		_, err = tx.ExecContext(ctx, "delete from settings_sections where name = ?1; delete from settings_secrets where section = ?1", d.about().name)
+	}
+	return err
 }
 
-func takeSecrets(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, now row) error {
+func takeSecrets(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, now row, restored bool) error {
 	then, err := d.stored(ctx, tx)
 	if err != nil {
 		return err
 	}
-	// What belongs to this installation has the secrets of today and no others.
-	all := d.about().local && !now.isNew
+	// What belongs to this installation has the secrets of today and no others. Beside an
+	// offer for a section nobody has saved, those of the backup say which ones there were.
+	all := d.about().local && (!restored || !now.isNew)
 	for _, s := range d.about().secrets {
 		same, err := d.same(s, now.body, then.body)
 		if err != nil {

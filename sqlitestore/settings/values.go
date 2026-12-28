@@ -231,17 +231,17 @@ func bare(t reflect.Type) reflect.Type {
 	return t
 }
 
-// openText returns the path of a value named like a secret. The names of fields were
+// openText returns the paths of all values named like a secret. The names of fields were
 // looked at when the app started; the keys of a map are only known now.
-func (s *Section[T]) openText(v T) string {
+func (s *Section[T]) openText(v T) []string {
 	g, err := generic(v)
 	if err != nil {
-		return ""
+		return nil
 	}
 	return openIn(reflect.TypeFor[T](), g, "")
 }
 
-func openIn(t reflect.Type, v any, at string) string {
+func openIn(t reflect.Type, v any, at string) (all []string) {
 	m, _ := v.(map[string]any)
 	fields := fieldTypes(t)
 	for _, name := range slices.Sorted(maps.Keys(m)) {
@@ -255,19 +255,16 @@ func openIn(t reflect.Type, v any, at string) string {
 		row := deeper && ft.Kind() != reflect.Interface
 		path := below(t, at, name)
 		if secretName(name) && holdsText(m[name]) && !row {
-			return path
+			all = append(all, path)
+			continue
 		}
-		if found := openIn(ft, m[name], path); found != "" {
-			return found
-		}
+		all = append(all, openIn(ft, m[name], path)...)
 	}
 	list, _ := v.([]any)
 	for i, x := range list {
-		if found := openIn(inside(t), x, fmt.Sprintf("%s[%d]", at, i)); found != "" {
-			return found
-		}
+		all = append(all, openIn(inside(t), x, fmt.Sprintf("%s[%d]", at, i))...)
 	}
-	return ""
+	return all
 }
 
 func holdsText(v any) bool {
@@ -350,12 +347,13 @@ func differ(t reflect.Type, a, b any, at string, all *[]string) {
 func equal(t reflect.Type, a, b any) bool {
 	x, isX := a.([]any)
 	y, isY := b.([]any)
-	if t.Kind() != reflect.Slice || !isX && a != nil || !isY && b != nil {
+	form := t.Kind() == reflect.Interface && (isX || isY)
+	if t.Kind() != reflect.Slice && !form || !isX && a != nil || !isY && b != nil {
 		return reflect.DeepEqual(a, b)
 	}
 	return slices.EqualFunc(x, y, func(a, b any) bool {
 		var changed []string
-		differ(t.Elem(), a, b, "", &changed)
+		differ(inside(t), a, b, "", &changed)
 		return len(changed) == 0
 	})
 }
