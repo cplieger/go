@@ -1,7 +1,7 @@
 package textsafe
 
 import (
-	"math"
+	"encoding/hex"
 	"slices"
 	"strconv"
 	"strings"
@@ -286,12 +286,12 @@ func unescape(text string) (char rune, size int) {
 
 func unescapeURL(text string) (char rune, size int) {
 	var encoded []byte
-	for len(encoded) < utf8.UTFMax {
-		unit, ok := hexUnit(text[len(encoded)*3:], "%", 2)
-		if !ok || unit > math.MaxUint8 {
+	for len(encoded) < utf8.UTFMax && len(text) > 2 && text[0] == '%' {
+		unit, err := hex.DecodeString(text[1:3])
+		if err != nil {
 			break
 		}
-		encoded = append(encoded, byte(unit))
+		encoded, text = append(encoded, unit...), text[3:]
 	}
 	char, size = utf8.DecodeRune(encoded)
 	return char, size * 3
