@@ -19,7 +19,7 @@ A step that somebody's data has gone through is never edited. A change is a new 
 
 To replace a table, make the new one, copy the rows, drop the old one and rename the new one. Foreign keys rest while steps run. Before the change counts, sqlitestore checks every link.
 
-`File.Gone` names a part you give up, such as that of a library your app no longer uses. Drop its tables in a step of your own.
+`File.Gone` names a part you give up, such as that of a library your app no longer uses. Drop its tables in a step of your own, with `if exists`, since a new store never had them.
 
 ## What an update does
 

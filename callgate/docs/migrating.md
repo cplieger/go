@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each breaking change of callgate changed and the edits an app makes for it. To find the steps between your pin and the new one, run `git diff callgate/<your version>..callgate/<new version> -- callgate/docs/migrating.md` in a clone of cplieger/go, such as `git diff callgate/v1.0.0-dev.22..callgate/v1.0.0-dev.29 -- callgate/docs/migrating.md`, and do the edits it adds oldest first.
 
+## A write that provably never left did not run
+
+`Act` and `OutcomeOf` answer `OutcomeRefused` for a write whose error `httpclient.Unsent` proves unsent, such as a connection that took too long to open. They answered `OutcomeUnknown`. In turn a cause proves nothing by itself any more: `CauseDNS`, `CauseRefused` and `CauseTLS` without that proof, and a 301, 302 or 303, are `OutcomeUnknown`. `Wrap` watches an `*http.Transport` for the proof.
+
+1. When you hand `Wrap` a transport of your own, or call `OutcomeOf` without a gate, put `httpclient.WitnessSend` around the `*http.Transport` that sends. Without it a write to a server that is down counts as one that may have run.
+2. Give the `Answer` of an error that reads a 2xx as refused that status, such as `Status: 200` for a GraphQL answer with errors. `Act` answered `OutcomeRefused` for any error after a 2xx, also for an answer that was cut off after the write had run. Without the status it answers `OutcomeUnknown` now.
+3. Close the body of each read, and return on its error, before `fn` sends the write. While a read is under way, `fn`'s error no longer speaks for the write, and `Act` answers `OutcomeUnknown` where it answered `OutcomeRefused`.
+4. When you end a context with a cause of your own (`context.WithCancelCause`), match an attempt's error with `context.Canceled` and read the cause with `context.Cause(ctx)`.
+
 ## callgate requires a newer httpwire, and its 429 codes carry a default wait
 
 callgate's go.mod requires httpwire v1.0.0-dev.87, whose catalog refuses a 429 code with no default wait. callwire's `upstream_reserve`, `upstream_paced`, `write_cap_reached` and `cooldown_active` now declare one second, so a refusal of theirs with no `Until` ahead answers `Retry-After: 1` and `retry_after_ms` 1000, where it carried no wait, and the remediations of `upstream_reserve` and `write_cap_reached` say to wait for that delay. A client that honours `Retry-After` needs no change. Make this edit:

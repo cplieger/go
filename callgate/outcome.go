@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/cplieger/go/httpclient/v2"
 )
@@ -57,10 +58,12 @@ func (r Result) Error() error {
 // OutcomeOf decides whether a write that answered err, classified a, ran:
 // nil is OutcomeOK, a write_redirect refusal or its sentinel anywhere in
 // err, which follows a write that may have run, OutcomeUnknown, any other gate refusal
-// OutcomeRefused, then an Unsure answer OutcomeUnknown, an answer that
-// refused OutcomeRefused, and a Transient answer by its attribution or
-// cause. It needs no Binding, so a write that crosses no gate builds its
-// own Answer. An answer of no Kind is OutcomeUnknown.
+// OutcomeRefused, then an Unsure answer and a 301, 302 or 303
+// OutcomeUnknown, an answer that refused OutcomeRefused, and a Transient answer
+// by its attribution or, without a status, by [httpclient.Unsent]. err must come
+// from one send: a write sent more than once has an outcome for each. It needs no
+// Binding, so a write that crosses no gate builds its own Answer. An answer of no
+// Kind is OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
 		return OutcomeOK
@@ -74,6 +77,9 @@ func OutcomeOf(err error, a Answer) Outcome {
 	if a.Unsure {
 		return OutcomeUnknown
 	}
+	if redirectsWrite(a.Status) {
+		return OutcomeUnknown
+	}
 	switch a.Kind {
 	case OK, Refused, Limited, Deferred:
 		return OutcomeRefused
@@ -85,21 +91,17 @@ func OutcomeOf(err error, a Answer) Outcome {
 			}
 			return OutcomeUnknown
 		}
-		if unsent(a.Cause) {
+		if httpclient.Unsent(err) {
 			return OutcomeRefused
 		}
 	}
 	return OutcomeUnknown
 }
 
-// unsent reports a cause that fails before a request byte is written.
-func unsent(c httpclient.Cause) bool {
-	switch c {
-	case httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS:
-		return true
-	default:
-		return false
-	}
+// redirectsWrite reports a status that is the usual answer to a write that ran, whose
+// result stands at another address.
+func redirectsWrite(status int) bool {
+	return status == http.StatusMovedPermanently || status == http.StatusFound || status == http.StatusSeeOther
 }
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
@@ -109,7 +111,8 @@ func unsent(c httpclient.Cause) bool {
 // Act sees only the attempts fn sends through this gate's Wrap or Admit, and
 // tells a write by Config.WriteOf or the Attempt's fact, which must be known
 // for every attempt that may write. Like Call's, fn must not call its own
-// gate. Held answers OutcomeRefused with ErrActionClass.
+// gate. An attempt it makes after it returned is refused. Held answers
+// OutcomeRefused with ErrActionClass.
 func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) error) Result {
 	if c == Held {
 		return Result{Outcome: OutcomeRefused, Err: ErrActionClass}
@@ -126,21 +129,21 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 	case tr.write.ok:
 		o = tr.followed
 		w := tr.write
-		// fn's error is the last write's own answer, read with its
-		// attribution, unless another attempt followed the write or the
-		// client deferred one unsent after it. Then only the classifier's
-		// doubt of fn's error moves the write's outcome; a deferred
-		// follow-up was never sent, so the write's trail decides.
+		// fn's error speaks for the last write only as its answer, read with
+		// its attribution: no attempt followed the write or was under way
+		// beside it, and the error carries the write's own status. Any other
+		// can be another call's, a fault after the answer or a gate's refusal.
+		// Then what the write met decides, and only the classifier's doubt of
+		// fn's error moves it, but for a deferred follow-up, never sent.
 		deferred := own.answer.Kind == Deferred
-		answers := !tr.afterWrite && !deferred
-		if !answers || !w.answered {
-			o = lessSure(o, w.outcome)
-		}
+		_, refusal := refusalIn(own.err)
 		switch {
-		case answers:
+		case !tr.afterWrite && !tr.beside && !deferred && !refusal && w.answered && own.answer.Status == w.status:
 			o = lessSure(o, OutcomeOf(own.err, own.answer))
 		case !deferred && doubted(own.err, own.answer):
 			o = OutcomeUnknown
+		default:
+			o = lessSure(o, w.outcome)
 		}
 	case tr.last.ok:
 		o = OutcomeRefused

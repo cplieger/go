@@ -353,7 +353,7 @@ func TestOpen_partGivenUp(t *testing.T) {
 	old := config(t, f)
 	closed(t, create(t, old))
 	next := old
-	g := file("app", people[0], sqlitestore.Step{SQL: "drop table lib_rows"})
+	g := file("app", people[0], sqlitestore.Step{SQL: "drop table if exists lib_rows"})
 	next.Files = []sqlitestore.File{g}
 	if err := why(t, next, "app"); !errors.Is(err, sqlitestore.ErrNewer) {
 		t.Errorf("without a word about the part: %v, want %v", err, sqlitestore.ErrNewer)

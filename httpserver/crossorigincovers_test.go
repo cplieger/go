@@ -45,7 +45,7 @@ func TestCrossOriginCoversBelowAGate(t *testing.T) {
 		{"the gate checks the table's cookie in another case", httpserver.CredentialNames{Cookies: []string{"SID"}}, sid, "true"},
 		{"the gate checks more cookies than the table names", httpserver.CredentialNames{Cookies: []string{"sid", "tok"}}, sid, "true"},
 		{"the gate leaves out one of the table's cookies", sid, httpserver.CredentialNames{Cookies: []string{"sid", "tok"}}, "false"},
-		{"the gate names no cookie and mounts no check", httpserver.CredentialNames{}, sid, "false"},
+		{"the gate names no cookie and checks no write", httpserver.CredentialNames{}, sid, "false"},
 		{"the gate names only query parameters", httpserver.CredentialNames{QueryParams: []string{"apikey"}}, sid, "false"},
 		{"the gate checks cookies, the table every write", sid, everyWrite, "false"},
 		{"the gate checks every write", everyWrite, httpserver.CredentialNames{Cookies: []string{"sid"}, EveryWrite: true}, "true"},
