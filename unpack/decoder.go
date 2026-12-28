@@ -22,8 +22,8 @@ type decoded struct {
 }
 
 // decode opens src in b's format. Zip is no stream and never comes here, and a Rar comes out as a tar of the entries
-// that only asks for: seal.All, seal.List or an index.
-func decode(ctx context.Context, b *budget, src io.Reader, ds decoders, only int) (*decoded, error) {
+// that ask names.
+func decode(ctx context.Context, b *budget, src io.Reader, ds decoders, ask seal.Call) (*decoded, error) {
 	d := &decoded{in: b.input(src), b: b}
 	switch b.f {
 	case Raw, Tar:
@@ -41,7 +41,8 @@ func decode(ctx context.Context, b *budget, src io.Reader, ds decoders, only int
 		if err != nil {
 			return nil, err
 		}
-		rc, err := open(ctx, d.in, seal.Call{MaxBytes: b.lim.MaxBytes, MaxDict: b.lim.MaxDict, Only: only})
+		ask.MaxBytes, ask.MaxDict, ask.Used = b.lim.MaxBytes, b.lim.MaxDict, &b.used
+		rc, err := open(ctx, d.in, ask)
 		if err != nil {
 			return nil, b.refusal(err)
 		}

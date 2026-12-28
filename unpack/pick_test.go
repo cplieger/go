@@ -178,9 +178,9 @@ func TestPick_AnswersTheErrorOfChoose(t *testing.T) {
 	for _, f := range []Format{Tar, Zip} {
 		calls := 0
 		data := archiveOf(t, f, reg("a", "x", 0o644))
-		_, err := Pick(t.Context(), bytes.NewReader(data), int64(len(data)), generous, func([]Entry) (int, error) {
+		_, err := Pick(t.Context(), bytes.NewReader(data), int64(len(data)), generous, func([]Entry) ([]int, error) {
 			calls++
-			return 0, none
+			return nil, none
 		})
 		if err != none || calls != 1 { //nolint:errorlint // the error itself is the contract
 			t.Errorf("%s: Pick = %v after %d calls, want choose's own error after 1", f.name(), err, calls)
@@ -336,12 +336,172 @@ func TestPick_RefusesAnotherArchive(t *testing.T) {
 		"fewer":        append(tarOf(t, reg("a", "1", 0o644)), make([]byte, 1024)...),
 	} {
 		src := &swapped{first: first, second: second}
-		_, err := Pick(t.Context(), src, int64(len(first)), generous, func([]Entry) (int, error) {
+		_, err := Pick(t.Context(), src, int64(len(first)), generous, func([]Entry) ([]int, error) {
 			src.now = true
-			return 1, nil
+			return []int{1}, nil
 		})
 		if err == nil || !strings.Contains(err.Error(), "changed while it was read") {
 			t.Errorf("%s: Pick = %v, want it refused", name, err)
+		}
+	}
+}
+
+// TestPick_NamesKeepNoHeader pins that a name keeps nothing else of its header in memory: what the bound on all names
+// counts is what they take.
+func TestPick_NamesKeepNoHeader(t *testing.T) { // not in parallel: it measures the memory of the whole program
+	var ents bytes.Buffer
+	tw := tar.NewWriter(&ents)
+	for i := range 60 {
+		hdr := &tar.Header{Name: "\u00e9" + strconv.Itoa(i), Format: tar.FormatPAX, PAXRecords: map[string]string{"comment": strings.Repeat("x", 900_000)}}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l := generous
+	l.MaxEntries, l.MaxBytes = 100, 1<<30
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	if _, err := Pick(t.Context(), bytes.NewReader(ents.Bytes()), int64(ents.Len()), l, func(es []Entry) ([]int, error) {
+		runtime.GC()
+		runtime.ReadMemStats(&after)
+		runtime.KeepAlive(es)
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if held := int64(after.HeapAlloc) - int64(before.HeapAlloc); held > 5<<20 {
+		t.Errorf("60 short names hold %d MiB, want next to nothing", held>>20)
+	}
+}
+
+// several reads the entries at the indexes of data.
+func several(t *testing.T, data []byte, l Limits, indexes ...int) ([]File, error) {
+	t.Helper()
+	return Pick(t.Context(), bytes.NewReader(data), int64(len(data)), l, func([]Entry) ([]int, error) { return indexes, nil })
+}
+
+// counted counts the bytes that are read of a source.
+type counted struct {
+	io.ReaderAt
+	n int64
+}
+
+func (c *counted) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.ReaderAt.ReadAt(p, off)
+	c.n += int64(n)
+	return n, err
+}
+
+// TestPick_Several pins that several files come in the order they were chosen, in one way through the archive, and that
+// MaxBytes bounds them together before the first is read.
+func TestPick_Several(t *testing.T) {
+	t.Parallel()
+	ents := []ent{reg("a", "first", 0o644), dirEnt("d/"), reg("b", strings.Repeat("y", 3000), 0o644), reg("c", "", 0o644), reg("e", "last", 0o644)}
+	for _, f := range []Format{Tar, TarGz, Zip} {
+		t.Run(f.name(), func(t *testing.T) {
+			t.Parallel()
+			data := archiveOf(t, f, ents...)
+			src := &counted{ReaderAt: bytes.NewReader(data)}
+			files, err := Pick(t.Context(), src, int64(len(data)), generous, func([]Entry) ([]int, error) { return []int{4, 0, 3, 2}, nil })
+			if err != nil || len(files) != 4 {
+				t.Fatalf("Pick = %d files, %v, want 4", len(files), err)
+			}
+			for k, want := range []string{"last", "first", "", strings.Repeat("y", 3000)} {
+				if files[k].Err != nil || files[k].Data == nil || string(files[k].Data) != want {
+					t.Errorf("file %d = %d bytes, %v; want %d", k, len(files[k].Data), files[k].Err, len(want))
+				}
+			}
+			if most := 2*int64(len(data)) + 1024; f != Zip && src.n > most {
+				t.Errorf("%d bytes of %d were read, want at most %d", src.n, len(data), most)
+			}
+			if _, err := several(t, data, generous, 0, 2, 0); err == nil || !strings.Contains(err.Error(), "chosen twice") {
+				t.Errorf("the same file twice = %v, want it refused", err)
+			}
+			l := generous
+			l.MaxBytes = 2*int64(len(data)) + 3000 + 20_000 // room for both walks of a tar
+			l.MaxEntryBytes = l.MaxBytes
+			large := archiveOf(t, f, reg("a", strings.Repeat("x", 9000), 0o644), reg("b", strings.Repeat("x", int(l.MaxBytes)-8999), 0o644))
+			if f != Tar { // of which the list alone is over it
+				if _, err := several(t, large, l, 0, 1); !isLimit(err, MaxBytes, l.MaxBytes) {
+					t.Errorf("two files with one byte too many = %v, want *LimitError{MaxBytes, %d}", err, l.MaxBytes)
+				}
+			}
+		})
+	}
+}
+
+// TestPick_BrokenFile pins that a broken file has its own error and costs no other, and that a call without one good
+// file fails.
+func TestPick_BrokenFile(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range []struct {
+		name, content string
+		size          uint64
+		method        uint16
+	}{
+		{"good", "whole", 5, zip.Store},
+		{"lies", "longer than it says", 3, zip.Store},
+		{"packed", "\xff no deflate", 7, zip.Deflate},
+		{"broken", "damaged", 7, zip.Store},
+		{"fine", "as well", 7, zip.Store},
+	} {
+		w, err := zw.CreateRaw(&zip.FileHeader{
+			Name: f.name, Method: f.method, UncompressedSize64: f.size, CompressedSize64: uint64(len(f.content)), CRC32: crc32.ChecksumIEEE([]byte(f.content)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(w, f.content)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Replace(buf.Bytes(), []byte("damaged"), []byte("DAMAGED"), 1)
+	l := generous
+	l.MaxEntryBytes, l.MaxBytes = 10, 5+3+7+7+7 // no room for more than they say
+	files, err := several(t, data, l, 0, 1, 2, 3, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(files[0].Data) != "whole" || files[0].Err != nil || string(files[4].Data) != "as well" || files[4].Err != nil {
+		t.Errorf("the good files = %+v and %+v, want their contents", files[0], files[4])
+	}
+	for k, f := range files[1:4] {
+		if f.Err == nil || f.Err.Error() != "unpack: corrupt zip stream" || f.Data != nil {
+			t.Errorf("bad file %d = %+v, want a corrupt zip alone", k, f)
+		}
+	}
+	l.MaxEntryBytes, l.MaxBytes = 7, 1000
+	lying := zipDeclaring(t, "lies", 7, "longer than it says")
+	if _, err := several(t, lying, l, 0); !isLimit(err, MaxEntryBytes, 7) {
+		t.Errorf("a file over the limit that says it is not = %v, want *LimitError{MaxEntryBytes, 7}", err)
+	}
+	if files, err := several(t, data, l, 2, 1); err == nil || err.Error() != "unpack: corrupt zip stream" || files != nil {
+		t.Errorf("two bad ones = %+v, %v; want the first one's error alone", files, err)
+	}
+}
+
+// TestPick_StreamEnds pins that the files read before a stream breaks are kept, and that all behind it have its error.
+func TestPick_StreamEnds(t *testing.T) {
+	t.Parallel()
+	first := tarOf(t, reg("a", "1", 0o644), reg("b", "", 0o644), reg("c", "3", 0o644))
+	src := &swapped{first: first, second: tarOf(t, reg("a", "1", 0o644), reg("x", "", 0o644), reg("c", "3", 0o644))}
+	files, err := Pick(t.Context(), src, int64(len(first)), generous, func([]Entry) ([]int, error) {
+		src.now = true
+		return []int{2, 1, 0}, nil
+	})
+	if err != nil || string(files[2].Data) != "1" || files[2].Err != nil {
+		t.Fatalf("Pick = %+v, %v; want the file before the change", files, err)
+	}
+	for _, f := range files[:2] {
+		if f.Data != nil || f.Err == nil || !strings.Contains(f.Err.Error(), "changed while it was read") {
+			t.Errorf("a file from the change on = %+v, want it refused", f)
 		}
 	}
 }
@@ -356,10 +516,10 @@ func TestPick_Names(t *testing.T) {
 		t.Errorf("a name of 4097 bytes = %v, want it refused", err)
 	}
 	b := &budget{ctxErr: noContext, lim: generous, names: maxNames - 3}
-	if err := b.name("abc"); err != nil {
+	if err := b.name(1, "abc"); err != nil {
 		t.Errorf("names that fill 64 MiB = %v, want nil", err)
 	}
-	if err := b.name("a"); err == nil || !strings.Contains(err.Error(), "over 64 MiB") {
+	if err := b.name(1, "a"); err == nil || !strings.Contains(err.Error(), "over 64 MiB") {
 		t.Errorf("one byte more = %v, want it refused", err)
 	}
 }

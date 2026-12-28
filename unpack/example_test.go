@@ -126,27 +126,35 @@ func ExamplePick() {
 	var b bytes.Buffer
 	b.WriteString("#!/bin/sh\nexit 0\n") // a self-extracting archive's stub
 	w := zip.NewWriter(&b)
-	for _, name := range []string{"readme.txt", "movie.en.srt"} {
+	for _, name := range []string{"movie.en.srt", "readme.txt", "movie.fr.srt"} {
 		f, _ := w.Create(name)
 		_, _ = f.Write([]byte("content of " + name))
 	}
 	_ = w.Close()
 
-	data, err := unpack.Pick(context.Background(), bytes.NewReader(b.Bytes()), int64(b.Len()), limits, func(entries []unpack.Entry) (int, error) {
+	files, err := unpack.Pick(context.Background(), bytes.NewReader(b.Bytes()), int64(b.Len()), limits, func(entries []unpack.Entry) (chosen []int, err error) {
 		for i, e := range entries {
 			if e.Regular && strings.HasSuffix(e.Name, ".srt") {
-				return i, nil
+				chosen = append(chosen, i)
 			}
 		}
-		return 0, errors.New("no subtitle in it")
+		return chosen, nil
 	})
-	fmt.Printf("%s %v\n", data, err)
-	// Output: content of movie.en.srt <nil>
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, f := range files {
+		fmt.Printf("%s %v\n", f.Data, f.Err)
+	}
+	// Output:
+	// content of movie.en.srt <nil>
+	// content of movie.fr.srt <nil>
 }
 
 func ExamplePick_notArchive() {
 	src := strings.NewReader("1\n00:00:01,000 --> 00:00:02,000\nhello\n")
-	_, err := unpack.Pick(context.Background(), src, src.Size(), limits, func([]unpack.Entry) (int, error) { return 0, nil })
+	_, err := unpack.Pick(context.Background(), src, src.Size(), limits, func([]unpack.Entry) ([]int, error) { return []int{0}, nil })
 	fmt.Println(errors.Is(err, unpack.ErrNotArchive))
 	// Output: true
 }

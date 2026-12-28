@@ -3,7 +3,6 @@ package unpack
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"testing"
 
@@ -15,20 +14,23 @@ func noContext() error { return nil }
 
 // pick reads entry i of data through Pick.
 func pick(ctx context.Context, data []byte, l Limits, i int, opts ...Option) ([]byte, error) {
-	return Pick(ctx, bytes.NewReader(data), int64(len(data)), l, func([]Entry) (int, error) { return i, nil }, opts...)
+	files, err := Pick(ctx, bytes.NewReader(data), int64(len(data)), l, func([]Entry) ([]int, error) { return []int{i}, nil }, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return files[0].Data, files[0].Err
 }
 
 // entries is the list Pick gives for data.
 func entries(t *testing.T, data []byte, l Limits, opts ...Option) ([]Entry, error) {
 	t.Helper()
 	var list []Entry
-	listed := errors.New("listed")
-	_, err := Pick(t.Context(), bytes.NewReader(data), int64(len(data)), l, func(es []Entry) (int, error) {
+	files, err := Pick(t.Context(), bytes.NewReader(data), int64(len(data)), l, func(es []Entry) ([]int, error) {
 		list = es
-		return 0, listed
+		return nil, nil
 	}, opts...)
-	if err == listed { //nolint:errorlint // Pick answers choose's own error
-		err = nil
+	if len(files) != 0 {
+		t.Errorf("Pick of nothing = %d files, want none", len(files))
 	}
 	return list, err
 }

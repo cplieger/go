@@ -11,6 +11,7 @@ type file struct {
 	name, content string
 	target        string // of a link
 	link          uint64 // RAR 5's kind of a link
+	size          uint64 // RAR 5: what it says to hold, when that is not so
 	mode          uint32
 	dir           bool
 	packed        uint64 // RAR 5's account of how it is packed: the dictionary, the method and whether it is solid
@@ -60,7 +61,7 @@ func rar5(more uint64, files ...file) []byte {
 		if f.mode&0o170000 == 0 {
 			mode |= unixRegular
 		}
-		out = join(out, block5(vint(2), vint(blockFlags), sizes, vint(flags), vint(uint64(len(data))), vint(mode),
+		out = join(out, block5(vint(2), vint(blockFlags), sizes, vint(flags), vint(max(f.size, uint64(len(data)))), vint(mode),
 			binary.LittleEndian.AppendUint32(nil, crc32.ChecksumIEEE(data)), vint(f.packed), vint(1),
 			vint(uint64(len(f.name))), []byte(f.name), extra), data)
 	}

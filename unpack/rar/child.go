@@ -3,6 +3,7 @@ package rar
 import (
 	"archive/tar"
 	"bufio"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -14,17 +15,25 @@ import (
 	"github.com/nwaples/rardecode/v2"
 )
 
-// child reads a RAR from in and writes its entries to out as a tar. Its result is the exit code.
-func child(in io.Reader, out io.Writer, args []string) int {
-	c, err := call(args)
-	if err != nil {
+// child reads a RAR from in, behind the line that says what of it, and writes its entries to out as a tar. Its result is
+// the exit code.
+func child(in io.Reader, out io.Writer) int {
+	br := bufio.NewReader(in)
+	line, err := br.ReadBytes('\n')
+	var c seal.Call
+	if err != nil || json.Unmarshal(line, &c) != nil {
 		return 2
 	}
 	debug.SetMemoryLimit(int64(memory(c) / 4 * 3)) //nolint:gosec // under 16 GiB; collect before the system refuses
-	err = convert(in, out, c)
+	err = convert(br, out, c)
 	if err == nil {
-		_, err = io.Copy(io.Discard, in) // what follows the archive; the parent feeds all of its input
+		_, err = io.Copy(io.Discard, br) // what follows the archive; the parent feeds all of its input
 	}
+	return exit(err)
+}
+
+// exit is the exit code for err.
+func exit(err error) int {
 	switch {
 	case err == nil:
 		return 0
@@ -38,18 +47,8 @@ func child(in io.Reader, out io.Writer, args []string) int {
 	return 1
 }
 
-func call(args []string) (c seal.Call, err error) {
-	if len(args) != 2 {
-		return c, errArgs
-	}
-	only, err1 := strconv.Atoi(args[0])
-	dict, err2 := strconv.ParseUint(args[1], 10, 32)
-	return seal.Call{Only: only, MaxDict: uint32(dict)}, errors.Join(err1, err2)
-}
-
-var errArgs = errors.New("rar: the child takes two arguments")
-
-// convert writes the entries c asks for. An index below 0 or past the end asks for none, which the parent refuses.
+// convert writes the entries that c asks for, and stops behind the last chosen one: what follows cannot take its time.
+// It stops at the first broken one too, since rardecode can carry the state of a broken file over to the next.
 func convert(in io.Reader, out io.Writer, c seal.Call) error {
 	r, err := rardecode.NewReader(&source{r: in}, rardecode.MaxDictionarySize(int64(c.MaxDict)))
 	if err != nil {
@@ -57,22 +56,25 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 	}
 	w := bufio.NewWriterSize(out, 64<<10)
 	tw := tar.NewWriter(w)
-	for i := 0; ; i++ {
+	for i := 0; c.What != seal.Chosen || len(c.Files) > 0; i++ {
 		h, err := next(r, i)
 		if err == io.EOF { //nolint:errorlint // source and rardecode answer the sentinel itself for a clean end
 			break
 		}
+		switch {
+		case err != nil:
+		case c.What != seal.Chosen:
+			err = entry(tw, r, h, c.What == seal.List)
+		case i == c.Files[0]:
+			c.Files = c.Files[1:]
+			if err = entry(tw, r, h, false); err == nil {
+				// The tar.Writer refuses this one when the file was shorter than it says.
+				err = tw.WriteHeader(&tar.Header{Typeflag: seal.FlagWhole, Format: tar.FormatPAX})
+			}
+			err = errors.Join(err, w.Flush())
+		}
 		if err != nil {
 			return err
-		}
-		if c.Only >= 0 && i != c.Only {
-			continue
-		}
-		if err := entry(tw, r, h, c.Only == seal.List); err != nil {
-			return err
-		}
-		if i == c.Only {
-			break // what stands behind it cannot take its time or spoil it
 		}
 	}
 	return errors.Join(tw.Close(), w.Flush())
@@ -90,33 +92,51 @@ func next(r *rardecode.Reader, i int) (*rardecode.FileHeader, error) {
 var errSize = errors.New("rar: a size cannot be")
 
 // entry writes h, with its content unless the call asks for the list alone.
-func entry(tw *tar.Writer, r *rardecode.Reader, h *rardecode.FileHeader, list bool) error {
+func entry(tw *tar.Writer, r io.Reader, h *rardecode.FileHeader, list bool) error {
+	th, err := header(r, h, list)
+	if err != nil {
+		return err
+	}
+	if err = tw.WriteHeader(th); err != nil || list || th.Typeflag != tar.TypeReg {
+		return err
+	}
+	_, err = io.Copy(tw, r) // rardecode checks the file's sum at its end
+	return err
+}
+
+// header is h as the tar has it. The list has the size in a record, since no content follows it, and no link's target.
+func header(r io.Reader, h *rardecode.FileHeader, list bool) (*tar.Header, error) {
 	if h.PackedSize < 0 || h.UnPackedSize < 0 && !h.UnKnownSize {
-		return errSize
+		return nil, errSize
+	}
+	if list {
+		r = io.LimitReader(r, 0)
 	}
 	flag, link, err := kind(r, h)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	th := &tar.Header{
 		Typeflag: flag, Name: h.Name, Linkname: link, Mode: int64(h.Mode().Perm()), ModTime: h.ModificationTime,
 		Format: tar.FormatPAX, PAXRecords: map[string]string{seal.RecordPacked: strconv.FormatInt(h.PackedSize, 10)},
 	}
+	if h.Solid {
+		th.PAXRecords[seal.RecordSolid] = "1"
+	}
 	if th.ModTime.IsZero() {
 		th.ModTime = time.Now()
 	}
-	content := flag == tar.TypeReg && !list
-	switch {
-	case content:
-		th.Size = h.UnPackedSize
-	case list && (flag == tar.TypeReg || flag == seal.FlagEncrypted && !h.UnKnownSize):
+	if !list {
+		if flag == tar.TypeReg {
+			th.Size = h.UnPackedSize
+		}
+		return th, nil
+	}
+	th.Linkname = ""
+	if flag == tar.TypeReg || flag == seal.FlagEncrypted && !h.UnKnownSize {
 		th.PAXRecords[seal.RecordSize] = strconv.FormatInt(h.UnPackedSize, 10)
 	}
-	if err = tw.WriteHeader(th); err != nil || !content {
-		return err
-	}
-	_, err = io.Copy(tw, r) // rardecode checks the file's sum at its end
-	return err
+	return th, nil
 }
 
 // kind is the tar type of h and, for a link, its target.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"syscall"
+	"time"
 )
 
 // Kind is the compression or the archive an [Option] reads.
@@ -21,15 +22,21 @@ const (
 
 // Call is what a call asks of a decoder.
 type Call struct {
-	MaxBytes int64  // what may come out
-	MaxDict  uint32 // the bytes of dictionary it may hold
-	Only     int    // for Rar alone: one of All, List and an entry's index
+	Used     *time.Duration `json:"-"` // of the processor, by the decoders of this call before; a Rar adds its own
+	Files    []int          // for Chosen: the entries' indexes, in the archive's order
+	MaxBytes int64          // what may come out
+	MaxDict  uint32         // the bytes of dictionary it may hold
+	What     What           // for Rar alone
 }
 
-// Which entries of an archive a decoder gives.
+// What says which entries of an archive a decoder gives.
+type What uint8
+
+// The answers. Behind each chosen entry that was whole comes one of the type FlagWhole. A broken one ends the stream.
 const (
-	All  = -1 // each with its content
-	List = -2 // each without
+	All    What = iota // each with its content
+	List               // each without
+	Chosen             // the ones of Files with their content
 )
 
 // Decode opens the stream r and reads it up to its io.EOF. A stream that needs a larger dictionary than the call allows
@@ -69,8 +76,10 @@ func NotStarted(err error) error {
 const (
 	FlagEncrypted = 'E'
 	FlagUnknown   = 'U' // an entry without a size, or of a kind that is not unpacked
+	FlagWhole     = 'W'
 	RecordSize    = "CPLIEGER.unpack.size"
 	RecordPacked  = "CPLIEGER.unpack.packed"
+	RecordSolid   = "CPLIEGER.unpack.solid" // there when the entry builds on those before it
 )
 
 // Option brings one format to a call.

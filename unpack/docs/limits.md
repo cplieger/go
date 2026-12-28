@@ -10,14 +10,16 @@ This page is for a developer choosing the values to pass in `Limits`. It says wh
 
 | Field | Counts | Checked |
 | --- | --- | --- |
-| `MaxBytes` | The decompressed bytes of a tar stream, and, separately, the file content written. In `Pick`, also the content of a zip's chosen entry | As the bytes are read. A zip's declared sizes are added up before the first entry is written |
+| `MaxBytes` | The decompressed bytes of a tar stream, and, separately, the file content written. In `Pick`, the content of the chosen files of a zip or RAR together | As the bytes are read. A zip's declared sizes are added up before the first entry is written |
 | `MaxEntries` | Every archive entry, and in `Extract` each parent directory it creates because the archive did not list it | As each tar header is read. A zip's central directory records are counted before `archive/zip` reads them |
-| `MaxEntryBytes` | One file's content. In `Pick`, only that of the chosen entry | A tar header's size and a zip's declared size before the content is read, then the content as it is read |
+| `MaxEntryBytes` | One file's content. In `Pick`, only that of each chosen one | A tar header's size and a zip's declared size before the content is read, then the content as it is read |
 | `MaxDict` | The dictionary or window of an xz or zstd stream or a RAR | From each xz block header and each RAR entry before the dictionary is allocated. With `Command`, by the program |
 
 The content is counted as well as the declared sizes, so an archive whose sizes lie still stops at the limit. A sparse file in a tar counts with its full size, holes included.
 
-`Pick` walks a tar twice, once for the list and once up to the chosen entry, and both walks count against `MaxBytes`. Set it to twice the size you expect. A zip has a list of its own, so there only the chosen entry counts. Of a RAR the chosen entry counts, and about 1.5 KiB for each entry of the list.
+`Pick` adds up the sizes of the files you chose and refuses the call before it reads the first one if they are over `MaxBytes` together. Your function sees the sizes, so it can choose as many as fit and leave the rest to another call.
+
+`Pick` walks a tar twice, once for the list and once up to the last chosen file, and both walks count against `MaxBytes`. Set it to twice the size you expect. A zip has a list of its own, and the list of a RAR does not count, so there only the chosen files do.
 
 ## Refused, never cut short
 
@@ -54,9 +56,9 @@ Each block costs a decoder and a dictionary of its own, so a small file of very 
 
 A program can pass that limit by. The `xz` of BusyBox ignores the variable, and `zstd` reads a part in the format of xz without its limit. So the system also bounds what the program may write to, its heap above all, at `MaxDict` and 64 MiB. `zstd` 1.5.7 needs 20 MiB beside the dictionary, and `xz` 5.8.1 and BusyBox 1.37 need 1 MiB.
 
-## Names in Pick
+## Names
 
-`Pick` holds the whole list in memory for your function. It refuses a name over 4096 bytes, and names of more than 64 MiB together.
+`Pick` holds the whole list in memory for your function, and `Extract` the names of what it wrote. Both refuse a name over 4096 bytes, and names of more than 64 MiB together.
 
 ## Cancellation
 

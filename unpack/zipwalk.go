@@ -98,9 +98,9 @@ func member(b *budget, ra io.ReaderAt, f *zip.File) (io.Reader, error) {
 // zipDataDescriptor is the general-purpose flag of an entry whose CRC and sizes follow its data.
 const zipDataDescriptor = 0x8
 
-// checked is a member's content, refused at its end unless it holds exactly size bytes and, when sum is set, they
-// hash to crc, the CRC-32 desc's data descriptor also holds. Refused, it still returns the bytes it read, so the
-// content meter above it sees an overrun first; a member longer than its size reads on until that meter refuses it.
+// checked is a member's content, refused unless it holds exactly size bytes and, when sum is set, they hash to crc, the
+// CRC-32 desc's data descriptor also holds. A longer one is refused at the first byte too many, so it takes no room from
+// another. Refused, it still returns the bytes it read, so the content meter above it sees an overrun first.
 type checked struct {
 	r    io.Reader
 	desc io.Reader // the data descriptor, nil for none
@@ -113,6 +113,9 @@ type checked struct {
 }
 
 func (c *checked) Read(p []byte) (int, error) {
+	if room := c.size - c.n; uint64(len(p)) > room {
+		p = p[:room+1]
+	}
 	n, err := c.r.Read(p)
 	if n < 0 || n > len(p) {
 		return 0, corrupt(Zip) // a count outside p breaks the io.Reader contract
@@ -120,6 +123,8 @@ func (c *checked) Read(p []byte) (int, error) {
 	c.n += uint64(n)
 	c.h.Write(p[:n])
 	switch {
+	case c.n > c.size:
+		return n, corrupt(Zip)
 	case err == nil:
 		return n, nil
 	case !end(err):

@@ -39,7 +39,7 @@ An input that was cut off is refused, wherever it was cut:
 - **RAR:** it must end with its closing block, and each file with its declared size and checksum. RAR before version 5 may have no closing block. There the input must end exactly behind the last file, so a cut between two files cannot be seen. RAR 5 can leave a file's checksum out or have a BLAKE2 one in its place. Of such a file only the size is checked.
 - **gzip, bzip2, xz, zstd:** the stream must reach its own end with its checksums, and nothing may follow it but the zero padding that `gzip -d` and `xz -d` ignore.
 
-`Extract` promises this for the whole archive once it returns nil. `Decompress` promises it once a read has returned `io.EOF`. `Pick` promises it for the entry you chose: its size, and in a zip or RAR its checksum, with the exceptions above. A tar has no checksum for a file's content.
+`Extract` promises this for the whole archive once it returns nil. `Decompress` promises it once a read has returned `io.EOF`. `Pick` promises it for each file it returns without an error: its size, and in a zip or RAR its checksum, with the exceptions above. A tar has no checksum for a file's content.
 
 ## Error text
 

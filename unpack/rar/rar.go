@@ -1,12 +1,13 @@
 package rar
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
 	"sync/atomic"
 
 	"github.com/cplieger/go/unpack"
@@ -24,7 +25,7 @@ func Reader() unpack.Option { return seal.New(seal.Rar, start) }
 // reads RAR calls it at the start of TestMain.
 func Child() {
 	if len(os.Args) > 0 && os.Args[0] == childName {
-		os.Exit(child(os.Stdin, os.Stdout, os.Args[1:]))
+		os.Exit(child(os.Stdin, os.Stdout))
 	}
 	called.Store(true)
 }
@@ -32,17 +33,28 @@ func Child() {
 // called says that this program's main calls Child. Without it a child would run the whole app.
 var called atomic.Bool
 
-// childName is the child's own name, os.Args[0], which no installed program has.
+// childName is the child's own name, os.Args[0], which no installed program has. What the call asks for is the first line
+// of its input, since a list of files can be longer than an argument may be.
 const childName = "unpack rar child"
 
 func start(ctx context.Context, r io.Reader, c seal.Call) (io.ReadCloser, error) {
 	if !called.Load() {
 		return nil, seal.ErrNoChild
 	}
-	args := []string{childName, strconv.Itoa(c.Only), strconv.FormatUint(uint64(c.MaxDict), 10)}
+	ask, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
 	// Reading is one thread's work. In an app with cgo each thread takes 8 MiB, so one for each core could fill the bound.
 	env := []string{"GOMAXPROCS=2"}
-	p, err := process.Start(ctx, process.Program{Path: "/proc/self/exe", Args: args, Env: env, Bounds: bounds(c), Go: true}, r)
+	b := bounds(c)
+	if used := uint64(c.Used.Seconds()); used < b.Seconds {
+		b.Seconds -= used
+	} else {
+		return nil, seal.ErrTime
+	}
+	child := process.Program{Path: "/proc/self/exe", Args: []string{childName}, Env: env, Used: c.Used, Bounds: b, Go: true}
+	p, err := process.Start(ctx, child, io.MultiReader(bytes.NewReader(append(ask, '\n')), r))
 	if err != nil {
 		return nil, err
 	}

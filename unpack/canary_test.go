@@ -232,7 +232,7 @@ func decompressAll(ctx context.Context, src io.Reader, f unpack.Format, opts ...
 
 func pickFirst(t *testing.T, src io.ReaderAt, size int64) error {
 	t.Helper()
-	_, err := unpack.Pick(t.Context(), src, size, canaryLimits, func([]unpack.Entry) (int, error) { return 0, nil })
+	_, err := unpack.Pick(t.Context(), src, size, canaryLimits, func([]unpack.Entry) ([]int, error) { return []int{0}, nil })
 	return err
 }
 
