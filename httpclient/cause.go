@@ -112,6 +112,8 @@ const (
 	foundRefusal // a status the client would not retry alone, or a proxy's refusal
 	foundProxyUp // a proxy failing on its side
 	foundCut     // the walk's budget ended before the tree did
+	foundUnsent  // the witness saw nothing leave
+	foundLeft    // a try before the witness's left
 )
 
 // answer is a method's answer, and whether one was given.

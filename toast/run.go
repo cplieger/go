@@ -70,7 +70,8 @@ func (h *sendBackoff) until() time.Time {
 // senders and the calendar loop. It opens or makes the VAPID key pair,
 // retrying a store error with backoff to 30 s while browser delivery stays
 // off and in-app toasts still list. It returns when ctx ends, after every
-// goroutine returns; a send in flight finishes within its 10 s timeout.
+// goroutine returns: a send in flight has 10 s to finish and its answer 5 s to
+// be written.
 func (s *Service) Run(ctx context.Context) error {
 	if err := s.start(); err != nil {
 		return err
@@ -301,8 +302,9 @@ func (d *driver) deliver(ctx context.Context) {
 		if len(sends) == 0 {
 			return
 		}
-		for i := range sends {
-			d.s.sendOne(ctx, &sends[i])
+		d.s.queue.add(sends)
+		for row, ok := d.s.queue.take(); ok; row, ok = d.s.queue.take() {
+			d.s.sendOne(ctx, &row)
 		}
 	}
 }

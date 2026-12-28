@@ -61,7 +61,7 @@ func TestTheGoTypeIsTheOnlyRequestCheck(t *testing.T) {
 		"a path value outside Values":        {http.MethodGet, "/api/items/tape/7", "", 404, "invalid_path", nil},
 		"a member of another case":           {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), 400, "invalid_body", []string{"shape.side=union"}},
 		"a tag naming no case":               {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"type":"oval","radius":1}`), 400, "invalid_body", []string{"shape.type=union"}},
-		"no tag":                             {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"radius":1}`), 400, "invalid_body", []string{"shape.type=union"}},
+		"no tag":                             {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"radius":1}`), 400, "invalid_body", []string{"shape.type=required"}},
 		"a case's own member missing":        {http.MethodPost, "/api/items/put", withItem(t, "shape", `{"type":"circle"}`), 400, "invalid_body", []string{"shape.radius=required"}},
 		"a required member missing":          {http.MethodPost, "/api/items/put", withItem(t, "name", ""), 400, "invalid_body", []string{"name=required"}},
 		"a required member null":             {http.MethodPost, "/api/items/put", withItem(t, "name", "null"), 400, "invalid_body", []string{"name=required"}},

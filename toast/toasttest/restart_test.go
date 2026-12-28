@@ -43,68 +43,62 @@ func (c *countStore) Update(ctx context.Context, fn func(toast.Tx) error) error 
 	return c.MemStore.Update(ctx, fn)
 }
 
-// awayAndHeld makes alice look and leave, then raises a toast that holds
-// until 30 s after her look.
-func awayAndHeld(r *rig) toast.ToastRow {
+// offeredTo raises a toast while alice has a page open.
+func offeredTo(r *rig) toast.ToastRow {
 	r.t.Helper()
-	r.h.Look(alice, "page")
-	r.h.Away(alice, "page")
+	r.h.OpenPage(alice)
 	r.raise(itemFailed("item:1"))
 	row, _ := r.open(alice, "item:1")
-	if row.Push.State != toast.PushHeld || !row.Push.HoldUntil.Equal(r.clock.Now().Add(30*time.Second)) {
-		r.t.Fatalf("raise = %+v, want held 30 s", row.Push)
+	if row.Push.State != toast.PushOffered || !row.Push.HoldUntil.Equal(r.clock.Now().Add(10*time.Second)) {
+		r.t.Fatalf("raise = %+v, want offered for 10 s", row.Push)
 	}
 	return row
 }
 
-func TestRestartWithHeldRow(t *testing.T) {
+func TestRestartWithOfferedRow(t *testing.T) {
 	r, f, _ := newPushRig(t)
-	row := awayAndHeld(r)
-	r.advance(10 * time.Second)
+	row := offeredTo(r)
+	r.advance(5 * time.Second)
 	f2 := &FakeSender{}
 	r.restart(WithSender(f2))
 	r.readyAt(5)
-	for i := 1; i < 30; i++ {
+	for i := 1; i < 10; i++ {
 		r.h.Advance(time.Second)
 		if n := len(f2.Sent()); n != 0 {
-			t.Fatalf("pushes %d s into the new process = %d, want 0 until its 30 s", i, n)
+			t.Fatalf("pushes %d s into the new process = %d, want 0 until its 10 s", i, n)
 		}
 	}
 	r.h.Advance(time.Second)
 	if got := pushesOf(t, f2, row.ID); len(got) != 1 {
-		t.Errorf("pushes at the new process's 30 s mark = %d, want 1", len(got))
+		t.Errorf("pushes at the new process's 10 s mark = %d, want 1", len(got))
 	}
 	if n := len(f.Sent()); n != 0 {
 		t.Errorf("the stopped process pushed %d", n)
 	}
 }
 
-func TestRestartWithOverdueHeldRow(t *testing.T) {
-	t.Run("the start pass holds it and the pass at the 30 s mark pushes it", func(t *testing.T) {
+func TestRestartWithOverdueRow(t *testing.T) {
+	t.Run("the start pass leaves the offer and the pass at the 10 s mark pushes it", func(t *testing.T) {
 		r, _, _ := newPushRig(t)
-		row := awayAndHeld(r)
+		row := offeredTo(r)
 		r.advance(5 * time.Minute)
 		cs := &countStore{MemStore: r.store}
 		f2 := &FakeSender{}
-		start := r.clock.Now()
 		h := NewHarness(t, testdata.Table(), r.clock, cs, r.store.Expire, WithSender(f2))
 		h.SetHead(5)
-		if got := r.toast(row.ID); got.Push.State != toast.PushHeld || !got.Push.HoldUntil.Equal(start.Add(30*time.Second)) {
-			t.Fatalf("after the start pass = %+v, want held to the new process's 30 s", got.Push)
+		if got := r.toast(row.ID); got.Push != row.Push {
+			t.Fatalf("after the start pass = %+v, want %+v as it was", got.Push, row.Push)
 		}
 		before := cs.updates.Load()
-		for range 29 {
+		for range 9 {
 			h.Advance(time.Second)
 		}
 		if n := cs.updates.Load() - before; n != 0 {
-			t.Fatalf("Updates in the first 29 s = %d, want no pass", n)
+			t.Fatalf("Updates in the first 9 s = %d, want no pass", n)
 		}
 		h.Advance(time.Second)
-		if cs.updates.Load() == before {
-			t.Fatal("no pass ran at the 30 s mark")
-		}
 		if got := r.toast(row.ID); got.Push.State != toast.PushSent {
-			t.Errorf("at the 30 s mark = %+v, want sent", got.Push)
+			t.Errorf("at the 10 s mark = %+v, want sent", got.Push)
 		}
 		h.Service().MarkReady()
 		h.Advance(0)
@@ -181,8 +175,8 @@ func TestRestartWithUndecidedRaise(t *testing.T) {
 	if undecided != 0 {
 		t.Fatalf("undecided after the start pass = %d, want 0", undecided)
 	}
-	if row, _ := r.open(alice, "item:1"); row.Push.State != toast.PushHeld {
-		t.Errorf("the unlocked raise = %+v, want held by the start pass", row.Push)
+	if row, _ := r.open(alice, "item:1"); row.Push.State != toast.PushOffered {
+		t.Errorf("the unlocked raise = %+v, want offered by the start pass", row.Push)
 	}
 	r.readyAt(5)
 	r.h.Advance(0)

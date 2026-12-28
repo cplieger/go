@@ -2,6 +2,20 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Derive refuses a version in an address, and Cases that nothing reads
+
+### Source
+
+1. `Derive` refuses a `Prefix` or a row's `Path` with a segment such as `v1`. The API's version is `Table.Version`, and `Wire-Version` carries it ([The version of an API](api-version.md)). Take the segment out of the path.
+2. `Derive` refuses `Cases` that nothing reads: on a list, on a type that crosses only as text, and on a union whose members another struct takes for its own without its `Cases`, as with the `embed` option or two unions embedded side by side. Declare them on the struct whose tag they name, and hold that struct in a named field.
+3. `Derive` refuses a case that the tag's own type does not take: one its `Values` lack, one outside its `Bytes`, one its text reader refuses, and one with no name. Let the tag's type take the case, or delete the case.
+
+`NewCatalog`, `CheckHeaders` and `HeaderFields` refuse the same in an error's detail and in headers.
+
+### Wire
+
+1. A union sent without its tag, or with a tag of `null`, answers `required` at the tag, where it answered `union`. Where the tag's type has a `Refusal`, the tag answers that code. A tag that names no case answers `union` as before.
+
 ## An answer can say what can be done with a thing now
 
 Nothing changes for an API that does not use it. `Offers`, `Offer`, `OffersOf`, `OfferOf`, `ErrNotOffered`, `OfferEnds` and `AskOffers` are new, and so is `httpwiretest.Offers` ([What can be done with a thing now](binder.md#what-can-be-done-with-a-thing-now)). Generate with the wiregen version that names them.
