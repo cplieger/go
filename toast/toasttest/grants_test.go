@@ -236,6 +236,26 @@ func TestSubscribe(t *testing.T) {
 			t.Errorf("the new grant = ended by %d, created at %d; want live since 6", row.EndSeq, row.CreatedSeq)
 		}
 	})
+	t.Run("a subscribe that only waited for the log uses up none of the ten an hour", func(t *testing.T) {
+		r := newGrantRig(t)
+		r.h.SetHead(6)
+		press := func(n int) error {
+			_, _, err := r.rebindAsync(func() (toast.Rebound, error) {
+				_, err := r.svc.Subscribe(t.Context(), testdata.Session(alice), subscribeReq(newDevice(t, n)))
+				return toast.Rebound{}, err
+			}, nil)
+			return err
+		}
+		for n := range 10 {
+			if err := press(n); !errors.Is(err, toast.ErrStarting) {
+				t.Fatalf("Subscribe behind the log = %v, want ErrStarting", err)
+			}
+		}
+		r.update(func(tx *store.Tx) error { return tx.PutCursor(store.Cursor{Seq: 6}) })
+		if err := press(10); err != nil {
+			t.Errorf("Subscribe once the log is read = %v, want it to work", err)
+		}
+	})
 	t.Run("an endpoint another account holds is refused and its grant and deliveries stay", func(t *testing.T) {
 		testEndpointConflict(t)
 	})
@@ -861,7 +881,10 @@ func TestRebind(t *testing.T) {
 	t.Run("a head that cannot be read counts as behind", func(t *testing.T) {
 		unreadable := errors.New("log unreadable")
 		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
-			cfg.Head = func(context.Context, *sqlitestore.Tx) (uint64, error) { return 0, unreadable }
+			cfg.Head = func(ctx context.Context, tx *sqlitestore.Tx) (uint64, error) {
+				_, err := tx.ExecContext(ctx, "select no_such_column from toast_log") // ends the save as well
+				return 0, errors.Join(unreadable, err)
+			}
 		}))
 		_, _, err := r.rebindAsync(func() (toast.Rebound, error) {
 			return r.svc.Rebind(t.Context(), testdata.Session(alice), &toast.Proof{Installation: strings.Repeat("a", 32)}, "id", toast.RebindRequest{Lang: "en"})
@@ -1001,16 +1024,18 @@ func TestKeyWrapsAFailedRead(t *testing.T) {
 }
 
 // grantCalls are the calls that make or renew alice's grant from session-alice,
-// each on the device of c.
-func grantCalls(dev, another toast.Subscription) map[string]func(*rig, toast.Created) error {
-	me := testdata.Session(alice)
+// each on dev, whose grant is c. Resubscribe comes with new keys, so it writes.
+func grantCalls(t *testing.T, dev toast.Subscription) map[string]func(*rig, toast.Created) error {
+	t.Helper()
+	me, another, renewed := testdata.Session(alice), newDevice(t, 2), dev
+	renewed.Auth = newAuth(t)
 	return map[string]func(*rig, toast.Created) error{
 		"Subscribe": func(r *rig, _ toast.Created) error {
 			_, err := r.svc.Subscribe(r.t.Context(), me, subscribeReq(another))
 			return err
 		},
 		"Resubscribe": func(r *rig, c toast.Created) error {
-			_, err := r.svc.Resubscribe(r.t.Context(), me, r.proof(c), subscribeReq(dev))
+			_, err := r.svc.Resubscribe(r.t.Context(), me, r.proof(c), subscribeReq(renewed))
 			return err
 		},
 		"Rebind": func(r *rig, c toast.Created) error {
@@ -1025,7 +1050,7 @@ func grantCalls(dev, another toast.Subscription) map[string]func(*rig, toast.Cre
 // ended.
 func TestSignedOutMeanwhile(t *testing.T) {
 	dev := newDevice(t, 1)
-	for name, call := range grantCalls(dev, newDevice(t, 2)) {
+	for name, call := range grantCalls(t, dev) {
 		t.Run(name, func(t *testing.T) {
 			var out atomic.Bool
 			r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
@@ -1061,7 +1086,7 @@ func TestSignedOutMeanwhile(t *testing.T) {
 // log still takes the grant.
 func TestSignedOutAfterTheQuestion(t *testing.T) {
 	dev := newDevice(t, 1)
-	for name, call := range grantCalls(dev, newDevice(t, 2)) {
+	for name, call := range grantCalls(t, dev) {
 		t.Run(name, func(t *testing.T) {
 			var (
 				r     *rig

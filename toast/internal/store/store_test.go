@@ -267,6 +267,26 @@ func TestPages(t *testing.T) {
 	}
 }
 
+func TestBudget(t *testing.T) {
+	e := newEnv(t)
+	e.device("a", "sub")
+	row := e.open("t", "a", "s")
+	row.ExpiresAt = start.Add(time.Hour)
+	e.put(row)
+	e.save(func(tx *store.Tx) error {
+		sub, _, err := tx.Subscription("sub")
+		sub.PushHost = "push.example"
+		return errors.Join(err, tx.PutSubscription(&sub))
+	})
+	e.read(func(tx *store.Tx) error {
+		kind, host, expires, err := tx.Budget(&store.Delivery{ToastID: "t", SubscriptionID: "sub"})
+		if kind != "kind-a" || host != "push.example" || !expires.Equal(row.ExpiresAt) {
+			t.Errorf("Budget = %q, %q, %v; want the toast's kind and end and the browser's host", kind, host, expires)
+		}
+		return err
+	})
+}
+
 func TestWhatIsDue(t *testing.T) {
 	e := newEnv(t)
 	push := func(id string, state store.PushState, at time.Time) store.Toast {

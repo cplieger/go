@@ -18,7 +18,7 @@ import (
 // subscribing is one subscribe call's checked request and what its write
 // needs.
 type subscribing struct {
-	now     time.Time
+	now     time.Time // of the write's save, like epoch, keyID and head
 	req     *SubscribeRequest
 	s       *Service
 	p       Principal
@@ -26,7 +26,7 @@ type subscribing struct {
 	session string
 	device  string
 	host    string
-	epoch   string // read in the write's save, like keyID and head
+	epoch   string
 	keyID   string
 	head    uint64
 	private bool
@@ -51,10 +51,6 @@ var (
 // *RateLimitError past 10 subscribes an hour, and writes nothing then.
 func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeRequest) (Created, error) {
 	w, err := s.admit(p, &req)
-	if err != nil {
-		return Created{}, err
-	}
-	err = s.subscribes.take(p.Account, w.now)
 	if err != nil {
 		return Created{}, err
 	}
@@ -114,10 +110,6 @@ func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, re
 	}
 	if proof == nil {
 		return Resubscribed{Outcome: Unknown}, nil
-	}
-	err = s.subscribes.take(p.Account, w.now)
-	if err != nil {
-		return Resubscribed{}, err
 	}
 	var out Resubscribed
 	if err = s.saveRead(ctx, func(tx *store.Tx, head uint64) (txErr error) {
@@ -238,7 +230,7 @@ func (s *Service) admit(p Principal, req *SubscribeRequest) (*subscribing, error
 		return nil, fields
 	}
 	return &subscribing{
-		now: s.clock.Now(), req: req, account: p.Account, session: p.Session, device: p.Device,
+		req: req, account: p.Account, session: p.Session, device: p.Device,
 		host: ep.Host, private: req.Private == nil || *req.Private,
 		s: s, p: p,
 	}, nil
@@ -294,10 +286,15 @@ func validZone(tz string) bool {
 	return err == nil
 }
 
-// load asks whether the session still stands, reads the accounts epoch and the
-// key id in the write's save, and seeds the person's zone.
+// load asks whether the session still stands and counts the call, which one that
+// only waited for the log is not. It reads the accounts epoch and the key id in the
+// write's save, and seeds the person's zone.
 func (w *subscribing) load(tx *store.Tx) error {
 	if err := w.s.signedIn(tx, w.p); err != nil {
+		return err
+	}
+	w.now = w.s.clock.Now()
+	if err := w.s.subscribes.take(w.account, w.now); err != nil {
 		return err
 	}
 	c, _, err := tx.Cursor()
