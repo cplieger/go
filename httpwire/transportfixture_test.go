@@ -111,6 +111,10 @@ type transportCase struct {
 		Codes     []string                  `json:"codes"`
 		NoEffect  []string                  `json:"noEffect"`
 		PreLookup []string                  `json:"preLookup"`
+		Replay    *struct {
+			Tag      *bool `json:"tag"`
+			WindowMs *int  `json:"windowMs"`
+		} `json:"replay"`
 	} `json:"spec"`
 	Key  *string `json:"key"`
 	Opts *struct {
@@ -187,6 +191,34 @@ func (c *transportCase) last() *transportAnswer {
 		a = a.Answer
 	}
 	return a
+}
+
+// A generated descriptor carries replay by its row's ResendOf, so each case a
+// transport may send carries the same.
+func TestTransportFixtureReplayIsItsRows(t *testing.T) {
+	f, _ := readTransport(t)
+	want := map[string]httpwire.Resend{}
+	table := transportTable(t)
+	for i := range table.Endpoints {
+		want[table.Endpoints[i].Name] = httpwire.ResendOf(&table.Endpoints[i])
+	}
+	for _, c := range f.Cases {
+		if c.Want.Failure == "invalid" {
+			continue
+		}
+		got := httpwire.ResendNever
+		if r := c.Spec.Replay; r != nil {
+			switch {
+			case r.WindowMs != nil && r.Tag == nil:
+				got = httpwire.ResendKey
+			case r.Tag != nil && *r.Tag && r.WindowMs == nil:
+				got = httpwire.ResendTag
+			}
+		}
+		if got != want[c.Spec.Operation] {
+			t.Errorf("%s: the spec is sent again by %s, its row by %s", c.Name, got, want[c.Spec.Operation])
+		}
+	}
 }
 
 // Expected values from docs/concepts/resend.md: a write did nothing only if
