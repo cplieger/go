@@ -151,7 +151,9 @@ type scope struct {
 	// reads none.
 	guardSent map[string][]string
 	p         Principal
-	scheme    string // the Scheme the guard admitted p by, "" on a Public row
+	scheme    string   // the Scheme the guard admitted p by, "" on a Public row
+	sent      *decoded // the request, on a row whose Attempt is asked for
+	built     APIVersion
 	public    bool
 }
 
@@ -211,9 +213,10 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 }
 
 // WithSealer sets s, such as a sealed.KeyFile's Sealer, whose
-// Derive("httpwire/v1") seals list cursors and Seal's handles, so they
-// outlive a restart that loads the same key; s's WithLongestTTL needs no
-// entry for them. Without it, New derives from sealed.NewEphemeral. The
+// Derive("httpwire/v1") seals list cursors and Seal's handles and makes
+// each Attempt, so they outlive a restart that loads the same key; s's WithLongestTTL needs no
+// entry for them. Without it, New derives from sealed.NewEphemeral, and
+// refuses a table with a row that ResendOf answers ResendTag for. The
 // derived sealer holds no previous key, so a cursor or handle sealed before
 // a key rotation no longer opens. A Sealer holding no key, such as a nil
 // KeyFile's or one not yet created, is taken too: docs/concepts/paging.md
