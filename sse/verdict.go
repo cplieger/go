@@ -43,7 +43,7 @@ type Hello struct {
 // Cursor and verdict shape follow Centrifugo's recovery handshake.
 //
 // matched counts the ring entries above the cursor that the connection's
-// scope admits; the reply cap judges that count, while the floor stays
+// scope admits, at least up to one past replyCap; the reply cap judges that count, while the floor stays
 // unfiltered, because an evicted entry may have been in scope.
 func resolve(cur Cursor, present bool, epoch string, floor, head uint64, n, replyCap int, matched func() int) (Verdict, bool) {
 	switch {

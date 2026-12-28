@@ -223,6 +223,8 @@ export function connect(opts: ConnectOptions): Connection {
         headers: requestHeaders(),
         cache: "no-store",
         credentials: "same-origin",
+        // A sign-in page behind a redirect is no stream, and only a 401 says the sign-in is gone.
+        redirect: "error",
         signal: controller.signal,
       });
     } catch {
