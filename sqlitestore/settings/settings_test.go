@@ -40,11 +40,10 @@ func defaultMail() mail {
 	return mail{Port: 587, Retry: retry{Times: 3, Wait: 60}, Headers: map[string]string{"X-App": "notes"}}
 }
 
-func checkMail(m mail) (bad errcode.FieldErrors) {
+func checkMail(f settings.Findings, m mail) {
 	if m.Port < 1 || m.Port > 65535 {
-		bad = append(bad, errcode.Field{Path: "port", Code: errcode.FieldRange})
+		f.Refuse("port", errcode.FieldRange, "port")
 	}
-	return bad
 }
 
 type address struct {
@@ -557,18 +556,53 @@ func TestSet_besideWhatIsWrong(t *testing.T) {
 	}
 }
 
+// The rule is new, and what is stored breaks it: a password goes unencrypted to a mail
+// server in the house.
+func TestSet_findingThatRestsOnTwoFields(t *testing.T) {
+	for name, tt := range map[string]struct {
+		restsOn []string
+		change  func(*mail)
+		refused bool
+	}{
+		"another field":         {[]string{"tls", "host"}, func(m *mail) { m.From = "x" }, false},
+		"one it rests on":       {[]string{"tls", "host"}, func(m *mail) { m.Host = "far.example" }, true},
+		"inside one it names":   {[]string{"tls", "retry"}, func(m *mail) { m.Retry.Times = 9 }, true},
+		"beside one it names":   {[]string{"tls", "retry.wait"}, func(m *mail) { m.Retry.Times = 9 }, false},
+		"a key of a map":        {[]string{"headers[A]"}, func(m *mail) { m.Headers["A"] = "1" }, true},
+		"another key":           {[]string{"headers[A]"}, func(m *mail) { m.Headers["B"] = "1" }, false},
+		"it names nothing":      {nil, func(m *mail) { m.From = "x" }, true},
+		"it names no field":     {[]string{"tls", "hots"}, func(m *mail) { m.From = "x" }, true},
+		"it names none in that": {[]string{"host.name"}, func(m *mail) { m.From = "x" }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t, sealed.NewEphemeral())
+			stored(t, a, `{"host":"near.example","port":25,"tls":false}`)
+			a.mail.Check = func(f settings.Findings, m mail) {
+				if m.TLS != nil && !*m.TLS {
+					f.Refuse("tls", "needs_tls", tt.restsOn...)
+				}
+			}
+			in := settings.Input[mail]{Tag: "T", Value: get(t, a, a.mail).Value}
+			tt.change(&in.Value)
+			_, err := set(t, a, a.mail, alice, in)
+			if bad, _ := errors.AsType[errcode.FieldErrors](err); (len(bad) == 1 && bad[0].Path == "tls") != tt.refused || err != nil != tt.refused {
+				t.Errorf("Set() error = %v, %v, want a refusal: %v", err, bad, tt.refused)
+			}
+		})
+	}
+}
+
 func TestSection_mapOfEntries(t *testing.T) {
 	type profile struct {
 		Memory int               `json:"memory"`
 		Env    map[string]string `json:"env"`
 	}
-	s := &settings.Section[map[string]profile]{Name: "profiles", Check: func(all map[string]profile) (bad errcode.FieldErrors) {
+	s := &settings.Section[map[string]profile]{Name: "profiles", Check: func(f settings.Findings, all map[string]profile) {
 		for name, p := range all {
-			if p.Memory == 0 {
-				bad = append(bad, errcode.Field{Path: "[" + name + "].memory", Code: errcode.FieldRequired})
+			if at := "[" + name + "].memory"; p.Memory == 0 {
+				f.Refuse(at, errcode.FieldRequired, at)
 			}
 		}
-		return bad
 	}}
 	all, err := settings.New("notes", sealed.NewEphemeral(), s)
 	if err != nil {

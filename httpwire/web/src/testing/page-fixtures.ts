@@ -10,7 +10,7 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
       about: "/about",
       app: "/",
     },
-    apiPrefix: "/api/v1",
+    apiPrefix: "/api/one",
     cases: [
       {
         path: "/",
@@ -43,16 +43,16 @@ export const PAGE_FIXTURES: readonly PageFixture[] = [
         params: {},
       },
       {
-        path: "/api/v1",
+        path: "/api/one",
       },
       {
-        path: "/api/v1/",
+        path: "/api/one/",
       },
       {
-        path: "/api/v1/x",
+        path: "/api/one/x",
       },
       {
-        path: "/api/v1x",
+        path: "/api/onex",
         name: "app",
         params: {},
       },

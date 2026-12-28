@@ -16,7 +16,6 @@ No line holds a toast's facts, a push endpoint or part of one, a push service's 
 | --- | --- | --- | --- |
 | `toast.kind.dropped` | error | `kind`, `code` | A raise was dropped, or a fold, digest or cap toast that toast writes itself, once per kind and code. [Codes](#drop-codes) |
 | `toast.call.refused` | error | `call`, `code` | A call could not do all it was asked, once per call and code. [Codes](#refused-calls) |
-| `toast.filter.malformed` | error | `filter`, `code` | `Config.FilterValues` answered a value whose id is off the id pattern, once per filter. The code is `malformed` |
 | `toast.key.unavailable` | error | `code` | The VAPID key pair could not be opened, made or used, at the first failure. The codes are `store`, `seal` and `sender`. `sender` is the guard for a `webpush.New` refusal the check in `New` did not already answer, which the pinned webpush never produces |
 | `toast.key.ready` | info | `key_id` | The key pair opened after a failure |
 | `toast.key.replaced` | warn | `key_id`, `subscriptions` | The stored key pair no longer opened, so toast made a new one and deleted this many subscriptions |
@@ -29,6 +28,7 @@ No line holds a toast's facts, a push endpoint or part of one, a push service's 
 | `toast.calendar.failing` | warn | `code` | The calendar pass, which settles fold windows, the cap's hourly fold and digests once a minute, started failing. The code is `store` |
 | `toast.calendar.working` | info | `duration_seconds` | A calendar pass succeeded again |
 | `toast.store.missing` | error | `toast_id` | The store answered that a toast row the loop had just read does not exist, which is a bug in the store, once |
+| `toast.page.uncounted` | error | | A page said what it showed in an app that never called `PageOpen`, so no toast waits for a page, once |
 | `toast.payload.oversize` | error | `kind` | A push payload stayed over the push library's limit after every cut, or the push service answered `413`, once per kind. Nothing is sent |
 | `toast.send.refused` | error | `code` | The push library refused a message toast built, which is a bug in toast, once per code. The codes are `ttl_invalid`, `topic_invalid` and `urgency_invalid` |
 | `toast.row.undecodable` | error | `kind` | A stored toast row names a kind the table does not declare, once per kind. toast closes the row as expired |
@@ -47,7 +47,6 @@ No line holds a toast's facts, a push endpoint or part of one, a push service's 
 | `unknown_kind` | the table has no such kind, or the call does not take it, such as a fold kind passed to `Raise` |
 | `subject` | the subject is empty, over 128 bytes, or held by an open fold or digest toast |
 | `fact_missing` | a fact the kind declares is missing or of the wrong type |
-| `filter_value` | the filter fact is not a string or an integer on the id pattern |
 | `route` | the route, given or rendered from the kind's template, is not root-relative |
 | `receiver_rule` | the receivers do not match the kind's receiver rule |
 | `bound` | the receiver holds as many toasts as the store allows |
@@ -58,7 +57,6 @@ No line holds a toast's facts, a push endpoint or part of one, a push service's 
 | --- | --- | --- |
 | `close`, `close_prefix` | `locked` | met an open `LockedBoth` toast, which stays open |
 | `close_prefix` | `prefix` | had an empty prefix, or one over 128 bytes, and closed nothing |
-| `drop_filter_value` | `filter` | named a filter the table does not declare, and wrote nothing |
 
 ## Prune codes
 

@@ -3,7 +3,7 @@
     "about": "/about",
     "app": "/"
   },
-  "apiPrefix": "/api/v1",
+  "apiPrefix": "/api/one",
   "cases": [
     {
       "params": {},
@@ -36,17 +36,17 @@
       "name": "app"
     },
     {
-      "path": "/api/v1"
+      "path": "/api/one"
     },
     {
-      "path": "/api/v1/"
+      "path": "/api/one/"
     },
     {
-      "path": "/api/v1/x"
+      "path": "/api/one/x"
     },
     {
       "params": {},
-      "path": "/api/v1x",
+      "path": "/api/onex",
       "name": "app"
     }
   ]
