@@ -48,9 +48,8 @@ func mask(text string) *value {
 	k := processKeys()
 	mac := hmac.New(sha256.New, k.tagKey)
 	mac.Write([]byte(text))
-	b := make([]byte, tagSize+len(text))
-	copy(b, mac.Sum(nil))
-	cipher.NewCTR(k.block, b[:aes.BlockSize]).XORKeyStream(b[tagSize:], []byte(text))
+	b := append(mac.Sum(nil), text...)
+	cipher.NewCTR(k.block, b[:aes.BlockSize]).XORKeyStream(b[tagSize:], b[tagSize:])
 	return &value{b: b}
 }
 
