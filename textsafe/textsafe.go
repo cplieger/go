@@ -84,7 +84,7 @@ func sanitize(s string, policy func(rune) rune, texts []string) string {
 		return strings.Map(policy, s)
 	}
 	known := newSecrets(texts)
-	return known.clean(s, len(s), policy)
+	return known.clean(s, 0, len(s), policy)
 }
 
 // SanitizeSingleLine makes an untrusted string safe for a single-line sink —
@@ -225,12 +225,12 @@ func mapSingleLine(r rune) rune {
 // n and the result is a valid-UTF-8 prefix of s. A non-positive n returns
 // the empty string. It takes secrets out as Sanitize does, and changes nothing else.
 func CapBytes(s string, n int, secrets ...string) string {
-	if len(secrets) > 0 {
-		known := newSecrets(secrets)
-		s = known.clean(s, len(s), nil)
-	}
 	if n <= 0 {
 		return ""
+	}
+	if len(secrets) > 0 {
+		known := newSecrets(secrets)
+		s, _ = known.head(s, n, nil)
 	}
 	if len(s) <= n {
 		return s
@@ -252,12 +252,12 @@ func CapBytes(s string, n int, secrets ...string) string {
 // combining mark, which is this package's documented Unicode non-goal. It takes
 // secrets out as Sanitize does, and changes nothing else.
 func CapBytesTail(s string, n int, secrets ...string) string {
-	if len(secrets) > 0 {
-		known := newSecrets(secrets)
-		s = known.clean(s, len(s), nil)
-	}
 	if n <= 0 {
 		return ""
+	}
+	if len(secrets) > 0 {
+		known := newSecrets(secrets)
+		s = known.tail(s, n, nil)
 	}
 	if len(s) <= n {
 		return s

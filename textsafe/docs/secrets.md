@@ -7,14 +7,16 @@ reason, cut := textsafe.SanitizeSingleLineCapped(body, maxReasonBytes, "...", ap
 slog.Warn("upstream refused", "reason", reason, "reason_truncated", cut)
 ```
 
-`Sanitize`, `SanitizeSingleLine`, their `Capped` and `Bounded` forms, `CapBytes`, `CapBytesTail`, `SanitizeError`, `NewBudget` and `NewSingleLineBudget` all take them. Without a secret they do what they did before, at the same cost.
+`Sanitize`, `SanitizeSingleLine`, their `Capped` and `Bounded` forms, `CapBytes`, `CapBytesTail`, `SanitizeError`, `NewBudget`, `NewSingleLineBudget` and `Untrusted.SingleLine` all take them. Without a secret nothing is searched.
+
+The other forms of an `Untrusted` take none, since an interface fixes how they are called. For a text that can quote your key, use `Sanitize(u.Raw(), apiKey)` in their place. `Raw` and `BearerCredential` give back the exact bytes, which is what they are for.
 
 ## What is found
 
 - **A secret as it is**, also where two secrets overlap. A run of them becomes one `[redacted]`.
 - **A secret as JSON or a URL writes it**, such as `a\"b`, `a\u0022b` or `a%22b` for `a"b`, and `a+b` for `a b`. Writers differ in what they escape, so each character may stand in any of its forms.
-- **A secret that cleaning puts together or changes.** A key with a line break in it stands with a space in a text that was cleaned before, and a key with a space can come from two lines.
-- **A secret that crosses the cap.** The capped functions look past the cap for the end of a secret that begins before it. They still read no more than the cap and the length of the longest secret in its longest form.
+- **A secret that cleaning puts together or changes.** A key with a line break in it stands with a space in a text that was cleaned before, also where that text was escaped afterwards, and a key with a space can come from two lines.
+- **A secret that crosses the cap.** The capped functions look past the cap for the end of a secret that begins before it. They still read no more than the cap and the length of the longest secret in its longest form. Where `...` would complete a secret, the text ends without it.
 - **What `[redacted]` and the letters beside it spell.** For a secret that is part of the word `[redacted]` itself, `***` stands in its place.
 
 ## What is not found

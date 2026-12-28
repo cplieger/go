@@ -2,7 +2,9 @@ package textsafe_test
 
 import (
 	"math"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/textsafe/v2"
@@ -39,6 +41,7 @@ func TestSecretsLeaveTheText(t *testing.T) {
 		// A cut leaves no part of a secret before the marker.
 		{"cut through a redacted secret", "id SECRETVALUE tail text", 10, "...", []string{"SECRETVALUE"}, "id [red...", true},
 		{"a secret that begins at the last byte", "0123456789SECRETVALUE", 11, "...", []string{"SECRETVALUE"}, "01234567...", true},
+		{"a secret that the marker would complete", "alpha/rest", 8, "...", []string{"alpha..."}, "alpha/re", true},
 		{"a secret behind the cut", "0123456789 SECRETVALUE", 8, "...", []string{"SECRETVALUE"}, "01234...", true},
 
 		// Writers differ in what they escape, and each form counts.
@@ -48,6 +51,9 @@ func TestSecretsLeaveTheText(t *testing.T) {
 		{"a rune of two escapes", `x \ud83d\uDE00k y`, 100, "...", []string{"😀k"}, "x [redacted] y", false},
 		{"a backslash that stands for itself", `x a\b y`, 100, "...", []string{`a\b`}, "x [redacted] y", false},
 		{"a text cleaned before", "x -----BEGIN KEY----- y", 100, "...", []string{"-----BEGIN\nKEY-----"}, "x [redacted] y", false},
+		{"a text cleaned and then escaped", "x?k=alpha%20beta y", 100, "...", []string{"alpha\nbeta"}, "x?k=[redacted] y", false},
+		{"a text cleaned and then written as a query", "x?k=alpha+beta y", 100, "...", []string{"alpha\nbeta"}, "x?k=[redacted] y", false},
+		{"an invalid byte that became an escape", `x a\ufffdb y`, 100, "...", []string{"a\xffb"}, "x [redacted] y", false},
 		{"no secret, but its escapes", `x a%22 y`, 100, "...", []string{`a"b`}, `x a%22 y`, false},
 
 		// What the mark and its neighbours spell goes as well, and the mark is none of them.
@@ -88,6 +94,60 @@ func TestSecretsLeaveTheText(t *testing.T) {
 					tt.in, tt.n, tt.marker, tt.secrets, got, cut, tt.want, tt.wantCut)
 			}
 		})
+	}
+}
+
+func TestCapBytesWithSecrets(t *testing.T) {
+	long := strings.Repeat("x", 1<<20)
+	tests := map[string]struct {
+		in         string
+		n          int
+		head, tail string
+	}{
+		"nothing is kept":        {in: "KEY", n: 0},
+		"a negative cap":         {in: "KEY", n: -1},
+		"the whole text":         {in: "aKEYb", n: 20, head: "a[redacted]b", tail: "a[redacted]b"},
+		"a key across the cut":   {in: "aaKEYbb", n: 3, head: "aa[", tail: "]bb"},
+		"a key behind the cut":   {in: "aaaaKEYbbbb", n: 4, head: "aaaa", tail: "bbbb"},
+		"a long text behind it":  {in: "aaKEY" + long + "KEYbb", n: 3, head: "aa[", tail: "]bb"},
+		"an escaped key":         {in: "aa%4b%45%59bb", n: 3, head: "aa[", tail: "]bb"},
+		"a rune across the edge": {in: "éKEYé", n: 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := textsafe.CapBytes(tt.in, tt.n, "KEY"); got != tt.head {
+				t.Errorf("CapBytes = %q, want %q", got, tt.head)
+			}
+			if got := textsafe.CapBytesTail(tt.in, tt.n, "KEY"); got != tt.tail {
+				t.Errorf("CapBytesTail = %q, want %q", got, tt.tail)
+			}
+		})
+	}
+}
+
+// A cap bounds the work: what lies far behind it is never read.
+func TestCappedWithSecrets_readsNoFurtherThanItMust(t *testing.T) {
+	long := strings.Repeat("x%", 16<<20)
+	for name, call := range map[string]func(){
+		"CapBytes":        func() { textsafe.CapBytes(long, 10, "KEY") },
+		"CapBytesTail":    func() { textsafe.CapBytesTail(long, 10, "KEY") },
+		"SanitizeBounded": func() { textsafe.SanitizeBounded(long, 10, "KEY") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			call()
+			runtime.ReadMemStats(&after)
+			if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+				t.Errorf("%d bytes allocated for a cap of 10", got)
+			}
+		})
+	}
+}
+
+func TestUntrustedSingleLine_secrets(t *testing.T) {
+	if got, want := textsafe.NewUntrusted("auth\nKEY").SingleLine("KEY"), "auth [redacted]"; got != want {
+		t.Errorf("SingleLine = %q, want %q", got, want)
 	}
 }
 

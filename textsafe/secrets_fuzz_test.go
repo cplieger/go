@@ -26,20 +26,21 @@ func FuzzSecrets(f *testing.F) {
 		if secret == "" || len(secret) > 200 || len(before)+len(after) > 2000 {
 			return
 		}
-		quoted, err := json.Marshal(secret)
-		if err != nil {
-			t.Fatal(err)
-		}
-		inJSON := string(quoted[1 : len(quoted)-1])
-		forms := []string{secret, textsafe.SanitizeSingleLine(secret)}
-		if utf8.ValidString(secret) {
-			forms = append(forms, inJSON, url.QueryEscape(secret), url.PathEscape(secret))
+		cleaned := textsafe.SanitizeSingleLine(secret)
+		forms := []string{secret, cleaned}
+		for _, s := range forms {
+			quoted, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			forms = append(forms, string(quoted[1:len(quoted)-1]), url.QueryEscape(s), url.PathEscape(s))
 		}
 		for _, form := range forms {
 			text := before + form + after
 			capped, cut := textsafe.SanitizeSingleLineCapped(text, n, "", secret)
-			if len(capped) > max(n, 0) {
-				t.Fatalf("%q is longer than %d", capped, n)
+			marked, _ := textsafe.SanitizeSingleLineCapped(text, n, "...", secret)
+			if len(capped) > max(n, 0) || len(marked) > max(n, 0) {
+				t.Fatalf("%q or %q is longer than %d", capped, marked, n)
 			}
 			whole := textsafe.SanitizeSingleLine(text, secret)
 			if !cut && capped != whole {
@@ -47,7 +48,7 @@ func FuzzSecrets(f *testing.F) {
 			}
 			assertSafeLine(t, whole)
 			for name, out := range map[string]string{
-				"Sanitize": textsafe.Sanitize(text, secret), "SanitizeSingleLine": whole, "SanitizeSingleLineCapped": capped,
+				"Sanitize": textsafe.Sanitize(text, secret), "SanitizeSingleLine": whole, "SanitizeSingleLineCapped": capped, "marked": marked,
 				"CapBytes": textsafe.CapBytes(text, n, secret), "CapBytesTail": textsafe.CapBytesTail(text, n, secret),
 			} {
 				for _, form := range forms {
