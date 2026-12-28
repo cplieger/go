@@ -496,7 +496,7 @@ func TestOpenKeyFile(t *testing.T) {
 }
 
 // TestOpenKeyFileMissing checks that an open never creates a key file (the
-// OpenKeyFile godoc): no directory, no EnsurePrivateDir call, no lock file
+// OpenKeyFile godoc): no directory, no OpenPrivateDir call, no lock file
 // and no lease, also for a key file removed before its read in the
 // directory OpenKeyFile checked; a done ctx does not fail it. A key
 // directory removed, or its parent replaced by a file, after the first
@@ -514,7 +514,7 @@ func TestOpenKeyFileMissing(t *testing.T) {
 		before := made
 		f, err := OpenKeyFile(ctx, path)
 		if made != before {
-			t.Errorf("OpenKeyFile called EnsurePrivateDir %d times", made-before)
+			t.Errorf("OpenKeyFile called OpenPrivateDir %d times", made-before)
 		}
 		return f, err
 	}
@@ -605,7 +605,7 @@ func TestOpenKeyFileMissing(t *testing.T) {
 				before := made
 				checkErr(t, open(t.Context(), path), dir, []error{ErrKeyFileChanged, tc.is}, []error{ErrUnsafeKeyFile})
 				if made != before {
-					t.Errorf("the open called EnsurePrivateDir %d times", made-before)
+					t.Errorf("the open called OpenPrivateDir %d times", made-before)
 				}
 				if _, err := os.Lstat(dir); !errors.Is(err, tc.is) {
 					t.Errorf("Lstat(the directory) = %v; want it not made again", err)
@@ -1062,7 +1062,7 @@ func TestLease(t *testing.T) {
 func checkClosedWrites(t *testing.T, f *KeyFile) {
 	t.Helper()
 	stubOpenPrivateDir(t, func(dir string) (*os.Root, *filesafe.Reach, error) {
-		t.Errorf("a closed KeyFile's Create called EnsurePrivateDir(%s)", dir)
+		t.Errorf("a closed KeyFile's Create called OpenPrivateDir(%s)", dir)
 		return nil, nil, nil
 	})
 	for name, write := range map[string]func(context.Context) error{"Create": f.Create, "rotate": f.rotate, "retire": f.retire} {

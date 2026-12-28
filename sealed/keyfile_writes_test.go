@@ -2427,13 +2427,13 @@ func TestCloseDuringWrite(t *testing.T) {
 	}
 }
 
-// parentNotSynced is EnsurePrivateDir's answer when dir's parent could not
+// parentNotSynced is OpenPrivateDir's answer when dir's parent could not
 // be fsynced, dir left in place.
 func parentNotSynced(dir string) error {
 	return fmt.Errorf("%w: %s: %w", filesafe.ErrParentNotSynced, dir, syscall.EIO)
 }
 
-// parentUnreadable is EnsurePrivateDir's answer when dir's parent can be
+// parentUnreadable is OpenPrivateDir's answer when dir's parent can be
 // traversed but not read, so no sync can open it.
 func parentUnreadable(dir string) error {
 	parent := filepath.Dir(dir)
@@ -2524,7 +2524,7 @@ func TestCreateDirNotDurable(t *testing.T) {
 		f := written(t, path)
 		w := statePath(t, path)
 		stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
-			t.Errorf("the retry called EnsurePrivateDir(%s)", d)
+			t.Errorf("the retry called OpenPrivateDir(%s)", d)
 			return nil, nil, parentNotSynced(d)
 		})
 		if err := f.Create(t.Context()); err != nil {
@@ -2572,7 +2572,7 @@ func TestCreateDirNotDurable(t *testing.T) {
 		retrying := true
 		stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
 			if retrying {
-				t.Errorf("the retry called EnsurePrivateDir(%s)", d)
+				t.Errorf("the retry called OpenPrivateDir(%s)", d)
 			}
 			return filesafe.OpenPrivateDir(d)
 		})

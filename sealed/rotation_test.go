@@ -291,6 +291,23 @@ func TestRotationDirSwapped(t *testing.T) {
 	checkEmptyDir(t, elsewhere)
 }
 
+// TestRotationDirMadeLogsItsReach checks the one line about a rotation
+// directory that a run makes on a disk that keeps no modes.
+func TestRotationDirMadeLogsItsReach(t *testing.T) {
+	rec, opt := newRecorder()
+	f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"), opt)
+	unproven := &filesafe.Reach{Kind: filesafe.ReachUnproven}
+	stubOpenPrivateDirInRoot(t, func(root *os.Root, name string) (*os.Root, *filesafe.Reach, error) {
+		made, _, err := filesafe.OpenPrivateDirInRoot(root, name)
+		return made, unproven, err
+	})
+	before := len(rec.got())
+	openRotation(t, f)
+	if got, want := rec.got()[before:], []string{reachLine("rotation_dir", unproven)}; !slices.Equal(got, want) {
+		t.Errorf("lines\n%q\nwant\n%q", got, want)
+	}
+}
+
 // TestRotationDirNotDurable checks that a rotation directory made with its
 // parent not synced (filesafe.ErrParentNotSynced, the directory left in
 // place) answers ErrNotDurable, and a run again uses the directory.

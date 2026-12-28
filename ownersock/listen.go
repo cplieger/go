@@ -79,7 +79,7 @@ var (
 )
 
 // Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
-// removes it unless another server has taken its place. filesafe.EnsurePrivateDir creates the directory at 0700 or
+// removes it unless another server has taken its place. filesafe.OpenPrivateDir creates the directory at 0700 or
 // judges it, and filesafe.Trust{}.CheckCustody refuses it if anyone but root
 // and the server's user can modify it or a directory above. On a path over
 // 107 bytes, not absolute or not clean, it fails before touching the
