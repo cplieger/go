@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire/internal/field"
+	"github.com/cplieger/go/slogx"
 )
 
 const (
@@ -71,7 +72,8 @@ type wireWriter struct {
 	r        *http.Request
 	ep       *Endpoint
 	body     *cappedBody
-	log      func(msg string)
+	log      func(msg string, args ...any)
+	ends     []func() // what a guard and a hold wait to do (onEnd)
 	version  string
 	link     string // added at the final status, never set
 	id       string
@@ -95,6 +97,7 @@ type wireWriter struct {
 	past     bool // a write went past the declared length
 	broken   bool // a write beneath failed
 	taken    bool // a Socket row's library has the connection, or answered itself
+	running  bool // a producer or a socket's function has not returned
 	// replacing is set while replace writes the replacement, the writer's
 	// own answer, which no mark fails.
 	replacing bool
@@ -317,6 +320,10 @@ func (w *wireWriter) send() {
 	if w.code != "" {
 		logCode(w.in, w.code)
 	}
+	// Behind the auditor's record, whose context a guard may end here.
+	if !w.running {
+		w.free()
+	}
 	h := w.w.Header()
 	if w.committed != nil {
 		clear(h)
@@ -340,6 +347,45 @@ func (w *wireWriter) send() {
 	dropTrailers(h)
 	takeMark(h)
 	w.w.WriteHeader(w.status)
+}
+
+// onEnd has f run once the row's handler has returned, or the request ended
+// without it, in front of the bytes that make the answer whole: a caller that
+// has it and asks again at once finds its place free.
+func (w *wireWriter) onEnd(fs ...func()) {
+	for _, f := range fs {
+		if f != nil {
+			w.ends = append(w.ends, f)
+		}
+	}
+}
+
+// returnedFrom runs as a producer or a socket's function returns or panics. An
+// answer that has not started is still to be judged, and send runs the ends in
+// front of it.
+func (w *wireWriter) returnedFrom() {
+	w.running = false
+	if w.sent {
+		w.free()
+	}
+}
+
+// free runs what onEnd was given, the last first. A panic in one is logged and
+// changes neither the next nor the answer.
+func (w *wireWriter) free() {
+	for len(w.ends) > 0 {
+		last := len(w.ends) - 1
+		f := w.ends[last]
+		w.ends = w.ends[:last]
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					w.log("httpwire: what a guard or a hold does at the end of a call panicked", logArgs(slogx.PanicAttrs(v))...)
+				}
+			}()
+			f()
+		}()
+	}
 }
 
 // closesAfter reports whether httpwire puts Connection: close on the

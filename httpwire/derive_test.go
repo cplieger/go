@@ -119,6 +119,9 @@ func guardCodes(a httpwire.Access) []errcode.Code {
 		return nil
 	case httpwire.Session:
 		codes = []errcode.Code{"auth_required"}
+		if a.Scope != "" {
+			codes = append(codes, "auth_forbidden")
+		}
 	case httpwire.Key, httpwire.Scoped:
 		codes = []errcode.Code{"auth_required", "auth_forbidden"}
 	}
@@ -836,7 +839,6 @@ func TestDeriveRefusesAccess(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"zero class":               {with("jobs.list", httpwire.Access{}), []string{`row "jobs.list"`, "Class"}},
 		"scope on public":          {with("auth.sso", httpwire.Access{Class: httpwire.Public, Scope: "read"}), []string{`row "auth.sso"`, "Scope"}},
-		"scope on session":         {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read"}), []string{`row "jobs.list"`, "Scope"}},
 		"the class after Scoped":   {with("jobs.list", httpwire.Access{Class: httpwire.Scoped + 1}), []string{`row "jobs.list"`, "not Public, Session, Key or Scoped"}},
 		"scoped with no scope":     {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}}), []string{`row "jobs.start"`, "Scope"}},
 		"scope outside grammar":    {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "Read All"}), []string{`row "jobs.start"`, "Scope"}},
@@ -856,6 +858,7 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 	tb.Schemes = append(tb.Schemes, keyScheme)
 	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1/any", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}})(tb)
 	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2/scope", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read"}})(tb)
+	addRow(httpwire.Endpoint{Name: "session.scope", Method: http.MethodGet, Path: "/s/scope", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read"}})(tb)
 	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p/scope", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}})(tb)
 	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s/step", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: httpwire.RecentStepUp}})(tb)
 	addRow(httpwire.Endpoint{Name: "keys.rotate", Method: http.MethodPost, Path: "/kr/rotate", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}})(tb)
@@ -863,6 +866,23 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read"}
 	if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
 		t.Errorf("Derive = %v, want nil", err)
+	}
+}
+
+// A guard that stops at a scope it does not know stops at an event's too.
+func TestDeriveAsksTheGuardForReaders(t *testing.T) {
+	tb := fixtureTable(t)
+	readers := httpwire.Access{Class: httpwire.Scoped, Scope: "raed"}
+	row(tb, "live.stream").Events[0].Readers = readers
+	asked := 0
+	_, err := httpwire.Derive(described(tb), func(a httpwire.Access) []errcode.Code {
+		if reflect.DeepEqual(a, readers) {
+			asked++
+		}
+		return guardCodes(a)
+	})
+	if err != nil || asked != 1 {
+		t.Errorf("the guard was asked %d times for the readers of an event, and Derive = %v; want once, and nil", asked, err)
 	}
 }
 

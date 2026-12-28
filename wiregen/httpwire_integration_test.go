@@ -485,7 +485,7 @@ func TestReferenceServes(t *testing.T) {
 	}
 	doc, _ := os.ReadFile(docPath)
 	page, _ := os.ReadFile(pagePath)
-	api, err := httpwire.New(tbl(), hostBindings(), httpwire.WithSchema(doc), httpwire.WithReference(page))
+	api, err := httpwire.New(tbl(), hostBindings(), httpwire.WithSchema(doc), httpwire.WithReference(page), anyHold())
 	if err != nil {
 		t.Fatalf("New with the generated document and page: %v", err)
 	}

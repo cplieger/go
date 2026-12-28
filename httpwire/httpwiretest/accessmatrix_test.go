@@ -191,6 +191,7 @@ func matrixOptions(t testing.TB) []httpwire.Option {
 	return []httpwire.Option{
 		httpwire.WithSchema(doc), httpwire.WithCursorOwner(func(p httpwire.Principal) string { return p.Credential() }),
 		httpwire.WithKeyRate(l),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 	}
 }
 
@@ -320,9 +321,24 @@ func TestAccessMatrixServesTheCheckOfASave(t *testing.T) {
 	}
 }
 
-type countingMatrixGuard struct{ matrixGuard }
+// countingMatrixGuard has one place, and gives it back at the end of a call.
+type countingMatrixGuard struct {
+	taken *atomic.Int32
+	matrixGuard
+}
 
 func (countingMatrixGuard) CountsHolds() {}
+
+func (g countingMatrixGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	if !holds {
+		return g.matrixGuard.Admit(r, row, a, holds)
+	}
+	if g.taken.Add(1) > 1 {
+		g.taken.Add(-1)
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: httpwire.CodeHeldLimit, Message: "too many"}, "")
+	}
+	return g.matrixGuard.Admit(r, row, a, holds).OnEnd(func() { g.taken.Add(-1) })
+}
 
 func TestAccessMatrixServesASocketAndItsCheck(t *testing.T) {
 	tb := matrixTable(t)
@@ -331,7 +347,7 @@ func TestAccessMatrixServesASocketAndItsCheck(t *testing.T) {
 	g := newMatrixGuard()
 	g.want["screens.open"] = g.want["me.get"] // the guard hears this name for the check too
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
+		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{&atomic.Int32{}, g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
 	})
 	if len(r.failures) != 0 {
 		t.Errorf("AccessMatrix failed a table with a socket: %q", r.failures)
@@ -960,8 +976,8 @@ func TestAccessMatrixKeepsTheRefusalAuditor(t *testing.T) {
 			r := record(t, func(rt testing.TB) {
 				httpwiretest.AccessMatrix(rt, described(tb), g, cells, matrixExpect, append(matrixOptions(t), hold)...)
 			})
-			// The hold refuses both sessions on items.get after the guard
-			// admitted them, which the matrix does not fail: one call per
+			// The hold refuses both sessions on items.get and on the stream after
+			// the guard admitted them, which the matrix does not fail: one call per
 			// cell, naming the row and the session principal. With a
 			// PersonGuard, its step-up of the recent session on
 			// security.edit is the guard's own: the matrix fails it, as
@@ -972,9 +988,10 @@ func TestAccessMatrixKeepsTheRefusalAuditor(t *testing.T) {
 			if person && (len(r.failures) != 1 || !r.failed(`"security.edit"`, "the stepped-up session", "Person refused it", string(codeRecentRequired))) {
 				t.Errorf("matrix failures %q, want only the step-up of security.edit", r.failures)
 			}
-			call := "items.get " + string(codeForbidden) + " " + strconv.Itoa(int(httpwire.ShapeSession))
-			if !slices.Equal(codes, []string{call, call}) {
-				t.Errorf("Refused was handed %q, want %q twice", codes, call)
+			said := " " + string(codeForbidden) + " " + strconv.Itoa(int(httpwire.ShapeSession))
+			call, stream := "items.get"+said, "live.stream"+said
+			if !slices.Equal(codes, []string{call, call, stream, stream}) {
+				t.Errorf("Refused was handed %q, want %q and %q twice", codes, call, stream)
 			}
 		})
 	}

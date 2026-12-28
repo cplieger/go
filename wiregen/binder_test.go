@@ -124,6 +124,7 @@ func (p *product) options(t *testing.T) []httpwire.Option {
 		httpwire.WithSealer(sealed.New([32]byte{1})),
 		httpwire.WithKeyRate(l),
 		httpwire.WithFeed(binderFeed{}),
+		anyHold(),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: p.store}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
@@ -239,7 +240,7 @@ func TestTablesGenerateApart(t *testing.T) {
 		}
 	})
 	t.Run("the host document starts its table", func(t *testing.T) {
-		if _, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(host)); err != nil {
+		if _, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(host), anyHold()); err != nil {
 			t.Errorf("New(host table, host document): %v", err)
 		}
 	})

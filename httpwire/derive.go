@@ -1101,8 +1101,8 @@ func scopeProblem(a Access) string {
 		return ""
 	case !isCode(a.Scope):
 		return fmt.Sprintf("Scope %q is not in the code grammar", a.Scope)
-	case a.Class == Public || a.Class == Session && !a.PersonOnly:
-		return "a Scope is set only on a Key, Scoped or PersonOnly Session row"
+	case a.Class == Public:
+		return "a Scope is refused on a Public row"
 	}
 	return ""
 }
@@ -1234,13 +1234,20 @@ func (c *tableChecker) event(e *Event, ev string) {
 	default:
 		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
 	}
-	if len(e.Readers.Schemes) > 0 {
-		c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)
+	if reflect.ValueOf(e.Readers).IsZero() {
+		return
 	}
-	if !reflect.ValueOf(e.Readers).IsZero() {
-		for _, p := range accessProblems(e.Readers) {
-			c.fail("%s: Readers: %s", ev, p)
-		}
+	problems := accessProblems(e.Readers)
+	if len(e.Readers.Schemes) > 0 {
+		problems = append(problems, "Schemes are set only on a row's Access, which admits the stream")
+	}
+	for _, p := range problems {
+		c.fail("%s: Readers: %s", ev, p)
+	}
+	if len(problems) == 0 && c.guard != nil {
+		// No refusal follows from Readers. A guard that stops at a scope it does
+		// not know stops here as it does at a row's.
+		c.guard(cloneAccess(e.Readers))
 	}
 }
 

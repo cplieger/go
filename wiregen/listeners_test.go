@@ -32,10 +32,15 @@ func opsBindings() []httpwire.Binding {
 	}
 }
 
+// anyHold has a place for everybody, which a table with a stream asks for.
+func anyHold() httpwire.Option {
+	return httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil })
+}
+
 // startAPI starts tbl on doc, its generated document.
 func startAPI(t *testing.T, tbl *httpwire.Table, bs []httpwire.Binding, doc []byte) *httpwire.API {
 	t.Helper()
-	api, err := httpwire.New(tbl, bs, httpwire.WithSchema(doc))
+	api, err := httpwire.New(tbl, bs, httpwire.WithSchema(doc), anyHold())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

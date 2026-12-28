@@ -5,12 +5,23 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 	"github.com/cplieger/go/httpwire/jsonshape"
 )
+
+// endUnserved ends v, an Admission no binder gets.
+func endUnserved(v any) {
+	adm, _ := v.(Admission)
+	for _, f := range slices.Backward(adm.ends) {
+		if f != nil {
+			f()
+		}
+	}
+}
 
 func init() {
 	wirelink.Inspect = func(v any) wirelink.Built {
@@ -71,6 +82,7 @@ func init() {
 		adm, _ := v.(Admission)
 		return adm.p, adm.refusal == nil
 	}
+	wirelink.End = endUnserved
 	wirelink.Script = func(v any, h http.Handler, rows ...string) {
 		a, _ := v.(*API)
 		if a.scripts == nil {

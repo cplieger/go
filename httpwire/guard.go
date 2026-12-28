@@ -3,6 +3,7 @@ package httpwire
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/cplieger/go/errcode"
 )
@@ -15,14 +16,18 @@ type Guard interface {
 	// Held, Stream or Socket row, which run only under a non-nil admission
 	// context that ends with the credential. There Admit may also refuse with
 	// held_limit, which Codes does not name. A Socket's check asks under the
-	// Socket's own name, and counts as held while it runs.
+	// Socket's own name, and counts as held while it runs. A row that names a
+	// Scope, of whatever Class, admits only who holds it: that is Admit's to
+	// refuse.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
 	// Access; on a row listing PersonActions it is also asked for a Session
 	// Access of each RecentAuth form, which PersonGuard.Person may ask.
 	// Each code must be PreLookup in the catalog, and neither
 	// internal_error nor one of httpwire's own but person_required and
-	// accounts_unavailable.
+	// accounts_unavailable. Derive also asks it for an event's Readers, which
+	// name no Schemes, and drops the answer: a guard that knows the app's
+	// scopes panics on one that is none of them.
 	Codes(a Access) []errcode.Code
 }
 
@@ -34,8 +39,9 @@ type ShapeGuard interface {
 }
 
 // HoldGuard is a Guard whose Admit counts what is held, by session or key, and
-// refuses with held_limit past its cap. A Held or Socket row then needs no
-// WithHold, which stays for a cap over all callers.
+// refuses with held_limit past its cap. A Held, Stream or Socket row then needs
+// no WithHold, which stays for a cap over all callers and for a Public row,
+// whose caller no guard knows.
 type HoldGuard interface {
 	Guard
 	CountsHolds()
@@ -49,10 +55,10 @@ func counts(g Guard, ep *Endpoint) bool {
 }
 
 func heldKind(ep *Endpoint) string {
-	if ep.Kind == Socket {
-		return kindNames[Socket]
+	if ep.Held {
+		return "Held"
 	}
-	return "Held"
+	return kindNames[ep.Kind]
 }
 
 // PersonGuard is the optional part of a Guard that decides an action a row
@@ -157,6 +163,7 @@ func (p Principal) Ext() any { return p.ext }
 // internal_not_run.
 type Admission struct {
 	ctx       context.Context
+	ends      []func()
 	refusal   *Error
 	scheme    string
 	challenge string
@@ -172,6 +179,18 @@ type Admission struct {
 // scheme its Access names.
 func Admitted(ctx context.Context, p Principal, scheme string) Admission {
 	return Admission{ctx: ctx, p: p, scheme: scheme}
+}
+
+// OnEnd is a with f to run once when the call it decides has ended, whatever
+// ended it: a refusal after it and a panic too. The row's handler has returned
+// then, a Keyed row's answer is settled, and neither has an answer of a known
+// length gone out whole nor a Socket's connection closed, so a caller that asks
+// again at once finds free what f frees. A panic in f is logged, and the answer
+// stands. A guard around another adds its f to the other's: all run, the last
+// first.
+func (a Admission) OnEnd(f func()) Admission {
+	a.ends = append(slices.Clip(a.ends), f)
+	return a
 }
 
 // Refuse answers e for p, with challenge as WWW-Authenticate; e's code must

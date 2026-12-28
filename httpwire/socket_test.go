@@ -43,6 +43,7 @@ type (
 		out      atomic.Pointer[context.CancelCauseFunc]
 		held     atomic.Int32
 		released atomic.Int32
+		ended    atomic.Int32
 		full     atomic.Bool
 		ungated  bool
 	}
@@ -58,7 +59,7 @@ func (s *screens) Admit(r *http.Request, row string, a httpwire.Access, holds bo
 	}
 	ctx, end := context.WithCancelCause(r.Context())
 	s.out.Store(&end)
-	return httpwire.Admitted(ctx, httpwire.SessionPrincipal("s:a", hintA, nil), "session")
+	return httpwire.Admitted(ctx, httpwire.SessionPrincipal("s:a", hintA, nil), "session").OnEnd(func() { s.ended.Add(1) })
 }
 
 func (countingScreens) CountsHolds() {}
@@ -404,14 +405,11 @@ func TestHowASocketsFunctionEnds(t *testing.T) {
 					t.Errorf("read %q and %v from a connection that nobody serves, want its end", b, err)
 				}
 			}
-			for range 1000 { // the connection closes a moment before the place is free
-				if s.released.Load() == 1 {
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
+			if err := s.api.Shutdown(t.Context()); err != nil { // it waits for the function's end
+				t.Fatal(err)
 			}
-			if s.held.Load() != 1 || s.released.Load() != 1 {
-				t.Errorf("%d places taken and %d given back, want one of each", s.held.Load(), s.released.Load())
+			if s.held.Load() != 1 || s.released.Load() != 1 || s.ended.Load() != 1 {
+				t.Errorf("%d places taken, %d given back and %d ends for the guard, want one of each", s.held.Load(), s.released.Load(), s.ended.Load())
 			}
 			if tc.log != "" && !strings.Contains(strings.Join(s.log.all(), "\n"), tc.log) {
 				t.Errorf("the log says %s, want %q", strings.Join(s.log.all(), "\n"), tc.log)
@@ -420,6 +418,32 @@ func TestHowASocketsFunctionEnds(t *testing.T) {
 				t.Errorf("the log says %s, want nothing", strings.Join(s.log.all(), "\n"))
 			}
 		})
+	}
+}
+
+// A socket keeps its place until its function has returned, however long after
+// the page is gone.
+func TestASocketKeepsItsPlaceWhileItsFunctionRuns(t *testing.T) {
+	s := newScreens(t, screensAlone)
+	gone, back := make(chan struct{}), make(chan struct{})
+	s.serve = func(w http.ResponseWriter, _ *http.Request) {
+		c, _ := take(t, w)
+		_, _ = c.Read(make([]byte, 1))
+		close(gone)
+		<-back
+	}
+	c := s.dial(t, "/api/screens/a/open"+ownAccount, "Cookie", "sid=a")
+	_ = c.Close()
+	<-gone
+	if e, r := s.ended.Load(), s.released.Load(); e != 0 || r != 0 {
+		t.Errorf("%d ends and %d places given back while the function runs, want none", e, r)
+	}
+	close(back)
+	if err := s.api.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if e, r := s.ended.Load(), s.released.Load(); e != 1 || r != 1 {
+		t.Errorf("%d ends and %d places given back, want one of each", e, r)
 	}
 }
 

@@ -76,13 +76,15 @@ func WithKeyRate(l KeyLimiter) Option {
 	return func(o *options) { o.keyRate, o.keyRateSet = l, true }
 }
 
-// WithHold sets the hold a Held row runs under, called once for each request
+// WithHold sets the hold a row that is held runs under (Held, a Stream, a Socket
+// and its check), called once for each request
 // that reaches it, after admission, Account-Expect and the key rate and
 // before the wire version check, with a bodiless copy of the request. Its
 // refusal must leave the app's state and the caller's retry eligibility
 // unchanged. docs/binder.md "The order on every row" step 5 says which
 // codes it may use and when a non-nil release runs. New requires it for a
-// Held row.
+// Held, Stream or Socket row unless the guard counts (HoldGuard), which it
+// cannot for a Public one.
 func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }

@@ -142,6 +142,7 @@ func (a *API) runSocket(aw *wireWriter, r *http.Request, b *Binding, d *decoded)
 	defer done()
 	s := &socketWriter{w: aw.w}
 	defer s.end(a, aw)
+	aw.running = true
 	b.take(s, r.WithContext(ctx), d)
 }
 
@@ -176,10 +177,13 @@ func (s *socketWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // answers as any that failed.
 func (s *socketWriter) end(a *API, aw *wireWriter) {
 	v := recover()
+	aw.running, aw.taken = false, s.conn != nil || s.wrote
+	if aw.taken {
+		aw.free()
+	}
 	if s.conn != nil {
 		_ = s.conn.Close()
 	}
-	aw.taken = s.conn != nil || s.wrote
 	switch {
 	case v != nil && (v == http.ErrAbortHandler || !aw.taken):
 		panic(v)

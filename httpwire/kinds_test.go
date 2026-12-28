@@ -276,7 +276,7 @@ func TestStreamWithoutFeed(t *testing.T) {
 	api, err := httpwire.New(described(tb), []httpwire.Binding{httpwire.BindStream("agents.watch", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, stream)
-	}))}, httpwire.WithSchema([]byte(doc)))
+	}))}, httpwire.WithSchema([]byte(doc)), httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }))
 	if err != nil {
 		t.Fatalf("New of a Stream row with events and no Sources: %v", err)
 	}
