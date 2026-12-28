@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/callgate"
@@ -18,6 +20,11 @@ var outcomeNames = map[callgate.Outcome]string{
 
 func ExampleOutcomeOf() {
 	failed := errors.New("the write failed")
+	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:1/", strings.NewReader("x"))
+	resp, refused := httpclient.WitnessSend(nil).RoundTrip(req) // the error proves that nothing left
+	if refused == nil {
+		resp.Body.Close()
+	}
 	for _, c := range []struct {
 		err    error
 		name   string
@@ -27,7 +34,7 @@ func ExampleOutcomeOf() {
 		{name: "refused by the gate", err: &callgate.RefusedError{Code: callgate.CodeHeld}},
 		{name: "a permanent 4xx", err: failed, answer: callgate.Answer{Kind: callgate.OK, Status: 422}},
 		{name: "a proxy's 502", err: failed, answer: callgate.Answer{Kind: callgate.Transient, Status: 502}},
-		{name: "no name resolution", err: failed, answer: callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS}},
+		{name: "a refused connection", err: refused, answer: callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseOf(refused)}},
 		{name: "a timeout", err: failed, answer: callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout}},
 	} {
 		fmt.Printf("%s: %s\n", c.name, outcomeNames[callgate.OutcomeOf(c.err, c.answer)])
@@ -37,7 +44,7 @@ func ExampleOutcomeOf() {
 	// refused by the gate: refused
 	// a permanent 4xx: refused
 	// a proxy's 502: unknown
-	// no name resolution: refused
+	// a refused connection: refused
 	// a timeout: unknown
 }
 

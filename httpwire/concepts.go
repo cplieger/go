@@ -2,6 +2,7 @@ package httpwire
 
 import (
 	"embed"
+	"net/http"
 	"slices"
 )
 
@@ -41,6 +42,9 @@ var concepts = []struct {
 	{id: "paging", title: "Pages", when: func(t *Table) bool { return anyRow(t, func(ep *Endpoint) bool { return ep.List }) }},
 	{id: "idempotency", title: "Idempotency keys", when: func(t *Table) bool { return anyRow(t, func(ep *Endpoint) bool { return ep.Keyed }) }},
 	{id: "if-match", title: "Tags and If-Match", when: func(t *Table) bool { return anyRow(t, func(ep *Endpoint) bool { return ep.IfMatch }) }},
+	{id: "resend", title: "Sending a write again", when: func(t *Table) bool {
+		return anyRow(t, func(ep *Endpoint) bool { return ep.Method != http.MethodGet && ep.Method != http.MethodHead })
+	}},
 	{id: "conditional", title: "Conditional reads", when: func(t *Table) bool {
 		return anyRow(t, func(ep *Endpoint) bool { return ep.Conditional })
 	}},

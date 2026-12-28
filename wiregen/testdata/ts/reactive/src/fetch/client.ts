@@ -674,7 +674,8 @@ export async function clientRequest<T, E extends string>(
   const { result, mayHaveRun } = await sendings<T, E>(cfg, p, decode, generation);
   if (!fresh(generation)) {
     const kept = p.write ? settlement(result) : CANCELLED;
-    return { ...kept, mayHaveRun: mayHaveRun || (p.write && !didNothing(kept)) };
+    // Of a success nobody is told, since it was for the account before.
+    return { ...kept, mayHaveRun: mayHaveRun || (p.write && result.ok) };
   }
   if (p.setsAccount && result.ok) {
     ceremony(generation, accountHintOf(result.headers) ?? "");
@@ -734,7 +735,7 @@ function didNothing(r: Refusal<string>): boolean {
 /**
  * Send `p`, and send it again while the rules of httpwire's "Sending a write again" say so. Answers
  * the last result, and whether any sending of a write that failed may have run.
- * https://github.com/cplieger/go/blob/main/httpwire/docs/concepts/resend.md
+ * https://github.com/cplieger/go/blob/dev/httpwire/docs/concepts/resend.md
  */
 async function sendings<T, E extends string>(
   cfg: Realm,
@@ -768,11 +769,12 @@ async function sendings<T, E extends string>(
     }
     mayHaveRun ||= p.write && !didNothing(result);
     const wait = Math.max(pause, ("retryAfterMs" in result && result.retryAfterMs) || 0);
-    if (!asksAgain(result) || wait >= left() || !fresh(generation)) {
+    if (!asksAgain(result) || wait >= left()) {
       return { result, mayHaveRun };
     }
-    // An answer can come although the page has ended the call.
-    if (p.signal?.aborted !== true) {
+    // An answer can come although the page has ended the call, or another
+    // account has come.
+    if (p.signal?.aborted !== true && fresh(generation)) {
       callHook("onAgain", p.onAgain, { ...result, mayHaveRun });
       await paused(wait, [p.signal, generation.signal]);
     }

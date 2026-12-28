@@ -270,11 +270,6 @@ func (g matrixGuard) Shape(pr httpwire.Principal) httpwire.Shape {
 	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
 }
 
-func (matrixGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession, Scopes: everyScope}, {Principal: httpwire.ShapeSession}}
-}
-func (matrixGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-
 func newMatrixGuard() matrixGuard {
 	want := map[string][]errcode.Code{}
 	for name, cells := range matrixWant {

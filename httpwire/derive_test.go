@@ -882,10 +882,6 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 			Name: "files.import", Method: http.MethodPost, Path: "/files/import", RequestTypes: []string{"application/octet-stream"},
 			Response: reflect.TypeFor[job](), Keyed: true,
 		}), []string{`row "files.import"`, "Keyed", "RequestTypes"}},
-		"keyed two schemes": {func(tb *httpwire.Table) {
-			tb.Schemes = append(tb.Schemes, keyScheme)
-			row(tb, "jobs.start").Access.Schemes = []string{"session", "key"}
-		}, []string{`row "jobs.start"`, "Keyed", keyedSchemes}},
 		"keyed client certificate": {keyedOn(httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS}), []string{`row "jobs.start"`, "Keyed", "cookie or header"}},
 		"keyed ambient alone":      {keyedOn(bypassScheme), []string{`row "jobs.start"`, "Keyed", keyedSchemes}},
 		"keyed two ambient": {func(tb *httpwire.Table) {
@@ -898,7 +894,7 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 
 // keyedSchemes is the part of Derive's refusal of a Keyed row's scheme
 // count that names the rule.
-const keyedSchemes = "exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it"
+const keyedSchemes = "names a cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it"
 
 // bypassScheme is an ambient admission, a development bypass's.
 var bypassScheme = httpwire.Scheme{Name: "bypass", Kind: httpwire.SchemeAmbient}

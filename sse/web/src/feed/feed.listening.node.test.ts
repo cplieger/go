@@ -8,6 +8,7 @@ import {
   listening,
   position,
   sink,
+  watchAt,
 } from "./test-helpers/feed-harness.js";
 
 describe("onListening", () => {
@@ -119,5 +120,39 @@ describe("a connection's listening frame moving a known source's epoch", () => {
     await lastRead(s).answer(position(["store", E1, 1]));
     h.feed.onFrame(listening([{ source: "store", epoch: E2, floors: { runs: 1 } }]));
     expect(s.log).toEqual(["read", "read"]);
+  });
+});
+
+describe("a view that changed while track was lost", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("clears the source's rows and aborts its read, as a change it saw does", async () => {
+    const h = harness();
+    h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], "3.4"));
+    const s = sink();
+    const sub = await watchAt(h.feed, "runs", s, position(["store", E1, 5]));
+    sub.reread();
+    const old = lastRead(s);
+    expect(() => h.feed.onFrame({ type: "changed", data: "{", id: null })).toThrow();
+    expect(old.signal.aborted).toBe(false);
+
+    h.feed.onFrame(listening([{ source: "store", epoch: E2, floors: { runs: 3 } }], "3.4"));
+    expect(old.signal.aborted).toBe(true);
+    expect(s.log).toEqual(["read", "read", "clear", "read"]);
+  });
+
+  it("keeps the rows of a source whose epoch is the same", async () => {
+    const h = harness();
+    h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], "3.4"));
+    const s = sink();
+    await watchAt(h.feed, "runs", s, position(["store", E1, 5]));
+    expect(() => h.feed.onFrame({ type: "changed", data: "{", id: null })).toThrow();
+    h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], "3.4"));
+    expect(s.log).toEqual(["read"]);
   });
 });

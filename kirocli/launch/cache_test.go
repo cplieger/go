@@ -59,14 +59,14 @@ func mkdirMode(dir string, mode os.FileMode) error {
 	return os.Chmod(dir, mode)
 }
 
-// cutPreload returns argv without the preload, and the preload.
-func cutPreload(t *testing.T, argv []string) (rest []string, preload string) {
+// cutPreload returns argv without the preload.
+func cutPreload(t *testing.T, argv []string) []string {
 	t.Helper()
 	at := slices.Index(argv, "--import")
 	if at < 0 || at+1 == len(argv) {
 		t.Fatalf("argv = %q, want an --import", argv)
 	}
-	return slices.Delete(slices.Clone(argv), at, at+2), argv[at+1]
+	return slices.Delete(slices.Clone(argv), at, at+2)
 }
 
 // record is what the engine reads from the global the preload sets.

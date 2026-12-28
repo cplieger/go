@@ -43,8 +43,8 @@ type ClientResolution struct {
 	IgnoredPublic bool
 	// ForwardedHTTPS reports that a trusted peer said the client reached it
 	// over TLS: exactly one X-Forwarded-Proto field holding the one token
-	// https, any case. A list, a repeated field or an untrusted peer reads as
-	// plain, so a proxy must overwrite the client's field, not append to it.
+	// https or wss, any case. A list, a repeated field or an untrusted peer reads
+	// as plain, so a proxy must overwrite the client's field, not append to it.
 	ForwardedHTTPS bool
 }
 
@@ -77,10 +77,14 @@ func ResolveClient(r *http.Request, trusted ...netip.Prefix) ClientResolution {
 }
 
 // forwardedHTTPS reads X-Forwarded-Proto for ClientResolution.ForwardedHTTPS;
-// only a trusted peer's request reaches it.
+// only a trusted peer's request reaches it. Traefik writes wss for a WebSocket.
 func forwardedHTTPS(h http.Header) bool {
 	v := h.Values("X-Forwarded-Proto")
-	return len(v) == 1 && equalASCIIFold(strings.Trim(v[0], " \t"), "https")
+	if len(v) != 1 {
+		return false
+	}
+	scheme := strings.Trim(v[0], " \t")
+	return equalASCIIFold(scheme, "https") || equalASCIIFold(scheme, "wss")
 }
 
 // ClientIP returns ResolveClient's IP as text, for a log line or a rate-limit

@@ -47,7 +47,7 @@ The answer is a `ClientResolution`:
 | `ForwardingSeen` | The request carried a header a proxy writes, an empty one too, whoever sent it: `Forwarded`, any `X-Forwarded-` header, `X-Real-IP`, `Via`, `CF-Connecting-IP`, `True-Client-IP`, `X-Client-IP` or `Fastly-Client-IP`. False proves nothing: nginx adds no header by default, and a TCP tunnel never does |
 | `UntrustedForwarding` | A peer outside the trusted set sent a `Forwarded`, `X-Forwarded-For` or `X-Real-IP` holding at least one non-empty entry, which was ignored |
 | `IgnoredPublic` | One of those ignored headers named a public address, as `go/ssrf`'s `IsPublicAddr` judges one: globally routable unicast, so private (RFC 1918, RFC 4193), shared (RFC 6598), loopback, link-local and documentation addresses are not public |
-| `ForwardedHTTPS` | A trusted peer sent exactly one `X-Forwarded-Proto` field holding the one token `https`, in any ASCII case. A list such as `https, http`, a repeated field, an empty value or an untrusted peer reads as plain, and `Forwarded: proto=` is not read. A listed proxy must overwrite the client's field, as Caddy does, not append to it |
+| `ForwardedHTTPS` | A trusted peer sent exactly one `X-Forwarded-Proto` field holding the one token `https`, or `wss` as Traefik writes it for a WebSocket, in any ASCII case. A list such as `https, http`, a repeated field, an empty value or an untrusted peer reads as plain, and `Forwarded: proto=` is not read. A listed proxy must overwrite the client's field, as Caddy does, not append to it |
 
 Use it to decide whether a request is local. Never take a caller for a direct one when `ForwardingSeen` is true. When it is false, still ask [`ForwarderCheck`](#forwarders-in-front-of-the-host) or for a token before you give a first caller an account. A trusted proxy that forwarded nothing answers its own address with `Forwarded` false, so a check on `IP` alone would take the proxy for a local client. `PeerTrusted` marks the machines whose headers you may believe, so read another header a proxy sets, such as `X-Forwarded-Proto`, only when it is true. `UntrustedForwarding` points to a proxy you have not listed, and `IgnoredPublic` to a public client behind it.
 
@@ -127,7 +127,7 @@ Brackets around an IPv4 address, a zone outside brackets, a bad port and an IPv4
 
 ## Cross-origin writes
 
-`CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write, or with `EveryWrite` any write, that does not prove it came from your app's own origin. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
+`CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write, or with `EveryWrite` any write, that does not prove it came from your app's own origin. It looks at a request that opens a WebSocket in the same way. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
 
 On the [two-port listener](listener.md) the gates mount it for you, from the authority list and `GateConfig.CredentialNames`, so an app there calls it on no product port. The rest of this section describes the check they mount.
 
@@ -138,19 +138,20 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 })
 ```
 
-It checks a request only when both of these hold:
+It checks a WebSocket that names an `Origin`, as every browser does. A browser lets the page read what comes over a WebSocket, so an app without a sign-in needs this too. It checks any other request, a WebSocket without an `Origin` included, only when both of these hold:
 
-- its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`
+- its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`, or it opens a WebSocket, which it says with `Upgrade: websocket`
 - `EveryWrite` is true, or it carries a cookie that `CredentialCookies` names. The name matches in any ASCII case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
 
 A checked request passes in one of these cases:
 
 - it has one `Sec-Fetch-Site`, and its value is `same-origin`
 - it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, IPv6 addresses by value, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
-- it has no `Sec-Fetch-Site` and one `Origin`, equal in the same way to the request's own origin, and `Hosts` lists the request's `Host`. The request's own origin is `https` when the request arrived over TLS and `http` otherwise, with the host and port of `Host`.
+- it is a write with no `Sec-Fetch-Site` and one `Origin`, equal in the same way to the request's own origin, and `Hosts` lists the request's `Host`. The request's own origin is `https` when the request arrived over TLS and `http` otherwise, with the host and port of `Host`.
+- it opens a WebSocket, has no `Sec-Fetch-Site` and one `Origin` with the host and port of `Host`. If `Host` has no port and an entry of `Origins()` names that host, only the entries decide, because a proxy may have left the port out. Chromium names the page of a WebSocket in `Origin` alone. The scheme counts only where it is known: a page on `http` is refused when the request arrived over TLS or a gate counts it as HTTPS. So a WebSocket passes behind a proxy that ends TLS without any setting, as long as the proxy passes `Host` on with its port. In nginx that is `$http_host`, since `$host` leaves the port out. A page whose name somebody pointed at your server passes this too, so keep the Host allowlist in front.
 - it has neither `Sec-Fetch-Site` nor `Origin`, and carries a key as `Authorization: Bearer`. No page can make a browser send that. A page cannot attach such a key to a request to another site without asking first, and a browser that asks names the page's `Origin`. HTTP Basic does not count, since a browser sends it again by itself. A proxy that adds a key of its own to a browser's requests has to pass both headers on, which proxies do unless told otherwise. Without them such a request looks like a program's.
 
-Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header and no such key. An `Origin` with a path beyond one closing slash, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
+Every other checked request is refused. For a WebSocket one Warn line, `httpserver: WebSocket not allowed`, says under `reason` what did not fit, such as `the page has another port`, because the page learns nothing of the answer. Beside it stand the `host` the request came with, `remote` and `request_id`, and `fix` where a setting can help. It shows no header of the request. The line goes to the logger of `Hosts`, or to `slog.Default()`. The refusal covers `same-site`, `cross-site` and `none`, a write's `Origin` on another scheme such as `http://app.example.com`, and a request with neither header and no such key. An `Origin` with a path beyond one closing slash, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
 
 `CrossOrigin` calls `Origins` on each request it checks by `Origin`, from concurrent requests, so a changed setting applies from the next request. Make the function safe for concurrent use, for example by reading the setting under a lock or from an atomic value. Each entry is `http://` or `https://` with a host and an optional port, and one slash may close it. An entry in another form matches nothing.
 
@@ -158,7 +159,7 @@ A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback add
 
 `Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostSetting` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address or `localhost` and the policy was built with `WithDirectHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
 
-With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
+With `EveryWrite` false, a write with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 
 Set `EveryWrite` when a browser can prove who it is without a cookie. A browser sends HTTP Basic credentials it has cached, and a TLS client certificate, on a request that another site's page starts. A server that trusts its network, such as one bound only to the LAN, is reached from any page the browser on that network loads. With `EveryWrite` true, every write must prove its origin as above, cookie or not, so a script or command-line client that writes to the app sends a bearer key, or an `Origin` that passes. `CredentialCookies` may then be empty, and no request is matched against it. An app served over plain HTTP on a LAN sets `EveryWrite` and passes its host allowlist as `Hosts`, or lists in `Origins` every address the browser uses for it:
 
@@ -171,7 +172,7 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 
 `CrossOrigin` panics when `CredentialCookies` is empty and `EveryWrite` is false, or when the list holds a name that is not an HTTP token. It copies the list, so a later change to your slice does not reach it.
 
-Wrap every route that changes state in it. It never checks a `GET`, so a route that changes state on a `GET`, such as a WebSocket handshake that starts a session, needs its own `Origin` check. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a checked cross-site `POST` there with no Content-Security-Policy. The cross-site `POST` that `httpservertest.CheckSPA` sends carries no cookie, so with `EveryWrite` false the check does not catch that wrapping. Put the Host allowlist outside it.
+Wrap every route that changes state in it, and every route that opens a WebSocket. A page on any site can open one to your app, and the browser sends your cookie along. It checks no other `GET`, so a route that changes state on one needs a check of its own. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a checked cross-site `POST` there with no Content-Security-Policy. The cross-site `POST` that `httpservertest.CheckSPA` sends carries no cookie, so with `EveryWrite` false the check does not catch that wrapping. Put the Host allowlist outside it.
 
 ## Loopback-only endpoints
 
@@ -245,37 +246,26 @@ Each secret is hashed with SHA-256 once, at construction. `Match` hashes the pre
 
 `NewTokenSet` never fails. A credential list only restricts who gets in, so a bad entry is dropped and refuses only the caller who holds it, and the set keeps every other secret.
 
-It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one `CheckFieldValue` refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
+It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one [`textsafe.CheckFieldValue`](https://github.com/cplieger/go/tree/main/textsafe#check-a-key-before-you-send-it) refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
 
 The second return, `TokenSetRefusals`, holds each dropped secret's zero-based index in `Positions`, ascending, and the instant the call ran in `Since`, in UTC to the second. It never holds a secret. Report it at start, as a condition naming each position or, in an app with no API, one Warn line naming the setting and the positions, and keep serving.
-
-## A value that must travel in a header
-
-`CheckFieldValue(v)` reports whether `v` can be sent as an HTTP field value (RFC 9110 section 5.5) and arrive unchanged and unambiguous. Use it at startup on a configured credential that a client sends in a header, so a value that could never match is refused there rather than on every request. It refuses:
-
-- an ASCII control byte other than HTAB, or DEL, which the grammar forbids and `net/http` refuses to send
-- a space or tab at either edge, which a recipient strips, so the value read back is not the one sent
-- invalid UTF-8
-- an invisible rune: a C1 control, a Unicode format character (bidi controls, zero-width characters, the byte order mark) or a line or paragraph separator. Each is legal on the wire but invisible where a person reads or pastes the value.
-
-The refusal is a `*FieldValueError`. Its `Err` is `ErrFieldControl`, `ErrFieldEdgeSpace`, `ErrFieldInvalidUTF8` or `ErrFieldInvisible`, which `errors.Is` matches, and `Offset` is the byte offset of the first refused byte. The error never quotes the value, so it can name a secret's problem without leaking it. Length limits, blank values and the message the operator reads stay your app's policy. The empty string passes.
 
 ## The 401 challenge
 
 A `401` must carry at least one `WWW-Authenticate` challenge (RFC 9110 section 11.6.1). `SetChallenge(h, c, more...)` replaces `h`'s `WWW-Authenticate` field with one line per challenge, in order, and sets nothing else, so the status and body stay yours:
 
 ```go
-httpserver.SetChallenge(w.Header(), httpserver.Challenge{
+httpserver.SetChallenge(w.Header(), textsafe.Challenge{
     Scheme: "Bearer",
-    Params: []httpserver.AuthParam{{Name: "realm", Value: "myapp"}},
+    Params: []textsafe.AuthParam{{Name: "realm", Value: "myapp"}},
 })
 ```
 
-That writes `Bearer realm="myapp"`. Each parameter's value is written as a quoted-string, with `"` and `\` escaped. A scheme or parameter name that is not an HTTP token, or a value no quoted-string can carry, panics, since those come from your program. Check a value taken from configuration with `CheckFieldValue` first.
+That writes `Bearer realm="myapp"`. Each parameter's value is written as a quoted-string, with `"` and `\` escaped. A scheme or parameter name that is not an HTTP token, or a value no quoted-string can carry, panics, since those come from your program. Check a value taken from configuration with `textsafe.CheckFieldValue` first.
 
 ## Failed-authentication limits
 
-`FailureLimiter` throttles clients that keep failing to authenticate. Use it in a handler that must check a credential before it can answer anything, such as a webhook endpoint. `RateLimiter`'s `FailedAuthRateLimit` preset is a single bucket for the whole process. `FailureLimiter` counts per client and across clients, and a request it throttles never moves its counts.
+`FailureLimiter` throttles clients that keep failing to authenticate. Use it in a handler that must check a credential before it can answer anything, such as a webhook endpoint. It counts per client and across clients, and a request it throttles never moves its counts.
 
 `NewFailureLimiter(limits)` checks a `FailureLimits` and returns a limiter, or an error naming the first field out of range:
 
@@ -284,7 +274,7 @@ That writes `Bearer realm="myapp"`. Each parameter's value is written as a quote
 | `PerKey`, `PerKeyWindow` | Failures one client key may make per window before it is throttled. Both must be positive |
 | `Global`, `GlobalWindow` | Failures every key together may make per window before keys that are not exempt are throttled. Both zero turns the global window off |
 | `MaxKeys` | How many keys' failures are held. Charging a new key past it forgets the least recently charged one, a throttled one too. With the global window off, a client with more addresses than that is never throttled |
-| `TrustPerGroup`, `TrustWindow` | How many keys one group trusts at once, and how long a mark lasts |
+| `TrustPerGroup`, `TrustWindow` | How many keys one group trusts at once, and how long a mark lasts. Needed with the global window alone |
 | `IPv6Prefix` | Leading bits of a public IPv6 address that make its key, 1 to 128. Zero means 64, one subnet |
 | `Now` | The clock. Nil means `time.Now`, and a test passes a fake one |
 
@@ -298,6 +288,13 @@ For a route guarded by one key or token, `Middleware(client, credential, errs)` 
 
 ```go
 keys := httpserver.NewStaticTokenVerifier(apiKey)
+
+limiter, err := httpserver.NewFailureLimiter(httpserver.FailureLimits{
+    PerKey: 10, PerKeyWindow: time.Minute, MaxKeys: 4096,
+})
+if err != nil {
+    return err
+}
 
 limit := limiter.Middleware(
     func(r *http.Request) netip.Addr { return httpserver.ResolveClient(r, proxies...).IP },

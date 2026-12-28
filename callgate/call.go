@@ -3,6 +3,7 @@ package callgate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -26,24 +27,23 @@ const (
 	sentKey
 )
 
-// attempts is what g saw of one call's attempts, which its attempts read
-// by the classifier, pool mapping and destinations of the Config the call
-// was admitted under; b is nil under Probe, and act is set under Act, where
+// attempts is what g saw of one call's attempts, which are judged by cfg, the Config
+// the call was admitted under; b is nil under Probe, and act is set under Act, where
 // every attempt that may write needs a known write fact.
 type attempts struct {
-	g        *Gate
-	b        *Binding
-	classify func(error) Answer
-	poolOf   func(*http.Request) string
-	dests    []destination
-	tr       trail
-	mu       sync.Mutex
-	act      bool
+	g    *Gate
+	b    *Binding
+	cfg  *Config
+	tr   trail
+	open int // attempts let through and not ended yet
+	mu   sync.Mutex
+	act  bool
+	over bool // fn has returned
 }
 
 // callOf is the attempts of a call admitted under cfg on g with b.
 func callOf(g *Gate, b *Binding, cfg *Config, act bool) *attempts {
-	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.Destinations.list}
+	return &attempts{g: g, b: b, act: act, cfg: cfg}
 }
 
 // released reports n a call whose binding was released, false for none.
@@ -51,13 +51,14 @@ func (n *attempts) released() bool {
 	return n != nil && n.b != nil && n.b.released.Load()
 }
 
-// trail is the attempts of a call: the last one sent, the last write sent,
-// whether another attempt came to g after that write, and the least sure
-// outcome of the writes another attempt followed.
+// trail is the attempts of a call: the last one sent, the last write let through,
+// whether another attempt came to g after that write or was still under way beside it,
+// and the least sure outcome of the writes another attempt followed.
 type trail struct {
 	last, write sent
 	followed    Outcome
 	afterWrite  bool
+	beside      bool
 }
 
 // sent is one attempt the gate sent: as a write, whether it ran; answered tells
@@ -69,6 +70,7 @@ type sent struct {
 	provisional time.Time
 	lesson      Answer
 	cause       httpclient.Cause
+	status      int
 	outcome     Outcome
 	ok          bool
 	answered    bool
@@ -82,34 +84,72 @@ type sent struct {
 func (n *attempts) arrive(rewritten bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.tr.write.ok && !n.tr.afterWrite && rewritten {
+	if rewritten && !n.tr.afterWrite {
 		n.tr.write.outcome = OutcomeUnknown
 	}
-	if n.tr.write.ok && !n.tr.afterWrite {
-		n.tr.followed = lessSure(n.tr.followed, n.tr.write.outcome)
+	n.tr.follow()
+}
+
+// follow keeps what is known of the last write when another attempt comes after it.
+func (t *trail) follow() {
+	if t.write.ok && !t.afterWrite {
+		t.followed = lessSure(t.followed, t.write.outcome)
 	}
-	n.tr.afterWrite = n.tr.write.ok
+	t.afterWrite = t.write.ok
+}
+
+// errActionOver answers an attempt that a goroutine of fn makes after fn returned, since
+// Act has told by then whether the write ran.
+var errActionOver = fmt.Errorf("callgate: the action has ended: %w", context.Canceled)
+
+// begin records an attempt the gate lets through. A write may have run from here on:
+// fn can return while it is still on its way.
+func (n *attempts) begin(write bool) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.act && n.over {
+		return errActionOver
+	}
+	// A write can have been let through since this attempt arrived.
+	n.tr.follow()
+	if write {
+		n.tr.write, n.tr.afterWrite, n.tr.beside = sent{ok: true, outcome: OutcomeUnknown}, false, n.open > 0
+	}
+	n.open++
+	return nil
+}
+
+// end takes an attempt out of those under way. dispatched is false for one its client
+// never sent.
+func (n *attempts) end(write, dispatched bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.open--
+	if write && !dispatched {
+		n.tr.write.outcome = OutcomeRefused
+	}
 }
 
 // met is what an attempt sent on pool met, and its status error for a
 // non-2xx. A 2xx may have run, since only fn reads whether the upstream
-// applied it; so may a status httpclient retries other than 429; any other
-// status did not, and no answer is told by its cause as OutcomeOf tells it.
+// applied it; so may a 301, 302 or 303, and a status httpclient retries other
+// than 429; any other status did not, and without an answer [httpclient.Unsent]
+// tells it.
 // A 429 teaches a limit on pool with its Retry-After and a retried status a
 // Transient answer, both unattributed.
 func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusError) {
 	a := sent{ok: true, outcome: OutcomeRefused}
 	if err != nil {
 		a.cause = httpclient.CauseOf(err)
-		if !unsent(a.cause) {
+		if !httpclient.Unsent(err) {
 			a.outcome = OutcomeUnknown
 		}
 		return a, nil
 	}
-	a.answered, a.at = true, time.Now()
+	a.answered, a.at, a.status = true, time.Now(), resp.StatusCode
 	se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
 	switch {
-	case !failed:
+	case !failed, redirectsWrite(se.Code):
 		a.outcome = OutcomeUnknown
 	case errors.Is(se, httpclient.ErrRateLimited):
 		a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter(), Pool: pool}
@@ -126,13 +166,21 @@ func (n *attempts) add(write bool, a *sent) {
 	defer n.mu.Unlock()
 	n.tr.last = *a
 	if write {
-		n.tr.write, n.tr.afterWrite = *a, false
+		n.tr.write = *a
 	}
 }
 
 func (n *attempts) trail() trail {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	return n.tr
+}
+
+// finish is the trail of a call whose fn has returned.
+func (n *attempts) finish() trail {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.over = true
 	return n.tr
 }
 
@@ -213,7 +261,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	seen := callOf(b.g, b, &cfg, act)
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
-	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
+	end = callEnd{took: time.Since(start), ran: true, trail: seen.finish()}
 	v, own := b.g.learn(ctx, b, &cfg, err, &end.trail.last)
 	end.result, end.answer, end.own = v.result, v.answer, own
 	return end, v.err
@@ -430,7 +478,7 @@ func (c *Config) lesson(err error, last *sent) (Answer, bool) {
 func (c *Config) answer(err error) Answer {
 	a := c.Classify(err)
 	if a.Kind != Limited && errors.Is(err, context.DeadlineExceeded) {
-		return Answer{Kind: Transient, Cause: httpclient.CauseTimeout}
+		return Answer{Kind: Transient, Cause: httpclient.CauseTimeout, Unsure: a.Unsure}
 	}
 	return a
 }

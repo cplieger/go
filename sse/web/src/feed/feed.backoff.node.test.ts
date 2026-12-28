@@ -70,6 +70,48 @@ describe("a failed read backs off on the reconnect curve", () => {
     expect(s.times).toEqual(fired([0, 499.5, 1498.5, 3496.5, 7492.5]));
   });
 
+  it("a failed read of a quiet list is tried again on the curve, one read at a time", async () => {
+    const h = harness({ random: () => 1 });
+    const s = failingSink();
+    h.feed.onFrame(live({ queue: 10 }));
+    h.feed.watch("queue", s);
+    await advance(100_000);
+    expect(s.times).toEqual([0, 500, 1_500, 3_500, 7_500, 15_500, 31_500, 61_500, 91_500]);
+  });
+
+  it("so is one that fails before the source's first listening frame", async () => {
+    const h = harness({ random: () => 1 });
+    const s = failingSink("noseed");
+    h.feed.watch("queue", s);
+    await advance(3_500);
+    expect(s.times).toEqual([0, 500, 1_500, 3_500]);
+  });
+
+  it("a read that hangs is not joined by another", async () => {
+    const h = harness({ random: () => 1 });
+    const s = sink();
+    h.feed.onFrame(live({ queue: 10 }));
+    h.feed.watch("queue", s);
+    s.reads[0]?.reject(new Error("read failed"));
+    await advance(500);
+    expect(s.reads).toHaveLength(2);
+    await advance(100_000);
+    expect(s.reads).toHaveLength(2);
+  });
+
+  it("a person's reread() ends the wait, and a read that gives a position ends the retries", async () => {
+    const h = harness({ random: () => 1 });
+    const s = sink();
+    h.feed.onFrame(live({ queue: 10 }));
+    const sub = h.feed.watch("queue", s);
+    s.reads[0]?.reject(new Error("read failed"));
+    await advance(100);
+    sub.reread();
+    await s.reads[1]?.answer(position(["live", E1, 10]));
+    await advance(100_000);
+    expect(s.reads.map((r) => r.passive)).toEqual([false, false]);
+  });
+
   it("random 0.5 gives at most 6", async () => {
     const h = harness({ random: () => 0.5 });
     const s = failingSink();
@@ -247,8 +289,9 @@ describe("rule 7: a catch-up that fails as retry", () => {
     await advance(1);
     expect(unseeded.times).toEqual([0, 50, 560]);
     expect(h.calls).toHaveLength(2);
-    await advance(10_000);
-    expect(unseeded.times).toEqual([0, 50, 560]);
+    // That read failed too, so the next ones follow its own curve.
+    await advance(3_000);
+    expect(unseeded.times).toEqual([0, 50, 560, 1_560, 3_560]);
   });
 
   it("a listening frame ends a retry wait at once", async () => {

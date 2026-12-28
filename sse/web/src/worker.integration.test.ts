@@ -338,7 +338,10 @@ describe.skipIf(!sharedWorkerAvailable)("worker host and tabs against the sse fi
         { type: string; seq: number } | undefined;
       raw.port.postMessage({ type: "heartbeat_ack", seq: lastHeartbeat?.seq ?? 0 });
       await waitFor("repaired", () => received.some((m) => m.type === "stale"));
-      expect(received.some((m) => m.type === "revalidate_run")).toBe(true);
+      await waitFor("its own run", () => received.some((m) => m.type === "revalidate_run"));
+      expect(received.find((m) => m.type === "revalidate_run")).toMatchObject({
+        ctx: { full: true },
+      });
       raw.port.close();
     },
   );

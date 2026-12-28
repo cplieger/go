@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -91,7 +92,7 @@ func TestSaveEffects(t *testing.T) {
 		r, _ := newReadRig(t)
 		r.raise(itemFailed("item:1"))
 		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {}}))
-		if row := r.ofKind(alice, testdata.KindItemFailed)[0]; row.State != toast.Closed || row.Cause != toast.CauseKindOff {
+		if row := r.ofKind(alice, testdata.KindItemFailed)[0]; row.State != toast.Closed || row.Cause != store.CauseKindOff {
 			t.Errorf("row = %v %v, want closed kind_off", row.State, row.Cause)
 		}
 	})
@@ -99,15 +100,18 @@ func TestSaveEffects(t *testing.T) {
 		r, _ := newReadRig(t)
 		r.raise(itemFailed("item:1"))
 		row, _ := r.open(alice, "item:1")
-		r.update(func(tx toast.Tx) error {
-			return tx.PutDelivery(toast.DeliveryRow{ToastID: row.ID, SubscriptionID: "s1", State: toast.DeliveryPending, NextAt: serviceStart})
+		r.update(func(tx *store.Tx) error {
+			return errors.Join(
+				putSub(tx, store.Subscription{ID: "s1", Account: alice}, ""),
+				tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s1", State: store.DeliveryPending, NextAt: serviceStart}),
+			)
 		})
 		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {InApp: true}}))
 		got := r.toast(row.ID)
 		if got.State != toast.Open || got.Push.State != toast.PushNone {
 			t.Errorf("row = %v push %v, want open with no push", got.State, got.Push.State)
 		}
-		if ds := r.deliveries(row.ID); ds[0].State != toast.DeliveryExpired {
+		if ds := r.deliveries(row.ID); ds[0].State != store.DeliveryExpired {
 			t.Errorf("delivery = %v, want expired", ds[0].State)
 		}
 	})
@@ -249,7 +253,10 @@ func TestReplySwitches(t *testing.T) {
 func TestKinds(t *testing.T) {
 	r, d := newReadRig(t)
 	d.kinds[testdata.KindMention] = true
-	v := r.svc.Kinds(t.Context(), testdata.Session(alice), "ja")
+	v, err := r.svc.Kinds(t.Context(), testdata.Session(alice), "ja")
+	if err != nil {
+		t.Fatalf("Kinds: %v", err)
+	}
 	byName := map[string]toast.KindInfo{}
 	for _, k := range v.Kinds {
 		byName[k.Name] = k

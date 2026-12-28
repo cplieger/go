@@ -13,44 +13,23 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/measure/v3"
 	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
 var serviceStart = time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
 
-// flakyStore is a MemStore whose Update or View fails while its flag is set.
-type flakyStore struct {
-	*MemStore
-	failUpdate atomic.Bool
-	failView   atomic.Bool
-	failed     atomic.Int64 // Updates refused
-}
-
 var errFlaky = errors.New("flaky store: unavailable")
-
-func (f *flakyStore) Update(ctx context.Context, fn func(toast.Tx) error) error {
-	if f.failUpdate.Load() {
-		f.failed.Add(1)
-		return errFlaky
-	}
-	return f.MemStore.Update(ctx, fn)
-}
-
-func (f *flakyStore) View(ctx context.Context, fn func(toast.Tx) error) error {
-	if f.failView.Load() {
-		return errFlaky
-	}
-	return f.MemStore.View(ctx, fn)
-}
 
 // logRecord is one captured log line: its level, message and attributes.
 type logRecord struct {
@@ -100,13 +79,13 @@ func withLogger(c *capture) HarnessOption {
 	return WithConfig(func(cfg *toast.Config) { cfg.Logger = slog.New(c) })
 }
 
-func serverKey(t *testing.T, s toast.Store) (toast.ServerKeyRow, bool) {
+func serverKey(t *testing.T, db *sqlitestore.DB) (store.ServerKey, bool) {
 	t.Helper()
 	var (
-		row   toast.ServerKeyRow
+		row   store.ServerKey
 		found bool
 	)
-	if err := s.View(t.Context(), func(tx toast.Tx) error {
+	if err := read(t.Context(), db, NewClock(suiteStart), func(tx *store.Tx) error {
 		var err error
 		row, found, err = tx.ServerKey()
 		return err
@@ -154,13 +133,14 @@ func baseConfig(t *testing.T) toast.Config {
 	loops, _ := newLoops(t)
 	return toast.Config{
 		Table:     testdata.Table(),
-		Store:     NewMemStore(0, NewClock(serviceStart).Now),
+		DB:        newDB(t),
 		Sealer:    testdata.Sealer(),
 		Push:      toast.PushConfig{Contact: fixtureContact},
 		Authorize: testdata.NewRights().Authorize,
-		Active:    func(context.Context, string) (bool, error) { return true, nil },
-		Members:   func(context.Context, string) ([]string, error) { return nil, nil },
-		Head:      func(context.Context) (uint64, error) { return 0, nil },
+		SignedIn:  func(context.Context, *sqlitestore.Tx, toast.Principal) (bool, error) { return true, nil },
+		Active:    func(context.Context, *sqlitestore.Tx, string) (bool, error) { return true, nil },
+		Members:   func(context.Context, *sqlitestore.Tx, string) ([]string, error) { return nil, nil },
+		Head:      func(context.Context, *sqlitestore.Tx) (uint64, error) { return 0, nil },
 		Loops:     loops,
 	}
 }
@@ -263,7 +243,7 @@ func TestNewConfig(t *testing.T) {
 		if !errors.Is(err, toast.ErrConfig) {
 			t.Fatalf("New(zero) = %v, want ErrConfig", err)
 		}
-		for _, field := range []string{"Table", "Store", "Sealer", "Authorize", "Active", "Head", "Loops", "Contact"} {
+		for _, field := range []string{"Table", "DB", "Sealer", "Authorize", "SignedIn", "Active", "Head", "Loops", "Contact"} {
 			if !strings.Contains(err.Error(), field) {
 				t.Errorf("New(zero) = %q, missing %s", err, field)
 			}
@@ -379,11 +359,11 @@ func TestOnChangeAndRun(t *testing.T) {
 }
 
 func TestMetrics(t *testing.T) {
-	newHarness := func(t *testing.T) (*measure.Registry, *flakyStore) {
+	newHarness := func(t *testing.T) (*measure.Registry, *sqlitestore.DB) {
 		t.Helper()
 		clk := NewClock(serviceStart)
-		s := &flakyStore{MemStore: NewMemStore(0, clk.Now)}
-		h := NewHarness(t, testdata.Table(), clk, s, s.Expire)
+		s := newDB(t)
+		h := NewHarness(t, testdata.Table(), clk, s)
 		reg := measure.NewRegistry("fixture", measure.WithLogger(slog.New(slog.DiscardHandler)))
 		for _, m := range h.Service().Metrics() {
 			if err := reg.Register(m); err != nil {
@@ -436,11 +416,11 @@ func TestMetrics(t *testing.T) {
 		}
 		return f.Samples
 	}
-	addSubscriptions := func(t *testing.T, s toast.Store, ids ...string) {
+	addSubscriptions := func(t *testing.T, s *sqlitestore.DB, ids ...string) {
 		t.Helper()
-		if err := s.Update(t.Context(), func(tx toast.Tx) error {
+		if err := save(t.Context(), s, NewClock(serviceStart), 0, func(tx *store.Tx) error {
 			for _, id := range ids {
-				if err := tx.PutSubscription(toast.SubscriptionRow{ID: id, Endpoint: "https://fcm.googleapis.com/fcm/send/" + id}); err != nil {
+				if err := putSub(tx, store.Subscription{ID: id}, ""); err != nil {
 					return err
 				}
 			}
@@ -470,16 +450,16 @@ func TestMetrics(t *testing.T) {
 			return subscriptions(t, fams)
 		}
 		addSubscriptions(t, s, "s1", "s2")
-		s.failView.Store(true)
+		mend := storetest.FailReads(t, s, errFlaky)
 		if got := read(); len(got) != 0 {
 			t.Errorf("toast_subscriptions before any good read = %+v, want no sample", got)
 		}
-		s.failView.Store(false)
+		mend()
 		if got := read(); len(got) != 1 || got[0].Value != 2 {
 			t.Fatalf("toast_subscriptions = %+v, want 2", got)
 		}
 		addSubscriptions(t, s, "s3")
-		s.failView.Store(true)
+		storetest.FailReads(t, s, errFlaky)
 		if got := read(); len(got) != 1 || got[0].Value != 2 {
 			t.Errorf("toast_subscriptions on a failed read = %+v, want the last good 2", got)
 		}
@@ -489,10 +469,10 @@ func TestMetrics(t *testing.T) {
 func TestKey(t *testing.T) {
 	t.Run("a first start makes a sealed P-256 pair and one sender over it", func(t *testing.T) {
 		clk := NewClock(serviceStart)
-		store := NewMemStore(0, clk.Now)
+		db := newDB(t)
 		f := &FakeSender{}
-		NewHarness(t, testdata.Table(), clk, store, store.Expire, WithSender(f))
-		row, found := serverKey(t, store)
+		NewHarness(t, testdata.Table(), clk, db, WithSender(f))
+		row, found := serverKey(t, db)
 		if !found {
 			t.Fatal("no server key stored")
 		}
@@ -503,8 +483,8 @@ func TestKey(t *testing.T) {
 		if err != nil || !current || len(plain) != 32 {
 			t.Errorf("OpenAtRest = %d bytes, current %v, %v; want 32 current bytes", len(plain), current, err)
 		}
-		if len(row.KeyID) != 32 || !row.CreatedAt.Equal(serviceStart) {
-			t.Errorf("KeyID %q, CreatedAt %v; want 32 hex characters at the start", row.KeyID, row.CreatedAt)
+		if len(row.KeyID) != 32 {
+			t.Errorf("KeyID %q, want 32 hex characters", row.KeyID)
 		}
 		if got, want := f.built(), []string{base64.RawURLEncoding.EncodeToString(row.Public)}; !slices.Equal(got, want) {
 			t.Errorf("senders built over %v, want %v", got, want)
@@ -512,13 +492,13 @@ func TestKey(t *testing.T) {
 	})
 	t.Run("a restart opens the stored pair", func(t *testing.T) {
 		clk := NewClock(serviceStart)
-		store := NewMemStore(0, clk.Now)
+		db := newDB(t)
 		f := &FakeSender{}
-		NewHarness(t, testdata.Table(), clk, store, store.Expire, WithSender(f))
-		first, _ := serverKey(t, store)
+		NewHarness(t, testdata.Table(), clk, db, WithSender(f))
+		first, _ := serverKey(t, db)
 		clk.Advance(time.Hour)
-		NewHarness(t, testdata.Table(), clk, store, store.Expire, WithSender(f))
-		if second, _ := serverKey(t, store); !same(first, second) {
+		NewHarness(t, testdata.Table(), clk, db, WithSender(f))
+		if second, _ := serverKey(t, db); !same(first, second) {
 			t.Errorf("the restart wrote the key %+v, want %+v kept", second, first)
 		}
 		if got := f.built(); len(got) != 2 || got[0] != got[1] {
@@ -541,28 +521,28 @@ func TestKey(t *testing.T) {
 
 func testKeyReplaced(t *testing.T) {
 	clk := NewClock(serviceStart)
-	store := NewMemStore(0, clk.Now)
+	db := newDB(t)
 	f := &FakeSender{}
-	NewHarness(t, testdata.Table(), clk, store, store.Expire, WithSender(f))
-	old, _ := serverKey(t, store)
+	NewHarness(t, testdata.Table(), clk, db, WithSender(f))
+	old, _ := serverKey(t, db)
 	stopped := serviceStart.Add(-time.Hour)
-	if err := store.Update(t.Context(), func(tx toast.Tx) error {
+	if err := save(t.Context(), db, clk, 0, func(tx *store.Tx) error {
 		return errors.Join(
-			tx.PutInstallation(toast.InstallationRow{ID: inst1, Account: receiver1, StoppedAt: stopped}),
-			tx.PutInstallation(toast.InstallationRow{ID: inst2, Account: receiver1}),
-			tx.PutSubscription(toast.SubscriptionRow{ID: sub1, Account: receiver1, Installation: inst1, Endpoint: "https://fcm.googleapis.com/a"}),
-			tx.PutSubscription(toast.SubscriptionRow{ID: sub2, Account: receiver1, Installation: inst2, Endpoint: "https://fcm.googleapis.com/b"}),
-			tx.PutToast(toast.ToastRow{ID: toast1, Receiver: receiver1, Kind: testdata.KindImport, Subject: subjectA, State: toast.Open, Push: toast.Push{State: toast.PushSent}}),
-			tx.PutDelivery(toast.DeliveryRow{ToastID: toast1, SubscriptionID: sub1, State: toast.DeliveryPending, NextAt: serviceStart}),
+			tx.PutInstallation(&store.Installation{ID: inst1, Account: receiver1, StoppedAt: stopped}),
+			tx.PutInstallation(&store.Installation{ID: inst2, Account: receiver1}),
+			putSub(tx, store.Subscription{ID: sub1, Account: receiver1, Installation: inst1}, ""),
+			putSub(tx, store.Subscription{ID: sub2, Account: receiver1, Installation: inst2}, ""),
+			tx.PutToast(&store.Toast{ID: toast1, Receiver: receiver1, Kind: testdata.KindImport, Subject: "subject-a", State: toast.Open, Push: store.Push{State: toast.PushSent}}),
+			tx.PutDelivery(&store.Delivery{ToastID: toast1, SubscriptionID: sub1, State: store.DeliveryPending, NextAt: serviceStart}),
 		)
 	}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	clk.Advance(time.Minute)
 	logs := newCapture()
-	NewHarness(t, testdata.Table(), clk, store, store.Expire, WithSender(f), withLogger(logs),
+	NewHarness(t, testdata.Table(), clk, db, WithSender(f), withLogger(logs),
 		WithConfig(func(cfg *toast.Config) { cfg.Sealer = testdata.OtherSealer() }))
-	row, _ := serverKey(t, store)
+	row, _ := serverKey(t, db)
 	if row.KeyID == old.KeyID {
 		t.Error("the key id did not change")
 	}
@@ -573,13 +553,13 @@ func testKeyReplaced(t *testing.T) {
 		t.Errorf("senders built over %v, want a second sender over the new key", got)
 	}
 	now := clk.Now()
-	if err := store.View(t.Context(), func(tx toast.Tx) error {
+	if err := read(t.Context(), db, clk, func(tx *store.Tx) error {
 		if n, err := tx.SubscriptionCount(); err != nil || n != 0 {
 			t.Errorf("SubscriptionCount = %d, %v; want 0", n, err)
 		}
 		ds, err := tx.DeliveriesOf(toast1)
-		if err != nil || len(ds) != 1 || ds[0].State != toast.DeliveryExpired || !ds[0].SettledAt.Equal(now) {
-			t.Errorf("deliveries = %+v, %v; want one expired now", ds, err)
+		if err != nil || len(ds) != 0 {
+			t.Errorf("deliveries = %+v, %v; want none left to a grant that is gone", ds, err)
 		}
 		for _, id := range []string{inst1, inst2} {
 			inst, found, err := tx.Installation(id)
@@ -602,34 +582,37 @@ func testKeyReplaced(t *testing.T) {
 
 func testKeyUnopenable(t *testing.T) {
 	clk := NewClock(serviceStart)
-	store := NewMemStore(0, clk.Now)
-	NewHarness(t, testdata.Table(), clk, store, store.Expire)
-	if err := store.Update(t.Context(), func(tx toast.Tx) error {
+	db := newDB(t)
+	NewHarness(t, testdata.Table(), clk, db)
+	if err := save(t.Context(), db, clk, 0, func(tx *store.Tx) error {
 		return errors.Join(
-			tx.PutInstallation(toast.InstallationRow{ID: inst1, Account: receiver1}),
-			tx.PutInstallation(toast.InstallationRow{ID: inst2, Account: receiver1}),
-			tx.PutSubscription(toast.SubscriptionRow{ID: sub1, Account: receiver1, Installation: inst1, Endpoint: "https://fcm.googleapis.com/a"}),
-			tx.PutSubscription(toast.SubscriptionRow{ID: sub2, Account: receiver1, Installation: inst2, Endpoint: "https://fcm.googleapis.com/b"}),
-			tx.PutToast(toast.ToastRow{ID: toast1, Receiver: receiver1, Kind: testdata.KindImport, Subject: subjectA, State: toast.Open, Push: toast.Push{State: toast.PushSent}}),
-			tx.PutDelivery(toast.DeliveryRow{ToastID: toast1, SubscriptionID: sub1, State: toast.DeliveryPending, NextAt: serviceStart.Add(time.Hour)}),
+			tx.PutInstallation(&store.Installation{ID: inst1, Account: receiver1}),
+			tx.PutInstallation(&store.Installation{ID: inst2, Account: receiver1}),
+			putSub(tx, store.Subscription{ID: sub1, Account: receiver1, Installation: inst1}, ""),
+			putSub(tx, store.Subscription{ID: sub2, Account: receiver1, Installation: inst2}, ""),
+			tx.PutToast(&store.Toast{ID: toast1, Receiver: receiver1, Kind: testdata.KindImport, Subject: "subject-a", State: toast.Open, Push: store.Push{State: toast.PushSent}}),
+			tx.PutDelivery(&store.Delivery{ToastID: toast1, SubscriptionID: sub1, State: store.DeliveryPending, NextAt: serviceStart.Add(time.Hour)}),
 		)
 	}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if err := store.markUnopenable(t.Context(), sub1); err != nil {
-		t.Fatalf("markUnopenable: %v", err)
+	if err := save(t.Context(), db, clk, 0, func(tx *store.Tx) error {
+		sub, _, err := tx.Subscription(sub1)
+		return errors.Join(err, sub.Seal(testdata.OtherSealer(), store.Keys{Endpoint: "https://fcm.googleapis.com/lost"}), tx.PutSubscription(&sub))
+	}); err != nil {
+		t.Fatalf("seal under another key: %v", err)
 	}
 	clk.Advance(time.Minute)
 	logs := newCapture()
-	NewHarness(t, testdata.Table(), clk, store, store.Expire, withLogger(logs))
+	NewHarness(t, testdata.Table(), clk, db, withLogger(logs))
 	now := clk.Now()
-	if err := store.View(t.Context(), func(tx toast.Tx) error {
+	if err := read(t.Context(), db, clk, func(tx *store.Tx) error {
 		if n, err := tx.SubscriptionCount(); err != nil || n != 1 {
 			t.Errorf("SubscriptionCount = %d, %v; want the one that opens", n, err)
 		}
 		ds, err := tx.DeliveriesOf(toast1)
-		if err != nil || len(ds) != 1 || ds[0].State != toast.DeliveryExpired || !ds[0].SettledAt.Equal(now) {
-			t.Errorf("deliveries = %+v, %v; want one expired now", ds, err)
+		if err != nil || len(ds) != 0 {
+			t.Errorf("deliveries = %+v, %v; want none left to a grant that is gone", ds, err)
 		}
 		if inst, found, err := tx.Installation(inst1); err != nil || !found || !inst.EndedAt.Equal(now) {
 			t.Errorf("installation %s = %+v (found %v, %v); want kept with ended_at now", inst1, inst, found, err)
@@ -664,10 +647,10 @@ func testKeyResealed(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	clk := NewClock(serviceStart)
-	store := NewMemStore(0, clk.Now)
+	db := newDB(t)
 	useKeys := WithConfig(func(cfg *toast.Config) { cfg.Sealer = keys.Sealer() })
-	NewHarness(t, testdata.Table(), clk, store, store.Expire, useKeys)
-	before, _ := serverKey(t, store)
+	NewHarness(t, testdata.Table(), clk, db, useKeys)
+	before, _ := serverKey(t, db)
 	idle := sealed.ResealHook{
 		Pending: func(context.Context, sealed.ResealInput) (sealed.ResealPending, error) {
 			return sealed.ResealPending{}, nil
@@ -682,8 +665,8 @@ func testKeyResealed(t *testing.T) {
 	if _, current, err := keys.Sealer().OpenAtRest("toast/server-key", before.Private); err != nil || current {
 		t.Fatalf("before the restart the key opens current %v, %v; want a stale open", current, err)
 	}
-	NewHarness(t, testdata.Table(), clk, store, store.Expire, useKeys)
-	after, _ := serverKey(t, store)
+	NewHarness(t, testdata.Table(), clk, db, useKeys)
+	after, _ := serverKey(t, db)
 	if after.Private == before.Private {
 		t.Fatal("the key was not sealed again")
 	}
@@ -697,12 +680,12 @@ func testKeyResealed(t *testing.T) {
 
 func testKeyUnavailable(t *testing.T) {
 	clk := NewClock(serviceStart)
-	store := &flakyStore{MemStore: NewMemStore(0, clk.Now)}
-	store.failUpdate.Store(true)
+	db := newDB(t)
+	mend := storetest.RefuseSaves(t, db, errFlaky)
 	logs := newCapture()
 	f := &FakeSender{}
-	h := NewHarness(t, testdata.Table(), clk, store, store.Expire, WithSender(f), withLogger(logs))
-	if _, found := serverKey(t, store); found {
+	h := NewHarness(t, testdata.Table(), clk, db, WithSender(f), withLogger(logs))
+	if _, found := serverKey(t, db); found {
 		t.Fatal("a key was stored through a failing store")
 	}
 	for range 63 {
@@ -711,8 +694,12 @@ func testKeyUnavailable(t *testing.T) {
 	// The key's open and the delivery loop's pass each try at 0, 1, 3, 7,
 	// 15, 31 and 61 s: the wait doubles from 1 s and is capped at 30 s, so
 	// the next is at 91 s. The calendar passes at 0 and 60 s.
-	if got := store.failed.Load(); got != 16 {
-		t.Errorf("Updates in the first 63 s = %d, want 7 by the key, 7 by the delivery loop and 2 by the calendar", got)
+	s, err := db.State(t.Context())
+	if err != nil {
+		t.Fatalf("State: %v", err)
+	}
+	if got := s.NotSaved; got != 16 {
+		t.Errorf("saves tried in the first 63 s = %d, want 7 by the key, 7 by the delivery loop and 2 by the calendar", got)
 	}
 	if lines := logs.named("toast.store.unavailable"); len(lines) != 1 || lines[0].level != slog.LevelWarn {
 		t.Errorf("toast.store.unavailable lines = %+v, want one warn line for the loop's outage", lines)
@@ -723,13 +710,13 @@ func testKeyUnavailable(t *testing.T) {
 	if lines := logs.named("toast.calendar.failing"); len(lines) != 1 || lines[0].level != slog.LevelWarn || lines[0].attrs["code"] != "store" {
 		t.Errorf("toast.calendar.failing lines = %+v, want one warn line with code store for the calendar's two failed passes", lines)
 	}
-	store.failUpdate.Store(false)
+	mend()
 	h.Advance(27 * time.Second)
-	if _, found := serverKey(t, store); found {
+	if _, found := serverKey(t, db); found {
 		t.Error("the key opened before its 30 s backoff ended")
 	}
 	h.Advance(time.Second)
-	row, found := serverKey(t, store)
+	row, found := serverKey(t, db)
 	if !found {
 		t.Fatal("the key did not open once the store recovered and the 30 s backoff passed")
 	}

@@ -1,0 +1,204 @@
+package sqlitestore
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+
+	"modernc.org/sqlite"
+)
+
+// conn is one connection to a file. While app is set, statements of the app run
+// on it and may not end the transaction or touch the store's own tables.
+type conn struct {
+	pool *sql.DB
+	*sql.Conn
+	app atomic.Bool
+}
+
+// openConn opens a file that exists. The log is told to stay before the first
+// command: a connection that fails while it opens would delete it.
+func openConn(ctx context.Context, path string, as role) (*conn, error) {
+	c := &conn{}
+	c.pool = sql.OpenDB(connector{c: c, path: path, as: as})
+	c.pool.SetMaxOpenConns(1)
+	var err error
+	c.Conn, err = c.pool.Conn(ctx)
+	if err != nil {
+		return nil, errors.Join(known(err), c.pool.Close())
+	}
+	return c, nil
+}
+
+// close closes the connection and its pool.
+func (c *conn) close() error { return errors.Join(c.Close(), c.pool.Close()) }
+
+// do runs a command of the store itself.
+func (c *conn) do(ctx context.Context, query string, args ...any) error {
+	_, err := c.ExecContext(ctx, query, args...)
+	return err
+}
+
+// settle carries the log into the main file and empties it.
+func (c *conn) settle(ctx context.Context) error { return c.carry(ctx, "truncate") }
+
+// carry carries the log into the main file. With "full" the log keeps what it
+// has: beside a file that is marked as open, an empty one means a loss.
+func (c *conn) carry(ctx context.Context, how string) error {
+	var busy, frames, carried int
+	if err := c.QueryRowContext(ctx, "pragma wal_checkpoint("+how+")").Scan(&busy, &frames, &carried); err != nil {
+		return known(err)
+	}
+	if busy != 0 {
+		return ErrBusy
+	}
+	return nil
+}
+
+// role is what a connection is for.
+type role int
+
+const (
+	writing role = iota
+	reading
+	making  // an empty file, or a backup, becomes a live one
+	scratch // a copy nobody else has, which may be lost
+	looking // a finished backup, perhaps on a share: nobody changes it, so no lock is needed
+)
+
+type connector struct {
+	c    *conn
+	path string
+	as   role
+}
+
+func (connector) Driver() driver.Driver { return &sqlite.Driver{} }
+
+func (o connector) Connect(ctx context.Context) (driver.Conn, error) {
+	how := "mode=rw"
+	if o.as == looking {
+		how = "mode=ro&immutable=1"
+	}
+	u := url.URL{Scheme: "file", Path: o.path, RawQuery: how + "&_dqs=0&_defensive=1"}
+	d, err := o.Driver().Open(u.String())
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := d.(rawConn)
+	if !ok {
+		return nil, errors.Join(errDriver, d.Close())
+	}
+	if err := o.prepare(ctx, raw); err != nil {
+		return nil, errors.Join(err, d.Close())
+	}
+	return driverConn{raw}, nil
+}
+
+var errDriver = errors.New("sqlitestore: this version of the driver lacks what the store needs")
+
+// rawConn is what the store needs of the driver.
+type rawConn interface {
+	driver.Conn
+	driver.ExecerContext
+	driver.QueryerContext
+	driver.SessionResetter
+	driver.Validator
+	sqlite.FileControl
+	sqlite.AuthorizerRegisterer
+}
+
+type driverConn struct{ rawConn }
+
+// driverRows is everything the driver's rows can do for database/sql.
+type driverRows interface {
+	driver.Rows
+	driver.RowsColumnScanner
+	driver.RowsColumnTypeDatabaseTypeName
+	driver.RowsColumnTypeLength
+	driver.RowsColumnTypeNullable
+	driver.RowsColumnTypePrecisionScale
+	driver.RowsColumnTypeScanType
+}
+
+func (o connector) prepare(ctx context.Context, d rawConn) error {
+	switch o.as {
+	case looking:
+		return set(ctx, d, "query_only=1")
+	case scratch:
+		return set(ctx, d, "journal_mode=memory", "synchronous=off", "foreign_keys=0")
+	}
+	if n, err := d.FileControlPersistWAL("main", 1); err != nil || n != 1 {
+		return errors.Join(errors.New("sqlitestore: the log cannot be kept"), err)
+	}
+	want := []string{"busy_timeout=10000", "journal_mode=wal", "synchronous=full", "foreign_keys=1", "secure_delete=1", "journal_size_limit=1048576"}
+	switch o.as {
+	case reading:
+		want = append(want, "query_only=1")
+	case making:
+		// SQLite turns the log on through a rollback file and says nothing when
+		// the folder's sync after deleting it fails. Back after a power cut, that
+		// file would undo the whole database, so it is never made. auto_vacuum has
+		// no effect once the log is on.
+		want = append([]string{"journal_mode=memory", "auto_vacuum=incremental"}, want...)
+	}
+	if o.as != reading {
+		// Where SQLite puts a large sort, and what takes one large statement back. An image
+		// can have no other place that takes a file. It holds for the whole process.
+		want = append(want, "temp_store_directory='"+strings.ReplaceAll(filepath.Dir(o.path), "'", "''")+"'")
+	}
+	if err := set(ctx, d, want...); err != nil {
+		return err
+	}
+	// SQLite ignores a setting it does not take, so what counts is read back.
+	for p, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "foreign_keys": "1"} {
+		if got, err := pragma(ctx, d, p); err != nil || got != want {
+			return errors.Join(fmt.Errorf("sqlitestore: %s is %q", p, got), err)
+		}
+	}
+	return d.RegisterAuthorizer(o.c.allow)
+}
+
+func set(ctx context.Context, d rawConn, pragmas ...string) error {
+	for _, p := range pragmas {
+		if _, err := d.ExecContext(ctx, "pragma "+p, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func pragma(ctx context.Context, d rawConn, name string) (string, error) {
+	rows, err := d.QueryContext(ctx, "pragma "+name, nil)
+	if err != nil {
+		return "", err
+	}
+	v := make([]driver.Value, 1)
+	err = rows.Next(v)
+	return fmt.Sprint(v[0]), errors.Join(err, rows.Close())
+}
+
+func (c *conn) allow(op sqlite.AuthorizerActionCode, a, b, _, _ string) sqlite.AuthorizerReturnCode {
+	if !c.app.Load() {
+		return sqlite.AuthorizerOK
+	}
+	switch op {
+	case sqlite.AuthTransaction, sqlite.AuthSavepoint, sqlite.AuthAttach, sqlite.AuthDetach:
+		return sqlite.AuthorizerDeny
+	case sqlite.AuthPragma: // these two SQLite runs itself, for a search table and for ALTER TABLE
+		if a != "data_version" && a != "quick_check" {
+			return sqlite.AuthorizerDeny
+		}
+	case sqlite.AuthRead, sqlite.AuthSelect, sqlite.AuthAnalyze:
+		return sqlite.AuthorizerOK
+	}
+	if strings.HasPrefix(a, ownTables) || strings.HasPrefix(b, ownTables) {
+		return sqlite.AuthorizerDeny
+	}
+	return sqlite.AuthorizerOK
+}

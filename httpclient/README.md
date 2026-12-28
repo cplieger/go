@@ -94,7 +94,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate. `CertPool` builds the same roots for the `RootCAs` of a `tls.Config` of your own. `ReadCAFile` reads the CA file a setting names, with errors that never show its path. The `certtest` package makes CAs and the certificates they sign, for tests.
 - Keys: `CredentialTransport` with its `CredentialConfig` builds a transport that keeps a key out of Go's debug log, and `CleartextCredentialRisk` tells whether a key would cross a network unencrypted.
 - Proxy and dialer: `WithProxy` and `WithDialContext`, the `TransportOption`s that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError`. Its `Input`, a `ProxyInput`, names the setting, and its `Reason`, a `proxyrule.Reason`, names the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
-- Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
+- Errors you can log: `LogSafeError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpclient/v2).
@@ -119,9 +119,9 @@ Go forwards custom headers such as `X-Api-Key` across a redirect. `DefaultRedire
 
 net/http also gives each hop a `Referer` header holding the previous URL, path and query included, so a token in that path or query would reach the next server. Every shipped policy deletes `Referer` from each hop it follows, same origin included, a header you set yourself as well. `WithSchemes("https")` limits the schemes a hop may use, and a hop to another scheme is refused with the `RedirectScheme` reason. `WithNext(hook)` runs your own `CheckRedirect` inside the policy and then judges the hop again, so a hook that rewrites the URL cannot send the request where the policy refuses. Only `WithMaxHops` changes the hop cap, 5 by default.
 
-In its log lines and error messages, `GetBytes` renders a URL as its scheme and host alone, and `WithLabel` names the call. It reduces transport errors to their cause, so their text carries no raw URL. `RedactSecretString` takes the secret as the `Secret` type, so swapping the two arguments does not compile.
+In its log lines and error messages, `GetBytes` renders a URL as its scheme and host alone, and `WithLabel` names the call. It reduces transport errors to their cause, so their text carries no raw URL.
 
-[Redirects, TLS and redaction](docs/security-model.md) covers each policy option, the pinned-CA transport and the order to redact in.
+[Redirects, TLS and redaction](docs/security-model.md) covers each policy option, the pinned-CA transport and what an error's text can hold.
 
 ## Outbound proxy
 

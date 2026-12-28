@@ -209,7 +209,7 @@ func TestAnOpenRunningAtReturnCountsAsNone(t *testing.T) {
 func TestPurposesAreHttpwiresOwn(t *testing.T) {
 	for name, p := range map[string]sealed.Purpose{
 		"a cursor": (&cursorBindings{row: "items.list", query: "hash", owner: "u:acct1"}).purpose(nil),
-		"a handle": handlePurpose("state", "s:a"),
+		"a handle": (&scope{p: KeyPrincipal("k:a", nil), scheme: "key"}).handlePurpose("state"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.HasPrefix(string(p), "httpwire/") {
@@ -217,7 +217,26 @@ func TestPurposesAreHttpwiresOwn(t *testing.T) {
 			}
 		})
 	}
-	if c, h := (&cursorBindings{}).purpose(nil), handlePurpose("", ""); strings.HasPrefix(string(h), string(c)) || strings.HasPrefix(string(c), string(h)) {
+	if c, h := (&cursorBindings{}).purpose(nil), (&scope{}).handlePurpose(""); strings.HasPrefix(string(h), string(c)) || strings.HasPrefix(string(c), string(h)) {
 		t.Errorf("cursor purpose %q and handle purpose %q share a prefix", c, h)
+	}
+}
+
+// A handle opens for the caller it was sealed for alone: another issuer's key
+// or a session is another caller, also with the same credential text.
+func TestAHandleIsItsCallers(t *testing.T) {
+	const hint = "AAAAAAAAAAAAAAAAAAAAAA"
+	seen := map[sealed.Purpose]string{}
+	for name, caller := range map[string]*scope{
+		"a key":                 {p: KeyPrincipal("7", nil), scheme: "key"},
+		"another issuer's key":  {p: KeyPrincipal("7", nil), scheme: "partner"},
+		"a session":             {p: SessionPrincipal("7", hint, nil), scheme: "session"},
+		"a key of another name": {p: KeyPrincipal("8", nil), scheme: "key"},
+	} {
+		p := caller.handlePurpose("state")
+		if other, ok := seen[p]; ok {
+			t.Errorf("%s and %s open each other's handles", name, other)
+		}
+		seen[p] = name
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // apiDoc is the fixture table's document, as wiregen would write it.
@@ -131,11 +132,6 @@ func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
 	return httpwire.Shape{Principal: p.Kind()}
 }
 
-func (fixtureGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession}, {Principal: httpwire.ShapeKey}}
-}
-func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-
 type fixtureFeed struct{}
 
 func (fixtureFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
@@ -192,7 +188,8 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 			Below:   func(string) bool { return false },
 			Message: "install a newer client",
 		}),
-		"feed": httpwire.WithFeed(fixtureFeed{}),
+		"feed":   httpwire.WithFeed(fixtureFeed{}),
+		"sealer": httpwire.WithSealer(sealed.New([32]byte{1})),
 	}
 }
 

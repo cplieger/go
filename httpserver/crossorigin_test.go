@@ -1,8 +1,11 @@
 package httpserver_test
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -230,6 +233,181 @@ func TestCrossOriginSafeMethodsPassUnchecked(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A browser opens a WebSocket from any page and sends the cookie along. Chromium says
+// where from in Origin alone, the others in Sec-Fetch-Site too (tried in all three on
+// 28 December 2026).
+func TestCrossOriginChecksAWebSocket(t *testing.T) {
+	socket := []string{"Connection", "Upgrade", "Upgrade", "websocket", "Sec-WebSocket-Version", "13"}
+	for name, c := range map[string]struct {
+		cfg    httpserver.CrossOriginConfig
+		header []string
+		want   bool
+	}{
+		"Chromium, the app's page":           {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com"}, true},
+		"Chromium, another port":             {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com:8443"}, false},
+		"Chromium, another site":             {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://evil.example"}, false},
+		"Firefox, the app's page":            {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com", "Sec-Fetch-Site", "same-origin"}, true},
+		"Firefox, another port":              {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com:8443", "Sec-Fetch-Site", "same-site"}, false},
+		"a program with the cookie":          {sessionConfig("https://example.com"), []string{"Cookie", "session=s"}, false},
+		"a program with a key":               {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Authorization", "Bearer k"}, true},
+		"another site, no cookie":            {sessionConfig("https://example.com"), []string{"Origin", "https://evil.example"}, false},
+		"the app's page, no cookie":          {sessionConfig("https://example.com"), []string{"Origin", "https://example.com"}, true},
+		"a program, no cookie":               {sessionConfig("https://example.com"), nil, true},
+		"a listed page, of another site":     {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com", "Sec-Fetch-Site", "cross-site"}, false},
+		"no cookie, and every write counts":  {everyWriteConfig("https://example.com"), []string{"Origin", "https://evil.example"}, false},
+		"a program, every write counts":      {everyWriteConfig("https://example.com"), nil, false},
+		"the app's page, every write counts": {everyWriteConfig("https://example.com"), []string{"Origin", "https://example.com"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := serveGuarded(t, c.cfg, guardedRequest(http.MethodGet, append(socket, c.header...)...)); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// Without any setting a WebSocket passes from the address it is sent to, over whatever
+// the app is reached, and from no other.
+func TestCrossOriginWebSocketNeedsNoSetting(t *testing.T) {
+	for name, c := range map[string]struct {
+		target, page string
+		want         bool
+	}{
+		"direct over TLS":                     {"https://app.example/ws", "https://app.example", true},
+		"a proxy ends TLS":                    {"http://app.example/ws", "https://app.example", true},
+		"a proxy ends TLS on another port":    {"http://app.example:8443/ws", "https://app.example:8443", true},
+		"plain, by address":                   {"http://192.0.2.10:9848/ws", "http://192.0.2.10:9848", true},
+		"plain, by IPv6 address":              {"http://[2001:db8::1]:9848/ws", "http://[2001:DB8::1]:9848", true},
+		"localhost":                           {"http://localhost:9848/ws", "http://localhost:9848", true},
+		"another port of the same host":       {"http://192.0.2.10:9848/ws", "http://192.0.2.10:8080", false},
+		"another host":                        {"http://app.example/ws", "https://evil.example", false},
+		"a host above":                        {"http://a.app.example/ws", "https://app.example", false},
+		"no page at all":                      {"http://app.example/ws", "null", false},
+		"a page without encryption, over TLS": {"https://app.example/ws", "http://app.example", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodGet, c.target, "Connection", "Upgrade", "Upgrade", "websocket", "Cookie", "session=s", "Origin", c.page)
+			cfg := httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}
+			if got := serveGuarded(t, cfg, r); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
+	}
+	write := requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://app.example")
+	if serveGuarded(t, httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}, write) {
+		t.Error("a write passes by its host alone")
+	}
+}
+
+// Behind a proxy that leaves the port out of Host, another service at the same name has
+// the address the app thinks it has. The list tells them apart, with a host policy too.
+func TestCrossOriginWebSocketBehindAProxyThatDropsThePort(t *testing.T) {
+	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"nas.example"})
+	for name, c := range map[string]struct {
+		target, page string
+		want         bool
+	}{
+		"the listed address":                     {"http://nas.example/ws", "https://nas.example:8443", true},
+		"another service at the name":            {"http://nas.example/ws", "https://nas.example", false},
+		"another service, the proxy encrypts":    {"https://nas.example/ws", "https://nas.example", false},
+		"another service without encryption":     {"http://nas.example/ws", "http://nas.example", false},
+		"the app at a second port, in Host":      {"http://nas.example:9443/ws", "https://nas.example:9443", true},
+		"another service at a second port":       {"http://nas.example:9443/ws", "https://nas.example:8444", false},
+		"the app at an address the list has not": {"http://192.0.2.10:9848/ws", "http://192.0.2.10:9848", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodGet, c.target, "Upgrade", "websocket", "Cookie", "session=s", "Origin", c.page)
+			cfg := httpserver.CrossOriginConfig{Origins: func() []string { return []string{"https://nas.example:8443"} }, Hosts: hosts, CredentialCookies: []string{"session"}}
+			if got := serveGuarded(t, cfg, r); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// A page learns nothing of a WebSocket that was refused, so the log says what did not fit,
+// and what to change where a setting can help. A refused write is in the answer.
+func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
+	line := func(t *testing.T, r *http.Request, origins ...string) map[string]string {
+		t.Helper()
+		logs := &captureHandler{}
+		hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"app.example"}, httpserver.WithHostAllowlistLogger(slog.New(logs)))
+		cfg := httpserver.CrossOriginConfig{Hosts: hosts, CredentialCookies: []string{"session"}}
+		if len(origins) > 0 {
+			cfg.Origins = func() []string { return origins }
+		}
+		serveGuarded(t, cfg, r)
+		seen := map[string]string{}
+		for _, rec := range logs.snapshot() {
+			if rec.Level != slog.LevelWarn || rec.Message != "httpserver: WebSocket not allowed" || len(seen) > 0 {
+				t.Errorf("a line %v %q, want one warning at most", rec.Level, rec.Message)
+			}
+			rec.Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
+		}
+		return seen
+	}
+	socket := func(header ...string) *http.Request {
+		return requestTo(http.MethodGet, "http://app.example/ws?k=KEY", append([]string{"Upgrade", "websocket", "Cookie", "session=s"}, header...)...)
+	}
+	const proxy, list = "let the proxy pass Host on", "list the page's address"
+	for name, c := range map[string]struct {
+		header, origins []string
+		reason          string
+		proxy, list     bool
+	}{
+		"another port":                      {header: []string{"Origin", "https://app.example:8443"}, reason: "the page has another port", proxy: true},
+		"another port, and there is a list": {header: []string{"Origin", "https://app.example:8443"}, origins: []string{"https://b.example"}, reason: "the page has another port", proxy: true, list: true},
+		"another host":                      {header: []string{"Origin", "https://KEY.example"}, reason: "the page has another host name", proxy: true},
+		"the list has another port":         {header: []string{"Origin", "https://app.example"}, origins: []string{"https://app.example:8443"}, reason: "the page's scheme or port is not the one expected", proxy: true, list: true},
+		"the browser says another site":     {header: []string{"Origin", "https://app.example", "Sec-Fetch-Site", "KEY"}, reason: "the browser says that the page is not the app's"},
+		"a program with the cookie":         {reason: "no Origin and no key"},
+		"an address with a password":        {header: []string{"Origin", "https://me:KEY@app.example"}, reason: "the Origin cannot be read"},
+		"two origins":                       {header: []string{"Origin", "https://app.example", "Origin", "https://KEY.example"}, reason: "the Origin cannot be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := line(t, socket(c.header...), c.origins...)
+			if got["reason"] != c.reason || got["host"] != "app.example" || strings.Contains(got["fix"], proxy) != c.proxy ||
+				strings.Contains(got["fix"], list) != c.list || strings.Contains(fmt.Sprint(got), "KEY") {
+				t.Errorf("the line holds %v, want the reason %q", got, c.reason)
+			}
+		})
+	}
+	if got := line(t, socket("Origin", "https://app.example")); len(got) != 0 {
+		t.Errorf("a WebSocket that is served logs %v", got)
+	}
+	if got := line(t, requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://evil.example")); len(got) != 0 {
+		t.Errorf("a refused write logs %v", got)
+	}
+}
+
+// Only a WebSocket is looked at so: a program that offers HTTP/2 on a plain read, as curl
+// and Java's client do, goes on to the handler.
+func TestCrossOriginKnowsAWebSocketFromAnotherProtocol(t *testing.T) {
+	for name, c := range map[string]struct {
+		upgrade []string
+		want    bool
+	}{
+		"none":                       {nil, true},
+		"HTTP/2":                     {[]string{"h2c"}, true},
+		"an empty field":             {[]string{""}, true},
+		"a longer name":              {[]string{"websocket2"}, true},
+		"a WebSocket":                {[]string{"websocket"}, false},
+		"in capitals":                {[]string{"WebSocket"}, false},
+		"behind another in one line": {[]string{"h2c , websocket"}, false},
+		"in a second line":           {[]string{"h2c", "websocket"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodGet, "https://app.example/ws", "Cookie", "session=s", "Origin", "https://evil.example")
+			for _, v := range c.upgrade {
+				r.Header.Add("Upgrade", v)
+			}
+			if got := serveGuarded(t, httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}, r); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 

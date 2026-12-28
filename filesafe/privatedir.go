@@ -294,7 +294,7 @@ func ensurePrivateDirInRoot(root *os.Root, rel, clean string, c *cfg) (PrivateDi
 		res    PrivateDirResult
 		judged bool
 	)
-	err := judgeRootedDir(root, rel, clean, ensureRollback, c.foundOwner(), func(f *os.File, created bool) (err error) {
+	_, err := judgeRootedDir(root, rel, clean, ensureRollback, c.foundOwner(), false, func(f *os.File, created bool) (err error) {
 		res, err = privateDirVerdict(f, clean, created, c)
 		judged = err == nil
 		return err
