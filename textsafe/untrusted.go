@@ -93,10 +93,12 @@ func (u *Untrusted) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// SingleLine returns the SanitizeSingleLine form, for hand-built single-line
-// sinks whose encoder does not escape CR/LF.
-func (u Untrusted) SingleLine() string {
-	return SanitizeSingleLine(u.Raw())
+// SingleLine returns the SanitizeSingleLine form without the secrets, for hand-built
+// single-line sinks whose encoder does not escape CR/LF. The other forms know no
+// secrets, since an interface fixes how they are called: for a text that can quote a
+// key of yours, use Sanitize(u.Raw(), key) there.
+func (u Untrusted) SingleLine(secrets ...string) string {
+	return SanitizeSingleLine(u.Raw(), secrets...)
 }
 
 // Raw returns the exact bytes as received, for matching, dedupe keys and

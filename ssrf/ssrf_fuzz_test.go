@@ -124,6 +124,7 @@ var independentBlockedRanges = []blockedRange{
 	{netip.MustParsePrefix("64:ff9b:1::/48"), "NAT64Local"},
 	// 6to4 relay anycast (RFC 7526)
 	{netip.MustParsePrefix("192.88.99.0/24"), "SixToFourRelay"},
+	{netip.MustParsePrefix("168.63.129.16/32"), "AzureHost"},
 }
 
 // build6to4 creates a 6to4 address (2002::/16) embedding the given IPv4.

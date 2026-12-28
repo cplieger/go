@@ -89,6 +89,9 @@ func isGitRemote(s string) bool {
 // Neither holds where the authority has a port or a user name already, which is
 // what the first half of a password looks like. Only an '@' that starts a later
 // segment is let through there, and only where no host seems to follow it.
+//
+// A host without a dot can be the first part of a token that holds slashes, as in
+// https://abc/def/ghi@host/, so behind one without a port every '@' counts.
 func hidesUserInfo(s string) bool {
 	rest, ok := fromAuthority(s)
 	if !ok {
@@ -97,6 +100,9 @@ func hidesUserInfo(s string) bool {
 	authority, tail := cutAt(rest, "/?#")
 	path, query := cutAt(tail, "?#")
 	login := strings.Contains(authority, "@") || strings.Contains(authority, ":") && !strings.HasSuffix(authority, "]")
+	if authority != "" && !login && !strings.ContainsAny(authority, ".[") {
+		return strings.Contains(tail, "@")
+	}
 	return strings.Contains(query, "@") && (login || path == "") || pathHides(path, login)
 }
 

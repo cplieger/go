@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/slogx"
 	"github.com/cplieger/go/textsafe"
 )
@@ -111,18 +112,8 @@ type header struct {
 	sum     [sha256.Size]byte
 }
 
-// appendKey encodes k with each part length-prefixed, so the encoding is
-// prefix-free and two different keys never encode alike.
-func appendKey(b []byte, k Key) []byte {
-	for _, p := range [...]string{k.Space, k.ID, k.File} {
-		b = binary.AppendUvarint(b, uint64(len(p)))
-		b = append(b, p...)
-	}
-	return b
-}
-
 func fileName(k Key) string {
-	sum := sha256.Sum256(appendKey(nil, k))
+	sum := keyenc.FieldDigest(k.Space, k.ID, k.File)
 	return hex.EncodeToString(sum[:])
 }
 
@@ -142,7 +133,9 @@ func longPart(k Key) (name string, n int) {
 
 func appendHeader(b []byte, h *header) []byte {
 	b = append(b, magic...)
-	b = appendKey(b, h.key)
+	for _, part := range [...]string{h.key.Space, h.key.ID, h.key.File} {
+		b = keyenc.AppendField(b, part)
+	}
 	b = binary.AppendUvarint(b, uint64(len(h.typ)))
 	b = append(b, h.typ...)
 	b = binary.AppendVarint(b, h.fetched.UnixNano())

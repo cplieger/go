@@ -41,6 +41,8 @@ export const WIRE_CODES = [
   "rate_limited",
   "sealing_key_unavailable",
   "stale_version",
+  "store_damaged",
+  "store_full",
   "store_unavailable",
   "timeout",
   "too_many_auth_failures",

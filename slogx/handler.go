@@ -41,7 +41,8 @@ type Options struct {
 // NewHandler builds a leveled slog.Handler with UTCTime applied and returns it
 // alongside the *slog.LevelVar backing its level. The handler also writes the
 // count of the server's bytes in net/http's unsolicited-response line in place
-// of the bytes themselves. Hold the LevelVar to change
+// of the bytes themselves, and in JSON, as slog does in text, a character that
+// does not print as its escape. Hold the LevelVar to change
 // the level after install: install a handler before config is read (so early
 // warnings emit at the default level), then Set the parsed level; or flip it at
 // runtime for a debug toggle. Setup wraps this and installs the result as the
@@ -62,7 +63,7 @@ func NewHandler(opts Options) (slog.Handler, *slog.LevelVar) {
 	case Text:
 		return slog.NewTextHandler(out, handlerOpts), levelVar
 	case JSON:
-		return slog.NewJSONHandler(out, handlerOpts), levelVar
+		return slog.NewJSONHandler(printableJSON{out}, handlerOpts), levelVar
 	default:
 		panic("slogx: invalid Format value " + strconv.Itoa(int(opts.Format)))
 	}
