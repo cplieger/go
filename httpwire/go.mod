@@ -9,7 +9,7 @@ require (
 	github.com/cplieger/go/masked v1.1.0-dev.3
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.18
 	github.com/cplieger/go/slogx v1.2.0-dev.7
-	github.com/cplieger/go/sse/v3 v3.0.0-dev.43
+	github.com/cplieger/go/sse/v3 v3.0.0-dev.46
 	github.com/cplieger/go/textsafe v1.2.0-dev.3
 )
 

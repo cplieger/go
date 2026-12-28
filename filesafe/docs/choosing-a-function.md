@@ -21,6 +21,7 @@ This page maps each job to the filesafe call that does it and lists every option
 | Remove a file in such a tree | `RemoveFileInRoot` |
 | Act twice on one name and know it is the same file both times | `OpenParentInRoot` |
 | Set a mode and prove the filesystem stored it (not on Windows) | `EnforceMode` |
+| Make or find a folder for keys or data, judge it and work in that very folder | `OpenPrivateDir`, `OpenDataDir`, or their `*InRoot` forms inside a tree ([A folder handed back open](file-modes.md#a-folder-handed-back-open)) |
 | Create a directory made owner-only where the filesystem allows, and report who else can reach it (not on Windows) | `EnsurePrivateDir` |
 | Do that inside an `os.Root` you hold, optionally for another user (not on Windows) | `EnsurePrivateDirInRoot`, with `WithOwner` for another user |
 | Check a key file you opened and report who else can reach it, by mode and access-control list (not on Windows) | `CheckDataFile` |

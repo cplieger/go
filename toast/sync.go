@@ -181,10 +181,10 @@ func (s *Service) closeKindOn(tx Tx, k *Kind, subject string) error {
 		return err
 	}
 	for i := range rows {
-		if rows[i].Kind != k.Name || rows[i].State != Open {
+		if rows[i].Kind != k.Name {
 			continue
 		}
-		if err := s.closeIfOpen(tx, rows[i].ID, CauseResolved); err != nil {
+		if err := s.closeRow(tx, &rows[i], Resolved); err != nil {
 			return err
 		}
 	}

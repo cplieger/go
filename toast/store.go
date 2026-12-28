@@ -55,7 +55,7 @@ type Tx interface {
 	OpenToastsByPrefix(prefix, from string, limit int) ([]ToastRow, string, error)
 	ToastsOf(receiver string, r Range) ([]ToastRow, string, error)  // newest raise first; the string is the next position, "" after the last
 	Undecided(limit int) ([]ToastRow, error)                        // open rows whose push state is PushNew, oldest Rev first
-	HeldDue(before time.Time, limit int) ([]ToastRow, error)        // open PushHeld rows with HoldUntil before it, earliest first
+	HeldDue(before time.Time, limit int) ([]ToastRow, error)        // open PushHeld and PushOffered rows with HoldUntil before it, earliest first
 	CappedDue(before time.Time, limit int) ([]ToastRow, error)      // open PushCapped rows with HoldUntil before it, earliest first
 	ExpiringToasts(before time.Time, limit int) ([]ToastRow, error) // open rows with a non-zero ExpiresAt before it, earliest first
 	// PutToast writes the row, sets its Rev to the transaction's stamp, one
@@ -98,7 +98,6 @@ type Tx interface {
 	// people
 	Preferences(account string) (PreferencesRow, bool, error)
 	PutPreferences(PreferencesRow) error
-	PreferencesClearing(filter, value string) ([]string, error) // in account order, the accounts whose cleared values for filter hold value
 	Installation(id string) (InstallationRow, bool, error)
 	// Installations answers every account's installations in id order after
 	// the position from ("" for the first), and the next position, "" after
@@ -160,7 +159,7 @@ type Range struct {
 
 // Push is a toast row's push state and the time the loop next acts on it.
 type Push struct {
-	HoldUntil time.Time // PushHeld: the away hold's end; PushCapped: the end of the hour, in the receiver's zone, that capped it; zero otherwise
+	HoldUntil time.Time // PushHeld: the end of the kind's Hold; PushOffered: the end of the offer; PushCapped: the end of the hour, in the receiver's zone, that capped it; zero otherwise
 	State     PushState
 }
 
@@ -169,11 +168,12 @@ type PushState uint8
 
 // The push states.
 const (
-	PushNew    PushState = iota + 1 // written by a raise or a replace; the loop has not decided
-	PushNone                        // no push: looking, a surface off, or no eligible subscription
-	PushHeld                        // waiting out the away hold
-	PushSent                        // deliveries written
-	PushCapped                      // held for the browser past the hourly cap, until the end-of-hour fold counts it
+	PushNew     PushState = iota + 1 // written by a raise or a replace; the loop has not decided
+	PushNone                         // no push: shown on a page, a surface off, or no eligible subscription
+	PushHeld                         // waiting out the kind's Hold
+	PushSent                         // deliveries written
+	PushCapped                       // held for the browser past the hourly cap, until the end-of-hour fold counts it
+	PushOffered                      // waiting for an open page to show it
 )
 
 // State is a toast's state.
@@ -255,12 +255,13 @@ type DeliveryRow struct {
 	NextAt         time.Time // a pending delivery's next attempt
 	SettledAt      time.Time // zero while pending
 	FirstAt        time.Time // its first attempt, which its retry budget counts from; zero before it
+	HasAt          time.Time // when the subscription last accepted this toast, in any state of the row; zero for never
 	ToastID        string
 	SubscriptionID string
 	Attempts       int
+	Turn           int // rises with each decision to send, so an answer to older words settles nothing
 	State          DeliveryState
 	Locked         bool
-	Replace        bool // the subscription already accepted this toast: the push is a silent replacement
 }
 
 // ConditionRow is one subject's presence for a condition-backed kind. The
@@ -302,7 +303,6 @@ type WindowRow struct {
 // PreferencesRow is one account's stored preference document.
 type PreferencesRow struct {
 	Custom   map[string]Switches // set only when Preset is "custom"
-	Filters  map[string][]string // filter id to the values the person cleared
 	Account  string
 	Preset   string // a preset id, or "custom"
 	TZ       string // IANA zone, "" for the app's

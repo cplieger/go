@@ -181,9 +181,6 @@ func refusals(t *testing.T) []refusal {
 		{name: "an undeclared default preset", want: `default preset "loud" is not declared`, mutate: func(tb *toast.Table) {
 			tb.Default = "loud"
 		}},
-		{name: "an undeclared filter", want: `filter "host" is not declared`, mutate: func(tb *toast.Table) {
-			k(tb, testdata.KindPushFailed).Filter = "host"
-		}},
 		{name: "a Fallback title over 40", want: "en Fallback title is 41 runes, over 40", mutate: func(tb *toast.Table) {
 			tb.Words.Fallback["en"] = toast.Entry{Title: long, Body: "Open it."}
 		}},
@@ -265,20 +262,6 @@ func refusals(t *testing.T) []refusal {
 				tb.Kinds = append(tb.Kinds, extra)
 			}
 		}},
-		{name: "a Filter on a LockedBoth kind", want: `kind "security.session_new": a Filter on a LockedBoth kind`, mutate: func(tb *toast.Table) {
-			s := k(tb, testdata.KindSession)
-			s.Filter = testdata.FilterOwner
-			s.Facts = append(s.Facts, toast.Fact{Name: testdata.FilterOwner, Cap: 39})
-		}},
-		{name: "a Filter the kind does not declare among its Facts", want: `kind "item.failed": filter "owner" is not among its Facts`, mutate: func(tb *toast.Table) {
-			k(tb, testdata.KindItemFailed).Filter = testdata.FilterOwner
-		}},
-		{name: "a Filter that names a Time fact", want: `kind "push.failed": filter "owner" names a Time fact`, mutate: func(tb *toast.Table) {
-			k(tb, testdata.KindPushFailed).Facts[0].Time = true
-		}},
-		{name: "a declared filter no kind names", want: `filter "host": no kind names it`, mutate: func(tb *toast.Table) {
-			tb.Filters = append(tb.Filters, toast.Filter{ID: "host", Label: "filter.host"})
-		}},
 		{name: "an Into that names no fold or digest kind", want: `kind "item.failed": Into "import.done" names no fold or digest kind`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindItemFailed).Into = testdata.KindImport
 		}},
@@ -302,9 +285,6 @@ func refusals(t *testing.T) []refusal {
 		}},
 		{name: "a digest with its own Receivers", want: `kind "pick.daily": a fold or digest declares`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindPickDigest).Receivers = toast.RulePerson
-		}},
-		{name: "a fold with its own Filter", want: `kind "review.hourly": a fold or digest declares`, mutate: func(tb *toast.Table) {
-			k(tb, testdata.KindReviewFold).Filter = testdata.FilterOwner
 		}},
 		{name: "a fold with RaiseAfterClear", want: `kind "release.burst": a fold or digest declares`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindReleaseFold).RaiseAfterClear = true
@@ -381,9 +361,6 @@ func refusals(t *testing.T) []refusal {
 		}},
 		{name: "a digest subject that can render past 128 bytes", want: `kind "round.digest": the subject can render past 128 bytes`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindRoundDigest).Subject = strings.Repeat("r", 21) + ":{profile}:{date}"
-		}},
-		{name: "a subject whose By is a filter id counts its ASCII width", want: `kind "review.hourly": the subject can render past 128 bytes`, mutate: func(tb *toast.Table) {
-			k(tb, testdata.KindReviewFold).Subject = strings.Repeat("r", 74) + ":{owner}:{window}"
 		}},
 		{name: "a fold route slot other than By", want: `kind "release.burst": route slot {window} is not {<By>}`, mutate: func(tb *toast.Table) {
 			k(tb, testdata.KindReleaseFold).Route = "/arrs/{arr}/{window}"
