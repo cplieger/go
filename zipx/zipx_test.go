@@ -80,6 +80,9 @@ func TestNewReader(t *testing.T) {
 		binary.LittleEndian.PutUint32(data[len(data)-10:], declared)
 		return data
 	}
+	behindList := func(data []byte) []byte { // so Go finds the first entry before it reads the list
+		return slices.Concat(data[:len(data)-22], []byte("signature"), data[len(data)-22:])
+	}
 	many := archive(t, numbered(70_000)...) // Go writes a 64-bit end record past 65,535
 	for name, c := range map[string]struct {
 		data       []byte
@@ -93,6 +96,7 @@ func TestNewReader(t *testing.T) {
 		"no entries":                  {archive(t), 1, 0, nil},
 		"bytes in front":              {append([]byte("#!/bin/sh\nexit\n"), three...), 3, 3, nil},
 		"bytes in front, too many":    {append([]byte("#!/bin/sh\nexit\n"), three...), 2, 0, zipx.ErrTooMany},
+		"bytes behind the list":       {behindList(three), 3, 3, nil},
 		"64 bits, as many":            {many, 70_000, 70_000, nil},
 		"64 bits, one too many":       {many, 69_999, 0, zipx.ErrTooMany},
 		"no limit worth the name":     {many, math.MaxInt, 70_000, nil},
