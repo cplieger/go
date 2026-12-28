@@ -129,6 +129,9 @@ func (s *Set) copyAll(files []changed, to string) error {
 	}
 	for _, f := range files {
 		if f.New {
+			if err := copyLostLog(s.path(f.Name), filepath.Join(to, f.Name+".db"), false); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := copyBoth(s.path(f.Name), filepath.Join(to, f.Name+".db"), f.Bad); err != nil {
@@ -249,6 +252,18 @@ func copyBoth(from, to string, link bool) error {
 	return both(copyFile) // not every file system gives a file two names
 }
 
+// copyLostLog copies the log of a file that is not there, if it has one. It can be all
+// that is left of the last saves. With link it gets a second name, as in copyBoth.
+func copyLostLog(from, to string, link bool) error {
+	if link && os.Link(walOf(from), walOf(to)) == nil {
+		return nil
+	}
+	if err := copyFile(walOf(from), walOf(to)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // turn writes the first byte of the mark.
 func (s *Set) turn(to string) error {
 	f, err := os.OpenFile(s.in(markName), os.O_WRONLY, 0)
@@ -319,7 +334,10 @@ func (s *Set) putBack(x change) error {
 func (s *Set) place(from string, f changed, link bool) error {
 	p := s.path(f.Name)
 	if f.New {
-		return unlink(p, walOf(p), shmOf(p))
+		return inOrder(
+			func() error { return unlink(p, walOf(p), shmOf(p)) },
+			func() error { return copyLostLog(s.in(from, f.Name+".db"), p, link) },
+		)
 	}
 	return inOrder(
 		func() error { return remove(shmOf(p)) },

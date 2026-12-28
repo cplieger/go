@@ -297,45 +297,61 @@ func (r *run) reset(ctx context.Context) error {
 	return nil
 }
 
-// words says what a person can do about an error.
+// sentence is what a person can do about an error.
+type sentence struct {
+	is   error
+	says string
+}
+
+// words says what a person can do about an error of this command.
 func (r *run) words(err error) string {
 	app := r.c.App
 	today := errors.Is(err, sqlitestore.ErrToday)
-	if r.verb == restoring && errors.Is(err, sqlitestore.ErrNewer) && !today {
+	switch {
+	case today && errors.Is(err, sqlitestore.ErrLogAlone):
+		return Explain(app, sqlitestore.ErrLogAlone)
+	case today: // why today's file cannot be read is not the question here
+		return "this version cannot read today's file. What only that has would be lost, such as passwords for other services. If that is fine: add " + withoutToday + "."
+	case r.verb == restoring && errors.Is(err, sqlitestore.ErrNewer):
 		return "a newer version of " + app + " made this backup. Install that version, then take it back."
-	}
-	if r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged) && !today {
+	case r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged):
 		return "this backup is damaged. Nothing was changed. Take another one."
 	}
-	for _, x := range []struct {
-		is   error
-		says string
-	}{
+	for _, x := range []sentence{
+		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
+		{sqlitestore.ErrOlder, "an older version of " + app + " wrote what was before. Run this command with that version."},
+		{sqlitestore.ErrNothingBefore, "there is nothing to go back to."},
+		{backup.ErrOthersCanChange, "somebody else could have changed this backup, by the rights of the file or its folder. If you trust it: add " + trusted + "."},
+		{backup.ErrNotOurs, "there is no such backup. " + app + " store backups lists them."},
+		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + app + " store backups " + from + r.c.Dir},
+	} {
+		if errors.Is(err, x.is) {
+			return x.says
+		}
+	}
+	return Explain(app, err)
+}
+
+// Explain says what a person can do about a store that does not open: about an error of
+// [sqlitestore.Open] or [sqlitestore.Set.DB], for the line the app logs then. app is the
+// app's name. The sentences name the commands of this package, and no path.
+func Explain(app string, err error) string {
+	for _, x := range []sentence{
 		{sqlitestore.ErrLocked, app + " is running. Stop it first."},
 		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the file back there. If it is lost: move the log to another folder and keep it there, then take a backup back."},
 		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + app + " store backups lists them."},
-		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},
 		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. Take a backup back. If you have moved it here with its log: " + app + " store confirm FILE."},
 		{sqlitestore.ErrLogMissing, "its log is gone, so its newest data is lost, or it is a copy of a file that was in use. Take a backup back. If you have opened it with another SQLite program: " + app + " store confirm FILE " + withoutLog + "."},
 		{sqlitestore.ErrNewer, "a newer version of " + app + " wrote it. Install that version again, or: " + app + " store back. What was saved since the update is then set aside."},
-		{sqlitestore.ErrOlder, "an older version of " + app + " wrote what was before. Run this command with that version."},
-		{sqlitestore.ErrNothingBefore, "there is nothing to go back to."},
-		{sqlitestore.ErrToday, "this version cannot read today's file. What only that has would be lost, such as passwords for other services. If that is fine: add " + withoutToday + "."},
 		{sqlitestore.ErrRule, "what is stored does not fit this version. Nothing was changed, and the version before still works. " + err.Error()},
 		{sqlitestore.ErrNoRoom, err.Error() + ". What was set aside takes room too: " + app + " store backups lists it, and its folder can be deleted."},
 		{sqlitestore.ErrFull, "the disk is full. Make room, then try again."},
 		{filesafe.ErrNotOwned, "the store belongs to another user than this command runs as. Run it as the user " + app + " runs as. docker compose run does that."},
 		{fs.ErrPermission, "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."},
-		{backup.ErrOthersCanChange, "somebody else could have changed this backup, by the rights of the file or its folder. If you trust it: add " + trusted + "."},
-		{backup.ErrNotOurs, "there is no such backup. " + app + " store backups lists them."},
-		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + app + " store backups " + from + r.c.Dir},
 		{sqlitestore.ErrDamaged, "damaged. Take a backup back: " + app + " store backups lists them."},
 	} {
 		if errors.Is(err, x.is) {
-			if today && x.is != sqlitestore.ErrToday && x.is != sqlitestore.ErrLogAlone {
-				continue // why today's file cannot be read is not the question here
-			}
 			return x.says
 		}
 	}

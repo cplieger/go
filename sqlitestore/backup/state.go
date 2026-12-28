@@ -18,10 +18,13 @@ const (
 	CondFailed = "backup_failed"
 	// CondFolderGone: the folder a person has chosen was not there at the last try.
 	CondFolderGone = "backup_folder_gone"
+	// CondOldStay: the last run could not remove a backup that is too old, so the folder
+	// grows.
+	CondOldStay = "backup_old_stay"
 )
 
 // Conditions are all codes there are, for a program that starts each at zero.
-func Conditions() []string { return []string{CondLate, CondFailed, CondFolderGone} }
+func Conditions() []string { return []string{CondLate, CondFailed, CondFolderGone, CondOldStay} }
 
 const late = 2 * time.Hour
 
@@ -44,8 +47,9 @@ type Running struct {
 
 // State is how the backups stand.
 type State struct {
-	Files      map[string]FileState
-	Running    *Running // nil when none is
+	Files   map[string]FileState
+	Running *Running // nil when none is
+	// Conditions are what is wrong, the one that says most first.
 	Conditions []string
 }
 
@@ -59,13 +63,14 @@ func (b *Backups) State(now time.Time) State {
 			s.Conditions = append(s.Conditions, code)
 		}
 	}
+	add(b.gone, CondFolderGone)
+	failed := slices.ContainsFunc(slices.Collect(maps.Values(b.files)), func(x FileState) bool { return !x.LastFailed.IsZero() })
+	add(failed && !b.gone, CondFailed)           // the folder is where to look, not the app
 	if b.plan != nil && now.Sub(b.born) > late { // before its start the app could make none
 		last, _ := b.plan(now.Add(-late))
 		add(b.missing(last), CondLate)
 	}
-	failed := slices.ContainsFunc(slices.Collect(maps.Values(b.files)), func(x FileState) bool { return !x.LastFailed.IsZero() })
-	add(failed && !b.gone, CondFailed) // the folder is where to look, not the app
-	add(b.gone, CondFolderGone)
+	add(slices.Contains(slices.Collect(maps.Values(b.stay)), true), CondOldStay)
 	return s
 }
 
@@ -128,6 +133,7 @@ func (b *Backups) strange(x Backup) bool {
 }
 
 func (b *Backups) running(r *Running) {
+	defer b.changed()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.now = r
@@ -136,11 +142,14 @@ func (b *Backups) running(r *Running) {
 // note keeps how a try ended. Without a file it is one of all of them. A person who
 // has stopped it needs no word about a failure.
 func (b *Backups) note(ctx context.Context, file string, made Backup, err error) {
+	defer b.changed()
 	if err != nil && ctx.Err() != nil {
 		return
 	}
 	if err != nil {
 		b.c.log().Error("backup.failed", "file", file, "error", err)
+	} else {
+		b.c.log().Info("backup.made", "name", made.Name, "why", made.Why, "bytes", made.Bytes, "seconds", made.Took.Seconds())
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()

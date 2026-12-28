@@ -71,6 +71,9 @@ type Config struct {
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
+	// Changed is called when a run has changed what [Backups.State] says, for a page that
+	// is open. It must not wait for anything. That a backup is late comes with time alone.
+	Changed func()
 	// Logger is what slog.Default() is at that moment when it is nil.
 	Logger *slog.Logger
 }
@@ -87,11 +90,18 @@ type Backups struct {
 	gone   bool
 	looked bool // once, at who can read the folder
 	files  map[string]FileState
+	stay   map[string]bool // by file: the last run has left one that is too old
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
 
 	from bool // the folder is c.Dir, whatever a person has chosen
+}
+
+func (b *Backups) changed() {
+	if b.c.Changed != nil {
+		b.c.Changed()
+	}
 }
 
 // Errors of the backups.
@@ -123,7 +133,7 @@ func New(c Config) (*Backups, error) {
 	if err := apart(c.Store.Dir, c.Dir); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: time.Now(), files: map[string]FileState{}}, nil
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: time.Now(), files: map[string]FileState{}, stay: map[string]bool{}}, nil
 }
 
 // Next returns when the nightly backup is due: at the hour, in the zone of now. One
@@ -237,6 +247,10 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 			// A folder that takes files and gives none up is no reason to make another
 			// one every hour.
 			err = b.thin(dir, x, have)
+			b.mu.Lock()
+			b.stay[f.Name] = err != nil
+			b.mu.Unlock()
+			b.changed()
 		}
 		if err != nil {
 			all = errors.Join(all, fmt.Errorf("backup: %s: %w", f.Name, err))

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -944,5 +945,128 @@ func TestRun_givesRoomBack(t *testing.T) {
 	}
 	if !strings.Contains(a.log.String(), "backup.room_given_back file=notes") {
 		t.Errorf("nothing says so:\n%s", a.log.String())
+	}
+}
+
+// swap puts a folder that is not empty in the place of a backup when the next one is
+// made, so that it cannot be removed.
+type swap struct {
+	slog.Handler
+	old string
+}
+
+func (s *swap) Handle(ctx context.Context, r slog.Record) error {
+	if s.old != "" && r.Message == "backup.made" {
+		if err := errors.Join(os.Remove(s.old), os.MkdirAll(filepath.Join(s.old, "inside"), 0o700)); err != nil {
+			return err
+		}
+		s.old = ""
+	}
+	return s.Handler.Handle(ctx, r)
+}
+
+func TestState_oldOnesThatStay(t *testing.T) {
+	s := &swap{Handler: slog.NewTextHandler(io.Discard, nil)}
+	a := newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"notes": {ByHand: 1}, "accounts": none}
+		c.Logger = slog.New(s)
+	})
+	made := a.run(t, backup.ByHand)
+	s.old = filepath.Join(a.c.Dir, made[0].Name)
+	a.save(t, "notes", "insert into notes(body) values('x')")
+	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil || len(made) != 1 {
+		t.Fatalf("Run() = %v, %v, want one made and an error", made, err)
+	}
+	if got := a.b.State(time.Now()).Conditions; fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
+		t.Errorf("conditions = %v, want %s alone", got, backup.CondOldStay)
+	}
+	a.run(t, backup.ByHand)
+	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
+		t.Errorf("after a run that removes the old one: %v", got)
+	}
+}
+
+func TestSource(t *testing.T) {
+	a := newApp(t, nil)
+	source := func() (backup.Backup, time.Time, bool) {
+		t.Helper()
+		from, at, ok, err := a.b.Source(t.Context(), "notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return from, at, ok
+	}
+	if from, _, ok := source(); ok {
+		t.Errorf("Source() of a new store = %+v", from)
+	}
+	made := a.run(t, backup.ByHand)[0]
+	closeAndOpen := func(between func() error) {
+		t.Helper()
+		if err := errors.Join(a.set.Close(t.Context()), between()); err != nil {
+			t.Fatal(err)
+		}
+		set, err := sqlitestore.Open(t.Context(), a.c.Store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.set = set
+	}
+	before := time.Now().Add(-time.Second)
+	closeAndOpen(func() error { return a.b.Restore(t.Context(), backup.Choice{Names: []string{made.Name}}) })
+	from, at, ok := source()
+	if !ok || from.File != "notes" || !from.Made.Equal(made.Made) || from.Who != "Alice" || from.Why != backup.ByHand || at.Before(before) {
+		t.Errorf("Source() = %+v at %v, %v, want that of %+v", from, at, ok, made)
+	}
+	// Neither the next backup nor a copy of the closed file goes on saying so.
+	a.save(t, "notes", "insert into notes(body) values('x')")
+	next := a.run(t, backup.ByHand)[0]
+	closeAndOpen(func() error {
+		b, err := os.ReadFile(filepath.Join(a.c.Store.Dir, "notes.db"))
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(a.c.Dir, "copy.db"), b, 0o600)
+	})
+	for _, x := range a.list(t) {
+		if x.Name == "copy.db" {
+			t.Errorf("a copy of the live file is in the list: %+v", x)
+		}
+	}
+	closeAndOpen(func() error { return a.b.Restore(t.Context(), backup.Choice{Names: []string{next.Name}}) })
+	if from, _, ok := source(); !ok || !from.Made.Equal(next.Made) {
+		t.Errorf("Source() after the second restore = %+v, %v, want that of %+v", from, ok, next)
+	}
+	closeAndOpen(func() error { return sqlitestore.Back(t.Context(), a.c.Store, "") })
+	if from, _, ok := source(); !ok || !from.Made.Equal(made.Made) {
+		t.Errorf("Source() after going back = %+v, %v, want that of %+v", from, ok, made)
+	}
+	// A version that did not know of it yet has left it in a backup.
+	d, err := sql.Open("sqlite", filepath.Join(a.c.Dir, next.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.ExecContext(t.Context(), "create table sqlitestore_from(text text not null, at int not null) strict; insert into sqlitestore_from values('of an earlier one', 1)")
+	if err := errors.Join(err, d.Close()); err != nil {
+		t.Fatal(err)
+	}
+	closeAndOpen(func() error { return a.b.Restore(t.Context(), backup.Choice{Names: []string{next.Name}}) })
+	if from, at, ok := source(); !ok || !from.Made.Equal(next.Made) || at.Before(before) {
+		t.Errorf("Source() from such a backup = %+v at %v, %v, want that of %+v", from, at, ok, next)
+	}
+}
+
+func TestConfig_changed(t *testing.T) {
+	var a *app
+	var seen []string
+	a = newApp(t, func(c *backup.Config) {
+		c.Keep = map[string]backup.Keep{"accounts": none}
+		c.Changed = func() {
+			s := a.b.State(time.Now()) // it may ask
+			seen = append(seen, fmt.Sprint(s.Running != nil, !s.Files["notes"].LastGood.IsZero()))
+		}
+	})
+	a.run(t, backup.ByHand)
+	if seen[0] != "true false" || seen[len(seen)-1] != "false true" {
+		t.Errorf("seen = %v, want first a run and at the end a good backup", seen)
 	}
 }

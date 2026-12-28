@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"slices"
+	"time"
 )
 
 // About is what a backup says of itself.
@@ -35,6 +36,39 @@ func Look(ctx context.Context, c Config, path string) (a About, err error) {
 	}
 	err = with(ctx, path, looking, func(q *conn) error { return a.read(ctx, q, c) })
 	return a, err
+}
+
+// From returns what the backup said of itself that the file was restored from, as
+// [DB.BackupWith] was given it, and when that was. It is empty for a file that was never
+// restored, or from a backup that said nothing. Another restore and [Back] change it.
+func (d *DB) From(ctx context.Context) (text string, at time.Time, err error) {
+	var ms int64
+	err = d.asStore(ctx, func(c *conn) error {
+		there, e := texts(ctx, c, "select name from sqlite_schema where name = 'sqlitestore_from'")
+		if e != nil || len(there) == 0 {
+			return e
+		}
+		return c.QueryRowContext(ctx, "select text, at from sqlitestore_from").Scan(&text, &ms)
+	})
+	if ms != 0 {
+		at = time.UnixMilli(ms)
+	}
+	return text, at, err
+}
+
+// keepAbout keeps in a restored file what the backup said of itself, under another name:
+// a closed live file must not look like a backup.
+func keepAbout(ctx context.Context, c *conn) error {
+	// A version before this one has left it in its backups.
+	if err := c.do(ctx, "drop table if exists sqlitestore_from"); err != nil {
+		return err
+	}
+	there, err := texts(ctx, c, "select name from sqlite_schema where name = 'sqlitestore_about'")
+	if err != nil || len(there) == 0 {
+		return err
+	}
+	return c.do(ctx, fromSQL+`;
+insert into sqlitestore_from select text, ?1 from sqlitestore_about limit 1; drop table sqlitestore_about`, time.Now().UnixMilli())
 }
 
 func (a *About) read(ctx context.Context, q *conn, c Config) error {

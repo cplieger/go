@@ -262,7 +262,12 @@ type trigger struct{ name, sql string }
 
 // strip takes out of a copy what a backup does not hold.
 func (d *DB) strip(ctx context.Context, p string) error {
-	return with(ctx, p, scratch, func(c *conn) error { return leaveOut(ctx, c, d.parts, true) })
+	return with(ctx, p, scratch, func(c *conn) error {
+		if err := leaveOut(ctx, c, d.parts, true); err != nil {
+			return err
+		}
+		return c.do(ctx, "drop table if exists sqlitestore_from") // where this file came from
+	})
 }
 
 // leaveOut empties what the parts keep out of a backup, and with notes also what
@@ -554,7 +559,7 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			func() error { return s.asMade(ctx, c, f, h) },
 			func() error { return sound(ctx, c) },
 			func() error { return raise(ctx, c, before) }, // a step can add rows
-			func() error { return c.do(ctx, "drop table if exists sqlitestore_about") },
+			func() error { return keepAbout(ctx, c) },
 			func() error { return s.run(ctx, c, f, h, false) },
 			func() error { return raise(ctx, c, before) }, // and tables
 			// Whoever made the file may not have kept to that.

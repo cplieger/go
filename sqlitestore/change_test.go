@@ -863,6 +863,32 @@ func TestRestore_logThatIsStillThere(t *testing.T) {
 	holdsNow(t, cut, "a")
 }
 
+// The log of a lost file is as it was after a restore that has failed.
+func TestRestore_undoneBesideALogAlone(t *testing.T) {
+	c := config(t, file("app", people...))
+	b := backupOf(t, c, "a", create)
+	s := open(t, c)
+	if err := add(db(t, s, "app"), "only in the log"); err != nil {
+		t.Fatal(err)
+	}
+	cut := copyRunning(t, c, "app.db-wal")
+	closed(t, s)
+	before, err := os.ReadFile(filepath.Join(cut.Dir, "app.db-wal"))
+	if err != nil || len(before) == 0 {
+		t.Fatal(len(before), err)
+	}
+	refused := errors.New("refused by a part")
+	parts := slices.Clone(cut.Files[0].Parts)
+	parts[0].Restored = func(context.Context, *sqlitestore.Tx, *sqlitestore.Tx) error { return refused }
+	cut.Files = []sqlitestore.File{{Name: "app", Parts: parts}}
+	if err := sqlitestore.Restore(t.Context(), cut, sqlitestore.Restoring{File: "app", Backup: b, WithoutToday: true}); !errors.Is(err, refused) {
+		t.Fatalf("Restore() error = %v, want %v", err, refused)
+	}
+	if after, err := os.ReadFile(filepath.Join(cut.Dir, "app.db-wal")); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("the log has %d bytes (%v), it had %d", len(after), err, len(before))
+	}
+}
+
 // Without the file that knew of it, a lost one looks like one that never was.
 func TestOpen_logOfAFileNobodyKnows(t *testing.T) {
 	one, two, three := versions(t)

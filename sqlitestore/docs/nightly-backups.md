@@ -64,6 +64,8 @@ Look for `ErrToday` first. It can hold one of the last two, and then that is abo
 
 A restore replaces everything since the backup. Let only an admin start it, say what will be gone, and ask for a fresh sign-in first. What it has replaced stays for 30 days: `sqlitestore.Earlier` lists it, and `sqlitestore.Back` returns to it. Then tell the person what they have to give again: the secrets that [Settings](settings.md) calls `again`, and those of your own tables.
 
+`Source` says from which backup a file was restored and when, also when that was done by the command on the server. Use it to tell the person once what they see now.
+
 Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
 
 ## Another folder
@@ -78,10 +80,11 @@ Two machines or two apps can have their backups in the same folder. Each counts 
 
 ## How it stands
 
-`State` has the time of the last good and the last failed backup of each file, and which one is being made. Its conditions are:
+`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Config.Changed` is called when a run has changed that, so an open page needs no timer. Of several conditions the one that says most comes first:
 
 | Code | What it means |
 | --- | --- |
-| `backup_late` | a nightly backup is two hours late |
-| `backup_failed` | the last try has failed |
 | `backup_folder_gone` | the chosen folder was not there at the last try |
+| `backup_failed` | the last try has failed |
+| `backup_late` | a nightly backup is two hours late |
+| `backup_old_stay` | the last run could not remove a backup that is too old, so the folder grows |

@@ -87,9 +87,13 @@ var notes = []string{
 	"CREATE TABLE sqlite_stat1(tbl,idx,stat)",
 	"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)",
 	aboutSQL,
+	fromSQL,
 }
 
-const aboutSQL = "CREATE TABLE sqlitestore_about(text text not null) strict"
+const (
+	aboutSQL = "CREATE TABLE sqlitestore_about(text text not null) strict"
+	fromSQL  = "CREATE TABLE sqlitestore_from(text text not null, at int not null) strict"
+)
 
 // ownAsMade looks at the store's own tables before anything is read from them: a view in
 // their place, or a column that computes, would run what a stranger has written.

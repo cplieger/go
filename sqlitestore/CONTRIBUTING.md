@@ -22,6 +22,6 @@ go test -run 'TestPowerCut_(create|saves|update|back|backup|restore)$' -powercut
 go test -run 'TestPowerCut_failingDisk' -powercut 8 -timeout 6h -v .
 ```
 
-The workflow `Power cuts` runs all of them in parts every week, and on your request when it changes `folder.go`, `change.go`, `set.go`, `conn.go`, `db.go`, `backup.go`, or the version of the driver. Wait for it before you merge.
+The workflow `Power cuts` runs all of them in parts every week, on ARM. On your request it runs on x86-64 when you change one of the files it names, or the version of the driver. Wait for it before you merge.
 
 A call of `noticed` leaves one kind of sync out and has to find the damage. When it does not, the tests have become blind.
