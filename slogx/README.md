@@ -36,7 +36,7 @@ if !ok {
 }
 ```
 
-A title from a stranger can hold characters that move your terminal's cursor or turn the direction of the text. Neither form shows them: they stand as codes such as `\u202e`, and a program that reads a JSON line gets the same characters back.
+A title from a stranger can hold characters that move your terminal's cursor or turn the direction of the text. Neither form shows them: every character that does not print stands as a code such as `\u202e`, the joiners inside some emoji and every space but the plain one too. A program that reads a JSON line gets the same characters back.
 
 An app that ships its log events to a log store such as Loki can write JSON to stdout:
 
