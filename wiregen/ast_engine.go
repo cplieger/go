@@ -1390,11 +1390,6 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo, at place) {
 // discoverEnums checked), a registered struct or map, a writer, otherwise
 // its underlying type.
 func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
-	name := ut.Obj().Name()
-	pkgPath := ""
-	if ut.Obj().Pkg() != nil {
-		pkgPath = ut.Obj().Pkg().Path()
-	}
 	ref, key, fullName, registered := e.gen.namedRef(ut)
 
 	if e.offers[ref] {
@@ -1404,7 +1399,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 	if declaresPattern(ut) {
 		fi.refuse(fullName + " " + patternRefusal)
 	}
-	if stdlibWireType(pkgPath, name, fi) || e.resolveSecret(ut, ref, fi, fullName) {
+	if e.resolveKnown(ut, ref, fi, fullName) {
 		return
 	}
 	c := jsonCodecs(ut)
@@ -1441,6 +1436,16 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 		return
 	}
 	e.resolveByWriter(ut, fi, c, fullName, at)
+}
+
+// resolveKnown plans ut where it is a type of the standard library that
+// encoding/json encodes specially, or a secret, and reports whether it is.
+func (e *astEngine) resolveKnown(ut *types.Named, ref Type, fi *fieldInfo, fullName string) bool {
+	pkgPath := ""
+	if ut.Obj().Pkg() != nil {
+		pkgPath = ut.Obj().Pkg().Path()
+	}
+	return stdlibWireType(pkgPath, ut.Obj().Name(), fi) || e.resolveSecret(ut, ref, fi, fullName)
 }
 
 var secretMark = types.NewPackage(httpwirePath, "httpwire")
