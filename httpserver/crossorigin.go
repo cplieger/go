@@ -51,7 +51,8 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // browser that asks names its Origin. HTTP Basic is no such proof, since a browser
 // sends it again by itself. Else it passes only with Sec-Fetch-Site: same-origin or,
 // with none, one Origin that cfg.Origins or
-// cfg.Hosts admits by scheme, host and port; any other answers
+// cfg.Hosts admits by scheme, host and port, or for another protocol one with the
+// host and port the request was sent to; any other answers
 // cross_origin_refused (403) through errs (nil: WriteError). It panics when
 // cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
@@ -69,7 +70,7 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 	names := slices.Clone(cfg.CredentialCookies)
 	origins, hosts, everyWrite := cfg.Origins, cfg.Hosts, cfg.EveryWrite
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if safeMethod(r.Method) && len(r.Header.Values("Upgrade")) == 0 || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r, origins, hosts) {
+		if safeMethod(r.Method) && !asksForProtocol(r) || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r, origins, hosts) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -130,17 +131,33 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 			}
 		}
 	}
+	if asksForProtocol(r) {
+		return sameHost(r, got)
+	}
 	own, err := requestOrigin(r)
 	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
 }
 
-// requestOrigin is the origin r was sent to. Behind a proxy that ends TLS a gate knows
-// that it was https. Outside a gate it reads http there, which matters for a WebSocket
-// alone: Chromium sends no Sec-Fetch-Site with one, and with every other request to an
-// https URL it does.
+// asksForProtocol reports a request to go on in another protocol, as a WebSocket begins.
+// No page can send this header in another way.
+func asksForProtocol(r *http.Request) bool { return len(r.Header.Values("Upgrade")) > 0 }
+
+// sameHost reports whether page, the Origin of a WebSocket, is at the address r was sent
+// to. Chromium names a WebSocket's page in Origin alone, and behind a proxy that ends TLS
+// nobody may have told the app that the address is https. So the host and the port count,
+// and the scheme only where it is known. A name that somebody else points at this server
+// passes here, as in every such comparison: the Host allowlist refuses it.
+func sameHost(r *http.Request, page urlform.Origin) bool {
+	own, err := urlform.ParseOrigin(page.Scheme() + "://" + r.Host)
+	return err == nil && own == page && (page.Scheme() == "https" || r.TLS == nil && !CountsAsHTTPS(r.Context()))
+}
+
+// requestOrigin is the origin r was sent to, its scheme read from r.TLS. A
+// TLS-terminating proxy makes it http, which needs no match: a browser with
+// Fetch Metadata sends Sec-Fetch-Site to an https URL.
 func requestOrigin(r *http.Request) (urlform.Origin, error) {
 	scheme := "http"
-	if r.TLS != nil || CountsAsHTTPS(r.Context()) {
+	if r.TLS != nil {
 		scheme = "https"
 	}
 	return urlform.ParseOrigin(scheme + "://" + r.Host)

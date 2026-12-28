@@ -262,6 +262,39 @@ func TestCrossOriginChecksAWebSocket(t *testing.T) {
 	}
 }
 
+// Without any setting a WebSocket passes from the address it is sent to, over whatever
+// the app is reached, and from no other.
+func TestCrossOriginWebSocketNeedsNoSetting(t *testing.T) {
+	for name, c := range map[string]struct {
+		target, page string
+		want         bool
+	}{
+		"direct over TLS":                     {"https://app.example/ws", "https://app.example", true},
+		"a proxy ends TLS":                    {"http://app.example/ws", "https://app.example", true},
+		"a proxy ends TLS on another port":    {"http://app.example:8443/ws", "https://app.example:8443", true},
+		"plain, by address":                   {"http://192.0.2.10:9848/ws", "http://192.0.2.10:9848", true},
+		"plain, by IPv6 address":              {"http://[2001:db8::1]:9848/ws", "http://[2001:DB8::1]:9848", true},
+		"localhost":                           {"http://localhost:9848/ws", "http://localhost:9848", true},
+		"another port of the same host":       {"http://192.0.2.10:9848/ws", "http://192.0.2.10:8080", false},
+		"another host":                        {"http://app.example/ws", "https://evil.example", false},
+		"a host above":                        {"http://a.app.example/ws", "https://app.example", false},
+		"no page at all":                      {"http://app.example/ws", "null", false},
+		"a page without encryption, over TLS": {"https://app.example/ws", "http://app.example", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodGet, c.target, "Connection", "Upgrade", "Upgrade", "websocket", "Cookie", "session=s", "Origin", c.page)
+			cfg := httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}
+			if got := serveGuarded(t, cfg, r); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
+	}
+	write := requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://app.example")
+	if serveGuarded(t, httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}, write) {
+		t.Error("a write passes by its host alone")
+	}
+}
+
 func everyWriteConfig(origins ...string) httpserver.CrossOriginConfig {
 	return httpserver.CrossOriginConfig{
 		Origins:    func() []string { return origins },

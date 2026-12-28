@@ -6,7 +6,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 `CrossOrigin`, and with it the gates, look at a request that asks for another protocol as at a write. A page on another site could open a WebSocket to your app, and the browser sent the cookie along.
 
-1. If your app is reached over `https` behind a proxy and calls `CrossOrigin` by itself, list its `https` origin in `Origins`. Below a gate there is nothing to do.
+1. If a proxy in front of your app does not pass `Host` on, list the address people type in `Origins`. Otherwise there is nothing to set.
 2. A program that opens a WebSocket with a cookie sends `Origin` too, or `Authorization: Bearer` in place of the cookie.
 3. A check of the `Origin` that your WebSocket library makes can stay. It is no longer the only one.
 

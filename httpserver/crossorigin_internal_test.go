@@ -5,17 +5,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/cplieger/go/urlform"
 )
 
-// A request that a gate counts as HTTPS was sent to an https address, whatever the
-// connection from the proxy is.
-func TestRequestOrigin_behindAProxy(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "http://app.example/", http.NoBody)
-	for counted, want := range map[bool]string{false: "http://app.example", true: "https://app.example"} {
+// Where a gate knows that a proxy ended TLS, a page without encryption is another page.
+func TestSameHost_belowAGate(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "http://app.example/ws", http.NoBody)
+	page, err := urlform.ParseOrigin("http://app.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for counted, want := range map[bool]bool{false: true, true: false} {
 		ctx := context.WithValue(t.Context(), gateKey{}, &gateRequest{https: counted})
-		got, err := requestOrigin(r.WithContext(ctx))
-		if err != nil || got.String() != want {
-			t.Errorf("counted as HTTPS %v: own origin %v, %v; want %s", counted, got, err, want)
+		if got := sameHost(r.WithContext(ctx), page); got != want {
+			t.Errorf("counted as HTTPS %v: %v, want %v", counted, got, want)
 		}
 	}
 }
