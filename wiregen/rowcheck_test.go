@@ -86,7 +86,7 @@ func TestTheReferenceSaysWhatACheckIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"takes the same request, saves nothing and says what this call would refuse; it warns with `open_link`, `slow_link`",
+		"takes the same request, changes nothing and says what this call would refuse; it warns with `open_link`, `slow_link`",
 		"a secret, sent and never answered",
 	} {
 		if !strings.Contains(string(page), want) {
