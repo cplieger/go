@@ -101,6 +101,9 @@ func NewRetryRoundTripper(next http.RoundTripper, cfg TransportConfig) *RetryRou
 	if next == nil {
 		next = sharedDirect
 	}
+	if w, ok := next.(witnessed); ok {
+		next = w.next // watched here
+	}
 	return &RetryRoundTripper{
 		observer:           cfg.Observer,
 		next:               next,
@@ -173,16 +176,17 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	obs := newObservation(rt.observer)
 	if !rt.canRetry(req) {
 		if !obs.on {
-			t := rt.roundTripOnce(req)
+			t := rt.roundTripOnce(req, false)
 			return t.resp, t.err
 		}
 		obs.begin(0)
-		t := rt.observedTrip(&obs, req)
+		t := rt.observedTrip(&obs, req, false)
 		obs.settle(0)
 		return t.resp, obs.finish(t.err, t.err)
 	}
 	ctx := req.Context()
 	var t trip
+	left := false // whether a try before this one may have reached the server
 	_, stopErr := rt.schedule().run(ctx, func(n int) (bool, time.Duration) {
 		obs.begin(n)
 		tryReq, buildErr := rt.buildAttemptRequest(ctx, req, n)
@@ -192,7 +196,8 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 			obs.end(t.err, 0, 0, t.f.cause())
 			return true, 0
 		}
-		t = rt.observedTrip(&obs, tryReq)
+		t = rt.observedTrip(&obs, tryReq, left)
+		left = left || t.f.found&(foundUnsent|foundLeft) != foundUnsent
 		retry, checkErr := rt.retry(ctx, &t)
 		switch {
 		case checkErr != nil:
@@ -215,14 +220,15 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	}, obs.settle)
 	switch {
 	case errors.Is(stopErr, ErrMaxElapsed) && t.err != nil:
-		e := LogSafeError(newElapsedError(t.err))
+		e := LogSafeError(newElapsedError(afterSends(t.err, left)))
 		return nil, obs.finish(e, e)
 	case errors.Is(stopErr, ErrMaxElapsed):
 		return nil, obs.finish(ErrMaxElapsed, nil)
 	case stopErr != nil:
 		return nil, obs.finish(stopErr, nil)
 	}
-	return t.resp, obs.finish(t.err, t.err)
+	last := afterSends(t.err, left)
+	return t.resp, obs.finish(last, last)
 }
 
 // retry is the policy's verdict on one round trip: a CheckRetry of yours, or
@@ -250,9 +256,9 @@ type trip struct {
 
 // observedTrip sends one attempt, timed from its send, and closes the
 // observation's open attempt with its result.
-func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request) trip {
+func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request, left bool) trip {
 	obs.sending()
-	t := rt.roundTripOnce(req)
+	t := rt.roundTripOnce(req, left)
 	status := 0
 	if t.resp != nil {
 		status = t.resp.StatusCode
@@ -265,15 +271,15 @@ func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request) t
 // io.EOF hang-up so CheckRetry, OnRetry and the caller all see a reset, and
 // reading what the transport returned once: it is the boundary this
 // package's diagnostics enter from outside, so no text it cannot vouch for
-// leaves here.
-func (rt *RetryRoundTripper) roundTripOnce(req *http.Request) trip {
-	resp, err := rt.transport().RoundTrip(req) //nolint:bodyclose // the body goes back to the caller in the trip, or drainResp closes it in pause or on a stop
+// leaves here. Its error is [Unsent]'s proof only when no try before it left.
+func (rt *RetryRoundTripper) roundTripOnce(req *http.Request, left bool) trip {
+	resp, err, unsent := watchSend(rt.transport(), req) //nolint:bodyclose // the body goes back to the caller in the trip, or drainResp closes it in pause or on a stop
 	t := trip{resp: resp}
 	if resp != nil {
 		t.wait = ParseRetryAfter(resp.Header.Get("Retry-After"))
 	}
 	if err != nil {
-		a := readTrip(req.Context(), nameHangUp(err), resp != nil)
+		a := readTrip(req.Context(), nameHangUp(err), resp != nil, unsent, left)
 		t.err, t.f = a.err, a.f
 	}
 	return t

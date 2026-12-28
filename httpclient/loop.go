@@ -383,15 +383,18 @@ func readCall(err error, expired, observed bool) failure {
 	if err == nil {
 		return failure{}
 	}
-	tunnel := tunnelShape(err)
+	sent, bare := peelSend(err)
+	tunnel := tunnelShape(bare)
 	c := newCapture(observed || tunnel || expired)
-	root := c.read(err)
-	out := failure{err: err, f: root.f}
+	root := c.read(bare)
+	if sent != nil {
+		root = c.over(&root, sent)
+	}
 	marked := expired && c.deadlineAtTop()
 	if marked {
 		root = c.over(&root, AttemptTimeout(err))
-		out.f = root.f
 	}
+	out := failure{err: err, f: root.f}
 	if !c.keep {
 		return out
 	}
@@ -401,8 +404,8 @@ func readCall(err error, expired, observed bool) failure {
 	case marked:
 		out.err = &attemptTimeoutError{Err: err, src: &source{rec: rec, at: root.at, parent: noPlace, raw: true}}
 	case tunnel && under:
-		u, _ := err.(*url.Error)
-		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: rec.tunnelError(at)}
+		u, _ := bare.(*url.Error)
+		out.err = &url.Error{Op: u.Op, URL: u.URL, Err: remark(rec.tunnelError(at), sent)}
 	case tunnel && at != noPlace:
 		out.err = out.view
 	}
@@ -424,12 +427,19 @@ func tunnelShape(err error) bool {
 // its timeoutError (a ResponseHeaderTimeout over HTTP/1, an
 // http.Client.Timeout) or HTTP/2's httpError that answered a timeout, at the
 // top or under one *url.Error, and never an error that came with a response,
-// which a redirect hook returned.
-func readTrip(ctx context.Context, err error, responded bool) failure {
+// which a redirect hook returned, and which proves nothing. unsent is the witness's
+// answer, and left whether a try before this one may have reached the server.
+func readTrip(ctx context.Context, err error, responded, unsent, left bool) failure {
 	c := newCapture(true)
 	root := c.read(err)
 	if !responded && ctx.Err() == nil && c.roundTripTimeoutAtTop() {
 		root = c.over(&root, AttemptTimeout(err))
+	}
+	switch {
+	case unsent && !left:
+		root = c.over(&root, &sendError{Err: err})
+	case (left || responded) && root.f.found&foundUnsent != 0:
+		root = c.over(&root, &sendError{Err: err, left: true})
 	}
 	view := c.record().view(root.at)
 	return failure{err: view, view: view, f: root.f}
@@ -711,7 +721,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 		r.status, r.retryAfter = resp.StatusCode, min(raw, RetryAfterCap)
 	}
 	if err != nil {
-		a := readTrip(ctx, err, resp != nil)
+		a := readTrip(ctx, ownEnd(ctx, err), resp != nil, false, false)
 		r.err, r.f, r.retry = a.err, a.f, a.f.transient()
 		return r
 	}
@@ -738,7 +748,7 @@ func getAttempt(ctx context.Context, client *http.Client, reqURL string, cfg *ge
 	// read here, where it enters. A connection lost halfway is worth another
 	// attempt, as one lost before the headers is.
 	if r.body, err = ReadLimitedBody(resp.Body, cfg.maxBodyBytes); err != nil {
-		a := readOnce(err)
+		a := readOnce(ownEnd(ctx, err))
 		r.err, r.f, r.retry = a.err, a.f, a.f.transient()
 	}
 	return r
