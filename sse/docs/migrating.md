@@ -15,7 +15,7 @@ This page lists, newest first, what each release of sse asks you to change. A re
 ### Page
 
 1. A stream or a digest that is answered with a redirect is a failed request, so a sign-in page in between is not followed. Answer 401 where a sign-in is gone: only that is `auth_lost`.
-2. After a stream that ended early, the client waits the server's `retry` and a random part above it. Before, all tabs came back at the same moment after a restart. A test with a fixed clock waits up to 500 ms longer.
+2. After a stream that ended early, the client waits the server's `retry` and a random part above it. Before, all tabs came back at the same moment after a restart. A test with a fixed clock has to allow for that part.
 3. A frame whose `id` is malformed or of another epoch ends the connection. The next one presents no cursor, and your `revalidate` gets a full run (`ctx.full` is true). Before, the frame was dropped and the page went on without it. A server that writes `id` lines of its own on this stream leaves them out.
 4. `createDigestClient` throws a `RangeError` for a `maxSubjects` that is not a positive whole number, and `timeoutMs` bounds the answer's body too.
 

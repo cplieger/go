@@ -84,8 +84,9 @@ export class ScopeError extends Error {
 /**
  * One application frame, as `onFrame` receives it: the event name, the data payload exactly as it
  * arrived, and the frame's position when it carried one. Library frames are never delivered here,
- * `id` is null for a frame the server published without one, and a frame whose id is not a valid
- * `epoch:offset` is reported as `bad_cursor` and dropped instead. Delivering a frame advances the
+ * `id` is null for a frame the server published without one. A frame whose id is not a valid
+ * `epoch:offset`, or names another epoch than the hello's, is reported as `bad_cursor` and ends the
+ * connection: the next one presents no cursor and earns a full run. Delivering a frame advances the
  * cursor past it whether or not the handler threw: a throw earns a full run, never a redelivery.
  */
 export interface Frame {
@@ -421,6 +422,8 @@ export function createStream(opts: StreamOptions): Stream {
    * recovery ran (dropConnection), a reset ended both, or an id named no place (losePlace).
    */
   let fullOwed = false;
+  /** An id named no place, and no full run has started since: no bind may demote the one it owes. */
+  let placeLost = false;
   let recoveryOwed = (): boolean => true;
   let binding = false;
   let knownEpoch = opts.versions.epoch();
@@ -465,7 +468,7 @@ export function createStream(opts: StreamOptions): Stream {
   bindListener(opts.versions, (epoch) => {
     const previous = knownEpoch;
     knownEpoch = epoch;
-    if (binding || inflight === null || inflight.recovery || !queued?.full) {
+    if (binding || placeLost || inflight === null || inflight.recovery || !queued?.full) {
       return;
     }
     if (epoch === previous) {
@@ -760,6 +763,7 @@ export function createStream(opts: StreamOptions): Stream {
     }
     cursor = null;
     fullOwed = true;
+    placeLost = true;
     emit({ kind: "bad_cursor", id });
     if (g === state.generation) {
       handleEnd(g, "error");
@@ -1059,7 +1063,8 @@ export function createStream(opts: StreamOptions): Stream {
 
   function run(queuedSlot: Slot, recovery = false): void {
     // A full run that failed stays owed: every start, schedule's or settle's, carries it.
-    const slot: Slot = { ...queuedSlot, full: queuedSlot.full || unverifiedFull };
+    const slot: Slot = { ...queuedSlot, full: queuedSlot.full || unverifiedFull || placeLost };
+    placeLost = false;
     if (slot.full && !recovery) {
       // Everybody reads past the thrown frame now, or stays owed a full run.
       cancelRecovery();

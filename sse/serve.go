@@ -107,7 +107,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	}
 	// Released last, after the departing presence call: Shutdown's nil promises that no
 	// callback of a stream still runs.
-	defer h.wg.Done()
+	defer h.leave()
 	c := sub.c
 	writeStreamHeaders(w)
 	sw := &Writer{w: w, rc: rc, ctx: r.Context(), onAdmit: h.cfg.onAdmit, keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}

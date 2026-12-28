@@ -113,6 +113,8 @@ type Hub struct {
 	wg              sync.WaitGroup
 	mu              sync.Mutex
 	unsupportedOnce sync.Once
+	// streams counts the Serve calls that hold a place in wg.
+	streams int
 	// drained is closed once every stream has returned; nil until the first Shutdown.
 	drained chan struct{}
 	closed  bool
@@ -291,7 +293,8 @@ func (h *Hub) Snapshot(grant Scope) []ReplayEvent {
 // audience: registered and not yet reset as slow. A connection inside its
 // WithOnConnect hook is counted; one that Publish evicted is not, even while
 // its goroutine is still writing the reset. After Shutdown it counts the
-// goroutines still draining. Operator-only: no client reads it.
+// streams still ending, one inside its departing presence hook excluded.
+// Operator-only: no client reads it.
 func (h *Hub) ClientCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -358,7 +361,10 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 		if isClosed(drained) {
 			return nil
 		}
-		h.log().Warn("sse: shutdown deadline expired", "remaining", h.ClientCount())
+		h.mu.Lock()
+		remaining := h.streams
+		h.mu.Unlock()
+		h.log().Warn("sse: shutdown deadline expired", "remaining", remaining)
 		return ctx.Err()
 	}
 }
@@ -495,6 +501,7 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 		},
 	}
 	h.wg.Add(1)
+	h.streams++
 	a.clients[c] = struct{}{}
 	n := h.clientsLocked()
 	h.mu.Unlock()
@@ -518,6 +525,15 @@ func (h *Hub) dropLocked(c *client, now time.Time) {
 		a.idle = now
 		h.armSweepLocked()
 	}
+}
+
+// leave gives back a stream's place in the wait of Shutdown, the last thing a
+// Serve call does.
+func (h *Hub) leave() {
+	h.mu.Lock()
+	h.streams--
+	h.mu.Unlock()
+	h.wg.Done()
 }
 
 func (h *Hub) unsubscribe(c *client) {

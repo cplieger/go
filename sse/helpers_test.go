@@ -107,7 +107,7 @@ func grantReq(grant Scope) subRequest {
 // leave ends what subscribe began, as Serve does.
 func leave(h *Hub, c *client) {
 	h.unsubscribe(c)
-	h.wg.Done()
+	h.leave()
 }
 
 // liveRecorder is a ResponseRecorder whose deadline setters accept and

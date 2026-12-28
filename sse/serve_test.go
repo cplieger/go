@@ -486,7 +486,7 @@ func TestServe_hookErrorEndsAfterHello(t *testing.T) {
 			t.Errorf("ClientCount() after the hook failed = %d, want 0", got)
 		}
 		if !strings.Contains(logged.String(), "sse: connect hook failed") || !strings.Contains(logged.String(), "client_id=") {
-			t.Errorf("log = %q, want the connect hook failure with client_id=1", logged)
+			t.Errorf("log = %q, want the connect hook failure with client_id", logged)
 		}
 		// The hook is the application's, so its error is the application's
 		// text: the line reports the failure, not what the hook said.

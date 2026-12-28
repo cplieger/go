@@ -81,6 +81,21 @@ describe("an id that names no place on the connection", () => {
     expect(h.runs.at(-1)?.ctx).toMatchObject({ cause: "hello", full: true });
   });
 
+  it("stays full when a run from before the loss binds its epoch after the next greeting", async () => {
+    const h = harness();
+    const conn = await h.open({ head: "1" });
+    conn.push(frame("message", "lost", "42"));
+    await flush();
+    await pass(2_000);
+    h.last().push(helloFrame({ head: "3" }));
+    await flush();
+    expect(h.runs).toHaveLength(1);
+    h.versions.bind(A);
+    h.runs[0]?.resolve();
+    await flush();
+    expect(h.runs.map((r) => r.ctx.full)).toEqual([false, true]);
+  });
+
   it("a listener that reconnects on the record presents no cursor either", async () => {
     const h: Harness = harness({
       onLifecycle(ev) {

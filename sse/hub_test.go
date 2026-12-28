@@ -120,7 +120,7 @@ func TestPublish_slowClientClosesResetOnce(t *testing.T) {
 		t.Errorf("eviction logged %d times, want once (the record is gone after the first); log = %s", got, logged)
 	}
 	if !strings.Contains(logged.String(), "client_id=") || !strings.Contains(logged.String(), "queued=1") || !strings.Contains(logged.String(), "head=2") {
-		t.Errorf("eviction log = %q, want client_id=1 queued=1 head=2", logged)
+		t.Errorf("eviction log = %q, want client_id queued=1 head=2", logged)
 	}
 	// A grant selects which deliveries a client gets, so its topics are a
 	// routing operand and the generated client id names the client instead.

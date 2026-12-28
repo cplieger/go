@@ -199,7 +199,7 @@ func TestShutdown_ctxExpiryReturnsErr(t *testing.T) {
 // after a nil return, as an app's teardown does.
 func TestShutdown_waitsForTheDepartingPresenceHook(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logger, _ := captureLog()
+		logger, logged := captureLog()
 		release := make(chan struct{})
 		var ended atomic.Bool
 		h := mustNew(t, WithLogger(logger), WithPresence(func(ev PresenceEvent) {
@@ -224,6 +224,14 @@ func TestShutdown_waitsForTheDepartingPresenceHook(t *testing.T) {
 		}
 		if got := h.ClientCount(); got != 0 {
 			t.Errorf("ClientCount() inside the departing hook = %d, want 0: the client is gone", got)
+		}
+		expired, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := h.Shutdown(expired); !errors.Is(err, context.Canceled) {
+			t.Errorf("Shutdown under an ended context = %v, want context.Canceled", err)
+		}
+		if !strings.Contains(logged.String(), "remaining=1") {
+			t.Errorf("log = %q, want remaining=1 while the hook still runs", logged)
 		}
 		close(release)
 		if err := <-done; err != nil || !ended.Load() {

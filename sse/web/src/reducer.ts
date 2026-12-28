@@ -40,7 +40,8 @@ export type ClientState =
  * are the client's own decisions — silence past the watchdog interval, a frame over the buffer
  * cap, and the three ways a hold ends without delivering. An attempt still connecting reports one
  * of these too, and the reducer reads every one of them as a `network` connect failure there. All
- * of them take one transition and none discards the cursor, so the next attempt resumes from it.
+ * of them take one transition and none discards the cursor, so the next attempt resumes from it,
+ * unless a frame's id named no place, which discards it before the end is reported.
  */
 export type StreamEnd =
   | "eof"
