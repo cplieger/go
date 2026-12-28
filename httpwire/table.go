@@ -220,7 +220,7 @@ type Table struct {
 	// underived.
 	derivedAs *Table
 	// Prefix starts every row's full path but a /.well-known/ row's, Prefix
-	// then Path (Table.Path): "/api", "/v1", or "" for rows at the root. Its
+	// then Path (Table.Path): "/api", or "" for rows at the root. Its
 	// segments are literal ones a Path may hold, the first never ".well-known"
 	// however spelled: a row sits under /.well-known/ only through its own
 	// Path.

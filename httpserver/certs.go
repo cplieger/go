@@ -196,39 +196,15 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 	return c, nil
 }
 
-// ensureKeyDir creates CertConfig.Dir through its parent's handle; tests swap
-// it to put another object at the name between the create and the open.
-var ensureKeyDir = filesafe.EnsurePrivateDirInRoot
-
-// openKeyRoot answers the root the store uses for dir. A link or a FIFO put
-// at dir cannot become it, and the verdict and its one line describe that
-// handle, whatever directory it is.
+// openKeyRoot makes or finds dir, answers it as the root the store uses and logs who
+// else can reach it.
 func openKeyRoot(dir string, logger *slog.Logger) (*os.Root, error) {
-	if err := filesafe.ValidatePath(dir); err != nil {
-		return nil, err
-	}
-	clean := filepath.Clean(dir)
-	parentDir, name := filepath.Dir(clean), filepath.Base(clean)
-	if parentDir == clean {
-		name = "."
-	}
-	parent, err := openDirRoot(parentDir)
+	root, reach, err := filesafe.OpenPrivateDir(dir)
 	if err != nil {
-		return nil, fsError("httpserver: the parent of CertConfig.Dir does not open", err)
+		return nil, fmt.Errorf("httpserver: CertConfig.Dir: %w", err)
 	}
-	defer func() { _ = parent.Close() }()
-	if _, err = ensureKeyDir(parent, name, filesafe.WithLogger(slog.New(slog.DiscardHandler))); err != nil {
-		return nil, err
-	}
-	// The pin opens the directory holding its name's last element, here
-	// dir itself; the file is never opened.
-	root, _, err := filesafe.OpenParentInRoot(parent, filepath.Join(name, rootFileName))
-	if err != nil {
-		return nil, fmt.Errorf("httpserver: CertConfig.Dir does not open: %w", err)
-	}
-	if _, err = filesafe.EnsurePrivateDirInRoot(root, ".", filesafe.WithLogger(logger)); err != nil {
-		_ = root.Close()
-		return nil, err
+	if reach != nil {
+		logger.Warn("httpserver: others can reach the folder of the certificate keys", "reach", reach.String())
 	}
 	return root, nil
 }

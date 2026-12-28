@@ -224,11 +224,10 @@ type rotationDir struct {
 	path string
 }
 
-// openRotationDir opens f's rotation directory, made through f's key
-// directory with EnsurePrivateDirInRoot where it is absent and create is
-// set; absent and create not set, it answers nil and nil. It refuses a
-// symlink, a file or another user's directory (ErrUnsafeKeyFile), and needs
-// f's key and lease (ErrNoKey). The caller closes what it returns.
+// openRotationDir opens f's rotation directory. Where it is absent, create
+// makes it, and without create it answers nil and nil. It refuses a symlink, a
+// file or another user's directory (ErrUnsafeKeyFile), and needs f's key and
+// lease (ErrNoKey). The caller closes what it returns.
 func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 	if f.path == "" {
 		return nil, errNoPath
@@ -251,69 +250,46 @@ func (f *KeyFile) openRotationDir(create bool) (*rotationDir, error) {
 	path := f.path + rotationSuffix
 	at := rotationAt(path, "")
 	name := filepath.Base(path)
-	absent, ensured, err := st.findRotationDir(name, at, create)
-	if err != nil || absent {
+	root, reach, err := st.openRotationRoot(name, at, create)
+	if err != nil || root == nil {
 		return nil, err
 	}
-	root, err := st.openRotationRoot(name, at, ensured)
-	if err != nil {
-		return nil, err
-	}
+	logReach(st.log, reachRotationDir, reach)
 	return &rotationDir{root: root, log: st.log, told: make(map[string]bool), path: path}, nil
 }
 
-// openRotationRoot opens the rotation directory name in st's key directory,
-// at at. Where ensured says the quiet ensure ran, filesafe reports the
-// directory opened here, as in takeKeyDir. "/." makes name an inner
-// component, which os.Root opens with O_DIRECTORY, so a FIFO put there
-// after the check answers ENOTDIR instead of waiting.
-func (st *fileState) openRotationRoot(name string, at place, ensured bool) (_ *os.Root, err error) {
+// openRotationRoot opens the rotation directory name in st's key directory, at
+// at, and makes it where it is absent and create is set. A nil root with no
+// error is nothing there. "/." makes name an inner component, which os.Root
+// opens with O_DIRECTORY, so a FIFO put there after the check answers ENOTDIR
+// instead of waiting.
+func (st *fileState) openRotationRoot(name string, at place, create bool) (*os.Root, *filesafe.Reach, error) {
+	_, err := checkDataDirInRoot(st.root, name)
+	switch {
+	case noDir(err) && !create:
+		return nil, nil, nil
+	case noDir(err):
+		root, reach, oerr := openPrivateDirInRoot(st.root, name)
+		if oerr != nil {
+			return nil, nil, dirErr(at, oerr)
+		}
+		return root, reach, nil
+	case err != nil:
+		return nil, nil, pathErr(at, err)
+	}
 	opened, err := st.root.OpenRoot(name + string(filepath.Separator) + ".")
 	if err != nil {
 		if _, derr := checkDataDirInRoot(st.root, name); refused(derr) {
 			err = derr
 		}
-		return nil, pathErr(at, err)
+		return nil, nil, pathErr(at, err)
 	}
-	defer func() {
-		if ensured {
-			_, _ = ensurePrivateDirInRoot(opened, ".", filesafe.WithLogger(st.log))
-		}
-		if err != nil {
-			_ = opened.Close() // a directory opened read-only: its close loses nothing
-		}
-	}()
 	reach, err := checkOpened(st.root, opened, name)
 	if err != nil {
-		return nil, pathErr(at, err)
+		_ = opened.Close() // a directory opened read-only: its close loses nothing
+		return nil, nil, pathErr(at, err)
 	}
-	if !ensured {
-		logReach(st.log, reachRotationDir, reach)
-	}
-	return opened, nil
-}
-
-// findRotationDir checks the rotation directory name in st's key directory,
-// at at, and makes it where it is absent and create is set. absent reports
-// nothing there and nothing made; ensured, that EnsurePrivateDirInRoot ran,
-// quiet, since openRotationDir has filesafe judge the directory it opens.
-func (st *fileState) findRotationDir(name string, at place, create bool) (absent, ensured bool, err error) {
-	_, err = checkDataDirInRoot(st.root, name)
-	switch {
-	case !noDir(err) && err != nil:
-		return false, false, pathErr(at, err)
-	case !noDir(err):
-		return false, false, nil
-	case !create:
-		return true, false, nil
-	}
-	if _, err := ensurePrivateDirInRoot(st.root, name, discardFS); err != nil {
-		return false, false, dirErr(at, err)
-	}
-	if _, err := checkDataDirInRoot(st.root, name); err != nil {
-		return false, false, pathErr(at, err)
-	}
-	return false, true, nil
+	return opened, reach, nil
 }
 
 // checkOpened judges opened, the directory os.Root.OpenRoot opened at name

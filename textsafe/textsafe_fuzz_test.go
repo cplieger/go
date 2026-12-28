@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // fuzzSeeds is the adversarial corpus for the sanitizers: terminal escape
@@ -66,8 +66,8 @@ func FuzzSanitizeSafeIdempotent(f *testing.F) {
 			fn     func(string) string
 			unsafe func(rune) bool
 		}{
-			{"Sanitize", textsafe.Sanitize, textsafe.IsUnsafeMultiLine},
-			{"SanitizeSingleLine", textsafe.SanitizeSingleLine, textsafe.IsUnsafeSingleLine},
+			{"Sanitize", plain(textsafe.Sanitize), textsafe.IsUnsafeMultiLine},
+			{"SanitizeSingleLine", plain(textsafe.SanitizeSingleLine), textsafe.IsUnsafeSingleLine},
 		}
 		for _, p := range presets {
 			out := p.fn(in)
@@ -338,54 +338,6 @@ func FuzzUntrustedContract(f *testing.F) {
 	})
 }
 
-// FuzzSanitizeSingleLineBounded pins the preset's invariants for arbitrary
-// input and cap: the result is valid UTF-8 carrying no unsafe rune under the
-// strict policy, its length never exceeds max(n,0)+3 (the marker rides
-// outside the cap), a within-cap result — and empty input under any cap,
-// negative included — is byte-identical to the unbounded SanitizeSingleLine
-// form, and an over-cap result is that form's rune-safe prefix plus the
-// marker. It also holds the preset byte-identical to
-// legacySanitizeSingleLineBounded, the contract every existing call site
-// depends on.
-func FuzzSanitizeSingleLineBounded(f *testing.F) {
-	f.Add("hello", 5)
-	f.Add("a\nb\x1bc", 3)
-	f.Add("\xff\xfe\xfd", 4)
-	f.Add("", 0)
-	f.Add("", -1)
-	f.Add("é\u202e\u2028x", 2)
-	f.Fuzz(func(t *testing.T, s string, n int) {
-		got := textsafe.SanitizeSingleLineBounded(s, n)
-		if want := legacySanitizeSingleLineBounded(s, n); got != want {
-			t.Fatalf("SanitizeSingleLineBounded(%q, %d) = %q, pre-rebuild form was %q", s, n, got, want)
-		}
-		if !utf8.ValidString(got) {
-			t.Fatalf("invalid UTF-8 output: %q", got)
-		}
-		for _, r := range got {
-			if textsafe.IsUnsafeSingleLine(r) {
-				t.Fatalf("unsafe rune %U survived: %q", r, got)
-			}
-		}
-		if bound := max(n, 0); len(got) > bound+3 {
-			t.Fatalf("output %d bytes exceeds cap %d plus marker: %q", len(got), n, got)
-		}
-		full := textsafe.SanitizeSingleLine(s)
-		if full == "" || len(full) <= n {
-			if got != full {
-				t.Fatalf("within-cap output %q differs from SanitizeSingleLine %q", got, full)
-			}
-		} else {
-			if !strings.HasSuffix(got, "...") {
-				t.Fatalf("over-cap output lacks the truncation marker: %q", got)
-			}
-			if prefix := strings.TrimSuffix(got, "..."); !strings.HasPrefix(full, prefix) {
-				t.Fatalf("truncated body %q is not a prefix of the sanitized form %q", prefix, full)
-			}
-		}
-	})
-}
-
 // FuzzBudget drives the work-bounding primitive on both CR/LF policies with
 // arbitrary input, budget, and marker. Three guarantees are shared with the
 // Capped pair and asserted the same way: the text never exceeds max(n, 0) bytes
@@ -417,17 +369,17 @@ func FuzzBudget(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string, n int, marker string) {
 		variants := []struct {
 			name      string
-			fn        func(string, int, string) (string, bool)
-			newBudget func(int, string) *textsafe.Budget
+			fn        func(string, int, textsafe.Marker, ...string) (string, bool)
+			newBudget func(int, textsafe.Marker, ...string) *textsafe.Budget
 			sanitize  func(string) string
 			unsafe    func(rune) bool
 		}{
-			{"SanitizeCapped", textsafe.SanitizeCapped, textsafe.NewBudget, textsafe.Sanitize, textsafe.IsUnsafeMultiLine},
-			{"SanitizeSingleLineCapped", textsafe.SanitizeSingleLineCapped, textsafe.NewSingleLineBudget, textsafe.SanitizeSingleLine, textsafe.IsUnsafeSingleLine},
+			{"SanitizeCapped", textsafe.SanitizeCapped, textsafe.NewBudget, plain(textsafe.Sanitize), textsafe.IsUnsafeMultiLine},
+			{"SanitizeSingleLineCapped", textsafe.SanitizeSingleLineCapped, textsafe.NewSingleLineBudget, plain(textsafe.SanitizeSingleLine), textsafe.IsUnsafeSingleLine},
 		}
 		bound := max(n, 0)
 		for _, v := range variants {
-			out, cut := v.fn(s, n, marker)
+			out, cut := v.fn(s, n, textsafe.Marker(marker))
 			if len(out) > bound {
 				t.Fatalf("%s(%q, %d, %q) = %q: %d bytes exceeds the hard cap %d", v.name, s, n, marker, out, len(out), bound)
 			}
@@ -458,7 +410,7 @@ func FuzzBudget(f *testing.F) {
 				}
 			}
 
-			b := v.newBudget(n, marker)
+			b := v.newBudget(n, textsafe.Marker(marker))
 			b.Write(s)
 			if one, oneCut := b.Result(); one != out || oneCut != cut {
 				t.Fatalf("one Write into %s's budget = (%q, %v), want the single-value form (%q, %v)", v.name, one, oneCut, out, cut)

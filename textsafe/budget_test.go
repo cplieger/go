@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // composedCapFirst is the local composition textsafe directs a work-bounding
@@ -14,6 +14,11 @@ import (
 // then charge the marker inside the cap — kept as the independent oracle for
 // the packaged form. Written against the public API only, so it pins the
 // primitive against the composition rather than against its own internals.
+// plain is a function of this package without a secret.
+func plain(fn func(string, ...string) string) func(string) string {
+	return func(s string) string { return fn(s) }
+}
+
 func composedCapFirst(s string, n int, marker string, sanitize func(string) string) (string, bool) {
 	clean, cut := "", s != ""
 	if n > 0 {
@@ -91,14 +96,14 @@ func TestSanitizeCappedCapFirst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, p := range []struct {
 				name     string
-				fn       func(string, int, string) (string, bool)
+				fn       func(string, int, textsafe.Marker, ...string) (string, bool)
 				sanitize func(string) string
 				want     string
 			}{
-				{"SanitizeCapped", textsafe.SanitizeCapped, textsafe.Sanitize, tc.wantKeep},
-				{"SanitizeSingleLineCapped", textsafe.SanitizeSingleLineCapped, textsafe.SanitizeSingleLine, tc.wantStrict},
+				{"SanitizeCapped", textsafe.SanitizeCapped, plain(textsafe.Sanitize), tc.wantKeep},
+				{"SanitizeSingleLineCapped", textsafe.SanitizeSingleLineCapped, plain(textsafe.SanitizeSingleLine), tc.wantStrict},
 			} {
-				got, cut := p.fn(tc.in, tc.n, tc.marker)
+				got, cut := p.fn(tc.in, tc.n, textsafe.Marker(tc.marker))
 				if got != p.want || cut != tc.wantCut {
 					t.Errorf("%s(%q, %d, %q) = (%q, %v), want (%q, %v)",
 						p.name, tc.in, tc.n, tc.marker, got, cut, p.want, tc.wantCut)
@@ -133,11 +138,11 @@ func TestSanitizeCappedBoundsSanitizerWork(t *testing.T) {
 
 	for _, p := range []struct {
 		name     string
-		capped   func(string, int, string) (string, bool)
+		capped   func(string, int, textsafe.Marker, ...string) (string, bool)
 		sanitize func(string) string
 	}{
-		{"Sanitize policy", textsafe.SanitizeCapped, textsafe.Sanitize},
-		{"SingleLine policy", textsafe.SanitizeSingleLineCapped, textsafe.SanitizeSingleLine},
+		{"Sanitize policy", textsafe.SanitizeCapped, plain(textsafe.Sanitize)},
+		{"SingleLine policy", textsafe.SanitizeSingleLineCapped, plain(textsafe.SanitizeSingleLine)},
 	} {
 		t.Run(p.name, func(t *testing.T) {
 			// "A" plus the two overrides that fit whole below byte 8.
@@ -324,14 +329,14 @@ func TestBudgetMatchesCappedForHonestValues(t *testing.T) {
 	for _, in := range inputs {
 		for _, marker := range markers {
 			for _, n := range caps {
-				gotKeep, gotKeepCut := textsafe.SanitizeCapped(in, n, marker)
-				wantKeep, wantKeepCut := legacyCapped(in, n, marker, textsafe.Sanitize)
+				gotKeep, gotKeepCut := textsafe.SanitizeCapped(in, n, textsafe.Marker(marker))
+				wantKeep, wantKeepCut := legacyCapped(in, n, marker, plain(textsafe.Sanitize))
 				if gotKeep != wantKeep || gotKeepCut != wantKeepCut {
 					t.Errorf("SanitizeCapped(%q, %d, %q) = (%q, %v), sanitizing first says (%q, %v)",
 						in, n, marker, gotKeep, gotKeepCut, wantKeep, wantKeepCut)
 				}
-				gotStrict, gotStrictCut := textsafe.SanitizeSingleLineCapped(in, n, marker)
-				wantStrict, wantStrictCut := legacyCapped(in, n, marker, textsafe.SanitizeSingleLine)
+				gotStrict, gotStrictCut := textsafe.SanitizeSingleLineCapped(in, n, textsafe.Marker(marker))
+				wantStrict, wantStrictCut := legacyCapped(in, n, marker, plain(textsafe.SanitizeSingleLine))
 				if gotStrict != wantStrict || gotStrictCut != wantStrictCut {
 					t.Errorf("SanitizeSingleLineCapped(%q, %d, %q) = (%q, %v), sanitizing first says (%q, %v)",
 						in, n, marker, gotStrict, gotStrictCut, wantStrict, wantStrictCut)

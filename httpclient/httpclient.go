@@ -751,7 +751,8 @@ func WithSchemes(schemes ...string) RedirectOption {
 // may rewrite req, and a refusal then is the same [*RedirectRefusedError] the
 // first check gives. A next that changes the URL or the Host of the original
 // request (via[0]) gets [RedirectOtherOrigin]. A first-check refusal skips
-// next, and next's own error is returned as it is. Referer is deleted before
+// next, and next's own error is returned as it is, but proves nothing to
+// [Unsent], since a server has answered by then. Referer is deleted before
 // next and after it. It grants no target. A nil next means no hook; the last
 // call wins.
 func WithNext(next CheckRedirect) RedirectOption {
@@ -1113,7 +1114,7 @@ func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error 
 	err := rp.next(req, via)
 	dropReferer(req)
 	if err != nil {
-		return err
+		return afterSends(err, true)
 	}
 	if startOf(via) != start {
 		return refuseHop(req, RedirectOtherOrigin)

@@ -38,18 +38,28 @@ func (s *Service) Close(txn Txn, subject string, cause Cause) error {
 		return err
 	}
 	for i := range rows {
-		row := &rows[i]
-		switch {
-		case row.State != Open:
-		case row.Locked && cause == Muted:
-			s.refused(callClose, codeLocked)
-		default:
-			if err := s.closeIfOpen(tx, row.ID, cause.closeCause()); err != nil {
-				return err
-			}
+		if err := s.closeRow(tx, &rows[i], cause); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// closeRow closes one row of a subject the app ends. No mute ends a locked
+// row, nor what one its receiver closed still sends.
+func (s *Service) closeRow(tx Tx, row *ToastRow, cause Cause) error {
+	switch {
+	case row.Locked && cause == Muted:
+		if row.State == Open {
+			s.refused(callClose, codeLocked)
+		}
+		return nil
+	case stillOwed(row):
+		return s.expirePending(tx, row.ID)
+	case row.State != Open:
+		return nil
+	}
+	return s.closeIfOpen(tx, row.ID, cause.closeCause())
 }
 
 // stillOpen rereads a row a walk answered before its own writes, since a
@@ -124,7 +134,9 @@ func (s *Service) closeBatch(tx Tx, rows []ToastRow, cause Cause, gatherers []st
 }
 
 // endRow ends an open row with state and cause: it cancels what the row has
-// not sent, and runs the fold rules. A member leaves its window, which
+// not sent, and runs the fold rules. A locked row its receiver dismissed or
+// saw keeps its sends, so whoever holds one of their sessions cannot stop a
+// notice about it. A member leaves its window, which
 // closes the window's fold or digest with the member's state and cause when
 // it was the last open one; a fold or digest that ends otherwise closes
 // each member that delivers only through it, as folded.
@@ -137,8 +149,10 @@ func (s *Service) endRow(tx Tx, row *ToastRow, state State, cause CloseCause) er
 	if err := tx.PutToast(*row); err != nil {
 		return err
 	}
-	if err := s.expirePending(tx, row.ID); err != nil {
-		return err
+	if !stillOwed(row) {
+		if err := s.expirePending(tx, row.ID); err != nil {
+			return err
+		}
 	}
 	k := s.kinds.byName[row.Kind]
 	if isGatherer(k) {
@@ -149,6 +163,16 @@ func (s *Service) endRow(tx Tx, row *ToastRow, state State, cause CloseCause) er
 	}
 	return s.leaveWindow(tx, row.Window, "", state, cause)
 }
+
+// stillOwed reports whether a closed row's pending deliveries still go: a
+// locked one's, when its receiver or a newer one on its subject closed it,
+// and not the app or its TTL.
+func stillOwed(row *ToastRow) bool {
+	return row.Locked && (row.State == Dismissed || row.State == Seen || row.Cause == CauseSuperseded)
+}
+
+// sendsYet reports whether row's pending deliveries may still go.
+func sendsYet(row *ToastRow) bool { return row.State == Open || stillOwed(row) }
 
 // expirePending settles the toast's pending deliveries as expired, unsent.
 func (s *Service) expirePending(tx Tx, toastID string) error {

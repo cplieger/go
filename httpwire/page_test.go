@@ -1484,13 +1484,13 @@ func TestCursorRefusesAnotherRoute(t *testing.T) {
 	s := newPageStore(t, 10)
 	c := pageOf(t, s.get("/api/items?limit=3", sessionA)).NextCursor
 	tb := pageTable(t)
-	tb.Prefix = "/v2"
+	tb.Prefix = "/two"
 	other, err := httpwire.New(described(tb), s.bindings(), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(pageGuard{}),
 		httpwire.WithCursorOwner(pageOwner), httpwire.WithSealer(pageSealer))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	r := gatedRequest(http.MethodGet, withCursor("/v2/items", c, "limit", "3"), nil)
+	r := gatedRequest(http.MethodGet, withCursor("/two/items", c, "limit", "3"), nil)
 	r.Header.Set("Principal", sessionA)
 	n := s.runs()
 	wantOpenRefused(t, s, answer(other, r), n)

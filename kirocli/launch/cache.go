@@ -21,10 +21,12 @@ func CompileCacheDir(stateDir string) (string, error) {
 		return "", pathless.Error("the state directory is not absolute", nil)
 	}
 	dir := filepath.Join(stateDir, cacheDirName)
-	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
+	root, reach, err := filesafe.OpenPrivateDir(dir)
+	if err != nil {
 		return "", pathless.Error("cannot make a compile cache folder of this account's own", err)
 	}
-	if !isPrivateDir(dir) {
+	_ = root.Close() // Node.js takes the path
+	if reach != nil {
 		return "", pathless.Error(notPrivate, nil)
 	}
 	return dir, nil

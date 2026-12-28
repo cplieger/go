@@ -55,11 +55,21 @@ func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, 
 	return &payload.Input{
 		Raised: row.RaisedAt, Late: payload.LatePolicy(payloadLevels[k.Level], row.Locked),
 		Outer: outer, Named: named, Last: last, Fallback: fallback, Forms: s.lateForms(r.lang),
-		Origin: sub.Origin, Lang: sub.Lang, Tag: row.Subject, ID: row.ID, Binding: sub.Binding, Kind: row.Kind,
+		Origin: sub.Origin, Lang: sub.Lang, Tag: pushTag(row), ID: row.ID, Binding: sub.Binding, Kind: row.Kind,
 		Level: payloadLevels[k.Level], Action: own.action, Closes: closes, Rev: row.Rev, Badge: badge,
-		Declarative: ep.Declarative, RequireInteraction: k.Level.requireInteraction(), Silent: d.Replace,
+		Declarative: ep.Declarative, RequireInteraction: k.Level.requireInteraction(), Silent: !d.HasAt.IsZero(),
 		Locked: row.Locked, Private: sub.Private,
 	}, nil
+}
+
+// pushTag is what a newer push of row's takes the place of on a device and
+// at its push service: the subject's last, or for a locked row only its own,
+// since each notice about an account has to arrive.
+func pushTag(row *ToastRow) string {
+	if row.Locked {
+		return row.ID
+	}
+	return row.Subject
 }
 
 func text(w rendered) payload.Text { return payload.Text{Title: w.title, Body: w.body} }
@@ -146,7 +156,8 @@ func (s *Service) foldCloses(tx Tx, row *ToastRow, sub *SubscriptionRow, now tim
 }
 
 // closedSent answers receiver's toasts closed in the last 7 days that were
-// sent to sub.
+// sent to sub, but for a locked one its receiver closed: it stays on every
+// device until it is cleared there.
 func closedSent(tx Tx, receiver string, sub *SubscriptionRow, now time.Time) ([]closed, error) {
 	var out []closed
 	for from := ""; ; {
@@ -156,7 +167,7 @@ func closedSent(tx Tx, receiver string, sub *SubscriptionRow, now time.Time) ([]
 		}
 		for i := range rows {
 			c := &rows[i]
-			if c.State == Open || now.Sub(c.ClosedAt) > closesWindow {
+			if sendsYet(c) || now.Sub(c.ClosedAt) > closesWindow {
 				continue
 			}
 			if out, err = appendSent(tx, out, c, sub, c.ClosedAt, c.ClosedAt); err != nil {
@@ -183,17 +194,14 @@ func appendSent(tx Tx, out []closed, row *ToastRow, sub *SubscriptionRow, by, le
 // once its delivery rows expired, a push made to the receiver's devices
 // while sub already existed at by.
 func sentTo(tx Tx, row *ToastRow, sub *SubscriptionRow, by time.Time) (bool, error) {
-	if row.Push.State != PushSent {
-		return false, nil
-	}
 	ds, err := tx.DeliveriesOf(row.ID)
 	if err != nil {
 		return false, err
 	}
 	if d, ok := deliveryTo(ds, sub.ID); ok {
-		return d.State == DeliveryAccepted, nil
+		return !d.HasAt.IsZero(), nil
 	}
-	return sub.CreatedAt.Before(by), nil
+	return row.Push.State == PushSent && sub.CreatedAt.Before(by), nil
 }
 
 // sendWords is what the pushes of one delivery pass share, read once per

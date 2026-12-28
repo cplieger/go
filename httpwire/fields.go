@@ -868,27 +868,105 @@ func caseMemberProblem(t reflect.Type, side jsonshape.Side, v, tag, name string,
 // case member t does not carry as that type.
 func unionProblem(t reflect.Type, side jsonshape.Side) string {
 	u, ok := methodOf[unioned](t)
-	if !ok || t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).On(side) != jsonshape.CodecKind {
+	switch codec := jsonshape.CodecsOf(t).On(side); {
+	case codec == jsonshape.CodecJSON:
+		// ownJSONProblem refuses Cases beside a JSON method of the type's own.
 		return ""
+	case !ok && codec == jsonshape.CodecKind && t.Kind() == reflect.Struct:
+		return flattenedCases(t)
+	case !ok:
+		return ""
+	case codec != jsonshape.CodecKind || t.Kind() != reflect.Struct:
+		return strayCases(t, u)
 	}
 	tag, cases := u.Cases()
 	members := jsonMembers(t)
-	m, ok := members[tag]
-	switch {
-	case !ok || deref(m.t).Kind() != reflect.String:
-		return fmt.Sprintf("type %s has Cases tagged %q, which is no string member of it", t, tag)
-	case m.QuotedOn(side):
-		return fmt.Sprintf("type %s has Cases tagged %q under a ,string option, which writes the tag inside another string; drop the option", t, tag)
-	case EnumOpen(deref(m.t)):
-		return fmt.Sprintf("type %s has Cases tagged %q of type %s, whose Open lets a value name no case; give the tag a type with no Open", t, tag, deref(m.t))
+	m, tagged := members[tag]
+	if !tagged {
+		return noStringTag(t, tag)
+	}
+	if p := unionTagProblem(t, side, tag, m); p != "" {
+		return p
 	}
 	if len(cases) == 0 {
 		return fmt.Sprintf("type %s has Cases listing no case", t)
 	}
 	for _, v := range slices.Sorted(maps.Keys(cases)) {
-		if p := caseProblem(t, side, v, tag, cases[v], members); p != "" {
+		if p := cmp.Or(caseTagProblem(t, side, tag, v, deref(m.t)), caseProblem(t, side, v, tag, cases[v], members)); p != "" {
 			return p
 		}
+	}
+	return ""
+}
+
+func noStringTag(t reflect.Type, tag string) string {
+	return fmt.Sprintf("type %s has Cases tagged %q, which is no string member of it", t, tag)
+}
+
+// unionTagProblem says why m, member tag of union t, tells no cases apart on side.
+func unionTagProblem(t reflect.Type, side jsonshape.Side, tag string, m jsonMember) string {
+	switch tt := deref(m.t); {
+	case tt.Kind() != reflect.String || tt == jsonNumberType:
+		return noStringTag(t, tag)
+	case m.QuotedOn(side):
+		return fmt.Sprintf("type %s has Cases tagged %q under a ,string option, which writes the tag inside another string; drop the option", t, tag)
+	case EnumOpen(tt):
+		return fmt.Sprintf("type %s has Cases tagged %q of type %s, whose Open lets a value name no case; give the tag a type with no Open", t, tag, tt)
+	}
+	return ""
+}
+
+// strayCases refuses the Cases u of t, a value that crosses here as no struct
+// with members, unless one side of a JSON body carries its members and so
+// reads them.
+func strayCases(t reflect.Type, u unioned) string {
+	if t.Kind() == reflect.Struct {
+		codecs := jsonshape.CodecsOf(t)
+		tag, _ := u.Cases()
+		if _, tagged := jsonMembers(t)[tag]; tagged && (codecs.Read == jsonshape.CodecKind || codecs.Write == jsonshape.CodecKind) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("type %s has Cases where no struct's members are read, so nothing reads them; declare them on the struct whose tag they name, and hold that struct in a named field", t)
+}
+
+// flattenedCases refuses a union whose members t, a struct with no Cases,
+// takes for its own, since a value of t is then held to no case.
+func flattenedCases(t reflect.Type) string {
+	members := jsonMembers(t)
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		path := members[name].Path
+		for depth := 1; depth < len(path); depth++ {
+			if from := deref(t.FieldByIndex(path[:depth]).Type); hasMethod[unioned](from) {
+				return fmt.Sprintf("type %s takes the members of %s for its own and has no Cases, so nothing reads those of %s; hold it in a named field", t, from, from)
+			}
+		}
+	}
+	return ""
+}
+
+// caseTagProblem says why no value of tagType, the type of union t's tag, names
+// case v on side: v is empty, which a tag of null would read as, or the
+// type's Values lack it, its Bytes do not take it or its text reader refuses
+// it. A type with a JSON method of its own holds its rules itself.
+func caseTagProblem(t reflect.Type, side jsonshape.Side, tag, v string, tagType reflect.Type) string {
+	codec := jsonshape.CodecsOf(tagType).On(side)
+	switch {
+	case v == "":
+		return fmt.Sprintf("type %s has a case with no name for its tag %q; name it", t, tag)
+	case codec == jsonshape.CodecJSON:
+		return ""
+	}
+	if values, ok := EnumValues(tagType); ok && !slices.Contains(values, v) {
+		return fmt.Sprintf("type %s has case %q, which the Values of its tag %q, of type %s, lack", t, v, tag, tagType)
+	}
+	if b, ok := methodOf[byteBound](tagType); ok {
+		if lo, hi := b.Bytes(); len(v) < lo || len(v) > hi {
+			return fmt.Sprintf("type %s has case %q, whose %d bytes are outside the %d to %d of its tag %q, of type %s", t, v, len(v), lo, hi, tag, tagType)
+		}
+	}
+	if codec == jsonshape.CodecText && side == jsonshape.SideRead && parseText(reflect.New(tagType).Elem(), v) != nil {
+		return fmt.Sprintf("type %s has case %q, which the text reader of its tag %q, of type %s, refuses", t, v, tag, tagType)
 	}
 	return ""
 }
@@ -1006,9 +1084,18 @@ func textPartProblems(part reflect.Type, fields []textField, parts, seen map[ref
 		if p := refusalProblem(t); p != "" {
 			out = append(out, p)
 		}
-		out = append(out, boundProblems(t, textCrossing(t), jsonshape.MethodUnmarshalText)...)
+		out = append(append(out, casesOnText(t)...), boundProblems(t, textCrossing(t), jsonshape.MethodUnmarshalText)...)
 	}
 	return out
+}
+
+func casesOnText(t reflect.Type) []string {
+	if u, ok := methodOf[unioned](t); ok {
+		if p := strayCases(t, u); p != "" {
+			return []string{p}
+		}
+	}
+	return nil
 }
 
 func textFieldTypes(fields []textField) []reflect.Type {
