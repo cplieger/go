@@ -410,23 +410,29 @@ func (f *Findings) unchanged(path string) bool {
 }
 
 // mapEntry reports whether steps lead at first into an entry of a map, and from
-// there to a field that its type has. A key can hold what a path reads as
-// further steps, and those lead nowhere.
+// there, through further maps, to a field that its type has. A key can hold what
+// a path reads as further steps, and those lead nowhere.
 func (f *Findings) mapEntry(steps []step, first int) bool {
+	t, v := f.types[0], f.sent
 	if first == len(steps) {
 		return false
 	}
-	of, ok := placeIn(f.types[0], f.sent, steps[:first])
-	if !ok || of.depth != first {
-		return false
+	for {
+		of, ok := placeIn(t, v, steps[:first])
+		if !ok || of.depth != first {
+			return false
+		}
+		if first == len(steps) {
+			return true
+		}
+		if t, _ = through(of.t, jsonshape.SideWrite); t.Kind() != reflect.Map {
+			return false
+		}
+		t, v, steps = t.Elem(), nil, steps[first+1:]
+		if first = slices.IndexFunc(steps, func(s step) bool { return s.entry }); first < 0 {
+			first = len(steps)
+		}
 	}
-	t, _ := through(of.t, jsonshape.SideWrite)
-	if t.Kind() != reflect.Map {
-		return false
-	}
-	rest := steps[first+1:]
-	in, ok := placeIn(t.Elem(), nil, rest)
-	return ok && in.depth == len(rest) && !slices.ContainsFunc(rest, func(s step) bool { return s.entry })
 }
 
 // FieldsRefused is the fields of v for which a request with v as its body would
