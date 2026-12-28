@@ -23,11 +23,11 @@ Each option refuses its own value at once. The rules that compare two options ru
 | `WithClientBuffer(n)` | `max(replay size, 256)` | at or below zero |
 | `WithMaxClients(n)` | `0`, unlimited | never, and zero or negative means unlimited; the cap is per audience |
 | `WithKeepalive(d)` | `15s` | below 1ms |
-| `WithKeepaliveEvent(name)` | `sse:keepalive` | a name other than the default with the `sse:` prefix, CR or LF in the name, a name that is not valid UTF-8, or one long enough that the hello could exceed `MaxFrameBytes`; `""` selects the `: keepalive` comment form |
+| `WithKeepaliveEvent(name)` | `sse:keepalive` | `message`, which a browser gives a frame with no name, a name other than the default with the `sse:` prefix, CR or LF in the name, a name that is not valid UTF-8, or one long enough that the hello could exceed `MaxFrameBytes`; `""` selects the `: keepalive` comment form |
 | `WithBuild(id)` | `""`, the hello carries no `build` | not valid UTF-8, or long enough that the hello could exceed `MaxFrameBytes` |
 | `WithReconnectDelay(d)` | `1500ms` | below 1ms |
 | `WithWriteTimeout(d)` | `2 × keepalive` | at or below the keepalive |
-| `WithLogger(l)` | `slog.Default()` | never, and nil means the default, so the last one wins |
+| `WithLogger(l)` | `slog.Default()` at the moment of each line | never, and nil means the default, so the last one wins |
 | `WithPresence(fn)` | none | never, and nil removes the hook |
 | `WithErrors(r)` | `httpserver.WriteError` | never, and nil means the default, so the last one wins |
 
@@ -57,7 +57,7 @@ The TTL floor is the client's watchdog window plus its 30-second backoff cap. Th
 
 The request context is the stream's lifetime. Each frame is admitted at the moment it leaves the connection's queue or its replay for the writer: every handshake part, replay frame, frame, keepalive, position mark, hook frame and `sse:reset`. Once the context is done, `Serve` admits nothing more and drops what is queued, and `Serve` on a context already done writes and subscribes nothing. A frame admitted before the end may finish within its write deadline, with the frames admitted before it in the same flush. Bytes net/http, the kernel or a proxy already accepted can still reach the client: the guarantee is the order of admission against the context's end at the server.
 
-Run `Serve` under a context that ends with the principal's credential and view. On an httpwire Stream row behind access's Guard, that is the hold context the Guard returns: from httpwire's Keyed tag, a holding row runs only under that context, and an admission on a holding row that carries none is refused. sse runs no recheck of its own, so the hold is how a stream meets rules 2.10 and 3.11 of access's [app security standard][std]. From the access tag carrying AC4, access cancels a principal's holds synchronously, in the change's own call right after commit, and its periodic recheck, at least once per the shortest keepalive interval the app's streams use, covers what raises no event, such as a deadline or a rotation overlap's end. An app whose own object authorization narrows, a share withdrawn or a membership dropped, calls access's `EndHolds(userID)` right after its commit, and the reconnect takes the new view. Until your app pins httpwire's Keyed tag and the access tag carrying AC4, it keeps its own stream recheck.
+Run `Serve` under a context that ends with the principal's credential and view. On an httpwire Stream row behind access's Guard, that is the hold context the Guard returns: from httpwire v1.0.0-dev.56 on, a holding row runs only under that context, and an admission on a holding row that carries none is refused. sse runs no recheck of its own, so the hold is how a stream meets rules 2.10 and 3.11 of access's [app security standard][std]. From the access tag carrying AC4, access cancels a principal's holds synchronously, in the change's own call right after commit, and its periodic recheck, at least once per the shortest keepalive interval the app's streams use, covers what raises no event, such as a deadline or a rotation overlap's end. An app whose own object authorization narrows, a share withdrawn or a membership dropped, calls access's `EndHolds(userID)` right after its commit, and the reconnect takes the new view. Until your app pins that httpwire version and the access tag carrying AC4, it keeps its own stream recheck.
 
 [std]: https://github.com/cplieger/access/blob/7ec1a84/docs/app-security-standard.md
 
@@ -119,7 +119,7 @@ A refused frame consumes no offset and leaves every replay buffer untouched, bef
 - `Position(grant)` returns the grant's audience's epoch, the oldest offset it can replay and the newest offset published to it, creating the audience when no connection has used the grant yet. It evicts expired entries first, so the floor a gauge reports is the floor a new subscription would be judged against.
 - `Snapshot(grant)` returns a copy of the grant's audience's replay buffer, oldest first, with that audience's offsets and each entry's `Data` cloned, creating the audience as `Position` does. It is meant for diagnostics.
 - `ClientCount()` counts subscribed clients and `QueuedFrames()` sums the frames waiting in their channels. Both are gauge sources.
-- `Shutdown(ctx)` refuses new subscriptions, tells every client to write `sse:reset {"reason":"shutdown"}` and waits until the stream goroutines return, bounded by `ctx`. It returns `ctx.Err()` when `ctx` expires first.
+- `Shutdown(ctx)` refuses new subscriptions, tells every client to write `sse:reset {"reason":"shutdown"}` and waits until the stream goroutines return, bounded by `ctx`. A nil answer means that no hook of the hub runs any more, the presence hook of a client that leaves included, so you can close what the hooks use. It returns `ctx.Err()` when `ctx` expires first. A later call waits on.
 
 Per client, the `Shutdown` wait is the rest of a running `WithOnConnect` hook plus `max(write timeout, 250ms)`. With [httpserver](https://github.com/cplieger/go/tree/main/httpserver), call `Shutdown` from the `WithPreDrain` hook of `httpserver.Run`, so streams end before the HTTP server drains.
 

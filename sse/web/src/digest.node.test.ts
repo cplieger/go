@@ -192,6 +192,61 @@ describe("digest client", () => {
     await outcome;
   });
 
+  it("timeoutMs bounds the body too", async () => {
+    vi.useFakeTimers();
+    const client = createDigestClient({
+      url: "/digest",
+      timeoutMs: 250,
+      fetch: (_url, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener("abort", () => {
+              controller.error(init.signal?.reason);
+            });
+          },
+        });
+        return Promise.resolve(new Response(body));
+      },
+    });
+    const outcome = expect(client.check({ epoch: A, held: held(1) })).rejects.toThrow("timed out");
+    await vi.advanceTimersByTimeAsync(250);
+    await outcome;
+  });
+
+  it.each<[string, Answer]>([
+    ["an answer", (c) => ok(c)],
+    ["a refusal", () => new Response(null, { status: 503 })],
+    ["a failed request", () => Promise.reject(new TypeError("network"))],
+  ])("leaves no listener on the caller's signal and no timer after %s", async (_, answer) => {
+    vi.useFakeTimers();
+    const { signal } = new AbortController();
+    const added = vi.spyOn(signal, "addEventListener");
+    const removed = vi.spyOn(signal, "removeEventListener");
+    const client = createDigestClient({ url: "/digest", fetch: scripted(answer).fetch });
+    await client.check({ epoch: A, held: held(1) }, signal).catch(() => undefined);
+    expect(added).toHaveBeenCalledOnce();
+    expect(removed.mock.calls.map((c) => c.slice(0, 2))).toEqual(
+      added.mock.calls.map((c) => c.slice(0, 2)),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("refuses a redirect, so a sign-in page is a failed request and never an answer", async () => {
+    const script = scripted((c) => ok(c));
+    await createDigestClient({ url: "/digest", fetch: script.fetch }).check({
+      epoch: A,
+      held: held(1),
+    });
+    expect(script.calls[0]?.init.redirect).toBe("error");
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "maxSubjects %s is refused when the client is made",
+    (maxSubjects) => {
+      expect(() => createDigestClient({ url: "/digest", maxSubjects })).toThrow(RangeError);
+    },
+  );
+
   it("SSE-Client rides headers when set and is absent otherwise", async () => {
     const tagged = scripted((c) => ok(c));
     await createDigestClient({

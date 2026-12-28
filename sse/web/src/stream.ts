@@ -26,7 +26,7 @@ import {
   adaptVisibility,
   createVisibilityManager,
 } from "./visibility.js";
-import { type Cursor, type Hello, compareOffset, validTopic } from "./wire.js";
+import { type Cursor, type Hello, compareOffset, cursorToString, validTopic } from "./wire.js";
 
 /**
  * How one stream is built. Four fields are required — `url`, `versions`, `onFrame` and
@@ -632,11 +632,7 @@ export function createStream(opts: StreamOptions): Stream {
             emit({ kind: "unknown_frame", type });
           }
         },
-        onBadCursor(g, id) {
-          if (g === state.generation) {
-            emit({ kind: "bad_cursor", id });
-          }
-        },
+        onBadCursor: losePlace,
         onRetry(g, ms) {
           if (g === state.generation) {
             retryMs = ms;
@@ -752,9 +748,24 @@ export function createStream(opts: StreamOptions): Stream {
     );
   }
 
+  // An id that names no place on this connection leaves none to resume from, and what it numbered
+  // may be missed: the next connection presents no cursor, so the page reconciles.
+  function losePlace(g: number, id: string): void {
+    if (g !== state.generation) {
+      return;
+    }
+    emit({ kind: "bad_cursor", id });
+    cursor = null;
+    handleEnd(g, "error");
+  }
+
   function handleFrame(g: number, tf: TransportFrame): void {
     if (g !== state.generation || hello === null) {
       emit({ kind: "stale_event", type: "frame", generation: g });
+      return;
+    }
+    if (tf.id !== null && tf.id.epoch !== hello.epoch) {
+      losePlace(g, cursorToString(tf.id));
       return;
     }
     if (!adopted && !isReplay(tf, hello)) {
@@ -853,7 +864,11 @@ export function createStream(opts: StreamOptions): Stream {
 
   /** A position mark advances the cursor under the same hold as a frame: never past a held one. */
   function handleMark(g: number, id: Cursor): void {
-    if (g !== state.generation || hello?.epoch !== id.epoch) {
+    if (g !== state.generation || hello === null) {
+      return;
+    }
+    if (id.epoch !== hello.epoch) {
+      losePlace(g, cursorToString(id));
       return;
     }
     if (!adopted) {

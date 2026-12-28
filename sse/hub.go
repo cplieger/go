@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -105,16 +106,28 @@ type audience struct {
 // or MustNew. Safe for concurrent use by any number of publishers and
 // subscribers.
 type Hub struct {
-	logger          *slog.Logger
 	audiences       map[string]*audience
 	byConn          map[string]*client
 	sweep           *time.Timer
 	cfg             config
 	wg              sync.WaitGroup
 	mu              sync.Mutex
-	nextClientID    uint64
 	unsupportedOnce sync.Once
-	closed          bool
+	// drained is closed once every stream has returned; nil until the first Shutdown.
+	drained chan struct{}
+	closed  bool
+}
+
+// lastClientID numbers the clients of every hub in the process, so a presence
+// table fed by two hubs never folds two connections into one.
+var lastClientID atomic.Uint64
+
+// log returns the logger set with WithLogger, else the default at this moment.
+func (h *Hub) log() *slog.Logger {
+	if h.cfg.logger != nil {
+		return h.cfg.logger
+	}
+	return slog.Default()
 }
 
 // New returns a Hub configured by opts, or an error wrapping ErrConfig for an
@@ -133,7 +146,6 @@ func New(opts ...Option) (*Hub, error) {
 		return nil, err
 	}
 	return &Hub{
-		logger:    cfg.logger,
 		audiences: make(map[string]*audience),
 		byConn:    make(map[string]*client),
 		cfg:       cfg,
@@ -185,7 +197,7 @@ func (h *Hub) Publish(ev Event) error {
 	h.mu.Unlock()
 
 	for _, ev := range evicted {
-		h.logger.Warn("sse: evicting slow client", "client_id", ev.c.id, "queued", len(ev.c.ch), "head", ev.head)
+		h.log().Warn("sse: evicting slow client", "client_id", ev.c.id, "queued", len(ev.c.ch), "head", ev.head)
 	}
 	return nil
 }
@@ -264,7 +276,7 @@ func (h *Hub) Snapshot(grant Scope) []ReplayEvent {
 	now := h.cfg.now()
 	a := h.observeLocked(grant, now)
 	a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
-	entries := a.ring.since(0, All())
+	entries := a.ring.since(0, All(), a.ring.len())
 	h.mu.Unlock()
 	out := make([]ReplayEvent, len(entries))
 	for i, e := range entries {
@@ -310,11 +322,19 @@ func (h *Hub) QueuedFrames() int {
 // Shutdown refuses new subscriptions, signals every client to write its
 // sse:reset and waits for the stream goroutines to return, bounded by ctx.
 // Per client the wait is the remainder of a running WithOnConnect hook plus
-// max(write timeout, 250ms). Returns ctx.Err() when ctx expires first.
+// max(write timeout, 250ms), and then its presence hook. A nil return means
+// that no callback of the hub runs any more, so what they use may be closed.
+// Returns ctx.Err() when ctx expires first; a later call waits on.
 func (h *Hub) Shutdown(ctx context.Context) error {
 	h.mu.Lock()
 	if !h.closed {
 		h.closed = true
+		drained := make(chan struct{})
+		h.drained = drained
+		go func() {
+			h.wg.Wait()
+			close(drained)
+		}()
 		for _, a := range h.audiences {
 			for c := range a.clients {
 				c.reason = reasonShutdown
@@ -326,18 +346,17 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 			h.sweep = nil
 		}
 	}
+	drained := h.drained
 	h.mu.Unlock()
 
-	done := make(chan struct{})
-	go func() {
-		h.wg.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
+	case <-drained:
 		return nil
 	case <-ctx.Done():
-		h.logger.Warn("sse: shutdown deadline expired", "remaining", h.ClientCount())
+		if isClosed(drained) {
+			return nil
+		}
+		h.log().Warn("sse: shutdown deadline expired", "remaining", h.ClientCount())
 		return ctx.Err()
 	}
 }
@@ -434,7 +453,8 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 	// outside its live scope cannot push a short reconnect past it.
 	var replay []entry
 	matched := func() int {
-		replay = a.ring.since(cur.Offset, scope)
+		// One past the cap is enough to refuse it, so no more is copied under the lock.
+		replay = a.ring.since(cur.Offset, scope, h.cfg.replyMax+1)
 		return len(replay)
 	}
 	verdict, resumed := resolve(cur, present, a.epoch, floor, head, a.ring.len(), h.cfg.replyMax, matched)
@@ -448,7 +468,7 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 		ch:         make(chan entry, h.cfg.clientBuffer),
 		reset:      make(chan struct{}),
 		tag:        req.tag,
-		id:         h.nextClientID + 1,
+		id:         lastClientID.Add(1),
 		topicCount: len(scope.topics),
 		scoped:     !scope.all,
 	}
@@ -472,13 +492,12 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 			Conn:           c.conn,
 		},
 	}
-	h.nextClientID++
 	h.wg.Add(1)
 	a.clients[c] = struct{}{}
 	n := h.clientsLocked()
 	h.mu.Unlock()
 
-	h.logger.Debug("sse: client connected",
+	h.log().Debug("sse: client connected",
 		"epoch", a.epoch, "verdict", verdict, "head", head, "floor", floor,
 		"replayed", len(replay), "client_id", c.id, "scoped", c.scoped, "topic_count", c.topicCount, "clients", n)
 	return sub, nil
@@ -500,10 +519,9 @@ func (h *Hub) dropLocked(c *client, now time.Time) {
 }
 
 func (h *Hub) unsubscribe(c *client) {
-	defer h.wg.Done()
 	h.mu.Lock()
 	h.dropLocked(c, h.cfg.now())
 	n := h.clientsLocked()
 	h.mu.Unlock()
-	h.logger.Debug("sse: client disconnected", "client_id", c.id, "clients", n)
+	h.log().Debug("sse: client disconnected", "client_id", c.id, "clients", n)
 }

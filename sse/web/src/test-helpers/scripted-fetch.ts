@@ -16,6 +16,7 @@ interface ScriptedRequest {
   readonly signal: AbortSignal | null;
   /** The request body when it was a string, as a POST's JSON is. */
   readonly body: string | null;
+  readonly redirect: RequestRedirect;
   aborted: boolean;
   abortReason: unknown;
 }
@@ -187,6 +188,7 @@ export function scriptedFetch(): ScriptedFetch {
       headers: headerRecord(init),
       signal: init?.signal ?? null,
       body: typeof init?.body === "string" ? init.body : null,
+      redirect: init?.redirect ?? "follow",
       aborted: false,
       abortReason: undefined,
     };

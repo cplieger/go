@@ -71,7 +71,7 @@ func FuzzScopeHandler_neverFailsOpen(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	f.Cleanup(func() { h.unsubscribe(sub.c) })
+	f.Cleanup(func() { leave(h, sub.c) })
 	handler, err := h.ScopeHandler(func(*http.Request, any) error { return nil })
 	if err != nil {
 		f.Fatal(err)

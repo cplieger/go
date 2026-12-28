@@ -104,6 +104,12 @@ func grantReq(grant Scope) subRequest {
 	return subRequest{grant: grant, scope: grant}
 }
 
+// leave ends what subscribe began, as Serve does.
+func leave(h *Hub, c *client) {
+	h.unsubscribe(c)
+	h.wg.Done()
+}
+
 // liveRecorder is a ResponseRecorder whose deadline setters accept and
 // enforce nothing, the shape of ssetest.Recorder, which these internal tests
 // cannot import.

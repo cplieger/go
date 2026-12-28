@@ -272,7 +272,7 @@ func subscribeUnder(t *testing.T, h *Hub, grant Scope, cur Cursor, present bool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { h.unsubscribe(sub.c) })
+	t.Cleanup(func() { leave(h, sub.c) })
 	return sub
 }
 
@@ -509,7 +509,7 @@ func TestAudience_idleAudiencesRetire(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h.unsubscribe(sub.c)
+			leave(h, sub.c)
 		}
 	}
 	t.Run("quiet hub", func(t *testing.T) {
@@ -557,7 +557,7 @@ func TestAudience_idleAudiencesRetire(t *testing.T) {
 				t.Fatal(err)
 			}
 			publishOn(t, h, "ta", "a1")
-			h.unsubscribe(sub.c)
+			leave(h, sub.c)
 			for range 10000 {
 				publishOn(t, h, "tb", "b")
 			}
@@ -576,7 +576,7 @@ func TestAudience_idleAudiencesRetire(t *testing.T) {
 				t.Fatal(err)
 			}
 			publishOn(t, h, "ta", "a1")
-			h.unsubscribe(sub.c)
+			leave(h, sub.c)
 			time.Sleep(ttl + keepalive + time.Millisecond)
 			again := subscribeUnder(t, h, Topics("ta"), Cursor{Epoch: sub.hello.Epoch, Offset: 1}, true)
 			if again.hello.Verdict != VerdictEpochChanged || again.hello.Resumed || again.hello.Epoch == sub.hello.Epoch {
@@ -635,7 +635,7 @@ func TestAudience_sweepArmedOnlyWhileAnAudienceIsIdle(t *testing.T) {
 		if !sweepArmed(h) {
 			t.Error("a hub with an idle audience holds no sweep timer")
 		}
-		h.unsubscribe(sub.c)
+		leave(h, sub.c)
 		if err := h.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
 		}

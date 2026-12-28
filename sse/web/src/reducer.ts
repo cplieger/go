@@ -170,6 +170,16 @@ export function jitter(
   return rand * Math.min(cfg.capMs, cfg.baseMs * 2 ** attempt);
 }
 
+/**
+ * The wait after a stream that ended: the server's `retry:`, then a random part above it, so the
+ * tabs a restart cut off come back one after another. The part reaches the backoff's own bound for
+ * the attempt, and at least `baseMs`.
+ */
+function retryAfter(retryMs: number, attempt: number, rand: number, cfg: TimingConfig): number {
+  const bound = Math.min(cfg.capMs, cfg.baseMs * 2 ** attempt);
+  return retryMs + rand * Math.max(bound - retryMs, cfg.baseMs);
+}
+
 function same(state: ClientState): Reduction {
   return { state, effects: [] };
 }
@@ -251,7 +261,7 @@ function endStream(
     };
   }
   if (now - state.openedAt < cfg.stableMs || reason === "reset:shutdown") {
-    const delay = Math.max(jitter(state.attempt, rand, cfg), retryMs);
+    const delay = retryAfter(retryMs, state.attempt, rand, cfg);
     effects.push(abort(g, reason), arm("backoff", delay));
     return {
       state: {

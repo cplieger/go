@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,7 +38,7 @@ func TestShutdown_thenPublishNeverDoubleCloses(t *testing.T) {
 	if sub.c.reason != reasonShutdown {
 		t.Errorf("reason = %q, want %q", sub.c.reason, reasonShutdown)
 	}
-	h.unsubscribe(sub.c)
+	leave(h, sub.c)
 	if err := <-shutdownErr; err != nil {
 		t.Errorf("Shutdown = %v, want nil", err)
 	}
@@ -190,6 +191,83 @@ func TestShutdown_ctxExpiryReturnsErr(t *testing.T) {
 		close(release)
 		if err := h.Shutdown(t.Context()); err != nil {
 			t.Errorf("Shutdown after the hook returned = %v, want nil", err)
+		}
+	})
+}
+
+// TestShutdown_waitsForTheDepartingPresenceHook closes what the hook uses right
+// after a nil return, as an app's teardown does.
+func TestShutdown_waitsForTheDepartingPresenceHook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logger, _ := captureLog()
+		release := make(chan struct{})
+		var ended atomic.Bool
+		h := mustNew(t, WithLogger(logger), WithPresence(func(ev PresenceEvent) {
+			if ev.Kind == PresenceDisconnected {
+				<-release
+				ended.Store(true)
+			}
+		}))
+		srv := startServer(t, h, All())
+		resp, sc := openStream(t, srv, srv.URL, nil)
+		defer resp.Body.Close()
+		readHello(t, sc)
+		requireClients(t, h, 1)
+
+		done := make(chan error, 1)
+		go func() { done <- h.Shutdown(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("Shutdown returned %v while the departing presence hook still ran", err)
+		default:
+		}
+		if got := h.ClientCount(); got != 0 {
+			t.Errorf("ClientCount() inside the departing hook = %d, want 0: the client is gone", got)
+		}
+		close(release)
+		if err := <-done; err != nil || !ended.Load() {
+			t.Errorf("Shutdown = %v with the hook ended %v, want nil after its end", err, ended.Load())
+		}
+	})
+}
+
+func TestShutdown_timedOutCallsShareOneWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logger, _ := captureLog()
+		h := mustNew(t, WithLogger(logger))
+		release := make(chan struct{})
+		srv := startServer(t, h, All(), WithOnConnect(func(*Writer, Hello) error {
+			<-release
+			return nil
+		}))
+		resp, sc := openStream(t, srv, srv.URL, nil)
+		defer resp.Body.Close()
+		readHello(t, sc)
+		requireClients(t, h, 1)
+
+		expired, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := h.Shutdown(expired); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Shutdown under an ended context = %v, want context.Canceled", err)
+		}
+		synctest.Wait()
+		first := runtime.NumGoroutine()
+		for range 5 {
+			if err := h.Shutdown(expired); !errors.Is(err, context.Canceled) {
+				t.Errorf("Shutdown under an ended context = %v, want context.Canceled", err)
+			}
+		}
+		synctest.Wait()
+		if got := runtime.NumGoroutine(); got > first {
+			t.Errorf("five more timed-out calls left %d goroutines, want the %d of the first", got, first)
+		}
+		close(release)
+		if err := h.Shutdown(t.Context()); err != nil {
+			t.Errorf("Shutdown after the hook returned = %v, want nil", err)
+		}
+		if err := h.Shutdown(expired); err != nil {
+			t.Errorf("Shutdown of a drained hub under an ended context = %v, want nil", err)
 		}
 	})
 }

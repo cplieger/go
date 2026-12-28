@@ -485,7 +485,7 @@ func TestServe_hookErrorEndsAfterHello(t *testing.T) {
 		if got := h.ClientCount(); got != 0 {
 			t.Errorf("ClientCount() after the hook failed = %d, want 0", got)
 		}
-		if !strings.Contains(logged.String(), "sse: connect hook failed") || !strings.Contains(logged.String(), "client_id=1") {
+		if !strings.Contains(logged.String(), "sse: connect hook failed") || !strings.Contains(logged.String(), "client_id=") {
 			t.Errorf("log = %q, want the connect hook failure with client_id=1", logged)
 		}
 		// The hook is the application's, so its error is the application's
@@ -526,7 +526,7 @@ func TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog(t *testing.T) {
 		if !strings.Contains(logged.String(), "sse: stream write failed") ||
 			!strings.Contains(logged.String(), "write=hook") ||
 			!strings.Contains(logged.String(), "write_timeout=false") ||
-			!strings.Contains(logged.String(), "client_id=1") {
+			!strings.Contains(logged.String(), "client_id=") {
 			t.Errorf("log = %q, want the write failure with the hook phase, the timeout flag and the client", logged)
 		}
 		for _, leak := range []string{"tenant-marker", "error=", errInjectedWrite.Error()} {
@@ -668,4 +668,27 @@ func TestServe_flushesThroughUnwrapChain(t *testing.T) {
 		}
 		readUntil(t, sc, func(l string) bool { return l == "data: via-unwrap" })
 	})
+}
+
+// TestClientTag_isHttpserversRequestID holds the grammar WithClientTag documents, which
+// httpserver.ValidRequestID decides: a change of that rule must fail here.
+func TestClientTag_isHttpserversRequestID(t *testing.T) {
+	h := mustNew(t)
+	tag := func(s string) string { return h.clientTag(&serveConfig{tag: s}) }
+	for c := range rune(0x180) {
+		s := string(c)
+		want := ""
+		if 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '_' || c == '-' {
+			want = s
+		}
+		if got := tag(s); got != want {
+			t.Errorf("tag %q is taken as %q, want %q", s, got, want)
+		}
+	}
+	for n, want := range map[int]bool{1: true, 64: true, 65: false} {
+		s := strings.Repeat("a", n)
+		if got := tag(s) == s; got != want {
+			t.Errorf("a tag of %d characters is taken: %v, want %v", n, got, want)
+		}
+	}
 }

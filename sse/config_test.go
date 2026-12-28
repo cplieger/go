@@ -32,6 +32,9 @@ func TestNew_refusalMatrix(t *testing.T) {
 		{name: "ZeroTTL", opts: []Option{WithReplayTTL(0)}, wantErr: true},
 		{name: "LineFeedKeepaliveName", opts: []Option{WithKeepaliveEvent("beat\nid: 9")}, wantErr: true},
 		{name: "CarriageReturnKeepaliveName", opts: []Option{WithKeepaliveEvent("beat\rid: 9")}, wantErr: true},
+		{name: "MessageKeepaliveName", opts: []Option{WithKeepaliveEvent("message")}, wantErr: true},
+		{name: "HelloKeepaliveName", opts: []Option{WithKeepaliveEvent("sse:hello")}, wantErr: true},
+		{name: "InvalidUTF8KeepaliveName", opts: []Option{WithKeepaliveEvent("beat\xff")}, wantErr: true},
 		{name: "EmptyKeepaliveName", opts: []Option{WithKeepaliveEvent("")}},
 		{name: "InvalidUTF8Build", opts: []Option{WithBuild("v1\xff")}, wantErr: true},
 		{name: "EmptyBuild", opts: []Option{WithBuild("")}},
@@ -264,13 +267,35 @@ func TestMustNew_panicsWithTheConfigError(t *testing.T) {
 	MustNew(WithReplay(-1))
 }
 
-// TestWithLogger_nilRestoresTheDefault pins last-one-wins for the logger: a
-// later WithLogger(nil) puts slog.Default back rather than keeping the earlier
-// logger.
-func TestWithLogger_nilRestoresTheDefault(t *testing.T) {
-	logger, _ := captureLog()
-	h := mustNew(t, WithLogger(logger), WithLogger(nil))
-	if h.logger != slog.Default() {
-		t.Errorf("logger after WithLogger(l), WithLogger(nil) = %p, want slog.Default() %p", h.logger, slog.Default())
+// TestWithLogger_defaultIsTheOneSetWhenALineIsWritten swaps the process default
+// after New, as an app does that builds its hub before its logging.
+func TestWithLogger_defaultIsTheOneSetWhenALineIsWritten(t *testing.T) {
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	own, ownLogged := captureLog()
+	for _, tt := range []struct {
+		name string
+		opts []Option
+		own  bool
+	}{
+		{name: "NoOption"},
+		{name: "NilAfterOwn", opts: []Option{WithLogger(own), WithLogger(nil)}},
+		{name: "Own", opts: []Option{WithLogger(own)}, own: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := mustNew(t, tt.opts...)
+			later, laterLogged := captureLog()
+			slog.SetDefault(later)
+			if _, err := h.subscribe(grantReq(All()), Cursor{}, false); err != nil {
+				t.Fatal(err)
+			}
+			const line = "sse: client connected"
+			if got := strings.Contains(laterLogged.String(), line); got == tt.own {
+				t.Errorf("the default set after New has the line: %v, want %v", got, !tt.own)
+			}
+			if got := strings.Contains(ownLogged.String(), line); got != tt.own {
+				t.Errorf("the hub's own logger has the line: %v, want %v", got, tt.own)
+			}
+		})
 	}
 }

@@ -63,12 +63,12 @@ func TestPublish_fanOutRespectsTopic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(subA.c)
+	defer leave(h, subA.c)
 	subAll, err := h.subscribe(grantReq(All()), Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(subAll.c)
+	defer leave(h, subAll.c)
 
 	for _, ev := range []Event{{Topic: "a", Data: []byte("x")}, {Topic: "b", Data: []byte("y")}, {Data: []byte("z")}} {
 		if err := h.Publish(ev); err != nil {
@@ -98,7 +98,7 @@ func TestPublish_slowClientClosesResetOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(sub.c)
+	defer leave(h, sub.c)
 	for i := range 3 {
 		if err := h.Publish(Event{Topic: "t", Data: []byte("x")}); err != nil {
 			t.Fatalf("Publish #%d error = %v", i+1, err)
@@ -119,7 +119,7 @@ func TestPublish_slowClientClosesResetOnce(t *testing.T) {
 	if got := strings.Count(logged.String(), "sse: evicting slow client"); got != 1 {
 		t.Errorf("eviction logged %d times, want once (the record is gone after the first); log = %s", got, logged)
 	}
-	if !strings.Contains(logged.String(), "client_id=1") || !strings.Contains(logged.String(), "queued=1") || !strings.Contains(logged.String(), "head=2") {
+	if !strings.Contains(logged.String(), "client_id=") || !strings.Contains(logged.String(), "queued=1") || !strings.Contains(logged.String(), "head=2") {
 		t.Errorf("eviction log = %q, want client_id=1 queued=1 head=2", logged)
 	}
 	// A grant selects which deliveries a client gets, so its topics are a
@@ -151,12 +151,12 @@ func TestQueuedFrames_sumsChannels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(subA.c)
+	defer leave(h, subA.c)
 	subAll, err := h.subscribe(grantReq(All()), Cursor{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(subAll.c)
+	defer leave(h, subAll.c)
 	if got := h.QueuedFrames(); got != 0 {
 		t.Errorf("QueuedFrames() before any publish = %d, want 0", got)
 	}
@@ -221,7 +221,7 @@ func TestSubscribe_registersHeadOnce(t *testing.T) {
 				t.Errorf("topic-a client received topic %q", e.event.Topic)
 			}
 		}
-		h.unsubscribe(sub.c)
+		leave(h, sub.c)
 	}
 	close(stop)
 	publishers.Wait()
@@ -245,8 +245,26 @@ func TestShutdown_twiceIsIdempotent(t *testing.T) {
 	if sub.c.reason != reasonShutdown {
 		t.Errorf("reason = %q, want %q", sub.c.reason, reasonShutdown)
 	}
-	h.unsubscribe(sub.c)
+	leave(h, sub.c)
 	if err := h.Shutdown(t.Context()); err != nil {
 		t.Errorf("Shutdown after the last goroutine returned = %v, want nil", err)
+	}
+}
+
+func TestClientID_isUniqueAcrossHubs(t *testing.T) {
+	seen := map[uint64]bool{}
+	for range 3 {
+		h := mustNew(t)
+		for range 2 {
+			sub, err := h.subscribe(grantReq(All()), Cursor{}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := h.presenceEvent(sub.c, PresenceConnected).ClientID
+			if id == 0 || seen[id] {
+				t.Errorf("ClientID = %d, want one no client of the process had, seen %v", id, seen)
+			}
+			seen[id] = true
+		}
 	}
 }

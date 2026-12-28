@@ -61,7 +61,6 @@ type config struct {
 
 func defaultConfig() config {
 	return config{
-		logger:         slog.Default(),
 		errs:           httpserver.WriteError,
 		now:            time.Now,
 		keepaliveEvent: defaultKeepaliveEvent,
@@ -172,10 +171,14 @@ func WithKeepalive(d time.Duration) Option {
 
 // WithKeepaliveEvent names the keepalive frame's event (default
 // "sse:keepalive"). The empty string selects the comment form ": keepalive",
-// invisible to EventSource consumers. Any other name than these two holding
-// the "sse:" prefix, a CR or LF, or invalid UTF-8 is refused.
+// invisible to EventSource consumers. "message", which a browser gives a frame
+// with no name, is refused, and so is any other name than these two holding the
+// "sse:" prefix, a CR or LF, or invalid UTF-8.
 func WithKeepaliveEvent(name string) Option {
 	return func(c *config) error {
+		if name == "message" {
+			return fmt.Errorf("%w: WithKeepaliveEvent is message, the name of a frame that has none", ErrConfig)
+		}
 		if name != defaultKeepaliveEvent {
 			if err := checkEventName(name, ""); err != nil {
 				return fmt.Errorf("%w: WithKeepaliveEvent: %w", ErrConfig, err)
@@ -224,14 +227,10 @@ func WithWriteTimeout(d time.Duration) Option {
 }
 
 // WithLogger sets the logger for connection and eviction diagnostics. The
-// default is slog.Default() as it is when New runs; a later slog.SetDefault
-// does not reach the hub. A nil logger means that default, so the last
-// WithLogger wins.
+// default, which nil restores, is slog.Default() at the moment of each line,
+// so a later slog.SetDefault reaches the hub.
 func WithLogger(l *slog.Logger) Option {
 	return func(c *config) error {
-		if l == nil {
-			l = slog.Default()
-		}
 		c.logger = l
 		return nil
 	}

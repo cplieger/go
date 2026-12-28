@@ -177,7 +177,9 @@ export function createParser(handlers: ParserHandlers, opts: ParserOptions): Par
           pendingCR = true;
         }
       }
-      frameBytes += pos - lineStart + terminator;
+      // Each form of a line end counts as the one byte the hub writes, so the count is the same
+      // wherever the bytes were cut into chunks.
+      frameBytes += pos - lineStart + 1;
       if (frameBytes > maxBufferBytes) {
         overflow();
         return;

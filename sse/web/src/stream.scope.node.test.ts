@@ -728,16 +728,6 @@ describe("position marks", () => {
     expect(h.stream.cursor()).toEqual({ epoch: A, offset: "2" });
     expect(h.last().request.headers["Last-Event-ID"]).toBe(`${A}:2`);
   });
-
-  it("a mark from another epoch moves nothing", async () => {
-    const h = harness();
-    const conn = await h.open({ head: "2" });
-    conn.push(`id: bbbbbbbbbbbbbbbb:40\n\n`);
-    await flush();
-    h.runs[0]!.resolve();
-    await flush();
-    expect(h.stream.cursor()).toEqual({ epoch: A, offset: "2" });
-  });
 });
 
 describe("a full run that fails stays owed", () => {
