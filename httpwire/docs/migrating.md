@@ -17,9 +17,8 @@ The steps concern each `PUT` and `DELETE` row under `If-Match`, but for an uploa
 5. Give a new tag with every save that lands, also when nothing in it is new. No two states of a thing share a tag, so never make it from the content alone. Do this step before you generate the document: with a tag that comes back, a repeat can land over somebody else's newer change.
 6. Run `httpwiretest.Resend` for each of these rows ([Testing an API](testing.md#resend)).
 7. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)). A `Keyed` row that calls another service before it has saved, or that answers `outcome_unknown` for such a call, would do it again at each repeat: let it save the intent with its answer, and send it from somewhere else ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
-8. `store_full` (507) and `store_damaged` (503) are httpwire's own codes now, beside `store_unavailable`. All three say that the handler's first save did not happen. They are never kept, so a resend under the key runs once the store is well. If your app has codes for the same, map its store's errors to these instead.
-9. A handler's refusal of a `Keyed` row that has `NoEffect` and a `Retry-After` is no longer kept, so whoever comes back after that time with the same key is looked at again. Any other refusal still answers its key until the window ends.
-10. `ShapeGuard` holds `Shape` alone. Nothing called `Shapes` and `Admits`, so a guard may drop both.
+8. A handler's refusal of a `Keyed` row that has `NoEffect` and a `Retry-After` is no longer kept, so whoever comes back after that time with the same key is looked at again. Any other refusal still answers its key until the window ends.
+9. `ShapeGuard` holds `Shape` alone. Nothing called `Shapes` and `Admits`, so a guard may drop both.
 
 A row whose handler does not do steps 3 and 4 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
 
