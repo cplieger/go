@@ -50,6 +50,26 @@ The result is meaningful only beside a nil error. A non-nil error can follow a s
 
 `EnsurePrivateDirInRoot(root, name)` is `EnsurePrivateDir` for `name` inside an `*os.Root` you hold, resolving names as the rooted checks below do. With `"."` it judges the root's own directory and creates, changes and syncs nothing. `WithOwner(DirOwner{UID: uid, GID: gid})` makes it create the directory for another user, such as a service a setup process prepares a folder for. It needs a direct child of the root and ids from 0 to 4294967294, or it is `ErrInvalidArgument` before anything is created, and `EnsurePrivateDir` refuses it the same way. The directory is created and made owner-only as the effective uid, changed to that uid and gid through its descriptor, and read back. A chown the process may not make, which on Linux needs `CAP_CHOWN`, fails the call and removes the directory it created. A directory it finds must already be owned by that uid, whatever its group, and is never chowned. Its refusal is a `*NotOwnedError` whose `ExpectedUID` is that uid and whose `EUID` is the effective uid.
 
+### A folder handed back open
+
+A check that ends before you open the folder leaves a gap: whoever can write to its parent can put another folder at the name in between. `OpenPrivateDir` makes or finds the folder, judges it and hands that same folder back open, as an `*os.Root`:
+
+```go
+keys, reach, err := filesafe.OpenPrivateDir("/data/keys")
+if err != nil {
+	return err
+}
+defer keys.Close()
+if reach != nil {
+	logger.Warn("others can reach the key folder", "reach", reach.String())
+}
+_, err = filesafe.WriteFileInRoot(ctx, keys, "server.key", key, filesafe.WithMode(0o600))
+```
+
+It makes, finds and refuses as `EnsurePrivateDir` does, and logs nothing: the reach is yours to tell. A folder it finds is never changed. `OpenDataDir` is for data, and a folder it makes keeps the access-control entries it inherits. `OpenPrivateDirInRoot` and `OpenDataDirInRoot` do the same for a name inside an `*os.Root` you hold.
+
+After an error no folder comes back, and one the call made can stay on the disk: the next call finds it and judges it. A retry can succeed after `ErrRaced` and `ErrParentNotSynced`. The `Name` of the returned root is not the path you gave, so use your own path in a message.
+
 ### Checking without creating
 
 `CheckDataDir(dir)` reaches the same verdict on a directory that must already exist, and creates, changes and syncs nothing. It opens `dir` itself without following a symlink, with no parent opened first as the ensures do, requires a directory owned by the effective uid and returns its reach, which it does not log. A missing `dir` matches `fs.ErrNotExist`. The refusals are `EnsurePrivateDir`'s: `ErrSymlinkTarget`, `ErrNotDirectory` and `ErrNotOwned`. Use it where a missing directory means something is wrong, such as a key directory a separate setup step created, and raise a reach that is not nil. The deprecated `CheckPrivateDir`, `CheckPrivateDirInRoot` and `CheckPrivateFile` judge as `CheckDataDir`, `CheckDataDirInRoot` and `CheckDataFile` do, log a reach that is not nil as one warning through `slog.Default()`, and return nil for it.

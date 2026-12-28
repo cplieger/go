@@ -1,7 +1,7 @@
 // Package textsafe classifies runes that are unsafe in untrusted text bound
 // for logs, JSON or rendered output, provides shared sanitizers that
-// neutralize them, and holds the HTTP authentication grammar a server applies
-// to an untrusted request.
+// neutralize them, and holds the HTTP header grammar a server applies to an
+// untrusted request and a client to a key it sends.
 //
 // Untrusted upstream text eventually reaches a slog line read in a terminal, a
 // JSON report or a Markdown table. Four classes of rune keep their control
@@ -32,10 +32,13 @@
 // value. [RedactSingleLineCapped] also removes known secrets, matching each in
 // the text and in its sanitized form in one pass, and caps last.
 //
-// The HTTP authentication grammar is RFC 9110 section 11's. [IsToken68]
-// checks a token68 credential, and [BearerCredential] reads the one bearer
-// credential a request header presents under RFC 6750 section 2.1, refusing
-// every other shape. The package does not import net/http.
+// [SanitizeError] does the same for an error and keeps its cause.
+//
+// The HTTP grammar is RFC 9110's. [CheckFieldValue] and [IsToken] say what may
+// stand in a header, [Challenge] renders the one a 401 needs, [IsToken68] checks a
+// token68 credential, and [BearerCredential] reads the one bearer credential a
+// request header presents under RFC 6750 section 2.1, refusing every other
+// shape. The package does not import net/http.
 //
 // It is not an HTML sanitizer and does not normalize Unicode. docs/policy.md,
 // docs/capping.md, docs/untrusted.md, docs/non-goals.md and docs/bearer.md
