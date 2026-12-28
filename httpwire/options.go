@@ -82,8 +82,8 @@ func WithKeyRate(l KeyLimiter) Option {
 // refusal must leave the app's state and the caller's retry eligibility
 // unchanged. docs/binder.md "The order on every row" step 5 says which
 // codes it may use and when a non-nil release runs. New requires it for a
-// Held or Socket row unless the guard counts (HoldGuard), and for every Public
-// row that is held, a Stream included.
+// Held, Stream or Socket row unless the guard counts (HoldGuard), which it
+// cannot for a Public one.
 func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }

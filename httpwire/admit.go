@@ -23,9 +23,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	reads, heard := guardReads(a.table, ep), guardRow(ep)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		adm := g.Admit(bodiless(r), heard, cloneAccess(ep.Access), holds)
-		s := &scope{api: a, ep: ep, p: adm.p, scheme: adm.scheme, public: public}
-		s.onEnd(adm.end)
-		defer s.ended()
+		rowWriter(w).onEnd(adm.end)
 		if adm.refusal != nil {
 			a.refuse(w, r, ep, codes, &adm)
 			return
@@ -36,7 +34,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
-		s.guardSent = sentGuardHeaders(r.Header, reads[adm.p.kind])
+		s := &scope{api: a, ep: ep, p: adm.p, scheme: adm.scheme, public: public, guardSent: sentGuardHeaders(r.Header, reads[adm.p.kind])}
 		if !public {
 			hintOf(r).resolve(adm.p.hint)
 			if s.p.owner = a.o.cursorOwner(adm.p); s.p.owner == "" {
@@ -127,12 +125,6 @@ func guardRow(ep *Endpoint) string {
 	return ep.Name
 }
 
-// underHold reports whether ep runs under WithHold. The caller of a Stream row
-// is the guard's to count, but for the one no guard knows.
-func underHold(ep *Endpoint) bool {
-	return ep.Held || ep.Kind == Socket || checksSocket(ep) || ep.Kind == Stream && ep.Access.Class == Public
-}
-
 // rowHolds reports whether ep holds its connection past an ordinary answer.
 func rowHolds(ep *Endpoint) bool {
 	return ep.Held || ep.Kind == Stream || ep.Kind == Socket || checksSocket(ep)
@@ -161,7 +153,6 @@ func bodiless(r *http.Request) *http.Request {
 func (a *API) anonymous(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := &scope{api: a, ep: ep, p: Anonymous(), public: true}
-		defer s.ended()
 		markOf(r).admit(s)
 		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, s))
 		next.ServeHTTP(w, a.strip(r))

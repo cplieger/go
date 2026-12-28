@@ -142,6 +142,7 @@ func (a *API) runSocket(aw *wireWriter, r *http.Request, b *Binding, d *decoded)
 	defer done()
 	s := &socketWriter{w: aw.w}
 	defer s.end(a, aw)
+	aw.running = true
 	b.take(s, r.WithContext(ctx), d)
 }
 
@@ -179,6 +180,7 @@ func (s *socketWriter) end(a *API, aw *wireWriter) {
 	if s.conn != nil {
 		_ = s.conn.Close()
 	}
+	aw.returnedFrom()
 	aw.taken = s.conn != nil || s.wrote
 	switch {
 	case v != nil && (v == http.ErrAbortHandler || !aw.taken):

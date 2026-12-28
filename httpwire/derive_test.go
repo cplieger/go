@@ -119,6 +119,9 @@ func guardCodes(a httpwire.Access) []errcode.Code {
 		return nil
 	case httpwire.Session:
 		codes = []errcode.Code{"auth_required"}
+		if a.Scope != "" {
+			codes = append(codes, "auth_forbidden")
+		}
 	case httpwire.Key, httpwire.Scoped:
 		codes = []errcode.Code{"auth_required", "auth_forbidden"}
 	}

@@ -4,10 +4,10 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ## A guard hears the end of a call, and a right stands on any row
 
-1. A `Public` `Stream` row needs `WithHold`, and `New` refuses it without. No guard knows who opens it, so nobody counted how many were open. Give `WithHold` a function that counts them for each address, or in all, and refuses with `held_limit`.
-2. A guard that counts held calls gives the place back through `Admitted(...).OnEnd(f)`. Until now it could only watch the request's context, which ends a moment after the answer, so a client that asked again at once could be refused. The release of `WithHold` runs at that earlier moment too.
-3. `Access.Scope` is taken on a `Session` row. A row that people alone may call, and that asks for a right, was written as `Scoped` with the session's scheme alone: it can say `Session` now. The document then says `session` with the scope.
-4. `Derive` asks the guard's `Codes` for the `Readers` of each event as well. A guard that stops at a scope it does not know then stops at a misspelt one there too.
+1. A `Stream` row needs somebody who counts how many are open, as a `Held` and a `Socket` row do, and `New` refuses it without. A guard that counts them says so with `CountsHolds()` (`HoldGuard`) and refuses with `held_limit`. A `Public` row, whose caller no guard knows, needs `WithHold`: give it a function that counts for each address, or in all. If your app has a `WithHold` for its `Held` rows, it is asked for each stream too.
+2. A guard that counts held calls gives the place back through `Admitted(...).OnEnd(f)`. Until now it could only watch the request's context, which ends a moment after the answer, so a client that asked again at once could be refused. The release of `WithHold` runs at that earlier moment too. A panic in either is logged and changes no answer.
+3. `Access.Scope` is taken on a `Session` row. Before you use it, see that your guard's `Admit` checks the scope of every row that names one, not of `Scoped` rows alone, and lists the refusal in `Codes` for it. A row that people alone may call, and that asks for a right, was written as `Scoped` with the session's scheme alone: it can say `Session` now. The document then says `session` with the scope.
+4. `Derive` asks the guard's `Codes` for the `Readers` of each event as well. They name no `Schemes`, so `Codes` must not expect one. A guard that stops at a scope it does not know then stops at a misspelt one there too.
 
 ## A WebSocket is a row of the table
 

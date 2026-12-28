@@ -115,7 +115,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r, id := requestIDOf(r)
 	r = withMark(r)
 	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r}
-	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
+	cw.log = func(msg string, args ...any) { a.log().ErrorContext(r.Context(), msg, args...) }
+	defer cw.free()
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
 	// A request dispatched from inside another API's producer run must not
@@ -292,7 +293,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	if isWrite(ep.Method) {
 		h = a.wireCheck(ep.Keyed, h)
 	}
-	if underHold(ep) && a.o.hold != nil {
+	if rowHolds(ep) && a.o.hold != nil {
 		h = a.hold(ep, h)
 	}
 	if admitsKey(ep.Access.Class) {
@@ -466,7 +467,6 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	if aw.ep.SetsCredential {
 		aw.report = &hintReport{open: true}
 		r = r.WithContext(context.WithValue(r.Context(), reportKey{}, aw.report))
-		defer aw.report.close()
 	}
 	markRan(r)
 	// net/http removes only the served request's temporary files, so a form
@@ -478,11 +478,13 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 			_ = r.MultipartForm.RemoveAll()
 		}
 	}()
-	err := b.produce(aw, r, d)
-	scopeOf(r.Context()).ended()
-	// Closed before the answer goes out, so a call the producer left
-	// running cannot change the hint it is sent with.
-	aw.report.close()
+	err := func() error {
+		// The report closes first, so a call the producer left running cannot
+		// change the hint the answer is sent with.
+		defer func() { aw.report.close(); aw.returnedFrom() }()
+		aw.running = true
+		return b.produce(aw, r, d)
+	}()
 	switch {
 	case answerOverCap(aw):
 		return
@@ -531,7 +533,6 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 			defer func() { opened = d.list.close() }()
 			return b.run(r.Context(), d)
 		}()
-		scopeOf(r.Context()).ended()
 		if answerOverCap(aw) {
 			return
 		}
@@ -734,7 +735,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 			a.table.Catalog.writeError(w, r, e, e.Code)
 			return
 		}
-		scopeOf(r.Context()).onEnd(release)
+		rowWriter(w).onEnd(release)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -1059,7 +1060,7 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 
 // places refuses a row that is held where nobody counts how many are.
 func (c *newChecker) places(ep *Endpoint) {
-	if underHold(ep) && !checksSocket(ep) && c.t.AdmittedBy(ep) == "" && c.o.hold == nil && !counts(c.o.guard, ep) {
+	if rowHolds(ep) && !checksSocket(ep) && c.o.hold == nil && !counts(c.o.guard, ep) {
 		or := ", or a guard that counts what it holds (HoldGuard)"
 		if ep.Access.Class == Public {
 			or = ", since no guard knows its caller"

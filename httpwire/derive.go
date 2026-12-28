@@ -1234,13 +1234,13 @@ func (c *tableChecker) event(e *Event, ev string) {
 	default:
 		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
 	}
-	if len(e.Readers.Schemes) > 0 {
-		c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)
-	}
 	if reflect.ValueOf(e.Readers).IsZero() {
 		return
 	}
 	problems := accessProblems(e.Readers)
+	if len(e.Readers.Schemes) > 0 {
+		problems = append(problems, "Schemes are set only on a row's Access, which admits the stream")
+	}
 	for _, p := range problems {
 		c.fail("%s: Readers: %s", ev, p)
 	}

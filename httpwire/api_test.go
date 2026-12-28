@@ -245,7 +245,7 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 	})
 }
 
-// Only a Held row needs WithHold; a Keyed row runs without one (SIMP-11).
+// Only a row that is held needs WithHold; a Keyed row runs without one.
 func TestWithHoldIsForHeldRows(t *testing.T) {
 	for name, tc := range map[string]struct {
 		held bool
@@ -258,6 +258,10 @@ func TestWithHoldIsForHeldRows(t *testing.T) {
 			c := newCase(t)
 			delete(c.opts, "hold")
 			row(c.tb, "events.wait").Held = tc.held
+			if !tc.held {
+				c.tb.Endpoints = slices.DeleteFunc(c.tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Kind == httpwire.Stream })
+				delete(c.binds, "live.stream")
+			}
 			if !row(c.tb, "jobs.start").Keyed {
 				t.Fatal("the fixture's jobs.start is not Keyed")
 			}

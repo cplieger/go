@@ -155,7 +155,6 @@ type scope struct {
 	scheme    string   // the Scheme the guard admitted p by, "" on a Public row
 	sent      *decoded // the request, on a row whose Attempt is asked for
 	built     APIVersion
-	ends      []func()        // what waits for the handler's return
 	faults    []errcode.Field // what the types refused of a check's body
 	public    bool
 }
@@ -169,25 +168,6 @@ type scopeKey struct{}
 func scopeOf(ctx context.Context) *scope {
 	s, _ := ctx.Value(scopeKey{}).(*scope)
 	return s
-}
-
-// onEnd has f run once the row's handler returned, or the request ended
-// without it.
-func (s *scope) onEnd(f func()) {
-	if f != nil {
-		s.ends = append(s.ends, f)
-	}
-}
-
-// ended runs what onEnd was given, the last first. It runs before the answer
-// is whole: a caller that has it and asks again finds its place free.
-func (s *scope) ended() {
-	for s != nil && len(s.ends) > 0 {
-		last := len(s.ends) - 1
-		f := s.ends[last]
-		s.ends = s.ends[:last]
-		f()
-	}
 }
 
 // Seal seals payload, at most 1,024 bytes, under httpwire's key derived

@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,15 +38,18 @@ func (busyGuard) Codes(a httpwire.Access) []errcode.Code {
 	return append(guardCodes(a), "app_busy", "app_counting")
 }
 
-// endingGuard is busyGuard counting the calls that ended; the fixture's
-// admission takes the place of its answer.
+// endingGuard is the fixture guard with codes of its own, counting the calls
+// that ended; the fixture's admission takes the place of its answer.
 type endingGuard struct {
-	f *holdFixture
-	busyGuard
+	f     *holdFixture
+	codes func(httpwire.Access) []errcode.Code
+	fixtureGuard
 }
 
+func (g endingGuard) Codes(a httpwire.Access) []errcode.Code { return g.codes(a) }
+
 func (g endingGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
-	adm := g.busyGuard.Admit(r, row, a, holds)
+	adm := g.fixtureGuard.Admit(r, row, a, holds)
 	if g.f.admission != nil {
 		adm = *g.f.admission
 	}
@@ -68,6 +73,7 @@ type holdFixture struct {
 	seen      []httpwire.Principal
 	releases  int
 	runs      int
+	returns   int // how often one of them returned
 	ends      int
 }
 
@@ -82,17 +88,21 @@ func newHoldFixture(t *testing.T) *holdFixture {
 	c.tb.Endpoints = append(c.tb.Endpoints, heldWrite())
 	c.binds["events.wait"] = httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
 		f.runs++
+		defer func() { f.returns++ }()
 		return httpwire.Answer(http.StatusNoContent, nudge{}), nil
 	})
 	c.binds["events.nudge"] = httpwire.Bind("events.nudge", func(ctx context.Context, _ httpwire.Call[noP, noQ, otherBody, noH]) (nudge, error) {
 		f.runs++
+		defer func() { f.returns++ }()
 		return nudge{At: 1}, f.answer(ctx)
 	})
 	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		f.runs++
+		defer func() { f.returns++ }()
 		w.Header().Set("Content-Length", "2")
 		_, _ = w.Write([]byte("ok"))
 	}))
-	c.opts["guard"] = httpwire.WithGuard(endingGuard{f: f})
+	c.opts["guard"] = httpwire.WithGuard(endingGuard{f: f, codes: busyGuard{}.Codes})
 	c.opts["hold"] = httpwire.WithHold(func(r *http.Request) (func(), *httpwire.Error) {
 		f.seen = append(f.seen, httpwire.PrincipalOf(r.Context()))
 		return func() { f.releases++ }, f.refusal
@@ -361,57 +371,182 @@ func TestTheGuardHearsTheEndOfARefusal(t *testing.T) {
 }
 
 // A caller that has read its answer whole and asks again at once must not meet
-// its own place still taken.
+// its own place still taken, and a place is not free while the handler runs.
 func TestAPlaceIsFreeBeforeTheAnswerIsWhole(t *testing.T) {
-	for name, req := range map[string]*http.Request{
-		"a held row": nudgeRequest(`{"name":"x"}`),
-		"a file":     request(http.MethodPost, "/api/archive/export", ""),
+	start := func() *http.Request {
+		return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", testKey("k"), "Wire-Version", "1.0")
+	}
+	for name, c := range map[string]struct {
+		req    *http.Request
+		before *http.Request
+		hold   *httpwire.Error
+		answer func(context.CancelFunc) func(context.Context) error
+		status int
+	}{
+		"a held row": {req: nudgeRequest(`{"name":"x"}`), status: http.StatusOK},
+		"its error":  {req: nudgeRequest(`{"name":"x"}`), answer: returns(&httpwire.Error{Code: "job_running"}), status: http.StatusConflict},
+		"its panic": {req: nudgeRequest(`{"name":"x"}`), answer: func(context.CancelFunc) func(context.Context) error {
+			return func(context.Context) error { panic("no") }
+		}, status: http.StatusInternalServerError},
+		"a body it refuses":   {req: nudgeRequest(`{`), status: http.StatusBadRequest},
+		"a caller too many":   {req: nudgeRequest(`{"name":"x"}`), hold: &httpwire.Error{Code: "held_limit", Message: "too many"}, status: http.StatusTooManyRequests},
+		"a file":              {req: request(http.MethodPost, "/api/archive/export", ""), status: http.StatusOK},
+		"a kept answer again": {req: start(), before: start(), status: http.StatusAccepted},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHoldFixture(t)
-			rec := httptest.NewRecorder()
-			sent, released := -1, -1
-			f.atEnd = func() { sent, released = rec.Body.Len(), f.releases }
-			f.api.ServeHTTP(rec, gated(req))
-			if whole := rec.Body.Len(); rec.Code != http.StatusOK || sent < 0 || sent >= whole {
-				t.Errorf("%d: %d of %d bytes were out when the guard heard the end, want fewer than all", rec.Code, sent, whole)
+			f.refusal = c.hold
+			if c.answer != nil {
+				f.answer = c.answer(nil)
 			}
-			if released != len(f.seen) {
-				t.Errorf("%d of %d places were free when the guard heard the end", released, len(f.seen))
+			if c.before != nil {
+				if rec := answer(f.api, gated(c.before)); rec.Code != c.status {
+					t.Fatalf("the first request answers %d", rec.Code)
+				}
+			}
+			f.ends = 0
+			rec := httptest.NewRecorder()
+			sent, taken := -1, -1
+			f.atEnd = func() { sent, taken = rec.Body.Len(), f.runs-f.returns+f.free() }
+			f.api.ServeHTTP(rec, gated(c.req))
+			if whole := rec.Body.Len(); rec.Code != c.status || f.ends != 1 || sent < 0 || sent >= whole {
+				t.Errorf("%d: %d of %d bytes were out when the guard heard the end, %d times, want fewer than all, once, and %d", rec.Code, sent, whole, f.ends, c.status)
+			}
+			if taken != 0 {
+				t.Errorf("%d handlers still ran or places were still taken when the guard heard the end", taken)
 			}
 		})
 	}
 }
 
-// No guard knows the caller of a Public row, so the app's hold counts it.
-func TestAPublicStreamRunsUnderTheHold(t *testing.T) {
-	public := func(c *apiCase) {
-		live := row(c.tb, "live.stream")
-		live.Access = httpwire.Access{Class: httpwire.Public}
+// free is how many places of the hold are not given back.
+func (f *holdFixture) free() int {
+	if f.refusal != nil {
+		return 0
 	}
+	return len(f.seen) - f.releases
+}
+
+// What a guard or a hold does at the end is its own: a panic there keeps
+// neither the other from it nor the answer from the caller.
+func TestAPanicAtTheEndChangesNoAnswer(t *testing.T) {
 	c := newCase(t)
-	public(c)
-	delete(c.opts, "hold")
-	if _, err := c.build(); err == nil || !strings.Contains(err.Error(), `row "live.stream": a Public Stream row needs WithHold, since no guard knows its caller`) {
-		t.Errorf("New with nobody who counts = %v", err)
+	ends, log := 0, &logSink{}
+	c.opts["guard"] = httpwire.WithGuard(endingGuard{codes: guardCodes, f: &holdFixture{atEnd: func() { ends++; panic("the guard's end") }}})
+	c.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+		return func() { ends++; panic("the hold's end") }, nil
+	})
+	c.opts["logger"] = httpwire.WithLogger(slog.New(log))
+	rec := answer(c.mustBuild(t), waitRequest())
+	if rec.Code != http.StatusOK || ends != 2 {
+		t.Errorf("%d after %d ends, want 200 and both", rec.Code, ends)
 	}
-	for name, refusal := range map[string]*httpwire.Error{"with a place": nil, "with none": {Code: "held_limit", Message: "too many"}} {
+	if !log.has("ERROR", "at the end of a call panicked") {
+		t.Errorf("the log says %q", log.all())
+	}
+}
+
+// A stream keeps its place until its handler has returned, however long after
+// the page is gone.
+func TestAStreamKeepsItsPlaceWhileItsHandlerRuns(t *testing.T) {
+	c := newCase(t)
+	var ends, releases atomic.Int32
+	c.opts["guard"] = httpwire.WithGuard(endingGuard{codes: guardCodes, f: &holdFixture{atEnd: func() { ends.Add(1) }}})
+	c.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return func() { releases.Add(1) }, nil })
+	gone, back := make(chan struct{}), make(chan struct{})
+	c.binds["live.stream"] = httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(": hello\n\n"))
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+		close(gone)
+		<-back
+	}))
+	api := c.mustBuild(t)
+	ctx, leave := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		api.ServeHTTP(httptest.NewRecorder(), request(http.MethodGet, "/api/stream", "").WithContext(ctx))
+	}()
+	leave()
+	<-gone
+	if e, r := ends.Load(), releases.Load(); e != 0 || r != 0 {
+		t.Errorf("%d ends and %d places given back while the handler runs, want none", e, r)
+	}
+	close(back)
+	<-done
+	if e, r := ends.Load(), releases.Load(); e != 1 || r != 1 {
+		t.Errorf("%d ends and %d places given back, want one of each", e, r)
+	}
+}
+
+// Somebody counts the open streams: the guard, or the app's hold, which alone
+// can for a Public row.
+func TestNewWantsAPlaceForEachStream(t *testing.T) {
+	for name, tc := range map[string]struct {
+		access httpwire.Access
+		guard  httpwire.Guard
+		want   string
+	}{
+		"a guard that counts nothing":  {session, fixtureGuard{}, `row "live.stream": a Stream row needs WithHold, or a guard that counts what it holds (HoldGuard)`},
+		"a guard that counts":          {session, holdingGuard{}, ""},
+		"everybody, a guard or not":    {httpwire.Access{Class: httpwire.Public}, holdingGuard{}, `row "live.stream": a Stream row needs WithHold, since no guard knows its caller`},
+		"everybody and a waiting call": {httpwire.Access{Class: httpwire.Public}, fixtureGuard{}, `row "events.wait": a Held row needs WithHold, or a guard`},
+	} {
 		t.Run(name, func(t *testing.T) {
-			c, asked, released := newCase(t), 0, 0
-			public(c)
-			c.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
-				asked++
-				return func() { released++ }, refusal
-			})
-			rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/stream", ""))
-			want, back := http.StatusOK, 1
-			if refusal != nil {
-				want, back = http.StatusTooManyRequests, 0
-			}
-			if rec.Code != want || asked != 1 || released != back {
-				t.Errorf("%d after %d questions and %d places given back, want %d, 1 and %d", rec.Code, asked, released, want, back)
+			c := newCase(t)
+			row(c.tb, "live.stream").Access = tc.access
+			c.opts["guard"] = httpwire.WithGuard(tc.guard)
+			delete(c.opts, "hold")
+			_, err := c.build()
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("New = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+type holdingGuard struct{ fixtureGuard }
+
+func (holdingGuard) CountsHolds() {}
+
+// The app's hold counts a stream as it counts a waiting call.
+func TestAStreamRunsUnderTheHold(t *testing.T) {
+	for name, access := range map[string]httpwire.Access{"for a session": session, "for everybody": {Class: httpwire.Public}} {
+		for _, refusal := range []*httpwire.Error{nil, {Code: "held_limit", Message: "too many"}} {
+			t.Run(fmt.Sprintf("%s, refused %v", name, refusal != nil), func(t *testing.T) {
+				c, asked, released := newCase(t), 0, 0
+				row(c.tb, "live.stream").Access = access
+				c.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+					asked++
+					return func() { released++ }, refusal
+				})
+				rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/stream", ""))
+				want, back := http.StatusOK, 1
+				if refusal != nil {
+					want, back = http.StatusTooManyRequests, 0
+				}
+				if rec.Code != want || asked != 1 || released != back {
+					t.Errorf("%d after %d questions and %d places given back, want %d, 1 and %d", rec.Code, asked, released, want, back)
+				}
+			})
+		}
+	}
+}
+
+// A right on a row for people is the guard's to check, and its refusal is one
+// of the row's codes.
+func TestASessionRowAsksForARight(t *testing.T) {
+	c := newCase(t)
+	row(c.tb, "job.get").Access = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read"}
+	api := c.mustBuild(t)
+	if rec := answer(api, request(http.MethodGet, "/api/jobs/one", "")); rec.Code != http.StatusOK {
+		t.Errorf("with the right: %d", rec.Code)
+	}
+	rec := answer(api, request(http.MethodGet, "/api/jobs/one", "", "Without-Scope", "1"))
+	if env := envelopeOf(t, rec); rec.Code != http.StatusForbidden || env.Code != "auth_forbidden" {
+		t.Errorf("without it: %d %s, want 403 auth_forbidden", rec.Code, env.Code)
 	}
 }
 
