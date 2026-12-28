@@ -2,13 +2,13 @@ package toast
 
 import (
 	"cmp"
-	"context"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cplieger/go/toast/internal/payload"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/internal/words"
 	"github.com/cplieger/go/webpush"
 )
@@ -22,7 +22,7 @@ var payloadLevels = map[Level]string{Critical: payload.Critical, Important: payl
 // pushInput is row's payload for sub: the words in the subscription's
 // language and the receiver's zone, the outer words naming nothing for a
 // locked or Private kind, the closes this device still shows and the badge.
-func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, sub *SubscriptionRow, d *DeliveryRow, ep webpush.Endpoint) (*payload.Input, error) {
+func (s *Service) pushInput(tx *store.Tx, row *store.Toast, k *Kind, sub *store.Subscription, d *store.Delivery, ep webpush.Endpoint) (*payload.Input, error) {
 	r, err := s.reading(tx, row.Receiver, sub.Lang)
 	if err != nil {
 		return nil, err
@@ -46,7 +46,7 @@ func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, 
 		return nil, err
 	}
 	badge, err := s.sendWords.badges.get(row.Receiver, func() (int, error) {
-		_, n, rerr := s.openCounts(ctx, tx, Principal{Account: row.Receiver})
+		_, n, rerr := s.openCounts(tx, Principal{Account: row.Receiver})
 		return n, rerr
 	})
 	if err != nil {
@@ -55,11 +55,21 @@ func (s *Service) pushInput(ctx context.Context, tx Tx, row *ToastRow, k *Kind, 
 	return &payload.Input{
 		Raised: row.RaisedAt, Late: payload.LatePolicy(payloadLevels[k.Level], row.Locked),
 		Outer: outer, Named: named, Last: last, Fallback: fallback, Forms: s.lateForms(r.lang),
-		Origin: sub.Origin, Lang: sub.Lang, Tag: row.Subject, ID: row.ID, Binding: sub.Binding, Kind: row.Kind,
+		Origin: sub.Origin, Lang: sub.Lang, Tag: pushTag(row), ID: row.ID, Binding: sub.Binding, Kind: row.Kind,
 		Level: payloadLevels[k.Level], Action: own.action, Closes: closes, Rev: row.Rev, Badge: badge,
-		Declarative: ep.Declarative, RequireInteraction: k.Level.requireInteraction(), Silent: d.Replace,
+		Declarative: ep.Declarative, RequireInteraction: k.Level.requireInteraction(), Silent: !d.HasAt.IsZero(),
 		Locked: row.Locked, Private: sub.Private,
 	}, nil
+}
+
+// pushTag is what a newer push of row's takes the place of on a device and
+// at its push service: the subject's last, or for a locked row only its own,
+// since each notice about an account has to arrive.
+func pushTag(row *store.Toast) string {
+	if row.Locked {
+		return row.ID
+	}
+	return row.Subject
 }
 
 func text(w rendered) payload.Text { return payload.Text{Title: w.title, Body: w.body} }
@@ -100,12 +110,9 @@ type closed struct {
 
 // closes answers what the push closes on sub's device, newest first, at
 // most payload.MaxCloses: a fold's members it took over that the device
-// was sent, and the receiver's toasts closed in the last 7 days that it was
-// sent. Settled deliveries expire after 24 h, so a closed toast that pushed
-// with no delivery row left counts as sent to every subscription made
-// before its close.
-func (s *Service) closes(tx Tx, row *ToastRow, sub *SubscriptionRow, now time.Time) ([]payload.Close, error) {
-	fold, err := s.foldCloses(tx, row, sub, now)
+// has, and the receiver's toasts closed in the last 7 days that it has.
+func (s *Service) closes(tx *store.Tx, row *store.Toast, sub *store.Subscription, now time.Time) ([]payload.Close, error) {
+	fold, err := s.foldCloses(tx, row, sub)
 	if err != nil {
 		return nil, err
 	}
@@ -122,78 +129,39 @@ func (s *Service) closes(tx Tx, row *ToastRow, sub *SubscriptionRow, now time.Ti
 	return cs, nil
 }
 
-// foldCloses answers the open members a fold or digest row took over that
-// were sent to sub.
-func (s *Service) foldCloses(tx Tx, row *ToastRow, sub *SubscriptionRow, now time.Time) ([]closed, error) {
-	if !isGatherer(s.kinds.byName[row.Kind]) || row.Window == "" {
+// foldCloses answers the open members a fold or digest row took over that sub
+// has.
+func (s *Service) foldCloses(tx *store.Tx, row *store.Toast, sub *store.Subscription) ([]closed, error) {
+	if !isGatherer(s.kinds.byName[row.Kind]) {
 		return nil, nil
 	}
-	members, err := drain(tx.Members(row.Window))
+	members, err := tx.SentUnder(row.ID, sub.ID)
 	if err != nil {
 		return nil, err
 	}
-	var out []closed
+	out := make([]closed, 0, len(members))
 	for i := range members {
 		m := &members[i]
-		if m.ID == row.ID || m.Fold != row.ID || m.State != Open {
-			continue
-		}
-		if out, err = appendSent(tx, out, m, sub, now, m.UpdatedAt); err != nil {
-			return nil, err
-		}
+		out = append(out, closed{at: m.UpdatedAt, ID: m.ID, Rev: m.Rev})
 	}
 	return out, nil
 }
 
-// closedSent answers receiver's toasts closed in the last 7 days that were
-// sent to sub.
-func closedSent(tx Tx, receiver string, sub *SubscriptionRow, now time.Time) ([]closed, error) {
-	var out []closed
-	for from := ""; ; {
-		rows, next, err := tx.ToastsOf(receiver, Range{From: from, Limit: batch})
-		if err != nil {
-			return nil, err
-		}
-		for i := range rows {
-			c := &rows[i]
-			if c.State == Open || now.Sub(c.ClosedAt) > closesWindow {
-				continue
-			}
-			if out, err = appendSent(tx, out, c, sub, c.ClosedAt, c.ClosedAt); err != nil {
-				return nil, err
-			}
-		}
-		if from = next; from == "" {
-			return out, nil
-		}
-	}
-}
-
-// appendSent appends row's closes entry, at left, when it was sent to sub
-// by the time by.
-func appendSent(tx Tx, out []closed, row *ToastRow, sub *SubscriptionRow, by, left time.Time) ([]closed, error) {
-	sent, err := sentTo(tx, row, sub, by)
-	if err != nil || !sent {
-		return out, err
-	}
-	return append(out, closed{at: left, ID: row.ID, Rev: row.Rev}), nil
-}
-
-// sentTo reports whether row was pushed to sub: an accepted delivery, or,
-// once its delivery rows expired, a push made to the receiver's devices
-// while sub already existed at by.
-func sentTo(tx Tx, row *ToastRow, sub *SubscriptionRow, by time.Time) (bool, error) {
-	if row.Push.State != PushSent {
-		return false, nil
-	}
-	ds, err := tx.DeliveriesOf(row.ID)
+// closedSent answers receiver's toasts closed in the last 7 days that sub has,
+// but for a locked one its receiver closed: it stays on every device until it
+// is cleared there.
+func closedSent(tx *store.Tx, receiver string, sub *store.Subscription, now time.Time) ([]closed, error) {
+	rows, err := tx.SentClosed(receiver, sub.ID, now.Add(-closesWindow))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if d, ok := deliveryTo(ds, sub.ID); ok {
-		return d.State == DeliveryAccepted, nil
+	out := make([]closed, 0, len(rows))
+	for i := range rows {
+		if c := &rows[i]; !sendsYet(c) {
+			out = append(out, closed{at: c.ClosedAt, ID: c.ID, Rev: c.Rev})
+		}
 	}
-	return sub.CreatedAt.Before(by), nil
+	return out, nil
 }
 
 // sendWords is what the pushes of one delivery pass share, read once per

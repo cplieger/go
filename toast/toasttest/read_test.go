@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -17,8 +19,8 @@ type denied struct {
 	kinds map[string]bool
 }
 
-func (d *denied) authorize(ctx context.Context, p toast.Principal, kind, subject string) bool {
-	return !d.kinds[kind] && d.Authorize(ctx, p, kind, subject)
+func (d *denied) authorize(ctx context.Context, tx *sqlitestore.Tx, p toast.Principal, kind, subject string) bool {
+	return !d.kinds[kind] && d.Authorize(ctx, tx, p, kind, subject)
 }
 
 // newReadRig is a ready rig whose read check the test changes through the
@@ -59,7 +61,7 @@ func TestGet(t *testing.T) {
 		}
 		if v.ID != row.ID || v.Title != "item:1 failed" || v.Body != "Open it to see why." || v.Action != "Open" ||
 			v.Level != toast.Important || v.Tone != toast.ToneDanger || v.State != toast.Open || v.Rev != row.Rev ||
-			v.Route != "/items/item:1" || v.Subject != "item:1" || v.Push != toast.PushHeld || v.Condition != "" {
+			v.Route != "/items/item:1" || v.Subject != "item:1" || v.Push != toast.PushOffered || v.Condition != "" {
 			t.Errorf("View = %+v", v)
 		}
 	})
@@ -223,13 +225,16 @@ func TestReadAuthorization(t *testing.T) {
 		r, _ := newReadRig(t)
 		r.raise(itemFailed("item:1"))
 		row, _ := r.open(alice, "item:1")
-		r.update(func(tx toast.Tx) error {
-			return tx.PutDelivery(toast.DeliveryRow{ToastID: row.ID, SubscriptionID: "s1", State: toast.DeliveryPending, NextAt: serviceStart})
+		r.update(func(tx *store.Tx) error {
+			return errors.Join(
+				putSub(tx, store.Subscription{ID: "s1", Account: alice}, ""),
+				tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s1", State: store.DeliveryPending, NextAt: serviceStart}),
+			)
 		})
 		if page := r.list(testdata.Key(alice, false), toast.ListQuery{}); len(page.Toasts) != 0 || page.OpenTotal != 0 {
 			t.Errorf("a key without the read scope listed %v", subjects(page.Toasts))
 		}
-		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryPending {
+		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryPending {
 			t.Errorf("deliveries = %+v, want the holder's pending delivery kept", ds)
 		}
 	})
@@ -248,8 +253,11 @@ func TestDismissAndMarkSeen(t *testing.T) {
 			r, _ := newReadRig(t)
 			r.raise(itemFailed("item:1"))
 			row, _ := r.open(alice, "item:1")
-			r.update(func(tx toast.Tx) error {
-				return tx.PutDelivery(toast.DeliveryRow{ToastID: row.ID, SubscriptionID: "s1", State: toast.DeliveryPending, NextAt: serviceStart})
+			r.update(func(tx *store.Tx) error {
+				return errors.Join(
+					putSub(tx, store.Subscription{ID: "s1", Account: alice}, ""),
+					tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s1", State: store.DeliveryPending, NextAt: serviceStart}),
+				)
 			})
 			if err := c.call(r.svc, t.Context(), testdata.Session(bob), row.ID); !errors.Is(err, toast.ErrNotFound) {
 				t.Errorf("another account's %s = %v, want ErrNotFound", c.name, err)
@@ -269,7 +277,7 @@ func TestDismissAndMarkSeen(t *testing.T) {
 			if got.State != c.state || got.Cause != 0 || got.Push.State != toast.PushNone {
 				t.Errorf("row = state %v cause %v push %v, want %v with no cause and no push", got.State, got.Cause, got.Push.State, c.state)
 			}
-			if ds := r.deliveries(row.ID); ds[0].State != toast.DeliveryExpired {
+			if ds := r.deliveries(row.ID); ds[0].State != store.DeliveryExpired {
 				t.Errorf("delivery = %v, want expired", ds[0].State)
 			}
 		})
@@ -290,7 +298,7 @@ func TestDismissAndMarkSeen(t *testing.T) {
 
 func TestDateForm(t *testing.T) {
 	r, _ := newReadRig(t)
-	r.prefs(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything, TZ: "Europe/Paris"})
+	r.prefs(store.Preferences{Account: alice, Preset: testdata.PresetEverything, TZ: "Europe/Paris"})
 	paris := testdata.Paris()
 	now := serviceStart.In(paris) // Thu 17 Dec 2026 10:00 in Paris
 	for i, days := range testdata.FactDays {
@@ -319,7 +327,7 @@ func TestDateForm(t *testing.T) {
 		})
 	}
 	t.Run("in the reader's zone", func(t *testing.T) {
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything})
+		r.prefs(store.Preferences{Account: alice, Preset: testdata.PresetEverything})
 		row, _ := r.open(alice, "import:a")
 		if v, _ := r.svc.Get(t.Context(), testdata.Session(alice), row.ID, "en"); v.Body != "Finished 20:14, job j." {
 			t.Errorf("Body = %q, want the time in UTC, the app's zone", v.Body)
@@ -356,10 +364,10 @@ func TestFoldWordsRendered(t *testing.T) {
 func TestFoldWordsOneMember(t *testing.T) {
 	r, _ := newReadRig(t)
 	put := func(id string, n int64) {
-		r.update(func(tx toast.Tx) error {
-			return tx.PutToast(toast.ToastRow{
+		r.update(func(tx *store.Tx) error {
+			return tx.PutToast(&store.Toast{
 				ID: id, Receiver: alice, Kind: testdata.KindReviewFold, Subject: "review:alice:" + id, Route: "/reviews/alice",
-				State: toast.Open, RaisedAt: serviceStart, Push: toast.Push{State: toast.PushNone},
+				State: toast.Open, RaisedAt: serviceStart, Push: store.Push{State: toast.PushNone},
 				Facts: map[string]any{"n": n, "start": serviceStart, "owner": "alice-login", "count." + testdata.KindReview: n, "list.more": int64(0)},
 			})
 		})

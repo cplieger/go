@@ -1,11 +1,14 @@
 package toasttest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -15,22 +18,24 @@ func TestClose(t *testing.T) {
 			r := newRig(t)
 			r.raise(itemFailed("item:1"))
 			row, _ := r.open(alice, "item:1")
-			r.update(func(tx toast.Tx) error {
+			r.update(func(tx *store.Tx) error {
 				return errors.Join(
-					tx.PutPush(row.ID, toast.Push{State: toast.PushSent}),
-					tx.PutDelivery(toast.DeliveryRow{ToastID: row.ID, SubscriptionID: "s1", State: toast.DeliveryPending, NextAt: serviceStart}),
-					tx.PutDelivery(toast.DeliveryRow{ToastID: row.ID, SubscriptionID: "s2", State: toast.DeliveryAccepted, SettledAt: serviceStart}),
+					putSub(tx, store.Subscription{ID: "s1", Account: alice}, ""),
+					putSub(tx, store.Subscription{ID: "s2", Account: alice}, ""),
+					tx.PutPush(row.ID, store.Push{State: toast.PushSent}),
+					tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s1", State: store.DeliveryPending, NextAt: serviceStart}),
+					tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s2", State: store.DeliveryAccepted}),
 				)
 			})
 			r.closeSubject("item:1", cause)
 			ds := r.deliveries(row.ID)
-			if len(ds) != 2 || ds[0].State != toast.DeliveryExpired || ds[1].State != toast.DeliveryAccepted {
+			if len(ds) != 2 || ds[0].State != store.DeliveryExpired || ds[1].State != store.DeliveryAccepted {
 				t.Errorf("deliveries = %+v, want s1 expired and s2 kept", ds)
 			}
 			got := r.toast(row.ID)
-			want := toast.CauseResolved
+			want := store.CauseResolved
 			if cause == toast.Muted {
-				want = toast.CauseMuted
+				want = store.CauseMuted
 			}
 			if got.State != toast.Closed || got.Cause != want || !got.ClosedAt.Equal(serviceStart) {
 				t.Errorf("row = %+v, want closed %v now", got, want)
@@ -42,7 +47,7 @@ func TestClose(t *testing.T) {
 			r := newRig(t)
 			r.raise(itemFailed("item:1"))
 			row, _ := r.open(alice, "item:1")
-			r.update(func(tx toast.Tx) error { return tx.PutPush(row.ID, toast.Push{State: state, HoldUntil: serviceStart}) })
+			r.update(func(tx *store.Tx) error { return tx.PutPush(row.ID, store.Push{State: state, HoldUntil: serviceStart}) })
 			r.closeSubject("item:1", toast.Resolved)
 			if got := r.toast(row.ID); got.Push.State != toast.PushNone {
 				t.Errorf("Push = %v, want PushNone, so the loop never sends it", got.Push.State)
@@ -142,7 +147,9 @@ func TestClosePrefixPastLockedRows(t *testing.T) {
 	}
 	r.raise(unlocked...)
 	r.raise(round("a:r:1", alice, "hd"), round("a:r:2", alice, "hd"))
-	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.DigestDue(txn, testdata.KindRoundDigest) })
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.DigestDue(ctx, tx, testdata.KindRoundDigest)
+	})
 	digest, ok := r.open(alice, "a:0:hd:2026-12-17")
 	if !ok {
 		t.Fatal("no digest under a")
@@ -158,7 +165,7 @@ func TestClosePrefixPastLockedRows(t *testing.T) {
 			}
 		case row.Kind == testdata.KindRound:
 			members++
-			if row.Cause != toast.CauseMuted {
+			if row.Cause != store.CauseMuted {
 				t.Errorf("member %s cause = %v, want muted, not folded", row.Subject, row.Cause)
 			}
 		}
@@ -166,7 +173,7 @@ func TestClosePrefixPastLockedRows(t *testing.T) {
 	if open != 257 || members != 2 {
 		t.Errorf("open = %d, members closed = %d, want 257 and 2", open, members)
 	}
-	if got := r.toast(digest.ID); got.State != toast.Closed || got.Cause != toast.CauseMuted {
+	if got := r.toast(digest.ID); got.State != toast.Closed || got.Cause != store.CauseMuted {
 		t.Errorf("digest = state %v cause %v, want closed muted with its last member", got.State, got.Cause)
 	}
 }

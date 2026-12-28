@@ -1,29 +1,30 @@
 package toast
 
 import (
-	"slices"
 	"time"
+
+	"github.com/cplieger/go/toast/internal/store"
 )
 
-// presetCustom is PreferencesRow.Preset for a person who manages each kind.
+// presetCustom is store.Preferences.Preset for a person who manages each kind.
 const presetCustom = "custom"
 
 // person is one receiver's stored preferences and the zone their times
 // render in.
 type person struct {
 	loc   *time.Location
-	prefs PreferencesRow
+	prefs store.Preferences
 	found bool
 }
 
 // person reads account's preferences in tx. The zone is the document's tz,
 // else Config.Zone's answer, else UTC.
-func (s *Service) person(tx Tx, account string) (person, error) {
+func (s *Service) person(tx *store.Tx, account string) (person, error) {
 	prefs, found, err := tx.Preferences(account)
 	if err != nil {
 		return person{}, err
 	}
-	p := person{prefs: prefs, found: found, loc: s.appZone()}
+	p := person{prefs: prefs, found: found, loc: s.appZone(tx)}
 	if prefs.TZ != "" {
 		if loc, err := time.LoadLocation(prefs.TZ); err == nil {
 			p.loc = loc
@@ -32,9 +33,9 @@ func (s *Service) person(tx Tx, account string) (person, error) {
 	return p, nil
 }
 
-func (s *Service) appZone() *time.Location {
+func (s *Service) appZone(tx *store.Tx) *time.Location {
 	if s.cfg.Zone != nil {
-		if loc := s.cfg.Zone(); loc != nil {
+		if loc := s.cfg.Zone(tx.Context(), tx.DB()); loc != nil {
 			return loc
 		}
 	}
@@ -56,7 +57,7 @@ func (s *Service) switches(p *person, k *Kind) Switches {
 	}
 	var sw Switches
 	if c, ok := p.prefs.Custom[k.Name]; ok && preset == presetCustom {
-		sw = c
+		sw = Switches(c)
 	} else {
 		if preset == presetCustom {
 			preset = s.cfg.Table.Default
@@ -79,18 +80,15 @@ func (s *Service) presetIncludes(preset string, k *Kind) bool {
 	return ok && kr <= rank
 }
 
-// includes reports whether p gets a row of k carrying filter value v ("" for
-// none): either switch on, and v not cleared under Custom. A member that
-// delivers only through its fold or digest also needs that kind included.
-func (s *Service) includes(p *person, k *Kind, v string) bool {
+// includes reports whether p gets a row of k: either switch on. A member
+// that delivers only through its fold or digest also needs that kind
+// included.
+func (s *Service) includes(p *person, k *Kind) bool {
 	if sw := s.switches(p, k); !sw.InApp && !sw.Browser {
 		return false
 	}
-	if k.Filter != "" && p.prefs.Preset == presetCustom && slices.Contains(p.prefs.Filters[k.Filter], v) {
-		return false
-	}
 	if gk, ok := s.kinds.byName[k.Into]; ok && gatheredOnly(gk) {
-		return s.includes(p, gk, "")
+		return s.includes(p, gk)
 	}
 	return true
 }

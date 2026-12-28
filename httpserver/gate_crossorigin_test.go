@@ -42,6 +42,16 @@ func (g *gateRig) post(t *testing.T, fields ...string) *gateAnswer {
 	return g.do(t, req)
 }
 
+// socket asks the rig for a WebSocket with the given header fields.
+func (g *gateRig) socket(t *testing.T, fields ...string) *gateAnswer {
+	t.Helper()
+	req := g.request(t, http.MethodGet, "/items/1")
+	for i, all := 0, append([]string{"Connection", "Upgrade", "Upgrade", "websocket"}, fields...); i+1 < len(all); i += 2 {
+		req.Header.Add(all[i], all[i+1])
+	}
+	return g.do(t, req)
+}
+
 // wantCrossOriginRefused checks a 403 cross_origin_refused written through
 // GateConfig.Errors and recorded as the request's refusal.
 func wantCrossOriginRefused(t *testing.T, g *gateRig, resp *gateAnswer) {
@@ -81,9 +91,15 @@ func TestHTTPSGateMountsCrossOrigin(t *testing.T) {
 		rig := crossOriginRig(t, namesOf([]string{"sid"}, false))
 		wantServed(t, rig, rig.post(t, "Cookie", "theme=dark"))
 	})
-	t.Run("no cookie and no EveryWrite mounts nothing", func(t *testing.T) {
+	t.Run("no cookie and no EveryWrite checks no write", func(t *testing.T) {
 		rig := crossOriginRig(t, namesOf(nil, false))
-		wantServed(t, rig, rig.post(t, "Cookie", "sid=1"))
+		wantServed(t, rig, rig.post(t, "Cookie", "sid=1", "Origin", "https://evil.example"))
+	})
+	t.Run("no cookie and no EveryWrite still checks a page's WebSocket", func(t *testing.T) {
+		rig := crossOriginRig(t, namesOf(nil, false))
+		wantCrossOriginRefused(t, rig, rig.socket(t, "Origin", "https://evil.example"))
+		wantServed(t, rig, rig.socket(t, "Origin", "https://app.example"))
+		wantServed(t, rig, rig.socket(t))
 	})
 	t.Run("EveryWrite refuses a cookie-free write with neither header", func(t *testing.T) {
 		rig := crossOriginRig(t, namesOf(nil, true))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -267,11 +268,15 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	run(buf, r)
 }
 
+// storeCodes say that the store did not take the handler's first save. They
+// are never kept, so a resend under the key runs once the store is well.
+var storeCodes = []errcode.Code{CodeStoreUnavailable, CodeStoreFull, CodeStoreDamaged}
+
 // settle reads the run's outcome from one Confirm, inserting a kept
 // typed-stage or NoEffect refusal, and answers the record found when its
 // credential and fingerprint are the run's, as Load requires of a replay,
 // internal_not_run when Confirm succeeds with no record after KeepAnswer
-// refused an answer past MaxAnswer, a handler's store_unavailable as written
+// refused an answer past MaxAnswer, a handler's answer of storeCodes as written
 // when no record was found (a failed Confirm included), or outcome_unknown
 // for anything else the store does not establish, another request's record
 // included, since the handler may have acted.
@@ -288,9 +293,9 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	case err == nil && kr.tooLarge.Load():
 		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
 		return settled{err: &Error{Code: CodeInternalNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
-	case captured && !buf.typed && ans.Code == CodeStoreUnavailable:
-		// The handler's first transaction could not begin, so nothing
-		// committed, and a Confirm failing on the same store says no more.
+	case captured && !buf.typed && slices.Contains(storeCodes, ans.Code):
+		// The handler's first save did not happen, and a Confirm failing on
+		// the same store says no more.
 		return settled{rec: &ans}
 	default:
 		a.logUnsettled(kr, owed, err)

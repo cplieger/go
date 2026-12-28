@@ -1,16 +1,10 @@
 /**
- * Synchronous SHA-256 over bytes.
+ * SHA-256 (FIPS 180-4) without waiting, for a page that has no `crypto.subtle`, as
+ * over plain HTTP, or that needs a digest where it cannot wait for one. It is for
+ * telling whether two things are the same, never for a password or a signature: its
+ * running time depends on the data.
  *
- * `crypto.subtle.digest` is the obvious choice and cannot be used here: it is
- * async, and every keyenc call site is a synchronous render, dedupe or
- * map-key path. Making `join` async to reach the hashed branch — taken only
- * above `MAX_COMPONENT_BYTES` — would colour the whole call graph for a case
- * most callers never hit. So the digest is implemented here instead, in ~60
- * lines with no dependencies, and pinned against the Go implementation by the
- * cross-language conformance fixture rather than trusted on inspection.
- *
- * FIPS 180-4. Not constant-time and not intended to be: keyenc hashes to bound
- * a key's size, never to authenticate anything.
+ * @module
  */
 
 const K = new Uint32Array([
@@ -26,7 +20,12 @@ const K = new Uint32Array([
 
 const rotr = (x: number, n: number): number => (x >>> n) | (x << (32 - n));
 
-/** Streaming SHA-256. Feed bytes with {@link update}, read the digest with {@link hex}. */
+/** The SHA-256 of `data` as 64 lowercase hex digits, as Go's `hex.EncodeToString` writes it. */
+export function sha256Hex(data: Uint8Array): string {
+  return new Sha256().update(data).hex();
+}
+
+/** SHA-256 of bytes that come in pieces. Feed them with {@link update}, read the digest with {@link hex}. */
 export class Sha256 {
   #h = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -36,6 +35,7 @@ export class Sha256 {
   #total = 0;
   #w = new Uint32Array(64);
 
+  /** Adds `bytes` to what the digest covers. */
   update(bytes: Uint8Array): this {
     this.#total += bytes.length;
     let offset = 0;

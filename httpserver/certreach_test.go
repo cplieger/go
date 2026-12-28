@@ -107,35 +107,23 @@ func TestOpenCertsReadsAReachableRootFile(t *testing.T) {
 	}
 }
 
-// TestCertsFilesafeLinesGoToTheStoreLogger checks that every line a start
-// makes filesafe write goes to CertConfig.Logger and none to slog.Default:
-// a found key directory at 0750 gets one filesafe directory warning there,
-// and on Linux nothing else, so the public trust bundle's write logs none.
-func TestCertsFilesafeLinesGoToTheStoreLogger(t *testing.T) {
+// TestCertsLinesGoToTheStoreLogger checks that every line of a start, filesafe's
+// included, goes to CertConfig.Logger and none to slog.Default: a found key
+// directory at 0750 gets one warning there and nothing else does, so the public
+// trust bundle's write logs none.
+func TestCertsLinesGoToTheStoreLogger(t *testing.T) {
 	def := &captureMessages{}
 	swapDefaultLogger(t, slog.New(def))
 	f := newCertsFixture(t)
-	if err := os.Mkdir(f.keys, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(f.keys, 0o750); err != nil {
+	if err := errors.Join(os.Mkdir(f.keys, 0o700), os.Chmod(f.keys, 0o750)); err != nil {
 		t.Fatal(err)
 	}
 	f.mustOpen(t)
 	if got := def.snapshot(); len(got) != 0 {
 		t.Errorf("slog.Default received %d lines, first %q; want none", len(got), got[0].Message)
 	}
-	var warns []string
-	for line := range strings.Lines(f.logs.String()) {
-		if strings.Contains(line, "level=WARN") && strings.Contains(line, "filesafe") {
-			warns = append(warns, line)
-		}
-	}
-	if n := f.logs.count("filesafe: private directory is not shown owner-only"); n != 1 || !strings.Contains(f.logs.String(), `level=WARN msg="filesafe: private directory`) {
-		t.Errorf("%d directory warnings on the store's logger, want 1:\n%s", n, f.logs)
-	}
-	if len(warns) != 1 {
-		t.Errorf("filesafe warnings %q, want only the key directory's", warns)
+	if out := f.logs.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "others can reach the folder of the certificate keys") {
+		t.Errorf("the store's logger got these lines, want one warning about the key directory:\n%s", out)
 	}
 }
 
@@ -164,64 +152,14 @@ func TestTrustBundleModeIsNoCacheCondition(t *testing.T) {
 	}
 }
 
-// swapKeyDir makes ensureKeyDir create the directory as the store does and
-// then put another at its name, as put does with the created path.
-func swapKeyDir(t *testing.T, put func(dir string)) {
-	t.Helper()
-	prev := ensureKeyDir
-	t.Cleanup(func() { ensureKeyDir = prev })
-	ensureKeyDir = func(parent *os.Root, name string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-		res, err := prev(parent, name, opts...)
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		dir := filepath.Join(parent.Name(), name)
-		if rerr := os.Remove(dir); rerr != nil {
-			t.Fatal(rerr)
-		}
-		put(dir)
-		return res, nil
-	}
-}
-
-// TestKeyRootJudgesTheDirectoryItOpens checks that the store judges the
-// directory it opens, not the one it created: a directory another uid owns,
-// put at the name between the create and the open, is refused. Only root can
-// give the stand-in another owner.
-func TestKeyRootJudgesTheDirectoryItOpens(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("only root can make a directory another uid owns")
-	}
-	swapKeyDir(t, func(dir string) {
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chown(dir, 568, 568); err != nil {
-			t.Fatal(err)
-		}
-	})
-	root, err := openKeyRoot(filepath.Join(t.TempDir(), "keys"), slog.New(slog.DiscardHandler))
-	if root != nil {
-		_ = root.Close()
-	}
-	if !errors.Is(err, filesafe.ErrNotOwned) {
-		t.Errorf("openKeyRoot: %v, want ErrNotOwned for the directory it opened", err)
-	}
-}
-
-// TestKeyRootLogsTheReachOfTheDirectoryItOpens checks that the one directory
-// warning describes the directory the store opened: the created one is
-// owner-only, and the one put at its name is group-readable.
-func TestKeyRootLogsTheReachOfTheDirectoryItOpens(t *testing.T) {
-	swapKeyDir(t, func(dir string) {
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(dir, 0o750); err != nil {
-			t.Fatal(err)
-		}
-	})
+// TestKeyRootLogsItsReachOnce checks the one line about a key directory others
+// can reach.
+func TestKeyRootLogsItsReachOnce(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "keys")
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.Chmod(dir, 0o750)); err != nil {
+		t.Fatal(err)
+	}
 	logs := &lockedLogs{}
 	root, err := openKeyRoot(dir, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
@@ -230,11 +168,11 @@ func TestKeyRootLogsTheReachOfTheDirectoryItOpens(t *testing.T) {
 	t.Cleanup(func() { _ = root.Close() })
 	reach, err := filesafe.CheckDataDir(dir)
 	if err != nil || reach == nil {
-		t.Fatalf("fixture: CheckDataDir = %v, %v; want the opened directory reachable", reach, err)
+		t.Fatalf("fixture: CheckDataDir = %v, %v; want a directory others can reach", reach, err)
 	}
-	want := `level=WARN msg="filesafe: private directory is not shown owner-only" reach="` + reach.String() + `"`
-	if n := strings.Count(logs.String(), "private directory"); n != 1 || !strings.Contains(logs.String(), want) {
-		t.Errorf("%d directory lines, want one: %s\n%s", n, want, logs)
+	want := `level=WARN msg="httpserver: others can reach the folder of the certificate keys" reach="` + reach.String() + `"`
+	if strings.Count(logs.String(), "level=") != 1 || !strings.Contains(logs.String(), want) {
+		t.Errorf("logged %q, want one line: %s", logs, want)
 	}
 }
 

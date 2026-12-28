@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/textsafe"
 )
 
 // MaxTokenBytes bounds a token TokenSet holds or matches. A presented value
@@ -39,7 +40,7 @@ type TokenSetRefusals struct {
 // NewTokenSet keeps the SHA-256 digest of each token it can match, and Match
 // answers that token's index in tokens. It drops, and returns the index of, an
 // empty token, one longer than MaxTokenBytes, one with whitespace at an edge
-// (dropped, never trimmed), one CheckFieldValue refuses, and a repeat of an
+// (dropped, never trimmed), one [textsafe.CheckFieldValue] refuses, and a repeat of an
 // earlier token, which would make the index ambiguous. A dropped token refuses
 // only its holder. A set left with no token refuses every value.
 func NewTokenSet(tokens []masked.Secret) (TokenSet, TokenSetRefusals) {
@@ -62,7 +63,7 @@ func NewTokenSet(tokens []masked.Secret) (TokenSet, TokenSetRefusals) {
 
 func matchableToken(token string) bool {
 	return token != "" && len(token) <= MaxTokenBytes &&
-		CheckFieldValue(token) == nil && strings.TrimSpace(token) == token
+		textsafe.CheckFieldValue(token) == nil && strings.TrimSpace(token) == token
 }
 
 // Len reports how many tokens the set holds.

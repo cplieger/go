@@ -2,63 +2,55 @@ package toast
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/cplieger/go/toast/internal/policy"
+	"github.com/cplieger/go/toast/internal/store"
 )
 
-// dueBy is the bound a Tx read takes for the rows due at now, since every
-// due read answers times strictly before its bound.
-func dueBy(now time.Time) time.Time { return now.Add(time.Nanosecond) }
-
 // pass is one delivery pass's result: the deliveries it hands to the
-// senders once its Update commits, and the earliest stored time the loop
-// can act on next, zero for none.
+// senders once its save is stored, the earliest stored time the loop can act
+// on next, zero for none, and whether more is due than one save takes.
 type pass struct {
 	next  time.Time
-	sends []DeliveryRow
+	sends []store.Delivery
+	more  bool
 }
 
-// deliveryPass reads and decides in one Update, the first transaction it
-// opens: the store's clears to reconcile, the held rows of the people whose
-// report made them looking, the undecided rows, the held rows whose hold
-// ended, the open rows past their TTL and the deliveries due now. It then calls OnChange for each receiver
-// the pass's commits wrote, and reopens the key when the stored pair is
-// another one, as after Reset.
+// deliveryPass reads and decides in one save, at most batch rows of each: the
+// undecided toasts, the held and offered ones whose time has come, the open
+// ones past their TTL and the deliveries due now. It wakes the loop again where
+// more is due, and reopens the key when the stored pair is another one, as
+// after Reset.
 func (s *Service) deliveryPass(ctx context.Context) (pass, error) {
-	head, headErr := s.readHead(ctx)
-	returned := s.presence.takeReturned()
 	var (
 		p     pass
 		stale bool
 		d     *decider
 	)
 	s.sendWords.reset()
-	err := s.cfg.Store.Update(ctx, func(tx Tx) error {
+	err := s.save(ctx, func(tx *store.Tx) error {
 		now := s.clock.Now()
-		if err := s.reconcile(tx, now); err != nil {
-			return err
-		}
-		sendable, keyStale, err := s.sendable(tx, head, headErr == nil)
+		sendable, keyStale, err := s.sendable(tx)
 		if err != nil {
 			return err
 		}
 		stale = keyStale
 		hold := s.sendHold.until()
 		d = &decider{s: s, tx: tx, now: now, people: map[string]*person{}, taken: map[capSlot]int{}}
-		p, err = d.run(returned, sendable && !hold.After(now))
+		p, err = d.run(sendable && !hold.After(now))
 		p.next = earliestAfter(now, p.next, s.loop.head.at, hold)
 		return err
 	})
 	if err != nil {
-		s.presence.giveBack(returned)
 		return pass{}, err
 	}
 	d.committed()
-	s.changed()
+	if p.more {
+		s.signal()
+	}
 	if stale {
 		if _, err := s.syncKey(ctx); err != nil {
 			return pass{}, err
@@ -66,18 +58,6 @@ func (s *Service) deliveryPass(ctx context.Context) (pass, error) {
 		s.signal()
 	}
 	return p, nil
-}
-
-// readHead reads Config.Head, moving the loop's Head backoff out on an
-// error and clearing it on a read.
-func (s *Service) readHead(ctx context.Context) (uint64, error) {
-	head, err := s.cfg.Head(ctx)
-	if err != nil {
-		s.loop.head.fail(s.clock.Now())
-	} else {
-		s.loop.head = backoff{}
-	}
-	return head, err
 }
 
 // earliestAfter answers the earliest of next and each retry time after now;
@@ -92,10 +72,19 @@ func earliestAfter(now, next time.Time, retries ...time.Time) time.Time {
 }
 
 // sendable reports whether deliveries may be handed off: the Service is
-// ready, the open key is the stored one and the checkpoint has reached the
-// head, a head that could not be read counting as behind. stale reports a
-// stored key the Service has not opened.
-func (s *Service) sendable(tx Tx, head uint64, headRead bool) (ok, stale bool, err error) {
+// ready, the open key is the stored one and the cursor has reached the head.
+// A head that could not be read counts as behind, and moves the loop's Head
+// backoff out. stale reports a stored key the Service has not opened.
+func (s *Service) sendable(tx *store.Tx) (ok, stale bool, err error) {
+	_, caught, headErr, err := s.caughtUpIn(tx)
+	if err != nil {
+		return false, false, err
+	}
+	if headErr != nil {
+		s.loop.head.fail(s.clock.Now())
+	} else {
+		s.loop.head = backoff{}
+	}
 	k := s.key.Load()
 	if k == nil {
 		return false, false, nil
@@ -104,29 +93,16 @@ func (s *Service) sendable(tx Tx, head uint64, headRead bool) (ok, stale bool, e
 	if err != nil || row.KeyID != k.keyID {
 		return false, err == nil, err
 	}
-	cp, _, err := tx.Checkpoint()
-	return err == nil && s.Ready() && headRead && cp >= head, false, err
+	return s.Ready() && caught, false, nil
 }
 
-// changed calls OnChange once for each receiver Store.Changed names.
-func (s *Service) changed() {
-	s.mu.Lock()
-	fn := s.onChange
-	s.mu.Unlock()
-	for _, receiver := range s.cfg.Store.Changed() {
-		if fn != nil {
-			fn(receiver)
-		}
-	}
-}
-
-// decider is one pass's Update. The cap slots it takes and the rows it caps
-// count only once the Update commits, so a pass that rolls back spends and
+// decider is one pass's save. The cap slots it takes and the rows it caps
+// count only once the save is stored, so a pass that rolls back spends and
 // counts nothing.
 type decider struct {
 	now    time.Time
 	s      *Service
-	tx     Tx
+	tx     *store.Tx
 	people map[string]*person // preferences read once per pass
 	taken  map[capSlot]int
 	capped int
@@ -148,29 +124,24 @@ func (d *decider) committed() {
 	}
 }
 
-func (d *decider) run(returned []string, sendable bool) (pass, error) {
-	for _, account := range returned {
-		if err := d.returnedHolds(account); err != nil {
-			return pass{}, err
-		}
-	}
-	expire := func(row *ToastRow) error { return d.s.endRow(d.tx, row, Expired, 0) }
+func (d *decider) run(sendable bool) (p pass, err error) {
+	expire := func(row *store.Toast) error { return d.s.endRow(d.tx, row, Expired, 0) }
+	// An offer of an earlier process stands until its page may be back.
+	offers := !d.s.starting(d.now)
 	for _, step := range []struct {
-		read func() ([]ToastRow, error)
-		act  func(*ToastRow) error
+		read func() ([]store.Toast, error)
+		act  func(*store.Toast) error
 	}{
-		{func() ([]ToastRow, error) { return d.tx.Undecided(batch) }, d.decide},
-		{func() ([]ToastRow, error) { return d.tx.HeldDue(dueBy(d.now), batch) }, d.decide},
-		{func() ([]ToastRow, error) { return d.tx.ExpiringToasts(dueBy(d.now), batch) }, expire},
+		{func() ([]store.Toast, error) { return d.tx.Undecided(batch) }, d.decide},
+		{func() ([]store.Toast, error) { return d.tx.Waiting(d.now, offers, batch) }, d.decide},
+		{func() ([]store.Toast, error) { return d.tx.Ending(d.now, batch) }, expire},
 	} {
-		if err := d.each(step.read, step.act); err != nil {
+		var n int
+		if n, err = each(step.read, step.act); err != nil {
 			return pass{}, err
 		}
+		p.more = p.more || n == batch
 	}
-	var (
-		p   pass
-		err error
-	)
 	if sendable {
 		if p.sends, err = d.s.dueSends(d.tx, d.now); err != nil {
 			return pass{}, err
@@ -180,57 +151,26 @@ func (d *decider) run(returned []string, sendable bool) (pass, error) {
 	return p, err
 }
 
-// each acts on the rows read answers until a read answers none it has not
-// seen, so a row an act leaves in place never loops the pass.
-func (*decider) each(read func() ([]ToastRow, error), act func(*ToastRow) error) error {
-	seen := map[string]bool{}
-	for {
-		rows, err := read()
-		if err != nil {
-			return err
-		}
-		fresh := false
-		for i := range rows {
-			if seen[rows[i].ID] {
-				continue
-			}
-			seen[rows[i].ID], fresh = true, true
-			if err := act(&rows[i]); err != nil {
-				return err
-			}
-		}
-		if !fresh || len(rows) < batch {
-			return nil
+// each acts on every row read answers, and says how many there were.
+func each(read func() ([]store.Toast, error), act func(*store.Toast) error) (int, error) {
+	rows, err := read()
+	if err != nil {
+		return 0, err
+	}
+	for i := range rows {
+		if err := act(&rows[i]); err != nil {
+			return 0, err
 		}
 	}
+	return len(rows), nil
 }
 
-// returnedHolds ends every away hold of account, whose report made them
-// looking: the toast was delivered in the app instead.
-func (d *decider) returnedHolds(account string) error {
-	for from := ""; ; {
-		rows, next, err := d.tx.ToastsOf(account, Range{From: from, Limit: batch, OpenOnly: true})
-		if err != nil {
-			return err
-		}
-		for i := range rows {
-			if rows[i].Push.State == PushHeld {
-				if err := d.putPush(rows[i].ID, Push{State: PushNone}); err != nil {
-					return err
-				}
-			}
-		}
-		if from = next; from == "" {
-			return nil
-		}
-	}
-}
-
-// decide writes an undecided or held row's push decision: a locked row
-// sends now; a row whose browser switch is off, or whose receiver is
-// looking, pushes nothing; an away receiver's row holds until 30 s after
-// their last looking report and the process start, then sends.
-func (d *decider) decide(row *ToastRow) error {
+// decide writes the push decision of a row that is undecided or whose time
+// has come: a locked row sends now; a row whose browser switch is off pushes
+// nothing; a row whose receiver has a page open is offered to it first; any
+// other sends. PutToast at a hold's end tells the pages, which PutPush does
+// not.
+func (d *decider) decide(row *store.Toast) error {
 	k, ok := d.s.kinds.byName[row.Kind]
 	if !ok {
 		d.s.logOnce("undecodable\x00"+row.Kind, slog.LevelError, "toast.row.undecodable", "kind", row.Kind)
@@ -240,20 +180,24 @@ func (d *decider) decide(row *ToastRow) error {
 	if err != nil {
 		return err
 	}
-	push := Push{State: PushNone}
-	switch looking, last := d.s.looking(row.Receiver, d.now); {
+	push := store.Push{State: PushNone}
+	switch offered := row.Push.State == PushOffered; {
 	case row.Locked:
 		push, err = d.deliver(row, k, p)
-	case !d.s.switches(p, k).Browser, looking:
-	case policy.HoldEnd(last, d.s.started).After(d.now):
-		push = Push{State: PushHeld, HoldUntil: policy.HoldEnd(last, d.s.started)}
+	case !d.s.switches(p, k).Browser:
+	case !offered && d.s.pageOpen(row.Receiver, d.now):
+		push = store.Push{State: PushOffered, HoldUntil: d.now.Add(offerFor)}
 	default:
 		push, err = d.deliver(row, k, p)
 	}
-	if err != nil {
+	switch {
+	case err != nil:
 		return err
+	case row.Push.State == PushHeld:
+		row.Push = push
+		return d.tx.PutToast(row)
 	}
-	return d.putPush(row.ID, push)
+	return d.tx.PutPush(row.ID, push)
 }
 
 func (d *decider) person(account string) (*person, error) {
@@ -271,116 +215,117 @@ func (d *decider) person(account string) (*person, error) {
 // deliver writes one pending delivery per eligible subscription and answers
 // the row's push state: none with no eligible subscription, capped past the
 // receiver's hourly cap unless Critical or locked.
-func (d *decider) deliver(row *ToastRow, k *Kind, p *person) (Push, error) {
+func (d *decider) deliver(row *store.Toast, k *Kind, p *person) (store.Push, error) {
 	targets, err := d.targets(row)
 	if err != nil || len(targets) == 0 {
-		return Push{State: PushNone}, err
+		return store.Push{State: PushNone}, err
 	}
 	if !row.Locked && k.Level != Critical {
 		slot := capSlot{receiver: row.Receiver, end: policy.HourEnd(d.now, p.loc)}
 		if d.s.capped.Left(slot.receiver, slot.end) <= d.taken[slot] {
 			d.capped++
-			return Push{State: PushCapped, HoldUntil: slot.end}, nil
+			return store.Push{State: PushCapped, HoldUntil: slot.end}, nil
 		}
 		d.taken[slot]++
 	}
 	prev, err := d.tx.DeliveriesOf(row.ID)
 	if err != nil {
-		return Push{}, err
+		return store.Push{}, err
 	}
 	for i := range targets {
 		if err := d.putDelivery(row, &targets[i], prev); err != nil {
-			return Push{}, err
+			return store.Push{}, err
 		}
 	}
-	return Push{State: PushSent}, nil
+	return store.Push{State: PushSent}, nil
 }
 
 // targets answers the receiver's subscriptions row's Devices filter makes
 // eligible now.
-func (d *decider) targets(row *ToastRow) ([]SubscriptionRow, error) {
+func (d *decider) targets(row *store.Toast) ([]store.Subscription, error) {
 	subs, err := d.tx.SubscriptionsOf(row.Receiver)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(subs, func(sub SubscriptionRow) bool { return !eligible(&sub, row) }), nil
+	return slices.DeleteFunc(subs, func(sub store.Subscription) bool { return !eligible(&sub, row) }), nil
 }
 
-// putDelivery writes row's pending delivery to sub. One still pending is
-// kept, since it sends the row's newest words; one already accepted is
-// replaced by a silent push, no sooner than policy's coalescing window
-// after it.
-func (d *decider) putDelivery(row *ToastRow, sub *SubscriptionRow, prev []DeliveryRow) error {
-	dr := DeliveryRow{ToastID: row.ID, SubscriptionID: sub.ID, NextAt: d.now, State: DeliveryPending, Locked: row.Locked}
-	if o, ok := deliveryTo(prev, sub.ID); ok {
-		switch o.State {
-		case DeliveryPending:
-			return nil
-		case DeliveryAccepted:
-			dr.NextAt, dr.Replace = policy.CoalesceAt(o.SettledAt, d.now), true
-		case DeliveryFailed, DeliveryExpired:
-			// A settled failure gives way to a fresh pending delivery now.
-		}
+// putDelivery writes row's pending delivery to sub, with a fresh retry
+// budget for its newest words. One already pending keeps its time, which a
+// host may have asked for; one the subscription has accepted before is a
+// silent replacement, no sooner than policy's coalescing window after it.
+func (d *decider) putDelivery(row *store.Toast, sub *store.Subscription, prev []store.Delivery) error {
+	old := deliveryTo(prev, sub.ID)
+	dr := store.Delivery{
+		ToastID: row.ID, SubscriptionID: sub.ID, State: store.DeliveryPending, Locked: row.Locked,
+		NextAt: d.now, HasAt: old.HasAt, Turn: old.Turn + 1,
 	}
-	return d.tx.PutDelivery(dr)
+	if !old.HasAt.IsZero() {
+		dr.NextAt = policy.CoalesceAt(old.HasAt, d.now)
+	}
+	if old.State == store.DeliveryPending && old.NextAt.After(dr.NextAt) {
+		dr.NextAt = old.NextAt
+	}
+	return d.tx.PutDelivery(&dr)
 }
 
-func deliveryTo(ds []DeliveryRow, subscription string) (DeliveryRow, bool) {
+// deliveryTo is the one of ds to subscription, zero for none.
+func deliveryTo(ds []store.Delivery, subscription string) store.Delivery {
 	for i := range ds {
 		if ds[i].SubscriptionID == subscription {
-			return ds[i], true
+			return ds[i]
 		}
 	}
-	return DeliveryRow{}, false
+	return store.Delivery{}
 }
 
-// putPush writes a decision; ErrNoToast for a row the same Update read is a
-// store bug, logged once, and that decision alone is dropped.
-func (d *decider) putPush(id string, p Push) error {
-	err := d.tx.PutPush(id, p)
-	if errors.Is(err, ErrNoToast) {
-		d.s.logOnce("missing", slog.LevelError, "toast.store.missing", "toast_id", id)
-		return nil
-	}
-	return err
-}
-
-// dueSends answers the pending deliveries due now that no sender holds.
-func (s *Service) dueSends(tx Tx, now time.Time) ([]DeliveryRow, error) {
+// dueSends answers the pending deliveries due now that no sender holds, as
+// many as keep the senders' queue within batch.
+func (s *Service) dueSends(tx *store.Tx, now time.Time) ([]store.Delivery, error) {
 	busy := s.queue.busy()
-	rows, err := tx.DueDeliveries(dueBy(now), batch+len(busy))
-	if err != nil {
-		return nil, err
+	if len(busy) >= batch {
+		return nil, nil
 	}
-	out := rows[:0]
+	rows, err := tx.Due(now, batch)
+	return idle(rows, busy), err
+}
+
+// idle answers the rows no sender holds, as many as keep the queue within batch.
+func idle(rows []store.Delivery, busy map[deliveryKey]bool) []store.Delivery {
+	var out []store.Delivery
 	for i := range rows {
-		if !busy[keyOf(&rows[i])] && len(out) < batch {
+		if !busy[keyOf(&rows[i])] && len(busy)+len(out) < batch {
 			out = append(out, rows[i])
 		}
 	}
-	return out, nil
+	return out
 }
 
-// nextDue answers the earliest stored time the loop can act on: a held
-// row's hold end, no sooner than the process start's hold; an open row's
-// TTL end; and, while deliveries may be handed off, the next delivery no
-// sender holds and this pass did not hand off.
-func (s *Service) nextDue(tx Tx, sendable bool, handed []DeliveryRow) (time.Time, error) {
+// nextDue answers the earliest time the loop can act on: the end of the
+// process's first seconds, when offers of an earlier one are decided; the time
+// of a held or offered row; an open row's TTL end; and, while deliveries may be
+// handed off, the next delivery no sender holds and this pass did not hand off. With the senders' queue full
+// it answers no delivery, since each send recorded wakes the loop.
+func (s *Service) nextDue(tx *store.Tx, sendable bool, handed []store.Delivery) (time.Time, error) {
 	var next time.Time
 	earliest := func(t time.Time) {
 		if next.IsZero() || t.Before(next) {
 			next = t
 		}
 	}
-	if rows, err := tx.HeldDue(farFuture, 1); err != nil {
-		return time.Time{}, err
-	} else if len(rows) > 0 {
-		earliest(policy.HeldUntil(rows[0].Push.HoldUntil, s.started))
+	starting := s.starting(s.clock.Now())
+	if starting {
+		earliest(s.startUntil())
 	}
-	if rows, err := tx.ExpiringToasts(farFuture, 1); err != nil {
-		return time.Time{}, err
-	} else if len(rows) > 0 {
-		earliest(rows[0].ExpiresAt)
+	for _, read := range []func() (time.Time, bool, error){
+		func() (time.Time, bool, error) { return tx.NextWait(!starting) },
+		tx.NextEnd,
+	} {
+		if at, found, err := read(); err != nil {
+			return time.Time{}, err
+		} else if found {
+			earliest(at)
+		}
 	}
 	if !sendable {
 		return next, nil
@@ -389,7 +334,10 @@ func (s *Service) nextDue(tx Tx, sendable bool, handed []DeliveryRow) (time.Time
 	for i := range handed {
 		busy[keyOf(&handed[i])] = true
 	}
-	rows, err := tx.DueDeliveries(farFuture, len(busy)+1)
+	if len(busy) >= batch {
+		return next, nil
+	}
+	rows, err := tx.Due(farFuture, len(busy)+1)
 	if err != nil {
 		return time.Time{}, err
 	}

@@ -72,7 +72,7 @@ Pass an empty string to leave out a header that has a default. The middleware bu
 
 ### HSTS
 
-The `Strict-Transport-Security` header is sent by the [listener's gates](listener.md#the-gates), `HTTPSGate` and `HTTPGate`, from `GateConfig.HSTS`, and by nothing else. They send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto: https`. Any other answer carries none, so a plain request never gets it, and neither does a trusted proxy's request that its client sent in clear. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
+The `Strict-Transport-Security` header is sent by the [listener's gates](listener.md#the-gates), `HTTPSGate` and `HTTPGate`, from `GateConfig.HSTS`, and by nothing else. They send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto` that says `https` or `wss`. Any other answer carries none, so a plain request never gets it, and neither does a trusted proxy's request that its client sent in clear. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
 
 `HSTS` has three named fields: `MaxAge`, `IncludeSubdomains` and `Preload`. `MaxAge` is truncated to whole seconds, and a negative value counts as zero. A gate is not built from a policy whose `MaxAge` is under one year.
 
@@ -108,7 +108,7 @@ A call `h` makes with `r.Context()` returns at the deadline only if it watches t
 
 ## RateLimiter
 
-`RateLimiter(burst, interval, opts...)` throttles the wrapped handler through one token bucket for the whole process. The bucket holds `burst` tokens, gains one every `interval`, and each admitted request takes one.
+`RateLimiter(burst, interval, opts...)` throttles the wrapped handler through one token bucket. Each call of `RateLimiter` makes a bucket of its own, which holds `burst` tokens, gains one every `interval`, and each admitted request takes one.
 
 An empty bucket answers 429 with the code `rate_limited`, the message `rate limit exceeded` and a `Retry-After` header. The hint is the whole seconds until the missing fraction of a token refills, rounded up and never below 1.
 
@@ -122,15 +122,7 @@ A non-positive `burst` or `interval` returns the handler unwrapped, so a configu
 | `WithRateLimitError(code, msg)` | Set the 429 envelope's code and message |
 | `WithRateLimitResponder(fn)` | Render the 429 through your own `ErrorResponder`, the hook `Recoverer` takes for its 500 |
 
-### Presets
-
-For a route guarded by one static credential, use `FailureLimiter` and its `Middleware` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)). `FailedAuthRateLimit(when, msg, opts...)` caps how many requests with a failed credential reach the handler and its log. It throttles the requests `when` reports as presenting a failed credential, at a burst of 10 and one token every 6 seconds. It answers 429 with the code `too_many_auth_failures` and `msg`. `opts` apply after the preset's own, so `WithRateLimitResponder` renders the 429 on another content type.
-
-A valid credential never takes a token, so the tuning does not need to leave room for your own senders. `msg` is yours because the credential differs per service. An empty `msg` becomes `too many failed authentication attempts`. A nil `when` throttles every request the middleware sees, for a caller that has already filtered the failed requests itself.
-
-The failed-auth preset caps how many failed attempts reach the guarded handler. The `when` predicate runs on every request before the bucket check, so a credential check inside it is not capped. Access lines are capped only when the limiter sits outside `Logging`. Without the preset, a guessing run at wire speed gets a 401 and an access line for every attempt.
-
-For other numbers, compose `RateLimiter` directly.
+For a route guarded by one key or token, use `FailureLimiter` and its `Middleware` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)). It asks before your handler checks anything, and it counts each client by itself.
 
 ## KeyedRateLimiter
 

@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
+	"github.com/cplieger/go/textsafe"
 )
 
 // defaultGzipMinBytes is where gzip starts to pay: under about 1 KiB its
@@ -76,14 +77,10 @@ func gzipTypeEntry(entry string) (string, bool) {
 		return "", false
 	}
 	if suffix, ok := strings.CutPrefix(e, "+"); ok {
-		return e, isToken(suffix) && !strings.Contains(suffix, "+")
+		return e, textsafe.IsToken(suffix) && !strings.Contains(suffix, "+")
 	}
 	typ, sub, ok := strings.Cut(e, "/")
-	return e, ok && isToken(typ) && isToken(sub)
-}
-
-func isToken(s string) bool {
-	return s != "" && tokenLen(s) == len(s)
+	return e, ok && textsafe.IsToken(typ) && textsafe.IsToken(sub)
 }
 
 func (c *gzipConfig) compressible(contentType string) bool {

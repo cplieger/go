@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -20,7 +22,7 @@ func TestRaise(t *testing.T) {
 			if !ok {
 				t.Fatalf("no open row for %s", who)
 			}
-			if !heldAway(row.Push) || row.Route != "/arrs/sonarr/releases" || row.Facts["series"] != "Show" {
+			if !offered(row.Push) || row.Route != "/arrs/sonarr/releases" || row.Facts["series"] != "Show" {
 				t.Errorf("%s's row = %+v", who, row)
 			}
 			if want := serviceStart.Add(time.Hour); !row.ExpiresAt.Equal(want) {
@@ -90,9 +92,8 @@ func TestRaiseDrops(t *testing.T) {
 		{name: "a missing fact", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice)}},
 		{name: "a fact of the wrong type", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice), Facts: map[string]any{"item": 1.5}}},
 		{name: "a time for a text fact", reason: "fact_missing", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(alice), Facts: map[string]any{"item": serviceStart}}},
-		{name: "a bool filter fact", reason: "filter_value", in: pushFailed("x", alice, true)},
-		{name: "a filter value off its pattern", reason: "filter_value", in: pushFailed("x", alice, "al ice")},
 		{name: "a To of another rule", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Person(alice), Facts: map[string]any{"item": "x"}}},
+		{name: "an audience for a notice to an account's holder", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindPassword, Subject: "x", To: toast.Accounts(alice)}},
 		{name: "no To", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", Facts: map[string]any{"item": "x"}}},
 		{name: "an empty account", reason: "receiver_rule", in: toast.Toast{Kind: testdata.KindItemFailed, Subject: "x", To: toast.Starter(""), Facts: map[string]any{"item": "x"}}},
 	}
@@ -120,17 +121,13 @@ func TestRaiseDrops(t *testing.T) {
 	})
 }
 
-func pushFailed(subject, owner string, value any) toast.Toast {
-	return toast.Toast{Kind: testdata.KindPushFailed, Subject: subject, To: toast.Person(owner), Facts: map[string]any{"owner": value, "repo": "repo"}}
-}
-
 func TestRaiseMembersError(t *testing.T) {
 	errMembers := errors.New("members unreadable")
 	r := newRig(t, WithConfig(func(cfg *toast.Config) {
-		cfg.Members = func(context.Context, string) ([]string, error) { return nil, errMembers }
+		cfg.Members = func(context.Context, *sqlitestore.Tx, string) ([]string, error) { return nil, errMembers }
 	}))
-	err := r.store.Update(t.Context(), func(tx toast.Tx) error {
-		return r.svc.Raise(toast.WrapTxn(tx), release(testdata.KindReleaseBetter, "release:1", "sonarr", "Show"))
+	err := r.try(func(tx *store.Tx) error {
+		return r.svc.Raise(tx.Context(), tx.DB(), release(testdata.KindReleaseBetter, "release:1", "sonarr", "Show"))
 	})
 	if !errors.Is(err, errMembers) {
 		t.Errorf("Raise = %v, want the Members error", err)
@@ -156,29 +153,6 @@ func TestBound(t *testing.T) {
 	}
 }
 
-func TestFilterValues(t *testing.T) {
-	r := newRig(t)
-	r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Filters: map[string][]string{testdata.FilterOwner: {"bob"}}})
-	r.prefs(toast.PreferencesRow{Account: carol, Preset: testdata.PresetStandard, Filters: map[string][]string{testdata.FilterOwner: {"bob"}}})
-	r.raise(pushFailed("push:1", alice, "bob"), pushFailed("push:2", alice, "carol"), pushFailed("push:3", bob, "bob"), pushFailed("push:4", carol, "bob"))
-	if _, ok := r.open(alice, "push:1"); ok {
-		t.Error("a value alice cleared under Custom gave her a row")
-	}
-	if _, ok := r.open(alice, "push:2"); !ok {
-		t.Error("a value the app added later is off for alice")
-	}
-	if _, ok := r.open(bob, "push:3"); !ok {
-		t.Error("bob, who cleared nothing, has no row")
-	}
-	if _, ok := r.open(carol, "push:4"); !ok {
-		t.Error("a preset ignores stored cleared values, yet carol has no row")
-	}
-	r.raise(pushFailed("push:5", bob, int64(42)))
-	if row, ok := r.open(bob, "push:5"); !ok || row.Facts["owner"] != int64(42) {
-		t.Errorf("an integer filter value = %+v (open %v)", row.Facts, ok)
-	}
-}
-
 func TestCrossKindReplace(t *testing.T) {
 	t.Run("a raise of B keeps A's id under B with a higher rev", func(t *testing.T) {
 		r := newRig(t)
@@ -191,7 +165,7 @@ func TestCrossKindReplace(t *testing.T) {
 		if !ok || b.ID != a.ID || b.Kind != testdata.KindItemFailed || b.Rev <= a.Rev {
 			t.Fatalf("after B = %+v, want A's id %s under %s with a rev above %d", b, a.ID, testdata.KindItemFailed, a.Rev)
 		}
-		if !heldAway(b.Push) {
+		if !offered(b.Push) {
 			t.Errorf("Push = %+v, want A's hold kept for the replacement push", b.Push)
 		}
 		if want := serviceStart.Add(4 * time.Hour); !b.ExpiresAt.Equal(want) {
@@ -208,7 +182,7 @@ func TestCrossKindReplace(t *testing.T) {
 	})
 	t.Run("a receiver whose preferences leave B out has A closed Resolved", func(t *testing.T) {
 		r := newRig(t)
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Custom: map[string]toast.Switches{
+		r.prefs(store.Preferences{Account: alice, Preset: "custom", Custom: map[string]store.Switches{
 			testdata.KindItemStalled: {InApp: true, Browser: true},
 			testdata.KindItemFailed:  {},
 		}})
@@ -216,7 +190,7 @@ func TestCrossKindReplace(t *testing.T) {
 		r.sync(testdata.KindItemStalled, itemStalled("item:1", "copy"))
 		a, _ := r.open(alice, "item:1")
 		r.raise(itemFailed("item:1"))
-		if got := r.toast(a.ID); got.State != toast.Closed || got.Cause != toast.CauseResolved || got.Kind != testdata.KindItemStalled {
+		if got := r.toast(a.ID); got.State != toast.Closed || got.Cause != store.CauseResolved || got.Kind != testdata.KindItemStalled {
 			t.Errorf("A = %+v, want closed Resolved", got)
 		}
 		if _, ok := r.open(alice, "item:1"); ok {
@@ -239,17 +213,17 @@ func TestCrossKindReplace(t *testing.T) {
 
 func TestDevices(t *testing.T) {
 	subs := func(r *rig) {
-		r.update(func(tx toast.Tx) error {
+		r.update(func(tx *store.Tx) error {
 			return errors.Join(
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-before", Account: alice, Endpoint: "https://e/1", CreatedSeq: 4}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-after", Account: alice, Endpoint: "https://e/2", CreatedSeq: 5}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-ended-here", Account: alice, Endpoint: "https://e/3", CreatedSeq: 1, EndSeq: 5}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-ended-later", Account: alice, Endpoint: "https://e/4", CreatedSeq: 1, EndSeq: 6}),
-				tx.PutSubscription(toast.SubscriptionRow{ID: "s-ended-before", Account: alice, Endpoint: "https://e/5", CreatedSeq: 1, EndSeq: 3}),
+				putSub(tx, store.Subscription{ID: "s-before", Account: alice, CreatedSeq: 4}, ""),
+				putSub(tx, store.Subscription{ID: "s-after", Account: alice, CreatedSeq: 5}, ""),
+				putSub(tx, store.Subscription{ID: "s-ended-here", Account: alice, CreatedSeq: 1, EndSeq: 5}, ""),
+				putSub(tx, store.Subscription{ID: "s-ended-later", Account: alice, CreatedSeq: 1, EndSeq: 6}, ""),
+				putSub(tx, store.Subscription{ID: "s-ended-before", Account: alice, CreatedSeq: 1, EndSeq: 3}, ""),
 			)
 		})
 	}
-	ids := func(ds []toast.DeliveryRow) []string {
+	ids := func(ds []store.Delivery) []string {
 		out := make([]string, len(ds))
 		for i := range ds {
 			out[i] = ds[i].SubscriptionID
@@ -268,11 +242,11 @@ func TestDevices(t *testing.T) {
 			t.Errorf("deliveries = %s, want %s", got, want)
 		}
 		for _, d := range ds {
-			if d.State != toast.DeliveryPending || !d.Locked || !d.NextAt.Equal(serviceStart) {
+			if d.State != store.DeliveryPending || !d.Locked || !d.NextAt.Equal(serviceStart) {
 				t.Errorf("delivery = %+v, want pending, locked, due now", d)
 			}
 		}
-		if row.Push.State != toast.PushSent || row.Devices != toast.DevicesAtSeq || row.Seq != 5 {
+		if row.Push.State != toast.PushSent || row.Devices != store.DevicesAtSeq || row.Seq != 5 {
 			t.Errorf("row = %+v", row)
 		}
 	})
@@ -283,7 +257,7 @@ func TestDevices(t *testing.T) {
 		in.Devices = toast.AtSeq(5)
 		r.raise(in)
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); len(ds) != 0 || !heldAway(row.Push) {
+		if ds := r.deliveries(row.ID); len(ds) != 0 || !offered(row.Push) {
 			t.Errorf("deliveries = %+v, push %v; the loop decides an unlocked row", ds, row.Push.State)
 		}
 	})
@@ -294,7 +268,7 @@ func TestDevices(t *testing.T) {
 		in.Devices = toast.CurrentGrants
 		r.raise(in)
 		row, _ := r.open(alice, "item:1")
-		if got, want := strings.Join(row.Grants, ","), "s-after,s-before"; got != want || row.Devices != toast.DevicesCurrent {
+		if got, want := strings.Join(row.Grants, ","), "s-after,s-before"; got != want || row.Devices != store.DevicesCurrent {
 			t.Errorf("Grants = %s (devices %v), want %s", got, row.Devices, want)
 		}
 	})

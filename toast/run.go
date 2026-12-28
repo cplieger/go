@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/internal/testhook"
 )
 
@@ -70,11 +71,14 @@ func (h *sendBackoff) until() time.Time {
 // senders and the calendar loop. It opens or makes the VAPID key pair,
 // retrying a store error with backoff to 30 s while browser delivery stays
 // off and in-app toasts still list. It returns when ctx ends, after every
-// goroutine returns; a send in flight finishes within its 10 s timeout.
+// goroutine returns: a send in flight has 10 s to finish and its answer 5 s to
+// be written.
 func (s *Service) Run(ctx context.Context) error {
 	if err := s.start(); err != nil {
 		return err
 	}
+	stop := s.listen()
+	defer stop()
 	var wg sync.WaitGroup
 	wg.Go(func() { s.keyLoop(ctx) })
 	wg.Go(func() { s.deliveryLoop(ctx) })
@@ -123,8 +127,6 @@ func (s *Service) awaitDelivery(ctx context.Context, b beat, next time.Time) boo
 			return false
 		case <-b.C():
 			b.Beat()
-		case <-s.cfg.Store.Wake():
-			return true
 		case <-s.wake:
 			return true
 		case <-timer:
@@ -133,11 +135,11 @@ func (s *Service) awaitDelivery(ctx context.Context, b beat, next time.Time) boo
 	}
 }
 
-// deliveryStep runs one pass and the drain after Forget, and answers the
+// deliveryStep runs one pass and the deletions after Forget, and answers the
 // pass's deliveries for the senders and when the loop acts next: the pass's
 // time, or the store's backoff after a failure. A pass that committed hands
-// off its deliveries even when the drain fails.
-func (s *Service) deliveryStep(ctx context.Context) ([]DeliveryRow, time.Time) {
+// off its deliveries even when a deletion fails.
+func (s *Service) deliveryStep(ctx context.Context) ([]store.Delivery, time.Time) {
 	p, err := s.deliveryPass(ctx)
 	if err == nil {
 		err = s.forgetPass(ctx)
@@ -203,7 +205,7 @@ func (s *Service) sender(ctx context.Context, b beat) {
 // time the answer stored. An error leaves the delivery pending, as it was,
 // and moves the senders' backoff out, so the loop hands it off again at the
 // backoff's time and never spins on it.
-func (s *Service) sendOne(ctx context.Context, d *DeliveryRow) {
+func (s *Service) sendOne(ctx context.Context, d *store.Delivery) {
 	err := s.sendDelivery(ctx, d)
 	s.queue.done(d)
 	if err != nil {
@@ -219,6 +221,7 @@ func (s *Service) sendOne(ctx context.Context, d *DeliveryRow) {
 // calendar pass runs next, a minute after the last, as RunLoop runs it.
 type driver struct {
 	calendar time.Time
+	stop     func() // what listen answered
 	s        *Service
 }
 
@@ -246,6 +249,7 @@ func (d *driver) Start(ctx context.Context) error {
 	if err := d.s.start(); err != nil {
 		return err
 	}
+	d.stop = d.s.listen()
 	d.s.keyStep(ctx)
 	d.calendarPass(ctx)
 	d.woken() // the start pass reads every stored time, so it answers the wakes before it
@@ -267,6 +271,7 @@ func (d *driver) Step(ctx context.Context) error {
 		d.deliver(ctx)
 	}
 	_, err := d.s.syncKey(ctx)
+	d.hear()
 	return err
 }
 
@@ -277,18 +282,24 @@ func (d *driver) calendarPass(ctx context.Context) {
 	d.s.beats.calendar.Beat()
 }
 
-// woken drains the pending wakes and reports whether a pass is due.
+// woken hears every save until now, takes the pending wake and reports whether
+// a pass is due.
 func (d *driver) woken() bool {
+	d.hear()
 	woken := false
-	for _, c := range []<-chan struct{}{d.s.cfg.Store.Wake(), d.s.wake} {
-		select {
-		case <-c:
-			woken = true
-		default:
-		}
+	select {
+	case <-d.s.wake:
+		woken = true
+	default:
 	}
 	armed := d.s.loop.armed
 	return woken || !armed.IsZero() && !d.s.clock.Now().Before(armed)
+}
+
+// hear has the Service told of every save until now.
+func (d *driver) hear() {
+	d.stop()
+	d.stop = d.s.listen()
 }
 
 // deliver runs a pass and its sends in order, as the senders make them, and
@@ -301,8 +312,9 @@ func (d *driver) deliver(ctx context.Context) {
 		if len(sends) == 0 {
 			return
 		}
-		for i := range sends {
-			d.s.sendOne(ctx, &sends[i])
+		d.s.queue.add(sends)
+		for row, ok := d.s.queue.take(); ok; row, ok = d.s.queue.take() {
+			d.s.sendOne(ctx, &row)
 		}
 	}
 }

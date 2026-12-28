@@ -414,6 +414,27 @@ func ExampleEnforceMode() {
 	// Output: stored 0600, err <nil>
 }
 
+func ExampleOpenPrivateDir() {
+	base, _ := os.MkdirTemp("", "example")
+	defer os.RemoveAll(base)
+
+	dir := filepath.Join(base, "keys")
+	keys, _, err := filesafe.OpenPrivateDir(dir)
+	if err != nil {
+		fmt.Println("refused:", err)
+		return
+	}
+	defer keys.Close()
+
+	// Another folder takes the name: the key still goes into the one judged.
+	_ = os.Rename(dir, dir+".moved")
+	_ = os.Mkdir(dir, 0o777)
+	_, err = filesafe.WriteFileInRoot(context.Background(), keys, "server.key", []byte("k"), filesafe.WithMode(0o600))
+	_, lookErr := os.Stat(filepath.Join(dir+".moved", "server.key"))
+	fmt.Println(err, lookErr)
+	// Output: <nil> <nil>
+}
+
 func ExampleEnsurePrivateDir() {
 	base, _ := os.MkdirTemp("", "example")
 	defer os.RemoveAll(base)

@@ -1,3 +1,7 @@
+// Package policy holds toast's delivery rules as pure functions of the time
+// they are given: aligned fold windows, digest triggers, the hourly cap, the
+// replacement coalescing, the remaining TTL and the retry schedules. It reads
+// no clock and no store, so the loops and their tests decide what now is.
 package policy
 
 import "time"

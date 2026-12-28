@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/internal/testhook"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 	"github.com/cplieger/go/webpush"
@@ -107,7 +108,7 @@ func TestWebpushEndToEnd(t *testing.T) {
 		r, _ := newWebpushRig(t, srv)
 		r.raise(itemFailed("item:1"))
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryAccepted {
+		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryAccepted {
 			t.Fatalf("deliveries = %+v, want one accepted", ds)
 		}
 		reqs := srv.Requests()
@@ -160,7 +161,7 @@ func TestWebpushEndToEnd(t *testing.T) {
 		srv.SetAnswer(pushtest.Answer{Status: http.StatusTooManyRequests, RetryAfter: "30"})
 		r.raise(itemFailed("item:1"))
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryPending || !ds[0].NextAt.Equal(r.clock.Now().Add(30*time.Second)) {
+		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryPending || !ds[0].NextAt.Equal(r.clock.Now().Add(30*time.Second)) {
 			t.Errorf("deliveries = %+v, want pending for the Retry-After", ds)
 		}
 	})
@@ -170,7 +171,7 @@ func TestWebpushEndToEnd(t *testing.T) {
 		srv.SetMode(pushtest.ModeCloseBeforeAnswer)
 		r.raise(itemFailed("item:1"))
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != toast.DeliveryPending || !ds[0].NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
+		if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryPending || !ds[0].NextAt.Equal(r.clock.Now().Add(2*time.Second)) {
 			t.Errorf("deliveries = %+v, want pending for 2 s", ds)
 		}
 		if lines := r.log.named("toast.delivery.attempt"); len(lines) != 1 || lines[0].attrs["cause"] != "reset" {

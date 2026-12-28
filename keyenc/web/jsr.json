@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sha256": "./src/sha256.ts"
   },
   "publish": {
     "include": ["LICENSE", "NOTICE", "README.md", "src/**/*.ts", "jsr.json"],

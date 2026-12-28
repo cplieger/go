@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -24,7 +26,7 @@ func twoDevices(t *testing.T, r *rig) (first, second toast.Created) {
 
 func (r *rig) endGrants(e toast.End) {
 	r.t.Helper()
-	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.EndGrants(txn, e) })
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error { return s.EndGrants(ctx, tx, e) })
 }
 
 func TestAccountCalls(t *testing.T) {
@@ -93,8 +95,8 @@ func TestAccountCalls(t *testing.T) {
 	})
 	t.Run("EndGrants with Seq 0 is refused", func(t *testing.T) {
 		r := newGrantRig(t)
-		err := r.store.Update(t.Context(), func(tx toast.Tx) error {
-			return r.svc.EndGrants(toast.WrapTxn(tx), toast.End{Account: alice, AccountWide: true})
+		err := r.try(func(tx *store.Tx) error {
+			return r.svc.EndGrants(tx.Context(), tx.DB(), toast.End{Account: alice, AccountWide: true})
 		})
 		if err == nil {
 			t.Error("EndGrants with Seq 0 answered nil")
@@ -115,20 +117,20 @@ func TestAccountCalls(t *testing.T) {
 			c     toast.Cursor
 			found bool
 		)
-		r.commit(func(s *toast.Service, txn toast.Txn) error {
+		r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
 			var err error
-			c, found, err = s.ReadCursor(txn)
+			c, found, err = s.ReadCursor(ctx, tx)
 			return err
 		})
 		if found {
 			t.Errorf("ReadCursor after a first start = %+v, want none", c)
 		}
-		r.commit(func(s *toast.Service, txn toast.Txn) error {
-			return s.Advance(txn, toast.Cursor{Seq: 41, Epoch: "epoch-1"})
+		r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+			return s.Advance(ctx, tx, toast.Cursor{Seq: 41, Epoch: "epoch-1"})
 		})
-		r.commit(func(s *toast.Service, txn toast.Txn) error {
+		r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
 			var err error
-			c, found, err = s.ReadCursor(txn)
+			c, found, err = s.ReadCursor(ctx, tx)
 			return err
 		})
 		if !found || c != (toast.Cursor{Seq: 41, Epoch: "epoch-1"}) {
@@ -143,9 +145,9 @@ func TestAccountCalls(t *testing.T) {
 func (r *rig) checkpoint() uint64 {
 	r.t.Helper()
 	var cp uint64
-	if err := r.store.View(r.t.Context(), func(tx toast.Tx) error {
-		var err error
-		cp, _, err = tx.Checkpoint()
+	if err := r.look(func(tx *store.Tx) error {
+		c, _, err := tx.Cursor()
+		cp = c.Seq
 		return err
 	}); err != nil {
 		r.t.Fatalf("Checkpoint: %v", err)
@@ -162,18 +164,18 @@ func testForget(t *testing.T) {
 	bobs := r.subscribe(testdata.Session(bob), subscribeReq(newDevice(t, 2)))
 	r.everything(alice)
 	r.raise(itemFailed("job:1"))
-	r.commit(func(s *toast.Service, txn toast.Txn) error {
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
 		deleted := password("acc:9")
 		deleted.Devices = toast.AtSeq(9)
 		return errors.Join(
-			s.Raise(txn, deleted),
-			s.EndGrants(txn, toast.End{Account: alice, Seq: 9, AccountWide: true}),
-			s.Forget(txn, alice),
+			s.Raise(ctx, tx, deleted),
+			s.EndGrants(ctx, tx, toast.End{Account: alice, Seq: 9, AccountWide: true}),
+			s.Forget(ctx, tx, alice),
 		)
 	})
 	notice, found := r.open(alice, "acc:9")
 	ds := r.deliveries(notice.ID)
-	if !found || len(ds) != 1 || ds[0].SubscriptionID != c.ID || ds[0].State != toast.DeliveryPending {
+	if !found || len(ds) != 1 || ds[0].SubscriptionID != c.ID || ds[0].State != store.DeliveryPending {
 		t.Fatalf("the deletion notice = %+v with deliveries %+v, want one pending to the ended grant", notice, ds)
 	}
 	r.h.Advance(time.Minute)
@@ -183,9 +185,9 @@ func testForget(t *testing.T) {
 	if _, found := r.subscription(c.ID); !found {
 		t.Error("the grant owed a locked delivery was deleted")
 	}
-	r.update(func(tx toast.Tx) error {
-		ds[0].State, ds[0].SettledAt = toast.DeliveryAccepted, r.clock.Now()
-		return tx.PutDelivery(ds[0])
+	r.update(func(tx *store.Tx) error {
+		ds[0].State = store.DeliveryAccepted
+		return tx.PutDelivery(&ds[0])
 	})
 	r.h.Advance(time.Minute)
 	if rows := r.rows(alice); len(rows) != 0 {
@@ -204,46 +206,30 @@ func testForget(t *testing.T) {
 		t.Error("bob's grant went with alice's data")
 	}
 	var marked []string
-	if err := r.store.View(t.Context(), func(tx toast.Tx) error {
+	if err := r.look(func(tx *store.Tx) error {
 		var err error
-		marked, _, err = tx.Forgotten("", 10)
+		marked, err = tx.Forgettable(farFuture)
 		return err
 	}); err != nil || len(marked) != 0 {
-		t.Errorf("Forgotten after the drain = %v, %v; want none", marked, err)
+		t.Errorf("Forgettable after the drain = %v, %v; want none", marked, err)
 	}
 }
 
-// forgottenTx counts Forgotten reads, as a write transaction's.
-type forgottenTx struct {
-	toast.Tx
-	reads *atomic.Int64
-}
-
-func (f forgottenTx) Forgotten(from string, limit int) ([]string, string, error) {
-	f.reads.Add(1)
-	return f.Tx.Forgotten(from, limit)
-}
-
-func TestForgetOwedWritesNothing(t *testing.T) {
+func TestForgetOwedDeletesNothing(t *testing.T) {
 	r := newGrantRig(t)
 	r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
 	f := &FakeSender{}
 	for range 100 {
 		f.Answer(http.StatusServiceUnavailable, 0)
 	}
-	var reads atomic.Int64
-	store := &txStore{MemStore: r.store, update: func(tx toast.Tx) toast.Tx { return forgottenTx{tx, &reads} }}
-	h := NewHarness(t, testdata.Table(), r.clock, store, r.store.Expire, WithSender(f))
+	h := NewHarness(t, testdata.Table(), r.clock, r.db, WithSender(f))
 	h.SetHead(5)
 	h.Service().MarkReady()
-	h.Commit(func(txn toast.Txn) error {
-		return errors.Join(h.Service().Raise(txn, password("acc:9")), h.Service().Forget(txn, alice))
+	h.Commit(func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return errors.Join(h.Service().Raise(ctx, tx, password("acc:9")), h.Service().Forget(ctx, tx, alice))
 	})
 	for range 3 {
 		h.Advance(time.Minute)
-	}
-	if n := reads.Load(); n != 0 {
-		t.Errorf("Forgotten reads in write transactions while a locked delivery is owed = %d, want 0", n)
 	}
 	if rows := r.rows(alice); len(rows) != 1 {
 		t.Errorf("alice's rows = %d, want the owed notice kept", len(rows))
@@ -260,18 +246,20 @@ func testDiscontinue(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 	third := r.subscribe(testdata.Session(bob), subscribeReq(newDevice(t, 3)))
-	r.update(func(tx toast.Tx) error {
-		return tx.PutDelivery(toast.DeliveryRow{ToastID: toast1, SubscriptionID: third.ID, State: toast.DeliveryPending, NextAt: serviceStart})
+	r.update(func(tx *store.Tx) error {
+		return owes(tx, bob, third.ID)
 	})
-	r.commit(func(s *toast.Service, txn toast.Txn) error {
-		return s.Advance(txn, toast.Cursor{Seq: 5, Epoch: "epoch-1"})
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.Advance(ctx, tx, toast.Cursor{Seq: 5, Epoch: "epoch-1"})
 	})
-	r.commit(func(s *toast.Service, txn toast.Txn) error { return s.Discontinue(txn, 12) })
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.Discontinue(ctx, tx, 12)
+	})
 	if n := r.subscriptionCount(); n != 0 {
 		t.Errorf("SubscriptionCount = %d, want 0", n)
 	}
-	if ds := r.deliveries(toast1); len(ds) != 1 || ds[0].State != toast.DeliveryExpired {
-		t.Errorf("the pending delivery = %+v, want expired with nothing sent", ds)
+	if ds := r.deliveries(toast1); len(ds) != 0 {
+		t.Errorf("the pending delivery = %+v, want it gone with its subscription", ds)
 	}
 	for _, id := range []string{here.Installation, there.Installation, third.Installation} {
 		if _, found := r.installation(id); !found {
@@ -282,9 +270,9 @@ func testDiscontinue(t *testing.T) {
 		t.Error("the stop marker did not survive")
 	}
 	var c toast.Cursor
-	r.commit(func(s *toast.Service, txn toast.Txn) error {
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
 		var err error
-		c, _, err = s.ReadCursor(txn)
+		c, _, err = s.ReadCursor(ctx, tx)
 		return err
 	})
 	if c != (toast.Cursor{Seq: 12, Epoch: "epoch-1"}) || r.checkpoint() != 12 {
@@ -302,9 +290,9 @@ func testReset(t *testing.T) {
 	r.everything(alice)
 	r.raise(itemFailed("job:1"))
 	r.sync(testdata.KindItemStalled)
-	old, _ := serverKey(t, r.store)
+	old, _ := serverKey(t, r.db)
 	// No Harness step runs after this commit, so Key must find the new pair itself.
-	r.update(func(tx toast.Tx) error { return r.svc.Reset(toast.WrapTxn(tx), "epoch-2", 30) })
+	r.update(func(tx *store.Tx) error { return r.svc.Reset(tx.Context(), tx.DB(), "epoch-2", 30) })
 	if rows := r.rows(alice); len(rows) != 0 {
 		t.Errorf("toasts after Reset = %+v, want none", rows)
 	}
@@ -314,16 +302,16 @@ func testReset(t *testing.T) {
 	if p, _ := r.svc.Preferences(t.Context(), testdata.Session(alice)); p.Revision != "" {
 		t.Error("the preference row survived Reset")
 	}
-	r.update(func(tx toast.Tx) error {
+	r.update(func(tx *store.Tx) error {
 		_, found, err := tx.Condition(testdata.KindItemStalled, "")
 		if found {
 			t.Error("the kind's baseline row survived Reset")
 		}
 		return err
 	})
-	key, _ := serverKey(t, r.store)
-	if key.KeyID == old.KeyID || key.Epoch != "epoch-2" {
-		t.Errorf("the key after Reset = %s under %q, want a new pair under epoch-2", key.KeyID, key.Epoch)
+	key, _ := serverKey(t, r.db)
+	if key.KeyID == old.KeyID {
+		t.Errorf("the key after Reset = %s, want a new pair", key.KeyID)
 	}
 	k, err := r.svc.Key(t.Context())
 	if err != nil || k.KeyID != key.KeyID || k.PublicKey != base64.RawURLEncoding.EncodeToString(key.Public) || k.AccountsEpoch != "epoch-2" {
@@ -364,8 +352,8 @@ func TestVerifyProof(t *testing.T) {
 	if id, err := r.svc.VerifyProof(t.Context(), alice, stopped.Proof); err != nil || id != stopped.Installation {
 		t.Errorf("VerifyProof of a stopped installation = %q, %v; want its installation", id, err)
 	}
-	r.commit(func(s *toast.Service, txn toast.Txn) error {
-		return s.Advance(txn, toast.Cursor{Seq: 5, Epoch: "epoch-2"})
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.Advance(ctx, tx, toast.Cursor{Seq: 5, Epoch: "epoch-2"})
 	})
 	if id, err := r.svc.VerifyProof(t.Context(), alice, c.Proof); err != nil || id != "" {
 		t.Errorf("VerifyProof under another epoch = %q, %v; want none", id, err)
@@ -378,11 +366,9 @@ func TestVerifyProof(t *testing.T) {
 func TestVerifyProofReturnsAFailedRead(t *testing.T) {
 	r := newGrantRig(t)
 	c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
-	store := &failViewStore{MemStore: r.store}
-	r2 := r.restartOn(store, &FakeSender{})
-	store.fail.Store(true)
-	id, err := r2.svc.VerifyProof(t.Context(), alice, c.Proof)
-	store.fail.Store(false)
+	mend := storetest.FailReads(t, r.db, errReadDown)
+	id, err := r.svc.VerifyProof(t.Context(), alice, c.Proof)
+	mend()
 	if !errors.Is(err, errReadDown) || id != "" {
 		t.Errorf("VerifyProof with the store's reads down = %q, %v; want the read's error", id, err)
 	}

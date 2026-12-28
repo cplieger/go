@@ -20,6 +20,8 @@ var (
 	// ErrNotFound answers a row that is not the caller's, was pruned, is not
 	// readable now, or belongs to an ended grant, without saying which.
 	ErrNotFound = errors.New("toast: not found")
+	// ErrSignedOut answers a call for a push grant whose session has ended.
+	ErrSignedOut = errors.New("toast: the session has ended")
 	// ErrStale answers SavePreferences against another revision.
 	ErrStale = errors.New("toast: stale revision")
 	// ErrKindLocked wraps a SavePreferences refusal whose
@@ -33,14 +35,9 @@ var (
 	// ErrProofShape answers an installation proof that is not in its shape;
 	// it never carries the value.
 	ErrProofShape = errors.New("toast: malformed installation proof")
-	// ErrBound is a Store's PutToast refusal of a new unlocked row for a
-	// receiver at its bound.
-	ErrBound = errors.New("toast: receiver at its bound")
-	// ErrNoToast is a Store's PutPush refusal of an id with no row.
-	ErrNoToast = errors.New("toast: no toast row")
 )
 
-// RateLimitError is a presence or subscribe refusal with its wait.
+// RateLimitError is a subscribe refusal with its wait.
 type RateLimitError struct{ RetryAfter time.Duration }
 
 // Error names the refusal and its wait in whole seconds.

@@ -2,22 +2,22 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/toast.svg)](https://pkg.go.dev/github.com/cplieger/go/toast) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=toast%2Fgo.mod)](https://github.com/cplieger/go/blob/main/toast/go.mod)
 
-toast decides what a person using your Go app gets told, in the app and as a browser push. Your app declares its kinds of toast once and raises each one in the transaction that records its fact.
+toast decides what a person using your Go app gets told, in the app and as a browser push. Your app declares its kinds of toast once and raises each one in the save that records its fact.
 
-It replaces the preference, grouping, wording and retry code an app would otherwise write around Web Push. It depends on the [webpush](https://github.com/cplieger/go/tree/main/webpush), [callgate](https://github.com/cplieger/go/tree/main/callgate), [errcode](https://github.com/cplieger/go/tree/main/errcode), [health](https://github.com/cplieger/go/tree/main/health), [masked](https://github.com/cplieger/go/tree/main/masked), [measure](https://github.com/cplieger/go/tree/main/measure), [scheduler](https://github.com/cplieger/go/tree/main/scheduler), [sealed](https://github.com/cplieger/go/tree/main/sealed) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules and on `golang.org/x/text`, and is licensed under Apache-2.0.
+It replaces the preference, grouping, wording and retry code an app would otherwise write around Web Push. It keeps its rows in your app's SQLite file with [sqlitestore](https://github.com/cplieger/go/tree/main/sqlitestore). It also depends on the [webpush](https://github.com/cplieger/go/tree/main/webpush), [callgate](https://github.com/cplieger/go/tree/main/callgate), [errcode](https://github.com/cplieger/go/tree/main/errcode), [health](https://github.com/cplieger/go/tree/main/health), [masked](https://github.com/cplieger/go/tree/main/masked), [measure](https://github.com/cplieger/go/tree/main/measure), [scheduler](https://github.com/cplieger/go/tree/main/scheduler), [sealed](https://github.com/cplieger/go/tree/main/sealed) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules and on `golang.org/x/text`, and is licensed under Apache-2.0.
 
 ## Why use it
 
 toast is built for a self-hosted web app with several people, where each person picks what reaches them.
 
 - Each toast is checked against the reader's rights when it is listed and before each push.
-- A person looking at the app gets no push. One who stepped away gets it after a short hold.
+- A toast the person sees on an open page gets no push. One nobody sees gets it after ten seconds, and with no page open it goes at once.
 - Bursts fold into one toast, daily digests gather routine items, and an hourly cap limits pushes.
 - Words render in the reader's language and time zone, within a push's size limit.
 - Account security toasts stay on under every preference.
-- Every rule runs in your tests on a memory store and a clock you move.
+- Every rule runs in your tests on a file of the test and a clock you move.
 
-toast stores nothing itself and speaks no HTTP. Your app gives it a store and serves its rows to the browser.
+toast speaks no HTTP. Your app gives it a place in its file and serves its toasts to the browser.
 
 ## Install
 
@@ -28,14 +28,14 @@ go get github.com/cplieger/go/toast@latest
 ## Usage
 
 ```go
-svc, err := toast.New(cfg) // the table, the store, the sealer and the app's callbacks
+svc, err := toast.New(cfg) // the table, the file, the sealer and the app's own functions
 if err != nil {
     return err
 }
 go func() { errs <- svc.Run(ctx) }()
 
-// Inside the transaction that records the import as finished:
-err = svc.Raise(txn, toast.Toast{
+// Inside the save that records the import as finished:
+err = svc.Raise(ctx, tx, toast.Toast{
     Kind:    "import.finished",
     Subject: "import:" + id,
     To:      toast.Starter(startedBy),
@@ -49,23 +49,23 @@ The `CheckTable` example on pkg.go.dev declares a whole table, and `go test` kee
 
 - The table: `Table`, `Kind` with its `Fold`, `Digest` and `Fact`, `Words`, and `CheckTable`.
 - The service: `New` with its `Config`, `Run`, `OnChange`, `MarkReady`, `Ready` and `Metrics`.
-- Raising: `Raise`, `Close`, `ClosePrefix`, `Sync`, `DigestDue` and `DropFilterValue`, each in your own transaction, with receivers built by `Person`, `Starter`, `Holder`, `Role` or `Accounts`.
-- Reading and settings: `Get`, `List`, `Dismiss`, `MarkSeen`, `Kinds`, `Preferences`, `SavePreferences` and `Report`.
+- Raising: `Raise`, `Close`, `ClosePrefix`, `Sync` and `DigestDue`, each in your own save, with receivers built by `Person`, `Starter`, `Holder`, `Role` or `Accounts`.
+- Reading and settings: `Get`, `List`, `Dismiss`, `MarkSeen`, `Kinds`, `Preferences`, `SavePreferences`, `PageOpen` and `Shown`.
 - Devices: `Key`, `Subscribe`, `Resubscribe`, `Rebind`, `Grants`, `Stop` and `ParseProof`.
 - Accounts: `ReadCursor`, `Advance`, `EndGrants`, `Forget`, `Discontinue`, `Reset` and `VerifyProof`, called as your app follows its security log.
-- The store: `Store`, `Tx`, `Txn` with `WrapTxn`, and their row types.
-- Tests: package `toasttest`, with `MemStore`, `Clock`, `Harness`, `FakeSender` and the `Store` and `AlwaysOn` conformance suites.
+- The file: `Part`, toast's tables, `KindMessages`, which a save that wrote toasts says it changed, and `ResealHook` for a key rotation.
+- Tests: package `toasttest`, with `Clock`, `Harness` and `FakeSender`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/toast).
 
 ### What may still change
 
-This is a `v1.0.0-dev` release. The `Tx` method set may still change in a later dev tag, until a store on a real database file passes `toasttest.Store`.
+This is a `v1.0.0-dev` release. The tables may still change without a step that carries over old rows, until the first app with toast has its 1.0.
 
 ## Documentation
 
 - [Adding toasts to an app](docs/app-toasts.md) walks through the table, the service, raising, health, metrics and tests.
-- [Implementing the store](docs/store.md) gives the contract a `toast.Store` keeps.
+- [Toasts in your app's file](docs/store.md) says what is stored, what a backup holds and what a restore does.
 - [Log events](docs/events.md) lists every log line with its level and fields.
 - [Upgrading](docs/migrating.md) lists the edits each breaking release needs.
 
