@@ -237,3 +237,19 @@ func TestRun_openedElsewhereAndMoved(t *testing.T) {
 	store(t, moved, storecmd.Done, "newest entries", "confirm", "notes", "--without-log")
 	store(t, moved, storecmd.Failed, "notes: in order.", "check")
 }
+
+// The app was cut off, and then somebody moved one file away without its log.
+func TestRun_onlyTheLogIsLeft(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	store(t, c, storecmd.Done, "by_hand", "backup")
+	log := filepath.Join(c.Store.Dir, "notes.db-wal")
+	if err := errors.Join(os.Remove(filepath.Join(c.Store.Dir, "notes.db")), os.WriteFile(log, []byte("saves"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, "Put the file back there.", "check")
+	store(t, c, storecmd.Failed, "Put the file back there.", "reset", "notes")
+	if b, err := os.ReadFile(log); err != nil || string(b) != "saves" {
+		t.Errorf("the log is %q, %v", b, err)
+	}
+}
