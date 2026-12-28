@@ -40,7 +40,9 @@ func start(ctx context.Context, r io.Reader, c seal.Call) (io.ReadCloser, error)
 		return nil, seal.ErrNoChild
 	}
 	args := []string{childName, strconv.Itoa(c.Only), strconv.FormatUint(uint64(c.MaxDict), 10)}
-	p, err := process.Start(ctx, process.Program{Path: "/proc/self/exe", Args: args, Bounds: bounds(c)}, r)
+	// Reading is one thread's work. In an app with cgo each thread takes 8 MiB, so one for each core could fill the bound.
+	env := []string{"GOMAXPROCS=2"}
+	p, err := process.Start(ctx, process.Program{Path: "/proc/self/exe", Args: args, Env: env, Bounds: bounds(c), Go: true}, r)
 	if err != nil {
 		return nil, err
 	}
@@ -81,5 +83,6 @@ func (p parent) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// exits are the child's exit codes for what a caller can tell apart. 1 is a corrupt archive.
+// exits are the child's exit codes for what a caller can tell apart. 1 is a corrupt archive, and so is 2, with which Go's
+// runtime ends the child at a fault or when it needs more memory than it may have.
 var exits = map[error]int{seal.ErrDict: 3, seal.ErrEncrypted: 4, seal.ErrVolumes: 5}

@@ -48,7 +48,7 @@ An error names no path, entry name, link target or input bytes. An entry is name
 unpack builds every error itself, so neither its text nor its chain holds an error that your source, a decoder or a parser made:
 
 - A failed read of your source is `ErrSource`. The input may be fine, so another try makes sense. If you need the cause, keep it in your own reader. Only `io.EOF` itself ends a stream, and an error that wraps it is a failed read.
-- A program that could not be started is `ErrProgram`, with the operating system's reason, its `syscall.Errno`, beside it. The input was not looked at, so do not mark it as bad.
+- A program that could not be started is `ErrProgram`, with the operating system's reason, its `syscall.Errno`, beside it. So is a program that was ended from outside, as by a machine that runs out of memory. unpack asks the system to end this program before your app then. The input may be fine, so do not mark it as bad at once. An archive that needs more memory than the machine has ends the program each time, so limit the number of tries.
 - Once the call's context is done, the call returns the context's error, `context.Canceled` or `context.DeadlineExceeded`.
 - A destination failure keeps only the operating system's reason, its `syscall.Errno`, so `errors.Is(err, fs.ErrExist)` works but no `*fs.PathError` naming the entry is reachable.
 - A zip entry whose compression method is neither stored nor deflated is refused with `zip.ErrAlgorithm` in its chain.
@@ -57,7 +57,7 @@ What the function you pass to `Pick` returns comes back as it is, so its text is
 
 ## The child that reads RAR
 
-`rar.Reader()` runs your own program again, as `unpack rar child`, with an empty environment. It reads the RAR from its standard input and writes a tar, and a fault in it ends only the child. `rar.Child()` at the very start of `main` is what makes it a reader and not a second copy of your app. Without that call the option refuses to start anything.
+`rar.Reader()` runs your own program again, as `unpack rar child`. It gets nothing of your app's environment, only `GOMAXPROCS=2`. It reads the RAR from its standard input and writes a tar, and a fault in it ends only the child. `rar.Child()` at the very start of `main` is what makes it a reader and not a second copy of your app. Without that call the option refuses to start anything.
 
 The child runs with the rights of your app. What it writes is checked like a tar from a stranger, so a child that an archive has taken over can still write nothing outside the destination through unpack. unpack does not lock the child in any further.
 

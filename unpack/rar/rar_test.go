@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cplieger/go/unpack"
@@ -267,52 +268,92 @@ func (a *asked) Read(p []byte) (int, error) {
 	return a.Reader.Read(p)
 }
 
-// boundsOf is the most time and memory of the child that was started for a dictionary of dict bytes.
-func boundsOf(t *testing.T, dict uint32) (seconds, memory string) {
+// childFor is the folder in /proc of the child that this test started for a dictionary of dict bytes.
+func childFor(t *testing.T, dict uint32) string {
 	t.Helper()
 	names, err := filepath.Glob("/proc/[0-9]*/cmdline")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range names {
-		if b, _ := os.ReadFile(name); string(b) != fmt.Sprintf("%s\x00%d\x00%d\x00", childName, seal.List, dict) {
-			continue
+		b, _ := os.ReadFile(name)
+		status, _ := os.ReadFile(filepath.Join(filepath.Dir(name), "status"))
+		if string(b) == fmt.Sprintf("%s\x00%d\x00%d\x00", childName, seal.List, dict) &&
+			bytes.Contains(status, fmt.Appendf(nil, "\nPPid:\t%d\n", os.Getpid())) {
+			return filepath.Dir(name)
 		}
-		b, err := os.ReadFile(filepath.Join(filepath.Dir(name), "limits"))
-		if err != nil {
-			t.Fatal(err)
-		}
+	}
+	t.Error("no child is there")
+	return "/nonexistent"
+}
+
+// read reads a small RAR in a child of its own, which look sees before it gets the first byte.
+func read(t *testing.T, dict uint32, look func(proc string)) error {
+	t.Helper()
+	src := &asked{bytes.NewReader(rar5(0, three...)), func() { look(childFor(t, dict)) }}
+	r, err := start(t.Context(), src, seal.Call{MaxBytes: 40 << 20, MaxDict: dict, Only: seal.List})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.Copy(io.Discard, r)
+	return err
+}
+
+// TestReader_BoundsItsChild pins that the child is bounded before it gets the first byte, and that a machine without
+// memory ends it before the app.
+func TestReader_BoundsItsChild(t *testing.T) {
+	t.Parallel()
+	const dict = 1<<22 + 7 // of no other test
+	var seconds, memory, first string
+	if err := read(t, dict, func(proc string) {
+		b, _ := os.ReadFile(filepath.Join(proc, "limits"))
 		for line := range strings.Lines(string(b)) {
 			if rest, ok := strings.CutPrefix(line, "Max cpu time"); ok {
-				seconds = strings.Fields(rest)[1]
+				seconds = strings.Fields(rest)[0]
 			}
 			if rest, ok := strings.CutPrefix(line, "Max data size"); ok {
 				memory = strings.Fields(rest)[1]
 			}
 		}
-	}
-	return seconds, memory
-}
-
-// TestReader_BoundsItsChild pins that the child is bounded before it gets the first byte.
-func TestReader_BoundsItsChild(t *testing.T) {
-	t.Parallel()
-	const dict = 1<<22 + 7 // of no other test
-	var seconds, memory string
-	src := &asked{bytes.NewReader(rar5(0, three...)), func() { seconds, memory = boundsOf(t, dict) }}
-	r, err := start(t.Context(), src, seal.Call{MaxBytes: 40 << 20, MaxDict: dict, Only: seal.List})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(io.Discard, r); err != nil {
+		b, _ = os.ReadFile(filepath.Join(proc, "oom_score_adj"))
+		first = strings.TrimSpace(string(b))
+	}); err != nil {
 		t.Error(err)
 	}
 	wantMemory := strconv.Itoa(256<<20 + 3*dict)
 	if process.Raced {
 		wantMemory = "unlimited"
 	}
-	if seconds != "20" || memory != wantMemory {
-		t.Errorf("the child has %q seconds and %q bytes, want 20 and %s", seconds, memory, wantMemory)
+	if seconds != "20" || memory != wantMemory || first != "1000" {
+		t.Errorf("the child has %q seconds, %q bytes and %q, want 20, %s and 1000", seconds, memory, first, wantMemory)
+	}
+}
+
+// TestReader_KilledChild pins that a child which somebody ends says nothing about the archive.
+func TestReader_KilledChild(t *testing.T) {
+	t.Parallel()
+	err := read(t, 1<<22+8, func(proc string) {
+		if pid, _ := strconv.Atoi(filepath.Base(proc)); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	if want := (seal.ProgramError{Ended: true}); err != want { //nolint:errorlint // the value itself, by contract
+		t.Errorf("a killed child = %v, want %v", err, want)
+	}
+}
+
+// TestConvert_StopsBehindTheChosen pins that what stands behind the chosen file is not looked at.
+func TestConvert_StopsBehindTheChosen(t *testing.T) {
+	t.Parallel()
+	cut := rar5(0, three[1])
+	cut = append(cut[:len(cut)-8], "no block"...) // in place of the closing one
+	c := seal.Call{Only: 0, MaxDict: 1 << 22}
+	if err := convert(bytes.NewReader(cut), io.Discard, c); err != nil {
+		t.Errorf("the first file = %v, want nil", err)
+	}
+	c.Only = seal.All
+	if err := convert(bytes.NewReader(cut), io.Discard, c); err == nil {
+		t.Error("the whole archive = nil, want an error")
 	}
 }
 

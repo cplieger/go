@@ -38,8 +38,25 @@ func TestMain(m *testing.M) {
 		_, _ = os.Stdout.WriteString(strconv.Itoa(c.Process.Pid))
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
+	case "leaves its words": // ends well and leaves another program behind, which holds its standard error open
+		c := exec.Command("/proc/self/exe")
+		c.Args, c.Stderr = []string{"lingers on"}, os.Stderr
+		if c.Start() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	case "lingers on":
 		time.Sleep(time.Hour)
+	case "killed":
+		s := syscall.SIGKILL
+		if len(os.Args) > 1 {
+			s = syscall.SIGHUP
+		}
+		_ = syscall.Kill(os.Getpid(), s)
+		time.Sleep(time.Hour)
+	case "gives up":
+		_, _ = os.Stderr.WriteString(os.Args[1])
+		os.Exit(2)
 	case "greedy":
 		greedy(os.Args[1])
 	}
@@ -172,9 +189,54 @@ func TestStart_CloseWaitsForTheSource(t *testing.T) {
 
 func TestStart_NoSuchProgram(t *testing.T) {
 	t.Parallel()
-	want := seal.StartError{Errno: syscall.ENOENT}
+	want := seal.ProgramError{Errno: syscall.ENOENT}
 	if _, err := Start(t.Context(), Program{Path: "/nonexistent", Args: []string{"x"}}, strings.NewReader("")); err != want { //nolint:errorlint // the value itself, by contract
 		t.Errorf("Start = %#v, want %#v", err, want)
+	}
+}
+
+// TestStart_EndedFromOutside pins which ends of a program say nothing about its input.
+func TestStart_EndedFromOutside(t *testing.T) {
+	t.Parallel()
+	const thread = "runtime: failed to create new OS thread (have 2 already; errno=11)\nfatal error: newosproc\n"
+	for name, tc := range map[string]struct {
+		want error
+		args []string
+	}{
+		"killed":     {seal.ProgramError{Ended: true}, []string{"killed"}},
+		"hung up":    {seal.ProgramError{Ended: true}, []string{"killed", "hup"}},
+		"no thread":  {seal.ProgramError{}, []string{"gives up", thread}},
+		"no pthread": {seal.ProgramError{}, []string{"gives up", "runtime/cgo: pthread_create failed: Resource temporarily unavailable\n"}},
+		"not loaded": {seal.ProgramError{}, []string{"exit", "127"}},
+		"many words": {nil, []string{"gives up", strings.Repeat("words ", 100_000/6) + thread}},
+	} {
+		p := self(tc.args...)
+		p.Go = true
+		r, err := Start(t.Context(), p, strings.NewReader(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadAll(r)
+		if exit, ok := errors.AsType[*exec.ExitError](err); tc.want == nil && ok && exit.ExitCode() == 2 {
+			continue
+		}
+		if err != tc.want { //nolint:errorlint // the value itself, by contract
+			t.Errorf("%s: ReadAll = %#v, want %#v", name, err, tc.want)
+		}
+	}
+}
+
+// TestStart_WordsHeldOpen pins that a program which ended well did its work, whoever still holds its standard error.
+func TestStart_WordsHeldOpen(t *testing.T) {
+	t.Parallel()
+	p := self("leaves its words")
+	p.Go = true
+	r, err := Start(t.Context(), p, strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(r); err != nil {
+		t.Errorf("ReadAll = %v, want nil", err)
 	}
 }
 
@@ -206,8 +268,9 @@ func TestStart_Bounds(t *testing.T) {
 				t.Fatal(err)
 			}
 			began := time.Now()
-			if out, err := io.ReadAll(r); string(out) != "begun" || err == nil {
-				t.Errorf("ReadAll = %q, %v; want the program ended after it began", out, err)
+			out, err := io.ReadAll(r)
+			if string(out) != "begun" || err == nil || (err == seal.ErrTime) != (what == "time") { //nolint:errorlint // the value itself, by contract
+				t.Errorf("ReadAll = %q, %v; want the program ended for its %s after it began", out, err, what)
 			}
 			if took := time.Since(began); took > 30*time.Second {
 				t.Errorf("it went on for %v", took)
@@ -230,7 +293,8 @@ func TestBounds_Set(t *testing.T) {
 		for _, resource := range []int{syscall.RLIMIT_CPU, syscall.RLIMIT_DATA} {
 			var l syscall.Rlimit
 			lerr := prlimit(c.Process.Pid, resource, nil, &l)
-			if want := (syscall.Rlimit{Cur: step.want, Max: step.want}); err != nil || lerr != nil || l != want {
+			want := syscall.Rlimit{Cur: step.want, Max: step.want}
+			if err != nil || lerr != nil || l != want {
 				t.Errorf("set(%d) = %v; resource %d = %+v, %v; want %+v", step.set, err, resource, l, lerr, want)
 			}
 		}

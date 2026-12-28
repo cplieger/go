@@ -97,7 +97,7 @@ The examples on pkg.go.dev are runnable but for `ExampleCommand`, which reads a 
 - `Decompress(ctx, src, format, maxOut, maxDict, opts...)` returns the content of one compressed file as an `io.ReadCloser`.
 - `FormatOf(name)` returns a file name without its extension, and the `Format` the extension names.
 - `xz.Decoder()` and `Command(format, path, env)` are the options that read xz and zstd, and `rar.Reader()` the one that reads RAR.
-- `*LimitError` names the `Limits` field that was crossed. `ErrNotArchive` is input that holds no archive. `ErrSource` is a read of your own source that failed and `ErrProgram` a program that could not be started, so after these two the input may be fine.
+- `*LimitError` names the `Limits` field that was crossed. `ErrNotArchive` is input that holds no archive. `ErrSource` is a read of your own source that failed and `ErrProgram` a program that could not be started or was ended from outside, so after these two the input may be fine.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/unpack).
 
