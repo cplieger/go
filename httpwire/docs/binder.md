@@ -247,6 +247,58 @@ The offers say nothing about what the caller may do, which the document and the 
 
 A Go client reads them with `Offers.Read`, which answers the struct: `Held` is what an open offer has, and `Blocked` why one is not open. [`httpwiretest.Offers`](testing.md#offers) holds each blocked offer to what its call answers.
 
+## What a form learns before it is sent
+
+A save refuses what is wrong and names the field. Some rules hang on several fields at once, and a person wants to know them while they fill in the form: a choice that is closed because of another one, a number that is too large for the machine they chose. The save has to hold such a rule anyway, so one function of your app decides both.
+
+Set `Check` on the row of the save. `Derive` then makes a second row, `<Name>.check`: a `POST` at the row's path with `/check` behind it, for the same request and the same callers. It takes no key and no tag, asks for no fresh sign-in and saves nothing. The document names it at the save.
+
+```go
+func machineRule(f *httpwire.Findings, hosts map[string]Host, m Machine) {
+	if m.FullRights {
+		f.Close("access", "*", "full_rights_need_a_list")
+	}
+	if m.MemoryMB > hosts[m.Host].MemoryMB {
+		f.Refuse("memory_mb", "over_host", "memory_mb", "host")
+	}
+	if m.HomeNetwork {
+		f.Warn("reaches_home_network")
+	}
+}
+```
+
+The handler of the save runs the rule in its transaction and returns `Refusal`. The handler of the check, bound with `BindCheck`, runs it alone and returns `Answer`:
+
+```go
+found := httpwire.FindingsOf(ctx, stored, sent, func(f *httpwire.Findings, m Machine) { machineRule(f, hosts, m) })
+if err := found.Refusal(); err != nil { // the save, inside its transaction
+	return none, err
+}
+return found.Answer() // the check
+```
+
+- **The check finds the thing as the save does.** It asks whether this caller may change it and returns the same refusal when they may not. What belongs to no field, such as "no more than 20 machines", both handlers return before the rule runs.
+- **The rule asks nobody.** It gets what it needs, and a check stays quick. Whether another service answers is a call of its own.
+- `Close` closes one value of a field, or one entry of a list. Where it was sent, the field is refused with the same code. Close only what this caller could choose from, because the answer names it.
+- `Refuse` refuses what stands in a field, and `Warn` stops nobody. The codes of the first two are codes of the row, those of `Warn` stand in the row's `Warns`.
+
+### What was wrong before a rule came
+
+A rule that is new after an update must not stop a person from changing something else. So a finding says what it rests on, with its last arguments. In the example `over_host` rests on `memory_mb` and `host`. When neither has changed since the thing was stored (`stored`, nil for something new), the finding was there before and only warns.
+
+A finding that names nothing always stands. `full_rights_need_a_list` above names nothing on purpose: a machine that may reach everything must not get full rights, whoever chose that before. So a word that is forgotten asks a person to repair something first, and lets nothing dangerous pass. `httpwiretest.Rule` finds a finding that rests on more than it names.
+
+- A list counts as one value. Whoever adds an entry or moves one has changed the list.
+- A limit that stored data may break belongs into the rule and not into the type, because the types are held before the rule runs.
+
+### What a check answers
+
+`Checked` holds each field by the path a refused save names it with. The save would refuse exactly where a field has a `code`. `closed` says only what cannot be chosen now. A warning can name its field, for a finding that was there before.
+
+What the types refuse, such as a field that is missing, stands there as well. The rule runs all the same. It gets a field with a fault as if it were empty, and what it says of such a field is dropped, so it has to bear empty fields. A body that is no object, or holds a member the row does not take, is refused as the save refuses it.
+
+A rule that names a field the body does not have, or a code the row does not list, fails the request, and the log names it. Otherwise the form would stay open for a save that is refused.
+
 ## Person-only actions
 
 A row names its own person-only actions in `PersonActions`, each in the code grammar and at most 64 bytes, since the name travels as `person_required`'s reason. `Derive` refuses a name listed twice on one row, any `PersonActions` on a `Public` row or a GET row, which decides no person-only action, and any on a `Keyed` row that is not `PersonOnly`, since a kept answer must not depend on a decision taken inside the run. A `PersonOnly` row refuses every API key whatever its scopes, and every name it lists is the whole row's: after admission the binder asks the guard's `PersonGuard.Person(ctx, action)` for each in order until the first refusal, which is answered before the handler runs. On any other row an action, such as archiving an account, is checked by the code that knows the stored value: it calls `RequirePerson(ctx, action)` with a name the row lists, before the effect it guards. Any principal but a session then gets `person_required`, with the action as its reason, and a session gets what the guard's `PersonGuard.Person(ctx, action)` answers, nil or its step-up refusal; a name the row does not list, a `Person` error with no non-nil first `*Error`, and a `Person` answer off the row's union or holding a code only the binder answers other than `internal_error`, such as `wire_mismatch`, answer `internal_error`, logged. Before a `PersonOnly` row's handler the writer then replaces it ([Answers and errors](#answers-and-errors)). When `Person` returns a refusal the binder issued for this request, such as one `RequirePerson` answered for another action, the binder copies the saved answer and keeps whether the guard decided it, whatever the guard set on the refusal since. That copy shares the saved answer's `Detail`. `RequirePerson` says what its context must hold. The handler returns or writes the refusal as [Answers and errors](#answers-and-errors) says for a refusal the binder issued, and the guard's `RefusalAuditor` gets a copy of its own ([Refusals the guard did not decide](#refusals-the-guard-did-not-decide)). A `PersonOnly` row's refusal reaches the writer before the slot, so a code without `PreLookup` answers a failure there, a delegated issued one included ([Answers and errors](#answers-and-errors)). A row listing any action holds `person_required` and the guard's recent-auth codes in its union. `PersonOnlyDescription` is one sentence a generated document writes beside each person-only action.

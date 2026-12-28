@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A form can learn what is wrong before it is sent
+
+Nothing changes for an API that does not use it. `Endpoint.Check` and `Warns`, `BindCheck`, `FindingsOf`, `Findings` and `Checked` are new, and so are `httpwiretest.Rule` and `httpwiretest.Check` ([What a form learns before it is sent](binder.md#what-a-form-learns-before-it-is-sent)). Generate with the wiregen version that names them.
+
 ## A client sends a save again by itself after a lost answer
 
 A connection that breaks before the answer to a save arrives leaves the page asking whether it was saved. Clients now send such a save again on their own ([Sending a write again](concepts/resend.md)), and the server does it once.
