@@ -1,0 +1,124 @@
+# Settings over the API
+
+The package `settingsapi` gives the settings of your app its calls: read a section, save it, ask what a save would refuse, the history, a file to take away and a file to bring in. The values lie in [sqlitestore/settings](../../sqlitestore/settings), and the calls are rows of your [httpwire](../../httpwire) table.
+
+## What a person does
+
+Somebody opens "Mail", changes the port and saves. It is saved, or the port is marked with the reason. When somebody else has saved "Mail" since they opened it, they are told and lose nothing they typed. The password shows as "is set", never as text. A program does the same with the same calls.
+
+## Describe a section
+
+A section is a struct of your app. Its secrets stand in a struct of their own, one `httpwire.Secret` for each, by the names that the section of the store gives them.
+
+```go
+type Mail struct {
+	Host Host `json:"host"`
+	Port Port `json:"port"`
+	User Name `json:"user"`
+}
+
+type MailSecrets struct {
+	Password httpwire.Secret `json:"password,omitzero"`
+}
+
+mail := &settings.Section[Mail]{
+	Name:    "mail",
+	Default: func() Mail { return Mail{Port: 25} },
+	Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port", "user"}}},
+}
+set, err := settings.New("notes", sealer, mail, scan)
+
+adapter, err := settingsapi.Adapter(settingsapi.Set{
+	Name: "settings", Settings: set,
+	File: func() (*sqlitestore.DB, error) { return files.DB("app") },
+	Read: readAccess, Save: saveAccess,
+	Who:  func(ctx context.Context) string { return account.Name(ctx) },
+	Rows: []settingsapi.Row{
+		&settingsapi.Section[Mail, MailSecrets]{Section: mail, Title: "Mail"},
+		&settingsapi.Section[Scan, settingsapi.NoSecrets]{Section: scan, Title: "Scan"},
+	},
+})
+```
+
+List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` with `wiregen.StringEnum`, so that your document names its three words.
+
+Every field of a section is sent with each save, so leave `omitempty` out. A field that is sent as empty is empty then.
+
+## The calls
+
+| Call | Address | What it does |
+| --- | --- | --- |
+| `settings.mail.get` | `GET /settings/mail` | The section, its tag, and how each secret is |
+| `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
+| `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
+| `settings.sections` | `GET /settings/sections` | Every section without its values: never saved, no longer valid, a secret is missing |
+| `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
+| `settings.export` | `GET /settings/export` | One JSON file with every section and the tables that belong to them. No secret |
+| `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
+| `settings.all` | `GET /settings/all` | Every section with its values. Only with a `settingsapi.All` among the rows |
+
+A section looks like this, and a save sends the same `value`:
+
+```json
+{
+  "value": { "host": "mail.example.org", "port": 25, "user": "ada" },
+  "tag": "K3JQ7WZ2M5T8R4X6N9P1C0VBAD",
+  "secrets": { "password": "usable" },
+  "saved": { "at": "2026-12-28T05:12:09Z", "by": "ada" }
+}
+```
+
+```json
+{
+  "value": { "host": "mail.example.org", "port": 587, "user": "ada" },
+  "secrets": { "password": "a new one" }
+}
+```
+
+- **A secret** is `not_set`, `usable` or `again`, which means that a person has to type it again. One that is left out of a save, or empty, stays. `"clear": ["password"]` removes it.
+- **The tag** goes into `If-Match`. A save under an old one answers `stale_version` and changes nothing. There is a tag before the first save too, so two people who both save for the first time do not write over each other.
+- **A repeat** after a broken connection is known. It saves nothing and answers the section as it is now.
+- **`offered`** is what a backup or a file says of a section that belongs to this installation, such as its address. It has no effect until a person saves it.
+- **`invalid`** names what a newer version no longer takes of what is stored.
+- **A field that is refused** begins with `value` or `secrets`, in the save as in the check.
+
+## Rules that need more than the section
+
+The section's own `Check` sees its values. `Rule` sees the rest: another section, the rows of your app, whether a secret is there.
+
+```go
+Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, was *Mail, now Mail) error {
+	if now.User != "" && f.Secret("password") == settings.NotSet {
+		f.RefuseSecret("password", "mail_no_password", "user")
+	}
+	return nil
+},
+```
+
+It runs in the save, in the check and in an import, so all three say the same. It reads and changes nothing. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
+
+The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else.
+
+`Saved` writes what has to be saved in the same step, and gets the fields that are new. Its error takes the whole save back. What has to happen afterwards, such as starting a source anew, hears of it by `DB.OnSaved` with the name `settings.mail`.
+
+## Who may do what
+
+`Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right.
+
+The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. The list of the sections and the history leave out what the caller may not read.
+
+Settings that ask for more than a right, such as a fresh sign-in, belong in a set of their own over a file of their own. `Adapter` takes several sets.
+
+## A file of settings
+
+The file has every section and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
+
+An import replaces what is there and asks for no tag. It is held to the same rules as a save, and a field that is refused is named by its section, such as `mail.port`. The answer says which sections were taken, which belong to this installation and were kept, and which secrets a person has to type.
+
+## Calls of your own
+
+- `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
+- **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing.
+- `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
+
+A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

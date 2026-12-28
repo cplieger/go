@@ -1,0 +1,362 @@
+package settingsapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire"
+)
+
+// Section gives one section its calls: <set>.<section>.get, .save and
+// .save.check. T is what the section holds, S what it takes of secrets, a
+// struct with one [httpwire.Secret] for each by the secret's name, or
+// [NoSecrets].
+type Section[T, S any] struct {
+	// Section is the store's, with its own Check and its secrets.
+	Section *settings.Section[T]
+	// Rule judges what the section's own Check cannot see: another section, the
+	// app's rows, whether a secret is there. It reads through q, in the save, in
+	// the check and in an import alike, and changes nothing. was is the section
+	// from before, nil when nobody has saved it: q holds the new one already in a
+	// save, so compare with was. An error is answered by the section's Codes and
+	// Owners.
+	Rule func(ctx context.Context, q sqlitestore.Queryer, f *Findings, was *T, now T) error
+	// Saved writes what has to be saved in the same step. st.Changed names the
+	// fields that are new. Its error takes the whole save back. What can be
+	// refused at a field belongs into Rule, since the check does not run Saved.
+	Saved func(ctx context.Context, tx *sqlitestore.Tx, st settings.Stored[T]) error
+	// Title is what a person calls the section, "Mail", for the document.
+	Title string
+	// ReadRight and SaveRight are the rights this section asks for in place of
+	// the set's, as [httpwire.Access.Scope] names them. The set then needs May.
+	ReadRight, SaveRight string
+	// Codes are what Rule and Saved answer with, those of a field among them.
+	Codes []errcode.Code
+	// Warns are the codes Rule warns with.
+	Warns []errcode.Code
+	// Owners answer the errors of Rule and Saved.
+	Owners []*httpwire.Owner
+}
+
+// Row is a [Section] or an [All].
+type Row interface {
+	build(s *Set) (part, error)
+}
+
+// part is what a Row gives a set.
+type part struct {
+	endpoints []httpwire.Endpoint
+	bindings  []httpwire.Binding
+	section   *sectionPart // nil on an All
+	fits      func() error // asked once all sections are known
+}
+
+// sectionPart is a section for the calls over all of them.
+type sectionPart struct {
+	state     func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error)
+	view      func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
+	before    func(ctx context.Context, q sqlitestore.Queryer) (any, error)
+	imported  func(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string) error
+	viewType  reflect.Type
+	name      string
+	readRight string
+	saveRight string
+	codes     []errcode.Code
+	owners    []*httpwire.Owner
+}
+
+// reserved are the names of the calls over all sections, which no section takes.
+var reserved = []string{"sections", "changes", "export", "import", "all"}
+
+func (s *Section[T, S]) build(set *Set) (part, error) {
+	if s.Section == nil {
+		return part{}, errors.New("a Section names no section of the store")
+	}
+	name := s.Section.Name
+	if slices.Contains(reserved, name) {
+		return part{}, fmt.Errorf("a section cannot be named %q, which is a call over all sections", name)
+	}
+	if err := secretsFit[S](s.Section.Secrets); err != nil {
+		return part{}, fmt.Errorf("section %q: %w", name, err)
+	}
+	read, err1 := set.asks(set.Read, s.ReadRight)
+	save, err2 := set.asks(set.Save, s.SaveRight)
+	if err := errors.Join(err1, err2); err != nil {
+		return part{}, fmt.Errorf("section %q: %w", name, err)
+	}
+	title := s.Title
+	if title == "" {
+		title = name
+	}
+	row, path := set.Name+"."+name, "/"+set.Name+"/"+name
+	owners := append([]*httpwire.Owner{Owner(), storewire.Owner()}, s.Owners...)
+	codes := append([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, s.Codes...)
+	return part{
+		endpoints: []httpwire.Endpoint{
+			{
+				Name: row + ".get", Method: http.MethodGet, Path: path, Access: read, Adapter: adapterName, Owners: owners[:2],
+				Summary:     "Read the settings " + title,
+				Description: "Answers the section as it is, with the tag for its next save. Of each secret it says how it is, never what it is.",
+				Response:    reflect.TypeFor[View[T]](),
+			},
+			{
+				Name: row + ".save", Method: http.MethodPut, Path: path, Access: save, Adapter: adapterName, Owners: owners, IfMatch: true,
+				Summary:     "Save the settings " + title,
+				Description: "Saves the section whole and answers it as it is then. A secret that is left out or empty stays, and clear removes one.",
+				Request:     reflect.TypeFor[Save[T, S]](), Response: reflect.TypeFor[View[T]](),
+				Codes: codes, Check: true, Warns: s.Warns,
+			},
+		},
+		bindings: []httpwire.Binding{
+			httpwire.Bind(row+".get", func(ctx context.Context, _ httpwire.NoParts) (v View[T], err error) {
+				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+					v, err = viewed(s.Section.Get(ctx, tx))
+					return err
+				})
+				return v, err
+			}),
+			httpwire.Bind(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (v View[T], err error) {
+				err = set.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+					v, err = viewed(s.put(ctx, tx, set.Who(ctx), c.Body, c.IfMatch))
+					return err
+				})
+				return v, err
+			}),
+			httpwire.BindCheck(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (out httpwire.Checked, err error) {
+				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+					out, err = s.check(ctx, tx, c.Body)
+					return err
+				})
+				return out, err
+			}),
+		},
+		section: &sectionPart{
+			name: name, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
+				st, err := s.Section.Get(ctx, q)
+				return stateOf(name, title, st), err
+			},
+			view: func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error) {
+				st, err := s.Section.Get(ctx, q)
+				return reflect.ValueOf(ViewOf(st)), err
+			},
+			before:   func(ctx context.Context, q sqlitestore.Queryer) (any, error) { return s.Section.Get(ctx, q) },
+			imported: s.imported,
+		},
+	}, nil
+}
+
+func viewed[T any](st settings.Stored[T], err error) (View[T], error) { return ViewOf(st), err } //nolint:gocritic // the store gives it by value
+
+// put saves body in tx. A repeat of a save that has landed changes nothing.
+func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string, body Save[T, S], tag string) (settings.Stored[T], error) {
+	old, err := s.Section.Get(ctx, tx)
+	if err != nil {
+		return old, err
+	}
+	in := s.input(ctx, body, tag)
+	st, err := s.Section.Set(ctx, tx, who, in)
+	bad, isBad := errors.AsType[errcode.FieldErrors](err)
+	if err != nil && !isBad || st.Repeated {
+		return st, err
+	}
+	// Rule has its say beside the store, as in the check, so that a person reads
+	// everything at once.
+	f, err := s.judge(ctx, body, &old, after(old.Secrets, in.Secrets, sentSecrets(body.Secrets)), func(f *Findings) error {
+		f.store(bad)
+		return s.rule(ctx, tx, f, &old, body.Value)
+	})
+	if err != nil {
+		return old, err
+	}
+	if e := f.Refusal(); e != nil {
+		return old, e
+	}
+	if isBad {
+		return old, bad
+	}
+	if s.Saved != nil {
+		err = s.Saved(ctx, tx, st)
+	}
+	return st, err
+}
+
+// check says what put would refuse. The store looks at the section when all its
+// fields are there and of their types, the Rule before that too.
+func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S]) (httpwire.Checked, error) {
+	old, err := s.Section.Get(ctx, q)
+	if err != nil {
+		return httpwire.Checked{}, err
+	}
+	in := s.input(ctx, body, "")
+	f, err := s.judge(ctx, body, &old, after(old.Secrets, in.Secrets, sentSecrets(body.Secrets)), func(f *Findings) error {
+		if !f.of.Unfinished() {
+			_, _, e := s.Section.Try(ctx, q, in)
+			bad, isBad := errors.AsType[errcode.FieldErrors](e)
+			f.store(bad)
+			if e != nil && !isBad {
+				return e
+			}
+		}
+		return s.rule(ctx, q, f, &old, body.Value)
+	})
+	if err != nil {
+		return httpwire.Checked{}, err
+	}
+	return f.Answer()
+}
+
+// imported judges the section after an import, with before as it was, and saves
+// what follows from it.
+func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string) error {
+	old, _ := before.(settings.Stored[T])
+	st, err := s.Section.Get(ctx, tx)
+	if err != nil {
+		return err
+	}
+	body := Save[T, S]{Value: st.Value}
+	f, err := s.judge(ctx, body, &old, st.Secrets, func(f *Findings) error {
+		f.quiet = true
+		return s.rule(ctx, tx, f, &old, st.Value)
+	})
+	if err != nil {
+		return err
+	}
+	if err := f.Refusal(); err != nil {
+		return inFile(s.Section.Name, err)
+	}
+	if st.Changed = changed; s.Saved == nil || len(changed) == 0 {
+		return nil
+	}
+	return s.Saved(ctx, tx, st)
+}
+
+// judge collects what stands against body, with secrets as they are after it.
+func (s *Section[T, S]) judge(ctx context.Context, body Save[T, S], old *settings.Stored[T], secrets map[string]settings.SecretState, say func(*Findings) error) (*httpwire.Findings, error) {
+	var stored *Save[T, S]
+	if !old.At.IsZero() {
+		stored = &Save[T, S]{Value: old.Value}
+	}
+	var err error
+	of := httpwire.FindingsOf(ctx, stored, body, func(of *httpwire.Findings, _ Save[T, S]) {
+		f := &Findings{of: of, secrets: secrets}
+		f.cleared(body.Clear, sentSecrets(body.Secrets))
+		err = say(f)
+	})
+	return of, err
+}
+
+func (s *Section[T, S]) rule(ctx context.Context, q sqlitestore.Queryer, f *Findings, old *settings.Stored[T], now T) error {
+	if s.Rule == nil {
+		return nil
+	}
+	var was *T
+	if !old.At.IsZero() {
+		was = &old.Value
+	}
+	return s.Rule(ctx, q, f, was, now)
+}
+
+// input is body for the store. A name in Clear that the section does not know
+// is refused at its place, so the store does not hear of it.
+func (s *Section[T, S]) input(ctx context.Context, body Save[T, S], tag string) settings.Input[T] {
+	in := body.Input(ctx, tag)
+	for name := range in.Secrets {
+		if !slices.ContainsFunc(s.Section.Secrets, func(x settings.Secret) bool { return x.Name == name }) {
+			delete(in.Secrets, name)
+		}
+	}
+	return in
+}
+
+// after is how the secrets are after a save that changes those of in, of which
+// it sends a new text for sent.
+func after(stored map[string]settings.SecretState, in map[string]settings.SecretChange, sent []string) map[string]settings.SecretState {
+	out := map[string]settings.SecretState{}
+	for name, state := range stored {
+		if _, changes := in[name]; changes {
+			state = settings.NotSet
+		}
+		if slices.Contains(sent, name) {
+			state = settings.Usable
+		}
+		out[name] = state
+	}
+	return out
+}
+
+// sentSecrets are the names of the secrets that s holds a text for.
+func sentSecrets[S any](s S) (names []string) {
+	v := reflect.ValueOf(s)
+	for i := range v.NumField() {
+		if secretText(v.Field(i)) != "" {
+			names = append(names, memberName(v.Type().Field(i)))
+		}
+	}
+	return names
+}
+
+// secretsFit reports what keeps S from being the secrets of a section.
+func secretsFit[S any](secrets []settings.Secret) error {
+	t := reflect.TypeFor[S]()
+	if t.Kind() != reflect.Struct {
+		return fmt.Errorf("%v is no struct of secrets; a section with none takes NoSecrets", t)
+	}
+	var has []string
+	for f := range t.Fields() {
+		if !f.IsExported() || !httpwire.IsSecret(f.Type) {
+			return fmt.Errorf("%v.%s is no httpwire.Secret", t, f.Name)
+		}
+		has = append(has, memberName(f))
+	}
+	want := make([]string, len(secrets))
+	for i, x := range secrets {
+		want[i] = x.Name
+	}
+	slices.Sort(has)
+	slices.Sort(want)
+	if !slices.Equal(has, want) {
+		return fmt.Errorf("%v has the secrets %q and the section %q", t, has, want)
+	}
+	return nil
+}
+
+func memberName(f reflect.StructField) string {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if name == "" {
+		return f.Name
+	}
+	return name
+}
+
+func cutSecret(path string) (name string, is bool) { return strings.CutPrefix(path, secretsMember+".") }
+
+func entry(list string, i int) string { return list + "[" + strconv.Itoa(i) + "]" }
+
+// inFile is err, a refusal of a section's body, with the paths of a file of
+// settings, which begin with the section's name.
+func inFile(section string, err error) error {
+	e, is := errors.AsType[*httpwire.Error](err)
+	if !is {
+		return err
+	}
+	fields := slices.Clone(e.Fields)
+	for i, f := range fields {
+		if at, in := strings.CutPrefix(f.Path, valueMember); in {
+			fields[i].Path = settings.Join(section, strings.TrimPrefix(at, "."))
+		} else {
+			fields[i].Path = section + "." + f.Path
+		}
+	}
+	return &httpwire.Error{Code: e.Code, Message: e.Message, Fields: fields}
+}

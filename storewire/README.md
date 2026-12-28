@@ -62,6 +62,10 @@ Outside a request with a key `Keep` does nothing, so a job or a command of your 
 
 An app with several files puts `Part` into each one whose saves such calls make. The function you give to `Answers` gets the name of the call and returns its file at once, or an error while the file is not open.
 
+## Settings
+
+The package [`settingsapi`](docs/settings.md) gives the settings of your app their calls: read a section and save it, ask what a save would refuse, the history, a file to take away and a file to bring in. You describe each section and the rules for it.
+
 ## API
 
 - `Part` is the table of kept answers, for the parts of your file.
