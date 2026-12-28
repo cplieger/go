@@ -42,7 +42,7 @@ func TestRuleHoldsAFindingToWhatItRestsOn(t *testing.T) {
 		"nothing named":          {nil, nil, ""},
 		"the host is left out":   {[]string{"memory"}, nil, `over_host at memory rests on ["memory"] and hangs on host too`},
 		"the memory is left out": {[]string{"host"}, nil, `over_host at memory rests on ["host"] and hangs on memory too`},
-		"the right is left out":  {nil, []string{"access"}, `needs_a_list at access rests on ["access"] and hangs on root too`},
+		"the right is left out":  {nil, []string{"access"}, `needs_a_list at access, closing "*", rests on ["access"] and hangs on root too`},
 	} {
 		for _, was := range []*box{nil, &stored} {
 			r := record(t, func(tb testing.TB) { httpwiretest.Rule(tb, was, sent, boxRule(tc.over, tc.root)) })
@@ -90,11 +90,12 @@ func TestCheckHoldsTheCheckToItsSave(t *testing.T) {
 		check      func(*httpwire.Findings, box)
 		body, want string
 	}{
-		"both refuse":        {rule, `{"host":"small","memory":8}`, ""},
-		"both let it pass":   {rule, `{"host":"big","memory":8}`, ""},
-		"both miss a field":  {rule, `{"host":"small"}`, ""},
-		"both cannot read":   {rule, `[]`, ""},
-		"the check is blind": {nothing, `{"host":"small","memory":8}`, "want the same fields refused"},
+		"both refuse":                            {rule, `{"host":"small","memory":8}`, ""},
+		"both let it pass":                       {rule, `{"host":"big","memory":8}`, ""},
+		"both miss a field":                      {rule, `{"host":"small"}`, ""},
+		"a field is missing and a choice closed": {rule, `{"host":"small","access":["*"],"root":true}`, ""},
+		"both cannot read":                       {rule, `[]`, ""},
+		"the check is blind":                     {nothing, `{"host":"small","memory":8}`, "want the same fields refused"},
 	} {
 		api := boxes(t, rule, tc.check)
 		save := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/boxes/set", strings.NewReader(tc.body))
@@ -110,5 +111,38 @@ func TestCheckHoldsTheCheckToItsSave(t *testing.T) {
 	})
 	if !r.fatal || !r.failed("no row with a Check") {
 		t.Errorf("Check of another address: %q, want it refused", r.failures)
+	}
+}
+
+type (
+	size struct {
+		Memory int32 `json:"memory"`
+		Host   jobID `json:"host"`
+	}
+	nested struct {
+		size
+
+		Limits size `json:"limits"`
+	}
+)
+
+func TestRuleLooksIntoStructs(t *testing.T) {
+	sent := nested{size: size{8, "small"}, Limits: size{8, "small"}}
+	rule := func(inner, outer []string) func(*httpwire.Findings, nested) {
+		return func(f *httpwire.Findings, n nested) {
+			if n.Limits.Memory > 4 && n.Limits.Host == "small" {
+				f.Refuse("limits.memory", "over_host", inner...)
+			}
+			if n.Memory > 4 && n.Host == "small" {
+				f.Refuse("memory", "over_host", outer...)
+			}
+		}
+	}
+	both := []string{"limits.memory", "limits.host"}
+	if r := record(t, func(tb testing.TB) { httpwiretest.Rule(tb, nil, sent, rule(both, []string{"memory", "host"})) }); len(r.failures) != 0 {
+		t.Errorf("a rule that names all: %q", r.failures)
+	}
+	if r := record(t, func(tb testing.TB) { httpwiretest.Rule(tb, nil, sent, rule(both[:1], nil)) }); !r.failed("hangs on limits.host too") {
+		t.Errorf("a rule that leaves out a field of a struct: %q", r.failures)
 	}
 }

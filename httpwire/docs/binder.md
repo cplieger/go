@@ -278,9 +278,10 @@ return found.Answer() // the check
 ```
 
 - **The check finds the thing as the save does.** It asks whether this caller may change it and returns the same refusal when they may not. What belongs to no field, such as "no more than 20 machines", both handlers return before the rule runs.
+- **The check asks for no step-up.** Call `RequirePerson` in the save alone, after the thing is found.
 - **The rule asks nobody.** It gets what it needs, and a check stays quick. Whether another service answers is a call of its own.
 - `Close` closes one value of a field, or one entry of a list. Where it was sent, the field is refused with the same code. Close only what this caller could choose from, because the answer names it.
-- `Refuse` refuses what stands in a field, and `Warn` stops nobody. The codes of the first two are codes of the row, those of `Warn` stand in the row's `Warns`.
+- `Refuse` refuses what stands in a field, `RefuseRange` does so for a value outside of a limit and says the limit, and `Warn` stops nobody. The codes of `Close` and `Refuse` are codes of the row, those of `Warn` stand in the row's `Warns`.
 
 ### What was wrong before a rule came
 
@@ -288,16 +289,24 @@ A rule that is new after an update must not stop a person from changing somethin
 
 A finding that names nothing always stands. `full_rights_need_a_list` above names nothing on purpose: a machine that may reach everything must not get full rights, whoever chose that before. So a word that is forgotten asks a person to repair something first, and lets nothing dangerous pass. `httpwiretest.Rule` finds a finding that rests on more than it names.
 
-- A list counts as one value. Whoever adds an entry or moves one has changed the list.
+- A list counts as one value. Whoever adds an entry or moves one has changed the list. A list whose order does not count (`Set`) is refused as a whole, because httpwire sorts it.
 - A limit that stored data may break belongs into the rule and not into the type, because the types are held before the rule runs.
 
 ### What a check answers
 
 `Checked` holds each field by the path a refused save names it with. The save would refuse exactly where a field has a `code`. `closed` says only what cannot be chosen now. A warning can name its field, for a finding that was there before.
 
-What the types refuse, such as a field that is missing, stands there as well. The rule runs all the same. It gets a field with a fault as if it were empty, and what it says of such a field is dropped, so it has to bear empty fields. A body that is no object, or holds a member the row does not take, is refused as the save refuses it.
+What the types refuse, such as a field that is missing, stands there as well. The rule runs all the same. It gets a field with a fault as if it were empty, and what it says of such a field is dropped, so it has to bear empty fields. Which values are closed it still says, since a person wants to know that before they choose. A body that is no object, or holds a member the row does not take, is refused as the save refuses it.
 
 A rule that names a field the body does not have, or a code the row does not list, fails the request, and the log names it. Otherwise the form would stay open for a save that is refused.
+
+## A secret in a request
+
+Give a password or an API key in a `Request` the type `httpwire.Secret`. The handler gets it as a [`masked.Secret`](https://pkg.go.dev/github.com/cplieger/go/masked#Secret), which no log and no printer shows, and reads the text with `Reveal` where it sends or seals it. `Derive` refuses the type in every answer, event and error detail: answer whether one is stored, never what it is.
+
+It takes up to 4,096 bytes. For another limit embed it in a type of your own with a `Bytes` method. A form says with an empty secret, or without one, that the stored one stays. In a list of things that each have a secret, find the stored one by an id of the entry, never by its number: once the first entry is removed, the second has its number, and its key would go to the wrong address.
+
+In a rule of a form a secret counts as changed when one was sent. httpwire never compares it with the stored one, because the answer would tell whether a guess was right.
 
 ## Person-only actions
 

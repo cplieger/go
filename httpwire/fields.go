@@ -1143,7 +1143,7 @@ func answerProblems(t reflect.Type, v visits) []string {
 		// addressProblem covers, so the embedding check judges the selected
 		// writer alone.
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), badNameProblem(t, jsonshape.SideWrite), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), offerProblem(t), addressProblem(t),
+			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), badNameProblem(t, jsonshape.SideWrite), secretProblem(t), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), offerProblem(t), addressProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)

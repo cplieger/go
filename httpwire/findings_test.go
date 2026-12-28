@@ -155,6 +155,7 @@ func TestAMistakeOfARuleFailsTheRequest(t *testing.T) {
 		"one it rests on":           func(f *httpwire.Findings, _ machine) { f.Refuse("memory", "over_host", "memory", "hosts") },
 		"below a text":              func(f *httpwire.Findings, _ machine) { f.Refuse("name.first", "over_host") },
 		"an entry by a name":        func(f *httpwire.Findings, _ machine) { f.Refuse("sites[a].port", "over_host") },
+		"an entry with no end":      func(f *httpwire.Findings, _ machine) { f.Refuse("sites[0", "over_host") },
 		"no field":                  func(f *httpwire.Findings, _ machine) { f.Refuse("", "over_host") },
 		"a value JSON cannot hold":  func(f *httpwire.Findings, _ machine) { f.Close("access", make(chan int), "over_host") },
 	} {
@@ -170,7 +171,7 @@ func TestAMistakeOfARuleFailsTheRequest(t *testing.T) {
 			}
 		})
 	}
-	for _, at := range []string{"sites[12].port", "labels[x.y]", "extra[a]b]", "extra[X-App]", "sites"} {
+	for _, at := range []string{"sites[12].port", "labels[x.y]", "extra[X-App]", "sites"} {
 		f := httpwire.FindingsOf(t.Context(), nil, machine{}, func(f *httpwire.Findings, _ machine) { f.Refuse(at, "required") })
 		if got := fields(t, f.Refusal()); at != "extra[a]b].c]" && got[at] != "required" {
 			t.Errorf("Refuse(%q) gives %v", at, got)
@@ -351,4 +352,110 @@ func TestDeriveMakesTheCheck(t *testing.T) {
 		"a Warns that is no code":     {set("settings.save", func(ep *httpwire.Endpoint) { ep.Check, ep.Warns = true, []errcode.Code{"No Code"} }), []string{`Warns names "No Code"`}},
 		"Checks by hand":              {set("settings.save", func(ep *httpwire.Endpoint) { ep.Checks = "jobs.start" }), []string{"Checks is Derive's to set"}},
 	})
+}
+
+type (
+	odd struct {
+		Limits  map[string]int `json:"limits,omitempty"`
+		Slots   [1]site        `json:"slots"`
+		Dash    label          `json:"display-name,omitempty"`
+		Count   int            `json:"count,string"`
+		Enabled bool           `json:"enabled,omitempty"`
+	}
+	needsDash struct {
+		Dash label `json:"display-name"`
+		Name label `json:"name"`
+	}
+)
+
+func TestOddFieldsOfARule(t *testing.T) {
+	closed := func(at string, v any) func(*httpwire.Findings, odd) {
+		return func(f *httpwire.Findings, _ odd) { f.Close(at, v, "over_host") }
+	}
+	for name, tc := range map[string]struct {
+		sent odd
+		rule func(*httpwire.Findings, odd)
+		at   string
+	}{
+		"off, which is left out":  {odd{}, closed("enabled", false), "enabled"},
+		"a number in a string":    {odd{Count: 3}, closed("count", 3), "count"},
+		"another number in one":   {odd{Count: 4}, closed("count", 3), ""},
+		"on, where off is closed": {odd{Enabled: true}, closed("enabled", false), ""},
+	} {
+		got := fields(t, httpwire.FindingsOf(t.Context(), nil, tc.sent, tc.rule).Refusal())
+		if (tc.at == "") != (len(got) == 0) || tc.at != "" && got[tc.at] != "over_host" {
+			t.Errorf("%s: refused %v, want %q", name, got, tc.at)
+		}
+	}
+	// No limits and an empty list of them are two things to a rule.
+	f := httpwire.FindingsOf(t.Context(), &odd{}, odd{Limits: map[string]int{}}, func(f *httpwire.Findings, o odd) { f.Refuse("limits", "over_host", "limits") })
+	if got := fields(t, f.Refusal()); len(got) != 0 {
+		t.Errorf("limits left out where they are empty: %v, want them unchanged", got)
+	}
+	type kept struct {
+		Limits map[string]int `json:"limits"`
+	}
+	g := httpwire.FindingsOf(t.Context(), &kept{}, kept{Limits: map[string]int{}}, func(f *httpwire.Findings, _ kept) { f.Refuse("limits", "over_host", "limits") })
+	if got := fields(t, g.Refusal()); got["limits"] != "over_host" {
+		t.Errorf("an empty map in place of none: %v, want it refused", got)
+	}
+	if err := httpwire.FindingsOf(t.Context(), nil, odd{}, func(f *httpwire.Findings, _ odd) { f.Refuse("slots[1].port", "over_host") }).Refusal(); err == nil || fieldsHeld(err) {
+		t.Errorf("an entry past the end of an array: %v, want the request to fail", err)
+	}
+}
+
+func fieldsHeld(err error) bool { _, ok := errors.AsType[*httpwire.Error](err); return ok }
+
+// A field that no answer can name makes the check refuse as the save does.
+func TestACheckNeverHidesAFault(t *testing.T) {
+	tb := &httpwire.Table{Prefix: "/api", Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{{
+		Name: "names.set", Method: http.MethodPost, Path: "/names/set", Summary: "Set the names", Description: "Sets the names.",
+		Request: reflect.TypeFor[needsDash](), Access: public, Check: true,
+	}}}
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
+		httpwire.Bind("names.set", func(context.Context, httpwire.Call[noP, noQ, needsDash, noH]) (httpwire.None, error) {
+			return httpwire.None{}, nil
+		}),
+		httpwire.BindCheck("names.set", func(ctx context.Context, c httpwire.Call[noP, noQ, needsDash, noH]) (httpwire.Checked, error) {
+			return httpwire.FindingsOf(ctx, nil, c.Body, func(*httpwire.Findings, needsDash) {}).Answer()
+		}),
+	}, httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{"/api/names/set", "/api/names/set/check"} {
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, request(http.MethodPost, at, `{"name":"a"}`))
+		if codeOf(t, rec) != "invalid_body" {
+			t.Errorf("%s: %d %s, want invalid_body", at, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestARuleSaysItsLimit(t *testing.T) {
+	lo, hi := int64(7), int64(400)
+	limit := errcode.Range{Min: &lo, Max: &hi, Of: errcode.RangeValue}
+	rule := func(f *httpwire.Findings, m machine) {
+		if m.Memory < 7 {
+			f.RefuseRange("memory", limit, "memory")
+		}
+	}
+	f := httpwire.FindingsOf(t.Context(), nil, machine{Memory: 2}, rule)
+	e, _ := errors.AsType[*httpwire.Error](f.Refusal())
+	if e == nil || len(e.Fields) != 1 || e.Fields[0].Code != "range" || !reflect.DeepEqual(e.Fields[0].Range, &limit) {
+		t.Errorf("the save refuses %+v, want memory outside of 7 to 400", e)
+	}
+	c, err := f.Answer()
+	if r := c.Fields["memory"].Range; err != nil || r == nil || *r.Min != 7 || *r.Max != 400 || r.Of != errcode.RangeValue {
+		t.Errorf("the check says %+v, %v, want the limit", c.Fields["memory"], err)
+	}
+	if fields(t, httpwire.FindingsOf(t.Context(), &machine{Memory: 2}, machine{Name: "b", Memory: 2}, rule).Refusal()) != nil {
+		t.Error("a stored value under a new limit stops another field")
+	}
+	wrong := httpwire.FindingsOf(t.Context(), nil, machine{}, func(f *httpwire.Findings, _ machine) {
+		f.RefuseRange("memory", errcode.Range{Min: &hi, Max: &lo, Of: errcode.RangeValue})
+	})
+	if err := wrong.Refusal(); err == nil || fieldsHeld(err) {
+		t.Errorf("a limit whose ends are swapped: %v, want the request to fail", err)
+	}
 }

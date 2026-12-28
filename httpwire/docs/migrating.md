@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A secret in a request has a type of its own
+
+Nothing changes for an API that does not use it. Give a password or a key in a `Request` the type `httpwire.Secret` ([A secret in a request](binder.md#a-secret-in-a-request)): the handler then holds it as a `masked.Secret`, and `Derive` refuses it in an answer. The JSON a client sends stays the same.
+
 ## A form can learn what is wrong before it is sent
 
 Nothing changes for an API that does not use it. `Endpoint.Check` and `Warns`, `BindCheck`, `FindingsOf`, `Findings` and `Checked` are new, and so are `httpwiretest.Rule` and `httpwiretest.Check` ([What a form learns before it is sent](binder.md#what-a-form-learns-before-it-is-sent)). Generate with the wiregen version that names them.

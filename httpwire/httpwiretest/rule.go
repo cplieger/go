@@ -2,6 +2,7 @@ package httpwiretest
 
 import (
 	"cmp"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,66 +20,126 @@ import (
 )
 
 // Rule holds a rule of the app to what its findings say they rest on. It runs
-// rule on sent, and again with one field at a time as it is stored, or empty
-// for something new (stored nil). It fails t where a finding that names
+// rule on sent, and again with one field at a time as it is stored and as it
+// is when nobody has filled it in. It fails t where a finding that names
 // fields goes or comes with a field it does not name: such a finding would
 // pass as a mere warning after that field was changed. It runs rule with
 // every field empty as well, since a check does, so a rule that cannot bear
-// that panics here.
+// that panics here. stored is nil for something new.
 func Rule[T any](t testing.TB, stored *T, sent T, rule func(*httpwire.Findings, T)) {
 	t.Helper()
 	var none T
 	found(t, stored, none, rule)
-	from := &none
+	from := []reflect.Value{reflect.ValueOf(none)}
 	if stored != nil {
 		found(t, stored, *stored, rule)
-		from = stored
+		from = append(from, reflect.ValueOf(*stored))
 	}
 	base := found(t, stored, sent, rule)
-	v := reflect.ValueOf(&sent).Elem()
-	if v.Kind() != reflect.Struct {
-		return
-	}
-	for i := range v.NumField() {
-		f := v.Type().Field(i)
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		name = cmp.Or(name, f.Name)
-		was := reflect.ValueOf(from).Elem().Field(i)
-		if !f.IsExported() || name == "-" || reflect.DeepEqual(was.Interface(), v.Field(i).Interface()) {
-			continue
-		}
-		other := sent
-		reflect.ValueOf(&other).Elem().Field(i).Set(was)
-		now := found(t, stored, other, rule)
-		for key, restsOn := range merged(base, now) {
-			_, before := base[key]
-			_, after := now[key]
-			named := slices.ContainsFunc(restsOn, func(at string) bool {
-				return at == name || strings.HasPrefix(at, name+".") || strings.HasPrefix(at, name+"[")
-			})
-			if before != after && len(restsOn) > 0 && !named {
-				t.Errorf("httpwiretest: Rule: the finding %s rests on %q and hangs on %s too: name it, or name nothing", key, restsOn, name)
+	for _, f := range leaves(reflect.TypeFor[T](), "", nil) {
+		for _, v := range from {
+			other, changed := with(sent, f, v)
+			if !changed {
+				continue
+			}
+			for of, restsOn := range apart(base, found(t, stored, other, rule)) {
+				if len(restsOn) > 0 && !slices.ContainsFunc(restsOn, func(at string) bool { return meet(at, f.path) }) {
+					t.Errorf("httpwiretest: Rule: the finding %s rests on %q and hangs on %s too: name it, or name nothing", of, restsOn, f.path)
+				}
 			}
 		}
 	}
 }
 
-// found is what each finding of a rule rests on, by its code and field.
+// with is sent with the field f as v has it, and whether that changes it.
+func with[T any](sent T, f leaf, v reflect.Value) (other T, changed bool) {
+	was, there := fieldAt(v, f.index)
+	is, settable := fieldAt(reflect.ValueOf(&sent).Elem(), f.index)
+	if !there || !settable || reflect.DeepEqual(was.Interface(), is.Interface()) {
+		return sent, false
+	}
+	is.Set(was)
+	return sent, true
+}
+
+// leaf is a field of a rule's value by its path in the JSON: a member that is
+// no struct of its own, a list or a map as one.
+type leaf struct {
+	path  string
+	index []int
+}
+
+func leaves(t reflect.Type, under string, index []int) (all []leaf) {
+	if t.Kind() != reflect.Struct {
+		return nil
+	}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		at := append(slices.Clone(index), i)
+		path := cmp.Or(name, f.Name)
+		if under != "" {
+			path = under + "." + path
+		}
+		if f.Anonymous && name == "" {
+			path = under
+		}
+		var inner []leaf
+		if !reflect.PointerTo(f.Type).Implements(reflect.TypeFor[json.Unmarshaler]()) && !reflect.PointerTo(f.Type).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
+			inner = leaves(f.Type, path, at)
+		}
+		switch {
+		case name == "-" || !f.IsExported() && !f.Anonymous:
+		case len(inner) > 0:
+			all = append(all, inner...)
+		case f.IsExported():
+			all = append(all, leaf{path, at})
+		}
+	}
+	return all
+}
+
+func fieldAt(v reflect.Value, index []int) (reflect.Value, bool) {
+	for _, i := range index {
+		v = v.Field(i)
+	}
+	return v, v.CanInterface()
+}
+
+// meet reports whether one of two paths leads to the other.
+func meet(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	rest, ok := strings.CutPrefix(b, a)
+	return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
+}
+
+// apart is the findings that only one of a and b has.
+func apart(a, b map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for of, restsOn := range a {
+		if _, both := b[of]; !both {
+			out[of] = restsOn
+		}
+	}
+	for of, restsOn := range b {
+		if _, both := a[of]; !both {
+			out[of] = restsOn
+		}
+	}
+	return out
+}
+
+// found is what each finding of a rule rests on, by its code, its field and
+// the value it closes.
 func found[T any](t testing.TB, stored *T, sent T, rule func(*httpwire.Findings, T)) map[string][]string {
 	out := map[string][]string{}
 	httpwire.FindingsOf(t.Context(), stored, sent, func(f *httpwire.Findings, v T) {
 		rule(f, v)
-		wirelink.Findings(f, func(field string, code errcode.Code, restsOn []string) {
-			out[string(code)+" at "+field] = restsOn
-		})
+		wirelink.Findings(f, func(of string, restsOn []string) { out[of] = restsOn })
 	})
 	return out
-}
-
-func merged(a, b map[string][]string) map[string][]string {
-	all := maps.Clone(a)
-	maps.Copy(all, b)
-	return all
 }
 
 // Check sends save, a request to a row with a Check, to its check and then to
@@ -98,20 +159,41 @@ func Check(t testing.TB, api *httpwire.API, save *http.Request) {
 		return
 	}
 	ask := withBody(save, body)
-	ask.Method, ask.URL.Path, ask.URL.RawPath, ask.RequestURI = http.MethodPost, save.URL.Path+"/check", "", ""
+	ask.Method, ask.URL.Path, ask.RequestURI = http.MethodPost, save.URL.Path+"/check", ""
+	if save.URL.RawPath != "" {
+		ask.URL.RawPath = save.URL.RawPath + "/check"
+	}
 	ask.Header.Del("If-Match")
 	ask.Header.Del("Idempotency-Key")
 	said, did := httptest.NewRecorder(), httptest.NewRecorder()
 	api.ServeHTTP(said, ask)
 	api.ServeHTTP(did, withBody(save, body))
-	if said.Code != http.StatusOK && answerCode(said) == answerCode(did) {
+	refused := refusedBy(did)
+	if said.Code != http.StatusOK && answerCode(said) == answerCode(did) && maps.Equal(refusedBy(said), refused) {
 		return
 	}
 	shut, err := shutBy(said)
-	refused := refusedBy(did)
-	if err != nil || !maps.Equal(shut, refused) || len(shut) == 0 && did.Code >= http.StatusBadRequest {
+	if err != nil || !agree(shut, refused) || len(shut) == 0 && did.Code >= http.StatusBadRequest {
 		t.Errorf("httpwiretest: Check: the check answers %d %s, and the save %d %s, want the same fields refused", said.Code, clip(said.Body.Bytes()), did.Code, clip(did.Body.Bytes()))
 	}
+}
+
+// agree reports whether a check shuts what its save refused. A save stops at
+// what the types refuse, before its rule, so its check may then say more.
+func agree(shut, refused map[string]errcode.Code) bool {
+	stopped := false
+	for at, code := range refused {
+		if shut[at] != code {
+			return false
+		}
+		stopped = stopped || slices.Contains(typeCodes, code)
+	}
+	return stopped || len(shut) == len(refused)
+}
+
+var typeCodes = []errcode.Code{
+	errcode.FieldMalformed, errcode.FieldRequired, errcode.FieldEnum, errcode.FieldUnion,
+	errcode.FieldRange, errcode.FieldPattern, errcode.FieldDuplicate,
 }
 
 // shutBy is the code of each field that a check's answer refuses.

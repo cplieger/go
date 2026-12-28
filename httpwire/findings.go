@@ -85,6 +85,7 @@ type Findings struct {
 }
 
 type finding struct {
+	limit  *errcode.Range // what a FieldRange is outside of
 	at     string
 	code   errcode.Code
 	restOn []string
@@ -114,8 +115,8 @@ func FindingsOf[T any](ctx context.Context, stored *T, sent T, rule func(*Findin
 		}
 	}
 	var err error
-	if f.sent, err = written(sent); err == nil && stored != nil {
-		f.stored, err = written(*stored)
+	if f.sent, err = written(sent, sentSecrets); err == nil && stored != nil {
+		f.stored, err = written(*stored, storedSecrets)
 	}
 	if err != nil {
 		f.mistake("a value of a rule cannot be written as JSON", "error_type", errType(err))
@@ -125,10 +126,21 @@ func FindingsOf[T any](ctx context.Context, stored *T, sent T, rule func(*Findin
 	return f
 }
 
+// A secret counts as changed when one was sent.
+var (
+	sentSecrets = secretsAs(func(s secretText) string {
+		if s.IsZero() {
+			return jsonNull
+		}
+		return `"sent"`
+	})
+	storedSecrets = secretsAs(func(secretText) string { return jsonNull })
+)
+
 // written is v as the API writes it, read back as plain JSON.
-func written(v any) (any, error) {
+func written(v any, secrets jsonv2.Options) (any, error) {
 	var b bytes.Buffer
-	if err := jsonv2.MarshalWrite(&b, v, answerOptions); err != nil {
+	if err := jsonv2.MarshalWrite(&b, v, answerOptions, secrets); err != nil {
 		return nil, err
 	}
 	return plainJSON(b.Bytes())
@@ -156,7 +168,20 @@ func (f *Findings) mistake(msg string, args ...any) {
 // names nothing always stands, also when nobody has touched field.
 func (f *Findings) Refuse(field string, code errcode.Code, restsOn ...string) {
 	if f.takes(code, field, restsOn) {
-		f.found = append(f.found, finding{field, code, restsOn})
+		f.found = append(f.found, finding{at: field, code: code, restOn: restsOn})
+	}
+}
+
+// RefuseRange refuses what stands in field for being outside of limit, as a
+// type with a Range does. A limit that stored data may break belongs here,
+// since a type is held before the rule runs.
+func (f *Findings) RefuseRange(field string, limit errcode.Range, restsOn ...string) {
+	switch {
+	case !f.takes(errcode.FieldRange, field, restsOn):
+	case !limit.Valid():
+		f.mistake("it refuses with a limit that no answer can carry", "field", shape(field))
+	default:
+		f.found = append(f.found, finding{limit: &limit, at: field, code: errcode.FieldRange, restOn: restsOn})
 	}
 }
 
@@ -168,18 +193,19 @@ func (f *Findings) Close(field string, value any, code errcode.Code, restsOn ...
 	if !f.takes(code, field, restsOn) {
 		return
 	}
-	b, err := jsonv2.Marshal(value, answerOptions)
+	at, _ := placeIn(f.types[0], stepsOf(field))
+	b, shut, err := at.asSent(value)
+	sent := valueAt(f.sent, stepsOf(field))
+	if err == nil && sent == nil {
+		// A member that is left out where it is empty has its empty value.
+		_, sent, err = at.asSent(reflect.Zero(at.t).Interface())
+	}
 	if err != nil {
-		f.mistake("a closed value cannot be written as JSON", "field", field, "error_type", errType(err))
+		f.mistake("a closed value cannot be written as JSON", "field", shape(field), "error_type", errType(err))
 		return
 	}
-	of := finding{field, code, restsOn}
+	of := finding{at: field, code: code, restOn: restsOn}
 	f.closed = append(f.closed, closing{b, of})
-	shut, err := plainJSON(b)
-	if err != nil {
-		return // Marshal wrote it
-	}
-	sent := valueAt(f.sent, stepsOf(field))
 	entries, isList := sent.([]any)
 	if reflect.DeepEqual(sent, shut) || isList && slices.ContainsFunc(entries, func(e any) bool { return reflect.DeepEqual(e, shut) }) {
 		f.found = append(f.found, of)
@@ -190,7 +216,7 @@ func (f *Findings) Close(field string, value any, code errcode.Code, restsOn ...
 // Warns.
 func (f *Findings) Warn(code errcode.Code) {
 	if f.ep != nil && !slices.Contains(f.ep.Warns, code) {
-		f.mistake("it warns with a code outside the row's Warns", "code", string(code))
+		f.mistake("it warns with a code outside the row's Warns", "code_bytes", len(code))
 		return
 	}
 	f.warns = append(f.warns, code)
@@ -201,16 +227,37 @@ func (f *Findings) Warn(code errcode.Code) {
 // left out would show an open form for a save that is refused.
 func (f *Findings) takes(code errcode.Code, field string, restsOn []string) bool {
 	if f.ep != nil && !slices.Contains(fieldCodes, code) && !slices.Contains(ownCodes(f.ep), code) {
-		f.mistake("it refuses with a code that is none of the row's own", "code", string(code), "field", field)
+		f.mistake("it refuses with a code that is none of the row's own", "field", shape(field))
 		return false
 	}
 	for _, at := range append([]string{field}, restsOn...) {
-		if slices.ContainsFunc(f.types, func(t reflect.Type) bool { return !hasField(t, stepsOf(at)) }) {
-			f.mistake("it names a field the body does not have", "code", string(code), "field", at)
+		valid := errcode.Field{Path: at, Code: errcode.FieldRequired}.Valid()
+		if !valid || slices.ContainsFunc(f.types, func(t reflect.Type) bool { _, ok := placeIn(t, stepsOf(at)); return !ok }) {
+			f.mistake("it names a field the body does not have", "field", shape(at))
 			return false
 		}
 	}
 	return true
+}
+
+// shape is path for a log line: a key of a map is the sender's own text, which
+// may be a secret in the wrong place, so its entry has no name.
+func shape(path string) string {
+	var b strings.Builder
+	for _, s := range stepsOf(path) {
+		_, err := strconv.Atoi(s.name)
+		switch {
+		case s.entry && err == nil:
+			b.WriteString("[" + s.name + "]")
+		case s.entry:
+			b.WriteString("[]")
+		case b.Len() > 0:
+			b.WriteString("." + s.name)
+		default:
+			b.WriteString(s.name)
+		}
+	}
+	return b.String()
 }
 
 // fieldCodes are the codes of a field that errcode gives every app.
@@ -251,26 +298,39 @@ func within(at, outer string) bool {
 	return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
 }
 
-// before reports whether nothing of rests on has changed.
+// before reports whether nothing of rests on has changed. A list counts as
+// one value, so what rests on an entry rests on its list.
 func (f *Findings) before(of finding) bool {
 	return !f.isNew && len(of.restOn) > 0 && !slices.ContainsFunc(of.restOn, func(at string) bool {
-		was, is := valueAt(f.stored, stepsOf(at)), valueAt(f.sent, stepsOf(at))
-		return !reflect.DeepEqual(was, is) && (!hollow(was) || !hollow(is))
+		steps := stepsOf(at)
+		if i := slices.IndexFunc(steps, func(s step) bool { return s.entry }); i >= 0 {
+			steps = steps[:i]
+		}
+		return !reflect.DeepEqual(filled(valueAt(f.stored, steps)), filled(valueAt(f.sent, steps)))
 	})
 }
 
-// hollow reports whether v is a list or an object with nothing in it, or
-// null, which Go writes for one that was never made.
-func hollow(v any) bool {
+// filled is v with each empty list as null, which Go writes for one that was
+// never made.
+func filled(v any) any {
 	switch v := v.(type) {
-	case nil:
-		return true
 	case []any:
-		return len(v) == 0
+		if len(v) == 0 {
+			return nil
+		}
+		out := make([]any, len(v))
+		for i := range v {
+			out[i] = filled(v[i])
+		}
+		return out
 	case map[string]any:
-		return len(v) == 0
+		out := make(map[string]any, len(v))
+		for name := range v {
+			out[name] = filled(v[name])
+		}
+		return out
 	}
-	return false
+	return v
 }
 
 var errRule = errors.New("httpwire: a rule of the app made a mistake, as logged before this")
@@ -287,7 +347,7 @@ func (f *Findings) Refusal() error {
 	}
 	e := &Error{Code: CodeInvalidBody, Message: "the request breaks a rule of this app"}
 	for _, of := range stand {
-		e.Fields = append(e.Fields, errcode.Field{Path: of.at, Code: of.code})
+		e.Fields = append(e.Fields, errcode.Field{Path: of.at, Code: of.code, Range: of.limit})
 	}
 	return e
 }
@@ -300,16 +360,13 @@ func (f *Findings) Answer() (Checked, error) {
 	stand, warn := f.judged()
 	out := Checked{Fields: map[string]CheckedField{}, Warnings: append([]CheckedWarning{}, warn...)}
 	for _, of := range stand {
-		out.Fields[of.at] = CheckedField{Code: of.code}
+		out.Fields[of.at] = checkedField(of.code, of.limit)
 	}
 	for _, x := range f.faults {
-		c := CheckedField{Code: x.Code}
-		if x.Range != nil {
-			c.Range = &CheckedRange{Min: x.Range.Min, Max: x.Range.Max, Of: x.Range.Of}
-		}
-		out.Fields[x.Path] = c
+		out.Fields[x.Path] = checkedField(x.Code, x.Range)
 	}
 	for _, c := range f.closed {
+		// What is closed is said also of a field that is still empty.
 		if f.faulty(finding{restOn: c.restOn}) {
 			continue
 		}
@@ -318,6 +375,14 @@ func (f *Findings) Answer() (Checked, error) {
 		out.Fields[c.at] = at
 	}
 	return out, nil
+}
+
+func checkedField(code errcode.Code, limit *errcode.Range) CheckedField {
+	c := CheckedField{Code: code}
+	if limit != nil {
+		c.Range = &CheckedRange{Min: limit.Min, Max: limit.Max, Of: limit.Of}
+	}
+	return c
 }
 
 // step is one step of a field's path: a member, or an entry of a list or a
@@ -358,30 +423,78 @@ func closingBracket(path string) int {
 	return len(path)
 }
 
-// hasField reports whether steps lead to a value inside a t. Below a value
-// of any form every step does.
-func hasField(t reflect.Type, steps []step) bool {
+// place is what steps lead to in a type: the value's own type, and whether
+// its member writes it inside a string.
+type place struct {
+	t      reflect.Type
+	quoted bool
+}
+
+// asSent is v as the member at p carries it, and that read back.
+func (p place) asSent(v any) (b json.RawMessage, plain any, err error) {
+	if b, err = jsonv2.Marshal(v, answerOptions); err == nil && p.quoted {
+		b, err = json.Marshal(string(b))
+	}
+	if err == nil {
+		plain, err = plainJSON(b)
+	}
+	return b, plain, err
+}
+
+// placeIn is where steps lead to in a t, false where t has no such field.
+// Below a value of any form every step leads somewhere. An entry of a set has
+// no place, since the binder sorts it.
+func placeIn(t reflect.Type, steps []step) (p place, ok bool) {
 	for _, s := range steps {
+		p.quoted = false
 		if t, _ = through(t, jsonshape.SideWrite); t.Kind() == reflect.Interface {
-			return true
+			return place{t: t}, true
 		}
 		t = reachable(t, jsonshape.SideWrite)
 		switch {
 		case !s.entry:
-			t = memberType(t, s.name)
+			t, p.quoted = memberIn(t, s.name)
 		case kindOf(t) == reflect.Map:
 			t = t.Elem()
 		default:
-			if _, err := strconv.ParseUint(s.name, 10, 31); err != nil {
-				return false
-			}
-			t = elemOf(t)
+			t = entryIn(t, s.name)
 		}
 		if t == nil {
-			return false
+			return place{}, false
 		}
 	}
-	return len(steps) > 0
+	p.t = t
+	return p, len(steps) > 0
+}
+
+// memberIn is the member name of struct t, looked for in the cases of a union
+// too, whose members t may hold as they were sent.
+func memberIn(t reflect.Type, name string) (of reflect.Type, quoted bool) {
+	if kindOf(t) != reflect.Struct {
+		return nil, false
+	}
+	if u, ok := methodOf[unioned](t); ok {
+		_, cases := u.Cases()
+		for _, c := range cases {
+			if m, ok := jsonMembers(c)[name]; ok {
+				return m.t, m.QuotedOn(jsonshape.SideWrite)
+			}
+		}
+	}
+	m, ok := jsonMembers(t)[name]
+	if !ok {
+		return nil, false
+	}
+	return m.t, m.QuotedOn(jsonshape.SideWrite)
+}
+
+// entryIn is the type of the entry at index in list t, nil for none.
+func entryIn(t reflect.Type, index string) reflect.Type {
+	i, err := strconv.ParseUint(index, 10, 31)
+	if err != nil || elemOf(t) == nil || isSet(t) || t.Kind() == reflect.Array && int(i) >= t.Len() {
+		return nil
+	}
+	return t.Elem()
 }
 
 // valueAt is the value steps lead to in v, plain JSON, and nil where there is
@@ -406,12 +519,14 @@ func valueAt(v any, steps []step) any {
 
 // withoutFaults is b, the body of a check, read as t with every field its
 // types refuse left empty, an entry of a list in its place, and those fields.
-// ok is false where that cannot be: for a fault of the body as a whole or of a
-// member it does not take, which the check refuses as the save does.
+// ok is false where that cannot be: for a fault of the body as a whole, of a
+// member it does not take, or of a field no answer can name, which the check
+// refuses as the save does.
 func withoutFaults(t reflect.Type, b []byte) (v any, faults []errcode.Field, ok bool) {
 	body, err := plainJSON(b)
 	_, w, _ := walkAs(t, b, jsonshape.SideRead)
-	if err != nil {
+	faults = writable(w.out)
+	if err != nil || len(faults) != len(w.out) {
 		return nil, nil, false
 	}
 	for _, f := range w.out {
@@ -426,7 +541,7 @@ func withoutFaults(t reflect.Type, b []byte) (v any, faults []errcode.Field, ok 
 		return nil, nil, false
 	}
 	sortSets(ptr.Elem())
-	return ptr.Elem().Interface(), writable(w.out), true
+	return ptr.Elem().Interface(), faults, true
 }
 
 // empty takes the value steps lead to out of v. An entry that a path names by
@@ -515,7 +630,7 @@ func checkOf(ep *Endpoint) Endpoint {
 		Name: ep.Name + "." + checkVerb, Checks: ep.Name, Method: http.MethodPost, Path: ep.Path + "/" + checkVerb, Kind: JSON,
 		Summary:     "Check " + ep.Name,
 		Description: "Takes what " + ep.Name + " takes and saves nothing. It answers which fields that call would refuse, which values cannot be chosen now, and what it warns of.",
-		Params:      ep.Params, Query: ep.Query, Headers: ep.Headers, Request: ep.Request, MaxBody: ep.MaxBody,
+		Params:      ep.Params, Query: ep.Query, Headers: ep.Headers, Request: ep.Request, MaxBody: ep.MaxBody, Held: ep.Held,
 		Response: reflect.TypeFor[Checked](), Access: access, Adapter: ep.Adapter,
 		Codes: slices.Clone(ep.Codes), Owners: slices.Clone(ep.Owners), Warns: slices.Clone(ep.Warns),
 	}
