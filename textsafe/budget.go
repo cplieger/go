@@ -81,7 +81,7 @@ func NewSingleLineBudget(n int, marker Marker, secrets ...string) *Budget {
 // Write appends the sanitized prefix of raw that still fits the remaining
 // budget and reports whether the aggregate is still WHOLE — that is, whether
 // nothing has been dropped yet. It caps raw on a rune boundary at the remaining
-// budget FIRST, so the sanitizer never walks more bytes than the budget and the
+// budget FIRST, so the sanitizer never walks more bytes than the budget and twice the
 // longest form of the longest secret however long raw is; sanitizing can then grow the chunk (each invalid UTF-8
 // byte becomes the three-byte U+FFFD), so the result is re-capped on a rune
 // boundary. Either cut latches the fact Result reports.

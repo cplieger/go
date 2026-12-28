@@ -16,12 +16,13 @@ The other forms of an `Untrusted` take none, since an interface fixes how they a
 - **A secret as it is**, also where two secrets overlap. A run of them becomes one `[redacted]`.
 - **A secret as JSON or a URL writes it**, such as `a\"b`, `a\u0022b` or `a%22b` for `a"b`, and `a+b` for `a b`. Writers differ in what they escape, so each character may stand in any of its forms.
 - **A secret that cleaning puts together or changes.** A key with a line break in it stands with a space in a text that was cleaned before, also where that text was escaped afterwards, and a key with a space can come from two lines.
-- **A secret that crosses the cap.** The capped functions look past the cap for the end of a secret that begins before it. They still read no more than the cap and the length of the longest secret in its longest form. Where `...` would complete a secret, the text ends without it.
+- **A secret that crosses the cap.** The capped functions look past the cap for the end of a secret that begins before it. They read no more than the cap and twice the length of the longest secret in its longest form, so the mark of a long key does not push the reason behind it out of the text. Where a text quotes several keys, it can end before the cap. Where `...` would complete a secret, the text ends without it.
 - **What `[redacted]` and the letters beside it spell.** For a secret that is part of the word `[redacted]` itself, `***` stands in its place.
 
 ## What is not found
 
 - **Another encoding**, such as Base64, hexadecimal or HTML. Pass that form as a secret of its own.
+- **A secret that was escaped twice**, such as JSON inside a JSON string. It matters for a key with a line break, a quotation mark or a character that a URL escapes. Pass that form as a secret of its own.
 - **Half a secret.** If you cut a text yourself before you pass it, its last bytes can be the beginning of a secret. Let the capped functions cut.
 - **A secret split over two values of a `Budget`.** Each value is searched by itself.
 

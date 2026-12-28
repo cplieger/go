@@ -42,6 +42,7 @@ func TestSecretsLeaveTheText(t *testing.T) {
 		{"cut through a redacted secret", "id SECRETVALUE tail text", 10, "...", []string{"SECRETVALUE"}, "id [red...", true},
 		{"a secret that begins at the last byte", "0123456789SECRETVALUE", 11, "...", []string{"SECRETVALUE"}, "01234567...", true},
 		{"a secret that the marker would complete", "alpha/rest", 8, "...", []string{"alpha..."}, "alpha/re", true},
+		{"the reason behind a long secret", "k=" + strings.Repeat("0123456789", 6) + " is expired", 40, "...", []string{strings.Repeat("0123456789", 6)}, "k=[redacted] is expired", false},
 		{"a secret behind the cut", "0123456789 SECRETVALUE", 8, "...", []string{"SECRETVALUE"}, "01234...", true},
 
 		// Writers differ in what they escape, and each form counts.
@@ -105,15 +106,16 @@ func TestCapBytesWithSecrets(t *testing.T) {
 		n          int
 		head, tail string
 	}{
-		"nothing is kept":        {in: "KEY", n: 0},
-		"a negative cap":         {in: "KEY", n: -1},
-		"the whole text":         {in: "aKEYb", n: 20, head: "a[redacted]b", tail: "a[redacted]b"},
-		"a key across the cut":   {in: "aaKEYbb", n: 3, head: "aa[", tail: "]bb"},
-		"a key behind the cut":   {in: "aaaaKEYbbbb", n: 4, head: "aaaa", tail: "bbbb"},
-		"a long text behind it":  {in: "aaKEY" + long + "KEYbb", n: 3, head: "aa[", tail: "]bb"},
-		"an escaped key":         {in: "aa%4b%45%59bb", n: 3, head: "aa[", tail: "]bb"},
-		"a rune across the edge": {in: "éKEYé", n: 1},
-		"no limit":               {in: "aKEYb", n: math.MaxInt, head: "a[redacted]b", tail: "a[redacted]b"},
+		"nothing is kept":               {in: "KEY", n: 0},
+		"a negative cap":                {in: "KEY", n: -1},
+		"the whole text":                {in: "aKEYb", n: 20, head: "a[redacted]b", tail: "a[redacted]b"},
+		"a key across the cut":          {in: "aaKEYbb", n: 3, head: "aa[", tail: "]bb"},
+		"a key behind the cut":          {in: "aaaaKEYbbbb", n: 4, head: "aaaa", tail: "bbbb"},
+		"a long text behind it":         {in: "aaKEY" + long + "KEYbb", n: 3, head: "aa[", tail: "]bb"},
+		"an escaped key":                {in: "aa%4b%45%59bb", n: 3, head: "aa[", tail: "]bb"},
+		"a rune across the edge":        {in: "éKEYé", n: 1},
+		"what stands beside a long key": {in: "ab%4b%45%59cd", n: 14, head: "ab[redacted]cd", tail: "ab[redacted]cd"},
+		"no limit":                      {in: "aKEYb", n: math.MaxInt, head: "a[redacted]b", tail: "a[redacted]b"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

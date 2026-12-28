@@ -56,6 +56,8 @@ So `SanitizeCapped` and `SanitizeSingleLineCapped` apply the cap ahead of the sa
 
 For a valid UTF-8 value with no unsafe rune, that gives the same bytes and the same `cut` as sanitizing the whole value and then capping. The two orders differ in two cases. When a value over the cap holds multi-byte unsafe runes, each one shrinks to a one-byte space, so the value can keep fewer bytes, and it is cut and marked even when its sanitized form would have fit. An invalid UTF-8 value can keep fewer bytes, when the raw cut backs off over a stray continuation byte before the sanitizer turns it into U+FFFD. The mark is honest in both cases, because bytes really were dropped before sanitizing.
 
+With secrets both read further behind the cap, as [Taking a known secret out of a text](secrets.md) says. The cap counts what comes out, with each secret replaced by its mark.
+
 ## Several values under one budget
 
 A `Budget` shares one byte budget across several untrusted values and reports one truncation fact for all of them. Joining the values first and capping afterwards would hold the whole untrusted aggregate in memory before the bound applies.

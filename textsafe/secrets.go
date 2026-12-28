@@ -47,10 +47,10 @@ func newSecrets(texts []string) (s knownSecrets) {
 const passes = 8
 
 // head is at most the first n bytes of raw as clean gives them, and whether that is less
-// than all of it. It reads only as far behind them as the end of a secret that begins
-// there can lie.
+// than all of it. What a short mark took from a long secret is filled from behind it,
+// for one secret, and beyond that it reads only as far as a secret there can end.
 func (s *knownSecrets) head(raw string, n int, policy func(rune) rune) (text string, cut bool) {
-	end := len(CapBytes(raw, n))
+	end := len(CapBytes(raw, min(n, len(raw))+s.reach))
 	whole := s.clean(raw[:min(len(raw), end+s.reach)], 0, end, policy)
 	text = CapBytes(whole, n)
 	return text, end < len(raw) || len(text) < len(whole)
@@ -58,8 +58,9 @@ func (s *knownSecrets) head(raw string, n int, policy func(rune) rune) (text str
 
 // tail is at most the last n bytes of raw, as head gives the first.
 func (s *knownSecrets) tail(raw string, n int, policy func(rune) rune) string {
-	raw = CapBytesTail(raw, min(n, len(raw))+s.reach)
-	return CapBytesTail(s.clean(raw, len(raw)-len(CapBytesTail(raw, n)), len(raw), policy), n)
+	near := min(n, len(raw)) + s.reach
+	raw = CapBytesTail(raw, near+s.reach)
+	return CapBytesTail(s.clean(raw, len(raw)-len(CapBytesTail(raw, near)), len(raw), policy), n)
 }
 
 // clean is text[from:to] with each rune as policy gives it and a mark in the place of

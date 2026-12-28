@@ -115,28 +115,6 @@ if err := textsafe.CheckFieldValue(key); err != nil {
 
 It refuses a control character other than a tab (`ErrFieldControl`), a space or tab at either end, which the receiver cuts off (`ErrFieldEdgeSpace`), invalid UTF-8 (`ErrFieldInvalidUTF8`) and a letter nobody sees, such as a zero-width space (`ErrFieldInvisible`). An empty value and its length are yours to judge.
 
-## Log an error from another service
-
-An error of another service can quote what it was sent, over many lines and at any length. Give it a safe text where it enters your program:
-
-```go
-err = textsafe.SanitizeError(err, 500, "...", apiKey)
-```
-
-`errors.Is` and `errors.As` still find the cause, which keeps its own text. So log this error, and not what you take out of it. `errors.Join` puts a line break between two errors, so make the joined one safe, and not each part.
-
-## Check a key before you send it
-
-A key copied with a line break or an invisible letter fails later, at the other end, with words nobody understands. Check it when your program starts:
-
-```go
-if err := textsafe.CheckFieldValue(key); err != nil {
-    return fmt.Errorf("API_KEY: %w", err) // names the reason and the place, never the key
-}
-```
-
-It refuses a control character other than a tab (`ErrFieldControl`), a space or tab at either end, which the receiver cuts off (`ErrFieldEdgeSpace`), invalid UTF-8 (`ErrFieldInvalidUTF8`) and a letter nobody sees, such as a zero-width space (`ErrFieldInvisible`). An empty value and its length are yours to judge.
-
 ## Read a bearer credential
 
 Read the token a request presents with `BearerCredential`, and check a token the operator configures with `IsToken68` at startup, so a token the reader would never accept fails loudly instead of as a 401:
