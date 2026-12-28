@@ -109,6 +109,8 @@ type fieldInfo struct {
 	// ViaEmbedPtr: promoted through an embedded pointer, whose fields
 	// encoding/json skips when it is nil.
 	ViaEmbedPtr bool
+	// Secret: an httpwire.Secret, or a type that embeds one.
+	Secret bool
 	// RawNull: raw JSON typed as another shape (a union payload), whose bytes
 	// can be JSON null, which no omit option drops.
 	RawNull bool
@@ -1406,6 +1408,10 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 		return
 	}
 	c := jsonCodecs(ut)
+	if isSecret(ut) {
+		e.resolveSecret(ut, ref, fi, c, fullName)
+		return
+	}
 	unplanned := false
 	if !registered && c.Write == jsonshape.CodecKind && structOrMap(ut) {
 		why := e.registerReached(ut)
@@ -1439,6 +1445,30 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo, at place) {
 		return
 	}
 	e.resolveByWriter(ut, fi, c, fullName, at)
+}
+
+var secretMark = types.NewPackage(httpwirePath, "httpwire")
+
+// isSecret is httpwire.IsSecret over go/types.
+func isSecret(t *types.Named) bool {
+	return types.NewMethodSet(t).Lookup(secretMark, "secretText") != nil
+}
+
+// resolveSecret plans ut as the text a request carries. Its writer masks it,
+// so the plan rests on its reader alone.
+func (e *astEngine) resolveSecret(ut *types.Named, ref Type, fi *fieldInfo, c jsonshape.Codecs, fullName string) {
+	fi.Kind, fi.TSType, fi.Secret = kindString, tsString, true
+	fi.OutRefusals = append(fi.OutRefusals, fullName+" is an httpwire.Secret, which a request carries and no answer; answer whether one is stored")
+	if c.Read != jsonshape.CodecText {
+		fi.refuse(fullName + " is an httpwire.Secret but reads through json.Unmarshaler or json/v2's UnmarshalerFrom, which need not read its text")
+	}
+	if why := embeddedMethodRefusal(ut, jsonshape.MethodUnmarshalText); why != "" {
+		fi.refuse(fullName + " " + why)
+	}
+	for _, why := range e.closedSetRefusals(ut, ref) {
+		fi.refuse(fullName + " " + why)
+	}
+	e.applyBounds(ut, fullName, fi)
 }
 
 // resolveByWriter plans unregistered named type ut, whose codecs are c, at

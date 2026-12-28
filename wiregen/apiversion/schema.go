@@ -139,7 +139,19 @@ func (c *check) schema(what string, was, is any, answer bool) {
 		"type", "description", "title", "example", "examples", "enum", kwOpenEnum, "required", "properties",
 		"oneOf", "discriminator", kwOpenUnion, "x-offer-holds", "items", "propertyNames", "additionalProperties",
 	}, lowerLimits...)
-	c.rest(what, old, now, append(known, upperLimits...)...)
+	c.rest(what, notSecret(old), notSecret(now), append(known, upperLimits...)...)
+}
+
+// notSecret is s without what says that it is a secret, which changes nothing
+// that a program sends.
+func notSecret(s map[string]any) map[string]any {
+	if s["writeOnly"] != true || s["format"] != "password" {
+		return s
+	}
+	s = maps.Clone(s)
+	delete(s, "writeOnly")
+	delete(s, "format")
+	return s
 }
 
 // more notes a change by which a place holds or takes more than it did, and

@@ -347,7 +347,7 @@ func shadows(was map[string]any, method, path string) bool {
 
 func (c *check) operation(was, is map[string]any) {
 	c.rest("the call", was, is, "summary", "description", "tags", "x-adapter", "operationId", "parameters", "requestBody", "responses",
-		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-resend", "x-changes", "x-max-body-bytes", "x-feed")
+		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-resend", "x-check", "x-changes", "x-max-body-bytes", "x-feed")
 	if o, n := str(was, "operationId"), str(is, "operationId"); o != n {
 		c.first("the call was named %s", o)
 	}
@@ -356,6 +356,7 @@ func (c *check) operation(was, is map[string]any) {
 	c.requestBody(members(was, "requestBody"), members(is, "requestBody"))
 	c.idempotency(members(was, "x-idempotency"), members(is, "x-idempotency"))
 	c.resend(members(was, "x-resend"), members(is, "x-resend"))
+	c.check(members(was, "x-check"), members(is, "x-check"))
 	c.reasons(was, is)
 	c.limit("the request's body", "x-max-body-bytes", was, is, false, false)
 	each(set(list(was, "x-changes")), set(list(is, "x-changes")),
@@ -598,6 +599,19 @@ func (c *check) resend(was, is map[string]any) {
 		c.first("a repeat that finds nothing answers %s, before %s", cmp.Or(n, "none"), cmp.Or(o, "none"))
 	}
 	c.rest("x-resend", was, is, "by", "gone")
+}
+
+// check compares what a form learns before it sends the call. That the check
+// itself went or came is a call that did.
+func (c *check) check(was, is map[string]any) {
+	if was == nil || is == nil {
+		return
+	}
+	each(set(list(was, "warns")), set(list(is, "warns")),
+		func(k string) { c.second("the call's check no longer warns with %s", k) },
+		func(k string) { c.second("the call's check can also warn with %s", k) },
+		func(string) {})
+	c.rest("x-check", was, is, "warns")
 }
 
 func (c *check) reasons(was, is map[string]any) {

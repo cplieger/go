@@ -112,6 +112,19 @@ type KeySecret struct {
 	Key string `json:"key"`
 }
 
+// Link is a connection to another service, with the secrets it needs.
+type Link struct {
+	Address  Label                       `json:"address"`
+	Password httpwire.Null[LinkPassword] `json:"password"`
+	Token    httpwire.Secret             `json:"token,omitzero"`
+}
+
+// LinkPassword is a secret with a limit of its own.
+type LinkPassword struct{ httpwire.Secret }
+
+// Bytes bounds a password.
+func (LinkPassword) Bytes() (lo, hi int) { return 0, 40 }
+
 // DoorTicket is an answer only a row its adapter admits gives, so no fixture
 // row names it.
 type DoorTicket struct {

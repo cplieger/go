@@ -139,11 +139,11 @@ var (
 	schemaKeywords = []string{
 		kwRef, kwAddlProps, kwAnyOf, kwConst, kwEncoding, kwDefault, kwDiscrim, kwEnum, kwOpenEnum, kwOpenUnion, kwOfferHolds,
 		kwFormat, kwItems, "maxItems", kwMaxLength, "maximum", "minItems", kwMinLength, "minimum", kwNot, kwOneOf,
-		kwPattern, kwProperties, "propertyNames", kwRequired, kwType, kwUniqueItems, maxBytesKeyword, minBytesKeyword,
+		kwPattern, kwProperties, "propertyNames", kwRequired, kwType, kwUniqueItems, kwWriteOnly, maxBytesKeyword, minBytesKeyword,
 	}
 	operationMembers = []string{
 		kwDescription, "operationId", kwParameters, "requestBody", "responses", "security", "summary", "tags",
-		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-feed", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-resend", "x-shown-once",
+		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-check", "x-feed", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-resend", "x-shown-once",
 	}
 	httpMethods = []string{"delete", "get", "head", "options", "patch", "post", "put", "trace"}
 )
@@ -485,7 +485,7 @@ func (b *refBuilder) operation(path, method string, v any, at string) (refOp, er
 	if op.Description, err = b.prose("row "+name+" Description", mdRowDescription, str(m, kwDescription), 3); err != nil {
 		return refOp{}, err
 	}
-	steps := []func(*refOp, map[string]any, string) error{b.access, b.security, b.personOnly, b.rowFlags, b.idempotency, b.resend, b.requestBody, b.parameters, b.responses, b.reasons}
+	steps := []func(*refOp, map[string]any, string) error{b.access, b.security, b.personOnly, b.rowFlags, b.idempotency, b.resend, b.check, b.requestBody, b.parameters, b.responses, b.reasons}
 	for _, step := range steps {
 		if err := step(&op, m, at); err != nil {
 			return refOp{}, err
@@ -666,6 +666,32 @@ func (b *refBuilder) resend(op *refOp, m map[string]any, at string) error {
 		runs = append(runs, text(", and "), code(gone), text(" then means done"))
 	}
 	op.Facts = append(op.Facts, refFact{"After a lost answer", runs})
+	return nil
+}
+
+// check names the call that says beforehand what this one would refuse.
+func (*refBuilder) check(op *refOp, m map[string]any, at string) error {
+	v, ok := m["x-check"]
+	if !ok {
+		return nil
+	}
+	c, err := object(v, at+"/x-check", "operation", "warns")
+	if err != nil {
+		return err
+	}
+	name := str(c, "operation")
+	runs := []refInline{anchorLink(camel("op", name), code(name)), text(" takes the same request, saves nothing and says what this call would refuse")}
+	for i, w := range list(c, "warns") {
+		sep, word := ", ", ""
+		if i == 0 {
+			sep = "; it warns with "
+		}
+		if word, err = plain("x-check at "+at, fmt.Sprint(w), true); err != nil {
+			return err
+		}
+		runs = append(runs, text(sep), code(word))
+	}
+	op.Facts = append(op.Facts, refFact{"Check", runs})
 	return nil
 }
 
@@ -1178,6 +1204,9 @@ func constraintRuns(s map[string]any) []refInline {
 	rng(s["minItems"], s["maxItems"], " items")
 	if s[kwUniqueItems] == true {
 		parts = append(parts, []refInline{text("unique items")})
+	}
+	if s[kwWriteOnly] == true {
+		parts = append(parts, []refInline{text("a secret, sent and never answered")})
 	}
 	for _, k := range []struct{ key, label string }{{kwPattern, "pattern "}, {kwFormat, "format "}, {kwEncoding, "encoding "}, {kwDefault, "default "}} {
 		if v, ok := s[k.key]; ok {

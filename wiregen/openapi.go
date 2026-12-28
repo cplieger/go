@@ -54,6 +54,7 @@ const (
 	kwPropertyName = "propertyName"
 	kwMaxLength    = "maxLength"
 	kwFormat       = "format"
+	kwWriteOnly    = "writeOnly"
 	kwEncoding     = "contentEncoding"
 	kwDefault      = "default"
 	kwMinLength    = "minLength"
@@ -620,6 +621,9 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		s = map[string]any{kwType: scalarTypes[f.Kind]}
 	}
 	f.checkedBounds().addKeywords(s)
+	if f.Secret {
+		s[kwFormat], s[kwWriteOnly] = "password", true
+	}
 	return s
 }
 
