@@ -33,7 +33,9 @@ func ListenAddr(value, def string) string {
 
 // edgeRune reports a rune a pasted value can carry at its edges that
 // net.Listen cannot resolve; strings.TrimSpace keeps zero-width runes.
-func edgeRune(r rune) bool { return unicode.IsSpace(r) || invisibleRune(r) }
+func edgeRune(r rune) bool {
+	return unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+}
 
 // listenRetry is how Listen retries EADDRINUSE: a restarted container's
 // previous process can still hold the port for a moment.

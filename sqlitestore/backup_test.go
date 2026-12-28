@@ -698,3 +698,128 @@ func TestRestore_twoFilesOrNone(t *testing.T) {
 		want(t, db(t, s, n), "then", "today")
 	}
 }
+
+// A stranger hands somebody a backup they have changed. Whatever is declared in it would
+// act while it is restored.
+func TestRestore_changedByAStranger(t *testing.T) {
+	const guests = "create table /* all of them */ guests(id integer primary key autoincrement, mail text not null unique, off int not null default 0) strict; create table visits(id integer primary key, who int not null references guests(id) on delete cascade) strict; create index visits_who on visits(who)"
+	part := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: guests}}, Restored: func(ctx context.Context, _, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update guests set off = 1") // no backup lets anybody in
+		return err
+	}}
+	c := config(t, sqlitestore.File{Name: "app", Parts: []sqlitestore.Part{part}})
+	s := create(t, c)
+	if err := db(t, s, "app").Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into guests(mail) values('a')")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	good := filepath.Join(t.TempDir(), "b.db")
+	if err := db(t, s, "app").Backup(t.Context(), good); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	for name, change := range map[string]string{
+		"a trigger":                 "create trigger evil after update on guests when new.off = 1 begin update guests set off = 0; end",
+		"a view":                    "create view evil as select 1",
+		"a table":                   "create table evil(x)",
+		"a link that is gone":       "pragma writable_schema=1; update sqlite_schema set sql = replace(sql, 'references guests(id) on delete cascade', '') where name = 'visits'",
+		"an index that is gone":     "drop index visits_who",
+		"steps below zero":          "update sqlitestore_parts set step = -1",
+		"a view for the steps":      "alter table sqlitestore_parts rename to real; create view sqlitestore_parts as select * from real",
+		"steps that are computed":   "drop table sqlitestore_store; create table sqlitestore_store(x int, id text as (hex(zeroblob(9))))",
+		"a link behind a comment":   "pragma writable_schema=1; update sqlite_schema set sql = replace(sql, 'references', '-- references') where name = 'visits'",
+		"SQL behind a declaration":  "pragma writable_schema=1; update sqlite_schema set sql = sql || '; update guests set off = 0' where name = 'visits_who'",
+		"a trigger called a table":  "create trigger evil after update on guests when new.off = 1 begin update guests set off = 0; end; pragma writable_schema=1; update sqlite_schema set type = 'table' where name = 'evil'",
+		"a trigger called SQLite's": "create trigger evil after update on guests when new.off = 1 begin update guests set off = 0; end; pragma writable_schema=1; update sqlite_schema set name = 'sqlite_evil' where name = 'evil'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := filepath.Join(t.TempDir(), "b.db")
+			cp(t, good, bad)
+			d, err := sql.Open("sqlite", bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.SetMaxOpenConns(1)
+			if _, err := d.ExecContext(t.Context(), change); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: bad}); !errors.Is(err, sqlitestore.ErrForeign) && !errors.Is(err, sqlitestore.ErrDamaged) { // SQLite refuses some by itself
+				t.Errorf("Restore() error = %v, want %v", err, sqlitestore.ErrForeign)
+			}
+		})
+	}
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: good}); err != nil {
+		t.Errorf("Restore() of the good one: %v", err)
+	}
+}
+
+// A file that has come over three versions says the same of its tables as one that is
+// made at once, and one of its parts was given up meanwhile.
+func TestRestore_overAllVersions(t *testing.T) {
+	steps := []sqlitestore.Step{
+		{SQL: "create table notes(id integer primary key autoincrement, body text not null) strict; create table old(id integer primary key, a text, b text) strict; create view short as select body from notes"},
+		{SQL: "alter table notes add column done int not null default 0; alter table notes rename column body to words; create trigger notes_done after update of done on notes begin update notes set words = words || '.' where id = new.id; end"},
+		{SQL: "create table new(id integer primary key, a text not null) strict; insert into new select id, coalesce(a, '') from old; drop table old; alter table new rename to old; alter table notes add column gone text; alter table notes drop column gone; create virtual table word using fts5(words, content='notes', content_rowid='id')"},
+	}
+	lib := sqlitestore.Part{Name: "lib", Steps: []sqlitestore.Step{{SQL: "create table lib_rows(id integer primary key, n int not null) strict; create index lib_n on lib_rows(n)"}}}
+	c := config(t)
+	version := func(n int, with bool) sqlitestore.Config {
+		f := sqlitestore.File{Name: "app", Parts: []sqlitestore.Part{{Name: "app", Steps: steps[:n]}}}
+		if with {
+			f.Parts = append(f.Parts, lib)
+		} else {
+			f.Gone = []string{"lib"}
+		}
+		c.Files = []sqlitestore.File{f}
+		return c
+	}
+	var backups []string
+	for n := 1; n <= len(steps); n++ {
+		start := sqlitestore.Open
+		if n == 1 {
+			start = sqlitestore.Create
+		}
+		s, err := start(t.Context(), version(n, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(t.TempDir(), "b.db")
+		if err := db(t, s, "app").Backup(t.Context(), to); err != nil {
+			t.Fatal(err)
+		}
+		backups = append(backups, to)
+		closed(t, s)
+	}
+	for i, b := range backups {
+		for _, with := range []bool{true, false} {
+			if err := sqlitestore.Restore(t.Context(), version(len(steps), with), sqlitestore.Restoring{File: "app", Backup: b, WithoutToday: true}); err != nil {
+				t.Errorf("Restore() of version %d, with the part %v: %v", i+1, with, err)
+			}
+		}
+	}
+	// Nobody can say whether a trigger is of the part that is gone, so none of them stays.
+	d, err := sql.Open("sqlite", backups[2])
+	if err == nil {
+		_, err = d.ExecContext(t.Context(), "create trigger lib_evil after insert on notes begin delete from notes; end; create view lib_view as select 1; create unique index lib_one on notes(done)")
+		err = errors.Join(err, d.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Restore(t.Context(), version(len(steps), false), sqlitestore.Restoring{File: "app", Backup: backups[2], WithoutToday: true}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := sqlitestore.Open(t.Context(), version(len(steps), false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(t, db(t, s, "app"), "select count(*) || ' ' || (select count(*) from sqlite_schema where name = 'lib_rows') from sqlite_schema where name in ('lib_evil', 'lib_view', 'lib_one', 'lib_n')"); got != "0 1" {
+		t.Errorf("triggers, views and indexes, and tables of the part: %s, want 0 1", got)
+	}
+	closed(t, s)
+}
