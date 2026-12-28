@@ -109,10 +109,10 @@ log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob 
 		`given.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","route":"GET /api/covers/{id}","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `,"preLookup":` + string(preLookup) + `}`,
 		`given.added {"method":"GET","path":"/api/covers/a","operation":"covers.get","route":"GET /api/covers/{id}","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `,"preLookup":` + string(preLookup) + `}`,
 		`given.narrowed 304`,
-		`omitted {"ok":false,"failure":"decode","status":304,"headers":{}}`,
+		`omitted {"ok":false,"failure":"decode","status":304,"headers":{},"mayHaveRun":false}`,
 		`omitted.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","route":"GET /api/covers/{id}","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `,"preLookup":` + string(preLookup) + `}`,
-		`headerless {"ok":false,"failure":"unexpected","status":304,"headers":{}}`,
-		`unmarked {"ok":false,"failure":"unexpected","status":304,"headers":{}}`,
+		`headerless {"ok":false,"failure":"unexpected","status":304,"headers":{},"mayHaveRun":false}`,
+		`unmarked {"ok":false,"failure":"unexpected","status":304,"headers":{},"mayHaveRun":false}`,
 		`fresh true`,
 		"",
 	}, "\n")

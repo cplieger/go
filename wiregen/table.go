@@ -192,6 +192,8 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		headers:     headers,
 		guard:       guard,
 		windowMs:    windowMs(row),
+		resend:      httpwire.ResendOf(row),
+		gone:        string(row.Gone),
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,
 		validator:   row.Conditional && row.Access.Class == httpwire.Public,
@@ -344,10 +346,21 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	if p, ok := httpwire.PolicyOf(row); ok {
 		ext["x-idempotency"] = policyValue(&p)
 	}
+	if row.Method != http.MethodGet && row.Method != http.MethodHead {
+		ext["x-resend"] = resendValue(row)
+	}
 	if len(row.Reasons) > 0 {
 		ext["x-reasons"] = reasonsValue(row)
 	}
 	return ext
+}
+
+func resendValue(row *httpwire.Endpoint) map[string]any {
+	v := map[string]any{"by": httpwire.ResendOf(row).String()}
+	if row.Gone != "" {
+		v["gone"] = string(row.Gone)
+	}
+	return v
 }
 
 func reasonsValue(row *httpwire.Endpoint) map[string]any {

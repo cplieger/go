@@ -86,7 +86,7 @@ func (h *Hub) presence(ev *PresenceEvent) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			h.logger.Error("sse: presence hook panicked",
+			h.log().Error("sse: presence hook panicked",
 				"kind", ev.Kind, "cause", ev.Cause, "write", ev.Write, "verdict", ev.Verdict,
 				"epoch", ev.Epoch, "client_id", ev.ClientID)
 		}

@@ -16,7 +16,7 @@ The epoch changes whenever an audience is created: with each new hub, and when a
 
 `Serve` answers with `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`. `no-transform` asks a proxy not to compress or rewrite the stream, and `X-Accel-Buffering: no` turns off nginx response buffering. The stream then carries, in order:
 
-1. `retry: <ms>`, the wait before a client reconnects. It is always written and is never 0. The default is 1500.
+1. `retry: <ms>`, the wait before a client reconnects. It is always written and is never 0. The default is 1500. A client waits a random part on top, so the tabs of a restarted server do not all return in one moment.
 2. The hello, `event: sse:hello`.
 3. The missed frames, when the hello says `resumed`.
 4. Any frames the `WithOnConnect` hook writes. They carry no id.

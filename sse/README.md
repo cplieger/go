@@ -2,6 +2,8 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sse/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/sse/v3) [![npm](https://img.shields.io/npm/v/@cplieger/sse)](https://www.npmjs.com/package/@cplieger/sse) [![JSR](https://jsr.io/badges/@cplieger/sse)](https://jsr.io/@cplieger/sse)
 
+This README may describe changes that are not released yet. For the newest stable release, follow the [README on the `main` branch](https://github.com/cplieger/go/blob/main/sse/README.md).
+
 sse keeps browser tabs in step with your Go server's Server-Sent Events through sleep, reconnects and restarts, with a Go hub and a matching TypeScript browser client.
 
 A native `EventSource` cannot tell a silent stream from a dead one, so a tab that slept can silently stop updating. The sse hub and client replace the cursors, heartbeats and resync code you would write around that. At run time the Go module depends directly on [errcode](https://github.com/cplieger/go/tree/main/errcode), [httpserver](https://github.com/cplieger/go/tree/main/httpserver), [jsonx](https://github.com/cplieger/go/tree/main/jsonx) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) from the same repository. errcode holds the error-code grammar and jsonx the largest integer a JSON reader keeps exactly; jsonx has no runtime dependencies, and errcode depends only on jsonx. httpserver brings more of that repository ([filesafe](https://github.com/cplieger/go/tree/main/filesafe), [health](https://github.com/cplieger/go/tree/main/health), [slogx](https://github.com/cplieger/go/tree/main/slogx), [ssrf](https://github.com/cplieger/go/tree/main/ssrf) and [urlform](https://github.com/cplieger/go/tree/main/urlform)), plus [golang.org/x/net](https://pkg.go.dev/golang.org/x/net) for HTML parsing; Its tests also use [rapid](https://pkg.go.dev/pgregory.net/rapid). go.mod lists every module the build reads. The TypeScript package has no runtime dependencies. Both are Apache-2.0.
@@ -24,6 +26,15 @@ Consider [Centrifugo](https://github.com/centrifugal/centrifugo) if you want a s
 go get github.com/cplieger/go/sse/v3@latest
 npx jsr add @cplieger/sse  # or: npm i @cplieger/sse
 ```
+
+The Go module and the npm package share one version number. npm gets a version only when the browser client changed, so take the newest npm version that is not above your Go version. JSR has the stable versions only.
+
+| Version | [Feed format](docs/feed.md) (`FEED_VERSION`) | [Wire](docs/wire.md) (`Wire`) |
+| --- | --- | --- |
+| from v3.0.0-dev.46 | 2 | 1 |
+| v3.0.0-dev.1 to v3.0.0-dev.45 | 1 | 1 |
+
+Both sides of the feed need the same format, and `createFeed` refuses another one.
 
 ## Usage
 
@@ -111,7 +122,7 @@ For a server whose state lives in stores with a change log, the [feedwire](feedw
 
 ## The browser client follows the tab
 
-`createStream` owns the connection over `fetch` and `ReadableStream`, so it can send headers and see the response status. It presents the cursor it holds and treats the stream as dead after `max(3 × keepalive, 15s)` with no bytes, 45 seconds at the default keepalive. It closes a hidden tab's stream after 60 seconds and reopens it when the tab is shown. It reconnects with full-jitter backoff. While your `revalidate` callback runs, it holds incoming frames and then delivers them in order.
+`createStream` owns the connection over `fetch` and `ReadableStream`, so it can send headers and see the response status. It presents the cursor it holds and treats the stream as dead after `max(3 × keepalive, 15s)` with no bytes, 45 seconds at the default keepalive. It closes a hidden tab's stream after 60 seconds and reopens it when the tab is shown. It reconnects with full-jitter backoff, after a stream that ended early no sooner than the server's `retry` says, unless the page is shown again or the network comes back. While your `revalidate` callback runs, it holds incoming frames and then delivers them in order.
 
 The client needs Chrome 98, Firefox 97 or Safari 15.4 or later. `SharedWorker` is optional, and each tab falls back to its own stream where it is missing. The DOM readers are injectable, so the same client runs in Node. [web/README.md](web/README.md) documents it in full.
 

@@ -10,6 +10,14 @@ Nothing changes for an API that does not use it. Give a password or a key in a `
 
 Nothing changes for an API that does not use it. `Endpoint.Check` and `Warns`, `BindCheck`, `FindingsOf`, `Findings`, `Checked` and `FieldsRefused` are new, and so are `httpwiretest.Rule` and `httpwiretest.Check` ([What a form learns before it is sent](binder.md#what-a-form-learns-before-it-is-sent)). Generate with the wiregen version that names them.
 
+## A refusal says one waiting time, and an answer is kept only in the row's type
+
+1. `Retry-After` and `retry_after_ms` always say the same. A handler that sets the header itself before `Catalog.WriteError` gives the time in `Error.RetryAfter` instead: the writer takes a header off that the envelope does not repeat. `ListenerResponder` also reads a time given as a date.
+2. A refusal that takes the place of another, such as `internal_error` for one whose detail does not fit, no longer carries the other's `WWW-Authenticate`.
+3. `KeepAnswer` panics for a value of another type than the handler answers, such as a pointer to it. Before, the kept value went out in place of the handler's own.
+4. A `Raw` or `Redirect` producer that returns an error before it has written anything answers it as a JSON handler does: an `*Error` with a code of the row, or an owner's. Return it in place of a call of `Catalog.WriteError` where that is shorter.
+5. `httpwiretest.Resend` also takes a write under a key. Run it for each `Keyed` row ([Testing an API](testing.md#resend)).
+
 ## A client sends a save again by itself after a lost answer
 
 A connection that breaks before the answer to a save arrives leaves the page asking whether it was saved. Clients now send such a save again on their own ([Sending a write again](concepts/resend.md)), and the server does it once.

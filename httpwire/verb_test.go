@@ -886,38 +886,6 @@ func TestBindWritesAnEmbeddedStatusAsABody(t *testing.T) {
 	}
 }
 
-// KeepAnswer keeps a type that only embeds a Status, or a pointer to a
-// Status, as a plain body, as Bind writes it: the Status's fields are the
-// body's members, no Location or ETag is lifted out, and a nil embedding
-// calls none of the Status's methods.
-func TestKeepAnswerReadsAnEmbeddedStatusAsABody(t *testing.T) {
-	set := &httpwire.Status[jobAnswer]{Body: jobAnswer{ID: "j1"}, Location: "/api/jobs/j1", ETag: `"e1"`, Code: http.StatusCreated}
-	for name, tc := range map[string]struct {
-		resp any
-		body string
-	}{
-		"a nil embedding":       {statusWrap{}, `{}`},
-		"a set embedding":       {statusWrap{set}, `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`},
-		"a pointer to a Status": {set, `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`},
-		"a by-value embedding":  {statusVal{*set}, `{"Body":{"id":"j1","pad":""},"Location":"/api/jobs/j1","ETag":"\"e1\"","Code":201}`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-			var ans httpwire.KeptAnswer
-			var kept bool
-			kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-				ans, kept, _ = httpwire.KeepAnswer(ctx, tc.resp, nil)
-				return jobAnswer{}, nil
-			}
-			kf.noCommit = true
-			kf.quickJob(testKey("sw"))
-			if !kept || ans.Status != http.StatusOK || ans.Code != "" || ans.Location != "" || ans.ETag != "" || !jsonSame(t, ans.Body, []byte(tc.body)) {
-				t.Errorf("KeepAnswer kept %t %d %q, Location %q, ETag %q, body %s; want the plain 200 answer %s", kept, ans.Status, ans.Code, ans.Location, ans.ETag, ans.Body, tc.body)
-			}
-		})
-	}
-}
-
 // TestAStartRowsJobRunningIs409 holds a start row's job_running to 409
 // (app-api-layer.md 1.1).
 func TestAStartRowsJobRunningIs409(t *testing.T) {

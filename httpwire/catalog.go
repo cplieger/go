@@ -492,9 +492,15 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	if m == nil {
 		logCode(row, env.Code)
 	}
-	fs := []fieldValue{{headerContentType, mediaJSON}, {headerContentTypeOptions, nosniff}, {httpserver.HeaderRequestID, env.RequestID}, {"Cache-Control", "no-store"}}
+	// The header says the wait that the envelope says, or none.
+	wait := ""
 	if env.RetryAfterMS > 0 {
-		fs = append(fs, fieldValue{headerRetryAfter, strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)})
+		wait = strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)
+	}
+	fs := []fieldValue{{headerContentType, mediaJSON}, {headerContentTypeOptions, nosniff}, {httpserver.HeaderRequestID, env.RequestID}, {"Cache-Control", "no-store"}, {headerRetryAfter, wait}}
+	if env.Code != refused {
+		// The challenge was the refusal's that this one replaces.
+		fs = append(fs, fieldValue{headerChallenge, ""})
 	}
 	if m == nil && closesAfter(r, status) {
 		fs = append(fs, fieldValue{headerConnection, "close"})

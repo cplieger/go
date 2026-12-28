@@ -1,0 +1,261 @@
+package settingsapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strconv"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire"
+)
+
+// Set is the settings of one file of the store, and who may do what with them.
+type Set struct {
+	// Settings are the sections of the file, and Rows has a row for each.
+	Settings *settings.Settings
+	// File gives the open file, or why it is not open. It is asked for each call.
+	File func() (*sqlitestore.DB, error)
+	// May says whether whoever makes the call has a right. It is needed only where
+	// a section or a table asks for another right than the set's.
+	May func(ctx context.Context, right string) bool
+	// Who is the name that stands in the history for whoever makes the call.
+	Who func(ctx context.Context) string
+	// Name is the first word of the calls and of their address, "settings".
+	Name string
+	// Read and Save say who may read and who may save.
+	Read, Save httpwire.Access
+	// Tables are tables of the app that go out and come in with the file.
+	Tables []Table
+	Rows   []Row
+
+	sections []*sectionPart
+	readAll  []string // the rights that a call over the whole file asks for
+	saveAll  []string
+}
+
+// Table is a table of the app that belongs to its settings, such as its
+// connections, each with a secret of its own.
+type Table struct {
+	// Take puts the rows of a file into the table.
+	Take settings.TakeRows
+	Name string
+	// ReadRight and SaveRight are the rights that the app's own calls for the
+	// table ask for, empty for the set's.
+	ReadRight, SaveRight string
+}
+
+// adapterName is the adapter's name, which each of its rows carries.
+const adapterName = "settingsapi"
+
+// Adapter answers the calls of the sets, for the Adapters of a table. An app has
+// one set for each file that holds settings, and most have one.
+func Adapter(sets ...Set) (*httpwire.Adapter, error) {
+	a := &httpwire.Adapter{Name: adapterName, Specs: codeSpecs()}
+	var errs []error
+	for i := range sets {
+		s := sets[i]
+		if err := s.add(a); err != nil {
+			errs = append(errs, fmt.Errorf("settingsapi: the set %q: %w", s.Name, err))
+		}
+	}
+	if len(sets) == 0 {
+		errs = append(errs, errors.New("settingsapi: Adapter needs a Set"))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func (s *Set) add(a *httpwire.Adapter) error {
+	if s.Settings == nil || s.File == nil || s.Who == nil || s.Name == "" {
+		return errors.New("it needs a Name, Settings, File and Who")
+	}
+	var errs []error
+	var parts []part
+	for _, r := range s.Rows {
+		p, err := r.build(s)
+		if errs = append(errs, err); err == nil {
+			parts = append(parts, p)
+		}
+		if p.section != nil {
+			s.sections = append(s.sections, p.section)
+		}
+	}
+	errs = append(errs, s.rights(), s.complete())
+	for _, p := range parts {
+		if p.fits != nil {
+			errs = append(errs, p.fits())
+		}
+	}
+	for _, p := range append(parts, s.whole()) {
+		a.Endpoints, a.Bindings = append(a.Endpoints, p.endpoints...), append(a.Bindings, p.bindings...)
+	}
+	a.Areas = append(a.Areas, httpwire.Area{Name: s.Name, Description: "The settings of the app: each section by itself, their history, and all of them as one file."})
+	return errors.Join(errs...)
+}
+
+// complete refuses a section without a row and a row without its section. The
+// file of the settings holds every section: one that has no row would go out and
+// come in with no right and no rule in front of it.
+func (s *Set) complete() error {
+	names := s.Settings.Names()
+	var errs []error
+	for _, n := range names {
+		if s.section(n) == nil {
+			errs = append(errs, fmt.Errorf("the section %q has no row; one that the app saves by calls of its own gets a row with OwnCalls", n))
+		}
+	}
+	for _, p := range s.sections {
+		if !slices.Contains(names, p.name) {
+			errs = append(errs, fmt.Errorf("the row %q has no section in Settings", p.name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// asks is a with right in place of its own, where right is not empty.
+func (s *Set) asks(a httpwire.Access, right string) (httpwire.Access, error) {
+	if right == "" || right == a.Scope {
+		return a, nil
+	}
+	if a.Scope == "" {
+		return a, fmt.Errorf("it asks for the right %q, and the set's calls ask for none", right)
+	}
+	if s.May == nil {
+		return a, fmt.Errorf("it asks for the right %q beside %q, so the set needs May", right, a.Scope)
+	}
+	a.Scope = right
+	return a, nil
+}
+
+// rights collects what the calls over the whole file ask for beside their own
+// right: whoever takes a file in can change nothing that they could not save by
+// hand.
+func (s *Set) rights() error {
+	add := func(all []string, right, own string) []string {
+		if right == "" || right == own || slices.Contains(all, right) {
+			return all
+		}
+		return append(all, right)
+	}
+	var errs []error
+	for _, p := range s.sections {
+		s.readAll, s.saveAll = add(s.readAll, p.readRight, s.Read.Scope), add(s.saveAll, p.saveRight, s.Save.Scope)
+	}
+	for _, t := range s.Tables {
+		_, e1 := s.asks(s.Read, t.ReadRight)
+		_, e2 := s.asks(s.Save, t.SaveRight)
+		if err := errors.Join(e1, e2); err != nil {
+			errs = append(errs, fmt.Errorf("the table %q: %w", t.Name, err))
+		}
+		s.readAll, s.saveAll = add(s.readAll, t.ReadRight, s.Read.Scope), add(s.saveAll, t.SaveRight, s.Save.Scope)
+	}
+	return errors.Join(errs...)
+}
+
+// hasAll refuses a caller who lacks one of rights.
+func (s *Set) hasAll(ctx context.Context, rights []string) error {
+	for _, r := range rights {
+		if !s.May(ctx, r) {
+			return &httpwire.Error{Code: CodeRightMissing, Message: "this file holds settings for which you need the right " + strconv.Quote(r)}
+		}
+	}
+	return nil
+}
+
+func (s *Set) mayRead(ctx context.Context, p *sectionPart) bool {
+	return p.readRight == s.Read.Scope || s.May(ctx, p.readRight)
+}
+
+func (s *Set) read(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
+	db, err := s.File()
+	if err != nil {
+		return err
+	}
+	return db.Read(ctx, do)
+}
+
+func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
+	db, err := s.File()
+	if err != nil {
+		return err
+	}
+	return db.Save(ctx, do)
+}
+
+// All is the call that answers every section at once, for an app that needs
+// them at its start: <set>.all. A is a struct with one [View] for each section,
+// by the section's name.
+type All[A any] struct{}
+
+func (All[A]) build(set *Set) (part, error) {
+	t := reflect.TypeFor[A]()
+	if t.Kind() != reflect.Struct {
+		return part{}, fmt.Errorf("All takes a struct with a View for each section, not %v", t)
+	}
+	row := set.Name + ".all"
+	return part{
+		endpoints: []httpwire.Endpoint{{
+			Name: row, Method: http.MethodGet, Path: "/" + set.Name + "/all", Access: set.Read, Adapter: adapterName, Owners: []*httpwire.Owner{Owner(), storewire.Owner()},
+			Summary:     "Read all settings",
+			Description: "Answers every section with its values, as the calls of each one do. It asks for the right of each.",
+			Response:    t, Codes: []errcode.Code{CodeRightMissing},
+		}},
+		bindings: []httpwire.Binding{httpwire.Bind(row, func(ctx context.Context, _ httpwire.NoParts) (all A, err error) {
+			if e := set.hasAll(ctx, set.readAll); e != nil {
+				return all, e
+			}
+			err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+				return set.fill(ctx, tx, reflect.ValueOf(&all).Elem())
+			})
+			return all, err
+		})},
+		fits: func() error { return set.fits(t) },
+	}, nil
+}
+
+// fits reports what keeps t from holding every section.
+func (s *Set) fits(t reflect.Type) error {
+	var has []string
+	for f := range t.Fields() {
+		p := s.section(memberName(f))
+		if p == nil || f.Type != p.viewType {
+			return fmt.Errorf("%v.%s is no View of a section of that name", t, f.Name)
+		}
+		has = append(has, p.name)
+	}
+	for _, p := range s.sections {
+		if !slices.Contains(has, p.name) {
+			return fmt.Errorf("%v lacks the section %q", t, p.name)
+		}
+	}
+	return nil
+}
+
+// fill puts each section into the field of v that has its name.
+func (s *Set) fill(ctx context.Context, q sqlitestore.Queryer, v reflect.Value) error {
+	for i := range v.NumField() {
+		p := s.section(memberName(v.Type().Field(i)))
+		view, err := p.view(ctx, q)
+		if err != nil {
+			return err
+		}
+		v.Field(i).Set(view)
+	}
+	return nil
+}
+
+func (s *Set) section(name string) *sectionPart {
+	if i := slices.IndexFunc(s.sections, func(p *sectionPart) bool { return p.name == name }); i >= 0 {
+		return s.sections[i]
+	}
+	return nil
+}

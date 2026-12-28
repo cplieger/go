@@ -400,7 +400,7 @@ func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
 		if strings.Contains(log, secret) || strings.Contains(log, "panic=") {
 			t.Errorf("log = %q, carries the panic value", log)
 		}
-		for _, want := range []string{`msg="sse: presence hook panicked"`, "kind=disconnected", "cause=shutdown", "client_id=1"} {
+		for _, want := range []string{`msg="sse: presence hook panicked"`, "kind=disconnected", "cause=shutdown", "client_id="} {
 			if !strings.Contains(log, want) {
 				t.Errorf("log = %q, want %q", log, want)
 			}

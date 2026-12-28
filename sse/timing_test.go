@@ -24,6 +24,7 @@ type timingContract struct {
 	WatchdogBeats         int    `json:"watchdog_beats"`
 	WatchdogFloorMS       int    `json:"watchdog_floor_ms"`
 	RetryMS               int    `json:"retry_ms"`
+	BaseMS                int    `json:"base_ms"`
 	CapMS                 int    `json:"cap_ms"`
 	ReplyMaxEventsCeiling int    `json:"reply_max_events_ceiling"`
 	ClientBufferFloor     int    `json:"client_buffer_floor"`
@@ -67,10 +68,12 @@ func TestTiming_goConstantsMatchContract(t *testing.T) {
 		{"clientBufferFloor", clientBufferFloor, c.ClientBufferFloor},
 		{"watchdogBeats", watchdogBeats, c.WatchdogBeats},
 		{"watchdogFloor", ms(watchdogFloor), c.WatchdogFloorMS},
-		{"replayTTLFloorBase", ms(replayTTLFloorBase), c.ReplayTTLFloorExtraMS},
-		{"replayTTLFloorBase is cap_ms", ms(replayTTLFloorBase), c.CapMS},
-		{"replayTTLFloor at default keepalive", ms(replayTTLFloor(h.cfg.keepalive)), max(c.WatchdogBeats*c.KeepaliveMS, c.WatchdogFloorMS) + c.ReplayTTLFloorExtraMS},
-		{"replayTTLFloor at 1s keepalive", ms(replayTTLFloor(time.Second)), c.WatchdogFloorMS + c.ReplayTTLFloorExtraMS},
+		{"clientBackoffBase", ms(clientBackoffBase), c.BaseMS},
+		{"clientBackoffCap", ms(clientBackoffCap), c.ReplayTTLFloorExtraMS},
+		{"clientBackoffCap is cap_ms", ms(clientBackoffCap), c.CapMS},
+		{"replayTTLFloor at the defaults", ms(replayTTLFloor(h.cfg.keepalive, h.cfg.reconnectDelay)), max(c.WatchdogBeats*c.KeepaliveMS, c.WatchdogFloorMS) + c.ReplayTTLFloorExtraMS},
+		{"replayTTLFloor at 1s keepalive", ms(replayTTLFloor(time.Second, h.cfg.reconnectDelay)), c.WatchdogFloorMS + c.ReplayTTLFloorExtraMS},
+		{"replayTTLFloor at a retry past the cap", ms(replayTTLFloor(time.Second, time.Minute)), c.WatchdogFloorMS + 60_000 + c.BaseMS},
 		{"held_max_bytes_frames equals replay_max_bytes_frames", c.HeldMaxBytesFrames, c.ReplayMaxBytesFrames},
 		{"defaultDigestMaxSubjects", defaultDigestMaxSubjects, c.DigestMaxSubjects},
 		{"defaultDigestMaxBody", defaultDigestMaxBody, c.DigestMaxBodyBytes},
