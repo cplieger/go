@@ -20,6 +20,8 @@ var (
 	// ErrNotFound answers a row that is not the caller's, was pruned, is not
 	// readable now, or belongs to an ended grant, without saying which.
 	ErrNotFound = errors.New("toast: not found")
+	// ErrSignedOut answers a call for a push grant whose session has ended.
+	ErrSignedOut = errors.New("toast: the session has ended")
 	// ErrStale answers SavePreferences against another revision.
 	ErrStale = errors.New("toast: stale revision")
 	// ErrKindLocked wraps a SavePreferences refusal whose

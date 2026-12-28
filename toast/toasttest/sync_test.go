@@ -1,6 +1,7 @@
 package toasttest
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -147,5 +148,41 @@ func TestSyncDrops(t *testing.T) {
 	}
 	if _, ok := r.open(alice, "job:2"); !ok {
 		t.Error("a dropped subject stopped the rest of the Sync")
+	}
+}
+
+// TestSyncUnchanged reports the same facts again, a time and a number among
+// them: neither the condition nor its toast is written.
+func TestSyncUnchanged(t *testing.T) {
+	const since, tries = "since", "tries"
+	tb := testdata.Table()
+	i := slices.IndexFunc(tb.Kinds, func(k toast.Kind) bool { return k.Name == testdata.KindItemStalled })
+	k := tb.Kinds[i]
+	k.Facts = append(slices.Clone(k.Facts), toast.Fact{Name: since, Cap: 16, Time: true}, toast.Fact{Name: tries, Cap: 4})
+	k.Material, k.RaiseAfterClear = []string{"stage", since, tries}, true
+	for _, entries := range tb.Words.Entries {
+		if w, ok := entries[k.Name]; ok {
+			w.Body += " {since} {tries}"
+			entries[k.Name] = w
+		}
+	}
+	tb.Kinds[i] = k
+	r := newRigOn(t, tb, 0)
+	at := serviceStart.Add(-time.Hour + 1234567*time.Nanosecond) // finer than a file keeps it
+	report := func(since time.Time) store.Toast {
+		r.sync(k.Name, toast.Present{Subject: "item:x", To: toast.Starter(alice), Facts: map[string]any{"item": "x", "stage": "copy", "since": since, "tries": 3}})
+		row, _ := r.open(alice, "item:x")
+		return row
+	}
+	first := report(at)
+	if first.ID == "" {
+		t.Fatal("the first Sync raised nothing")
+	}
+	r.advance(time.Minute)
+	if again := report(at.In(time.FixedZone("UTC+1", 3600))); again.Rev != first.Rev || !again.RaisedAt.Equal(first.RaisedAt) {
+		t.Errorf("after an unchanged Sync: rev %d raised %v, want %d raised %v", again.Rev, again.RaisedAt, first.Rev, first.RaisedAt)
+	}
+	if moved := report(at.Add(time.Second)); moved.Rev == first.Rev {
+		t.Error("a Sync with another time changed nothing")
 	}
 }

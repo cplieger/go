@@ -155,7 +155,9 @@ func TestCalendar(t *testing.T) {
 		}
 		var zone atomic.Pointer[time.Location]
 		zone.Store(newYork)
-		r := newRig(t, WithConfig(func(cfg *toast.Config) { cfg.Zone = func() *time.Location { return zone.Load() } }))
+		r := newRig(t, WithConfig(func(cfg *toast.Config) {
+			cfg.Zone = func(context.Context, *sqlitestore.Tx) *time.Location { return zone.Load() }
+		}))
 		r.everything(alice)
 		r.raise(waitingPick("pick:1", alice, "Show"))
 		r.h.Advance(time.Minute) // 04:01 in New York, before the 08:30 trigger
@@ -689,5 +691,51 @@ func TestAFoldTakesAnothersLastMember(t *testing.T) {
 	}
 	if _, found := r.window(member.Window); found {
 		t.Error("the window with no member left is still there")
+	}
+}
+
+// TestAWindowFoldEndsWithItsMembers closes the members of a fold whose window
+// has ended: with the last one the fold closes, and the window goes.
+func TestAWindowFoldEndsWithItsMembers(t *testing.T) {
+	r := newRig(t)
+	r.everything(alice)
+	r.raise(review("review:1", alice, "ann"), review("review:2", alice, "ann"))
+	member, _ := r.open(alice, "review:1")
+	r.h.Advance(61 * time.Minute)
+	fold := r.ofKind(alice, testdata.KindReviewFold)[0]
+	r.closeSubject("review:1", toast.Resolved)
+	if got := r.toast(fold.ID); got.State != toast.Open {
+		t.Errorf("the fold with one member left = %v, want open", got.State)
+	}
+	r.closeSubject("review:2", toast.Resolved)
+	if got := r.toast(fold.ID); got.State != toast.Closed || got.Cause != store.CauseResolved {
+		t.Errorf("the fold with none left = %v by %v, want closed as its last member", got.State, got.Cause)
+	}
+	if _, found := r.window(member.Window); found {
+		t.Error("the window of the closed fold is still there")
+	}
+}
+
+// TestOldToastsGo deletes more than one save takes, by itself.
+func TestOldToastsGo(t *testing.T) {
+	r := newRig(t)
+	r.update(func(tx *store.Tx) error {
+		for i := range 1200 {
+			if err := tx.PutToast(&store.Toast{
+				ID: fmt.Sprint("t", i), Receiver: alice, Kind: testdata.KindItemFailed, Subject: "s", State: toast.Closed,
+				Push: store.Push{State: toast.PushNone}, RaisedAt: serviceStart, UpdatedAt: serviceStart, ClosedAt: serviceStart,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	r.h.Advance(30*24*time.Hour - time.Minute)
+	if n := len(r.rows(alice)); n != 1200 {
+		t.Fatalf("toasts before 30 days = %d, want all 1200", n)
+	}
+	r.h.Advance(time.Hour)
+	if n := len(r.rows(alice)); n != 0 {
+		t.Errorf("toasts after 30 days = %d, want none", n)
 	}
 }

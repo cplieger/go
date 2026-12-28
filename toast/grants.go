@@ -169,30 +169,46 @@ func (s *Service) Rebind(ctx context.Context, p Principal, proof *Proof, id stri
 		return Rebound{}, err
 	}
 	var out Rebound
-	err := s.save(ctx, func(tx *store.Tx) error {
-		inst, refused, err := s.proveIn(tx, p.Account, proof, true)
-		if err != nil || refused != 0 {
-			out.Outcome = refused
-			return err
-		}
-		row, found, err := tx.Subscription(id)
-		if err != nil {
-			return err
-		}
-		if !found || row.Installation != inst.ID || row.Account != p.Account || row.EndSeq != 0 {
-			return ErrNotFound
-		}
-		row.RenewedAt, row.RenewedBy, row.Device, row.Lang = s.clock.Now(), p.Session, p.Device, req.Lang
-		if req.Private != nil {
-			row.Private = *req.Private
-		}
-		out = Rebound{Outcome: Renewed, Binding: row.Binding}
-		return tx.PutSubscription(&row)
-	})
-	if err != nil {
+	if err := s.save(ctx, func(tx *store.Tx) (err error) {
+		out, err = s.rebind(tx, p, proof, id, req)
+		return err
+	}); err != nil {
 		return Rebound{}, err
 	}
 	return out, nil
+}
+
+func (s *Service) rebind(tx *store.Tx, p Principal, proof *Proof, id string, req RebindRequest) (Rebound, error) {
+	if err := s.signedIn(tx, p); err != nil {
+		return Rebound{}, err
+	}
+	inst, refused, err := s.proveIn(tx, p.Account, proof, true)
+	if err != nil || refused != 0 {
+		return Rebound{Outcome: refused}, err
+	}
+	row, found, err := tx.Subscription(id)
+	if err != nil {
+		return Rebound{}, err
+	}
+	if !found || row.Installation != inst.ID || row.Account != p.Account || row.EndSeq != 0 {
+		return Rebound{}, ErrNotFound
+	}
+	row.RenewedAt, row.RenewedBy, row.Device, row.Lang = s.clock.Now(), p.Session, p.Device, req.Lang
+	if req.Private != nil {
+		row.Private = *req.Private
+	}
+	return Rebound{Outcome: Renewed, Binding: row.Binding}, tx.PutSubscription(&row)
+}
+
+// signedIn answers ErrSignedOut for a session that has ended. What ends it
+// after this is read by the follower after the save that asks, and ends the
+// grant then.
+func (s *Service) signedIn(tx *store.Tx, p Principal) error {
+	ok, err := s.cfg.SignedIn(tx.Context(), tx.DB(), p)
+	if err == nil && !ok {
+		return ErrSignedOut
+	}
+	return err
 }
 
 // awaitCursor waits until the cursor reaches the log's head,

@@ -10,8 +10,10 @@ import (
 	"github.com/cplieger/go/toast/internal/store"
 )
 
-// ReadCursor answers the stored cursor; found is false after a first start and
-// after a restore.
+// ReadCursor answers the stored cursor; found is false after a first start.
+// After a restore or a way back Seq is 0 under the epoch of that state: the log
+// is read again from its beginning, or [Service.Discontinue] skips what it no
+// longer holds, or [Service.Reset] a store of other accounts.
 func (s *Service) ReadCursor(ctx context.Context, tx *sqlitestore.Tx) (c Cursor, found bool, err error) {
 	stored, found, err := store.In(ctx, tx, s.clock.Now, s.bound).Cursor()
 	return Cursor(stored), found, err
@@ -132,8 +134,8 @@ func (s *Service) Discontinue(ctx context.Context, tx *sqlitestore.Tx, head uint
 }
 
 // Reset deletes every installation, subscription, delivery, preference,
-// condition, window and toast, makes a new VAPID key pair under epoch,
-// and sets the cursor to head. For a replaced accounts store. The senders and
+// condition, window and toast, makes a new VAPID key pair, and sets
+// the cursor to head under epoch. For a replaced accounts store. The senders and
 // Key move to the new pair once the save is stored.
 func (s *Service) Reset(ctx context.Context, tx *sqlitestore.Tx, epoch string, head uint64) error {
 	return s.in(ctx, tx, func(tx *store.Tx) error {

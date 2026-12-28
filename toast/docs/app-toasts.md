@@ -67,6 +67,7 @@ svc, err := toast.New(toast.Config{
     DB:        db,             // your app's file, with toast.Part() in it
     Sealer:    keys.Sealer(), // your key file's own sealer
     Authorize: authorize,     // the kind's Read permission, then the object check, for the principal now
+    SignedIn:  accounts.SignedIn, // whether the session of a call still stands
     Active:    accounts.Active,
     Members:   accounts.MembersOf,
     Head:      securityLog.Head,
@@ -84,6 +85,7 @@ if err != nil {
 
 - `New` checks the whole configuration and answers every problem at once, wrapping `ErrConfig`. It reads nothing from the file, so it never fails for a store, key or network reason.
 - `New` adds toast's six loops to `Loops`: `toast_delivery`, `toast_sender_1` to `toast_sender_4` and `toast_calendar`. Each comes with its own freshness lease, so your app restates none. `New` adds them in one `Loops.AddAll`, which refuses every loop once `Loops.Run` has begun or when one id is already taken, so `New` answers `ErrConfig` when it runs after `Loops.Run` or twice on one `Loops`. A `New` that fails for any reason leaves `Loops` untouched, so after a configuration error a fixed configuration's `New` on the same `Loops` succeeds.
+- `SignedIn` is asked in the save that makes or renews a push grant, because a session can end between your own check of the call and that save. The call then answers `ErrSignedOut`. An app without sign-in answers true.
 - Set `Muted` when your app lets a person mute an item, and `Members` when it declares a `RuleRole` kind.
 - A function in `Config` may run on toast's goroutines or on the caller's. Each that takes a `tx` runs inside an open save or read of your file and asks your tables with it. None may block on the network. [The functions your app gives toast](store.md#the-functions-your-app-gives-toast) has the rules.
 - `Push.Contact` is an `https:` or `mailto:` address push services can reach you at. `Push.Proxy` picks the outbound proxy for each push. Build it from your validated `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. `New` answers `ErrConfig` for a `Contact` webpush refuses, and in a process started with `GODEBUG=fips140=only`, where webpush cannot encrypt a push. Do not set `GODEBUG=http2debug=1` or `2`: net/http then logs each push's `Authorization` header and endpoint. webpush's [Limits](https://github.com/cplieger/go/tree/main/webpush#limits) section owns both.
@@ -103,7 +105,7 @@ go func() { errs <- svc.Run(ctx) }()
 
 `Config.Head` answers your security log's head Seq, and no push is handed off until toast's cursor reaches it. An app with no security log answers 0 from `Head`. An app with one follows it in a save for each log entry:
 
-- `ReadCursor` answers where you left off. It reports none after a first start or a restore.
+- `ReadCursor` answers where you left off. It reports none after a first start. After a restore it answers Seq 0, so the log is read from its beginning.
 - `EndGrants` applies an entry's end of sessions to the push grants they renewed.
 - `Forget`, called after `EndGrants`, marks a deleted account's data for removal.
 - `Advance` moves the cursor to the entry's Seq.

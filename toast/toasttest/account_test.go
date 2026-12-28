@@ -186,7 +186,7 @@ func testForget(t *testing.T) {
 		t.Error("the grant owed a locked delivery was deleted")
 	}
 	r.update(func(tx *store.Tx) error {
-		ds[0].State, ds[0].SettledAt = store.DeliveryAccepted, r.clock.Now()
+		ds[0].State = store.DeliveryAccepted
 		return tx.PutDelivery(&ds[0])
 	})
 	r.h.Advance(time.Minute)
@@ -310,8 +310,8 @@ func testReset(t *testing.T) {
 		return err
 	})
 	key, _ := serverKey(t, r.db)
-	if key.KeyID == old.KeyID || key.Epoch != "epoch-2" {
-		t.Errorf("the key after Reset = %s under %q, want a new pair under epoch-2", key.KeyID, key.Epoch)
+	if key.KeyID == old.KeyID {
+		t.Errorf("the key after Reset = %s, want a new pair", key.KeyID)
 	}
 	k, err := r.svc.Key(t.Context())
 	if err != nil || k.KeyID != key.KeyID || k.PublicKey != base64.RawURLEncoding.EncodeToString(key.Public) || k.AccountsEpoch != "epoch-2" {

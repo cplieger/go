@@ -3,7 +3,9 @@ package toasttest
 import (
 	"context"
 	"log/slog"
+	"os"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,10 +63,51 @@ func newRigAt(t *testing.T, start time.Time, table *toast.Table, bound int, opts
 	return r
 }
 
-// newDB is a file with toast's tables.
+// newDB is a file with toast's tables, a copy of one made once: the race
+// detector makes the tables slow to make.
 func newDB(t *testing.T) *sqlitestore.DB {
 	t.Helper()
-	return storetest.DB(t, toast.Part())
+	made.once.Do(func() {
+		dir, err := os.MkdirTemp("", "toast")
+		if err != nil {
+			t.Fatal(err)
+		}
+		made.dir = dir
+		set, err := sqlitestore.Create(t.Context(), config(dir))
+		if err == nil {
+			err = set.Close(t.Context())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	set, err := sqlitestore.Open(t.Context(), config(storetest.Folder(t, made.dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = set.Close(context.WithoutCancel(t.Context())) })
+	db, err := set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// made is the folder newDB copies.
+var made struct {
+	once sync.Once
+	dir  string
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	_ = os.RemoveAll(made.dir)
+	os.Exit(code)
+}
+
+// config names toast's tables as the one part of a file in dir.
+func config(dir string) sqlitestore.Config {
+	return sqlitestore.Config{Dir: dir, Version: "1", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{toast.Part()}}}}
 }
 
 // harness builds a Harness over the rig's clock and store, as a process

@@ -97,7 +97,6 @@ const (
 // Delivery is one toast's delivery to one subscription. It goes with either.
 type Delivery struct {
 	NextAt         time.Time // a pending delivery's next attempt
-	SettledAt      time.Time // zero while pending
 	FirstAt        time.Time // its first attempt, which its retry budget counts from; zero before it
 	HasAt          time.Time // when the subscription last accepted this toast, in any state of the row; zero for never
 	ToastID        string
@@ -160,7 +159,6 @@ type Preferences struct {
 // Installation is one device's enrolment, which its proof names.
 type Installation struct {
 	StoppedAt time.Time // the stop marker; zero for none
-	CreatedAt time.Time
 	EndedAt   time.Time // when its last live grant ended; zero while it has one
 	ID        string    // 32 lowercase hex characters
 	Account   string
@@ -173,12 +171,9 @@ type Installation struct {
 type Subscription struct {
 	RenewedAt    time.Time
 	CreatedAt    time.Time
-	LastOKAt     time.Time // the last accepted send; zero for none
-	LastPushAt   time.Time // the last send attempt; zero for none
 	ExpiresAt    time.Time // the browser's expirationTime; zero for none
 	ID           string    // 16 random bytes, base64url
 	Account      string
-	Epoch        string // the accounts epoch it was made under
 	Installation string // its installation's id
 	PushHost     string
 	Origin       string // the matched authority-list entry
@@ -195,11 +190,9 @@ type Subscription struct {
 
 // ServerKey is the VAPID key pair.
 type ServerKey struct {
-	CreatedAt time.Time
-	Private   string // sealed
-	KeyID     string
-	Epoch     string // the accounts epoch it was made under
-	Public    []byte // the 65-byte uncompressed P-256 point
+	Private string // sealed
+	KeyID   string
+	Public  []byte // the 65-byte uncompressed P-256 point
 }
 
 // Cursor is the reader's position in the security log: the highest Seq

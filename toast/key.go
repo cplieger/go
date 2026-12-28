@@ -219,7 +219,7 @@ func (s *Service) seal(plain []byte) (string, error) {
 	return v, nil
 }
 
-// newKey makes and stores a P-256 pair under the cursor's accounts epoch.
+// newKey makes and stores a P-256 pair.
 func (s *Service) newKey(tx *store.Tx) (loadedKey, error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -233,11 +233,7 @@ func (s *Service) newKey(tx *store.Tx) (loadedKey, error) {
 	if err != nil {
 		return loadedKey{}, fmt.Errorf("toast: encode the public key: %w", err)
 	}
-	cur, _, err := tx.Cursor()
-	if err != nil {
-		return loadedKey{}, err
-	}
-	row := store.ServerKey{CreatedAt: s.clock.Now(), KeyID: keyID(pub), Epoch: cur.Epoch, Public: pub}
+	row := store.ServerKey{KeyID: keyID(pub), Public: pub}
 	if row.Private, err = s.seal(raw); err != nil {
 		return loadedKey{}, err
 	}

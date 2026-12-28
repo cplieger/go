@@ -55,6 +55,10 @@ type Config struct {
 	// through the app's gate, then its object check for the subject, for
 	// p's current rights.
 	Authorize func(ctx context.Context, tx *sqlitestore.Tx, p Principal, kind, subject string) bool
+	// SignedIn reports whether p's session still stands. It is asked in the
+	// save that makes or renews a push grant, since a session can end between
+	// your own check of the call and that save.
+	SignedIn func(ctx context.Context, tx *sqlitestore.Tx, p Principal) (bool, error)
 	// Active reports whether an account exists and is enabled now. It is
 	// asked at each send attempt; an error holds that attempt, which retries
 	// within its budget, and nothing is sent on an unread answer.
@@ -73,9 +77,9 @@ type Config struct {
 	// toast_calendar, each with its own lease, so the app calls New before
 	// Loops.Run, which refuses a later AddAll.
 	Loops *health.Loops
-	// Zone answers the app's zone, for a person with no tz. The calendar
-	// loop calls it at each pass; nil, or a nil answer, is UTC.
-	Zone  func() *time.Location
+	// Zone answers the app's zone, for a person with none of their own; nil, or
+	// a nil answer, is UTC.
+	Zone  func(ctx context.Context, tx *sqlitestore.Tx) *time.Location
 	Table *Table
 	// Sealer is the key file's own sealer, never a Derived one: SealAtRest
 	// under "toast/server-key", MAC under "toast/topic".
@@ -203,6 +207,7 @@ func checkConfig(cfg *Config) []error {
 		{"DB", cfg.DB == nil},
 		{"Sealer", cfg.Sealer == nil},
 		{"Authorize", cfg.Authorize == nil},
+		{"SignedIn", cfg.SignedIn == nil},
 		{"Active", cfg.Active == nil},
 		{"Head", cfg.Head == nil},
 		{"Loops", cfg.Loops == nil},

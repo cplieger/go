@@ -96,7 +96,7 @@ func (e *env) device(account, id string) {
 		sub := store.Subscription{ID: id, Account: account, Installation: "device-of-" + id, CreatedAt: e.now, RenewedAt: e.now}
 		return errors.Join(
 			sub.Seal(e.seal, store.Keys{Endpoint: "https://push/" + id, P256dh: "p", Auth: "a"}),
-			tx.PutInstallation(&store.Installation{ID: sub.Installation, Account: account, CreatedAt: e.now}),
+			tx.PutInstallation(&store.Installation{ID: sub.Installation, Account: account}),
 			tx.PutSubscription(&sub),
 		)
 	})
@@ -433,7 +433,7 @@ func TestDeliveries(t *testing.T) {
 	}
 	full := store.Delivery{
 		ToastID: "t2", SubscriptionID: "s3", State: store.DeliveryAccepted, NextAt: start, FirstAt: start.Add(time.Second),
-		SettledAt: start.Add(2 * time.Second), HasAt: start.Add(3 * time.Second), Attempts: 4, Turn: 5, Locked: true,
+		HasAt: start.Add(3 * time.Second), Attempts: 4, Turn: 5, Locked: true,
 	}
 	rows := []store.Delivery{
 		d("t1", "s2", store.DeliveryPending, start), d("t1", "s1", store.DeliveryPending, start.Add(-time.Second)),
@@ -461,22 +461,21 @@ func TestDeliveries(t *testing.T) {
 		}
 		return errors.Join(err, err2, err3)
 	})
-	e.now = start.Add(time.Minute)
 	e.save(func(tx *store.Tx) error { return tx.ExpirePending("t1") })
 	states := func(toast string) (out []string) {
 		e.read(func(tx *store.Tx) error {
 			ds, err := tx.DeliveriesOf(toast)
 			for _, d := range ds {
-				out = append(out, fmt.Sprintf("%s:%d:%v", d.SubscriptionID, d.State, d.SettledAt.Equal(e.now)))
+				out = append(out, fmt.Sprintf("%s:%d", d.SubscriptionID, d.State))
 			}
 			return err
 		})
 		return out
 	}
-	if got, want := states("t1"), []string{"s1:4:true", "s2:4:true", "s3:3:false"}; !slices.Equal(got, want) {
+	if got, want := states("t1"), []string{"s1:4", "s2:4", "s3:3"}; !slices.Equal(got, want) {
 		t.Errorf("t1's after ExpirePending = %v, want %v", got, want)
 	}
-	if got, want := states("t2"), []string{"s1:1:false", "s3:2:false"}; !slices.Equal(got, want) {
+	if got, want := states("t2"), []string{"s1:1", "s3:2"}; !slices.Equal(got, want) {
 		t.Errorf("t2's after ExpirePending of t1 = %v, want %v", got, want)
 	}
 	e.save(func(tx *store.Tx) error { return tx.DeleteSubscription("s1") })

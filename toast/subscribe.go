@@ -21,6 +21,7 @@ type subscribing struct {
 	now     time.Time
 	req     *SubscribeRequest
 	s       *Service
+	p       Principal
 	account string
 	session string
 	device  string
@@ -90,7 +91,7 @@ func (w *subscribing) subscribe(tx *store.Tx, proof *Proof) (Created, error) {
 			return Created{}, err
 		}
 	}
-	inst := store.Installation{ID: proof.Installation, Account: w.account, Epoch: w.epoch, ProofHash: proofHash(proof), CreatedAt: w.now}
+	inst := store.Installation{ID: proof.Installation, Account: w.account, Epoch: w.epoch, ProofHash: proofHash(proof)}
 	err = tx.PutInstallation(&inst)
 	if err != nil {
 		return Created{}, err
@@ -241,7 +242,7 @@ func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest)
 	return &subscribing{
 		now: s.clock.Now(), req: req, account: p.Account, session: p.Session, device: p.Device,
 		host: ep.Host, private: req.Private == nil || *req.Private,
-		s: s,
+		s: s, p: p,
 	}, nil
 }
 
@@ -295,9 +296,12 @@ func validZone(tz string) bool {
 	return err == nil
 }
 
-// load reads the accounts epoch and the key id in the write's save,
-// and seeds the person's zone.
+// load asks whether the session still stands, reads the accounts epoch and the
+// key id in the write's save, and seeds the person's zone.
 func (w *subscribing) load(tx *store.Tx) error {
+	if err := w.s.signedIn(tx, w.p); err != nil {
+		return err
+	}
 	c, _, err := tx.Cursor()
 	if err != nil {
 		return err
@@ -371,7 +375,7 @@ func (w *subscribing) place(tx *store.Tx, stored *store.Subscription, found, sam
 		return store.Subscription{}, err
 	}
 	r := w.req
-	row.Epoch, row.Installation = w.epoch, inst
+	row.Installation = inst
 	row.PushHost, row.Origin, row.Lang, row.Private, row.ExpiresAt = w.host, r.Origin, r.Lang, w.private, r.Expires
 	row.Binding, row.RenewedBy, row.Device, row.RenewedAt = binding, w.session, w.device, w.now
 	head, err := w.s.cfg.Head(tx.Context(), tx.DB())

@@ -38,10 +38,10 @@ func TestPreferences(t *testing.T) {
 func TestSubscriptionKeepsEveryField(t *testing.T) {
 	e := newEnv(t)
 	at := func(n int) time.Time { return start.Add(time.Duration(n) * time.Millisecond) }
-	in := store.Installation{ID: "i", Account: "a", Epoch: "e", ProofHash: [32]byte{1, 2}, CreatedAt: at(1), EndedAt: at(2), StoppedAt: at(3)}
+	in := store.Installation{ID: "i", Account: "a", Epoch: "e", ProofHash: [32]byte{1, 2}, EndedAt: at(2), StoppedAt: at(3)}
 	sub := store.Subscription{
-		ID: "s", Account: "a", Installation: "i", Epoch: "e", KeyID: "k", Binding: "b", PushHost: "h", Origin: "o", Lang: "de", RenewedBy: "r",
-		Device: "Firefox", Private: true, CreatedAt: at(1), RenewedAt: at(2), ExpiresAt: at(3), LastOKAt: at(4), LastPushAt: at(5), CreatedSeq: 6, EndSeq: 7,
+		ID: "s", Account: "a", Installation: "i", KeyID: "k", Binding: "b", PushHost: "h", Origin: "o", Lang: "de", RenewedBy: "r",
+		Device: "Firefox", Private: true, CreatedAt: at(1), RenewedAt: at(2), ExpiresAt: at(3), CreatedSeq: 6, EndSeq: 7,
 	}
 	keys := store.Keys{Endpoint: "https://push/s", P256dh: "point", Auth: "secret"}
 	if err := sub.Seal(e.seal, keys); err != nil {
@@ -157,6 +157,15 @@ func TestForgottenAccount(t *testing.T) {
 	if got := ready(start); !slices.Equal(got, []string{"nobody"}) {
 		t.Errorf("Forgettable while a notice is owed = %v, want nobody", got)
 	}
+	e.device("c", "of-c")
+	e.put(e.open("ordinary", "c", "s"))
+	e.save(func(tx *store.Tx) error {
+		return errors.Join(tx.Forget("c"), tx.PutDelivery(&store.Delivery{ToastID: "ordinary", SubscriptionID: "of-c", State: store.DeliveryPending, NextAt: start}))
+	})
+	if got := ready(start); !slices.Equal(got, []string{"c", "nobody"}) {
+		t.Errorf("Forgettable with an ordinary message to send = %v, want c too", got)
+	}
+	e.save(func(tx *store.Tx) error { _, err := tx.DeleteAccount("c"); return err })
 	if got := ready(start.Add(time.Hour)); !slices.Equal(got, []string{"a", "nobody"}) {
 		t.Errorf("Forgettable past the notice's TTL = %v, want both", got)
 	}
@@ -256,6 +265,44 @@ func TestAge(t *testing.T) {
 	}
 }
 
+// TestEndedGrantGoes keeps an ended grant for 30 days and for as long as a
+// notice is owed to it, also while its device has another one.
+func TestEndedGrantGoes(t *testing.T) {
+	e := newEnv(t)
+	e.device("a", "live")
+	e.device("a", "over")
+	e.put(e.open("t", "a", "s"))
+	send := store.Delivery{ToastID: "t", SubscriptionID: "over", State: store.DeliveryPending, NextAt: start}
+	e.save(func(tx *store.Tx) error {
+		sub, _, err := tx.Subscription("over")
+		sub.EndSeq = 5
+		return errors.Join(err, tx.PutSubscription(&sub), tx.PutDelivery(&send))
+	})
+	left := func() (n int64) {
+		e.save(func(tx *store.Tx) error {
+			_, err := tx.Age()
+			count, err2 := tx.SubscriptionCount()
+			n = count
+			return errors.Join(err, err2)
+		})
+		return n
+	}
+	e.now = start.Add(30 * 24 * time.Hour)
+	if n := left(); n != 2 {
+		t.Errorf("grants while a notice is owed = %d, want both", n)
+	}
+	send.State = store.DeliveryAccepted
+	e.save(func(tx *store.Tx) error { return tx.PutDelivery(&send) })
+	e.now = e.now.Add(-time.Millisecond)
+	if n := left(); n != 2 {
+		t.Errorf("grants before 30 days = %d, want both", n)
+	}
+	e.now = e.now.Add(time.Millisecond)
+	if n := left(); n != 1 {
+		t.Errorf("grants after the notice went and 30 days = %d, want the live one", n)
+	}
+}
+
 func TestDeletePeople(t *testing.T) {
 	e := newEnv(t)
 	filled(e)
@@ -280,22 +327,22 @@ func filled(e *env) {
 	at := func(n int) time.Time { return start.Add(time.Duration(n) * time.Second) }
 	e.save(func(tx *store.Tx) error {
 		sub := store.Subscription{
-			ID: "sub", Account: "a", Installation: "in", Epoch: "e", KeyID: "k", Binding: "b", PushHost: "h", Origin: "o", Lang: "de", RenewedBy: "r",
-			Device: "Firefox", CreatedAt: at(1), RenewedAt: at(2), ExpiresAt: at(3), LastOKAt: at(4), LastPushAt: at(5),
+			ID: "sub", Account: "a", Installation: "in", KeyID: "k", Binding: "b", PushHost: "h", Origin: "o", Lang: "de", RenewedBy: "r",
+			Device: "Firefox", CreatedAt: at(1), RenewedAt: at(2), ExpiresAt: at(3),
 		}
 		row := e.closed(e.open("t", "a", "s"))
 		row.ExpiresAt, row.Push.HoldUntil, row.Window, row.Fold = at(1), at(1), "w", "fold"
 		fold := e.open("fold", "a", "fold")
 		_, seen := tx.AddSeen("w", [8]byte{1})
 		return errors.Join(
-			tx.PutInstallation(&store.Installation{ID: "in", Account: "a", Epoch: "e", CreatedAt: at(1), EndedAt: at(2), StoppedAt: at(3)}),
+			tx.PutInstallation(&store.Installation{ID: "in", Account: "a", Epoch: "e", EndedAt: at(2), StoppedAt: at(3)}),
 			sub.Seal(e.seal, store.Keys{Endpoint: "https://push/sub", P256dh: "p", Auth: "a"}), tx.PutSubscription(&sub),
 			tx.PutWindow(&store.Window{ID: "w", Receiver: "a", Kind: "f", Start: at(1), End: at(2), Last: at(3), Delivered: at(4), Toast: "fold"}), seen,
 			tx.PutToast(&fold), tx.PutToast(&row),
-			tx.PutDelivery(&store.Delivery{ToastID: "t", SubscriptionID: "sub", State: store.DeliveryAccepted, NextAt: at(1), FirstAt: at(1), SettledAt: at(2), HasAt: at(2)}),
+			tx.PutDelivery(&store.Delivery{ToastID: "t", SubscriptionID: "sub", State: store.DeliveryAccepted, NextAt: at(1), FirstAt: at(1), HasAt: at(2)}),
 			tx.PutCondition(&store.Condition{Kind: "k", Since: at(1), ClearedAt: at(2)}),
 			tx.PutPreferences(&store.Preferences{Account: "a", Preset: "custom", Custom: map[string]store.Switches{"k": {}}, TZ: "UTC", Revision: "r"}),
-			tx.PutServerKey(&store.ServerKey{KeyID: "k", Epoch: "e", Public: []byte{4}, Private: "sealed", CreatedAt: at(1)}),
+			tx.PutServerKey(&store.ServerKey{KeyID: "k", Public: []byte{4}, Private: "sealed"}),
 			tx.PutCursor(store.Cursor{Seq: 9, Epoch: "e"}), tx.Forget("gone"),
 		)
 	})
@@ -329,7 +376,7 @@ func TestNoWalk(t *testing.T) {
 		},
 		"toast_sends": {
 			"select browser from toast_sends s where s.message = ? order by s.browser",
-			"update toast_sends set state = 4, settled_at = ? where message = ? and state = 1",
+			"update toast_sends set state = 4 where message = ? and state = 1",
 			"delete from toast_browsers where id = ?",
 		},
 	} {
@@ -367,7 +414,7 @@ func opened(t *testing.T, make func(context.Context, sqlitestore.Config) (*sqlit
 }
 
 // what is there of each group after a restore or a way back.
-func (e *env) left() (choices, toast, grant, key, log bool) {
+func (e *env) left() (choices, toast, grant, key bool, log store.Cursor) {
 	e.Helper()
 	e.read(func(tx *store.Tx) error {
 		var errs [5]error
@@ -375,7 +422,7 @@ func (e *env) left() (choices, toast, grant, key, log bool) {
 		_, toast, errs[1] = tx.Toast("t")
 		_, grant, errs[2] = tx.Installation("in")
 		_, key, errs[3] = tx.ServerKey()
-		_, log, errs[4] = tx.Cursor()
+		log, _, errs[4] = tx.Cursor()
 		return errors.Join(errs[:]...)
 	})
 	return choices, toast, grant, key, log
@@ -400,8 +447,8 @@ func TestRestoreAndBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, closeSet = opened(t, sqlitestore.Open, c)
-	if choices, toast, grant, key, log := e.left(); !choices || toast || grant || key || log {
-		t.Errorf("after a restore: choices %v, toast %v, grant %v, key %v, log %v; want the choices alone", choices, toast, grant, key, log)
+	if choices, toast, grant, key, log := e.left(); !choices || toast || grant || key || log != (store.Cursor{Epoch: "e"}) {
+		t.Errorf("after a restore: choices %v, toast %v, grant %v, key %v, log %+v; want the choices, and the log from its beginning", choices, toast, grant, key, log)
 	}
 	e.now = start.Add(time.Second)
 	e.put(e.open("new", "a", "s"))
@@ -418,7 +465,7 @@ func TestRestoreAndBack(t *testing.T) {
 	if row, _ := e.toast("newer"); row.Rev <= last.Rev+1 {
 		t.Errorf("Rev after the way back = %d, want above the one after the restore, %d", row.Rev, last.Rev+1)
 	}
-	if choices, toast, grant, key, log := e.left(); !choices || !toast || grant || key || log {
-		t.Errorf("after the way back: choices %v, toast %v, grant %v, key %v, log %v; want the choices and the toasts", choices, toast, grant, key, log)
+	if choices, toast, grant, key, log := e.left(); !choices || !toast || grant || key || log != (store.Cursor{Epoch: "e"}) {
+		t.Errorf("after the way back: choices %v, toast %v, grant %v, key %v, log %+v; want the choices, the toasts, and the log from its beginning", choices, toast, grant, key, log)
 	}
 }

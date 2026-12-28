@@ -11,7 +11,7 @@ require (
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.7
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.29
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.18
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.1.0.20261228022541-931b6e955f12
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.2
 	github.com/cplieger/go/textsafe v1.2.0-dev.3
 	github.com/cplieger/go/webpush v1.0.0-dev.21
 	golang.org/x/text v0.45.0

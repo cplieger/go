@@ -41,7 +41,7 @@ func putSub(tx *store.Tx, s store.Subscription, endpoint string) error {
 		return err
 	}
 	if !found {
-		if err := tx.PutInstallation(&store.Installation{ID: s.Installation, Account: s.Account, CreatedAt: s.CreatedAt}); err != nil {
+		if err := tx.PutInstallation(&store.Installation{ID: s.Installation, Account: s.Account}); err != nil {
 			return err
 		}
 	}

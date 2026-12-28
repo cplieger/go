@@ -21,11 +21,9 @@ const (
 	pruneExpired     = "expired"
 )
 
-// record writes what a's send answered. The subscription's own effects,
-// a prune and its last push times, apply even when the delivery settled
-// meanwhile; the delivery's apply only while it is still pending.
+// record writes what a's send answered. A prune applies even when the delivery
+// settled meanwhile; what the delivery becomes only while it is still pending.
 func (s *Service) record(ctx context.Context, tx *store.Tx, a *attempt, res *webpush.Result, err error) error {
-	now := s.clock.Now()
 	perr, _ := errors.AsType[*webpush.Error](err)
 	held, _ := errors.AsType[*callgate.RefusedError](err)
 	s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", attemptAttrs(a, res, perr)...)
@@ -38,24 +36,7 @@ func (s *Service) record(ctx context.Context, tx *store.Tx, a *attempt, res *web
 	if perr != nil {
 		return s.refusedSend(ctx, tx, a, perr)
 	}
-	if err := touch(tx, a.sub.ID, now, res.Outcome == webpush.Accepted); err != nil {
-		return err
-	}
 	return s.answered(ctx, tx, a, res)
-}
-
-// touch records a send's time on its subscription, unless the subscription
-// went while the send ran.
-func touch(tx *store.Tx, id string, now time.Time, ok bool) error {
-	sub, found, err := tx.Subscription(id)
-	if err != nil || !found {
-		return err
-	}
-	sub.LastPushAt = now
-	if ok {
-		sub.LastOKAt = now
-	}
-	return tx.PutSubscription(&sub)
 }
 
 func attemptAttrs(a *attempt, res *webpush.Result, perr *webpush.Error) []any {
@@ -178,7 +159,7 @@ func (s *Service) settleDelivery(tx *store.Tx, a *attempt, state store.DeliveryS
 	if _, own, err := standing(tx, a); err != nil || !own {
 		return err
 	}
-	a.delivery.State, a.delivery.SettledAt = state, s.clock.Now()
+	a.delivery.State = state
 	a.outcomes = append(a.outcomes, outcome)
 	return tx.PutDelivery(&a.delivery)
 }
@@ -197,7 +178,7 @@ func (s *Service) accept(tx *store.Tx, a *attempt) error {
 	case d.ToastID == "":
 		return nil
 	case own:
-		d.State, d.SettledAt = store.DeliveryAccepted, now
+		d.State = store.DeliveryAccepted
 	case d.State == store.DeliveryPending:
 		d.NextAt = policy.CoalesceAt(now, now)
 	}

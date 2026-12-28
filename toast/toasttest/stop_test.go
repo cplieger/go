@@ -10,7 +10,6 @@ import (
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/storetest"
-	"github.com/cplieger/go/toast"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -20,7 +19,7 @@ import (
 func TestStopInTheMiddle(t *testing.T) {
 	open := func(t *testing.T, how func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), dir string) (*sqlitestore.DB, func()) {
 		t.Helper()
-		set, err := how(t.Context(), sqlitestore.Config{Dir: dir, Version: "1", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{toast.Part()}}}})
+		set, err := how(t.Context(), config(dir))
 		if err != nil {
 			t.Fatal(err)
 		}

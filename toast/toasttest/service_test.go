@@ -137,6 +137,7 @@ func baseConfig(t *testing.T) toast.Config {
 		Sealer:    testdata.Sealer(),
 		Push:      toast.PushConfig{Contact: fixtureContact},
 		Authorize: testdata.NewRights().Authorize,
+		SignedIn:  func(context.Context, *sqlitestore.Tx, toast.Principal) (bool, error) { return true, nil },
 		Active:    func(context.Context, *sqlitestore.Tx, string) (bool, error) { return true, nil },
 		Members:   func(context.Context, *sqlitestore.Tx, string) ([]string, error) { return nil, nil },
 		Head:      func(context.Context, *sqlitestore.Tx) (uint64, error) { return 0, nil },
@@ -242,7 +243,7 @@ func TestNewConfig(t *testing.T) {
 		if !errors.Is(err, toast.ErrConfig) {
 			t.Fatalf("New(zero) = %v, want ErrConfig", err)
 		}
-		for _, field := range []string{"Table", "DB", "Sealer", "Authorize", "Active", "Head", "Loops", "Contact"} {
+		for _, field := range []string{"Table", "DB", "Sealer", "Authorize", "SignedIn", "Active", "Head", "Loops", "Contact"} {
 			if !strings.Contains(err.Error(), field) {
 				t.Errorf("New(zero) = %q, missing %s", err, field)
 			}
@@ -482,8 +483,8 @@ func TestKey(t *testing.T) {
 		if err != nil || !current || len(plain) != 32 {
 			t.Errorf("OpenAtRest = %d bytes, current %v, %v; want 32 current bytes", len(plain), current, err)
 		}
-		if len(row.KeyID) != 32 || !row.CreatedAt.Equal(serviceStart) {
-			t.Errorf("KeyID %q, CreatedAt %v; want 32 hex characters at the start", row.KeyID, row.CreatedAt)
+		if len(row.KeyID) != 32 {
+			t.Errorf("KeyID %q, want 32 hex characters", row.KeyID)
 		}
 		if got, want := f.built(), []string{base64.RawURLEncoding.EncodeToString(row.Public)}; !slices.Equal(got, want) {
 			t.Errorf("senders built over %v, want %v", got, want)

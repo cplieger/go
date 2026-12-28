@@ -203,11 +203,11 @@ func (t *Tx) PutPush(id string, p Push) error {
 	return err
 }
 
-const deliveryColumns = "s.message, s.browser, s.state, s.attempts, s.next_at, s.first_at, s.settled_at, s.has_at, s.turn, s.locked"
+const deliveryColumns = "s.message, s.browser, s.state, s.attempts, s.next_at, s.first_at, s.has_at, s.turn, s.locked"
 
 func scanDelivery(r *sql.Rows) (d Delivery, err error) {
 	err = r.Scan(&d.ToastID, &d.SubscriptionID, &d.State, &d.Attempts, moment{&d.NextAt}, moment{&d.FirstAt},
-		moment{&d.SettledAt}, moment{&d.HasAt}, &d.Turn, &d.Locked)
+		moment{&d.HasAt}, &d.Turn, &d.Locked)
 	return d, err
 }
 
@@ -230,19 +230,19 @@ func (t *Tx) Due(until time.Time, limit int) ([]Delivery, error) {
 
 // PutDelivery writes a delivery.
 func (t *Tx) PutDelivery(d *Delivery) error {
-	_, err := t.exec(`insert into toast_sends(message, browser, state, attempts, next_at, first_at, settled_at, has_at, turn, locked)
-		values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(`insert into toast_sends(message, browser, state, attempts, next_at, first_at, has_at, turn, locked)
+		values(?, ?, ?, ?, ?, ?, ?, ?, ?)
 		on conflict(message, browser) do update set state = excluded.state, attempts = excluded.attempts, next_at = excluded.next_at,
-			first_at = excluded.first_at, settled_at = excluded.settled_at, has_at = excluded.has_at, turn = excluded.turn,
+			first_at = excluded.first_at, has_at = excluded.has_at, turn = excluded.turn,
 			locked = excluded.locked`,
-		d.ToastID, d.SubscriptionID, d.State, d.Attempts, d.NextAt.UnixMilli(), orNull(d.FirstAt), orNull(d.SettledAt),
+		d.ToastID, d.SubscriptionID, d.State, d.Attempts, d.NextAt.UnixMilli(), orNull(d.FirstAt),
 		orNull(d.HasAt), d.Turn, d.Locked)
 	return err
 }
 
 // ExpirePending settles what a toast has still to send as expired, unsent.
 func (t *Tx) ExpirePending(toastID string) error {
-	_, err := t.exec("update toast_sends set state = 4, settled_at = ? where message = ? and state = 1", t.now().UnixMilli(), toastID)
+	_, err := t.exec("update toast_sends set state = 4 where message = ? and state = 1", toastID)
 	return err
 }
 

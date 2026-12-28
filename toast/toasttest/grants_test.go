@@ -392,7 +392,7 @@ func testPress(t *testing.T) {
 		t.Errorf("id %q, binding %q; want two 16-byte base64url ids", c.ID, c.Binding)
 	}
 	inst, found := r.installation(c.Installation)
-	if !found || inst.Account != alice || inst.Epoch != "" || !inst.CreatedAt.Equal(serviceStart) || inst.ProofHash == ([32]byte{}) || inst.ProofHash == proof.Secret {
+	if !found || inst.Account != alice || inst.Epoch != "" || inst.ProofHash == ([32]byte{}) || inst.ProofHash == proof.Secret {
 		t.Errorf("installation = %+v (found %v), want alice's with the proof's hash only", inst, found)
 	}
 	row, _ := r.subscription(c.ID)
@@ -404,7 +404,7 @@ func testPress(t *testing.T) {
 	want.RenewedAt, want.CreatedAt, want.ID, want.Account = serviceStart, serviceStart, c.ID, alice
 	want.Installation, want.PushHost, want.Origin, want.Lang, want.Binding = c.Installation, "fcm.googleapis.com", appOrigin, "en", c.Binding
 	want.RenewedBy, want.Device, want.KeyID, want.CreatedSeq, want.Private = "session-alice", "Firefox on Linux", key.KeyID, 7, true
-	want.LastOKAt, want.LastPushAt, want.ExpiresAt, want.EndSeq, want.Epoch = time.Time{}, time.Time{}, time.Time{}, 0, ""
+	want.ExpiresAt, want.EndSeq = time.Time{}, 0
 	if !same(row, want) {
 		t.Errorf("subscription = %+v, want %+v", row, want)
 	}
@@ -1008,5 +1008,39 @@ func TestKeyWrapsAFailedRead(t *testing.T) {
 	mend()
 	if !errors.Is(err, toast.ErrStarting) || !errors.Is(err, errReadDown) {
 		t.Errorf("Key with the store's reads down = %v, want ErrStarting wrapping the read's error", err)
+	}
+}
+
+// TestSignedOutMeanwhile ends the session after the app's check of the call and
+// before the grant is written: it gets none, and an ended one stays ended.
+func TestSignedOutMeanwhile(t *testing.T) {
+	var out atomic.Bool
+	r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
+		cfg.SignedIn = func(_ context.Context, _ *sqlitestore.Tx, p toast.Principal) (bool, error) {
+			return !out.Load() || p.Session != "session-alice", nil
+		}
+	}))
+	dev := newDevice(t, 1)
+	c := r.subscribe(testdata.Session(alice), subscribeReq(dev))
+	r.endGrants(toast.End{Account: alice, Seq: 6, Sessions: []string{"session-alice"}})
+	out.Store(true)
+	me := testdata.Session(alice)
+	if _, err := r.svc.Resubscribe(t.Context(), me, r.proof(c), subscribeReq(dev)); !errors.Is(err, toast.ErrSignedOut) {
+		t.Errorf("Resubscribe = %v, want ErrSignedOut", err)
+	}
+	if _, err := r.svc.Subscribe(t.Context(), me, subscribeReq(newDevice(t, 2))); !errors.Is(err, toast.ErrSignedOut) {
+		t.Errorf("Subscribe = %v, want ErrSignedOut", err)
+	}
+	if row, _ := r.subscription(c.ID); row.EndSeq != 6 || r.subscriptionCount() != 1 {
+		t.Errorf("the grant = ended by %d of %d, want still ended by 6 and no other", row.EndSeq, r.subscriptionCount())
+	}
+	out.Store(false)
+	again, err := r.svc.Resubscribe(t.Context(), me, r.proof(c), subscribeReq(dev))
+	if err != nil || again.Outcome != toast.Written {
+		t.Fatalf("Resubscribe while signed in = %+v, %v; want Written", again, err)
+	}
+	out.Store(true)
+	if _, err := r.svc.Rebind(t.Context(), me, r.proof(c), c.ID, toast.RebindRequest{Lang: "en"}); !errors.Is(err, toast.ErrSignedOut) {
+		t.Errorf("Rebind = %v, want ErrSignedOut", err)
 	}
 }

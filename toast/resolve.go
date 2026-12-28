@@ -24,7 +24,7 @@ func (s *Service) person(tx *store.Tx, account string) (person, error) {
 	if err != nil {
 		return person{}, err
 	}
-	p := person{prefs: prefs, found: found, loc: s.appZone()}
+	p := person{prefs: prefs, found: found, loc: s.appZone(tx)}
 	if prefs.TZ != "" {
 		if loc, err := time.LoadLocation(prefs.TZ); err == nil {
 			p.loc = loc
@@ -33,9 +33,9 @@ func (s *Service) person(tx *store.Tx, account string) (person, error) {
 	return p, nil
 }
 
-func (s *Service) appZone() *time.Location {
+func (s *Service) appZone(tx *store.Tx) *time.Location {
 	if s.cfg.Zone != nil {
-		if loc := s.cfg.Zone(); loc != nil {
+		if loc := s.cfg.Zone(tx.Context(), tx.DB()); loc != nil {
 			return loc
 		}
 	}

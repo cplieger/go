@@ -19,7 +19,7 @@ const (
 )
 
 // Part is toast's tables, for the app's file. A backup of the app keeps what
-// people have set (toast_choices) and nothing else of toast: after a restore
+// people have set (toast_choices) and which accounts they were, and nothing else of toast: after a restore
 // nobody is told of yesterday, and each device is turned on again by a press.
 func Part() sqlitestore.Part { return store.Part() }
 
@@ -52,15 +52,13 @@ func (s *Service) listen() (stop func()) {
 	onChange := s.onChange
 	s.mu.Unlock()
 	return s.cfg.DB.OnSaved(func(changes []sqlitestore.Change) {
-		told := map[string]bool{}
 		for _, c := range changes {
 			switch c.Kind {
 			case KindSends:
 				s.signal()
 			case KindMessages:
-				for _, account := range c.Keys {
-					if onChange != nil && !told[account] {
-						told[account] = true
+				if onChange != nil {
+					for _, account := range c.Keys {
 						onChange(account)
 					}
 				}

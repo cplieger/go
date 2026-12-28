@@ -21,25 +21,24 @@ func Part() sqlitestore.Part {
 		Name:  "toast",
 		Steps: []sqlitestore.Step{{SQL: tables}},
 		// A restore must ring nobody for yesterday and revive no browser that was
-		// shut out. Only what a person has set is theirs to keep.
+		// shut out. Only what a person has set is theirs to keep, with the epoch
+		// that says which accounts they were.
 		NoBackup: []string{
 			"toast_messages", "toast_sends", "toast_conditions", "toast_batches", "toast_seen_values",
-			"toast_devices", "toast_browsers", "toast_key", "toast_log", "toast_stamp", "toast_gone",
+			"toast_devices", "toast_browsers", "toast_key", "toast_stamp", "toast_gone",
 		},
-		Secret: []string{
-			"toast_browsers.endpoint_sealed", "toast_browsers.p256dh_sealed", "toast_browsers.auth_sealed",
-			"toast_key.private_sealed",
-		},
-		Restored: keepStamp,
+		Restored: again,
 		WentBack: wentBack,
 	}
 }
 
-// keepStamp takes over the last Rev of the file of today, which a clock that
-// was put back would not reach: a browser takes a lower one for old news.
-func keepStamp(ctx context.Context, today, tx *sqlitestore.Tx) error {
-	if today == nil {
-		return nil
+// again begins the older state anew: the security log is read from its
+// beginning, since accounts can have gone from it, and Rev goes on from the
+// last one of the file of today. A clock that was put back would give lower
+// ones, which a browser takes for old news.
+func again(ctx context.Context, today, tx *sqlitestore.Tx) error {
+	if _, err := tx.ExecContext(ctx, "update toast_log set seq = 0"); err != nil || today == nil {
+		return err
 	}
 	n, found, err := sqlitestore.One(ctx, today, number, "select n from toast_stamp")
 	if err != nil || !found {
@@ -50,22 +49,15 @@ func keepStamp(ctx context.Context, today, tx *sqlitestore.Tx) error {
 	return err
 }
 
-// wentBack ends every grant of the older file: some may have been ended since,
-// and the log has to be read again before anything is sent.
+// wentBack ends every grant of the older file too: some may have been ended
+// since.
 func wentBack(ctx context.Context, today, tx *sqlitestore.Tx) error {
-	if err := keepStamp(ctx, today, tx); err != nil {
-		return err
-	}
-	for _, statement := range []string{
-		"delete from toast_devices",
-		"delete from toast_key",
-		"delete from toast_log",
-	} {
+	for _, statement := range []string{"delete from toast_devices", "delete from toast_key"} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}
 	}
-	return nil
+	return again(ctx, today, tx)
 }
 
 // tables is the first step. Times are milliseconds in UTC. A reference is
@@ -117,7 +109,6 @@ create table toast_sends(
   attempts int not null,
   next_at int not null,
   first_at int,
-  settled_at int,
   has_at int,
   turn int not null,
   locked int not null,
@@ -180,7 +171,6 @@ create table toast_devices(
   account text not null,
   epoch text not null,
   proof blob not null,
-  created_at int not null,
   ended_at int,
   stopped_at int
 ) strict, without rowid;
@@ -191,13 +181,12 @@ create table toast_browsers(
   id text not null primary key,
   account text not null,
   device text not null references toast_devices(id) on delete cascade,
-  epoch text not null,
   key_id text not null,
   binding text not null,
   endpoint_hash blob not null unique,
-  endpoint_sealed text,
-  p256dh_sealed text,
-  auth_sealed text,
+  endpoint_sealed text not null,
+  p256dh_sealed text not null,
+  auth_sealed text not null,
   push_host text not null,
   origin text not null,
   lang text not null,
@@ -207,21 +196,18 @@ create table toast_browsers(
   created_at int not null,
   renewed_at int not null,
   expires_at int,
-  last_ok_at int,
-  last_push_at int,
   created_seq int not null,
   end_seq int not null
 ) strict;
 create index toast_browsers_of on toast_browsers(account);
 create index toast_browsers_on on toast_browsers(device);
+create index toast_browsers_ended on toast_browsers(end_seq) where end_seq <> 0;
 
 create table toast_key(
   one int not null primary key check(one = 1),
   key_id text not null,
-  epoch text not null,
   public blob not null,
-  private_sealed text,
-  created_at int not null
+  private_sealed text not null
 ) strict;
 create table toast_log(one int not null primary key check(one = 1), seq int not null, epoch text not null) strict;
 create table toast_stamp(one int not null primary key check(one = 1), n int not null) strict;

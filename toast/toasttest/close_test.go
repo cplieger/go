@@ -24,7 +24,7 @@ func TestClose(t *testing.T) {
 					putSub(tx, store.Subscription{ID: "s2", Account: alice}, ""),
 					tx.PutPush(row.ID, store.Push{State: toast.PushSent}),
 					tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s1", State: store.DeliveryPending, NextAt: serviceStart}),
-					tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s2", State: store.DeliveryAccepted, SettledAt: serviceStart}),
+					tx.PutDelivery(&store.Delivery{ToastID: row.ID, SubscriptionID: "s2", State: store.DeliveryAccepted}),
 				)
 			})
 			r.closeSubject("item:1", cause)

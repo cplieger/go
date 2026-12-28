@@ -41,7 +41,7 @@ func (t *Tx) PutPreferences(p *Preferences) error {
 
 func scanInstallation(r *sql.Rows) (in Installation, err error) {
 	var proof []byte
-	if err := r.Scan(&in.ID, &in.Account, &in.Epoch, &proof, moment{&in.CreatedAt}, moment{&in.EndedAt}, moment{&in.StoppedAt}); err != nil {
+	if err := r.Scan(&in.ID, &in.Account, &in.Epoch, &proof, moment{&in.EndedAt}, moment{&in.StoppedAt}); err != nil {
 		return in, err
 	}
 	if len(proof) != len(in.ProofHash) {
@@ -53,14 +53,14 @@ func scanInstallation(r *sql.Rows) (in Installation, err error) {
 
 // Installation reads one device's enrolment.
 func (t *Tx) Installation(id string) (Installation, bool, error) {
-	return one(t, scanInstallation, "select id, account, epoch, proof, created_at, ended_at, stopped_at from toast_devices where id = ?", id)
+	return one(t, scanInstallation, "select id, account, epoch, proof, ended_at, stopped_at from toast_devices where id = ?", id)
 }
 
 // PutInstallation writes a device's enrolment.
 func (t *Tx) PutInstallation(in *Installation) error {
-	_, err := t.exec(`insert into toast_devices(id, account, epoch, proof, created_at, ended_at, stopped_at) values(?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(`insert into toast_devices(id, account, epoch, proof, ended_at, stopped_at) values(?, ?, ?, ?, ?, ?)
 		on conflict(id) do update set ended_at = excluded.ended_at, stopped_at = excluded.stopped_at`,
-		in.ID, in.Account, in.Epoch, in.ProofHash[:], in.CreatedAt.UnixMilli(), orNull(in.EndedAt), orNull(in.StoppedAt))
+		in.ID, in.Account, in.Epoch, in.ProofHash[:], orNull(in.EndedAt), orNull(in.StoppedAt))
 	return err
 }
 
@@ -151,14 +151,13 @@ func (k *sealedKeys) open(with *sealed.Sealer) (keys Keys, current bool, err err
 	return keys, current, nil
 }
 
-const subscriptionColumns = `id, account, device, epoch, key_id, binding, endpoint_hash, endpoint_sealed, p256dh_sealed, auth_sealed,
-	push_host, origin, lang, renewed_by, name, private, created_at, renewed_at, expires_at, last_ok_at, last_push_at,
-	created_seq, end_seq`
+const subscriptionColumns = `id, account, device, key_id, binding, endpoint_hash, endpoint_sealed, p256dh_sealed, auth_sealed,
+	push_host, origin, lang, renewed_by, name, private, created_at, renewed_at, expires_at, created_seq, end_seq`
 
 func scanSubscription(r *sql.Rows) (s Subscription, err error) {
-	err = r.Scan(&s.ID, &s.Account, &s.Installation, &s.Epoch, &s.KeyID, &s.Binding, &s.sealed.hash, &s.sealed.endpoint,
+	err = r.Scan(&s.ID, &s.Account, &s.Installation, &s.KeyID, &s.Binding, &s.sealed.hash, &s.sealed.endpoint,
 		&s.sealed.p256dh, &s.sealed.auth, &s.PushHost, &s.Origin, &s.Lang, &s.RenewedBy, &s.Device, &s.Private,
-		moment{&s.CreatedAt}, moment{&s.RenewedAt}, moment{&s.ExpiresAt}, moment{&s.LastOKAt}, moment{&s.LastPushAt},
+		moment{&s.CreatedAt}, moment{&s.RenewedAt}, moment{&s.ExpiresAt},
 		&s.CreatedSeq, &s.EndSeq)
 	return s, err
 }
@@ -186,20 +185,20 @@ func (t *Tx) SubscriptionCount() (int64, error) {
 
 // PutSubscription writes a subscription, whose keys Seal has put into it.
 func (t *Tx) PutSubscription(s *Subscription) error {
-	_, err := t.exec(`insert into toast_browsers(id, account, device, epoch, key_id, binding, endpoint_hash, endpoint_sealed, p256dh_sealed,
-			auth_sealed, push_host, origin, lang, renewed_by, name, private, created_at, renewed_at, expires_at, last_ok_at,
-			last_push_at, created_seq, end_seq)
-		values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		on conflict(id) do update set device = excluded.device, epoch = excluded.epoch, key_id = excluded.key_id,
+	_, err := t.exec(`insert into toast_browsers(id, account, device, key_id, binding, endpoint_hash, endpoint_sealed, p256dh_sealed,
+			auth_sealed, push_host, origin, lang, renewed_by, name, private, created_at, renewed_at, expires_at,
+			created_seq, end_seq)
+		values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		on conflict(id) do update set device = excluded.device, key_id = excluded.key_id,
 			binding = excluded.binding, endpoint_hash = excluded.endpoint_hash, endpoint_sealed = excluded.endpoint_sealed,
 			p256dh_sealed = excluded.p256dh_sealed, auth_sealed = excluded.auth_sealed, push_host = excluded.push_host,
 			origin = excluded.origin, lang = excluded.lang, renewed_by = excluded.renewed_by, name = excluded.name,
 			private = excluded.private, renewed_at = excluded.renewed_at, expires_at = excluded.expires_at,
-			last_ok_at = excluded.last_ok_at, last_push_at = excluded.last_push_at, created_seq = excluded.created_seq,
+			created_seq = excluded.created_seq,
 			end_seq = excluded.end_seq`,
-		s.ID, s.Account, s.Installation, s.Epoch, s.KeyID, s.Binding, s.sealed.hash, s.sealed.endpoint, s.sealed.p256dh,
+		s.ID, s.Account, s.Installation, s.KeyID, s.Binding, s.sealed.hash, s.sealed.endpoint, s.sealed.p256dh,
 		s.sealed.auth, s.PushHost, s.Origin, s.Lang, s.RenewedBy, s.Device, s.Private, s.CreatedAt.UnixMilli(),
-		s.RenewedAt.UnixMilli(), orNull(s.ExpiresAt), orNull(s.LastOKAt), orNull(s.LastPushAt), s.CreatedSeq, s.EndSeq)
+		s.RenewedAt.UnixMilli(), orNull(s.ExpiresAt), s.CreatedSeq, s.EndSeq)
 	return err
 }
 
@@ -317,7 +316,9 @@ const (
 
 // Age deletes a piece of what is over for long enough, and answers whether
 // there may be more: toasts and devices 30 days after their end, conditions 30
-// days after they cleared, and windows no toast is in.
+// days after they cleared, windows no toast is in, and an ended grant 30 days
+// after its last renewal, once nothing is to be sent to it: its device can live
+// on with another one.
 func (t *Tx) Age() (more bool, err error) {
 	now := t.now()
 	for _, one := range []struct {
@@ -331,34 +332,34 @@ func (t *Tx) Age() (more bool, err error) {
 		{`delete from toast_batches where id in (select b.id from toast_batches b
 			where b.start_at <= ? and not exists(select 1 from toast_messages m where m.batch = b.id) limit ?)`, now.Add(-keepClosed)},
 	} {
-		n, err := t.exec(one.statement, one.before.UnixMilli(), piece)
-		if err != nil {
+		var n int
+		if n, err = t.exec(one.statement, one.before.UnixMilli(), piece); err != nil {
 			return false, err
 		}
 		more = more || n == piece
 	}
-	return more, nil
+	_, err = t.exec(`delete from toast_browsers where end_seq <> 0 and renewed_at <= ?
+		and not exists(select 1 from toast_sends s where s.browser = toast_browsers.id and s.state = 1)`, now.Add(-keepEnded).UnixMilli())
+	return more, err
 }
 
 // ServerKey is the stored key pair.
 func (t *Tx) ServerKey() (ServerKey, bool, error) {
 	return one(t, func(r *sql.Rows) (k ServerKey, err error) {
-		err = r.Scan(&k.KeyID, &k.Epoch, &k.Public, &k.Private, moment{&k.CreatedAt})
+		err = r.Scan(&k.KeyID, &k.Public, &k.Private)
 		return k, err
-	}, "select key_id, epoch, public, private_sealed, created_at from toast_key")
+	}, "select key_id, public, private_sealed from toast_key")
 }
 
 // PutServerKey writes the key pair in place of the stored one.
 func (t *Tx) PutServerKey(k *ServerKey) error {
-	_, err := t.exec(`insert into toast_key(one, key_id, epoch, public, private_sealed, created_at) values(1, ?, ?, ?, ?, ?)
-		on conflict(one) do update set key_id = excluded.key_id, epoch = excluded.epoch, public = excluded.public,
-			private_sealed = excluded.private_sealed, created_at = excluded.created_at`,
-		k.KeyID, k.Epoch, k.Public, k.Private, k.CreatedAt.UnixMilli())
+	_, err := t.exec(`insert into toast_key(one, key_id, public, private_sealed) values(1, ?, ?, ?)
+		on conflict(one) do update set key_id = excluded.key_id, public = excluded.public, private_sealed = excluded.private_sealed`,
+		k.KeyID, k.Public, k.Private)
 	return err
 }
 
-// Cursor is the place in the security log; found is false after a first start
-// and a restore.
+// Cursor is the place in the security log; found is false after a first start.
 func (t *Tx) Cursor() (Cursor, bool, error) {
 	return one(t, func(r *sql.Rows) (c Cursor, err error) {
 		err = r.Scan(&c.Seq, &c.Epoch)

@@ -125,7 +125,7 @@ func (s *Service) trySend(ctx context.Context, d *store.Delivery) error {
 		b, txErr = s.buildSend(tx, d)
 		return txErr
 	}); err != nil {
-		return err
+		return s.putOff(ctx, d, err)
 	}
 	if b == nil { // the checks say why, and settle it
 		_, err := s.clear(ctx, d, nil, nil)
@@ -173,13 +173,38 @@ func (s *Service) clear(ctx context.Context, d *store.Delivery, b *built, then f
 		}
 		return err
 	}); err != nil {
-		return nil, err
+		return nil, s.putOff(ctx, d, err)
 	}
 	s.countOutcomes(a)
 	if !ok {
 		return nil, nil
 	}
 	return a, nil
+}
+
+// putOff counts a failed attempt of d after cause, a failed query of toast or
+// of the app that ended the read or the save it was in, in a save of its own.
+// Without it one such delivery would be handed off again and again, and enough
+// of them keep every later one waiting. It answers cause when that fails too.
+func (s *Service) putOff(ctx context.Context, d *store.Delivery, cause error) error {
+	a := &attempt{delivery: *d}
+	if err := s.save(ctx, func(tx *store.Tx) (err error) {
+		a.outcomes = nil
+		if a.row, _, err = tx.Toast(d.ToastID); err != nil {
+			return err
+		}
+		sub, _, err := tx.Subscription(d.SubscriptionID)
+		if err != nil {
+			return err
+		}
+		a.host = sub.PushHost
+		return s.retry(ctx, tx, a, 0)
+	}); err != nil {
+		return cause
+	}
+	s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", "toast_id", d.ToastID, "subscription_id", d.SubscriptionID, "code", "held", "error", cause)
+	s.countOutcomes(a)
+	return nil
 }
 
 // recorded writes what a's send answered, which a shutdown no longer cuts.
@@ -264,7 +289,7 @@ func (s *Service) admitSend(ctx context.Context, tx *store.Tx, d *store.Delivery
 		if a.row.Push.State != PushSent {
 			return false, s.notNow(tx, a)
 		}
-		if done, err := s.appChecks(ctx, tx, a); done || err != nil {
+		if done, err := s.appChecks(tx, a); done || err != nil {
 			return false, err
 		}
 	}
@@ -349,8 +374,8 @@ func (s *Service) stored(ctx context.Context, tx *store.Tx, a *attempt, key *key
 }
 
 // appChecks asks Active and Muted for an unlocked delivery: false or true
-// settles it unsent, an error holds this attempt within its budget.
-func (s *Service) appChecks(ctx context.Context, tx *store.Tx, a *attempt) (done bool, err error) {
+// settles it unsent, an error puts it off (putOff).
+func (s *Service) appChecks(tx *store.Tx, a *attempt) (done bool, err error) {
 	active, aerr := s.cfg.Active(tx.Context(), tx.DB(), a.row.Receiver)
 	muted, merr := false, error(nil)
 	if s.cfg.Muted != nil && aerr == nil && active {
@@ -358,8 +383,7 @@ func (s *Service) appChecks(ctx context.Context, tx *store.Tx, a *attempt) (done
 	}
 	switch {
 	case aerr != nil || merr != nil:
-		s.log().Log(ctx, slog.LevelDebug, "toast.delivery.attempt", "toast_id", a.row.ID, "subscription_id", a.sub.ID, "code", "held")
-		return true, s.retry(ctx, tx, a, 0)
+		return true, errors.Join(aerr, merr)
 	case !active, muted:
 		return true, s.settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
 	}

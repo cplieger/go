@@ -121,6 +121,7 @@ func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
 		Push:      toast.PushConfig{Contact: fixtureContact},
 		App:       "Fixture",
 		Authorize: testdata.NewRights().Authorize,
+		SignedIn:  func(context.Context, *sqlitestore.Tx, toast.Principal) (bool, error) { return true, nil },
 		Active:    func(context.Context, *sqlitestore.Tx, string) (bool, error) { return true, nil },
 		Members:   func(context.Context, *sqlitestore.Tx, string) ([]string, error) { return nil, nil },
 		Head:      func(context.Context, *sqlitestore.Tx) (uint64, error) { return h.head.Load(), nil },

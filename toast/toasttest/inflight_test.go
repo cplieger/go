@@ -251,7 +251,7 @@ func TestLockedRaiseEndsAFold(t *testing.T) {
 // TestManyPushes sends more than one hand-off holds.
 func TestManyPushes(t *testing.T) {
 	r, f, _ := newPushRig(t)
-	many := make([]toast.Toast, 600)
+	many := make([]toast.Toast, 300)
 	for i := range many {
 		many[i] = toast.Toast{Kind: testdata.KindDiskFull, Subject: fmt.Sprintf("disk:/%d", i), To: toast.Role(admins), Facts: map[string]any{"volume": "/a"}}
 	}

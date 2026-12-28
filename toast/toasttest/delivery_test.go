@@ -675,3 +675,83 @@ func TestSendRetriesAfterAHeadError(t *testing.T) {
 		t.Errorf("pushes at the backoff = %d, want 1", n)
 	}
 }
+
+// TestMoreThanOnePassTakes goes on at once with what one save left over.
+func TestMoreThanOnePassTakes(t *testing.T) {
+	r := newRig(t)
+	r.everything(alice)
+	r.h.Advance(time.Minute)
+	many := make([]toast.Toast, 300)
+	for i := range many {
+		many[i] = itemFailed(fmt.Sprintf("item:%d", i))
+	}
+	r.raise(many...)
+	r.h.Advance(0)
+	r.h.Advance(0)
+	if err := r.look(func(tx *store.Tx) error {
+		left, err := tx.Undecided(10)
+		if len(left) != 0 {
+			t.Errorf("toasts nobody decided on = %d and more, want none without the clock moving", len(left))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSendChecksTheLog reads the log right before each send: an entry that
+// came after the pass holds it back.
+func TestSendChecksTheLog(t *testing.T) {
+	var reads, armed atomic.Int64
+	r, f, _ := newPushRig(t, WithConfig(func(cfg *toast.Config) {
+		head := cfg.Head
+		cfg.Head = func(ctx context.Context, tx *sqlitestore.Tx) (uint64, error) {
+			if armed.Load() == 1 && reads.Add(1) > 1 { // the pass reads it first
+				return 6, nil
+			}
+			return head(ctx, tx)
+		}
+	}))
+	r.raiseNow(password("acc:1"))
+	armed.Store(1)
+	r.h.Advance(0)
+	if n := len(f.Sent()); n != 0 {
+		t.Fatalf("pushes with an entry not read = %d, want 0", n)
+	}
+	armed.Store(0)
+	r.h.SetHead(6)
+	r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+		return s.Advance(ctx, tx, toast.Cursor{Seq: 6})
+	})
+	if n := len(f.Sent()); n != 1 {
+		t.Errorf("pushes once it is read = %d, want 1", n)
+	}
+}
+
+// TestAFailingQuestionHoldsNobodyElse lets the app's own query fail for one
+// kind: its push is tried within its budget, and the others go out.
+func TestAFailingQuestionHoldsNobodyElse(t *testing.T) {
+	r, f, _ := newPushRig(t, WithConfig(func(cfg *toast.Config) {
+		cfg.Muted = func(ctx context.Context, tx *sqlitestore.Tx, _, kind, _ string) (bool, error) {
+			if kind != testdata.KindItemFailed {
+				return false, nil
+			}
+			_, err := tx.ExecContext(ctx, "select no_such_column from toast_choices")
+			return false, err
+		}
+	}))
+	r.h.Advance(30 * time.Second)
+	r.raise(itemFailed("item:1"))
+	r.raise(password("acc:1"))
+	if n := len(f.Sent()); n != 1 {
+		t.Errorf("pushes beside the one whose question fails = %d, want the notice at once", n)
+	}
+	row, _ := r.open(alice, "item:1")
+	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].Attempts == 0 {
+		t.Errorf("deliveries = %+v, want its attempt counted", ds)
+	}
+	r.h.Advance(5 * time.Minute)
+	if ds := r.deliveries(row.ID); len(ds) != 1 || ds[0].State != store.DeliveryFailed {
+		t.Errorf("deliveries after the budget = %+v, want failed", ds)
+	}
+}

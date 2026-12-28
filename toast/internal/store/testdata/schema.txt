@@ -20,13 +20,12 @@ CREATE TABLE toast_browsers(
   id text not null primary key,
   account text not null,
   device text not null references toast_devices(id) on delete cascade,
-  epoch text not null,
   key_id text not null,
   binding text not null,
   endpoint_hash blob not null unique,
-  endpoint_sealed text,
-  p256dh_sealed text,
-  auth_sealed text,
+  endpoint_sealed text not null,
+  p256dh_sealed text not null,
+  auth_sealed text not null,
   push_host text not null,
   origin text not null,
   lang text not null,
@@ -36,8 +35,6 @@ CREATE TABLE toast_browsers(
   created_at int not null,
   renewed_at int not null,
   expires_at int,
-  last_ok_at int,
-  last_push_at int,
   created_seq int not null,
   end_seq int not null
 ) strict;
@@ -62,7 +59,6 @@ CREATE TABLE toast_devices(
   account text not null,
   epoch text not null,
   proof blob not null,
-  created_at int not null,
   ended_at int,
   stopped_at int
 ) strict, without rowid;
@@ -70,10 +66,8 @@ CREATE TABLE toast_gone(account text not null primary key) strict, without rowid
 CREATE TABLE toast_key(
   one int not null primary key check(one = 1),
   key_id text not null,
-  epoch text not null,
   public blob not null,
-  private_sealed text,
-  created_at int not null
+  private_sealed text not null
 ) strict;
 CREATE TABLE toast_log(one int not null primary key check(one = 1), seq int not null, epoch text not null) strict;
 CREATE TABLE toast_messages(
@@ -113,7 +107,6 @@ CREATE TABLE toast_sends(
   attempts int not null,
   next_at int not null,
   first_at int,
-  settled_at int,
   has_at int,
   turn int not null,
   locked int not null,
@@ -124,6 +117,7 @@ CREATE INDEX toast_batch_due on toast_batches(end_at) where settled = 0 and end_
 CREATE INDEX toast_batch_kind on toast_batches(kind, delivered_at);
 CREATE INDEX toast_batch_newest on toast_batches(account, kind, by_value, start_at desc);
 CREATE INDEX toast_batch_of on toast_batches(message) where message is not null;
+CREATE INDEX toast_browsers_ended on toast_browsers(end_seq) where end_seq <> 0;
 CREATE INDEX toast_browsers_of on toast_browsers(account);
 CREATE INDEX toast_browsers_on on toast_browsers(device);
 CREATE INDEX toast_capped on toast_messages(push_at) where state = 1 and push = 5;
