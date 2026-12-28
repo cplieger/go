@@ -328,34 +328,59 @@ func TestCrossOriginWebSocketBehindAProxyThatDropsThePort(t *testing.T) {
 	}
 }
 
-// A page learns nothing of a WebSocket that was refused, so the log says what did not fit.
-// A refused write is in the answer.
+// A page learns nothing of a WebSocket that was refused, so the log says what it named, and
+// what to change where a setting can help. A refused write is in the answer.
 func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
-	logs := &captureHandler{}
-	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"app.example"}, httpserver.WithHostAllowlistLogger(slog.New(logs)))
-	cfg := httpserver.CrossOriginConfig{Hosts: hosts, CredentialCookies: []string{"session"}}
-	serveGuarded(t, cfg, requestTo(http.MethodGet, "http://app.example/ws?k=KEY", "Upgrade", "websocket", "Cookie", "session=s", "Origin", "https://app.example"))
-	serveGuarded(t, cfg, requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://evil.example"))
-	if got := logs.snapshot(); len(got) != 0 {
-		t.Fatalf("%d lines for a served WebSocket and a refused write, want none", len(got))
+	line := func(t *testing.T, r *http.Request, origins ...string) map[string]string {
+		t.Helper()
+		logs := &captureHandler{}
+		hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"app.example"}, httpserver.WithHostAllowlistLogger(slog.New(logs)))
+		cfg := httpserver.CrossOriginConfig{Hosts: hosts, CredentialCookies: []string{"session"}}
+		if len(origins) > 0 {
+			cfg.Origins = func() []string { return origins }
+		}
+		serveGuarded(t, cfg, r)
+		seen := map[string]string{}
+		for _, rec := range logs.snapshot() {
+			if rec.Level != slog.LevelWarn || rec.Message != "httpserver: WebSocket not allowed" || len(seen) > 0 {
+				t.Errorf("a line %v %q, want one warning at most", rec.Level, rec.Message)
+			}
+			rec.Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
+		}
+		return seen
 	}
-	long := "https://" + strings.Repeat("a", 5000)
-	serveGuarded(t, cfg, requestTo(http.MethodGet, "http://app.example/ws?k=KEY", "Upgrade", "websocket", "Cookie", "session=s", "Origin", long))
-	got := logs.snapshot()
-	if len(got) != 1 || got[0].Level != slog.LevelWarn || got[0].Message != "httpserver: WebSocket not allowed" {
-		t.Fatalf("lines = %v, want one warning", got)
+	socket := func(header ...string) *http.Request {
+		return requestTo(http.MethodGet, "http://app.example/ws?k=KEY", append([]string{"Upgrade", "websocket", "Cookie", "session=s"}, header...)...)
 	}
-	seen := map[string]string{}
-	got[0].Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
-	if seen["fix"] == "" || seen["host"] != "app.example" || !strings.HasPrefix(seen["origin"], "https://aaa") || len(seen["origin"]) > 200 || strings.Contains(fmt.Sprint(seen), "KEY") {
-		t.Errorf("the line holds %v, want both addresses, bounded, what to change, and no query", seen)
+	const proxy, list = "let the proxy pass Host on", "list the page's address"
+	for name, c := range map[string]struct {
+		header, origins []string
+		origin, site    string
+		proxy, list     bool
+	}{
+		"another port":                      {header: []string{"Origin", "https://app.example:8443"}, origin: "https://app.example:8443", proxy: true},
+		"another port, and there is a list": {header: []string{"Origin", "https://app.example:8443"}, origins: []string{"https://b.example"}, origin: "https://app.example:8443", proxy: true, list: true},
+		"the browser says another site":     {header: []string{"Origin", "https://app.example", "Sec-Fetch-Site", "cross-site"}, origin: "https://app.example", site: "cross-site"},
+		"a program with the cookie":         {origin: "none"},
+		"an address with a password":        {header: []string{"Origin", "https://me:KEY@app.example"}, origin: "unreadable"},
+		"two origins":                       {header: []string{"Origin", "https://app.example", "Origin", "https://KEY.example"}, origin: "unreadable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := line(t, socket(c.header...), c.origins...)
+			if got["origin"] != c.origin || got["host"] != "app.example" || got["sec_fetch_site"] != c.site ||
+				strings.Contains(got["fix"], proxy) != c.proxy || strings.Contains(got["fix"], list) != c.list || strings.Contains(fmt.Sprint(got), "KEY") {
+				t.Errorf("the line holds %v", got)
+			}
+		})
 	}
-	// Where the browser itself says another site, no setting helps.
-	serveGuarded(t, cfg, requestTo(http.MethodGet, "http://app.example/ws", "Upgrade", "websocket", "Cookie", "session=s", "Origin", "https://app.example", "Sec-Fetch-Site", "cross-site"))
-	clear(seen)
-	logs.snapshot()[1].Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
-	if seen["sec_fetch_site"] != "cross-site" || seen["fix"] != "" {
-		t.Errorf("the line holds %v, want what the browser said and no advice", seen)
+	if got := line(t, socket("Origin", "https://"+strings.Repeat("a", 60)+"."+strings.Repeat("b", 60)+"."+strings.Repeat("c", 60)+".example")); len(got["origin"]) < 60 || len(got["origin"]) > 160 {
+		t.Errorf("a long origin is logged as %q, want it bounded", got["origin"])
+	}
+	if got := line(t, socket("Origin", "https://app.example")); len(got) != 0 {
+		t.Errorf("a WebSocket that is served logs %v", got)
+	}
+	if got := line(t, requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://evil.example")); len(got) != 0 {
+		t.Errorf("a refused write logs %v", got)
 	}
 }
 

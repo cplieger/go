@@ -160,14 +160,22 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 // that was refused. The logger is that of the host policy, whose list a WebSocket does not
 // ask, so the advice names a list only where there is one of origins.
 func logSocketRefusal(r *http.Request, hosts *HostPolicy, hasOrigins bool) {
+	// Only an origin that reads as one is shown: another text can hold anything.
+	page, readable := "none", false
+	if sent := r.Header.Values("Origin"); len(sent) > 0 {
+		page = "unreadable"
+		if o, err := urlform.ParseOrigin(sent[0]); err == nil && len(sent) == 1 {
+			page, readable = boundLoggedPath(o.String(), maxLoggedHost), true
+		}
+	}
 	attrs := []slog.Attr{
-		slog.String("origin", boundLoggedPath(r.Header.Get("Origin"), maxLoggedHost)),
+		slog.String("origin", page),
 		slog.String("host", boundLoggedPath(r.Host, maxLoggedHost)),
 		slog.String("remote", r.RemoteAddr),
 	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
-		attrs = append(attrs, slog.String("sec_fetch_site", boundLoggedPath(site, maxLoggedHost)))
-	} else if r.Header.Get("Origin") != "" {
+	if site := r.Header.Values("Sec-Fetch-Site"); len(site) > 0 {
+		attrs = append(attrs, slog.String("sec_fetch_site", boundLoggedPath(site[0], maxLoggedHost)))
+	} else if readable {
 		fix := "when the page is this app's own, let the proxy pass Host on with its port"
 		if hasOrigins {
 			fix += ", or list the page's address"
