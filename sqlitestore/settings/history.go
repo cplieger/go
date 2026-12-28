@@ -41,7 +41,7 @@ func note(ctx context.Context, tx *sqlitestore.Tx, who, section string, fields [
 
 // Changes returns up to n lines of the history, the newest first, older than the
 // line before, or from the newest on when before is 0.
-func (s *Settings) Changes(ctx context.Context, q sqlitestore.Queryer, before int64, n int) ([]ChangeRow, error) {
+func (*Settings) Changes(ctx context.Context, q sqlitestore.Queryer, before int64, n int) ([]ChangeRow, error) {
 	return sqlitestore.All(ctx, q, func(r *sql.Rows) (c ChangeRow, err error) {
 		var at int64
 		var fields string
