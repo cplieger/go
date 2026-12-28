@@ -49,6 +49,8 @@ type Findings interface {
 	// after an update with a stricter rule, and keeps nobody from saving something
 	// else. A finding that names none, or a field there is not, always stands.
 	Refuse(path string, code errcode.Code, restsOn ...string)
+	// RefuseRange is Refuse with [errcode.FieldRange] and the limits, for the page.
+	RefuseRange(path string, limits errcode.Range, restsOn ...string)
 }
 
 type finding struct {
@@ -60,6 +62,10 @@ type findings []finding
 
 func (f *findings) Refuse(path string, code errcode.Code, restsOn ...string) {
 	*f = append(*f, finding{errcode.Field{Path: path, Code: code}, restsOn})
+}
+
+func (f *findings) RefuseRange(path string, limits errcode.Range, restsOn ...string) {
+	*f = append(*f, finding{errcode.Field{Path: path, Code: errcode.FieldRange, Range: &limits}, restsOn})
 }
 
 func (f findings) fields() (all errcode.FieldErrors) {

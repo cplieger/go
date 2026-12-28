@@ -63,7 +63,7 @@ A stored value that a stricter version no longer takes does not keep a person fr
 ```go
 func checkMail(f settings.Findings, m Mail) {
     if m.Port < 1 || m.Port > 65535 {
-        f.Refuse("port", errcode.FieldRange, "port")
+        f.RefuseRange("port", errcode.Range{Min: new(int64(1)), Max: new(int64(65535)), Of: errcode.RangeValue}, "port")
     }
     if !m.TLS && !local(m.Host) {
         f.Refuse("tls", "needs_tls", "tls", "host")

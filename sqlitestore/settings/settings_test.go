@@ -42,7 +42,7 @@ func defaultMail() mail {
 
 func checkMail(f settings.Findings, m mail) {
 	if m.Port < 1 || m.Port > 65535 {
-		f.Refuse("port", errcode.FieldRange, "port")
+		f.RefuseRange("port", errcode.Range{Min: new(int64(1)), Max: new(int64(65535)), Of: errcode.RangeValue}, "port")
 	}
 }
 
@@ -1102,7 +1102,7 @@ func TestExport_andImport(t *testing.T) {
 	}
 	_, err = in(bytes.Replace(out, []byte(`"port": 587`), []byte(`"port": 0`), 1))
 	bad, ok := errors.AsType[errcode.FieldErrors](err)
-	if !ok || !slices.Equal(bad, errcode.FieldErrors{{Path: "mail.port", Code: errcode.FieldRange}}) {
+	if !ok || len(bad) != 1 || bad[0].Path != "mail.port" || !bad[0].Valid() || bad[0].Range == nil || *bad[0].Range.Max != 65535 {
 		t.Errorf("a wrong port: error = %v, %v", err, bad)
 	}
 	take["connections"] = func(context.Context, *sqlitestore.Tx, []map[string]any) error { return os.ErrInvalid }
