@@ -101,7 +101,7 @@ func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusE
 	a := sent{ok: true, outcome: OutcomeRefused}
 	if err != nil {
 		a.cause = httpclient.CauseOf(err)
-		if !unsent(a.cause) {
+		if !neverLeft(err, a.cause) {
 			a.outcome = OutcomeUnknown
 		}
 		return a, nil

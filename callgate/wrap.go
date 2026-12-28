@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/urlform"
 )
 
@@ -15,11 +16,12 @@ import (
 // Config.WriteOf and its write-cap count from WriteCap.Mutates, after
 // refusing a write's method-changing redirect and an attempt outside
 // Config.Destinations (docs/write-cap.md). A sent attempt's time counts at its
-// body's end or its transport error. next and its client must not retry, the
+// body's end or its transport error. An [http.Transport] as next is watched, so
+// [httpclient.Unsent] can judge an attempt's error. next and its client must not retry, the
 // gate's hold being the retry policy: [http.Transport] resends on a failed
 // reused HTTP/1 connection and retries HTTP/2 streams (docs/actions.md).
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
-	return &gateTransport{g: g, next: next}
+	return &gateTransport{g: g, next: httpclient.WitnessSend(next)}
 }
 
 type gateTransport struct {

@@ -58,8 +58,8 @@ func (r Result) Error() error {
 // nil is OutcomeOK, a write_redirect refusal or its sentinel anywhere in
 // err, which follows a write that may have run, OutcomeUnknown, any other gate refusal
 // OutcomeRefused, then an Unsure answer OutcomeUnknown, an answer that
-// refused OutcomeRefused, and a Transient answer by its attribution or
-// cause. It needs no Binding, so a write that crosses no gate builds its
+// refused OutcomeRefused, and a Transient answer by its attribution, by
+// its cause or by [httpclient.Unsent]. It needs no Binding, so a write that crosses no gate builds its
 // own Answer. An answer of no Kind is OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
@@ -85,20 +85,21 @@ func OutcomeOf(err error, a Answer) Outcome {
 			}
 			return OutcomeUnknown
 		}
-		if unsent(a.Cause) {
+		if neverLeft(err, a.Cause) {
 			return OutcomeRefused
 		}
 	}
 	return OutcomeUnknown
 }
 
-// unsent reports a cause that fails before a request byte is written.
-func unsent(c httpclient.Cause) bool {
+// neverLeft reports an error that proves its request unsent ([httpclient.Unsent]), or a
+// cause that comes before a request byte is written.
+func neverLeft(err error, c httpclient.Cause) bool {
 	switch c {
 	case httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS:
 		return true
 	default:
-		return false
+		return httpclient.Unsent(err)
 	}
 }
 

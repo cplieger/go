@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +61,30 @@ func (nilAs) As(target any) bool {
 	return ok
 }
 
+// dialsTooLong is a transport whose connections never open in time.
+func dialsTooLong() *http.Transport {
+	return &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	}}
+}
+
+// slowDial is the error of a write whose connection took too long to open.
+func slowDial(t *testing.T, watch func(http.RoundTripper) http.RoundTripper) error {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://up.example/", strings.NewReader("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := watch(dialsTooLong()).RoundTrip(req)
+	if err == nil {
+		resp.Body.Close()
+	}
+	if httpclient.CauseOf(err) != httpclient.CauseTimeout {
+		t.Fatalf("the dial failed with %v, want a timeout", err)
+	}
+	return err
+}
+
 func TestOutcomeOfTable(t *testing.T) {
 	sendErr := errors.New("send failed")
 	gateRefusal := &callgate.RefusedError{Code: "upstream_held", Service: service}
@@ -92,6 +117,9 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"unsure_refused", sendErr, callgate.Answer{Kind: callgate.Refused, Attributed: true, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_dns", sendErr, callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS, Unsure: true}, callgate.OutcomeUnknown},
 		{"no_kind", sendErr, callgate.Answer{Status: http.StatusConflict}, callgate.OutcomeUnknown},
+		{"a_slow_dial", slowDial(t, httpclient.WitnessSend), callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout}, callgate.OutcomeRefused},
+		{"a_slow_dial_nobody_watched", slowDial(t, func(rt http.RoundTripper) http.RoundTripper { return rt }), callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout}, callgate.OutcomeUnknown},
+		{"a_slow_dial_the_classifier_doubts", slowDial(t, httpclient.WitnessSend), callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout, Unsure: true}, callgate.OutcomeUnknown},
 	}
 	for _, k := range []callgate.Kind{callgate.OK, callgate.Refused, callgate.Limited, callgate.Deferred} {
 		for _, attributed := range []bool{false, true} {
@@ -123,6 +151,21 @@ func TestOutcomeOfTable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A write whose connection took too long to open never ran, and Wrap sees that.
+func TestAct_aSlowDialNeverRan(t *testing.T) {
+	inBubble(t, "act", func(t *testing.T) {
+		var s callgate.Set
+		g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy})
+		client := &http.Client{Transport: g.Wrap(dialsTooLong())}
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return to(ctx, client, http.MethodPost, "http://upstream.test/x", "write")
+		})
+		if httpclient.CauseOf(res.Err) != httpclient.CauseTimeout || res.Outcome != callgate.OutcomeRefused {
+			t.Errorf("Act = %v, %v; want the timeout and OutcomeRefused", res.Outcome, res.Err)
+		}
+	})
 }
 
 // TestOutcomeOfCommandTable is an arr command's table: each row is the
