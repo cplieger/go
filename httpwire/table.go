@@ -108,6 +108,16 @@ type Endpoint struct {
 	// that its thing is not there. A client that sent the DELETE before and
 	// got no answer takes it for done.
 	Gone errcode.Code
+	// Check gives the row a second one, <Name>.check, a POST at its Path with
+	// /check behind it: it takes the same request, saves nothing, and answers
+	// what this row would refuse (Checked), while somebody still fills in a
+	// form. Derive makes it, BindCheck binds it, and both handlers run one
+	// rule by FindingsOf.
+	Check bool
+	// Checks is, on a row that Derive made for a Check, the row it is of.
+	Checks string
+	// Warns are the codes the rule warns with on a row with a Check.
+	Warns []errcode.Code
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool

@@ -73,6 +73,7 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
+	c.checks()
 	c.needsGuard()
 	for _, o := range d.Owners {
 		c.checkOwner(o, "Table.Owners")
@@ -285,6 +286,7 @@ func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 		ep.RequestTypes = slices.Clone(ep.RequestTypes)
 		ep.Access.Schemes = slices.Clone(ep.Access.Schemes)
 		ep.Codes = slices.Clone(ep.Codes)
+		ep.Warns = slices.Clone(ep.Warns)
 		ep.Owners = cloneOwners(ep.Owners, owners)
 		ep.Changes = slices.Clone(ep.Changes)
 		ep.Events = slices.Clone(ep.Events)

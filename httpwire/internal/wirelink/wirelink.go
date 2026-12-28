@@ -47,4 +47,7 @@ var (
 	// BinderOnly reports whether only httpwire's binder answers code, so
 	// no guard declares or answers it.
 	BinderOnly func(code errcode.Code) bool
+	// Findings hands each finding of an *httpwire.Findings, a closed value's
+	// included, to each.
+	Findings func(findings any, each func(field string, code errcode.Code, restsOn []string))
 )

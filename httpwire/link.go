@@ -49,6 +49,15 @@ func init() {
 	}
 	wirelink.Unfilled = unfilledBody
 	wirelink.BinderOnly = binderOnly
+	wirelink.Findings = func(v any, each func(string, errcode.Code, []string)) {
+		f, _ := v.(*Findings)
+		for _, of := range f.found {
+			each(of.at, of.code, of.restOn)
+		}
+		for _, c := range f.closed {
+			each(c.at, c.code, c.restOn)
+		}
+	}
 	wirelink.Admitted = func(v any) (any, bool) {
 		adm, _ := v.(Admission)
 		return adm.p, adm.refusal == nil
