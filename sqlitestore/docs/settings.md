@@ -83,7 +83,7 @@ A page never gets a secret. `Stored.Secrets` says how each one is:
 - `usable`: it is there.
 - `again`: a person has to give it again, after a restore or because the key of the sealer is lost.
 
-`For` names the fields a secret was given for. It is `settings.Always` for a service with one fixed address. An empty field changes nothing. `settings.Clear()` removes a secret. When a person changes the host, the password goes on with the new one, and the history says so.
+`For` names the fields a secret was given for. It is `settings.Always` for a service with one fixed address. An empty field changes nothing. A secret that is typed counts as changed, also when it is the same, so nobody can find out by trying whether a guess is right. `settings.Clear()` removes a secret. When a person changes the host, the password goes on with the new one, and the history says so.
 
 No value may have a name like `password`, `token` or `Authorization`. `New` looks at the names of your fields, and `Set` at the keys of your maps. The key of a struct or of another map is the name of a row, such as a profile, and may be any.
 

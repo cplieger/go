@@ -328,7 +328,7 @@ func differ(t reflect.Type, a, b any, at string, all *[]string) {
 		isX, isY = true, true
 	}
 	if !isX || !isY {
-		if !reflect.DeepEqual(a, b) {
+		if !equal(t, a, b) {
 			*all = append(*all, at)
 		}
 		return
@@ -344,6 +344,20 @@ func differ(t reflect.Type, a, b any, at string, all *[]string) {
 		}
 		differ(ft, x[name], y[name], below(t, at, name), all)
 	}
+}
+
+// equal compares two values that are no maps. No list is one without entries.
+func equal(t reflect.Type, a, b any) bool {
+	x, isX := a.([]any)
+	y, isY := b.([]any)
+	if t.Kind() != reflect.Slice || !isX && a != nil || !isY && b != nil {
+		return reflect.DeepEqual(a, b)
+	}
+	return slices.EqualFunc(x, y, func(a, b any) bool {
+		var changed []string
+		differ(t.Elem(), a, b, "", &changed)
+		return len(changed) == 0
+	})
 }
 
 // below is the path of what a struct or a map has under a name.

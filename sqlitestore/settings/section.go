@@ -197,7 +197,11 @@ func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, b
 	}
 	today.anew()
 	today.offered = sql.NullString{String: string(known), Valid: len(diff) > 0}
-	return today.put(ctx, tx, s.Name)
+	err = today.put(ctx, tx, s.Name)
+	if err == nil {
+		_, err = tx.Changed(ctx, partName+"."+s.Name)
+	}
+	return err
 }
 
 func (s *Section[T]) invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error) {

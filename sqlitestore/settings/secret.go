@@ -159,21 +159,22 @@ func (s *Section[T]) states(ctx context.Context, q sqlitestore.Queryer) (map[str
 	return all, nil
 }
 
-// changes are the rows that differ from what is stored.
+// changes are the rows to put. A secret that is typed counts as a new one, also when it
+// is the same: else whoever may save could find out whether a guess is right.
 func (s *Section[T]) changes(ctx context.Context, q sqlitestore.Queryer, in map[string]SecretChange) (todo []secretRow, bad errcode.FieldErrors, err error) {
 	for _, name := range slices.Sorted(maps.Keys(in)) {
 		if !slices.ContainsFunc(s.Secrets, func(x Secret) bool { return x.Name == name }) {
 			return nil, errcode.FieldErrors{{Path: "secrets", Code: errcode.FieldUnknown}}, nil
 		}
 		c := in[name]
-		have, state, err := s.Secret(ctx, q, name)
+		_, state, err := s.Secret(ctx, q, name)
 		if err != nil {
 			return nil, nil, err
 		}
 		switch {
 		case c.clear && state != NotSet:
 			todo = append(todo, secretRow{name: name, gone: true})
-		case c.clear, c.text.IsZero(), c.text.Reveal() == "", state == Usable && have.Equal(c.text):
+		case c.clear, c.text.IsZero(), c.text.Reveal() == "":
 		default:
 			r := secretRow{name: name, binding: newBinding(), at: now()}
 			r.text.String, err = Seal(s.seal, secretsTable, "", r.binding, c.text)

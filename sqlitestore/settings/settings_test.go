@@ -675,6 +675,71 @@ func TestTry(t *testing.T) {
 	}
 }
 
+// A Go program stores null for a list that nobody has filled, and a page sends [].
+func TestSet_noListIsAnEmptyOne(t *testing.T) {
+	type job struct {
+		Name  string            `json:"name"`
+		Words []string          `json:"words"`
+		Env   map[string]string `json:"env"`
+	}
+	type form struct {
+		Jobs   []job     `json:"jobs"`
+		Chosen *[]string `json:"chosen"`
+	}
+	s := &settings.Section[form]{Name: "jobs"}
+	all, err := settings.New("notes", nil, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{}
+	made, err := sqlitestore.Create(t.Context(), sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}}, Logger: slog.New(slog.DiscardHandler)})
+	a.use(t, made, err)
+	st, err := set(t, a, s, alice, settings.Input[form]{Value: form{Jobs: []job{{Name: "a"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		v    form
+		want string
+	}{
+		"empty ones":       {form{Jobs: []job{{Name: "a", Words: []string{}, Env: map[string]string{}}}}, "[]"},
+		"an entry more":    {form{Jobs: []job{{Name: "a", Words: []string{""}}}}, "[jobs]"},
+		"chosen: none":     {form{Jobs: []job{{Name: "a"}}, Chosen: &[]string{}}, "[chosen]"},
+		"another name":     {form{Jobs: []job{{Name: "b"}}}, "[jobs]"},
+		"no job at all":    {form{}, "[jobs]"},
+		"the order counts": {form{Jobs: []job{{Name: "b"}, {Name: "a"}}}, "[jobs]"},
+	} {
+		back := errors.New("back")
+		if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			got, err := s.Set(ctx, tx, alice, settings.Input[form]{Tag: st.Tag, Value: tt.v})
+			if err != nil || fmt.Sprint(got.Changed) != tt.want {
+				t.Errorf("%s: changed = %v, %v, want %s", name, got.Changed, err, tt.want)
+			}
+			return back
+		}); !errors.Is(err, back) {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Whoever may save must not learn whether a guess is right.
+func TestSet_guessedPassword(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	st, err := set(t, a, a.mail, alice, withPassword("", "a", "hunter2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, guess := range []string{"wrong", "wrong"} { // the second one is right
+		lines := changes(t, a)
+		if st, err = set(t, a, a.mail, "Bob", withPassword(st.Tag, "a", guess)); err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(st.Changed) != "[secrets.password]" || st.Who != "Bob" || changes(t, a) != lines+1 {
+			t.Errorf("changed = %v by %s, %d lines more, want the same for each guess", st.Changed, st.Who, changes(t, a)-lines)
+		}
+	}
+}
+
 func TestSection_mapOfEntries(t *testing.T) {
 	type profile struct {
 		Memory int               `json:"memory"`
@@ -1310,6 +1375,12 @@ func TestImport_offersOnlyWhatIsKnown(t *testing.T) {
 	if _, err := set(t, a, a.place, alice, settings.Input[address]{Tag: get(t, a, a.place).Tag, Value: address{URL: "https://today"}}); err != nil {
 		t.Fatal(err)
 	}
+	told := make(chan string, 9)
+	defer a.db.OnSaved(func(all []sqlitestore.Change) {
+		for _, c := range all {
+			told <- c.Kind
+		}
+	})()
 	var offered string
 	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 		if _, err := a.all.Import(ctx, tx, alice, bytes.Replace(out, []byte(`"url"`), []byte(`"api_key": "in the open", "url"`), 1), nil); err != nil {
@@ -1318,6 +1389,14 @@ func TestImport_offersOnlyWhatIsKnown(t *testing.T) {
 		return tx.QueryRowContext(ctx, "select offered from settings_sections where name = 'address'").Scan(&offered)
 	}); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case kind := <-told:
+		if kind != "settings.address" {
+			t.Errorf("told %q, want the section", kind)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("no open page hears of the offer")
 	}
 	if offered != `{"url":"https://then"}` {
 		t.Errorf("offered is %s", offered)
