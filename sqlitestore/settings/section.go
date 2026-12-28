@@ -456,15 +456,6 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	if err != nil {
 		return t, err
 	}
-	if bad = append(bad, s.check(v).fields()...); len(bad) > 0 {
-		for i := range bad {
-			bad[i].Path = Join(s.Name, bad[i].Path)
-		}
-		return t, bad
-	}
-	if t.unknown, err = unknownFields[T](body); err != nil {
-		return t, err
-	}
 	r, err := s.stored(ctx, tx)
 	if err != nil {
 		return t, err
@@ -475,6 +466,17 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	}
 	diff, err := s.differences(old.Value, v)
 	if err != nil {
+		return t, err
+	}
+	// As with a Set, what was wrong before and is not touched keeps nobody.
+	bad = slices.DeleteFunc(bad, func(f errcode.Field) bool { return slices.Contains(old.lost, f.Path) })
+	if bad = append(bad, s.refused(v, old, diff)...); len(bad) > 0 {
+		for i := range bad {
+			bad[i].Path = Join(s.Name, bad[i].Path)
+		}
+		return t, bad
+	}
+	if t.unknown, err = unknownFields[T](body); err != nil {
 		return t, err
 	}
 	todo, again, err := s.missing(r.body, string(body), old.Secrets, had)

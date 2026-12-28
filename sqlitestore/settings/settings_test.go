@@ -821,6 +821,35 @@ func TestSet_secretInTheOpen(t *testing.T) {
 	}
 }
 
+// An update has made a rule stricter, and a field has another type now. The file of this
+// very machine comes back all the same, and one with a new fault does not.
+func TestImport_whatWasWrongBefore(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	stored(t, a, `{"host":"a","port":0,"from":7}`)
+	out, err := a.all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(b []byte) error {
+		return a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := a.all.Import(ctx, tx, alice, b, nil)
+			return err
+		})
+	}
+	for name, change := range map[string][2]string{"another wrong port": {`"port": 0`, `"port": 70000`}, "another type elsewhere": {`"host": "a"`, `"host": 5`}} {
+		b := bytes.Replace(out, []byte(change[0]), []byte(change[1]), 1)
+		if bytes.Equal(b, out) {
+			t.Fatalf("%s: nothing was changed in %s", name, out)
+		}
+		if _, is := errors.AsType[errcode.FieldErrors](in(b)); !is {
+			t.Errorf("%s: Import() has taken it", name)
+		}
+	}
+	if err := in(out); err != nil {
+		t.Errorf("Import() of what was just exported: %v, %+v", err, err)
+	}
+}
+
 // On a new machine nobody knows of a password unless the file says that there was one.
 func TestImport_onANewMachine(t *testing.T) {
 	from := newApp(t, sealed.NewEphemeral())
