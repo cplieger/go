@@ -146,11 +146,12 @@ func TestAHeaderWithoutAValueIsNoEmptyOne(t *testing.T) {
 	}
 }
 
-// Without a User-Agent net/http sends its own, and with one that has no value none.
+// Without a User-Agent net/http sends its own, and with one that has no value none. An
+// empty credential is a line of its own.
 func TestNoUserAgentIsNotTheDefaultOne(t *testing.T) {
 	s, url := newCacheServer(t, `{"n":1}`)
 	tr := newCacheTransport(t, nil, httpcache.Config{})
-	for i, header := range []http.Header{{}, {"User-Agent": nil}} {
+	for i, header := range []http.Header{{}, {"User-Agent": nil}, {"user-agent": {"mine"}}, {"Authorization": {""}}} {
 		cacheGet(t, tr, http.MethodGet, url, header)
 		if got := s.lastValidator(); got != "" {
 			t.Errorf("read %d, %v, carried If-None-Match %q, want none: it is another request", i, header, got)
