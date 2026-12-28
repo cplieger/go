@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"net"
 	"net/http"
 	"net/textproto"
 	"slices"
@@ -53,9 +54,9 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // another site without asking first, and a browser that asks names its Origin. HTTP
 // Basic is no such proof, since a browser sends it again by itself. Else it passes
 // only with Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins or
-// cfg.Hosts admits by scheme, host and port, or for a WebSocket whose page's host
-// cfg.Origins does not name, one with the host and port the request was sent to. Any
-// other answers cross_origin_refused (403) through errs (nil: WriteError). It panics
+// cfg.Hosts admits by scheme, host and port, or for a WebSocket one with the host and
+// port the request was sent to; where Host has no port and cfg.Origins names that host,
+// cfg.Origins decides. Any other answers cross_origin_refused (403) through errs (nil: WriteError). It panics
 // when cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
@@ -139,10 +140,11 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 	if listed {
 		return true
 	}
-	// A list that names the page's host names its scheme and port too, and a proxy may
-	// have left the port out of Host.
-	if opensWebSocket(r) && !itsHost {
-		return sameHost(r, got)
+	if opensWebSocket(r) {
+		// A proxy may have left the port out of Host. Then a list that names the page's
+		// host decides alone.
+		_, _, noPort := net.SplitHostPort(r.Host)
+		return (noPort == nil || !itsHost) && sameHost(r, got)
 	}
 	own, err := requestOrigin(r)
 	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))

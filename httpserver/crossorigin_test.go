@@ -293,27 +293,35 @@ func TestCrossOriginWebSocketNeedsNoSetting(t *testing.T) {
 			}
 		})
 	}
-	// A list that names the host decides alone: behind a proxy that leaves the port out of
-	// Host, another service on the same machine has the address the app thinks it has.
-	listed := httpserver.CrossOriginConfig{Origins: func() []string { return []string{"https://nas.example:8443"} }, CredentialCookies: []string{"session"}}
-	for page, want := range map[string]bool{
-		"https://nas.example:8443": true,
-		"https://nas.example":      false,
-		"http://nas.example":       false,
-		"http://nas.example:8443":  false,
-	} {
-		r := requestTo(http.MethodGet, "http://nas.example/ws", "Upgrade", "websocket", "Cookie", "session=s", "Origin", page)
-		if got := serveGuarded(t, listed, r); got != want {
-			t.Errorf("a page on %s: served = %v, want %v", page, got, want)
-		}
-	}
-	other := requestTo(http.MethodGet, "http://192.0.2.10:9848/ws", "Upgrade", "websocket", "Cookie", "session=s", "Origin", "http://192.0.2.10:9848")
-	if !serveGuarded(t, listed, other) {
-		t.Error("a list with another host refuses the app's page at its address")
-	}
 	write := requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://app.example")
 	if serveGuarded(t, httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}, write) {
 		t.Error("a write passes by its host alone")
+	}
+}
+
+// Behind a proxy that leaves the port out of Host, another service at the same name has
+// the address the app thinks it has. The list tells them apart, with a host policy too.
+func TestCrossOriginWebSocketBehindAProxyThatDropsThePort(t *testing.T) {
+	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"nas.example"})
+	for name, c := range map[string]struct {
+		target, page string
+		want         bool
+	}{
+		"the listed address":                     {"http://nas.example/ws", "https://nas.example:8443", true},
+		"another service at the name":            {"http://nas.example/ws", "https://nas.example", false},
+		"another service, the proxy encrypts":    {"https://nas.example/ws", "https://nas.example", false},
+		"another service without encryption":     {"http://nas.example/ws", "http://nas.example", false},
+		"the app at a second port, in Host":      {"http://nas.example:9443/ws", "https://nas.example:9443", true},
+		"another service at a second port":       {"http://nas.example:9443/ws", "https://nas.example:8444", false},
+		"the app at an address the list has not": {"http://192.0.2.10:9848/ws", "http://192.0.2.10:9848", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodGet, c.target, "Upgrade", "websocket", "Cookie", "session=s", "Origin", c.page)
+			cfg := httpserver.CrossOriginConfig{Origins: func() []string { return []string{"https://nas.example:8443"} }, Hosts: hosts, CredentialCookies: []string{"session"}}
+			if got := serveGuarded(t, cfg, r); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 
