@@ -4,7 +4,7 @@
 
 slogx gives every Go service the same `log/slog` setup in one call, with text or JSON output, UTC timestamps, a level you can change at run time and `LOG_LEVEL` parsing. It supports Linux only.
 
-It replaces the handler, level and timestamp code each Go service otherwise writes at startup, and it installs the standard library's own `TextHandler` or `JSONHandler`. Its `capture` subpackage records log output for tests. It uses only the standard library and is licensed under Apache-2.0.
+It replaces the handler, level and timestamp code each Go service otherwise writes at startup, and it installs the standard library's `TextHandler` or `JSONHandler`. Its `capture` subpackage records log output for tests. It uses only the standard library and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -35,6 +35,8 @@ if !ok {
 	slog.Warn("invalid LOG_LEVEL, using default", "var", "LOG_LEVEL", "default", "info")
 }
 ```
+
+A title from a stranger can hold characters that move your terminal's cursor or turn the direction of the text. Neither form shows them: they stand as codes such as `\u202e`, and a program that reads a JSON line gets the same characters back.
 
 An app that ships its log events to a log store such as Loki can write JSON to stdout:
 
