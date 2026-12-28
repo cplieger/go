@@ -87,4 +87,4 @@ Two machines or two apps can have their backups in the same folder. Each counts 
 | `backup_folder_gone` | the chosen folder was not there at the last try |
 | `backup_failed` | the last try has failed |
 | `backup_late` | a nightly backup is two hours late |
-| `backup_old_stay` | the last run could not remove a backup that is too old, so the folder grows |
+| `backup_old_stay` | a backup that is too old could not be removed, so the folder grows |

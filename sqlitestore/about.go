@@ -63,12 +63,20 @@ func keepAbout(ctx context.Context, c *conn) error {
 	if err := c.do(ctx, "drop table if exists sqlitestore_from"); err != nil {
 		return err
 	}
-	there, err := texts(ctx, c, "select name from sqlite_schema where name = 'sqlitestore_about'")
-	if err != nil || len(there) == 0 {
+	there, err := saysOfItself(ctx, c)
+	if err == nil && there {
+		err = c.do(ctx, fromSQL+"; insert into sqlitestore_from select text, ?1 from sqlitestore_about limit 1", time.Now().UnixMilli())
+	}
+	if err != nil {
 		return err
 	}
-	return c.do(ctx, fromSQL+`;
-insert into sqlitestore_from select text, ?1 from sqlitestore_about limit 1; drop table sqlitestore_about`, time.Now().UnixMilli())
+	return c.do(ctx, "drop table if exists sqlitestore_about") // also one that a stranger has made
+}
+
+// saysOfItself is false for a table of another form, which nothing is read from.
+func saysOfItself(ctx context.Context, q Queryer) (bool, error) {
+	there, err := texts(ctx, q, "select name from sqlite_schema where name = 'sqlitestore_about' and sql = ?", aboutSQL)
+	return len(there) > 0, err
 }
 
 func (a *About) read(ctx context.Context, q *conn, c Config) error {
@@ -80,11 +88,11 @@ func (a *About) read(ctx context.Context, q *conn, c Config) error {
 	for _, p := range h {
 		a.Version = p.version
 	}
-	there, err := texts(ctx, q, "select name from sqlite_schema where name = 'sqlitestore_about' and sql = ?", aboutSQL)
+	there, err := saysOfItself(ctx, q)
 	if err != nil {
 		return err
 	}
-	if len(there) > 0 {
+	if there {
 		if e := Each(ctx, q, func(r *sql.Rows) error { return r.Scan(&a.Text) }, "select text from sqlitestore_about"); e != nil {
 			return e
 		}

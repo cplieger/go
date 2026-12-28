@@ -90,7 +90,7 @@ type Backups struct {
 	gone   bool
 	looked bool // once, at who can read the folder
 	files  map[string]FileState
-	stay   map[string]bool // by file: the last run has left one that is too old
+	stay   map[string]bool // the names of those that are too old and could not be removed
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
@@ -133,7 +133,11 @@ func New(c Config) (*Backups, error) {
 	if err := apart(c.Store.Dir, c.Dir); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: time.Now(), files: map[string]FileState{}, stay: map[string]bool{}}, nil
+	return backupsOf(c, time.Now()), nil
+}
+
+func backupsOf(c Config, born time.Time) *Backups {
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, stay: map[string]bool{}}
 }
 
 // Next returns when the nightly backup is due: at the hour, in the zone of now. One
@@ -224,6 +228,7 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 	if err := b.take(ctx, why); err != nil {
 		return nil, err
 	}
+	defer b.changed()
 	defer func() { <-b.turn }()
 	dir, err := b.folder(true)
 	var have []Backup
@@ -235,6 +240,7 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 		return nil, err
 	}
 	b.stand(have)
+	b.lookAgain(dir)
 	run := time.Now().UTC().Truncate(time.Second)
 	for _, f := range files {
 		if why == Nightly && b.done(f.Name, run) {
@@ -247,15 +253,12 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 			// A folder that takes files and gives none up is no reason to make another
 			// one every hour.
 			err = b.thin(dir, x, have)
-			b.mu.Lock()
-			b.stay[f.Name] = err != nil
-			b.mu.Unlock()
-			b.changed()
 		}
 		if err != nil {
 			all = errors.Join(all, fmt.Errorf("backup: %s: %w", f.Name, err))
 		}
 	}
+	b.lookAgain(dir)
 	if why == Nightly {
 		b.giveRoom(ctx)
 	}
@@ -482,11 +485,24 @@ func (b *Backups) thin(dir string, x Backup, have []Backup) (err error) {
 		if e := os.Remove(filepath.Join(dir, o.Name)); e != nil && !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, filesafe.ReduceOSError(e))
 			b.c.log().Error("backup.remove_failed", "name", o.Name, "error", filesafe.ReduceOSError(e))
+			b.mu.Lock()
+			b.stay[o.Name] = true
+			b.mu.Unlock()
 			continue
 		}
 		b.c.log().Info("backup.removed", "name", o.Name)
 	}
 	return err
+}
+
+// lookAgain forgets those that could not be removed and are gone now.
+func (b *Backups) lookAgain(dir string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.stay, func(name string, _ bool) bool {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		return errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // inOrder puts those from the future last: the clock was wrong when they were made,

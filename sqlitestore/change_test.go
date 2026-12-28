@@ -889,6 +889,36 @@ func TestRestore_undoneBesideALogAlone(t *testing.T) {
 	}
 }
 
+// There and back again, as often as a person wants, also when the log of a lost file was
+// there before.
+func TestBack_overALogAlone(t *testing.T) {
+	c := config(t, file("app", people...), file("accounts", people...))
+	b := backupOf(t, c, "a", create)
+	s := open(t, c)
+	other := filepath.Join(filepath.Dir(c.Dir), "accounts-backup.db")
+	if err := errors.Join(add(db(t, s, "app"), "only in the log"), db(t, s, "accounts").Backup(t.Context(), other)); err != nil {
+		t.Fatal(err)
+	}
+	cut := copyRunning(t, c, "app.db-wal")
+	closed(t, s)
+	cp(t, filepath.Join(c.Dir, "accounts.db"), filepath.Join(cut.Dir, "accounts.db"))
+	if err := sqlitestore.Restore(t.Context(), cut, sqlitestore.Restoring{File: "app", Backup: b, WithoutToday: true}, sqlitestore.Restoring{File: "accounts", Backup: other}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if err := sqlitestore.Back(t.Context(), cut, ""); err != nil {
+			t.Fatalf("Back(), time %d: error = %v", i+1, err)
+		}
+	}
+	if err := why(t, cut, "app"); !errors.Is(err, sqlitestore.ErrMissing) || errors.Is(err, sqlitestore.ErrLogAlone) {
+		t.Errorf("after going back three times the file opens with %v, want %v", err, sqlitestore.ErrMissing)
+	}
+	kept, err := filepath.Glob(filepath.Join(cut.Dir, "before-*", "app.db-wal"))
+	if err != nil || len(kept) == 0 {
+		t.Errorf("no state has the log any more: %v, %v", kept, err)
+	}
+}
+
 // Without the file that knew of it, a lost one looks like one that never was.
 func TestOpen_logOfAFileNobodyKnows(t *testing.T) {
 	one, two, three := versions(t)

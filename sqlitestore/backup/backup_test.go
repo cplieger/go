@@ -981,8 +981,23 @@ func TestState_oldOnesThatStay(t *testing.T) {
 		t.Errorf("conditions = %v, want %s alone", got, backup.CondOldStay)
 	}
 	a.run(t, backup.ByHand)
+	if got := a.b.State(time.Now()).Conditions; fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
+		t.Errorf("a run that went well has made it forget: %v", got)
+	}
+	if err := os.RemoveAll(filepath.Join(a.c.Dir, made[0].Name)); err != nil {
+		t.Fatal(err)
+	}
+	a.run(t, backup.ByHand)
 	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
-		t.Errorf("after a run that removes the old one: %v", got)
+		t.Errorf("after a person has removed it: %v", got)
+	}
+}
+
+func TestFrom_makesOneToo(t *testing.T) {
+	a := newApp(t, nil)
+	a.run(t, backup.ByHand)
+	if made, err := a.b.From(a.c.Dir).Run(t.Context(), backup.ByHand, "Alice"); err != nil || len(made) != 2 {
+		t.Errorf("From().Run() = %d made, %v, want 2", len(made), err)
 	}
 }
 

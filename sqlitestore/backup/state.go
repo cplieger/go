@@ -18,8 +18,7 @@ const (
 	CondFailed = "backup_failed"
 	// CondFolderGone: the folder a person has chosen was not there at the last try.
 	CondFolderGone = "backup_folder_gone"
-	// CondOldStay: the last run could not remove a backup that is too old, so the folder
-	// grows.
+	// CondOldStay: a backup that is too old could not be removed, so the folder grows.
 	CondOldStay = "backup_old_stay"
 )
 
@@ -70,7 +69,7 @@ func (b *Backups) State(now time.Time) State {
 		last, _ := b.plan(now.Add(-late))
 		add(b.missing(last), CondLate)
 	}
-	add(slices.Contains(slices.Collect(maps.Values(b.stay)), true), CondOldStay)
+	add(len(b.stay) > 0, CondOldStay)
 	return s
 }
 

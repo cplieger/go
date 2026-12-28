@@ -52,8 +52,8 @@ func (b *Backups) marked(dir, word string) error {
 // that is gone now. The folder comes from a person on the server, never from a
 // request.
 func (b *Backups) From(dir string) *Backups {
-	o := &Backups{c: b.c, turn: make(chan struct{}, 1), born: b.born, files: map[string]FileState{}, from: true}
-	o.c.Dir = dir
+	o := backupsOf(b.c, b.born)
+	o.c.Dir, o.from = dir, true
 	return o
 }
 

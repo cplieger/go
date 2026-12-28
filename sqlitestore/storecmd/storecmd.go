@@ -316,6 +316,8 @@ func (r *run) words(err error) string {
 		return "a newer version of " + app + " made this backup. Install that version, then take it back."
 	case r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged):
 		return "this backup is damaged. Nothing was changed. Take another one."
+	case errors.Is(err, filesafe.ErrNotOwned), errors.Is(err, fs.ErrPermission): // whatever could not be read because of it
+		return Explain(app, err)
 	}
 	for _, x := range []sentence{
 		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
