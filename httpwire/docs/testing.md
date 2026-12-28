@@ -42,9 +42,15 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 
 `httpwiretest.Offers(t, api, pull.Offers, request)` calls each call that an answer says is blocked, and fails the test when the call answers another code, reason or detail, or none. `request` builds the request for a call by its name, on the same thing in the same state. It finds a check that stands in the call and not in the rule ([What can be done with a thing now](binder.md#what-can-be-done-with-a-thing-now)). An open offer is not called, since its call would act: test that it works in the call's own test. An offer that was left out for a wrong code is not in the answer, so this check cannot see it: let your tests fail on a log line at ERROR. `Contract` fails a success answer that leaves out offers nobody filled, those of a list only for a case that asks for them with `offers=true`.
 
+## Rule and Check
+
+`httpwiretest.Rule(t, stored, sent, rule)` holds [a rule of a form](binder.md#what-a-form-learns-before-it-is-sent) to what its findings say they rest on. It runs the rule on `sent`, and again with one field at a time as it is stored. A finding that names fields and goes, or comes, with a field it does not name fails the test: after a change of that field it would pass as a mere warning. The rule also runs with every field empty, as it does in a check, and a rule that names a field the body does not have fails the test.
+
+`httpwiretest.Check(t, api, save)` sends one request to the check and then to the save, and fails when the two do not refuse the same fields with the same codes. Use one request for each finding, and one that lands.
+
 ## Resend
 
-`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each row whose `x-resend` is `tag`: a `PUT` or a `DELETE` under `If-Match` that takes JSON or no body, is neither `Public` nor `ShownOnce`, and signs nobody in or out. It sends about a hundred requests as one caller in a moment, so give a limit of requests that the app sets room for them, as for `AccessMatrix`. It fails the test where a repeat does more than the first sending or gets no success:
+`httpwiretest.Resend(t, rewrite)` plays the client that saved something and got no answer ([Sending a write again](concepts/resend.md)). A `Rewrite` names the write, another write to the same thing, another caller who may do both, the reads that show everything the write saves, and how the app starts. The test runs it for each row whose `x-resend` is `tag` or `key`. Under a tag that is a `PUT` or a `DELETE` with `If-Match` that takes JSON or no body, is neither `Public` nor `ShownOnce`, and signs nobody in or out. It sends about a hundred requests as one caller in a moment, so give a limit of requests that the app sets room for them, as for `AccessMatrix`. It fails the test where a repeat does more than the first sending or gets no success:
 
 - sent again at once, after a restart, and four times at the same moment;
 - sent again after another row wrote what the save writes beside the tagged thing (`Beside`): that write stays;
@@ -55,6 +61,8 @@ and where a write that is no repeat passes for one, or a tag cannot tell:
 - the first write once more after the caller's own change, after another caller's, and after the content was changed back;
 - a save that lands and leaves the tag as it was, and a tag that the thing had before;
 - a repeat after the caller lost the right to the thing (`Revoke`).
+
+A write under a key it sends four times at the same moment, again, and after a restart, and wants one effect and one answer. The key with other content has to answer `idempotency_key_reused`, and from another caller `idempotency_credential_changed`. `Reads` have to show the effect, such as the list that a new entry stands in. That finds an app that keeps its answers in memory alone.
 
 A `DELETE` sent again answers the row's `Gone`, and never removes a new thing that has the old one's place (`Remake`).
 

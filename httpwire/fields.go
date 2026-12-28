@@ -853,6 +853,8 @@ func caseMemberProblem(t reflect.Type, side jsonshape.Side, v, tag, name string,
 		return fmt.Sprintf("type %s has case %q with member %q, which it does not carry", t, v, name)
 	case deref(own.t) == rawMessageType && holdsSet(m.t, side):
 		return fmt.Sprintf("type %s has case %q with member %q of type %s, which holds a set, but it holds the member as raw JSON, whose bytes the binder neither sorts nor rids of repeats; hold the member as its type", t, v, name, m.t)
+	case deref(own.t) == rawMessageType && holdsSecret(m.t):
+		return fmt.Sprintf("type %s has case %q with member %q of type %s, which holds a Secret, but it holds the member as raw JSON, which any log shows; hold the member as its type", t, v, name, m.t)
 	case deref(own.t) == rawMessageType:
 		return ""
 	case deref(own.t) != deref(m.t):
@@ -1143,7 +1145,7 @@ func answerProblems(t reflect.Type, v visits) []string {
 		// addressProblem covers, so the embedding check judges the selected
 		// writer alone.
 		for _, p := range []string{
-			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), badNameProblem(t, jsonshape.SideWrite), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), offerProblem(t), addressProblem(t),
+			cycleProblem(t, jsonshape.SideWrite), embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideWrite)), badNameProblem(t, jsonshape.SideWrite), secretProblem(t), decodeProblem(t, jsonshape.SideWrite), unionProblem(t, jsonshape.SideWrite), ownJSONProblem(t, jsonshape.SideWrite), offerProblem(t), addressProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)

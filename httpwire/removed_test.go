@@ -132,12 +132,12 @@ func TestMountAndCacheableAreGone(t *testing.T) {
 	}
 }
 
-// An open check's answer is its app's own type: the server holds no
-// Checked answer to rules, and no corpus pins one.
+// An open check, which asks another service, has its app's own type as its
+// answer: the server holds it to no rules, and no corpus pins one.
 func TestOpenCheckIsGone(t *testing.T) {
 	declared := packageDecls(t)
 	for _, name := range []string{
-		"Checked", "SourceCheck", "CheckAnswer", "CheckSame", "CheckUpdated", "CheckGone", "CheckError",
+		"SourceCheck", "CheckAnswer", "CheckSame", "CheckUpdated", "CheckGone", "CheckError",
 		"NotStored", "NotStoredSuperseded", "NotStoredUnwritable",
 	} {
 		if path, ok := declared[name]; ok {

@@ -43,8 +43,11 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		return e
 	}
 	defer d.leave()
-	d.backing.Lock()
-	defer d.backing.Unlock()
+	done, err := d.noBackup(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	// The first copy still holds every secret, so it lies in the live folder,
 	// which no backup tool takes, and goes at the next start at the latest.
 	room := filepath.Join(d.dir, scratchName)
@@ -78,6 +81,16 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	)
 }
 
+// noBackup waits until no backup runs, and lets none begin before done.
+func (d *DB) noBackup(ctx context.Context) (done func(), err error) {
+	select {
+	case d.backing <- struct{}{}:
+		return func() { <-d.backing }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // spare stays free while a backup is made: on a full disk the app could not save.
 const spare = 64 << 20
 
@@ -96,14 +109,18 @@ func enoughFor(dir string, files ...string) error {
 
 // enoughForUsed is that for what is left in a file after rows were taken out.
 func enoughForUsed(ctx context.Context, dir, p string) error {
-	var used int64
-	err := with(ctx, p, scratch, func(c *conn) error {
-		return c.QueryRowContext(ctx, "select (page_count - freelist_count) * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&used)
-	})
+	var n int64
+	err := with(ctx, p, scratch, func(c *conn) (err error) { n, err = used(ctx, c); return err })
 	if err != nil {
 		return err
 	}
-	return enough(dir, used+spare)
+	return enough(dir, n+spare)
+}
+
+// used is what a file takes without its free pages.
+func used(ctx context.Context, c *conn) (n int64, err error) {
+	err = c.QueryRowContext(ctx, "select (page_count - freelist_count) * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&n)
+	return n, err
 }
 
 func putAbout(ctx context.Context, p string, about func(ctx context.Context, path string, q Queryer) (string, error)) error {
@@ -141,10 +158,10 @@ func texts(ctx context.Context, q Queryer, query string, args ...any) ([]string,
 	return All(ctx, q, func(r *sql.Rows) (s string, err error) { err = r.Scan(&s); return s, err }, query, args...)
 }
 
-// searchTable is an FTS5 table. over is set when its text lies in another table,
-// blind when it keeps no text at all.
+// searchTable is an FTS5 table. over is set when its text lies in another table, which
+// text names in lower case and without spaces, blind when it keeps no text at all.
 type searchTable struct {
-	name        string
+	name, text  string
 	over, blind bool
 }
 
@@ -162,10 +179,23 @@ func searchTables(ctx context.Context, q Queryer) ([]searchTable, error) {
 		_, content, outside := strings.Cut(","+options, ",content=")
 		if is {
 			blind := outside && (strings.HasPrefix(content, "''") || strings.HasPrefix(content, `""`))
-			search = append(search, searchTable{t[0], outside && !blind, blind})
+			search = append(search, searchTable{t[0], unquoted(content), outside && !blind, blind})
 		}
 	}
 	return search, err
+}
+
+// unquoted is the name that a declaration goes on with.
+func unquoted(text string) string {
+	if text == "" {
+		return ""
+	}
+	ends := map[byte]string{'\'': "'", '"': `"`, '`': "`", '[': "]"}[text[0]]
+	if ends == "" {
+		return text[:strings.IndexAny(text+",", ",)")]
+	}
+	name, _, _ := strings.Cut(text[1:], ends)
+	return name
 }
 
 // leavesOut looks at what the parts want to leave out of a backup, so that a
@@ -178,7 +208,7 @@ func leavesOut(ctx context.Context, c *conn, f File) error {
 		}
 		out = append(out, p.NoBackup...)
 	}
-	if _, err := searchTables(ctx, c); err != nil {
+	if err := numbered(ctx, c); err != nil {
 		return err
 	}
 	return Each(ctx, c, func(r *sql.Rows) error {
@@ -192,6 +222,24 @@ func leavesOut(ctx context.Context, c *conn, f File) error {
 		}
 		return err
 	}, `select t.name, k."table" from sqlite_schema t, pragma_foreign_key_list(t.name) k where t.type = 'table'`)
+}
+
+// numbered looks at the tables that search tables take their text from. SQLite may give
+// the rows of one without a number of its own new ones when it writes a file anew, and
+// then the search finds the wrong rows.
+func numbered(ctx context.Context, c *conn) error {
+	search, err := searchTables(ctx, c)
+	for _, t := range search {
+		if err != nil || !t.over {
+			continue
+		}
+		var bare []string
+		bare, err = texts(ctx, c, "select t.name from sqlite_schema t where t.type = 'table' and lower(replace(t.name, ' ', '')) = ? and (select count(*) != 1 or max(type) != 'INTEGER' collate nocase from pragma_table_info(t.name) where pk > 0)", t.text)
+		if err == nil && len(bare) > 0 {
+			err = fmt.Errorf("%w: %q takes its text from %q, which has no INTEGER PRIMARY KEY", ErrConfig, t.name, bare[0])
+		}
+	}
+	return err
 }
 
 // exists looks for the tables and columns that stay out of a backup.

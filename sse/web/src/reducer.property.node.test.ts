@@ -410,7 +410,7 @@ describe("reducer properties", () => {
           minLength: 8,
           maxLength: 8,
         }),
-        fc.constantFrom(0, 1500, 3000),
+        fc.constantFrom(0, 1500, 3000, 30_000, 60_000),
         fc.integer({ min: 0, max: cfg.stableMs - 1 }),
         (n, rands, retryMs, lived) => {
           let now = T0;
@@ -453,6 +453,8 @@ describe("reducer properties", () => {
           expect(arms).toHaveLength(n);
           for (const ms of arms) {
             expect(ms).toBeGreaterThanOrEqual(retryMs);
+            // The hub's shortest replay time is built on this bound (replayTTLFloor).
+            expect(ms).toBeLessThanOrEqual(Math.max(cfg.capMs, retryMs + cfg.baseMs));
           }
         },
       ),

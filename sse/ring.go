@@ -91,14 +91,17 @@ func (r *ring) len() int {
 }
 
 // since returns a copy of the entries with an offset above since that a client
-// in scope would receive, oldest first.
-func (r *ring) since(since uint64, scope Scope) []entry {
+// in scope would receive, oldest first and at most limit of them.
+func (r *ring) since(since uint64, scope Scope, limit int) []entry {
 	var out []entry
 	if r.n == 0 {
 		return out
 	}
 	start := r.oldest()
 	for i := range r.n {
+		if len(out) == limit {
+			break
+		}
 		e := r.buf[(start+i)%len(r.buf)]
 		if e.offset > since && scope.matches(e.event.Topic) {
 			out = append(out, e)

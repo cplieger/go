@@ -59,6 +59,12 @@ No text of an error holds a path or a stored value. When a function of your app 
 
 After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` is closed. The reason is a disk that failed at the last step of a save. What the system then shows can differ from what the disk has. Opening again writes the log anew first, so what your app reads afterwards is on the disk.
 
-## What stays of deleted rows
+## The room and the text of deleted rows
 
-SQLite writes over deleted rows in the file. Three places can hold them longer: the log, until later saves have filled it again; the index of a search table, until `DB.Shrink` has run; and the files that a change has replaced, until the first start or change after 30 days.
+SQLite uses the room of deleted rows again for new ones. A file that will stay smaller gives it back to the disk with `DB.Rewrite`, and the nightly run of the package `backup` does that for you when it is worth it, see [Nightly backups](nightly-backups.md).
+
+The text of deleted rows is written over in the file. Three places can hold it longer: the log, until later saves have filled it again; the index of a search table; and the files that a change has replaced, until the first start or change after 30 days. A few remains can stay in the file itself.
+
+When something has to be gone for certain, call `DB.Rewrite`, while your app runs. It writes the file anew and empties its log. Afterwards nothing that was deleted before is left in either, nor in the index of a search table. Saves wait for it, 2 or 3 seconds for 100 MB, so call it at night. It needs room for the file twice more. The files that a change has replaced keep the old text for their 30 days, because a person can still go back to them.
+
+No program can reach what other copies hold: your backups, snapshots of the disk, and the spare cells of an SSD.

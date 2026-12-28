@@ -137,7 +137,7 @@ func TestScope_deliveryByScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { h.unsubscribe(sub.c) })
+		t.Cleanup(func() { leave(h, sub.c) })
 		return sub
 	}
 	runA, runB := subscribeTo(Topics("run:a")), subscribeTo(Topics("run:b"))
@@ -176,7 +176,7 @@ func TestScope_connMintedOnlyForRequestScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(plain.c)
+	defer leave(h, plain.c)
 	if plain.hello.Conn != "" {
 		t.Errorf("a connection without WithRequestScope carries conn %q, want none", plain.hello.Conn)
 	}
@@ -192,7 +192,7 @@ func TestScope_connMintedOnlyForRequestScope(t *testing.T) {
 	if _, ok := h.connOwner(conn); !ok {
 		t.Fatal("the hub does not index the rescopable connection by its conn")
 	}
-	h.unsubscribe(rescopable.c)
+	leave(h, rescopable.c)
 	if _, ok := h.connOwner(conn); ok {
 		t.Error("the conn outlives its connection")
 	}
@@ -258,13 +258,13 @@ func TestScope_replyCapCountsEligibleFrames(t *testing.T) {
 	if !sub.hello.Resumed || len(sub.replay) != 1 || sub.replay[0].event.Topic != "run:a" {
 		t.Errorf("resume over 300 out-of-scope frames = (%s, %d frames), want resumed with the one run:a frame", sub.hello.Verdict, len(sub.replay))
 	}
-	h.unsubscribe(sub.c)
+	leave(h, sub.c)
 
 	wide, err := h.subscribe(subRequest{grant: All(), scope: Topics("run:b")}, Cursor{Epoch: testEpoch, Offset: 1}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(wide.c)
+	defer leave(h, wide.c)
 	if wide.hello.Verdict != VerdictGapBudget || wide.hello.Resumed || len(wide.replay) != 0 {
 		t.Errorf("resume with 300 eligible frames over a cap of 256 = (%s, %v, %d frames), want (gap_budget, false, 0)", wide.hello.Verdict, wide.hello.Resumed, len(wide.replay))
 	}
@@ -283,7 +283,7 @@ func TestScope_floorStaysUnfiltered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(sub.c)
+	defer leave(h, sub.c)
 	if sub.hello.Verdict != VerdictGapFloor {
 		t.Errorf("cursor below the floor = %s, want gap_floor", sub.hello.Verdict)
 	}
@@ -358,7 +358,7 @@ func TestScopeHandler_answers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(sub.c)
+	defer leave(h, sub.c)
 	hello := sub.hello
 	body := func(seq int, topics string) string {
 		return fmt.Sprintf(`{"conn":%q,"seq":%d,"topics":%s}`, hello.Conn, seq, topics)
@@ -472,7 +472,7 @@ func TestSetScopeSeq_splitsTheStreamAtOneHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(sub.c)
+	defer leave(h, sub.c)
 	var wg sync.WaitGroup
 	var swapped atomic.Bool
 	defer func() { swapped.Store(true); wg.Wait() }()
@@ -521,7 +521,7 @@ func TestSetScopeSeq_splitsTheStreamAtOneHead(t *testing.T) {
 		e := <-sub.c.ch
 		got[e.offset] = e.event.Topic
 	}
-	for _, e := range audienceOf(h, All()).ring.since(0, All()) {
+	for _, e := range audienceOf(h, All()).ring.since(0, All(), 1<<20) {
 		topic, delivered := got[e.offset]
 		want := (e.offset <= split && e.event.Topic == "a") || (e.offset > split && e.event.Topic == "b")
 		if delivered != want {
@@ -677,7 +677,7 @@ func TestScope_markWritesOutsideTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(sub.c)
+	defer leave(h, sub.c)
 	if err := h.Publish(Event{Topic: "run:b", Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ export type RevalidateCause = "visible" | "pageshow" | "online" | "hello";
  * Why frames held for a run were dropped instead of delivered: the attempt was aborted, the stream
  * ended under it, the run passed revalidateTimeoutMs, the hold passed its frame or byte bound, or
  * the run rejected. A held frame never advanced the cursor, so the next connect asks for the
- * discarded ones again.
+ * discarded ones again, except after a `bad_cursor`, whose next connect earns a full run.
  */
 export type HeldDiscardCause =
   "abort" | "stream_ended" | "hold_timeout" | "hold_overflow" | "revalidate_failed";

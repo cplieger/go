@@ -8,6 +8,8 @@ import (
 	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
+const jsonNull = "null"
+
 // Null is a T whose JSON null is a value, the shape of database/sql.Null:
 // null decodes as Valid false, and a T as V with Valid true; it encodes the
 // same way back. As a request member it is required unless tagged
@@ -30,7 +32,7 @@ func (n Null[T]) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON reads null as Valid false, else b into V with Valid true.
 func (n *Null[T]) UnmarshalJSON(b []byte) error {
-	if string(b) == "null" {
+	if string(b) == jsonNull {
 		*n = Null[T]{}
 		return nil
 	}

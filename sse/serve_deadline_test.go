@@ -312,7 +312,7 @@ func TestServe_atMostOneFrameAfterReset(t *testing.T) {
 		}
 		sw := &Writer{w: rec, rc: http.NewResponseController(rec), ctx: t.Context(), keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
 		h.stream(t.Context(), sw, sub.c)
-		h.unsubscribe(sub.c)
+		leave(h, sub.c)
 
 		if !rec.triggered {
 			t.Fatalf("run %d: the drain never wrote a frame", run)

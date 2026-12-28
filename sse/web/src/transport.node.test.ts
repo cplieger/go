@@ -246,7 +246,7 @@ describe("transport", () => {
     expect(log.ended).toBeNull();
   });
 
-  it("a malformed id is reported bad_cursor and dropped", async () => {
+  it("a malformed id is handed on as a bad cursor and its frame is not delivered", async () => {
     const sf = scriptedFetch();
     const { log } = harness(sf);
     await flush();

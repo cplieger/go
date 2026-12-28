@@ -26,7 +26,7 @@ import {
   adaptVisibility,
   createVisibilityManager,
 } from "./visibility.js";
-import { type Cursor, type Hello, compareOffset, validTopic } from "./wire.js";
+import { type Cursor, type Hello, compareOffset, cursorToString, validTopic } from "./wire.js";
 
 /**
  * How one stream is built. Four fields are required — `url`, `versions`, `onFrame` and
@@ -84,8 +84,9 @@ export class ScopeError extends Error {
 /**
  * One application frame, as `onFrame` receives it: the event name, the data payload exactly as it
  * arrived, and the frame's position when it carried one. Library frames are never delivered here,
- * `id` is null for a frame the server published without one, and a frame whose id is not a valid
- * `epoch:offset` is reported as `bad_cursor` and dropped instead. Delivering a frame advances the
+ * `id` is null for a frame the server published without one. A frame whose id is not a valid
+ * `epoch:offset`, or names another epoch than the hello's, is reported as `bad_cursor` and ends the
+ * connection: the next one presents no cursor and earns a full run. Delivering a frame advances the
  * cursor past it whether or not the handler threw: a throw earns a full run, never a redelivery.
  */
 export interface Frame {
@@ -416,8 +417,13 @@ export function createStream(opts: StreamOptions): Stream {
   let recoveredAt = 0;
   let draining = false;
   let entering = false;
-  /** Whether a connection ended while a recovery ran (dropConnection), or a reset ended both. */
-  let recoveryCut = false;
+  /**
+   * Whether the next hello that does not resume owes a full run: a connection ended while a
+   * recovery ran (dropConnection), a reset ended both, or an id named no place (losePlace).
+   */
+  let fullOwed = false;
+  /** An id named no place, and no full run has started since: no bind may demote the one it owes. */
+  let placeLost = false;
   let recoveryOwed = (): boolean => true;
   let binding = false;
   let knownEpoch = opts.versions.epoch();
@@ -462,7 +468,7 @@ export function createStream(opts: StreamOptions): Stream {
   bindListener(opts.versions, (epoch) => {
     const previous = knownEpoch;
     knownEpoch = epoch;
-    if (binding || inflight === null || inflight.recovery || !queued?.full) {
+    if (binding || placeLost || inflight === null || inflight.recovery || !queued?.full) {
       return;
     }
     if (epoch === previous) {
@@ -632,11 +638,7 @@ export function createStream(opts: StreamOptions): Stream {
             emit({ kind: "unknown_frame", type });
           }
         },
-        onBadCursor(g, id) {
-          if (g === state.generation) {
-            emit({ kind: "bad_cursor", id });
-          }
-        },
+        onBadCursor: losePlace,
         onRetry(g, ms) {
           if (g === state.generation) {
             retryMs = ms;
@@ -653,7 +655,7 @@ export function createStream(opts: StreamOptions): Stream {
       connection.conn.abort(reason);
       connection = null;
       // The recovery's readers may record versions whose frames the others now never get.
-      recoveryCut ||= inflight?.recovery === true;
+      fullOwed ||= inflight?.recovery === true;
       // A dead connection's conn takes no POST, and nothing is assured until the next hello.
       leaveConnScope();
     }
@@ -677,8 +679,8 @@ export function createStream(opts: StreamOptions): Stream {
     binding = true;
     const dropped = opts.versions.bind(h.epoch);
     binding = false;
-    helloRun.full = dropped > 0 || (recoveryCut && !h.resumed);
-    recoveryCut = false;
+    helloRun.full = dropped > 0 || (fullOwed && !h.resumed);
+    fullOwed = false;
     helloRun.revalidated = false;
     if (!h.resumed) {
       cursor = { epoch: h.epoch, offset: h.head };
@@ -752,9 +754,29 @@ export function createStream(opts: StreamOptions): Stream {
     );
   }
 
+  // An id that names no place on this connection leaves none to resume from, and what it numbered
+  // is missed: the next connection presents no cursor and owes a full run. A listener of the
+  // record may reconnect at once, so both are settled before it hears of it.
+  function losePlace(g: number, id: string): void {
+    if (g !== state.generation) {
+      return;
+    }
+    cursor = null;
+    fullOwed = true;
+    placeLost = true;
+    emit({ kind: "bad_cursor", id });
+    if (g === state.generation) {
+      handleEnd(g, "error");
+    }
+  }
+
   function handleFrame(g: number, tf: TransportFrame): void {
     if (g !== state.generation || hello === null) {
       emit({ kind: "stale_event", type: "frame", generation: g });
+      return;
+    }
+    if (tf.id !== null && tf.id.epoch !== hello.epoch) {
+      losePlace(g, cursorToString(tf.id));
       return;
     }
     if (!adopted && !isReplay(tf, hello)) {
@@ -853,7 +875,11 @@ export function createStream(opts: StreamOptions): Stream {
 
   /** A position mark advances the cursor under the same hold as a frame: never past a held one. */
   function handleMark(g: number, id: Cursor): void {
-    if (g !== state.generation || hello?.epoch !== id.epoch) {
+    if (g !== state.generation || hello === null) {
+      return;
+    }
+    if (id.epoch !== hello.epoch) {
+      losePlace(g, cursorToString(id));
       return;
     }
     if (!adopted) {
@@ -1037,7 +1063,8 @@ export function createStream(opts: StreamOptions): Stream {
 
   function run(queuedSlot: Slot, recovery = false): void {
     // A full run that failed stays owed: every start, schedule's or settle's, carries it.
-    const slot: Slot = { ...queuedSlot, full: queuedSlot.full || unverifiedFull };
+    const slot: Slot = { ...queuedSlot, full: queuedSlot.full || unverifiedFull || placeLost };
+    placeLost = false;
     if (slot.full && !recovery) {
       // Everybody reads past the thrown frame now, or stays owed a full run.
       cancelRecovery();
@@ -1144,7 +1171,7 @@ export function createStream(opts: StreamOptions): Stream {
   function abandonRun(reason: string): void {
     if (inflight?.recovery === true) {
       recoveryDue = true;
-      recoveryCut = true;
+      fullOwed = true;
     }
     const read = inflight?.recovery === true ? null : inflight;
     if (read !== null || queued !== null) {
