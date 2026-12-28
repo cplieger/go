@@ -19,7 +19,7 @@ func TestEligible(t *testing.T) {
 		{name: "AtSeq takes a grant made before it", sub: store.Subscription{CreatedSeq: 4}, row: store.Toast{Devices: store.DevicesAtSeq, Seq: 5}, want: true},
 		{name: "unlocked AtSeq skips a grant the entry ended", sub: store.Subscription{CreatedSeq: 1, EndSeq: 5}, row: store.Toast{Devices: store.DevicesAtSeq, Seq: 5}, want: false},
 		{name: "locked AtSeq takes a grant the entry ended", sub: store.Subscription{CreatedSeq: 1, EndSeq: 5}, row: store.Toast{Devices: store.DevicesAtSeq, Seq: 5, Locked: true}, want: true},
-		{name: "unlocked AtSeq takes a grant a later entry ended", sub: store.Subscription{CreatedSeq: 1, EndSeq: 6}, row: store.Toast{Devices: store.DevicesAtSeq, Seq: 5}, want: true},
+		{name: "unlocked AtSeq skips a grant a later entry ended", sub: store.Subscription{CreatedSeq: 1, EndSeq: 6}, row: store.Toast{Devices: store.DevicesAtSeq, Seq: 5}, want: false},
 		{name: "locked AtSeq skips a grant ended before it", sub: store.Subscription{CreatedSeq: 1, EndSeq: 4}, row: store.Toast{Devices: store.DevicesAtSeq, Seq: 5, Locked: true}, want: false},
 		{name: "CurrentGrants takes a live grant in the snapshot", sub: store.Subscription{ID: "s"}, row: store.Toast{Devices: store.DevicesCurrent, Grants: []string{"s"}}, want: true},
 		{name: "CurrentGrants skips a grant outside it", sub: store.Subscription{ID: "t"}, row: store.Toast{Devices: store.DevicesCurrent, Grants: []string{"s"}}, want: false},

@@ -583,11 +583,23 @@ func TestWindows(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("read back = %+v, want %+v", got, want)
 		}
+		twin, _, err3 := tx.LatestWindow("a", "d", "")
+		if twin.ID != "waits" {
+			t.Errorf("LatestWindow = %q, want waits", twin.ID)
+		}
+		earlier, err4 := tx.EarlierWindows(&store.Window{ID: "waits", Receiver: "a", Kind: "d"})
+		if names(earlier) != "carried" {
+			t.Errorf("EarlierWindows = %q, want carried", names(earlier))
+		}
+		none, err5 := tx.EarlierWindows(&store.Window{ID: "carried", Receiver: "a", Kind: "d"})
+		if len(none) != 0 {
+			t.Errorf("EarlierWindows of the one there is = %q, want none", names(none))
+		}
 		latest, _, err2 := tx.LatestWindow("a", "f", "")
 		if latest.ID != "ended-first" {
 			t.Errorf("LatestWindow = %q, want the latest start", latest.ID)
 		}
-		errs := []error{err, err2}
+		errs := []error{err, err2, err3, err4, err5}
 		for name, read := range map[string]func() ([]store.Window, error){
 			"ended-first ended": func() ([]store.Window, error) { return tx.EndedWindows(start, 9) },
 			"ended-first":       func() ([]store.Window, error) { return tx.EndedWindows(start, 1) },
@@ -602,6 +614,29 @@ func TestWindows(t *testing.T) {
 		}
 		return errors.Join(errs...)
 	})
+}
+
+// TestWindowsOfOneMoment tells two windows that began in the same millisecond
+// apart by which was stored last, whatever their ids.
+func TestWindowsOfOneMoment(t *testing.T) {
+	for _, order := range [][]string{{"a", "b"}, {"b", "a"}} {
+		e := newEnv(t)
+		for _, id := range order {
+			e.save(func(tx *store.Tx) error {
+				return tx.PutWindow(&store.Window{ID: id, Receiver: "p", Kind: "d", Start: start})
+			})
+		}
+		e.save(func(tx *store.Tx) error { // written again, it is no newer
+			return tx.PutWindow(&store.Window{ID: order[0], Receiver: "p", Kind: "d", Start: start, Settled: true})
+		})
+		e.read(func(tx *store.Tx) error {
+			w, _, err := tx.LatestWindow("p", "d", "")
+			if w.ID != order[1] {
+				t.Errorf("stored %v: LatestWindow = %q", order, w.ID)
+			}
+			return err
+		})
+	}
 }
 
 func TestWindowGoes(t *testing.T) {

@@ -98,12 +98,28 @@ func (s *Service) settleWindows(tx *store.Tx, now time.Time) error {
 		if err != nil || len(due) == 0 {
 			return err
 		}
-		for i := range due {
-			if err := s.settleWindow(tx, &due[i], now); err != nil {
-				return err
-			}
+		if err := eachWindow(tx, due, func(w *store.Window) error { return s.settleWindow(tx, w, now) }); err != nil {
+			return err
 		}
 	}
+}
+
+// eachWindow acts on each window as it stands by then: what was done to one
+// can have taken a member from another, or deleted it.
+func eachWindow(tx *store.Tx, windows []store.Window, act func(*store.Window) error) error {
+	for i := range windows {
+		w, found, err := tx.Window(windows[i].ID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		if err := act(&w); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) settleWindow(tx *store.Tx, w *store.Window, now time.Time) error {

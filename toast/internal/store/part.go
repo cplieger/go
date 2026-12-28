@@ -30,13 +30,32 @@ func Part() sqlitestore.Part {
 			"toast_browsers.endpoint_sealed", "toast_browsers.p256dh_sealed", "toast_browsers.auth_sealed",
 			"toast_key.private_sealed",
 		},
+		Restored: keepStamp,
 		WentBack: wentBack,
 	}
 }
 
+// keepStamp takes over the last Rev of the file of today, which a clock that
+// was put back would not reach: a browser takes a lower one for old news.
+func keepStamp(ctx context.Context, today, tx *sqlitestore.Tx) error {
+	if today == nil {
+		return nil
+	}
+	n, found, err := sqlitestore.One(ctx, today, number, "select n from toast_stamp")
+	if err != nil || !found {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `insert into toast_stamp(one, n) values(1, ?)
+		on conflict(one) do update set n = max(n, excluded.n)`, n)
+	return err
+}
+
 // wentBack ends every grant of the older file: some may have been ended since,
 // and the log has to be read again before anything is sent.
-func wentBack(ctx context.Context, _, tx *sqlitestore.Tx) error {
+func wentBack(ctx context.Context, today, tx *sqlitestore.Tx) error {
+	if err := keepStamp(ctx, today, tx); err != nil {
+		return err
+	}
 	for _, statement := range []string{
 		"delete from toast_devices",
 		"delete from toast_key",

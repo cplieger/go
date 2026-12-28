@@ -50,10 +50,11 @@ func (t *Tx) Window(id string) (Window, bool, error) {
 	return one(t, scanWindow, "select "+windowColumns+" from toast_batches where id = ?", id)
 }
 
-// LatestWindow is the group's window with the latest start.
+// LatestWindow is the group's window with the latest start, of two that began
+// together the one stored last.
 func (t *Tx) LatestWindow(receiver, kind, group string) (Window, bool, error) {
 	return one(t, scanWindow, "select "+windowColumns+` from toast_batches
-		where account = ? and kind = ? and by_value = ? order by start_at desc limit 1`, receiver, kind, group)
+		where account = ? and kind = ? and by_value = ? order by start_at desc, rowid desc limit 1`, receiver, kind, group)
 }
 
 // EndedWindows are the fold windows whose end has come and that still take
@@ -73,6 +74,14 @@ func (t *Tx) WaitingWindows(kind string) ([]Window, error) {
 func (t *Tx) CarriedWindows(kind string) ([]Window, error) {
 	return all(t, scanWindow, "select "+windowColumns+` from toast_batches
 		where kind = ? and delivered_at is not null and open > 0 order by start_at, id`, kind)
+}
+
+// EarlierWindows are the other delivered windows of w's group with an open
+// member.
+func (t *Tx) EarlierWindows(w *Window) ([]Window, error) {
+	return all(t, scanWindow, "select "+windowColumns+` from toast_batches
+		where account = ? and kind = ? and by_value = ? and id <> ? and delivered_at is not null and open > 0
+		order by start_at, id`, w.Receiver, w.Kind, w.Group, w.ID)
 }
 
 // Members are the toasts whose window it is, with the fold or digest that

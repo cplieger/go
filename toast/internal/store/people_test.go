@@ -387,7 +387,10 @@ func TestRestoreAndBack(t *testing.T) {
 	c := config(t)
 	e, closeSet := opened(t, sqlitestore.Create, c)
 	filled(e)
-	last, _ := e.toast("t")
+	e.now = start.Add(400 * 24 * time.Hour) // a clock that ran ahead and is put back after
+	e.put(e.open("ahead", "b", "s"))
+	e.now = start
+	last, _ := e.toast("ahead")
 	backup := filepath.Join(t.TempDir(), "app.db")
 	if err := e.db.Backup(t.Context(), backup); err != nil {
 		t.Fatal(err)
@@ -411,6 +414,10 @@ func TestRestoreAndBack(t *testing.T) {
 	}
 	e, closeSet = opened(t, sqlitestore.Open, c)
 	defer closeSet()
+	e.put(e.open("newer", "b", "s2"))
+	if row, _ := e.toast("newer"); row.Rev <= last.Rev+1 {
+		t.Errorf("Rev after the way back = %d, want above the one after the restore, %d", row.Rev, last.Rev+1)
+	}
 	if choices, toast, grant, key, log := e.left(); !choices || !toast || grant || key || log {
 		t.Errorf("after the way back: choices %v, toast %v, grant %v, key %v, log %v; want the choices and the toasts", choices, toast, grant, key, log)
 	}

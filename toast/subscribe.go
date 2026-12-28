@@ -44,11 +44,11 @@ var (
 // and writes the subscription, or moves the stored row of an exact repeat
 // to the new installation. p must be a session over HTTPS, which the
 // HTTP layer checks before the call. It answers ErrStarting before Ready,
-// ErrStarting wrapping the read's error while the head cannot be read,
+// ErrStarting when the security log is not read to its end within 10 s,
 // ErrPushHost, an errcode.FieldErrors, ErrLimit at the 21st live grant, or
 // *RateLimitError past 10 subscribes an hour, and writes nothing then.
 func (s *Service) Subscribe(ctx context.Context, p Principal, req SubscribeRequest) (Created, error) {
-	w, err := s.admit(p, &req)
+	w, err := s.admit(ctx, p, &req)
 	if err != nil {
 		return Created{}, err
 	}
@@ -105,7 +105,7 @@ func (w *subscribing) subscribe(tx *store.Tx, proof *Proof) (Created, error) {
 // in one save; an exact repeat answers the stored row. Its errors
 // are Subscribe's.
 func (s *Service) Resubscribe(ctx context.Context, p Principal, proof *Proof, req SubscribeRequest) (Resubscribed, error) {
-	w, err := s.admit(p, &req)
+	w, err := s.admit(ctx, p, &req)
 	if err != nil {
 		return Resubscribed{}, err
 	}
@@ -222,7 +222,7 @@ func (w *subscribing) conflict(field errcode.Field) error {
 }
 
 // admit runs a subscribe's checks before its save.
-func (s *Service) admit(p Principal, req *SubscribeRequest) (*subscribing, error) {
+func (s *Service) admit(ctx context.Context, p Principal, req *SubscribeRequest) (*subscribing, error) {
 	if !s.Ready() || s.key.Load() == nil {
 		return nil, ErrStarting
 	}
@@ -232,6 +232,11 @@ func (s *Service) admit(p Principal, req *SubscribeRequest) (*subscribing, error
 	}
 	if fields = append(fields, checkBody(req)...); len(fields) > 0 {
 		return nil, fields
+	}
+	// Every end in the log until now is applied before the grant is made, so
+	// none of them ends it afterwards.
+	if err := s.awaitCursor(ctx); err != nil {
+		return nil, err
 	}
 	return &subscribing{
 		now: s.clock.Now(), req: req, account: p.Account, session: p.Session, device: p.Device,

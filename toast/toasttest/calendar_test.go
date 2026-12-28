@@ -665,3 +665,28 @@ func TestCapFoldSubjectTaken(t *testing.T) {
 		t.Errorf("pushes = %d, want the 20 under the cap and no fold", n)
 	}
 }
+
+// TestAFoldTakesAnothersLastMember ends two windows in one pass, where the
+// first one's fold takes the subject of the second one's only member: nothing
+// is left to sum up there.
+func TestAFoldTakesAnothersLastMember(t *testing.T) {
+	r := newRig(t)
+	r.everything(alice)
+	r.raise(review("review:1", alice, "ann"))
+	taken := fmt.Sprintf("review:ann:%d", serviceStart.Unix())
+	r.raise(review(taken, alice, "bob"))
+	member, _ := r.open(alice, taken)
+	r.update(func(tx *store.Tx) error {
+		w, _, err := tx.Window(member.Window)
+		w.End = w.End.Add(time.Second) // so it is settled second
+		return errors.Join(err, tx.PutWindow(&w))
+	})
+	r.h.Advance(61 * time.Minute)
+	folds := r.ofKind(alice, testdata.KindReviewFold)
+	if len(folds) != 1 || folds[0].Subject != taken || folds[0].ID != member.ID {
+		t.Errorf("folds = %+v, want ann's alone, in the member's place", folds)
+	}
+	if _, found := r.window(member.Window); found {
+		t.Error("the window with no member left is still there")
+	}
+}

@@ -7,13 +7,13 @@ import (
 )
 
 // eligible reports whether row's Devices filter makes sub eligible now.
-// Under AtSeq a grant must predate the entry; a locked row also reaches a
-// grant this entry or a later one ended, an unlocked one only a grant still
-// live after it.
+// Only a grant that is live now gets anything, but for a locked row under
+// AtSeq: a notice about a change of the account also reaches a grant that this
+// entry or a later one ended. Under AtSeq a grant must predate the entry.
 func eligible(sub *store.Subscription, row *store.Toast) bool {
 	switch row.Devices {
 	case store.DevicesAtSeq:
-		live := sub.EndSeq == 0 || sub.EndSeq > row.Seq || row.Locked && sub.EndSeq == row.Seq
+		live := sub.EndSeq == 0 || row.Locked && sub.EndSeq >= row.Seq
 		return sub.CreatedSeq < row.Seq && live
 	case store.DevicesCurrent:
 		return sub.EndSeq == 0 && slices.Contains(row.Grants, sub.ID)

@@ -215,14 +215,36 @@ func TestSubscribe(t *testing.T) {
 		}
 	})
 	t.Run("an entry appended while the subscribe waits counts as before the grant", func(t *testing.T) {
-		var head atomic.Uint64
-		head.Store(5)
+		var reads atomic.Uint64
 		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
-			cfg.Head = func(context.Context, *sqlitestore.Tx) (uint64, error) { return head.Add(1) - 1, nil }
+			cfg.Head = func(context.Context, *sqlitestore.Tx) (uint64, error) { return 5 + reads.Add(1)/2, nil }
 		}))
+		reads.Store(0) // the first read, before the save, is 5, and the one in it 6
 		c := r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
-		if row, _ := r.subscription(c.ID); row.CreatedSeq != head.Load()-1 {
-			t.Errorf("CreatedSeq = %d, want the head read in the write's transaction, %d", row.CreatedSeq, head.Load()-1)
+		if row, _ := r.subscription(c.ID); row.CreatedSeq != 6 {
+			t.Errorf("CreatedSeq = %d, want the head read in the save, 6", row.CreatedSeq)
+		}
+	})
+	t.Run("an end in the log from before the subscribe does not end the new grant", func(t *testing.T) {
+		r := newGrantRig(t)
+		r.h.SetHead(6) // the end of every sign-in, not read by the follower yet
+		var c toast.Created
+		_, moved, err := r.rebindAsync(func() (toast.Rebound, error) {
+			var err error
+			c, err = r.svc.Subscribe(t.Context(), session(alice, "session-new"), subscribeReq(newDevice(t, 1)))
+			return toast.Rebound{}, err
+		}, func(moved time.Duration) {
+			if moved == time.Second {
+				r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+					return errors.Join(s.EndGrants(ctx, tx, toast.End{Account: alice, Seq: 6, AccountWide: true}), s.Advance(ctx, tx, toast.Cursor{Seq: 6}))
+				})
+			}
+		})
+		if err != nil || moved < time.Second {
+			t.Fatalf("Subscribe = %v after %v, want it to wait for the follower", err, moved)
+		}
+		if row, _ := r.subscription(c.ID); row.EndSeq != 0 || row.CreatedSeq != 6 {
+			t.Errorf("the new grant = ended by %d, created at %d; want live since 6", row.EndSeq, row.CreatedSeq)
 		}
 	})
 	t.Run("an endpoint another account holds is refused and its grant and deliveries stay", func(t *testing.T) {
@@ -317,7 +339,11 @@ func TestSubscribe(t *testing.T) {
 		r := newGrantRig(t, WithConfig(func(cfg *toast.Config) {
 			cfg.Head = func(context.Context, *sqlitestore.Tx) (uint64, error) { return 0, unreadable }
 		}))
-		if _, err := r.svc.Subscribe(t.Context(), testdata.Session(alice), subscribeReq(newDevice(t, 1))); !errors.Is(err, toast.ErrStarting) || !errors.Is(err, unreadable) {
+		_, _, err := r.rebindAsync(func() (toast.Rebound, error) {
+			_, err := r.svc.Subscribe(t.Context(), testdata.Session(alice), subscribeReq(newDevice(t, 1)))
+			return toast.Rebound{}, err
+		}, func(time.Duration) {})
+		if !errors.Is(err, toast.ErrStarting) || !errors.Is(err, unreadable) {
 			t.Errorf("Subscribe with no head = %v, want ErrStarting wrapping the head's error", err)
 		}
 	})
@@ -355,7 +381,7 @@ func TestSubscribe(t *testing.T) {
 
 func testPress(t *testing.T) {
 	r := newGrantRig(t)
-	r.h.SetHead(7)
+	r.readyAt(7)
 	req := subscribeReq(newDevice(t, 1))
 	c := r.subscribe(testdata.Session(alice), req)
 	proof := r.proof(c)
@@ -666,7 +692,7 @@ func TestResubscribe(t *testing.T) {
 		if inst, _ := r.installation(c.Installation); inst.EndedAt.IsZero() {
 			t.Error("the installation with no live grant has no ended_at")
 		}
-		r.h.SetHead(8)
+		r.readyAt(8)
 		res, err := r.svc.Resubscribe(t.Context(), session(alice, "session-2"), r.proof(c), subscribeReq(dev))
 		if err != nil || res.Outcome != toast.Written || res.Binding.ID != c.ID || res.Binding.Binding == c.Binding {
 			t.Fatalf("Resubscribe = %+v, %v; want Written in place under a new binding", res, err)
