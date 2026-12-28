@@ -686,12 +686,13 @@ func (*refBuilder) check(op *refOp, m map[string]any, at string) error {
 	name := str(c, "operation")
 	runs := []refInline{anchorLink(camel("op", name), code(name)), text(" takes the same request, changes nothing and says what this call would refuse")}
 	for i, w := range list(c, "warns") {
-		sep, word := ", ", ""
+		sep := ", "
 		if i == 0 {
 			sep = "; it warns with "
 		}
-		if word, err = plain("x-check at "+at, fmt.Sprint(w), true); err != nil {
-			return err
+		word, unread := plain("x-check at "+at, fmt.Sprint(w), true)
+		if unread != nil {
+			return unread
 		}
 		runs = append(runs, text(sep), code(word))
 	}
