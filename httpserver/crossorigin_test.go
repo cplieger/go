@@ -347,8 +347,15 @@ func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
 	}
 	seen := map[string]string{}
 	got[0].Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
-	if seen["host"] != "app.example" || !strings.HasPrefix(seen["origin"], "https://aaa") || len(seen["origin"]) > 200 || strings.Contains(fmt.Sprint(seen), "KEY") {
-		t.Errorf("the line holds %v, want both addresses, bounded, and no query", seen)
+	if seen["fix"] == "" || seen["host"] != "app.example" || !strings.HasPrefix(seen["origin"], "https://aaa") || len(seen["origin"]) > 200 || strings.Contains(fmt.Sprint(seen), "KEY") {
+		t.Errorf("the line holds %v, want both addresses, bounded, what to change, and no query", seen)
+	}
+	// Where the browser itself says another site, no setting helps.
+	serveGuarded(t, cfg, requestTo(http.MethodGet, "http://app.example/ws", "Upgrade", "websocket", "Cookie", "session=s", "Origin", "https://app.example", "Sec-Fetch-Site", "cross-site"))
+	clear(seen)
+	logs.snapshot()[1].Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
+	if seen["sec_fetch_site"] != "cross-site" || seen["fix"] != "" {
+		t.Errorf("the line holds %v, want what the browser said and no advice", seen)
 	}
 }
 
