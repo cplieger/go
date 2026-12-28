@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="document-digest" content="79c7d5207e48e029">
+<meta name="document-digest" content="ae77d2f1e38c8980">
 <meta name="generator" content="wiregen">
 <title>Fixture 1.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -77,6 +77,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <li><a href="#conceptAccounts">Accounts</a></li>
 <li><a href="#conceptBodies">Request bodies</a></li>
 <li><a href="#conceptIdempotency">Idempotency keys</a></li>
+<li><a href="#conceptResend">Sending a write again</a></li>
 <li><a href="#conceptConditional">Conditional reads</a></li>
 <li><a href="#conceptStreams">Streams and the change feed</a></li>
 <li><a href="#conceptTransport">Caching, waits and HTTP versions</a></li>
@@ -190,6 +191,25 @@ until there is none.</li>
 <p>A resend with the same key is looked up as any request is. Under another credential than the record&#39;s it gets <code>idempotency_credential_changed</code>. Under the same credential, the same request gets the kept answer with the <code>Wire-Version</code> it names and its own <code>X-Request-Id</code>, and another request gets <code>idempotency_key_reused</code>. Two requests are the same when their path values, <code>Wire-Version</code>, declared headers as sent, the headers the guard reads for the row, <code>If-Match</code> tag and JSON body&#39;s bytes are, and, on a row that declares a query, their query parameters as parsed. A body spelled another way (member order, whitespace, <code>1</code> or <code>1.0e0</code>) or an optional member sent as its zero value makes another request, so a resend sends the bytes it sent first. The parsed query ignores the order of its names and how a value is percent-escaped, keeps the order of one name&#39;s values, and sorts a list the row declares as a set with its repeats dropped. A query that does not parse compares as its raw bytes. A row that declares no query ignores the query.</p>
 <p>A request that reaches the key&#39;s claim while another on its row and key is looked up or run gets <code>idempotency_in_flight</code> (409) at once and runs nothing. Its <code>retry_after_ms</code> is always present: the time left of the first request&#39;s run budget, at least 1 ms. A request past either cap on keyed requests in flight, 1,000 per credential and 10,000 overall, answers <code>idempotency_store_full</code> before the claim, a resend included.</p>
 <p>A run&#39;s budget is the server&#39;s <code>WriteTimeout</code>, else 2 minutes. A kept answer replays until the key&#39;s lookup time, rounded up to a whole millisecond, plus the run&#39;s budget and the row&#39;s window, cut to whole milliseconds; the operation&#39;s <code>x-idempotency</code> gives the window as <code>window_s</code> in whole seconds, rounded down. A run whose outcome the server cannot establish answers <code>outcome_unknown</code>, as the error envelope describes. A resend under the key is then looked up as any request is: a live record answers by the rules above, and an empty slot runs the request once more, unless this API no longer serves the version it names (<code>wire_mismatch</code>).</p>
+<h3 id="conceptResend">Sending a write again</h3>
+<p>A connection can break after the server ran a write and before its answer arrives, so the client does not know whether the write happened. <code>x-resend</code> on each operation that writes says in <code>by</code> how a client sends the write again on its own:</p>
+<ul>
+<li><code>key</code>: the operation takes an <code>Idempotency-Key</code>. The client sends the request again with the same key until half of the window in <code>x-idempotency</code> has passed.</li>
+<li><code>tag</code>: the operation is a <code>PUT</code> or a <code>DELETE</code> under <code>If-Match</code> that takes JSON or no body and asks for a sign-in or a key. The client sends the request again with the same tag for up to 2 minutes.</li>
+<li><code>never</code>: the client does not send the write again on its own. It says that the write may have run, and reads what is there now.</li>
+</ul>
+<p>The time counts from the first sending. Every sending is the same request: the same path, query, <code>Wire-Version</code> and headers of the operation, the same bytes of the body, and the same key or tag. It comes from the same sign-in or API key, whose cookie or secret may have been renewed in between. The client waits 1 second before the second sending and doubles the wait each time, or waits <code>retry_after_ms</code> where an answer gives it. It looks at the time right before each sending, and a wait that would last longer ends when the time is over. A computer that slept can have two clocks that disagree, so the client goes by the one that says more time has passed.</p>
+<p>The server runs such a write at most once, and a repeat gets a success as the first sending did. Under a key that is the kept answer. Under a tag it holds the tag that the thing has now. The server knows a repeat under a tag only while no later write changed the thing: after one, it answers <code>stale_version</code>.</p>
+<p>What came back says what the client does next with a write of <code>key</code> or <code>tag</code>:</p>
+<ul>
+<li>No answer, an answer that breaks off, a 502, 503 or 504 that is no error envelope, or <code>outcome_unknown</code>: it sends the write again.</li>
+<li><code>idempotency_in_flight</code>, or a 429 or 503 whose code has <code>no_effect</code>: it sends the write again after <code>retry_after_ms</code>.</li>
+<li>A success: the write is done.</li>
+<li>The code that <code>x-resend</code> names in <code>gone</code>, on a <code>DELETE</code> that was sent before: the thing is not there, so the write is done. On the first sending it is a refusal as any other.</li>
+<li>Any other refusal of the first sending: it shows the refusal. A code with <code>no_effect</code> says that nothing was done.</li>
+<li>Any other refusal of a repeat, such as <code>stale_version</code>, <code>idempotency_credential_changed</code>, <code>wire_mismatch</code> or <code>internal_error</code>: the write may have run, by an earlier sending or, where the code has no <code>no_effect</code>, by this one. It says so, shows what the refusal names, and reads what is there now.</li>
+</ul>
+<p>When the time is over and none of these ended the write, the client says that it may have run, and reads what is there now. If every sending got a refusal with <code>no_effect</code>, nothing was done, and it shows the last one. <code>action_unresolved</code> is no reason to wait and send again: it names an act that is still going on, which the client shows.</p>
 <h3 id="conceptConditional">Conditional reads</h3>
 <p>A <code>Conditional</code> row is a GET whose 200 carries an <code>ETag</code>, a required header of its 200 in the document. A request whose <code>If-None-Match</code> matches the current entity-tag is answered <code>304 Not Modified</code> with no body (<a href="https://www.rfc-editor.org/rfc/rfc9110">RFC 9110</a> sections 13.1.2 and 15.4.5). The match is the weak comparison over every field line, and <code>*</code> matches only as the whole field. A 304 carries the <code>ETag</code>, <code>Cache-Control</code>, <code>Vary</code> and <code>Expires</code> its 200 would carry.</p>
 <h3 id="conceptStreams">Streams and the change feed</h3>
@@ -435,6 +455,8 @@ until there is none.</li>
 <dd><code>key</code> (HTTP bearer) with scope <code>operate</code></dd>
 <dt>Idempotency</dt>
 <dd><a href="#conceptIdempotency"><code>Idempotency-Key</code></a> required; window <code>600</code> seconds</dd>
+<dt>After a lost answer</dt>
+<dd><a href="#conceptResend"><code>x-resend</code></a> a client sends it again by itself, with the same key</dd>
 <dt>Request body</dt>
 <dd>JSON <a href="#shapeJobStart"><code>JobStart</code></a></dd>
 </dl>
@@ -546,6 +568,8 @@ when it has one</li>
 <dl>
 <dt>Access</dt>
 <dd>public: no credential</dd>
+<dt>After a lost answer</dt>
+<dd><a href="#conceptResend"><code>x-resend</code></a> no client sends it again by itself</dd>
 <dt>Request body</dt>
 <dd>JSON <a href="#shapeRegistration"><code>Registration</code></a></dd>
 </dl>

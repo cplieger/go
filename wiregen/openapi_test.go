@@ -747,7 +747,7 @@ func TestDocumentConcepts(t *testing.T) {
 		{"one plain row", derive(t, rowsTable(t, get("items.get", "/items"))), []string{"envelope", "wire-version", "request-id", "transport", "client-answers"}},
 		{"a row of each feature", every, []string{
 			"envelope", "wire-version", "request-id", "accounts", "bodies", "paging", "idempotency",
-			"if-match", "conditional", "streams", "transport", "client-answers",
+			"if-match", "resend", "conditional", "streams", "transport", "client-answers",
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

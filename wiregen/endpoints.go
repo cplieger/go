@@ -124,7 +124,11 @@ type endpoint struct {
 	// windowMs is a Keyed row's idempotency window, which its spec carries
 	// as replay, the member the transport reads keyedness from; zero on any
 	// other.
-	windowMs    int64
+	windowMs int64
+	// resend is how a client may send the row's write again by itself, and
+	// gone the code that means done on a repeat of a DELETE under a tag.
+	resend      httpwire.Resend
+	gone        string
 	Kind        endpointKind
 	ifMatch     bool
 	conditional bool
@@ -1094,8 +1098,13 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	w.WriteString("      codes: " + codes + ",\n")
 	w.WriteString("      noEffect: " + flaggedList(e, "no_effect") + ",\n")
 	w.WriteString("      preLookup: " + flaggedList(e, "pre_lookup") + ",\n")
-	if e.windowMs > 0 {
+	switch {
+	case e.windowMs > 0:
 		w.WriteString("      replay: { windowMs: " + strconv.FormatInt(e.windowMs, 10) + " },\n")
+	case e.gone != "":
+		w.WriteString("      replay: { tag: true, gone: \"" + tsStringLiteral(e.gone) + "\" },\n")
+	case e.resend == httpwire.ResendTag:
+		w.WriteString("      replay: { tag: true },\n")
 	}
 	w.WriteString("    };\n")
 }
