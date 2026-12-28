@@ -599,7 +599,7 @@ func TestExtract_TarBz2(t *testing.T) {
 // TestExtract_NamesTogether pins the bound on the names that a call keeps.
 func TestExtract_NamesTogether(t *testing.T) {
 	t.Parallel()
-	name := strings.Repeat(strings.Repeat("d", 249)+"/", 16) // 4000 bytes, the same folder over and over
+	name := strings.Repeat("./", 2000) + "d/" // the same folder over and over
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
 	for range maxNames/len(name) + 1 {
