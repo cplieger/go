@@ -1,67 +1,21 @@
 package toasttest
 
 import (
-	"context"
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
-// serverKeyHook is a store's sealed.ResealHook over a MemStore's server_key
-// row, as docs/store.md says a store wires it.
-func serverKeyHook(t *testing.T, m *MemStore) sealed.ResealHook {
-	t.Helper()
-	pending := func(_ context.Context, in sealed.ResealInput) (sealed.ResealPending, error) {
-		var p sealed.ResealPending
-		row := serverKeyRow(t, m)
-		_, stale, err := toast.ResealServerKey(in.Sealer, row.Private)
-		switch {
-		case errors.Is(err, sealed.ErrInvalid):
-			p.Unopenable = append(p.Unopenable, "server_key")
-		case err != nil:
-			return p, err
-		case stale:
-			p.Stale++
-		}
-		return p, nil
-	}
-	reseal := func(ctx context.Context, in sealed.ResealInput) (int, error) {
-		row := serverKeyRow(t, m)
-		v, stale, err := toast.ResealServerKey(in.Sealer, row.Private)
-		switch {
-		case errors.Is(err, sealed.ErrInvalid) || err == nil && !stale:
-			return 0, nil
-		case err != nil:
-			return 0, err
-		}
-		row.Private = v
-		return 1, m.Update(ctx, func(tx toast.Tx) error { return tx.PutServerKey(row) })
-	}
-	return sealed.ResealHook{Pending: pending, Reseal: reseal}
-}
-
-func serverKeyRow(t *testing.T, m *MemStore) toast.ServerKeyRow {
-	t.Helper()
-	var row toast.ServerKeyRow
-	if err := m.View(t.Context(), func(tx toast.Tx) error {
-		var found bool
-		var err error
-		if row, found, err = tx.ServerKey(); err == nil && !found {
-			err = errors.New("no server key row")
-		}
-		return err
-	}); err != nil {
-		t.Fatalf("ServerKey: %v", err)
-	}
-	return row
-}
-
-func TestResealServerKey(t *testing.T) {
+// TestResealHook rotates the app's key file: the pair and every
+// subscription's keys are sealed under the new key, and stay what they were.
+func TestResealHook(t *testing.T) {
 	keys, err := sealed.OpenKeyFile(t.Context(), filepath.Join(t.TempDir(), "keys", "sealing.key"))
 	if err != nil {
 		t.Fatalf("OpenKeyFile: %v", err)
@@ -70,53 +24,64 @@ func TestResealServerKey(t *testing.T) {
 	if err := keys.Create(t.Context()); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	clk := NewClock(suiteStart)
-	m := NewMemStore(0, clk.Now)
+	clk, db := NewClock(suiteStart), newDB(t)
 	onKeys := WithConfig(func(c *toast.Config) { c.Sealer = keys.Sealer() })
-	NewHarness(t, testdata.Table(), clk, m, m.Expire, onKeys)
-	made := serverKeyRow(t, m)
-
-	t.Run("a value the current key sealed answers unchanged and not stale", func(t *testing.T) {
-		v, stale, err := toast.ResealServerKey(keys.Sealer(), made.Private)
-		if err != nil || stale || v != made.Private {
-			t.Errorf("ResealServerKey = %q, %v, %v; want the value unchanged, false, nil", v, stale, err)
-		}
-	})
-	t.Run("a sealer holding none of the value's keys answers ErrInvalid", func(t *testing.T) {
-		if _, _, err := toast.ResealServerKey(sealed.NewEphemeral(), made.Private); !errors.Is(err, sealed.ErrInvalid) {
-			t.Errorf("ResealServerKey under another sealer = %v, want sealed.ErrInvalid", err)
-		}
-	})
-	t.Run("a value that is not a sealed value answers ErrInvalid", func(t *testing.T) {
-		if _, _, err := toast.ResealServerKey(keys.Sealer(), "not-sealed"); !errors.Is(err, sealed.ErrInvalid) {
-			t.Errorf("ResealServerKey of a malformed value = %v, want sealed.ErrInvalid", err)
-		}
-	})
-	t.Run("a sealer holding no key answers ErrNoKey, never ErrInvalid", func(t *testing.T) {
-		_, _, err := toast.ResealServerKey(&sealed.Sealer{}, made.Private)
-		if !errors.Is(err, sealed.ErrNoKey) || errors.Is(err, sealed.ErrInvalid) {
-			t.Errorf("ResealServerKey under a keyless sealer = %v, want sealed.ErrNoKey alone", err)
-		}
-	})
-	rotate := sealed.RotateInput{KeyFile: keys, Hooks: map[string]sealed.ResealHook{"toast.server_key": serverKeyHook(t, m)}}
-	if code := sealed.RunRotateKey(t.Context(), rotate, nil, io.Discard, io.Discard); code != 0 {
-		t.Fatalf("rotate-key exit %d, want 0 with the server key resealed", code)
+	h := NewHarness(t, testdata.Table(), clk, db, onKeys)
+	h.Service().MarkReady()
+	dev := newDevice(t, 1)
+	c, err := h.Service().Subscribe(t.Context(), testdata.Session(alice), subscribeReq(dev))
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
 	}
-	resealed := serverKeyRow(t, m)
-	t.Run("rotate-key's reseal seals the private key under the new key", func(t *testing.T) {
-		if resealed.Private == made.Private {
-			t.Error("the server key's Private is unchanged after rotate-key")
+	stored := func() (key store.ServerKey, sub store.Subscription) {
+		t.Helper()
+		if err := read(t.Context(), db, clk, func(tx *store.Tx) (err error) {
+			if key, _, err = tx.ServerKey(); err == nil {
+				sub, _, err = tx.Subscription(c.ID)
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("read: %v", err)
 		}
-		if _, stale, err := toast.ResealServerKey(keys.Sealer(), resealed.Private); err != nil || stale {
-			t.Errorf("ResealServerKey after the rotation = %v, %v; want current", stale, err)
+		return key, sub
+	}
+	hook := toast.ResealHook(db)
+	pending := func(with *sealed.Sealer) sealed.ResealPending {
+		t.Helper()
+		p, err := hook.Pending(t.Context(), sealed.ResealInput{Sealer: with, Before: with})
+		if err != nil {
+			t.Fatalf("Pending: %v", err)
 		}
-	})
-	t.Run("toast's key open keeps the resealed pair", func(t *testing.T) {
-		NewHarness(t, testdata.Table(), clk, m, m.Expire, onKeys)
-		got := serverKeyRow(t, m)
-		keyID, public, private := got.KeyID == made.KeyID, string(got.Public) == string(made.Public), got.Private == resealed.Private
-		if !keyID || !public || !private {
-			t.Errorf("after a restart: KeyID kept %v, Public kept %v, Private kept as resealed %v; want all true", keyID, public, private)
-		}
-	})
+		return p
+	}
+	made, _ := stored()
+
+	if p := pending(keys.Sealer()); p.Stale != 0 || len(p.Unopenable) != 0 {
+		t.Errorf("Pending under the current key = %+v, want nothing", p)
+	}
+	if p := pending(sealed.NewEphemeral()); p.Stale != 0 || !slices.Equal(p.Unopenable, []string{"toast subscription " + c.ID, "toast/server-key"}) {
+		t.Errorf("Pending under another key = %+v, want both values named", p)
+	}
+	if _, err := hook.Pending(t.Context(), sealed.ResealInput{Sealer: &sealed.Sealer{}}); !errors.Is(err, sealed.ErrNoKey) {
+		t.Errorf("Pending under a keyless sealer = %v, want sealed.ErrNoKey", err)
+	}
+	rotate := sealed.RotateInput{KeyFile: keys, Hooks: map[string]sealed.ResealHook{"toast": hook}}
+	if code := sealed.RunRotateKey(t.Context(), rotate, nil, io.Discard, io.Discard); code != 0 {
+		t.Fatalf("rotate-key exit %d, want 0 with everything sealed again", code)
+	}
+	if p := pending(keys.Sealer()); p.Stale != 0 || len(p.Unopenable) != 0 {
+		t.Errorf("Pending after the rotation = %+v, want nothing", p)
+	}
+	key, sub := stored()
+	if key.Private == made.Private {
+		t.Error("the private key is sealed as before the rotation")
+	}
+	if got, err := sub.Open(keys.Sealer()); err != nil || got != store.Keys(dev) {
+		t.Errorf("the subscription's keys = %+v, %v; want the device's", got, err)
+	}
+	NewHarness(t, testdata.Table(), clk, db, onKeys)
+	again, _ := stored()
+	if again.KeyID != made.KeyID || again.Private != key.Private {
+		t.Errorf("after a restart the pair is %s, want %s as resealed", again.KeyID, made.KeyID)
+	}
 }

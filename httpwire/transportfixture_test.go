@@ -21,6 +21,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 // The TS half's TRANSPORT_FIXTURE is held to this file, so every header a
@@ -110,9 +111,13 @@ type transportCase struct {
 		Codes     []string                  `json:"codes"`
 		NoEffect  []string                  `json:"noEffect"`
 		PreLookup []string                  `json:"preLookup"`
+		Replay    *struct {
+			Tag      *bool `json:"tag"`
+			WindowMs *int  `json:"windowMs"`
+		} `json:"replay"`
 	} `json:"spec"`
+	Key  *string `json:"key"`
 	Opts *struct {
-		Key     *string `json:"key"`
 		Account *struct {
 			Expect *string `json:"expect"`
 		} `json:"account"`
@@ -128,21 +133,15 @@ type transportCase struct {
 	} `json:"exchanges"`
 	Hint *string `json:"hint"`
 	Want struct {
-		Sent      *bool  `json:"sent"`
-		Failure   string `json:"failure"`
-		Code      string `json:"code"`
-		Status    int    `json:"status"`
-		OK        bool   `json:"ok"`
-		NoEffect  bool   `json:"noEffect"`
-		PreLookup bool   `json:"preLookup"`
+		Sent       *bool  `json:"sent"`
+		MayHaveRun *bool  `json:"mayHaveRun"`
+		Failure    string `json:"failure"`
+		Code       string `json:"code"`
+		Status     int    `json:"status"`
+		OK         bool   `json:"ok"`
+		NoEffect   bool   `json:"noEffect"`
+		PreLookup  bool   `json:"preLookup"`
 	} `json:"want"`
-}
-
-func (c *transportCase) key() *string {
-	if c.Opts == nil {
-		return nil
-	}
-	return c.Opts.Key
 }
 
 // expect is the call's opts.expect, nil when it names no account.
@@ -194,6 +193,55 @@ func (c *transportCase) last() *transportAnswer {
 	return a
 }
 
+// A generated descriptor carries replay by its row's ResendOf, so each case a
+// transport may send carries the same.
+func TestTransportFixtureReplayIsItsRows(t *testing.T) {
+	f, _ := readTransport(t)
+	want := map[string]httpwire.Resend{}
+	table := transportTable(t)
+	for i := range table.Endpoints {
+		want[table.Endpoints[i].Name] = httpwire.ResendOf(&table.Endpoints[i])
+	}
+	for _, c := range f.Cases {
+		if c.Want.Failure == "invalid" {
+			continue
+		}
+		got := httpwire.ResendNever
+		if r := c.Spec.Replay; r != nil {
+			switch {
+			case r.WindowMs != nil && r.Tag == nil:
+				got = httpwire.ResendKey
+			case r.Tag != nil && *r.Tag && r.WindowMs == nil:
+				got = httpwire.ResendTag
+			}
+		}
+		if got != want[c.Spec.Operation] {
+			t.Errorf("%s: the spec is sent again by %s, its row by %s", c.Name, got, want[c.Spec.Operation])
+		}
+	}
+}
+
+// Expected values from docs/concepts/resend.md: a write did nothing only if
+// it was never sent, or was refused with a code that ran nothing.
+func TestTransportFixtureMayHaveRun(t *testing.T) {
+	f, _ := readTransport(t)
+	for _, c := range f.Cases {
+		w := c.Want
+		if w.OK {
+			if w.MayHaveRun != nil {
+				t.Errorf("%s: a success says nothing of mayHaveRun", c.Name)
+			}
+			continue
+		}
+		read := c.Spec.Method == http.MethodGet || c.Spec.Method == http.MethodHead
+		refused := w.Failure == "http" && w.NoEffect && w.Code != "idempotency_in_flight"
+		want := !read && len(c.Exchanges) > 0 && !refused
+		if w.MayHaveRun == nil || *w.MayHaveRun != want {
+			t.Errorf("%s: mayHaveRun %v, want %v", c.Name, w.MayHaveRun, want)
+		}
+	}
+}
+
 func TestTransportFixtureHeadersParse(t *testing.T) {
 	f, _ := readTransport(t)
 	methods := map[string]string{}
@@ -229,9 +277,9 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 			if _, ok := httpwire.ParseIfMatch(tag); hasTag && !ok {
 				t.Errorf("%s: If-Match %q does not parse", c.Name, tag)
 			}
-			key := c.key()
+			key := c.Key
 			if (key != nil) != (h["Idempotency-Key"] != "") {
-				t.Errorf("%s: an attempt key and an Idempotency-Key header go together", c.Name)
+				t.Errorf("%s: a case's key and an Idempotency-Key header go together", c.Name)
 			}
 			if key != nil {
 				got, ok := httpwire.ParseIdempotencyKey(h["Idempotency-Key"])
@@ -643,6 +691,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	api, err := httpwire.New(described(table), s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:transport" }),
+		httpwire.WithSealer(sealed.New([32]byte{1})),
 		httpwire.WithKeyRate(fixtureLimiter(t)),
 		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s.store}))

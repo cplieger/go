@@ -36,16 +36,8 @@ func post(ctx context.Context, t *testing.T, rt http.RoundTripper, target string
 	return err
 }
 
-// deadAddress is the address of a listener that is closed.
-func deadAddress(t *testing.T) string {
-	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return "http://" + ln.Addr().String()
-}
+// deadAddress is the address of a server that is down.
+func deadAddress(t *testing.T) string { return "http://" + closedPort(t) }
 
 // hangUp is a server that reads a request and closes the connection.
 func hangUp(t *testing.T) string {
@@ -84,7 +76,7 @@ func TestUnsent(t *testing.T) {
 			"another transport": {next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return nil, errors.New("no trace")
 			}), target: "http://app.example", want: false},
-			"the context had ended":      {ctx: ended, target: deadAddress(t), want: false},
+			"the context had ended":      {ctx: ended, target: deadAddress(t), want: true},
 			"a transport that hides one": {next: roundTripFunc(httpclient.Transport().RoundTrip), target: deadAddress(t), want: false},
 			"a witness below one":        {next: roundTripFunc(httpclient.WitnessSend(httpclient.Transport()).RoundTrip), target: deadAddress(t), want: true},
 		} {
@@ -284,7 +276,8 @@ func TestUnsent_underDo(t *testing.T) {
 		"a connection that hangs": {hangs, httpclient.IsAttemptTimeout, 20 * time.Millisecond},
 		"a proxy that is down":    {tunnel, proxyDown, time.Minute},
 	} {
-		for how, rt := range map[string]http.RoundTripper{"plain": c.rt, "watched": httpclient.WitnessSend(c.rt)} {
+		own := roundTripFunc(httpclient.WitnessSend(c.rt).RoundTrip)
+		for how, rt := range map[string]http.RoundTripper{"plain": c.rt, "watched": httpclient.WitnessSend(c.rt), "watched twice": httpclient.WitnessSend(own)} {
 			tries := 0
 			client := &http.Client{Transport: rt}
 			_, err := httpclient.Do(t.Context(), func(ctx context.Context) (struct{}, error) {
@@ -299,7 +292,7 @@ func TestUnsent_underDo(t *testing.T) {
 				}
 				return struct{}{}, err
 			}, httpclient.WithAttemptTimeout(c.limit), httpclient.WithBaseDelay(time.Nanosecond), httpclient.WithMaxAttempts(2))
-			if tries != 2 || !c.check(err) || httpclient.Unsent(err) != (how == "watched") {
+			if tries != 2 || !c.check(err) || httpclient.Unsent(err) != (how != "plain") {
 				t.Errorf("%s, %s: %d tries, %v, Unsent %v; want 2 tries and the same error as without the mark", name, how, tries, err, httpclient.Unsent(err))
 			}
 		}
@@ -490,6 +483,9 @@ func TestWitnessSend_plainServer(t *testing.T) {
 	}
 	if !errors.Is(err, http.ErrSchemeMismatch) {
 		t.Errorf("err = %v, want http.ErrSchemeMismatch", err)
+	}
+	if !httpclient.Unsent(err) {
+		t.Errorf("Unsent(%v) = false, want true: the handshake failed", err)
 	}
 }
 

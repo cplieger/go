@@ -9,10 +9,14 @@ import (
 
 	"github.com/cplieger/go/scheduler/v3"
 	"github.com/cplieger/go/toast/internal/policy"
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 // calendarEvery is the calendar loop's cadence.
 const calendarEvery = time.Minute
+
+// ageEvery is how often what is over for long enough is deleted.
+const ageEvery = time.Hour
 
 // capKind is toast's built-in kind for the cap's end-of-hour fold, which no
 // table declares; CheckTable refuses a table kind of its name.
@@ -39,6 +43,11 @@ func (s *Service) calendarLoop(ctx context.Context) {
 func (s *Service) calendarPass(ctx context.Context) {
 	err := s.calendarUpdate(ctx)
 	now := s.clock.Now()
+	if err == nil && !now.Before(s.agedAt.Add(ageEvery)) {
+		if err = s.age(ctx); err == nil {
+			s.agedAt = now
+		}
+	}
 	switch {
 	case err != nil && ctx.Err() == nil && s.calendarAt.IsZero():
 		s.calendarAt = now
@@ -49,13 +58,26 @@ func (s *Service) calendarPass(ctx context.Context) {
 	}
 }
 
-// calendarUpdate does the calendar work at the clock's now in one Update:
+// age deletes what is over for long enough, a piece in each save.
+func (s *Service) age(ctx context.Context) error {
+	for more := true; more; {
+		if err := s.save(ctx, func(tx *store.Tx) (err error) {
+			more, err = tx.Age()
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// calendarUpdate does the calendar work at the clock's now in one save:
 // it settles the fold windows whose end has passed, delivering the window
 // folds among them, runs the cap's end-of-hour fold and delivers each
 // digest whose trigger has passed on its receiver's local date. Each
 // receiver's zone is read at the pass, Config.Zone's answer included.
 func (s *Service) calendarUpdate(ctx context.Context) error {
-	err := s.cfg.Store.Update(ctx, func(tx Tx) error {
+	return s.save(ctx, func(tx *store.Tx) error {
 		now := s.clock.Now()
 		if err := s.settleWindows(tx, now); err != nil {
 			return err
@@ -65,31 +87,42 @@ func (s *Service) calendarUpdate(ctx context.Context) error {
 		}
 		return s.digestTriggers(tx)
 	})
-	if err != nil {
-		return err
-	}
-	s.changed()
-	return nil
 }
 
 // settleWindows settles each fold window whose End has passed: a window
 // fold with an open member writes its fold toast over them; a burst fold's
 // window takes no member after it; a window with no open member is deleted.
-func (s *Service) settleWindows(tx Tx, now time.Time) error {
+func (s *Service) settleWindows(tx *store.Tx, now time.Time) error {
 	for {
-		due, err := tx.DueWindows(dueBy(now), batch)
+		due, err := tx.EndedWindows(now, batch)
 		if err != nil || len(due) == 0 {
 			return err
 		}
-		for i := range due {
-			if err := s.settleWindow(tx, &due[i], now); err != nil {
-				return err
-			}
+		if err := eachWindow(tx, due, func(w *store.Window) error { return s.settleWindow(tx, w, now) }); err != nil {
+			return err
 		}
 	}
 }
 
-func (s *Service) settleWindow(tx Tx, w *WindowRow, now time.Time) error {
+// eachWindow acts on each window as it stands by then: what was done to one
+// can have taken a member from another, or deleted it.
+func eachWindow(tx *store.Tx, windows []store.Window, act func(*store.Window) error) error {
+	for i := range windows {
+		w, found, err := tx.Window(windows[i].ID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		if err := act(&w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) settleWindow(tx *store.Tx, w *store.Window, now time.Time) error {
 	w.Settled = true
 	if w.Open <= 0 {
 		return tx.DeleteWindow(w.ID)
@@ -107,14 +140,14 @@ func (s *Service) settleWindow(tx Tx, w *WindowRow, now time.Time) error {
 			return s.dropWindow(tx, w)
 		}
 	}
-	return tx.PutWindow(*w)
+	return tx.PutWindow(w)
 }
 
 // capFolds runs the cap's end-of-hour fold: each open row
 // still capped when its hour ended moves to PushNone, and each receiver gets
 // one fold per hour that counts them. The rows keep their own surfaces;
 // the fold is the browser's summary of what the cap held.
-func (s *Service) capFolds(tx Tx, now time.Time) error {
+func (s *Service) capFolds(tx *store.Tx, now time.Time) error {
 	order, counts, err := endCaps(tx, now)
 	if err != nil {
 		return err
@@ -135,16 +168,16 @@ type capHour struct {
 
 // endCaps moves every open row whose cap hour ended to PushNone and answers
 // the hours they held, in the order read, with each one's count.
-func endCaps(tx Tx, now time.Time) ([]capHour, map[capHour]int, error) {
+func endCaps(tx *store.Tx, now time.Time) ([]capHour, map[capHour]int, error) {
 	counts := map[capHour]int{}
 	var order []capHour
 	for {
-		rows, err := tx.CappedDue(dueBy(now), batch)
+		rows, err := tx.Capped(now, batch)
 		if err != nil || len(rows) == 0 {
 			return order, counts, err
 		}
 		for i := range rows {
-			if err := tx.PutPush(rows[i].ID, Push{State: PushNone}); err != nil && !errors.Is(err, ErrNoToast) {
+			if err := tx.PutPush(rows[i].ID, store.Push{State: PushNone}); err != nil {
 				return nil, nil, err
 			}
 			h := capHour{end: rows[i].Push.HoldUntil, receiver: rows[i].Receiver}
@@ -159,7 +192,7 @@ func endCaps(tx Tx, now time.Time) ([]capHour, map[capHour]int, error) {
 // writeCapFold writes receiver's fold of n rows the cap held in the hour
 // ending at end. One pass reads every row of an hour that ended, so no fold
 // for that hour is open yet; a toast the app opened on the subject keeps it.
-func (s *Service) writeCapFold(tx Tx, receiver string, end time.Time, n int, now time.Time) error {
+func (s *Service) writeCapFold(tx *store.Tx, receiver string, end time.Time, n int, now time.Time) error {
 	k := s.kinds.byName[capKind]
 	subject := capPrefix + strconv.FormatInt(end.Unix(), 10)
 	if _, found, err := tx.OpenToast(receiver, subject); err != nil || found {
@@ -169,11 +202,11 @@ func (s *Service) writeCapFold(tx Tx, receiver string, end time.Time, n int, now
 	if err != nil {
 		return err
 	}
-	row := ToastRow{
+	row := store.Toast{
 		ID: id, Receiver: receiver, Kind: capKind, Subject: subject, Facts: map[string]any{factN: int64(n)},
-		RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(kindTTL(k)), State: Open, Push: Push{State: PushNew},
+		RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(kindTTL(k)), State: Open, Push: store.Push{State: PushNew},
 	}
-	if err := tx.PutToast(row); errors.Is(err, ErrBound) {
+	if err := tx.PutToast(&row); errors.Is(err, store.ErrBound) {
 		s.drop(capKind, dropBound)
 		return nil
 	} else if err != nil {
@@ -186,7 +219,7 @@ func (s *Service) writeCapFold(tx Tx, receiver string, end time.Time, n int, now
 // digestTriggers delivers every digest kind's digests whose trigger time
 // has passed on the receiver's local date: At, 09:00 when none is
 // declared, or an Event kind's Fallback.
-func (s *Service) digestTriggers(tx Tx) error {
+func (s *Service) digestTriggers(tx *store.Tx) error {
 	for i := range s.cfg.Table.Kinds {
 		gk := s.kinds.byName[s.cfg.Table.Kinds[i].Name]
 		if gk.Digest == nil {

@@ -21,7 +21,7 @@ A 3xx reaches your code only when the client does not follow redirects. That hap
 
 Treating that 3xx as an error matters for a client that carries a token and refuses redirects on purpose. Otherwise the unfollowed redirect would pass as a completed request. If one call site must accept a 3xx, check `resp.StatusCode` there.
 
-A 3xx is an ordinary `*StatusError`, so the rest of the package handles it unchanged. `IsTransient` reports false, it matches no sentinel, and `LogSafeError` and the redaction helpers keep it as it is, because its text is fixed. `CheckStatus` is the only status classifier in the package.
+A 3xx is an ordinary `*StatusError`, so the rest of the package handles it unchanged. `IsTransient` reports false, it matches no sentinel, and `LogSafeError` keeps it as it is, because its text is fixed. `CheckStatus` is the only status classifier in the package.
 
 ## Error types
 

@@ -51,8 +51,12 @@ var baseURLText = map[BaseURLReason]string{
 type BaseURLError struct{ Reason BaseURLReason }
 
 func (e *BaseURLError) Error() string {
-	return "httpclient: not a base address: " + baseURLText[e.Reason]
+	return "httpclient: not a base address: " + e.Advice()
 }
+
+// Advice is the part of the text that says what to change, for a message of your own:
+// "the address of the server: " + e.Advice().
+func (e *BaseURLError) Advice() string { return baseURLText[e.Reason] }
 
 // BaseURLOption changes what [ParseBaseURL] accepts.
 type BaseURLOption func(*baseURLRules)

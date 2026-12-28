@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/internal/words"
 	"golang.org/x/text/language"
 )
@@ -103,7 +104,7 @@ type rendered struct{ title, body, action string }
 
 // words renders row's words for r: a kind's own entry with its facts, or a
 // fold's or digest's from its tallies.
-func (s *Service) words(r *reading, k *Kind, row *ToastRow) rendered {
+func (s *Service) words(r *reading, k *Kind, row *store.Toast) rendered {
 	if k.Name == capKind {
 		return s.capWords(r, row)
 	}
@@ -111,7 +112,7 @@ func (s *Service) words(r *reading, k *Kind, row *ToastRow) rendered {
 }
 
 // capWords renders the cap's fold from Words.Capped with {n} and {app}.
-func (s *Service) capWords(r *reading, row *ToastRow) rendered {
+func (s *Service) capWords(r *reading, row *store.Toast) rendered {
 	w := &s.cfg.Table.Words
 	e, ok := w.Capped[r.lang]
 	if !ok {
@@ -131,7 +132,7 @@ func (s *Service) capWords(r *reading, row *ToastRow) rendered {
 
 // wordsOf renders row's words from the entry key names, such as the kind's
 // nameless variant.
-func (s *Service) wordsOf(r *reading, k *Kind, row *ToastRow, key string) rendered {
+func (s *Service) wordsOf(r *reading, k *Kind, row *store.Toast, key string) rendered {
 	e, _ := s.entry(r, key)
 	slots := make(map[string]string, len(row.Facts))
 	title, body := e.Title, e.Body

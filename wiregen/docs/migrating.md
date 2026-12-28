@@ -15,6 +15,8 @@ This release builds on httpwire v1.0.0-dev.@@HC and changes nothing for a table 
 
 This release builds on httpwire v1.0.0-dev.@@HW and `@cplieger/reactive` v3.0.0-dev.20. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
 
+This release builds on httpwire v1.0.0-dev.112 and `@cplieger/reactive` v3.0.0-dev.21. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
+
 ### Wire
 
 Every operation that writes carries `x-resend`, and the document has the concept "Sending a write again". `apiversion` counts a write that may no longer be sent again, by its key or its tag, and another `gone` as a change for the first number.

@@ -70,7 +70,7 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 | `method_not_allowed` | 405 | no | `MethodNotAllowed`, `RequireMethod`, `SPA`, `OutagePage`, the ops listener; the helpers run inside a handler that may already have acted |
 | `bad_request` | 400 | no | `DecodeBody`, inside a handler that may already have acted |
 | `loopback_only` | 403 | yes | `LoopbackOnly` |
-| `too_many_auth_failures` | 429 | yes | `FailedAuthRateLimit`, `FailureLimiter.Middleware` |
+| `too_many_auth_failures` | 429 | yes | `FailureLimiter.Middleware` |
 | `rate_limited` | 429 | yes | `RateLimiter`, `KeyedRateLimiter` |
 | `host_not_allowed` | 403 | yes | `HostPolicy`, the ops listener, the gates |
 | `timeout` | 503 | no | `RouteTimeout`, whose handler may still commit after the 503 |
@@ -83,7 +83,7 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 
 `invalid_error_code` is not in the map, because no writer in the package passes a malformed code.
 
-`PreRouteCodes()` returns the codes the whole-listener gates write before any handler runs: `host_not_allowed`, `loopback_only`, `non_canonical_path`, `auth_https_required`, `forwarded_proto_required` and `cross_origin_refused`. They are what `HTTPSGate`, `HTTPGate`, `HostPolicy`, the ops listener's host check, `LoopbackOnly` and `CanonicalPaths` answer at their defaults, the gates' cross-origin check included. Which of them a request can meet depends on the request and the listener: `cross_origin_refused` answers only a write, and `auth_https_required` only plain HTTP. A wire layer declares the whole list on every route it serves behind these gates. A code set with `WithLoopbackError` is your own and not listed, and neither is a code written inside a handler, such as `MethodNotAllowed`'s, or by middleware you mount on some routes only, such as `RateLimiter`. The slice is a copy.
+`PreRouteCodes()` returns the codes the whole-listener gates write before any handler runs: `host_not_allowed`, `loopback_only`, `non_canonical_path`, `auth_https_required`, `forwarded_proto_required` and `cross_origin_refused`. They are what `HTTPSGate`, `HTTPGate`, `HostPolicy`, the ops listener's host check, `LoopbackOnly` and `CanonicalPaths` answer at their defaults, the gates' cross-origin check included. Which of them a request can meet depends on the request and the listener: `cross_origin_refused` answers only a write or a request that opens a WebSocket, and `auth_https_required` only plain HTTP. A wire layer declares the whole list on every route it serves behind these gates. A code set with `WithLoopbackError` is your own and not listed, and neither is a code written inside a handler, such as `MethodNotAllowed`'s, or by middleware you mount on some routes only, such as `RateLimiter`. The slice is a copy.
 
 `HostRefusalSpecs(setting)` returns `host_not_allowed` in the same shape, with the remediation that names the app's host setting, `Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.`, for a catalog that writes the refusal itself. A `HostPolicy` from `ParseHostSetting`, and the ops listener with `HostsSetting`, answer that sentence when they write the refusal through `WriteError`.
 

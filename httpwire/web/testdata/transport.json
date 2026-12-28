@@ -252,7 +252,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -335,7 +336,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -358,6 +360,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 412,
         "code": "stale_version",
         "noEffect": true,
@@ -399,6 +402,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 503,
         "code": "store_unavailable",
         "noEffect": true,
@@ -454,7 +458,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -478,6 +483,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 503,
         "code": "store_unavailable",
         "noEffect": true,
@@ -486,7 +492,7 @@
       }
     },
     {
-      "name": "an unkeyed write answering outcome_unknown is reported as may have run and never resent",
+      "name": "a write answering outcome_unknown is http and may have run",
       "spec": {
         "method": "PUT",
         "path": "/api/notes/n1",
@@ -533,7 +539,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -556,6 +563,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": true,
         "status": 502,
         "code": "outcome_unknown",
         "noEffect": false,
@@ -612,9 +620,7 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
+      "key": "00000000-0000-4000-8000-000000000000",
       "exchanges": [
         {
           "request": {
@@ -696,9 +702,7 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
+      "key": "00000000-0000-4000-8000-000000000000",
       "exchanges": [
         {
           "request": {
@@ -781,9 +785,7 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
+      "key": "00000000-0000-4000-8000-000000000000",
       "exchanges": [
         {
           "request": {
@@ -865,9 +867,7 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
+      "key": "00000000-0000-4000-8000-000000000000",
       "exchanges": [
         {
           "request": {
@@ -890,6 +890,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": true,
         "status": 409,
         "code": "idempotency_in_flight",
         "noEffect": true,
@@ -947,9 +948,7 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
+      "key": "00000000-0000-4000-8000-000000000000",
       "exchanges": [
         {
           "request": {
@@ -977,6 +976,7 @@
       "want": {
         "ok": false,
         "failure": "refused",
+        "mayHaveRun": true,
         "status": 412,
         "code": "stale_version"
       }
@@ -1108,6 +1108,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 202
       }
     },
@@ -1151,6 +1152,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 500
       }
     },
@@ -1204,9 +1206,7 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
+      "key": "00000000-0000-4000-8000-000000000000",
       "exchanges": [
         {
           "request": {
@@ -1234,6 +1234,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": true,
         "status": 202
       }
     },
@@ -1277,6 +1278,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -1313,6 +1315,7 @@
       "want": {
         "ok": false,
         "failure": "network",
+        "mayHaveRun": false,
         "status": 0,
         "sent": true
       }
@@ -1350,6 +1353,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -1394,6 +1398,7 @@
       "want": {
         "ok": false,
         "failure": "truncated",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -1443,6 +1448,7 @@
       "want": {
         "ok": false,
         "failure": "timeout",
+        "mayHaveRun": false,
         "status": 0,
         "sent": true
       }
@@ -1470,6 +1476,7 @@
       "want": {
         "ok": false,
         "failure": "cancelled",
+        "mayHaveRun": false,
         "status": 0,
         "sent": false
       }
@@ -1516,6 +1523,7 @@
       "want": {
         "ok": false,
         "failure": "cancelled",
+        "mayHaveRun": false,
         "status": 0,
         "sent": true
       }
@@ -1570,9 +1578,7 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
+      "key": "00000000-0000-4000-8000-000000000000",
       "exchanges": [
         {
           "request": {
@@ -1594,6 +1600,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 422,
         "code": "idempotency_key_reused",
         "noEffect": true,
@@ -1648,7 +1655,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -1674,6 +1682,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 409,
         "code": "wire_mismatch",
         "noEffect": true,
@@ -1731,7 +1740,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -1757,6 +1767,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": true,
         "status": 400
       },
       "calls": {
@@ -1811,7 +1822,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -1839,6 +1851,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": true,
         "status": 409
       },
       "calls": {
@@ -1893,7 +1906,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -1921,6 +1935,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": true,
         "status": 409
       },
       "calls": {
@@ -1975,7 +1990,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -2004,6 +2020,7 @@
       "want": {
         "ok": false,
         "failure": "truncated",
+        "mayHaveRun": true,
         "status": 409
       },
       "calls": {
@@ -2058,7 +2075,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -2084,6 +2102,7 @@
       "want": {
         "ok": false,
         "failure": "cancelled",
+        "mayHaveRun": true,
         "status": 0,
         "sent": true
       },
@@ -2142,7 +2161,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -2170,6 +2190,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": true,
         "status": 409
       },
       "calls": {
@@ -2218,6 +2239,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 200
       },
       "params": [
@@ -2254,6 +2276,7 @@
         {
           "name": "a write's success, absent",
           "patch": {
+            "want": { "mayHaveRun": true },
             "spec": {
               "method": "PUT",
               "operation": "notes.save",
@@ -2294,7 +2317,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -2367,7 +2391,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -2391,6 +2416,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": true,
               "status": 412
             }
           }
@@ -2452,6 +2478,7 @@
         {
           "name": "a write's success, malformed",
           "patch": {
+            "want": { "mayHaveRun": true },
             "spec": {
               "method": "PUT",
               "operation": "notes.save",
@@ -2492,7 +2519,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -2565,7 +2593,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -2589,6 +2618,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": true,
               "status": 412
             }
           }
@@ -2650,6 +2680,7 @@
         {
           "name": "a write's success, doubled",
           "patch": {
+            "want": { "mayHaveRun": true },
             "spec": {
               "method": "PUT",
               "operation": "notes.save",
@@ -2690,7 +2721,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -2763,7 +2795,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -2787,6 +2820,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": true,
               "status": 412
             }
           }
@@ -2818,6 +2852,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": null,
               "ok": true,
               "data": {
                 "id": "n1",
@@ -2867,6 +2902,7 @@
         {
           "name": "a write's success, another",
           "patch": {
+            "want": { "mayHaveRun": true },
             "spec": {
               "method": "PUT",
               "operation": "notes.save",
@@ -2907,7 +2943,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -2983,7 +3020,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -3007,6 +3045,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": true,
               "status": 412
             },
             "calls": {
@@ -3041,6 +3080,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": null,
               "ok": true,
               "data": {
                 "id": "n1",
@@ -3124,7 +3164,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -3153,6 +3194,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": null,
               "ok": true,
               "data": {
                 "id": "n1",
@@ -3206,7 +3248,8 @@
                 "if_match_invalid",
                 "if_match_required",
                 "wire_mismatch"
-              ]
+              ],
+              "replay": { "tag": true }
             },
             "exchanges": [
               {
@@ -3265,6 +3308,7 @@
               }
             ],
             "want": {
+              "mayHaveRun": null,
               "ok": true,
               "data": {
                 "id": "n1",
@@ -3328,7 +3372,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -3351,6 +3396,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 400,
         "code": "bad_body",
         "noEffect": true,
@@ -3405,7 +3451,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -3428,6 +3475,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": true,
         "status": 502,
         "code": "outcome_unknown",
         "noEffect": false,
@@ -3476,6 +3524,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 404,
         "code": "not_found",
         "noEffect": true,
@@ -3528,6 +3577,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 502
       }
     },
@@ -3571,6 +3621,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -3612,6 +3663,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 304
       }
     },
@@ -3663,7 +3715,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -3690,6 +3743,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": true,
         "status": 304
       }
     },
@@ -3732,6 +3786,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -3775,6 +3830,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -3818,6 +3874,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -3859,6 +3916,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 300
       }
     },
@@ -3944,6 +4002,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 304
       }
     },
@@ -3967,6 +4026,7 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -3990,6 +4050,7 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4012,13 +4073,11 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
       "exchanges": [],
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4074,13 +4133,11 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
       "exchanges": [],
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4135,13 +4192,11 @@
         },
         "ifNoneMatch": "\"0123456789abcdef.7\""
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
       "exchanges": [],
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4206,6 +4261,7 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4229,6 +4285,7 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4286,6 +4343,7 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       },
       "params": [
@@ -4446,6 +4504,7 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4500,13 +4559,11 @@
         },
         "setsAccount": true
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
       "exchanges": [],
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4533,6 +4590,7 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4585,13 +4643,11 @@
           "windowMs": 90000
         }
       },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
       "exchanges": [],
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
     },
@@ -4649,182 +4705,9 @@
       "want": {
         "ok": false,
         "failure": "invalid",
+        "mayHaveRun": false,
         "status": 0
       }
-    },
-    {
-      "name": "a key on a spec without replay is invalid",
-      "spec": {
-        "method": "GET",
-        "path": "/api/notes/n1",
-        "operation": "notes.get",
-        "route": "GET /api/notes/{id}",
-        "answers": {
-          "200": {
-            "body": "json"
-          }
-        },
-        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "noEffect": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
-        "preLookup": ["account_mismatch", "rate_limited"]
-      },
-      "opts": {
-        "key": "00000000-0000-4000-8000-000000000000"
-      },
-      "exchanges": [],
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "a Keyed spec without a key is invalid",
-      "spec": {
-        "method": "POST",
-        "path": "/api/users/register",
-        "operation": "users.register",
-        "route": "POST /api/users/register",
-        "body": {
-          "kind": "json",
-          "value": {
-            "name": "ada"
-          }
-        },
-        "answers": {
-          "200": {
-            "body": "json"
-          },
-          "201": {
-            "body": "json"
-          }
-        },
-        "codes": [
-          "account_mismatch",
-          "bad_body",
-          "idempotency_in_flight",
-          "idempotency_key_invalid",
-          "idempotency_key_required",
-          "idempotency_key_reused",
-          "wire_mismatch"
-        ],
-        "noEffect": [
-          "account_mismatch",
-          "bad_body",
-          "idempotency_in_flight",
-          "idempotency_key_invalid",
-          "idempotency_key_required",
-          "idempotency_key_reused",
-          "wire_mismatch"
-        ],
-        "preLookup": [
-          "account_mismatch",
-          "bad_body",
-          "idempotency_key_invalid",
-          "idempotency_key_required",
-          "wire_mismatch"
-        ],
-        "replay": {
-          "windowMs": 90000
-        }
-      },
-      "exchanges": [],
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "a Keyed key outside 22 to 255 base64url characters is invalid",
-      "spec": {
-        "method": "POST",
-        "path": "/api/users/register",
-        "operation": "users.register",
-        "route": "POST /api/users/register",
-        "body": {
-          "kind": "json",
-          "value": {
-            "name": "ada"
-          }
-        },
-        "answers": {
-          "200": {
-            "body": "json"
-          },
-          "201": {
-            "body": "json"
-          }
-        },
-        "codes": [
-          "account_mismatch",
-          "bad_body",
-          "idempotency_in_flight",
-          "idempotency_key_invalid",
-          "idempotency_key_required",
-          "idempotency_key_reused",
-          "wire_mismatch"
-        ],
-        "noEffect": [
-          "account_mismatch",
-          "bad_body",
-          "idempotency_in_flight",
-          "idempotency_key_invalid",
-          "idempotency_key_required",
-          "idempotency_key_reused",
-          "wire_mismatch"
-        ],
-        "preLookup": [
-          "account_mismatch",
-          "bad_body",
-          "idempotency_key_invalid",
-          "idempotency_key_required",
-          "wire_mismatch"
-        ],
-        "replay": {
-          "windowMs": 90000
-        }
-      },
-      "exchanges": [],
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      },
-      "params": [
-        {
-          "name": "21 characters",
-          "patch": {
-            "opts": {
-              "key": "AAAAAAAAAAAAAAAAAAAAA"
-            }
-          }
-        },
-        {
-          "name": "256 characters",
-          "patch": {
-            "opts": {
-              "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-            }
-          }
-        },
-        {
-          "name": "base64 padding",
-          "patch": {
-            "opts": {
-              "key": "AAAAAAAAAAAAAAAAAAAAAA=="
-            }
-          }
-        },
-        {
-          "name": "a quote",
-          "patch": {
-            "opts": {
-              "key": "AAAAAAAAAAAAAAAAAAAAA\"A"
-            }
-          }
-        }
-      ]
     },
     {
       "name": "a download's JSON refusal is http",
@@ -4861,6 +4744,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 404,
         "code": "not_found",
         "noEffect": true,
@@ -4908,6 +4792,7 @@
       "want": {
         "ok": false,
         "failure": "truncated",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -5020,6 +4905,7 @@
       "want": {
         "ok": false,
         "failure": "timeout",
+        "mayHaveRun": false,
         "status": 0,
         "sent": false
       }
@@ -5048,6 +4934,7 @@
       "want": {
         "ok": false,
         "failure": "cancelled",
+        "mayHaveRun": false,
         "status": 0,
         "sent": false
       }
@@ -5100,7 +4987,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -5122,6 +5010,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": true,
         "status": 0
       }
     },
@@ -5173,7 +5062,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -5195,6 +5085,7 @@
       "want": {
         "ok": false,
         "failure": "network",
+        "mayHaveRun": true,
         "status": 0,
         "sent": true
       }
@@ -5244,6 +5135,7 @@
       "want": {
         "ok": false,
         "failure": "timeout",
+        "mayHaveRun": false,
         "status": 0,
         "sent": true
       }
@@ -5291,6 +5183,7 @@
       "want": {
         "ok": false,
         "failure": "cancelled",
+        "mayHaveRun": false,
         "status": 0,
         "sent": true
       }
@@ -5336,6 +5229,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -5380,6 +5274,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 404
       }
     },
@@ -5423,6 +5318,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -5466,6 +5362,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 404
       }
     },
@@ -5509,6 +5406,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -5552,6 +5450,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": false,
         "status": 200
       }
     },
@@ -5642,6 +5541,7 @@
       "want": {
         "ok": false,
         "failure": "unexpected",
+        "mayHaveRun": false,
         "status": 503
       }
     },
@@ -5682,6 +5582,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 404,
         "code": "not_found",
         "noEffect": true,
@@ -5734,6 +5635,7 @@
       "want": {
         "ok": false,
         "failure": "refused",
+        "mayHaveRun": false,
         "status": 401,
         "code": "session_expired"
       },
@@ -5784,6 +5686,7 @@
       "want": {
         "ok": false,
         "failure": "refused",
+        "mayHaveRun": false,
         "status": 401,
         "code": "session_expired"
       }
@@ -5832,6 +5735,7 @@
       "want": {
         "ok": false,
         "failure": "refused",
+        "mayHaveRun": false,
         "status": 401,
         "code": "session_expired"
       },
@@ -5937,6 +5841,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 429,
         "code": "rate_limited",
         "noEffect": true,
@@ -5985,6 +5890,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 429,
         "code": "rate_limited",
         "noEffect": true,
@@ -6033,6 +5939,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 429,
         "code": "rate_limited",
         "noEffect": true,
@@ -6077,6 +5984,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 429,
         "code": "rate_limited",
         "noEffect": true,
@@ -6227,7 +6135,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -6251,6 +6160,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 409,
         "code": "account_mismatch",
         "noEffect": true,
@@ -6306,7 +6216,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "exchanges": [
         {
@@ -6449,6 +6360,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 409,
         "code": "account_mismatch",
         "noEffect": true,
@@ -6546,6 +6458,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 429,
         "code": "rate_limited",
         "noEffect": true,
@@ -6670,6 +6583,7 @@
       "want": {
         "ok": false,
         "failure": "decode",
+        "mayHaveRun": true,
         "status": 200
       },
       "hint": "AAAAAAAAAAAAAAAAAAAAAA"
@@ -6722,7 +6636,8 @@
           "if_match_invalid",
           "if_match_required",
           "wire_mismatch"
-        ]
+        ],
+        "replay": { "tag": true }
       },
       "opts": {
         "account": {
@@ -6752,6 +6667,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 409,
         "code": "account_mismatch",
         "noEffect": true,
@@ -6799,6 +6715,7 @@
       "want": {
         "ok": false,
         "failure": "http",
+        "mayHaveRun": false,
         "status": 409,
         "code": "account_mismatch",
         "noEffect": true,

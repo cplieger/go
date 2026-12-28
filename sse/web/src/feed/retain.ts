@@ -131,8 +131,11 @@ function foldChanged(r: Retained | null, retained: Frame | null, data: string): 
   }
   const { source, epoch, rev, kinds } = p.changed;
   const prev = r?.sources.get(source);
-  if (r === null || prev?.epoch !== epoch) {
+  if (r === null || prev === undefined) {
     return retained;
+  }
+  if (prev.epoch !== epoch) {
+    return lostFrame(r.wire);
   }
   if (kinds.every((k) => (prev.floors.get(k) ?? 0) >= rev)) {
     return retained;
@@ -149,8 +152,9 @@ function foldChanged(r: Retained | null, retained: Frame | null, data: string): 
  * `listening` frame that an attaching tab applies as its connection's. Per source a new epoch
  * replaces the entry, else each kind keeps its higher floor; a frame carrying `wire` drops every
  * source it does not name; `wire` is the newest one seen. Another
- * feed format is kept as its frozen members only. A feed frame that does not parse marks it lost
- * (the tab's lost track) until the host clears it. Undeclared names are kept for the tab to drop.
+ * feed format is kept as its frozen members only. A feed frame that does not parse, or a `changed`
+ * frame on another epoch than its source's, marks it lost (the tab's lost track) until the host
+ * clears it. Undeclared names are kept for the tab to drop.
  */
 export function retainListening(retained: Frame | null, frame: Frame): Frame | null {
   switch (frame.type) {

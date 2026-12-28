@@ -406,27 +406,76 @@ func TestAFoundRecordIsTheAnswer(t *testing.T) {
 // record, and a Confirm failing on the same closed store leaves it so; a
 // same-key resend then runs (RULINGS addendum of 5 Dec 16:5x).
 func TestAHandlersStoreUnavailableKeepsNoRecord(t *testing.T) {
-	for name, confirm := range map[string]error{"Confirm reads": nil, "Confirm fails": errors.New("store closed")} {
+	for name, tc := range map[string]struct {
+		confirm error
+		code    errcode.Code
+		status  int
+		wait    int64
+	}{
+		"Confirm reads":                 {nil, "store_unavailable", http.StatusServiceUnavailable, 5000},
+		"Confirm fails":                 {errors.New("store closed"), "store_unavailable", http.StatusServiceUnavailable, 5000},
+		"no room, and Confirm fails":    {errors.New("disk full"), "store_full", http.StatusInsufficientStorage, 0},
+		"no room, and Confirm reads":    {nil, "store_full", http.StatusInsufficientStorage, 0},
+		"damage, and Confirm fails too": {errors.New("damaged"), "store_damaged", http.StatusServiceUnavailable, 0},
+	} {
+		confirm := tc.confirm
 		t.Run(name, func(t *testing.T) {
 			s := &faultStore{memStore: newMemStore(), confirm: confirm}
-			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, func(tb *httpwire.Table) {
+				i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.quick" })
+				full, damaged := errors.New("full"), errors.New("damaged")
+				tb.Endpoints[i].Owners = append(tb.Endpoints[i].Owners, &httpwire.Owner{
+					Name: "disk", Sentinels: map[string]error{"ErrFull": full, "ErrDamaged": damaged},
+					Codes: []httpwire.OwnerCode{{Err: full, Code: "store_full"}, {Err: damaged, Code: "store_damaged"}},
+				})
+			})
 			closed := true
 			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 				if closed {
-					return jobAnswer{}, &httpwire.Error{Code: "store_unavailable", Message: "the store is closed"}
+					return jobAnswer{}, &httpwire.Error{Code: tc.code, Message: "nothing was saved"}
 				}
 				return jobAnswer{ID: "one"}, nil
 			}
 			first := kf.quickJob(testKey("d"))
-			if env := envelopeOf(t, first); first.Code != http.StatusServiceUnavailable || env.Code != "store_unavailable" || env.RetryAfterMS != 5000 {
-				t.Errorf("the run answered %d %q, want 503 store_unavailable with its catalog delay", first.Code, first.Body)
+			if env := envelopeOf(t, first); first.Code != tc.status || env.Code != tc.code || env.RetryAfterMS != tc.wait {
+				t.Errorf("the run answered %d %q, want %d %s with its catalog delay", first.Code, first.Body, tc.status, tc.code)
 			}
-			if ans, ok := s.lastConfirm(); confirm == nil && (!ok || ans.Code != "store_unavailable") {
-				t.Errorf("Confirm was handed %+v, want the run's store_unavailable read", ans)
+			if ans, ok := s.lastConfirm(); confirm == nil && (!ok || ans.Code != tc.code) {
+				t.Errorf("Confirm was handed %+v, want the run's %s read", ans, tc.code)
 			}
 			closed, s.confirm = false, nil
 			if again := kf.quickJob(testKey("d")); again.Body.String() != quickOne || kf.runsOf("jobs.quick") != 2 {
 				t.Errorf("a resend answered %d %q after %d runs, want a run once the store opens", again.Code, again.Body, kf.runsOf("jobs.quick"))
+			}
+		})
+	}
+}
+
+// A refusal that says when to come back would be wrong if it were kept: who
+// obeys it, with the same key, would get it again for the whole window.
+func TestARefusalThatSaysWhenToComeBackIsNotKept(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code  errcode.Code
+		after time.Duration
+		runs  int
+	}{
+		"come back in 7 seconds": {"queue_full", 7 * time.Second, 2},
+		"nothing said":           {"queue_full", 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			full := true
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				if full {
+					return jobAnswer{}, &httpwire.Error{Code: tc.code, Message: "no room", RetryAfter: tc.after}
+				}
+				return jobAnswer{ID: "one"}, nil
+			}
+			first := kf.quickJob(testKey("w"))
+			full = false
+			again := kf.quickJob(testKey("w"))
+			if codeOf(t, first) != tc.code || kf.runsOf("jobs.quick") != tc.runs || (tc.runs == 2) != (again.Body.String() == quickOne) {
+				t.Errorf("the first %d %q, the second %d %q after %d runs, want %d runs", first.Code, first.Body, again.Code, again.Body, kf.runsOf("jobs.quick"), tc.runs)
 			}
 		})
 	}

@@ -1089,10 +1089,10 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 			dir, path := keys(t, false)
 			f := openKeyless(t, path)
 			top := tc.top(dir)
-			stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-				res, err := filesafe.EnsurePrivateDir(d, opts...)
+			stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
+				opened, reach, err := filesafe.OpenPrivateDir(d)
 				move(t, top)
-				return res, err
+				return opened, reach, err
 			})
 			checkErr(t, f.Create(t.Context()), dir, tc.is, []error{tc.isNot, ErrKeyExists, ErrKeyFileInUse})
 			if f.st.src.lease != nil {
@@ -2303,13 +2303,13 @@ func TestCloseDuringWrite(t *testing.T) {
 		}
 		entered, release := make(chan struct{}), make(chan struct{})
 		blocked := true
-		stubEnsurePrivateDir(t, func(dir string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+		stubOpenPrivateDir(t, func(dir string) (*os.Root, *filesafe.Reach, error) {
 			if blocked {
 				blocked = false
 				close(entered)
 				<-release
 			}
-			return filesafe.EnsurePrivateDir(dir, opts...)
+			return filesafe.OpenPrivateDir(dir)
 		})
 		created := make(chan error, 1)
 		go func() { created <- f.Create(t.Context()) }()
@@ -2427,13 +2427,13 @@ func TestCloseDuringWrite(t *testing.T) {
 	}
 }
 
-// parentNotSynced is EnsurePrivateDir's answer when dir's parent could not
+// parentNotSynced is OpenPrivateDir's answer when dir's parent could not
 // be fsynced, dir left in place.
 func parentNotSynced(dir string) error {
 	return fmt.Errorf("%w: %s: %w", filesafe.ErrParentNotSynced, dir, syscall.EIO)
 }
 
-// parentUnreadable is EnsurePrivateDir's answer when dir's parent can be
+// parentUnreadable is OpenPrivateDir's answer when dir's parent can be
 // traversed but not read, so no sync can open it.
 func parentUnreadable(dir string) error {
 	parent := filepath.Dir(dir)
@@ -2441,7 +2441,7 @@ func parentUnreadable(dir string) error {
 		parent, dir, &fs.PathError{Op: "open", Path: parent, Err: syscall.EACCES})
 }
 
-// TestCreateDirNotDurable checks Create through the ensurePrivateDir seam
+// TestCreateDirNotDurable checks Create through the openPrivateDir seam
 // against filesafe's ErrParentNotSynced (an entry never synced into its
 // parent "can vanish in a crash", filesafe's docs/durability.md; the
 // directory is left for a retry): a failed parent sync is ErrNotDurable, an
@@ -2484,15 +2484,15 @@ func TestCreateDirNotDurable(t *testing.T) {
 			}
 			f := openKeyless(t, path)
 			failing := true
-			stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+			stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
 				if !failing {
-					return filesafe.EnsurePrivateDir(d, opts...)
+					return filesafe.OpenPrivateDir(d)
 				}
 				// filesafe leaves the directory, made or found, on both answers.
 				if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 					t.Errorf("mkdir: %v", err)
 				}
-				return filesafe.PrivateDirResult{}, tc.answer(d)
+				return nil, nil, tc.answer(d)
 			})
 			checkErr(t, f.Create(t.Context()), dir, tc.is, tc.isNot)
 			checkNoWrite(t, f, path)
@@ -2523,9 +2523,9 @@ func TestCreateDirNotDurable(t *testing.T) {
 		_, path := keyDir(t)
 		f := written(t, path)
 		w := statePath(t, path)
-		stubEnsurePrivateDir(t, func(d string, _ ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-			t.Errorf("the retry called EnsurePrivateDir(%s)", d)
-			return filesafe.PrivateDirResult{}, parentNotSynced(d)
+		stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
+			t.Errorf("the retry called OpenPrivateDir(%s)", d)
+			return nil, nil, parentNotSynced(d)
 		})
 		if err := f.Create(t.Context()); err != nil {
 			t.Fatalf("Create over its own write = %v, want nil", err)
@@ -2570,11 +2570,11 @@ func TestCreateDirNotDurable(t *testing.T) {
 		}
 		lock := statePath(t, path+lockSuffix)
 		retrying := true
-		stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+		stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
 			if retrying {
-				t.Errorf("the retry called EnsurePrivateDir(%s)", d)
+				t.Errorf("the retry called OpenPrivateDir(%s)", d)
 			}
-			return filesafe.EnsurePrivateDir(d, opts...)
+			return filesafe.OpenPrivateDir(d)
 		})
 		checkErr(t, f.Create(t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
 		if f.st.src.lease == nil || !f.st.pending.set() {
@@ -2624,11 +2624,11 @@ func TestCreateDirNotDurable(t *testing.T) {
 			}
 			return l.Covers()
 		})
-		stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+		stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
 			if failing {
-				return filesafe.PrivateDirResult{}, parentNotSynced(d)
+				return nil, nil, parentNotSynced(d)
 			}
-			return filesafe.EnsurePrivateDir(d, opts...)
+			return filesafe.OpenPrivateDir(d)
 		})
 		before := statePath(t, path)
 		checkErr(t, f.Create(t.Context()), path+lockSuffix, []error{syscall.EIO}, []error{ErrKeyExists, ErrNotDurable})

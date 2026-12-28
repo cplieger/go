@@ -25,16 +25,10 @@ type Guard interface {
 }
 
 // ShapeGuard is the optional part of a Guard that projects a principal to
-// its shape, for httpwiretest's same-shape check and a feed's views.
+// its shape, for httpwiretest's checks.
 type ShapeGuard interface {
 	// Shape is the shape of a principal Admit admitted.
 	Shape(p Principal) Shape
-	// Shapes are every shape the guard can admit.
-	Shapes() []Shape
-	// Admits reports whether a principal of shape s passes a row with this
-	// Access with no step-up: false on every RecentAuth row, and false for
-	// a key shape on a PersonOnly row.
-	Admits(s Shape, a Access) bool
 }
 
 // PersonGuard is the optional part of a Guard that decides an action a row
@@ -108,7 +102,9 @@ func SessionPrincipal(credential, hint string, ext any) Principal {
 	return Principal{kind: ShapeSession, credential: credential, hint: hint, ext: ext}
 }
 
-// KeyPrincipal is an API key's principal; it panics on an empty credential.
+// KeyPrincipal is an API key's principal: credential is its stable id, which no
+// other key the guard admits has, so an app with keys of two issuers names the
+// issuer in it. It panics on an empty credential.
 func KeyPrincipal(credential string, ext any) Principal {
 	if credential == "" {
 		panic("httpwire: KeyPrincipal needs a credential")

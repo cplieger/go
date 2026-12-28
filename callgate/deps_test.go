@@ -30,7 +30,8 @@ func TestRootLinksNoWireModule(t *testing.T) {
 
 // TestRootNamesNoStatus keeps every HTTP status out of the gate's own
 // source: which answer means which Kind is the app's classifier table, so
-// the gate decides from the Answer alone.
+// the gate decides from the Answer alone. The three redirects after which
+// net/http sends another method are HTTP's own rule and no upstream's.
 func TestRootNamesNoStatus(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -54,6 +55,10 @@ func TestRootNamesNoStatus(t *testing.T) {
 					t.Errorf("%s: the literal %s reads as an HTTP status", fset.Position(x.Pos()), x.Value)
 				}
 			case *ast.SelectorExpr:
+				switch x.Sel.Name {
+				case "StatusMovedPermanently", "StatusFound", "StatusSeeOther":
+					return true
+				}
 				if pkg, ok := x.X.(*ast.Ident); ok && pkg.Name == "http" && strings.HasPrefix(x.Sel.Name, "Status") {
 					t.Errorf("%s: names http.%s", fset.Position(x.Pos()), x.Sel.Name)
 				}

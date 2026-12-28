@@ -1,6 +1,6 @@
 # Bounding sanitized text
 
-This page covers textsafe's byte caps, for a developer putting a size limit on untrusted text. It says which function to pick, what each one promises, and the order to use when you also redact a secret.
+This page covers textsafe's byte caps, for a developer putting a size limit on untrusted text. It says which function to pick and what each one promises.
 
 ## Cap after sanitizing
 
@@ -26,14 +26,14 @@ If the cut would land inside a multi-byte rune, `CapBytesTail` drops that partia
 
 ## A marked log attribute
 
-`SanitizeSingleLineBounded` covers the common log attribute, which is single-line, capped and visibly marked. It runs `SanitizeSingleLine`, then `CapBytes` on the sanitized form, then appends `"..."` after the cap.
+`SanitizeSingleLineBounded` covers the common log attribute: one line, at most `n` bytes, and `...` at its end where it was cut. `SanitizeBounded` is the same for a sink that keeps CR and LF.
 
 ```go
 slog.Warn("upstream rejected request",
     "reason", textsafe.SanitizeSingleLineBounded(upstreamErr.Error(), 200))
 ```
 
-The cap `n` is for the text it keeps, so a cut result is at most `max(n, 0) + 3` bytes. A result within the cap comes back byte for byte, with no marker. A cut result always ends in the marker, but a value can also end in `...` on its own, so the marker does not prove a cut. When you need to know, use one of the functions in the next section. A cap of zero or less gives `"..."` for non-empty input, and `""` stays `""`.
+A value within the cap comes back with no marker. A value can also end in `...` on its own, so the marker does not prove a cut. When you need to know, or want another marker, use one of the functions in the next section. A cap below three bytes leaves the marker out, and a cap of zero or less gives `""`.
 
 ## A hard size limit
 
@@ -55,6 +55,8 @@ When the caller does not control a value's size, such as an upstream response fi
 So `SanitizeCapped` and `SanitizeSingleLineCapped` apply the cap ahead of the sanitizer. They cut the raw bytes on a rune boundary first, sanitize only that chunk, cap again if sanitizing grew it, and count your marker inside the cap. A huge value costs no more work than a short one.
 
 For a valid UTF-8 value with no unsafe rune, that gives the same bytes and the same `cut` as sanitizing the whole value and then capping. The two orders differ in two cases. When a value over the cap holds multi-byte unsafe runes, each one shrinks to a one-byte space, so the value can keep fewer bytes, and it is cut and marked even when its sanitized form would have fit. An invalid UTF-8 value can keep fewer bytes, when the raw cut backs off over a stray continuation byte before the sanitizer turns it into U+FFFD. The mark is honest in both cases, because bytes really were dropped before sanitizing.
+
+With secrets both read further behind the cap, as [Taking a known secret out of a text](secrets.md) says. The cap counts what comes out, with each secret replaced by its mark.
 
 ## Several values under one budget
 
@@ -80,27 +82,3 @@ slog.Warn("better release available", "groups", attr, "groups_truncated", cut)
 - After a cut, later writes add nothing, and a non-empty write is refused whole. A write of `""` never records a cut.
 - `Result` adds the marker once, inside the budget, so the text never exceeds `max(n, 0)` bytes. It does not spend the budget, so calling it twice returns the same pair.
 - Create a `Budget` with `NewBudget` or `NewSingleLineBudget`. The zero value has no budget and treats every write as a cut. Do not copy a `Budget` after its first write, and do not share one between goroutines.
-
-## Redacting a known secret
-
-`RedactSingleLineCapped` removes known secrets, such as API keys, from text bound for a single-line sink, and caps the result like `SanitizeSingleLineCapped`:
-
-```go
-reason, cut := textsafe.RedactSingleLineCapped(body, maxReasonBytes, "...", apiKey, token)
-slog.Warn("upstream refused", "reason", reason, "reason_truncated", cut)
-```
-
-It finds every match of a secret in the text and in its sanitized form, writes the sanitized text with `[redacted]` in place of every rune a match touches, and caps last. Each part is needed:
-
-- Match the text as given, because the sanitizer rewrites an unsafe rune inside a value. A key with one control rune inside it would reach the sink as a near-complete fragment that a full-value match no longer finds.
-- Match the sanitized form, because the sanitizer produces spaces and U+FFFD, the only runes it can write. A secret that contains either can be assembled from text that did not match before.
-- Find both kinds of match before replacing anything, because they can overlap. Replacing one kind first would break a match of the other kind and leave part of that secret behind.
-- Cap last, so a secret that crosses the cut is already gone rather than sliced into a surviving prefix.
-
-Pass every secret the text may carry in one call. Empty and repeated secrets are ignored, and overlapping or adjacent matches become one `[redacted]`, so a short secret inside a longer one cannot leave the rest of the longer one behind. After a cut, a tail that matches the start of a secret is dropped too.
-
-No match of a secret in the text, or in its sanitized form, survives. A match replaces the whole runes it touches and nothing else, so a secret that is not valid UTF-8 cannot leave part of a rune behind. The `[redacted]` mark itself is fixed text: a secret that shares text with `[redacted]`, such as one holding a bracket, can still be spelled by a mark and the text around it, and the marker you pass is written as is.
-
-Pass the whole value. If you cut it yourself first, a secret split by your cut can survive as its first bytes whenever the shortened value then fits the cap. Register each wire form a secret takes in the text, such as its JSON-escaped or percent-encoded form, as a secret of its own, because matching is byte for byte.
-
-`SanitizeSingleLineBounded`, the Capped pair and `Budget` all contain a cap, and the Capped pair and `Budget.Write` cap before they sanitize. A redaction after one of them may miss a secret the cap split. A redaction built from separate passes around a sanitizer can also leave part of a secret behind, because a match in the text and one that only exists after sanitizing can overlap. `RedactSingleLineCapped` finds both in one pass. It has no multi-line form.

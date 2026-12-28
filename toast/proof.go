@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 // Proof is a parsed Installation-Proof value: the installation id as 32
@@ -89,7 +91,7 @@ func proofHash(p *Proof) [32]byte {
 }
 
 // proves reports whether p is the proof row's hash was made from.
-func (p *Proof) proves(row *InstallationRow) bool {
+func (p *Proof) proves(row *store.Installation) bool {
 	if len(p.Installation) != installationIDLen || p.Installation != row.ID {
 		return false
 	}

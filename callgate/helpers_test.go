@@ -135,9 +135,12 @@ func (s *store) fingerprints(gate string) []string {
 type upErr struct {
 	msg string
 	a   callgate.Answer
+	err error
 }
 
 func (e *upErr) Error() string { return e.msg }
+
+func (e *upErr) Unwrap() error { return e.err }
 
 // classify answers an *upErr's Answer and OK for any other error.
 func classify(err error) callgate.Answer {

@@ -86,6 +86,12 @@ const (
 	// CodeStoreUnavailable is a handler's answer when its data store could
 	// not begin its first transaction.
 	CodeStoreUnavailable errcode.Code = "store_unavailable"
+	// CodeStoreFull is a handler's answer when its data store has no room for
+	// the save.
+	CodeStoreFull errcode.Code = "store_full"
+	// CodeStoreDamaged is a handler's answer when its data store cannot be
+	// read, so only a backup helps.
+	CodeStoreDamaged errcode.Code = "store_damaged"
 	// CodeAccountsUnavailable answers while the account store is not open.
 	CodeAccountsUnavailable errcode.Code = "accounts_unavailable"
 	// CodeSealingKeyUnavailable answers a row that seals while the sealing
@@ -185,6 +191,8 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeHeldLimit:                    {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
 	CodePersonRequired:               {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
 	CodeStoreUnavailable:             {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
+	CodeStoreFull:                    {Status: http.StatusInsufficientStorage, Remediation: "The disk with the server's data is full. Free some space on it, then send the request again.", NoEffect: true},
+	CodeStoreDamaged:                 {Status: http.StatusServiceUnavailable, Remediation: "The server cannot read its data. Restore a backup, then send the request again.", NoEffect: true},
 	CodeAccountsUnavailable:          {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	CodeSealingKeyUnavailable:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
 	CodeHTTP11Required:               {Status: http.StatusUpgradeRequired, Remediation: "Retry over HTTP/1.1 or HTTP/2.", NoEffect: true},
