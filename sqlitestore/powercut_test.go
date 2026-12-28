@@ -301,6 +301,15 @@ func work(job, dir, ack string, from int) error {
 		if job == "beside" && (n-from)%paired == 0 {
 			<-made
 		}
+		if job == "rewrite" && n%5 == 0 {
+			d, err := s.DB(fileOf(n))
+			if err == nil {
+				err = d.Rewrite(ctx)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "rewrite:", err)
+			}
+		}
 		if job == "backup" && n%6 == 0 {
 			d, err := s.DB("app")
 			if err != nil {
@@ -598,6 +607,25 @@ func TestPowerCut_saves(t *testing.T) {
 	noticed(t, r, "log", check)
 }
 
+// TestPowerCut_rewrite writes a file anew between the saves, each of the two in turn.
+func TestPowerCut_rewrite(t *testing.T) {
+	ofThisPart(t)
+	dir, n := grown(t)
+	r, err := record(t, "rewrite", dir, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(at int, dir string) error { return holds(r, at, 1, n, dir) }
+	judge(t, r, check)
+	noticed(t, r, "log", check)
+	dir, n = grown(t)
+	r, err = record(t, "rewrite", dir, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noticed(t, r, "file", check)
+}
+
 func TestPowerCut_update(t *testing.T) {
 	needsStrace(t)
 	dir, n := grown(t)
@@ -717,7 +745,7 @@ func TestPowerCut_back(t *testing.T) {
 // for, whatever a later one answers.
 func TestPowerCut_failingDisk(t *testing.T) {
 	needsStrace(t)
-	for _, job := range []string{"create", "saves", "moved", "update", "back", "backup", "restore"} {
+	for _, job := range []string{"create", "saves", "moved", "rewrite", "update", "back", "backup", "restore"} {
 		for _, fault := range []string{"fsync:error=EIO", "fdatasync:error=EIO", "pwrite64:error=ENOSPC", "pwrite64:error=EIO", "ftruncate:error=EIO", "write:error=ENOSPC", "renameat:error=EIO", "unlinkat:error=EIO"} {
 			t.Run(job+"/"+fault, func(t *testing.T) { failing(t, job, fault, "") })
 		}

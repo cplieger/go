@@ -3,10 +3,13 @@ package sqlitestore_test
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +21,7 @@ import (
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"golang.org/x/sys/unix"
 )
 
 var people = []sqlitestore.Step{{SQL: `create table people(id integer primary key autoincrement, mail text not null unique) strict;
@@ -546,4 +550,47 @@ func deletedFiles(t *testing.T) (all []string) {
 		}
 	}
 	return all
+}
+
+// A folder can hand rights down to all that is made in it, as homes and shares do.
+func TestStore_filesArePrivate(t *testing.T) {
+	c := config(t, file("app", people...))
+	// Version 2, then kind, rights and id: the owner, one other person, the group, the mask, everybody.
+	rights := []byte{2, 0, 0, 0}
+	for _, e := range [][3]uint32{{1, 7, math.MaxUint32}, {2, 7, 12345}, {4, 7, math.MaxUint32}, {16, 7, math.MaxUint32}, {32, 7, math.MaxUint32}} {
+		rights = binary.LittleEndian.AppendUint16(rights, uint16(e[0]))
+		rights = binary.LittleEndian.AppendUint16(rights, uint16(e[1]))
+		rights = binary.LittleEndian.AppendUint32(rights, e[2])
+	}
+	if err := unix.Setxattr(filepath.Dir(c.Dir), "system.posix_acl_default", rights, 0); err != nil {
+		t.Logf("no rights to hand down on this file system: %v", err)
+	}
+	s := create(t, c)
+	d := db(t, s, "app")
+	if err := add(d, "a"); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(filepath.Dir(c.Dir), "b.db")
+	if err := d.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	private := func(p string, e fs.DirEntry, err error) error {
+		if err != nil || p == filepath.Dir(c.Dir) {
+			return err
+		}
+		st, err := e.Info()
+		if err == nil && st.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s is open to others: %v", e.Name(), st.Mode())
+		}
+		return err
+	}
+	if err := filepath.WalkDir(filepath.Dir(c.Dir), private); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	c.Files[0].Parts[0].Steps = append(slices.Clone(people), sqlitestore.Step{SQL: "create table more(id int) strict"})
+	closed(t, open(t, c)) // and what an update sets aside
+	if err := filepath.WalkDir(filepath.Dir(c.Dir), private); err != nil {
+		t.Fatal(err)
+	}
 }

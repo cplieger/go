@@ -2,6 +2,26 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document says how a write is sent again after a lost answer
+
+### Source
+
+This release builds on httpwire v1.0.0-dev.112 and `@cplieger/reactive` v3.0.0-dev.21. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
+
+### Wire
+
+Every operation that writes carries `x-resend`, and the document has the concept "Sending a write again". `apiversion` counts a write that may no longer be sent again, by its key or its tag, and another `gone` as a change for the first number.
+
+### Client
+
+The spec of a `PUT` or a `DELETE` under a tag carries `replay: { tag: true }`, with `gone` on a `DELETE`. A transport of your own that tells a `Keyed` write by `replay` reads `replay.windowMs` instead.
+
+`ClientOpts` loses `key` and gets `onAgain`. The transport makes the key of a `Keyed` call and sends it again under that key by itself, so take `key` out of each call, and with it the code that kept a key for a second press. After a failure with `mayHaveRun`, read what is there now before the person acts again. `onAgain` is called before each pause, for a line such as "No connection, trying again". A type of your own named `ClientFailure` needs another name.
+
+### Tools
+
+The new command `cmd/apiversion` holds the version of an API's document to what changed since the last release ([The version check](http-client.md#the-version-check)).
+
 ## An answer can say what can be done with a thing now
 
 This release builds on httpwire v1.0.0-dev.108, whose `Offers` is new, and changes nothing for a table that does not use it. A field of that type crosses as a list whose members are told apart by `call` ([What can be done with a thing](type-mapping.md#what-can-be-done-with-a-thing)).

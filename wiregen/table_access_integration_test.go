@@ -48,35 +48,28 @@ func transportClient(t *testing.T, r *testRegistry, transport, main string, opts
 	return dir, string(out)
 }
 
-// keyMain calls Keyed and unkeyed rows with and without a key, after a
-// prelude that defines sends() and lastHeaders() over one transport, and
-// prints each result and the headers that went out.
+// keyMain calls Keyed and unkeyed rows, after a prelude that defines
+// sends() and lastHeaders() over one transport, and prints each result and
+// the headers that went out.
 const keyMain = `import { jobsStart, jobsStartEndpoint, notesGet, notesSave } from "./client.gen.ts";
 const show = (r: { ok: boolean; status: number; failure?: string }): string => JSON.stringify({ ok: r.ok, status: r.status, failure: r.failure });
-const K = "00000000-0000-4000-8000-000000000000";
+const key = (): string => String(/^"[A-Za-z0-9_-]{22,255}"$/.test(lastHeaders()?.get("Idempotency-Key") ?? ""));
 const args = { body: { kind: "x" } };
-for (const key of ["AAAAAAAAAAAAAAAAAAAAAA", K, "k".repeat(255)]) {
-  console.log(show(await jobsStart(args, { key, expect: "acct" })), lastHeaders()?.get("Idempotency-Key") === '"' + key + '"', lastHeaders()?.get("Account-Expect"));
-}
-await jobsStart(args, { key: K, expect: "" });
-console.log(lastHeaders()?.get("Account-Expect"));
-await jobsStart(args, { key: K });
+console.log(show(await jobsStart(args, { expect: "acct" })), key(), lastHeaders()?.get("Account-Expect"));
+const first = lastHeaders()?.get("Idempotency-Key");
+await jobsStart(args, { expect: "" });
+console.log(lastHeaders()?.get("Account-Expect"), first !== lastHeaders()?.get("Idempotency-Key"));
+await jobsStart(args);
 console.log(lastHeaders()?.get("Account-Expect"));
 await notesGet({ id: "n1" }, { expect: "acct" });
 console.log(lastHeaders()?.get("Account-Expect"), lastHeaders()?.get("Idempotency-Key"));
+await notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" });
+console.log(lastHeaders()?.get("If-Match"), lastHeaders()?.get("Idempotency-Key"));
 const before = sends();
-const save = { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" };
 const refused = [
-  ["no key", () => jobsStart(args)],
-  ["an empty key", () => jobsStart(args, { key: "" })],
-  ["a 21-character key", () => jobsStart(args, { key: "A".repeat(21) })],
-  ["a 256-character key", () => jobsStart(args, { key: "k".repeat(256) })],
-  ["a key outside base64url", () => jobsStart(args, { key: "AAAAAAAAAAAAAAAAAAAAA+" })],
-  ["a key on an unkeyed write", () => notesSave(save, { key: K })],
-  ["a key on a read", () => notesGet({ id: "n1" }, { key: K })],
-  ["an expect no sf-string holds", () => jobsStart(args, { key: K, expect: "a\u0001" })],
-  ["setsAccount with replay", () => clientRequest({ ...jobsStartEndpoint.request(args)!, setsAccount: true }, jobsStartEndpoint.decode, { key: K })],
-  ["replay with a bytes body", () => clientRequest({ ...jobsStartEndpoint.request(args)!, body: { kind: "bytes", value: new Blob([]), type: "image/png" } }, jobsStartEndpoint.decode, { key: K })],
+  ["an expect no sf-string holds", () => jobsStart(args, { expect: "a\u0001" })],
+  ["setsAccount with replay", () => clientRequest({ ...jobsStartEndpoint.request(args)!, setsAccount: true }, jobsStartEndpoint.decode)],
+  ["replay with a bytes body", () => clientRequest({ ...jobsStartEndpoint.request(args)!, body: { kind: "bytes", value: new Blob([]), type: "image/png" } }, jobsStartEndpoint.decode)],
 ];
 for (const [name, call] of refused) {
   console.log(name, show(await call()));
@@ -106,27 +99,18 @@ const lastHeaders = (): Headers | undefined => sent.at(-1);
 `,
 }
 
-// TestKeyedRowSendsKey: a Keyed row's function sends opts.key as an
-// sf-string Idempotency-Key and opts.expect as Account-Expect; a Keyed call
-// without a well-formed key (22 to 255 base64url characters), an unkeyed
-// call with one, an expect no sf-string holds and a spec with both
-// setsAccount and replay are invalid with nothing sent (RFC 9651 3.3.3).
+// TestKeyedRowSendsKey: a Keyed row's spec tells the transport to send a
+// key, one for each call, and no other row's does; opts.expect goes as
+// Account-Expect. An expect no sf-string holds and a spec with replay beside
+// setsAccount or a bytes body are invalid with nothing sent (RFC 9651 3.3.3).
 func TestKeyedRowSendsKey(t *testing.T) {
 	invalid := ` {"ok":false,"status":0,"failure":"invalid"}`
 	want := []string{
 		`{"ok":true,"status":202} true "acct"`,
-		`{"ok":true,"status":202} true "acct"`,
-		`{"ok":true,"status":202} true "acct"`,
-		`""`,
+		`"" true`,
 		"null",
 		`"acct" null`,
-		"no key" + invalid,
-		"an empty key" + invalid,
-		"a 21-character key" + invalid,
-		"a 256-character key" + invalid,
-		"a key outside base64url" + invalid,
-		"a key on an unkeyed write" + invalid,
-		"a key on a read" + invalid,
+		`"0123456789abcdef.1" null`,
 		"an expect no sf-string holds" + invalid,
 		"setsAccount with replay" + invalid,
 		"replay with a bytes body" + invalid,
@@ -164,7 +148,7 @@ func TestKeyedRowSendsKey(t *testing.T) {
 		tscRefuses(t, httpwireProject(t, apiClientRegistry(t), map[string]string{
 			"api-client.ts": transportTS(t),
 			"main.ts": `import { jobsStart } from "./client.gen.js";
-export const r = jobsStart({ body: { kind: "x" }, idempotencyKey: "k1" }, { key: "00000000-0000-4000-8000-000000000000" });
+export const r = jobsStart({ body: { kind: "x" }, idempotencyKey: "k1" });
 `,
 		}), "idempotencyKey")
 	})
@@ -172,13 +156,21 @@ export const r = jobsStart({ body: { kind: "x" }, idempotencyKey: "k1" }, { key:
 		dir := httpwireProject(t, apiClientRegistry(t), map[string]string{
 			"api-client.ts": transportTS(t),
 			"main.ts": `import { jobsStart, notesSave, type ClientOpts } from "./client.gen.js";
-const opts: ClientOpts = { key: "00000000-0000-4000-8000-000000000000", expect: "acct" };
+const opts: ClientOpts = { expect: "acct", onAgain: (failure) => { void failure.status; } };
 export const r = [jobsStart({ body: { kind: "x" } }, opts), notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, { expect: "" })];
 `,
 		})
 		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
-			t.Errorf("tsc refused calls passing key and expect as strings: %v\n%s", err, out)
+			t.Errorf("tsc refused calls passing expect and onAgain: %v\n%s", err, out)
 		}
+	})
+	t.Run("a key among the options", func(t *testing.T) {
+		tscRefuses(t, httpwireProject(t, apiClientRegistry(t), map[string]string{
+			"api-client.ts": transportTS(t),
+			"main.ts": `import { jobsStart } from "./client.gen.js";
+export const r = jobsStart({ body: { kind: "x" } }, { key: "00000000-0000-4000-8000-000000000000" });
+`,
+		}), "'key' does not exist")
 	})
 	t.Run("no IfMatch row", func(t *testing.T) {
 		d := derivedTable(t, noFormatterRows)
