@@ -49,6 +49,10 @@ type Section[T, S any] struct {
 	Warns []errcode.Code
 	// Owners answer the errors of Rule and Saved.
 	Owners []*httpwire.Owner
+	// OwnCalls leaves out the three calls, for a section that the app reads and
+	// saves by calls of its own, such as one machine out of a map. It still goes out
+	// and comes in with the file, under the same rights and the same Rule.
+	OwnCalls bool
 }
 
 // Row is a [Section] or an [All].
@@ -105,7 +109,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	row, path := set.Name+"."+name, "/"+set.Name+"/"+name
 	owners := append([]*httpwire.Owner{Owner(), storewire.Owner()}, s.Owners...)
 	codes := append([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, s.Codes...)
-	return part{
+	out := part{
 		endpoints: []httpwire.Endpoint{
 			{
 				Name: row + ".get", Method: http.MethodGet, Path: path, Access: read, Adapter: adapterName, Owners: owners[:2],
@@ -158,7 +162,11 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			imported: s.imported,
 			landed:   s.landed,
 		},
-	}, nil
+	}
+	if s.OwnCalls {
+		out.endpoints, out.bindings = nil, nil
+	}
+	return out, nil
 }
 
 func viewed[T any](st settings.Stored[T], err error) (View[T], error) { return ViewOf(st), err } //nolint:gocritic // the store gives it by value

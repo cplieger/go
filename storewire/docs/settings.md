@@ -42,7 +42,7 @@ adapter, err := settingsapi.Adapter(settingsapi.Set{
 
 List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` with `wiregen.StringEnum`, so that your document names its three words.
 
-Each section of `settings.New` needs a row, and `Adapter` refuses a set where one has none: the file of the settings holds every section, so it would bring one in with no right and no rule in front of it. A section that your app saves in its own way belongs in settings of its own.
+Each section of `settings.New` needs a row, and `Adapter` refuses a set where one has none: the file of the settings holds every section, so it would bring one in with no right and no rule in front of it. Where your app reads and saves a section by calls of its own, such as one machine out of a map, set `OwnCalls` in its row: then it gets none of the three calls, and its rights and its `Rule` still hold for the file.
 
 Every field of a section is sent with each save, so leave `omitempty` out. A field that is sent as empty is empty then.
 

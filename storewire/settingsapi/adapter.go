@@ -110,7 +110,7 @@ func (s *Set) complete() error {
 	var errs []error
 	for _, n := range names {
 		if s.section(n) == nil {
-			errs = append(errs, fmt.Errorf("the section %q has no row; one that is saved by calls of the app's own belongs in settings of its own", n))
+			errs = append(errs, fmt.Errorf("the section %q has no row; one that the app saves by calls of its own gets a row with OwnCalls", n))
 		}
 	}
 	for _, p := range s.sections {

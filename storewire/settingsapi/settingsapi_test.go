@@ -806,3 +806,20 @@ func TestAnImportSavesWhatFollows(t *testing.T) {
 		t.Errorf("another field beside a password that is still to be typed: %d %s", got.status, got.body)
 	}
 }
+
+// A section with calls of the app's own has none here, and a file brings it in
+// under its right and its rule all the same.
+func TestASectionWithCallsOfTheAppsOwn(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		row, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+		row.OwnCalls = true
+	})
+	if got := a.call(t, http.MethodGet, "mail", "", ""); got.status != http.StatusNotFound {
+		t.Errorf("settings.mail.get: %d %s, want no such call", got.status, got.body)
+	}
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "connections"
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("the import without the section's right: %d %s", got.status, got.body)
+	}
+}
