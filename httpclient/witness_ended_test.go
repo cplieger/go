@@ -162,3 +162,18 @@ func refusedTransport() http.RoundTripper {
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 	}}
 }
+
+// Of an error too large to read whole nothing is proven.
+func TestUnsent_errorTooLarge(t *testing.T) {
+	proof := error(&sendError{Err: syscall.ECONNREFUSED})
+	small, large := []error{proof}, []error{proof}
+	for range 200 {
+		large = append(large, errors.New("another"))
+	}
+	if err := errors.Join(small...); !Unsent(err) {
+		t.Errorf("Unsent(%v) = false, want true", err)
+	}
+	if Unsent(errors.Join(large...)) {
+		t.Error("Unsent = true for an error that is not read whole")
+	}
+}

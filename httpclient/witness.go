@@ -22,7 +22,10 @@ import (
 // the errors of two calls joined into one it says nothing. An [http.Client] also returns
 // what your own CheckRedirect or GetBody fails with: the error of another call there
 // speaks for that call. [WithNext] takes the proof away.
-func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) == foundUnsent }
+func Unsent(err error) bool {
+	// An error too large to read whole may hold the word that a try left.
+	return factsOf(err).found&(foundUnsent|foundLeft|foundCut) == foundUnsent
+}
 
 // WitnessSend returns a RoundTripper over next whose errors [Unsent] can judge, for a
 // client without retries or below a RoundTripper of your own. [NewRetryRoundTripper]
