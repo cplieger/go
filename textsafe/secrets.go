@@ -58,7 +58,7 @@ func (s *knownSecrets) head(raw string, n int, policy func(rune) rune) (text str
 
 // tail is at most the last n bytes of raw, as head gives the first.
 func (s *knownSecrets) tail(raw string, n int, policy func(rune) rune) string {
-	raw = CapBytesTail(raw, max(n, 0)+s.reach)
+	raw = CapBytesTail(raw, min(n, len(raw))+s.reach)
 	return CapBytesTail(s.clean(raw, len(raw)-len(CapBytesTail(raw, n)), len(raw), policy), n)
 }
 
@@ -218,9 +218,14 @@ func (b *begun) step(secret []secretChar, i int, rest string, whole bool) {
 	}
 }
 
+// exactly is the size of char where text begins with its very bytes, a single one also as
+// a URL writes it: a secret that is no UTF-8 can end inside what reads as one rune.
 func exactly(text, char string) int {
 	if strings.HasPrefix(text, char) {
 		return len(char)
+	}
+	if unit, ok := hexUnit(text, "%", 2); ok && len(char) == 1 && unit == rune(char[0]) {
+		return 3
 	}
 	return 0
 }

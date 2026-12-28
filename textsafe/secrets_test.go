@@ -54,6 +54,7 @@ func TestSecretsLeaveTheText(t *testing.T) {
 		{"a text cleaned and then escaped", "x?k=alpha%20beta y", 100, "...", []string{"alpha\nbeta"}, "x?k=[redacted] y", false},
 		{"a text cleaned and then written as a query", "x?k=alpha+beta y", 100, "...", []string{"alpha\nbeta"}, "x?k=[redacted] y", false},
 		{"an invalid byte that became an escape", `x a\ufffdb y`, 100, "...", []string{"a\xffb"}, "x [redacted] y", false},
+		{"an escaped secret that ends inside a rune", "x tok%C3%A9 y", 100, "...", []string{"tok\xc3"}, "x [redacted]%A9 y", false},
 		{"no secret, but its escapes", `x a%22 y`, 100, "...", []string{`a"b`}, `x a%22 y`, false},
 
 		// What the mark and its neighbours spell goes as well, and the mark is none of them.
@@ -112,6 +113,7 @@ func TestCapBytesWithSecrets(t *testing.T) {
 		"a long text behind it":  {in: "aaKEY" + long + "KEYbb", n: 3, head: "aa[", tail: "]bb"},
 		"an escaped key":         {in: "aa%4b%45%59bb", n: 3, head: "aa[", tail: "]bb"},
 		"a rune across the edge": {in: "éKEYé", n: 1},
+		"no limit":               {in: "aKEYb", n: math.MaxInt, head: "a[redacted]b", tail: "a[redacted]b"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
