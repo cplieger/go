@@ -122,7 +122,7 @@ These are deliberate non-goals, which keep the library small.
 | Cron expressions and calendar schedules | `Daily` runs a job at one wall-clock time each day. For anything richer, run an external scheduler such as Ofelia or cron in `ModeExternal`. |
 | Coordination across hosts | The `flock` guard works on one host. Leader election across nodes needs a lease store. |
 | Concurrent runs in one process | `RunLoop` runs one job at a time by design. |
-| Backoff of a failed run | Retrying outbound calls belongs to [httpclient](https://github.com/cplieger/go/tree/main/httpclient). `RunLoop` retries a failed pass at its next due instant or trigger. |
+| Backoff of a failed run | Retrying outbound calls belongs to [httpclient](https://github.com/cplieger/go/tree/main/httpclient). `RunLoop` runs the job again at its next due instant, whether the last run failed or not. |
 
 ## Documentation
 

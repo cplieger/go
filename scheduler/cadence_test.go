@@ -137,8 +137,9 @@ func TestDaily(t *testing.T) {
 		// November's midnight came at 10:00Z.
 		wide := Daily(0, 0, oneTransition(t, time.Date(2030, time.November, 2, 11, 0, 0, 0, time.UTC), 14*3600, -12*3600))
 		late := time.Date(2030, time.November, 2, 11, 30, 0, 0, time.UTC)
-		if got := wide.next(late, 0); !got.After(late) {
-			t.Errorf("next(%v) = %v, want after it", late, got)
+		// 2 and 3 November have had their midnight, so the next is that of the 4th.
+		if got, want := wide.next(late, 0), time.Date(2030, time.November, 4, 12, 0, 0, 0, time.UTC); !got.Equal(want) {
+			t.Errorf("next(%v) = %v, want %v", late, got, want)
 		}
 	})
 }

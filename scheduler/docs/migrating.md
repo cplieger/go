@@ -7,8 +7,8 @@ This page lists, newest first, each change of scheduler that asks you to make an
 `Executor`, its kinds, records, slots, batches and deadlines are gone, with the packages `memrecords` and `schedulertest` and the module `jobhttp`. No app used them: work that has to go on after a restart needs a list in the app's own database, in the same transaction as the app's own rows. `RunLoop`, `Stamp`, `TryLock`, `Exclusive`, `NewCommandRunner`, `trigger` and `admit` are unchanged.
 
 1. Replace `TriggerOnly()` with the zero `Cadence{}`. `RunLoop` returns at once on it, as before.
-2. Remove `Retry`, `Next` and `Anchor` from a `Cadence`. `RunLoop` never read a `Retry`.
-3. Read the cause of an `*Error` with `errors.Is` or `errors.As`. The field `Class` is gone, and no file or command error set it.
+2. Remove `Retry` from a `Cadence`. `RunLoop` never read it. Where a timer of your own used `Next` or `Anchor`, let `RunLoop` time it, or work out the instant yourself.
+3. Read the cause of a `*scheduler.Error` with `errors.Is` or `errors.As`. The field `Class` is gone, and no file or command error set it.
 
 ## An Exclusive gate is a channel
 
