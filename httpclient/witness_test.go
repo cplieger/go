@@ -84,7 +84,7 @@ func TestUnsent(t *testing.T) {
 			"another transport": {next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return nil, errors.New("no trace")
 			}), target: "http://app.example", want: false},
-			"the context had ended":      {ctx: ended, target: deadAddress(t), want: false},
+			"the context had ended":      {ctx: ended, target: deadAddress(t), want: true},
 			"a transport that hides one": {next: roundTripFunc(httpclient.Transport().RoundTrip), target: deadAddress(t), want: false},
 			"a witness below one":        {next: roundTripFunc(httpclient.WitnessSend(httpclient.Transport()).RoundTrip), target: deadAddress(t), want: true},
 		} {

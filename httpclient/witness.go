@@ -102,6 +102,9 @@ func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, 
 			}
 		}()
 	}
+	if ended := endedBefore(req); ended != nil {
+		return nil, ended, req.Response == nil
+	}
 	if t := netTransport(next); t != nil {
 		resp, err, unsent = watchTransport(t, next, req)
 	} else {
@@ -121,6 +124,17 @@ func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, 
 	// A redirect's hop follows a request that a server has answered.
 	unsent = unsent && req.Response == nil
 	return resp, afterSends(ownEnd(ctx, err), !unsent), unsent
+}
+
+// endedBefore is the error of a context that ended before req was sent, with the body
+// closed as a round tripper has to. net/http asks for no connection then either, but
+// shows nothing of it.
+func endedBefore(req *http.Request) error {
+	err := req.Context().Err()
+	if err != nil && req.Body != nil {
+		_ = req.Body.Close()
+	}
+	return err
 }
 
 // watchTransport is one round trip through next, which ends at t, and whether an error
