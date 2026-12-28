@@ -38,6 +38,13 @@ func TestMain(m *testing.M) {
 		_, _ = os.Stdout.WriteString(strconv.Itoa(c.Process.Pid))
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
+	case "leaves its words": // ends well and leaves another program behind, which holds its standard error open
+		c := exec.Command("/proc/self/exe")
+		c.Args, c.Stderr = []string{"lingers on"}, os.Stderr
+		if c.Start() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	case "lingers on":
 		time.Sleep(time.Hour)
 	case "killed":
@@ -199,6 +206,8 @@ func TestStart_EndedFromOutside(t *testing.T) {
 		"killed":     {seal.ProgramError{Ended: true}, []string{"killed"}},
 		"hung up":    {seal.ProgramError{Ended: true}, []string{"killed", "hup"}},
 		"no thread":  {seal.ProgramError{}, []string{"gives up", thread}},
+		"no pthread": {seal.ProgramError{}, []string{"gives up", "runtime/cgo: pthread_create failed: Resource temporarily unavailable\n"}},
+		"not loaded": {seal.ProgramError{}, []string{"exit", "127"}},
 		"many words": {nil, []string{"gives up", strings.Repeat("words ", 100_000/6) + thread}},
 	} {
 		p := self(tc.args...)
@@ -214,6 +223,20 @@ func TestStart_EndedFromOutside(t *testing.T) {
 		if err != tc.want { //nolint:errorlint // the value itself, by contract
 			t.Errorf("%s: ReadAll = %#v, want %#v", name, err, tc.want)
 		}
+	}
+}
+
+// TestStart_WordsHeldOpen pins that a program which ended well did its work, whoever still holds its standard error.
+func TestStart_WordsHeldOpen(t *testing.T) {
+	t.Parallel()
+	p := self("leaves its words")
+	p.Go = true
+	r, err := Start(t.Context(), p, strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(r); err != nil {
+		t.Errorf("ReadAll = %v, want nil", err)
 	}
 }
 

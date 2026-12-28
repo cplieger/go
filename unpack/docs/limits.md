@@ -40,7 +40,7 @@ RAR is a complex format, and a Go function that reads it cannot be stopped from 
 - **time of the processor:** 10 seconds, and one more for each 4 MiB of `MaxBytes`
 - **memory:** 256 MiB, and three times `MaxDict`
 
-An archive that takes more time is refused as one that takes too much time. One that needs more memory reads as corrupt. A program built with Go's race detector has no bound on its memory, since the detector takes far more. The child writes the entries as a tar, so every limit on this page holds for a RAR too.
+An archive that takes more time is refused as one that takes too much time. One that needs more memory reads as corrupt. Where the machine has less memory than this, it is `ErrProgram`. A program built with Go's race detector has no bound on its memory, since the detector takes far more. The child writes the entries as a tar, so every limit on this page holds for a RAR too.
 
 ## Dictionaries
 

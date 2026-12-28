@@ -87,21 +87,27 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 	return r, nil
 }
 
-// noThread is how Go's runtime begins to say that the system lets it start no thread more; it ends with 2, as at a fault
-// of the program.
-var noThread = []byte("runtime: failed to create new OS thread")
+// noThread is how Go's runtime says that the system lets it start no thread more, without and with cgo; it ends as at a
+// fault of the program.
+var noThread = [][]byte{[]byte("runtime: failed to create new OS thread"), []byte("runtime/cgo: pthread_create failed")}
+
+// notLoaded is the exit code of the system's loader for a program whose libraries it cannot load.
+const notLoaded = 127
 
 // end is err, with which p ended, or what it means: [seal.ErrTime] when the system ended p for the time it took, and a
 // [seal.ProgramError] when the end says nothing about the input, since a machine without memory kills, and so may a
 // person. A signal that p raised by a fault of its own stays what it is.
 func (p Program) end(err error, said []byte) error {
+	if err == exec.ErrWaitDelay { //nolint:errorlint // Wait answers the sentinel itself
+		return nil // it ended well, and something else holds its standard error open
+	}
 	exit, ok := errors.AsType[*exec.ExitError](err)
 	if !ok {
 		return err
 	}
 	status, _ := exit.Sys().(syscall.WaitStatus)
 	switch {
-	case bytes.Contains(said, noThread):
+	case exit.ExitCode() == notLoaded, bytes.Contains(said, noThread[0]), bytes.Contains(said, noThread[1]):
 		return seal.ProgramError{}
 	case !status.Signaled():
 		return err

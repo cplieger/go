@@ -40,7 +40,9 @@ func start(ctx context.Context, r io.Reader, c seal.Call) (io.ReadCloser, error)
 		return nil, seal.ErrNoChild
 	}
 	args := []string{childName, strconv.Itoa(c.Only), strconv.FormatUint(uint64(c.MaxDict), 10)}
-	p, err := process.Start(ctx, process.Program{Path: "/proc/self/exe", Args: args, Bounds: bounds(c), Go: true}, r)
+	// Reading is one thread's work. In an app with cgo each thread takes 8 MiB, so one for each core could fill the bound.
+	env := []string{"GOMAXPROCS=2"}
+	p, err := process.Start(ctx, process.Program{Path: "/proc/self/exe", Args: args, Env: env, Bounds: bounds(c), Go: true}, r)
 	if err != nil {
 		return nil, err
 	}
