@@ -12,7 +12,7 @@ A job is work that goes on after its request was answered, such as a scan. Your 
 | --- | --- | --- |
 | `jobs.list` | `GET /jobs` | The queued, running and recently ended jobs, a page at a time |
 | `jobs.get` | `GET /jobs/{id}` | One job: its state, its progress, and how it ended |
-| `jobs.history` | `GET /jobs/history` | The ended jobs, newest first. Leave it out if you keep none |
+| `jobs.history` | `GET /jobs/history` | The ended jobs, newest first. Leave it out if you keep none, or if your activity log shows them |
 | `jobs.cancel` | `POST /jobs/{id}/cancel` | The job after somebody asked it to stop |
 | one start for each kind | your own, such as `POST /library/scan` | 202 and the job's receipt |
 
@@ -21,11 +21,12 @@ A job is work that goes on after its request was answered, such as a scan. Your 
 ## Starting one
 
 - **A start answers 202 with a receipt:** the job's id, kind, scope and state, and nothing that changes later. The client then reads `jobs.get`.
-- **One job for each kind and scope.** A second start while the first one runs answers `job_running`, with no job in the answer. The client finds it in `jobs.list`.
+- **A second start while the first one runs** has one of two outcomes. Say in the row's description which one your start has.
+  - **It is queued,** where the waiting starts share one run. Each start gets a job of its own, the next run carries all of them, and everybody sees their own job end.
+  - **It is refused,** where each run costs something. `job_running` answers while a job is queued or running that covers this kind and scope, with no job in the answer. A full check covers a quick one, for example, so name the kinds that cover it. The client finds the job in `jobs.list`.
 - **Too soon after the last one** answers `job_recent`, with the time from which on it is worth it. It keeps a second press, or a second person, from repeating work that ended a moment ago.
 - **No room** answers `job_capacity`, with a time to wait. Nothing waits then and nothing is recorded, so the code is `NoEffect`.
 - **Mark the start `Keyed`** when a second run has an effect that somebody acts on, such as a restart. Save the job's record and the kept answer in one transaction. A scan that only reads again needs no key.
-- **Say in the row's description** what a second start changes.
 
 A client sends a start with a key again by itself after a lost answer, and gets the same receipt ([Sending a write again](concepts/resend.md)). It never sends one without a key again. It reads `jobs.list` first, and says that it is not certain what became of the start when it finds no job that fits. It never starts anew because a wait is over: a new run is a person's decision.
 
@@ -56,7 +57,7 @@ Name one kind of your change feed in the `Changes` of `jobs.list` and `jobs.get`
 | Code | Status | When |
 | --- | --- | --- |
 | `job_unknown` | 404 | No job has this id, or not for this caller |
-| `job_running` | 409 | One of this kind and scope is queued or running |
+| `job_running` | 409 | One that covers this kind and scope is queued or running |
 | `job_recent` | 429, with the time left | One ended a moment ago |
 | `job_capacity` | 503, with a wait | Nothing can wait any more |
 | `job_not_owned` | 403 | The caller did not start it and may not manage all |
