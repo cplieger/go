@@ -118,8 +118,10 @@ func socketReason(err error) string {
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return "deadline exceeded"
 	}
-	return "no operating system reason"
+	return noOSReason
 }
+
+const noOSReason = "no operating system reason"
 
 // rejectReason is what a refused submission logs: the queue's own fixed
 // reason. The rejected error's text is not the server's to publish, since

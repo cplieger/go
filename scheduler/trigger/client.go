@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
+	"os"
 	"time"
+
+	"github.com/cplieger/go/ownersock"
 )
 
 // --- The trigger client ---
@@ -24,9 +26,10 @@ const dialTimeout = 5 * time.Second
 // Submit failure classes, distinguishable with errors.Is so the app can log
 // each in its own vocabulary.
 var (
-	// ErrUnreachable wraps a failed dial: no daemon is accepting on the
-	// socket (container down, or an exec user the socket's private directory
-	// keeps out).
+	// ErrUnreachable wraps a failed dial, after which nothing was sent: no
+	// daemon is accepting on the socket (container down, or an exec user the
+	// socket's private directory keeps out), or the server could not be shown
+	// to run as the caller's effective uid.
 	ErrUnreachable = errors.New("cannot reach the scheduler daemon")
 	// ErrSend wraps a failed request write.
 	ErrSend = errors.New("cannot send trigger request")
@@ -43,11 +46,14 @@ var (
 // own error; the Event is meaningful only when the error is nil. Triggered
 // runs are synchronous by contract, so Submit blocks for the whole queue-wait
 // plus execution, sets no read deadline, and leaves ctx to bound the wait.
+// It dials with ownersock.Dial, so the payload goes to no socket whose
+// server runs as another uid than the caller's.
 func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent func(Event)) (Event, error) {
-	dialer := net.Dialer{Timeout: dialTimeout}
-	conn, err := dialer.DialContext(ctx, "unix", socketPath)
+	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+	conn, err := dial(dialCtx, socketPath, os.Geteuid())
+	cancel()
 	if err != nil {
-		return Event{}, classify(ctx, ErrUnreachable, "dial", err)
+		return Event{}, classify(ctx, ErrUnreachable, opDial, err)
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -62,9 +68,13 @@ func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent fu
 	return awaitDone(ctx, json.NewDecoder(conn), onEvent)
 }
 
+// dial is Submit's dial, a test seam.
+var dial = ownersock.Dial
+
 // Error is a Submit failure under its transport class. Its message holds the
-// class, the fixed operation and the operating system's reason, never the
-// socket path the *net.OpError cause renders, so it is safe to log as is.
+// class, the fixed operation and the operating system's reason, led for a
+// server the dial refused by ownersock's hint, never the socket path, so it
+// is safe to log as is.
 type Error struct {
 	Class error  // ErrUnreachable, ErrSend or ErrConnectionLost
 	cause *cause // the cause, behind Unwrap, so no rendering of this struct carries it
@@ -97,12 +107,24 @@ func (e *Error) Error() string {
 	if e.Class == nil {
 		return "trigger: no failure recorded"
 	}
-	return e.Class.Error() + ": " + e.Op + ": " + socketReason(causeOf(e.cause))
+	err := causeOf(e.cause)
+	reason := socketReason(err)
+	if oe, ok := errors.AsType[*ownersock.Error](err); ok && e.Op == opDial && oe.Code == ownersock.CodePeerRefused {
+		if reason == noOSReason {
+			reason = oe.Hint
+		} else {
+			reason = oe.Hint + ": " + reason
+		}
+	}
+	return e.Class.Error() + ": " + e.Op + ": " + reason
 }
 
+// opDial is the operation of a failed dial.
+const opDial = "dial"
+
 // Unwrap returns the class and the cause, so errors.Is matches the class and
-// the cause's sentinels, and errors.As reaches the *net.OpError, whose
-// address is the socket path the caller passed.
+// the cause's sentinels, and errors.As reaches a dial's *ownersock.Error and,
+// for a failed connect, the *net.OpError below it, which names no address.
 func (e *Error) Unwrap() []error {
 	out := make([]error, 0, 2)
 	if e.Class != nil {
