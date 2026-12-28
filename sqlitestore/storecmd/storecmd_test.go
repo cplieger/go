@@ -1,0 +1,255 @@
+package storecmd_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/go/sqlitestore/storecmd"
+)
+
+func config(t *testing.T, steps ...string) backup.Config {
+	t.Helper()
+	data := t.TempDir()
+	return at(data, steps...)
+}
+
+func at(data string, steps ...string) backup.Config {
+	all := []sqlitestore.Step{{SQL: "create table notes(id integer primary key autoincrement, body text not null) strict"}}
+	for _, s := range steps {
+		all = append(all, sqlitestore.Step{SQL: s})
+	}
+	files := []sqlitestore.File{{Name: "notes", Parts: []sqlitestore.Part{{Name: "app", Steps: all}}}, {Name: "accounts", Parts: []sqlitestore.Part{{Name: "app", Steps: all[:1]}}}}
+	log := slog.New(slog.DiscardHandler)
+	return backup.Config{App: "notes", Dir: filepath.Join(data, "backups"), Logger: log, Store: sqlitestore.Config{Dir: filepath.Join(data, "live"), Version: "1", Files: files, Logger: log}}
+}
+
+// with opens the store, runs do and closes it, as the app does.
+func with(t *testing.T, c backup.Config, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), body string) (rows int) {
+	t.Helper()
+	s, err := open(t.Context(), c.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.DB("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if body != "" {
+			if _, err := tx.ExecContext(ctx, "insert into notes(body) values(?)", body); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRowContext(ctx, "select count(*) from notes").Scan(&rows)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func store(t *testing.T, c backup.Config, want int, says string, args ...string) string {
+	t.Helper()
+	var out, errs bytes.Buffer
+	if got := storecmd.Run(t.Context(), c, args, &out, &errs); got != want {
+		t.Errorf("store %v = %d, want %d\n%s%s", args, got, want, out.String(), errs.String())
+	}
+	if all := out.String() + errs.String(); !strings.Contains(all, says) {
+		t.Errorf("store %v says\n%swant %q in it", args, all, says)
+	}
+	if want == storecmd.Done && errs.Len() > 0 {
+		t.Errorf("store %v went well and says to the errors: %s", args, errs.String())
+	}
+	return out.String()
+}
+
+func TestRun_aDayWithTheStore(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	store(t, c, storecmd.Done, "accounts: in order.", "check")
+	made := store(t, c, storecmd.Done, "by_hand", "backup")
+	if n := strings.Count(made, "\n"); n != 2 {
+		t.Errorf("a backup says %d lines, want one for each file:\n%s", n, made)
+	}
+	with(t, c, sqlitestore.Open, "b")
+	list := strings.Split(store(t, c, storecmd.Done, "notes-accounts-", "backups"), "\n")
+	name, _, _ := strings.Cut(list[0], " ")
+	store(t, c, storecmd.Done, "Taken back", "restore", name)
+	if n := with(t, c, sqlitestore.Open, ""); n != 1 {
+		t.Errorf("after the restore there are %d rows, want 1", n)
+	}
+	store(t, c, storecmd.Done, "What was there before stays until", "back")
+	if n := with(t, c, sqlitestore.Open, ""); n != 2 {
+		t.Errorf("after going back there are %d rows, want 2", n)
+	}
+	store(t, c, storecmd.Done, "new and empty", "reset", "notes")
+	if n := with(t, c, sqlitestore.Open, ""); n != 0 {
+		t.Errorf("after the reset there are %d rows, want 0", n)
+	}
+	store(t, c, storecmd.Done, "Done", "back")
+	if n := with(t, c, sqlitestore.Open, ""); n != 2 {
+		t.Errorf("after going back from the reset there are %d rows, want 2", n)
+	}
+}
+
+func TestRun_whatAPersonHasToKnow(t *testing.T) {
+	c := config(t)
+	store(t, c, storecmd.Failed, "Is the disk mounted?", "check")
+	with(t, c, sqlitestore.Create, "a")
+	store(t, c, storecmd.Failed, "nothing to go back to", "back")
+	store(t, c, storecmd.Failed, "no such backup", "restore", "nobody.db")
+	store(t, c, storecmd.Done, "There is no backup in", "backups")
+	store(t, c, storecmd.Usage, "no command", "repair")
+	store(t, c, storecmd.Usage, "takes no --force", "check", "--force")
+	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--trusted] [--without-today]", "restore")
+	store(t, c, storecmd.Failed, "no file", "reset", "nobody")
+	store(t, c, storecmd.Done, "The files of the store are: notes, accounts.")
+
+	s, err := sqlitestore.Open(t.Context(), c.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, "Stop it first", "check")
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next version looks and changes nothing.
+	next := at(filepath.Dir(c.Dir), "create table two(x int) strict")
+	store(t, next, storecmd.Done, "The next start of this version updates it", "check")
+	store(t, next, storecmd.Failed, "would update the store first", "backup")
+	store(t, c, storecmd.Done, "notes: in order.\n", "check")
+	with(t, next, sqlitestore.Open, "")
+	store(t, c, storecmd.Failed, "a newer version of notes wrote it", "check")
+	made := store(t, next, storecmd.Done, "", "backup")
+	newer, _, _ := strings.Cut(made, " ")
+	store(t, next, storecmd.Failed, "Run this command with that version", "back")
+	store(t, c, storecmd.Done, "Done", "back")
+	store(t, c, storecmd.Done, "notes: in order.", "check")
+
+	store(t, c, storecmd.Failed, "Install that version, then take it back", "restore", newer)
+	made = store(t, c, storecmd.Done, "", "backup")
+	name, _, _ := strings.Cut(made, " ")
+	if err := os.WriteFile(filepath.Join(c.Store.Dir, "notes.db"), []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, "notes: damaged", "check")
+	store(t, c, storecmd.Failed, "add --without-today", "restore", name)
+	if err := os.Chmod(filepath.Join(c.Dir, name), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, "add --trusted", "restore", name, "--without-today")
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today", "--trusted")
+	store(t, c, storecmd.Done, "notes: in order.", "check")
+}
+
+// first is the first word of each line.
+func first(out string) (all []string) {
+	for l := range strings.Lines(out) {
+		w, _, _ := strings.Cut(strings.TrimSpace(l), " ")
+		all = append(all, w)
+	}
+	return all
+}
+
+func TestRun_theWrongBackupFirst(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	with(t, c, sqlitestore.Open, "since the backup")
+	for range 2 {
+		store(t, c, storecmd.Done, "What was there before stays until", "restore", name)
+	}
+	list := first(store(t, c, storecmd.Done, "by: restore  notes", "backups"))
+	if len(list) != 4 || list[2] != "before-2" {
+		t.Fatalf("backups lists %v, want two backups and two states", list)
+	}
+	store(t, c, storecmd.Done, "Done", "back", list[3])
+	if n := with(t, c, sqlitestore.Open, ""); n != 2 {
+		t.Errorf("there are %d rows, want what was saved since the backup too", n)
+	}
+	store(t, c, storecmd.Failed, "nothing to go back to", "back", "nobody")
+}
+
+func TestRun_theShareIsGone(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	b, err := backup.New(backup.Config{App: c.App, Dir: c.Dir, Store: c.Store, Open: func() *sqlitestore.Set { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nas := filepath.Join(t.TempDir(), "nas")
+	if err := errors.Join(os.Mkdir(nas, 0o700), b.MoveTo(t.Context(), nas), os.RemoveAll(nas)); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, nas+", is not there", "backups")
+	store(t, c, storecmd.Failed, "store backups --from="+c.Dir, "restore", name)
+	store(t, c, storecmd.Done, name, "backups", "--from="+c.Dir)
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--from="+c.Dir)
+	store(t, c, storecmd.Usage, "takes no --from=", "backups", "--from=")
+}
+
+func TestRun_otherVersions(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name := first(store(t, c, storecmd.Done, "", "backup"))[0]
+	next := at(filepath.Dir(c.Dir), "create table two(x int) strict")
+	with(t, next, sqlitestore.Open, "b")
+	// It is the file of today that is newer, not the backup.
+	store(t, c, storecmd.Failed, "cannot read today's file", "restore", name)
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today")
+}
+
+func TestRun_openedElsewhereAndMoved(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	s, err := sqlitestore.Open(t.Context(), c.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(t.Context())
+	moved := at(t.TempDir())
+	if err := os.MkdirAll(moved.Store.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"notes.db", "accounts.db"} { // of a store that is in use, without the logs
+		b, err := os.ReadFile(filepath.Join(c.Store.Dir, f))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(moved.Store.Dir, f), b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	store(t, moved, storecmd.Failed, "store confirm FILE.", "check")
+	store(t, moved, storecmd.Failed, "store confirm FILE --without-log", "confirm", "notes")
+	store(t, moved, storecmd.Done, "newest entries", "confirm", "notes", "--without-log")
+	store(t, moved, storecmd.Failed, "notes: in order.", "check")
+}
+
+// The app was cut off, and then somebody moved one file away without its log.
+func TestRun_onlyTheLogIsLeft(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	store(t, c, storecmd.Done, "by_hand", "backup")
+	log := filepath.Join(c.Store.Dir, "notes.db-wal")
+	if err := errors.Join(os.Remove(filepath.Join(c.Store.Dir, "notes.db")), os.WriteFile(log, []byte("saves"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, "Put the file back there.", "check")
+	store(t, c, storecmd.Failed, "Put the file back there.", "reset", "notes")
+	if b, err := os.ReadFile(log); err != nil || string(b) != "saves" {
+		t.Errorf("the log is %q, %v", b, err)
+	}
+}

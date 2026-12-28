@@ -755,6 +755,9 @@ func TestSet_firstOfAll(t *testing.T) {
 	if err := a.db.Backup(t.Context(), backup); err != nil {
 		t.Fatal(err)
 	}
+	if got := fmt.Sprint(a.all.Names()); got != "[mail address]" {
+		t.Errorf("Names() = %s", got)
+	}
 	in := withPassword(get(t, a, a.mail).Tag, "a", "")
 	in.Mark = "one"
 	if _, err := set(t, a, a.mail, alice, in); err != nil {
@@ -815,6 +818,35 @@ func TestSet_secretInTheOpen(t *testing.T) {
 	old.Value.From = "x"
 	if _, err := set(t, a, a.mail, alice, settings.Input[mail]{Tag: old.Tag, Value: old.Value}); err != nil || len(old.Invalid) != 1 {
 		t.Errorf("beside an old one: error = %v, invalid = %v", err, old.Invalid)
+	}
+}
+
+// An update has made a rule stricter, and a field has another type now. The file of this
+// very machine comes back all the same, and one with a new fault does not.
+func TestImport_whatWasWrongBefore(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	stored(t, a, `{"host":"a","port":0,"from":7}`)
+	out, err := a.all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(b []byte) error {
+		return a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := a.all.Import(ctx, tx, alice, b, nil)
+			return err
+		})
+	}
+	for name, change := range map[string][2]string{"another wrong port": {`"port": 0`, `"port": 70000`}, "another type elsewhere": {`"host": "a"`, `"host": 5`}} {
+		b := bytes.Replace(out, []byte(change[0]), []byte(change[1]), 1)
+		if bytes.Equal(b, out) {
+			t.Fatalf("%s: nothing was changed in %s", name, out)
+		}
+		if _, is := errors.AsType[errcode.FieldErrors](in(b)); !is {
+			t.Errorf("%s: Import() has taken it", name)
+		}
+	}
+	if err := in(out); err != nil {
+		t.Errorf("Import() of what was just exported: %v, %+v", err, err)
 	}
 }
 

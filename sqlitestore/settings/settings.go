@@ -82,6 +82,16 @@ func New(app string, s *sealed.Sealer, sections ...Definition) (*Settings, error
 	return &Settings{app: app, sections: sections}, nil
 }
 
+// Names returns the names of the sections, as they were given to [New]. A library that
+// puts calls over them can refuse at the start of the app when one is forgotten.
+func (s *Settings) Names() []string {
+	names := make([]string, len(s.sections))
+	for i, d := range s.sections {
+		names[i] = d.about().name
+	}
+	return names
+}
+
 // Part is the tables of the settings, for the app's file.
 func (s *Settings) Part() sqlitestore.Part {
 	return sqlitestore.Part{

@@ -233,7 +233,7 @@ func bare(t reflect.Type) reflect.Type {
 
 // openText returns the paths of all values named like a secret. The names of fields were
 // looked at when the app started; the keys of a map are only known now.
-func (s *Section[T]) openText(v T) []string {
+func (*Section[T]) openText(v T) []string {
 	g, err := generic(v)
 	if err != nil {
 		return nil
@@ -290,7 +290,7 @@ func secretName(name string) bool {
 
 // differences are the paths of the fields that differ, in the order of the
 // alphabet.
-func (s *Section[T]) differences(a, b T) ([]string, error) {
+func (*Section[T]) differences(a, b T) ([]string, error) {
 	x, e1 := generic(a)
 	y, e2 := generic(b)
 	if err := errors.Join(e1, e2); err != nil {
