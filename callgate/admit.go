@@ -38,12 +38,12 @@ var errNoAnswer = errors.New("callgate: the attempt met no answer")
 // class rides ctx. The client must not retry: the gate's hold is the retry
 // policy.
 func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
-	cfg := g.config()
 	seen := g.attemptsOf(ctx)
+	cfg := g.config(seen)
 	if seen != nil {
 		seen.arrive(false)
 	}
-	return g.admit(ctx, &cfg, seen, a, a.Write || !a.Known, "")
+	return g.admit(ctx, cfg, seen, a, a.Write || !a.Known, "")
 }
 
 // Headers reports the attempt's answer once its status and headers arrive,
@@ -175,14 +175,12 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 	if err := g.grant(ctx, seen, a.Pool); err != nil {
 		return nil, err
 	}
-	classify := cfg.Classify
 	if seen != nil {
-		classify = seen.classify
 		if err := seen.begin(a.Write); err != nil {
 			return nil, err
 		}
 	}
-	return &Admitted{g: g, seen: seen, classify: classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
+	return &Admitted{g: g, seen: seen, classify: cfg.Classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
 }
 
 // grant is an attempt's last check, after the write cap's commit: it waits

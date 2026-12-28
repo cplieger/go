@@ -302,6 +302,28 @@ func TestAct_refusesAnAttemptAfterFnReturned(t *testing.T) {
 	})
 }
 
+// A client that was replaced while the action waited says nothing of the action's write.
+func TestAct_keepsItsWriteFactOverAReconfigure(t *testing.T) {
+	inBubble(t, "replaced", func(t *testing.T) {
+		st := newStore()
+		g := newGate(t, st, writesBy)
+		b := g.Bind(t.Context(), secret("key-a"))
+		rt := g.Wrap(roundTripFunc(cut))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			onlyReads := func(c *callgate.Config) {
+				c.WriteOf = func(*http.Request) (write, known bool) { return false, true }
+			}
+			if err := g.Reconfigure(config(st, onlyReads)); err != nil {
+				t.Fatalf("Reconfigure: %v", err)
+			}
+			return sendAs(ctx, rt, http.MethodPost, "", "write", nil)
+		})
+		if res.Outcome != callgate.OutcomeUnknown {
+			t.Errorf("Act = %+v, want OutcomeUnknown for a write that was cut", res)
+		}
+	})
+}
+
 // A deadline joined to a doubt of the classifier keeps the doubt.
 func TestAct_aDeadlineKeepsTheDoubt(t *testing.T) {
 	inBubble(t, "doubt", func(t *testing.T) {

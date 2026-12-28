@@ -27,26 +27,23 @@ const (
 	sentKey
 )
 
-// attempts is what g saw of one call's attempts, which its attempts read
-// by the classifier, pool mapping and destinations of the Config the call
-// was admitted under; b is nil under Probe, and act is set under Act, where
+// attempts is what g saw of one call's attempts, which are judged by cfg, the Config
+// the call was admitted under; b is nil under Probe, and act is set under Act, where
 // every attempt that may write needs a known write fact.
 type attempts struct {
-	g        *Gate
-	b        *Binding
-	classify func(error) Answer
-	poolOf   func(*http.Request) string
-	dests    []destination
-	tr       trail
-	open     int // attempts let through and not ended yet
-	mu       sync.Mutex
-	act      bool
-	over     bool // fn has returned
+	g    *Gate
+	b    *Binding
+	cfg  *Config
+	tr   trail
+	open int // attempts let through and not ended yet
+	mu   sync.Mutex
+	act  bool
+	over bool // fn has returned
 }
 
 // callOf is the attempts of a call admitted under cfg on g with b.
 func callOf(g *Gate, b *Binding, cfg *Config, act bool) *attempts {
-	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.Destinations.list}
+	return &attempts{g: g, b: b, act: act, cfg: cfg}
 }
 
 // released reports n a call whose binding was released, false for none.
