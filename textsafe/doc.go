@@ -29,8 +29,9 @@
 // exact bytes.
 //
 // Sanitize at the emit boundary, so comparisons and dedupe keys keep the raw
-// value. [RedactSingleLineCapped] also removes known secrets, matching each in
-// the text and in its sanitized form in one pass, and caps last.
+// value. Each function takes the secrets the caller knows as its last arguments
+// and writes "[redacted]" in the place of every one, in whatever form JSON or a
+// URL gives its characters.
 //
 // [SanitizeError] does the same for an error and keeps its cause.
 //
@@ -41,6 +42,6 @@
 // shape. The package does not import net/http.
 //
 // It is not an HTML sanitizer and does not normalize Unicode. docs/policy.md,
-// docs/capping.md, docs/untrusted.md, docs/non-goals.md and docs/bearer.md
+// docs/capping.md, docs/secrets.md, docs/untrusted.md, docs/non-goals.md and docs/bearer.md
 // hold the full contract.
 package textsafe

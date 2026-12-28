@@ -1,6 +1,6 @@
 # textsafe
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/textsafe.svg)](https://pkg.go.dev/github.com/cplieger/go/textsafe) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=textsafe%2Fgo.mod)](https://github.com/cplieger/go/blob/main/textsafe/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/textsafe.svg)](https://pkg.go.dev/github.com/cplieger/go/textsafe/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=textsafe%2Fgo.mod)](https://github.com/cplieger/go/blob/main/textsafe/go.mod)
 
 textsafe keeps untrusted text from forging your Go log lines, starting terminal escapes or reordering what a reader sees in a JSON document or report. It also reads the bearer credential of an untrusted HTTP request by the RFC 6750 grammar. It supports Linux only.
 
@@ -23,7 +23,7 @@ Consider [`strconv.Quote`](https://pkg.go.dev/strconv#Quote) or `%q` if you want
 ## Install
 
 ```sh
-go get github.com/cplieger/go/textsafe@latest
+go get github.com/cplieger/go/textsafe/v2@latest
 ```
 
 ## Usage
@@ -65,9 +65,9 @@ The package has 18 runnable examples on pkg.go.dev, and `go test` keeps them tru
 ## API
 
 - `Sanitize` and `SanitizeSingleLine` sanitize a whole string, keeping or replacing CR and LF.
-- `SanitizeSingleLineBounded` sanitizes the whole value and then cuts it to the cap, marking a cut with `...` outside it.
 - `SanitizeCapped` and `SanitizeSingleLineCapped` cut the raw value to the cap before sanitizing, so a huge value costs no more work than a short one. They return whether they cut, and the marker you pass counts toward the cap. A `Budget`, created with `NewBudget` or `NewSingleLineBudget`, does the same for several values that share one cap.
-- `RedactSingleLineCapped` removes known secrets from the text and from its sanitized form for a single line, then cuts the result to the cap with the marker inside it. It reads the whole value, so it does not bound the work.
+- `SanitizeBounded` and `SanitizeSingleLineBounded` are the same with `...` as the marker, for a caller that does not ask whether something was cut.
+- Each of these, and `CapBytes`, `CapBytesTail` and `SanitizeError`, takes the secrets you know as its last arguments and writes `[redacted]` in the place of every one, also where JSON or a URL has escaped it.
 - `SanitizeError` gives an error a text that is safe to log, on one line, without the secrets you name and under a cap, and `errors.Is` and `errors.As` still find its cause.
 - `CapBytes` keeps the head and `CapBytesTail` keeps the tail, both cut on a rune boundary.
 - `IsUnsafeMultiLine`, `IsUnsafeSingleLine`, `IsUnsafeNonASCII` and `IsBidiControl` classify one rune, for a policy of your own.
@@ -75,7 +75,7 @@ The package has 18 runnable examples on pkg.go.dev, and `go test` keeps them tru
 - `CheckFieldValue` says whether a value can stand in an HTTP header and arrive unchanged, with the reason and the place in a `*FieldValueError`, and `IsToken` whether a string is a header's name. `Challenge` with its `AuthParam` renders the value of a `401`'s `WWW-Authenticate` header.
 - `BearerCredential` returns the one bearer credential a request header presents. It takes the header as a `map[string][]string`, so `r.Header` passes as it is and textsafe links no `net/http`. `IsToken68` reports whether a string is a token68, the alphabet that reader accepts, for a config check.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/textsafe).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/textsafe/v2).
 
 ## Sanitize where text leaves your program
 
@@ -85,13 +85,13 @@ Some text must be safe in every sink it may ever reach, such as an error body ca
 
 A Markdown table cell, a link URL or an HTML page has injection characters of its own, such as pipes, brackets and angle brackets. Apply that sink's own escaper on top of textsafe.
 
-If you also remove a known secret, such as an API key, from the same text, use `RedactSingleLineCapped`. It replaces each secret with `[redacted]`, matching it in the text and in its sanitized form, then caps:
+If the text can hold a secret your program knows, such as an API key, pass the secret as the last argument. It becomes `[redacted]`:
 
 ```go
-reason, cut := textsafe.RedactSingleLineCapped(body, 200, "...", apiKey)
+reason, cut := textsafe.SanitizeSingleLineCapped(body, 200, "...", apiKey)
 ```
 
-[Bounding sanitized text](docs/capping.md#redacting-a-known-secret) explains why each step is needed.
+[Taking a known secret out of a text](docs/secrets.md) lists the forms in which a secret is found.
 
 ## Log an error from another service
 
@@ -138,6 +138,7 @@ textsafe does no HTML or XSS sanitizing, Unicode normalization or case folding. 
 
 - [The rune policy](docs/policy.md) lists every rune textsafe replaces, and shows how to build a custom policy from the predicates.
 - [Bounding sanitized text](docs/capping.md) covers the byte caps, the marker and truncation rules, the work budget and the redaction order.
+- [Taking a known secret out of a text](docs/secrets.md) lists the forms in which a secret is found, and what is not found.
 - [The Untrusted type](docs/untrusted.md) explains what the type does at each sink and the two rules for using it.
 - [Reading a bearer credential](docs/bearer.md) gives the grammar `BearerCredential` and `IsToken68` accept, and how to check a configured token.
 - [Unsupported by design](docs/non-goals.md) lists the features left out on purpose, with the reasons.
