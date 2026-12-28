@@ -102,6 +102,8 @@ func (c *tableChecker) gone(ep *Endpoint, at string) {
 	case ep.Gone == "":
 	case !needs:
 		c.fail("%s: Gone is set only on a DELETE row under If-Match, which a client repeats by itself", at)
+	case ep.Response != nil && ep.Response != noneType || len(ep.Successes) > 0:
+		c.fail("%s: a DELETE under If-Match answers 204 alone: a client that finds the thing gone on a repeat takes that for the success, and has no body to give", at)
 	default:
 		c.goneCode(ep, at)
 	}
