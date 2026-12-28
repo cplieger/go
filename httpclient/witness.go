@@ -29,8 +29,9 @@ func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) 
 // does the same for the transport it stands on. Only an [*http.Transport] is watched,
 // also under [StallTimeout]. Over any other next the proof is that of the WitnessSend
 // below it, and next must send all it sends through that one and with the request's
-// context: nothing here sees what goes another way. A nil next is a [Transport]'s
-// default.
+// context: nothing here sees what goes another way. A RoundTripper of your own that
+// sends more than once needs a second WitnessSend around it, or the error speaks for
+// its last try alone. A nil next is a [Transport]'s default.
 func WitnessSend(next http.RoundTripper) http.RoundTripper {
 	if next == nil {
 		next = sharedDirect
