@@ -60,7 +60,7 @@ if ep.Title.Raw() == stored.Title { /* matching stays raw */ }
 
 Tag text that does not come from a decoder with `textsafe.NewUntrusted(s)`. If your program saves a struct and reads it back, store `Raw` in a plain `string` field, because `json.Marshal` writes a tagged field in its sanitized form.
 
-The package has 16 runnable examples on pkg.go.dev, and `go test` keeps them true. [Bounding sanitized text](docs/capping.md) covers hard size limits and bounding the sanitizer's work.
+The package has 18 runnable examples on pkg.go.dev, and `go test` keeps them true. [Bounding sanitized text](docs/capping.md) covers hard size limits and bounding the sanitizer's work.
 
 ## API
 
@@ -68,9 +68,11 @@ The package has 16 runnable examples on pkg.go.dev, and `go test` keeps them tru
 - `SanitizeSingleLineBounded` sanitizes the whole value and then cuts it to the cap, marking a cut with `...` outside it.
 - `SanitizeCapped` and `SanitizeSingleLineCapped` cut the raw value to the cap before sanitizing, so a huge value costs no more work than a short one. They return whether they cut, and the marker you pass counts toward the cap. A `Budget`, created with `NewBudget` or `NewSingleLineBudget`, does the same for several values that share one cap.
 - `RedactSingleLineCapped` removes known secrets from the text and from its sanitized form for a single line, then cuts the result to the cap with the marker inside it. It reads the whole value, so it does not bound the work.
+- `SanitizeError` gives an error a text that is safe to log, on one line, without the secrets you name and under a cap, and `errors.Is` and `errors.As` still find its cause.
 - `CapBytes` keeps the head and `CapBytesTail` keeps the tail, both cut on a rune boundary.
 - `IsUnsafeMultiLine`, `IsUnsafeSingleLine`, `IsUnsafeNonASCII` and `IsBidiControl` classify one rune, for a policy of your own.
 - `Untrusted`, created with `NewUntrusted` or by decoding, has `Raw` and `SingleLine`, plus the `LogValue`, `String`, `Format`, `MarshalText` and `UnmarshalText` methods that slog, `fmt` and encoders call.
+- `CheckFieldValue` says whether a value can stand in an HTTP header and arrive unchanged, with the reason and the place in a `*FieldValueError`, and `IsToken` whether a string is a header's name. `Challenge` with its `AuthParam` renders the value of a `401`'s `WWW-Authenticate` header.
 - `BearerCredential` returns the one bearer credential a request header presents. It takes the header as a `map[string][]string`, so `r.Header` passes as it is and textsafe links no `net/http`. `IsToken68` reports whether a string is a token68, the alphabet that reader accepts, for a config check.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/textsafe).
@@ -90,6 +92,28 @@ reason, cut := textsafe.RedactSingleLineCapped(body, 200, "...", apiKey)
 ```
 
 [Bounding sanitized text](docs/capping.md#redacting-a-known-secret) explains why each step is needed.
+
+## Log an error from another service
+
+An error of another service can quote what it was sent, over many lines and at any length. Give it a safe text where it enters your program:
+
+```go
+err = textsafe.SanitizeError(err, 500, "...", apiKey)
+```
+
+`errors.Is` and `errors.As` still find the cause, which keeps its own text. So log this error, and not what you take out of it. `errors.Join` puts a line break between two errors, so make the joined one safe, and not each part.
+
+## Check a key before you send it
+
+A key copied with a line break or an invisible letter fails later, at the other end, with words nobody understands. Check it when your program starts:
+
+```go
+if err := textsafe.CheckFieldValue(key); err != nil {
+    return fmt.Errorf("API_KEY: %w", err) // names the reason and the place, never the key
+}
+```
+
+It refuses a control character other than a tab (`ErrFieldControl`), a space or tab at either end, which the receiver cuts off (`ErrFieldEdgeSpace`), invalid UTF-8 (`ErrFieldInvalidUTF8`) and a letter nobody sees, such as a zero-width space (`ErrFieldInvisible`). An empty value and its length are yours to judge.
 
 ## Read a bearer credential
 
