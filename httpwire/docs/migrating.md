@@ -23,6 +23,14 @@ The steps concern each `PUT` and `DELETE` row under `If-Match`, but for an uploa
 
 A row whose handler does not do steps 3 and 4 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
 
+### A client of your own
+
+These steps concern a client that sends its requests with a transport of its own, not with `@cplieger/reactive`.
+
+1. Send a write again as [Sending a write again](concepts/resend.md) says, and hold your transport to `RESEND_CASES` from `@cplieger/httpwire/testing`.
+2. In a test over `TRANSPORT_FIXTURE`, read the key of a case from `c.key`, where it was `c.opts.key`: a transport makes the key itself, so it is no option of a call. The cases about a key that a caller gives are gone.
+3. Each failure in `TRANSPORT_FIXTURE` has `mayHaveRun` in its `want`. Give it from your transport, or compare without it.
+
 ### Wire
 
 Nothing changes until you generate the document with a wiregen version that writes `x-resend`.
