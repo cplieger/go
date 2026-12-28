@@ -42,6 +42,9 @@ const due = 16
 // answer of the first and sends that.
 var errStands = errors.New("storewire: an answer stands under this Idempotency-Key already, so nothing was saved")
 
+// errNotKept makes the save fail whose repeat would run a second time.
+var errNotKept = errors.New("storewire: httpwire keeps no such answer, so nothing was saved: a refusal needs a code of the app's own that the call lists")
+
 // Keep keeps the answer of the Keyed call that ctx belongs to, in tx, the save
 // of its effect: what the handler will return, answer and refusal, as
 // [httpwire.KeepAnswer] takes them. Call it once, last in the save, and return
@@ -57,8 +60,11 @@ func Keep(ctx context.Context, tx *sqlitestore.Tx, answer any, refusal error) er
 		return nil
 	}
 	a, kept, err := httpwire.KeepAnswer(ctx, answer, refusal)
-	if err != nil || !kept {
+	switch {
+	case err != nil:
 		return err
+	case !kept:
+		return errNotKept
 	}
 	return insert(ctx, tx, call.Key, &a)
 }
@@ -93,8 +99,9 @@ where storewire_answers.expires_at <= ?13`,
 // Answers is the store of kept answers that [httpwire.WithIdempotency] takes.
 // file gives the open file whose saves the call named row makes, so an app with
 // one file answers that one every time. It is asked for each request, since an
-// app may close its files and open them again. Its error means that the file is
-// not open, and the call is answered store_unavailable and runs nothing.
+// app may close its files and open them again, and it answers at once, without
+// waiting for one. Its error means that the file is not open, and the call is
+// answered store_unavailable and runs nothing.
 func Answers(file func(row string) (*sqlitestore.DB, error)) httpwire.IdempotencyStore {
 	return answers{file}
 }

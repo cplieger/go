@@ -145,13 +145,24 @@ func TestAKilledProgram(t *testing.T) {
 			if err := <-lost; err == nil {
 				t.Error("the first sending got a whole answer, want none")
 			}
+			notes := func() (n int) {
+				t.Helper()
+				a := appIn(t, dir, sqlitestore.Open)
+				n = count(t, a.db(t), "select count(*) from notes")
+				if err := a.set.Close(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			if n, want := notes(), map[bool]int{true: 0, false: 1}[when == "before the save"]; n != want {
+				t.Fatalf("%d notes when it was killed, want %d", n, want)
+			}
 			p = start(t, dir, "")
 			if st, got, err := p.add(t.Context()); err != nil || st != http.StatusOK || !strings.HasPrefix(got, `{"number":1}`) {
 				t.Errorf("sent again: %d %s, %v, want 200 and note 1", st, got, err)
 			}
 			p.kill()
-			a := appIn(t, dir, sqlitestore.Open)
-			if n := count(t, a.db(t), "select count(*) from notes"); n != 1 {
+			if n := notes(); n != 1 {
 				t.Errorf("%d notes, want 1", n)
 			}
 		})

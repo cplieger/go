@@ -60,6 +60,9 @@ func TestARepeatAfterASaveNobodyKnowsOf(t *testing.T) {
 				t.Errorf("before the files are open again: %d %s, want store_unavailable", st, got)
 			}
 			a.again(t)
+			if n, was := count(t, a.db(t), "select count(*) from notes"), stored; (n == 1) != was {
+				t.Fatalf("%d notes before the repeat, and stored is %v", n, was)
+			}
 			if st, got := a.post(t, "k", "milk"); st != http.StatusOK {
 				t.Errorf("sent again: %d %s, want 200", st, got)
 			}
@@ -77,6 +80,9 @@ func TestAFullDiskSavesNothingAndIsNotKept(t *testing.T) {
 		t.Errorf("on a full disk: %d %s, want store_full", st, got)
 	}
 	undo()
+	if n := count(t, a.db(t), "select (select count(*) from notes) + (select count(*) from storewire_answers)"); n != 0 {
+		t.Errorf("the full disk holds %d rows, want none", n)
+	}
 	if st, got := a.post(t, "k", "milk"); st != http.StatusOK {
 		t.Errorf("once there is room: %d %s, want 200", st, got)
 	}
@@ -170,7 +176,7 @@ func TestAnswersGoWhenTheirTimeIsOver(t *testing.T) {
 	}
 	soon := time.Now().Add(2 * time.Second)
 	for i := range 40 {
-		if !keep(strconv.Itoa(i), soon) {
+		if !keep(strconv.Itoa(i), soon.Add(time.Duration(i-40)*time.Millisecond)) {
 			t.Fatal("an answer went before its time")
 		}
 	}
@@ -200,19 +206,36 @@ func TestAnswersInTwoFiles(t *testing.T) {
 		}
 		return map[string]*sqlitestore.DB{"first": a, "second": b}[row], nil
 	})
-	for _, row := range []string{"first", "second"} {
-		if _, _, err := s.Confirm(t.Context(), httpwire.IdempotencyKey{Row: row, Key: "k"}, kept(time.Now().Add(time.Hour)), true); err != nil {
+	for i, row := range []string{"first", "second"} {
+		k := httpwire.IdempotencyKey{Row: row, Key: "k"}
+		if _, _, err := s.Confirm(t.Context(), k, kept(time.Now().Add(time.Hour)), true); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if x, y := count(t, a, "select count(*) from storewire_answers"), count(t, b, "select count(*) from storewire_answers"); x != 1 || y != 1 {
-		t.Errorf("%d and %d answers, want one in each file", x, y)
+		if _, found, err := s.Load(t.Context(), k); err != nil || !found {
+			t.Errorf("Load of the %s call = %v, %v", row, found, err)
+		}
+		if x, y := count(t, a, "select count(*) from storewire_answers"), count(t, b, "select count(*) from storewire_answers"); x != 1 || y != i {
+			t.Errorf("after the %s call: %d and %d answers, want 1 and %d", row, x, y, i)
+		}
 	}
 	if _, _, err := s.Load(t.Context(), httpwire.IdempotencyKey{Row: "third"}); !errors.Is(err, closed) {
 		t.Errorf("Load of a file that is not open = %v", err)
 	}
 	if _, _, err := s.Confirm(t.Context(), httpwire.IdempotencyKey{Row: "third"}, httpwire.KeptAnswer{}, true); !errors.Is(err, closed) {
 		t.Errorf("Confirm of a file that is not open = %v", err)
+	}
+}
+
+// A refusal that the call does not list is not kept, so what it did is not
+// saved either: its repeat would do it again.
+func TestAnAnswerThatIsNotKeptStopsTheSave(t *testing.T) {
+	a := newApp(t)
+	a.refusal = &httpwire.Error{Code: "note_unknown", Message: "nobody declared this"}
+	if st, got := a.post(t, "k", "milk"); st != http.StatusBadGateway || code(t, got) != "outcome_unknown" {
+		t.Errorf("%d %s, want outcome_unknown", st, got)
+	}
+	if n := count(t, a.db(t), "select count(*) from notes"); n != 0 {
+		t.Errorf("%d notes, want none", n)
 	}
 }
 

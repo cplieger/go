@@ -11,7 +11,7 @@ It connects two libraries: [sqlitestore](../sqlitestore) keeps your app's data, 
 A client that gets no answer sends its request again. httpwire knows such a repeat by its `Idempotency-Key` and gives it the first answer. For that the answer has to be saved together with what the request did.
 
 - The answer is part of your own save. Both are on the disk, or neither is.
-- A repeat gets the first answer after a restart, after a crash, and after a save of which nobody knows how it ended.
+- A repeat gets the first answer after a restart, after a crash, and after a save of which nobody knows how it ended, for as long as httpwire keeps the answers of that call.
 - Old answers go by themselves as new ones come, with no schedule.
 - Each error of the store has its answer in your API. A caller is never told "nothing was saved" when nobody knows.
 - Its tests kill a real program before the save, after it and in the middle of the answer, start it again, and count what was saved.
@@ -60,7 +60,7 @@ func (s *Notes) Add(ctx context.Context, text string) (Added, error) {
 
 Outside a request with a key `Keep` does nothing, so a job or a command of your app can call the same function.
 
-An app with several files puts `Part` into each one whose saves such calls make. The function you give to `Answers` gets the name of the call and returns its file.
+An app with several files puts `Part` into each one whose saves such calls make. The function you give to `Answers` gets the name of the call and returns its file at once, or an error while the file is not open.
 
 ## API
 
@@ -90,7 +90,9 @@ The kept answers are in your app's backups. If you restore a backup, a request f
 
 ## Unsupported by design
 
-storewire opens no file, runs no save of its own beside the kept answers, and has no page. It keeps no answer that holds a secret: httpwire refuses such a call under a key.
+storewire opens no file, runs no save of its own beside the kept answers, and has no page.
+
+A kept answer is readable in the file and in its backups. httpwire refuses a key on a call that is marked `ShownOnce`, but it cannot see a secret in an ordinary field. Answer with numbers and states there, never with a secret.
 
 ## Disclaimer
 

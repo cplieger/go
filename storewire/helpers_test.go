@@ -50,6 +50,8 @@ type app struct {
 	dir string
 	// first runs before the save of a note.
 	first func()
+	// refusal is what the call answers after its save, nil for the note.
+	refusal error
 }
 
 func config(dir string) sqlitestore.Config {
@@ -107,7 +109,7 @@ func (a *app) add(ctx context.Context, c httpwire.Call[none, none, note, none]) 
 		if err := tx.QueryRowContext(ctx, "insert into notes(body) values(?) returning number", string(c.Body.Text)).Scan(&m.Number); err != nil {
 			return err
 		}
-		return storewire.Keep(ctx, tx, m, nil)
+		return storewire.Keep(ctx, tx, m, a.refusal)
 	})
 	return m, err
 }
