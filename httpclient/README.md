@@ -120,7 +120,7 @@ net/http also gives each hop a `Referer` header holding the previous URL, path a
 
 In its log lines and error messages, `GetBytes` renders a URL as its scheme and host alone, and `WithLabel` names the call. It reduces transport errors to their cause, so their text carries no raw URL.
 
-[Redirects, TLS and redaction](docs/security-model.md) covers each policy option, the pinned-CA transport and the order to redact in.
+[Redirects, TLS and redaction](docs/security-model.md) covers each policy option, the pinned-CA transport and what an error's text can hold.
 
 ## Outbound proxy
 

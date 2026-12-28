@@ -1,6 +1,6 @@
 // Package httpclient is a resilient outbound-HTTP toolkit: transient-error
 // classification, retries over one jittered exponential backoff loop,
-// Retry-After parsing, status mapping, secret redaction, body helpers,
+// Retry-After parsing, status mapping, errors safe to log, body helpers,
 // custom-CA TLS transports with their CA-file read, and redirect
 // allowlists. They live together because they compose into one
 // [net/http.Client]. The revalidation cache that composes with them is the
@@ -41,7 +41,7 @@
 // [LogSafeError] keeps a URL and every word of an error from outside out of what
 // you log, and [GetBytes] never logs or returns a raw URL. A text of the server's,
 // such as the body of an error, can quote the key you sent: take it out with
-// github.com/cplieger/go/textsafe, whose functions take your secrets.
+// github.com/cplieger/go/textsafe/v2, whose functions take your secrets.
 //
 // The README groups the API by task and pkg.go.dev lists every identifier.
 // docs/retries.md, docs/timeouts.md, docs/responses.md and

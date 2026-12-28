@@ -282,14 +282,13 @@ func BenchmarkIsTransient_Permanent(b *testing.B) {
 // to 1 and reads process-wide allocation counters, so a concurrent sibling's
 // allocations would land in this measurement.
 
-// boolSink, durSink, strSink and errSink absorb the result of every measured
+// boolSink, durSink and errSink absorb the result of every measured
 // call. AllocsPerRun's closure returns nothing, so without a store to a
 // package-level variable the compiler is free to elide a pure call and leave the
 // test measuring an empty loop.
 var (
 	boolSink bool
 	durSink  time.Duration
-	strSink  string
 	errSink  error
 )
 

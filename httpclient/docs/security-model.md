@@ -196,7 +196,7 @@ The URL reduction strips an envelope httpclient added, so it cannot clean text t
 
 ## A secret in a text of the server's
 
-`LogSafeError` keeps no word that an error's own type wrote, so no key of yours can be in its text. A text you read yourself, such as the body of an error, can quote the key you sent. Hand it to [textsafe](https://github.com/cplieger/go/tree/main/textsafe), whose functions clean a text, cap it and take the secrets you name out of it in one step:
+`LogSafeError` keeps no word that an error's own type wrote, so no key of yours can be in its text. A text you read yourself, such as the body of an error, can quote the key you sent. Hand it to [textsafe](https://github.com/cplieger/go/tree/main/textsafe) version 2 (`github.com/cplieger/go/textsafe/v2`), whose functions clean a text, cap it and take the secrets you name out of it in one step:
 
 ```go
 reason := textsafe.SanitizeSingleLineBounded(string(body), 300, apiKey)
