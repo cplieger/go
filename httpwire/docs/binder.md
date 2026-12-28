@@ -282,7 +282,7 @@ return found.Answer() // the check
 - **The rule asks nobody.** It gets what it needs, and a check stays quick. Whether another service answers is a call of its own.
 - `Close` closes one value of a field, or one entry of a list. Where it was sent, the field is refused with the same code. Close only what this caller could choose from, because the answer names it. A value that the field cannot have, such as a text for a number, fails the request, and so does one that would name a secret.
 - `Refuse` refuses what stands in a field, `RefuseRange` does so for a value outside of a limit and says the limit, and `Warn` stops nobody. The codes of `Close` and `Refuse` are codes of the row, those of `Warn` stand in the row's `Warns`.
-- A field is named as a refused save names it, such as `sites[2].address`. What a rule says of an entry of a map is answered at the map, because the key is the sender's own text. Only where the app knows the keys, as numbers or by a `Values` method, the entry keeps its name (`limits[cpu]`). Take a list where each row of a form needs an answer of its own. A finding below a value of any form (`any`) is answered at that value.
+- A field is named as a refused save names it, such as `sites[2].address`. What a rule says of an entry of a map is answered at the map, because the key is the sender's own text. Only where the app knows the keys, as numbers or by a `Values` method, the entry keeps its name (`limits[cpu]`). Take a list where each row of a form needs an answer of its own. A key that a type of yours reads, such as `pt-BR`, is named where the types refuse the entry, and not by a rule. A finding inside raw JSON (`json.RawMessage`) is answered at that member, but where the case of a union says what stands in it.
 - An adapter brings a check with its row: the adapter's `Bindings` hold the `BindCheck` too.
 
 ### What was wrong before a rule came
@@ -291,7 +291,7 @@ A rule that is new after an update must not stop a person from changing somethin
 
 A finding that names nothing always stands. `full_rights_need_a_list` above names nothing on purpose: a machine that may reach everything must not get full rights, whoever chose that before. So a word that is forgotten asks a person to repair something first, and lets nothing dangerous pass. `httpwiretest.Rule` finds a finding that rests on more than it names.
 
-- A list or a map counts as one value, and so does a value of any form (`any`). Whoever adds an entry or moves one has changed the list. A list whose order does not count (`Set`) is refused as a whole, because httpwire sorts it.
+- A list or a map counts as one value, and so does raw JSON. Whoever adds an entry or moves one has changed the list. A list whose order does not count (`Set`) is refused as a whole, because httpwire sorts it.
 - A limit that stored data may break belongs into the rule and not into the type, because the types are held before the rule runs.
 
 ### What a check answers
