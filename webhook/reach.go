@@ -26,7 +26,8 @@ type Reach struct {
 	// Only a server named here may be on this machine.
 	Servers []string
 	// Home allows any server at home: for an admin's own webhook, or a tool
-	// without people.
+	// without people. A name goes to [Config.Proxy] as it is, and the proxy
+	// decides which address it leads to.
 	Home bool
 }
 
