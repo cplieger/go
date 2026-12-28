@@ -69,6 +69,8 @@ A read inside a save of the same file is refused with `ErrNested`, because it wo
 - Live pages: `Tx.Changed`, `Tx.Numbers`, `DB.OnSaved`.
 - Backups: `DB.Backup`, `Restore`, `DB.Check`.
 - Tests: the package `storetest`.
+- Nightly backups: the package [backup](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/backup), `DB.BackupWith` and `Look`.
+- Commands: the package [storecmd](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/storecmd), `Examine` and `Reset`.
 - Settings: the package [settings](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/settings).
 - How a file is: `DB.State`, `State.Conditions`, `DB.Stopped`, `DB.Limit`, `DB.Shrink`.
 
@@ -89,6 +91,8 @@ sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows
 - [Files and errors](docs/files.md) says what lies in the folder, and what each error asks of your app and of its user.
 - [Updates](docs/updates.md) explains the steps, what an update does and the way back.
 - [Backups](docs/backups.md) explains what a backup holds, and restoring.
+- [Nightly backups](docs/nightly-backups.md) shows how your app makes them every night and by a button.
+- [Commands for the server](docs/commands.md) shows how your app gets the command `store`, for the day it does not start.
 - [Settings](docs/settings.md) shows how your app keeps its settings in the store.
 - [Testing your app](docs/testing.md) shows the package `storetest`: failing saves and reads, your queries and tables, and the last release's files.
 

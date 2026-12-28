@@ -2,6 +2,14 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A row that never runs twice takes a session and an API key
+
+A `Keyed` row may now name several cookie, header or bearer schemes in `Access.Schemes`, so a page and a program start the same job at one address. Each is a caller of its own: neither gets the other's kept answer.
+
+A kept answer and a handle of `Seal` are bound to the scheme too. One that an app kept before the update answers `idempotency_credential_changed` to a resend after it, until its window ends, and an older handle no longer opens.
+
+An app that admits keys of two issuers puts the issuer into the credential it gives `KeyPrincipal`, such as `partner:7`. The rate of a key (`WithKeyRate`) and an owner check that compares `Principal.Credential` read that text alone.
+
 ## A full or damaged store has a code of its own
 
 `store_full` (507) and `store_damaged` (503) are httpwire's own codes now, beside `store_unavailable`. All three say that the handler's first save did not happen. A `Keyed` row answers them as they are and never keeps them, so a resend under the key runs once the store is well. A row holds one when an owner of its `Owners` maps an error to it. If your app has a code for the same, map its store's error to these instead, but only where the request has surely done nothing: a save of which nobody knows how it ended stays `outcome_unknown`. `NewCatalog` refuses a code of your own with one of these names and another status.

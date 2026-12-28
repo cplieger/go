@@ -1,8 +1,11 @@
 package httpserver_test
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -322,6 +325,61 @@ func TestCrossOriginWebSocketBehindAProxyThatDropsThePort(t *testing.T) {
 				t.Errorf("served = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// A page learns nothing of a WebSocket that was refused, so the log says what did not fit,
+// and what to change where a setting can help. A refused write is in the answer.
+func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
+	line := func(t *testing.T, r *http.Request, origins ...string) map[string]string {
+		t.Helper()
+		logs := &captureHandler{}
+		hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"app.example"}, httpserver.WithHostAllowlistLogger(slog.New(logs)))
+		cfg := httpserver.CrossOriginConfig{Hosts: hosts, CredentialCookies: []string{"session"}}
+		if len(origins) > 0 {
+			cfg.Origins = func() []string { return origins }
+		}
+		serveGuarded(t, cfg, r)
+		seen := map[string]string{}
+		for _, rec := range logs.snapshot() {
+			if rec.Level != slog.LevelWarn || rec.Message != "httpserver: WebSocket not allowed" || len(seen) > 0 {
+				t.Errorf("a line %v %q, want one warning at most", rec.Level, rec.Message)
+			}
+			rec.Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
+		}
+		return seen
+	}
+	socket := func(header ...string) *http.Request {
+		return requestTo(http.MethodGet, "http://app.example/ws?k=KEY", append([]string{"Upgrade", "websocket", "Cookie", "session=s"}, header...)...)
+	}
+	const proxy, list = "let the proxy pass Host on", "list the page's address"
+	for name, c := range map[string]struct {
+		header, origins []string
+		reason          string
+		proxy, list     bool
+	}{
+		"another port":                      {header: []string{"Origin", "https://app.example:8443"}, reason: "the page has another port", proxy: true},
+		"another port, and there is a list": {header: []string{"Origin", "https://app.example:8443"}, origins: []string{"https://b.example"}, reason: "the page has another port", proxy: true, list: true},
+		"another host":                      {header: []string{"Origin", "https://KEY.example"}, reason: "the page has another host name", proxy: true},
+		"the list has another port":         {header: []string{"Origin", "https://app.example"}, origins: []string{"https://app.example:8443"}, reason: "the page's scheme or port is not the one expected", proxy: true, list: true},
+		"the browser says another site":     {header: []string{"Origin", "https://app.example", "Sec-Fetch-Site", "KEY"}, reason: "the browser says that the page is not the app's"},
+		"a program with the cookie":         {reason: "no Origin and no key"},
+		"an address with a password":        {header: []string{"Origin", "https://me:KEY@app.example"}, reason: "the Origin cannot be read"},
+		"two origins":                       {header: []string{"Origin", "https://app.example", "Origin", "https://KEY.example"}, reason: "the Origin cannot be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := line(t, socket(c.header...), c.origins...)
+			if got["reason"] != c.reason || got["host"] != "app.example" || strings.Contains(got["fix"], proxy) != c.proxy ||
+				strings.Contains(got["fix"], list) != c.list || strings.Contains(fmt.Sprint(got), "KEY") {
+				t.Errorf("the line holds %v, want the reason %q", got, c.reason)
+			}
+		})
+	}
+	if got := line(t, socket("Origin", "https://app.example")); len(got) != 0 {
+		t.Errorf("a WebSocket that is served logs %v", got)
+	}
+	if got := line(t, requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://evil.example")); len(got) != 0 {
+		t.Errorf("a refused write logs %v", got)
 	}
 }
 

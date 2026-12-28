@@ -442,6 +442,33 @@ func paths(bad errcode.FieldErrors) string {
 	return strings.Join(all, ", ")
 }
 
+// give returns what an exported file gets: the values as this version reads them, without
+// a field it no longer has, and the names of the secrets there are.
+func (s *Section[T]) give(ctx context.Context, q sqlitestore.Queryer) (body []byte, had []string, err error) {
+	r, err := s.stored(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	have, err := s.states(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range s.Secrets {
+		if have[x.Name] != NotSet {
+			had = append(had, x.Name)
+		}
+	}
+	if r.isNew {
+		return nil, had, nil
+	}
+	v, _, err := s.decode(r.body)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err = json.Marshal(v)
+	return body, had, err
+}
+
 // taken is what an import did with a section.
 type taken struct {
 	unknown        int
@@ -456,15 +483,6 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	if err != nil {
 		return t, err
 	}
-	if bad = append(bad, s.check(v).fields()...); len(bad) > 0 {
-		for i := range bad {
-			bad[i].Path = Join(s.Name, bad[i].Path)
-		}
-		return t, bad
-	}
-	if t.unknown, err = unknownFields[T](body); err != nil {
-		return t, err
-	}
 	r, err := s.stored(ctx, tx)
 	if err != nil {
 		return t, err
@@ -475,6 +493,17 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	}
 	diff, err := s.differences(old.Value, v)
 	if err != nil {
+		return t, err
+	}
+	// As with a Set, what was wrong before and is not touched keeps nobody.
+	bad = slices.DeleteFunc(bad, func(f errcode.Field) bool { return slices.Contains(old.lost, f.Path) })
+	if bad = append(bad, s.refused(v, old, diff)...); len(bad) > 0 {
+		for i := range bad {
+			bad[i].Path = Join(s.Name, bad[i].Path)
+		}
+		return t, bad
+	}
+	if t.unknown, err = unknownFields[T](body); err != nil {
 		return t, err
 	}
 	todo, again, err := s.missing(r.body, string(body), old.Secrets, had)

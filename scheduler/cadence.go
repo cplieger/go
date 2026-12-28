@@ -2,19 +2,17 @@ package scheduler
 
 import "time"
 
-// Cadence is how one scheduled scope is timed: Scheduled on an interval, Daily
-// at a wall-clock time, or TriggerOnly, whose jobs come only from requests.
-// The zero value is TriggerOnly. Two cadences built from the same calls are
-// equal (==); a Daily one compares its location by pointer.
+// Cadence is how a loop is timed: Scheduled on an interval, or Daily at a
+// wall-clock time. The zero value has no run. Two cadences built from the same
+// calls are equal (==); a Daily one compares its location by pointer.
 type Cadence struct {
 	loc    *time.Location // nil unless Daily
 	every  time.Duration
-	retry  time.Duration
 	minute int // Daily's minute of the day in loc, 0 to 1439
 }
 
 // Scheduled is a job every interval, an interval under 1 second raised to it.
-// The executor jitters each wake ±10 %, and RunLoop by LoopOptions.Jitter.
+// RunLoop spreads it by LoopOptions.Jitter.
 func Scheduled(every time.Duration) Cadence {
 	return Cadence{every: max(every, time.Second)}
 }
@@ -23,10 +21,9 @@ func Scheduled(every time.Duration) Cadence {
 // UTC), never jittered: a run that waited or ran long does not move the next.
 // A time in a spring daylight-saving gap runs at the first instant after it,
 // and one in an autumn repeat runs once, at the first. An hour or minute out
-// of range normalises as time.Date does. == compares loc by pointer, so reuse
-// one *time.Location per zone: Schedule with a separately loaded copy counts
-// as a cadence change. time.LoadLocation answers a new pointer on each call,
-// except for "", "UTC" and "Local".
+// of range normalises as time.Date does. == compares loc by pointer, and
+// time.LoadLocation answers a new pointer on each call, except for "", "UTC"
+// and "Local".
 func Daily(hour, minute int, loc *time.Location) Cadence {
 	if loc == nil {
 		loc = time.UTC
@@ -38,77 +35,21 @@ func Daily(hour, minute int, loc *time.Location) Cadence {
 	return Cadence{loc: loc, every: 24 * time.Hour, minute: m}
 }
 
-// Retry sets how long after a moving end whose work was not done (failed or
-// skipped) the next wake comes, instead of the interval. d is raised to 1
-// second and capped at the interval (24 hours for Daily); the last call wins.
-// A TriggerOnly cadence ignores it. Retry moves only the next wake, never the
-// scope's deadline, and a Daily retry never comes after the next due instant.
-func (c Cadence) Retry(d time.Duration) Cadence {
-	if c.every == 0 {
-		return c
-	}
-	c.retry = min(max(d, time.Second), c.every)
-	return c
-}
-
-// TriggerOnly is the cadence with no timer and no deadline.
-func TriggerOnly() Cadence {
-	return Cadence{}
-}
-
-// Every reports the interval, and false for TriggerOnly. For Daily it answers
+// Every reports the interval, and false for the zero Cadence. For Daily it answers
 // 24 hours, the nominal period: Daily's instants are the wall-clock time, not
 // that interval from the end.
 func (c Cadence) Every() (time.Duration, bool) {
 	return c.every, c.every > 0
 }
 
-// wait is how long after an end the next wake comes on an interval cadence:
-// Retry's d when the work was not done and Retry is set, else the interval; 0
-// for TriggerOnly.
-func (c Cadence) wait(done bool) time.Duration {
-	if !done && c.retry > 0 {
-		return c.retry
-	}
-	return c.every
-}
-
-// Next is the instant of the next wake after from, an end or a base. done
-// reports whether the end's work was done; pass true for a base. On an
-// interval it is from plus the wait, Retry's after a not-done end where set,
-// else the interval, spread by JitteredDelay's fraction jitter. On Daily it
-// is the first due instant strictly after from, or from plus Retry when that
-// comes first after a not-done end, never jittered. A TriggerOnly cadence has
-// no wake and answers from, so check Every first.
-func (c Cadence) Next(from time.Time, done bool, jitter float64) time.Time {
+// next is the instant of the next run after from: on an interval from plus the interval,
+// spread by JitteredDelay's fraction jitter, and on Daily the first due instant strictly
+// after from, never jittered.
+func (c Cadence) next(from time.Time, jitter float64) time.Time {
 	if c.loc == nil {
-		return from.Add(JitteredDelay(c.wait(done), jitter))
+		return from.Add(JitteredDelay(c.every, jitter))
 	}
-	due := c.dueAfter(from)
-	if !done && c.retry > 0 {
-		if r := from.Add(c.retry); r.Before(due) {
-			return r
-		}
-	}
-	return due
-}
-
-// Anchor is the instant a deadline counts from for an end or base at at: at
-// itself, or for Daily the most recent due instant at or before it. Retry
-// never moves it.
-func (c Cadence) Anchor(at time.Time) time.Time {
-	if c.loc == nil {
-		return at
-	}
-	// The search starts two days ahead: real zone offsets differ by well
-	// under 48 hours, so a clock that rolls back across midnight leaves at's
-	// local date at most two days behind a date whose instant is due.
-	day := at.In(c.loc)
-	due := c.dueOn(day.Year(), day.Month(), day.Day()+2)
-	for i := 1; due.After(at); i++ {
-		due = c.dueOn(day.Year(), day.Month(), day.Day()+2-i)
-	}
-	return due
+	return c.dueAfter(from)
 }
 
 // dueAfter is Daily's first due instant strictly after at.

@@ -100,6 +100,9 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 		if text := err.Error(); strings.Contains(text, "secret") || strings.HasSuffix(text, ": ") {
 			t.Errorf("ParseBaseURL(%q) says %q, want what to change without the address", in, text)
 		}
+		if advice := refused.Advice(); advice == "" || strings.Contains(advice, "httpclient") || !strings.HasSuffix(err.Error(), ": "+advice) {
+			t.Errorf("ParseBaseURL(%q) advises %q, want the end of its text alone", in, advice)
+		}
 	}
 }
 
