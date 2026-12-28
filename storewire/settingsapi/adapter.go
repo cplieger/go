@@ -89,7 +89,7 @@ func (s *Set) add(a *httpwire.Adapter) error {
 			s.sections = append(s.sections, p.section)
 		}
 	}
-	errs = append(errs, s.rights())
+	errs = append(errs, s.rights(), s.complete())
 	for _, p := range parts {
 		if p.fits != nil {
 			errs = append(errs, p.fits())
@@ -99,6 +99,25 @@ func (s *Set) add(a *httpwire.Adapter) error {
 		a.Endpoints, a.Bindings = append(a.Endpoints, p.endpoints...), append(a.Bindings, p.bindings...)
 	}
 	a.Areas = append(a.Areas, httpwire.Area{Name: s.Name, Description: "The settings of the app: each section by itself, their history, and all of them as one file."})
+	return errors.Join(errs...)
+}
+
+// complete refuses a section without a row and a row without its section. The
+// file of the settings holds every section: one that has no row would go out and
+// come in with no right and no rule in front of it.
+func (s *Set) complete() error {
+	names := s.Settings.Names()
+	var errs []error
+	for _, n := range names {
+		if s.section(n) == nil {
+			errs = append(errs, fmt.Errorf("the section %q has no row; one that is saved by calls of the app's own belongs in settings of its own", n))
+		}
+	}
+	for _, p := range s.sections {
+		if !slices.Contains(names, p.name) {
+			errs = append(errs, fmt.Errorf("the row %q has no section in Settings", p.name))
+		}
+	}
 	return errors.Join(errs...)
 }
 

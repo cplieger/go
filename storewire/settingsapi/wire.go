@@ -3,6 +3,7 @@ package settingsapi
 import (
 	"context"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/errcode"
@@ -25,7 +26,8 @@ type View[T any] struct {
 	// Offered is what a backup or a file says of a section that belongs to this
 	// installation. It has no effect until a person saves it.
 	Offered *T `json:"offered,omitempty"`
-	// Invalid is what this version no longer takes of what is stored.
+	// Invalid is what this version no longer takes of what is stored. It has to be
+	// put right with the next save where it is the field's type that refuses it.
 	Invalid []Fault `json:"invalid,omitempty"`
 }
 
@@ -77,14 +79,27 @@ func ViewOf[T any](st settings.Stored[T]) View[T] { //nolint:gocritic // the sto
 	for name, state := range st.Secrets {
 		v.Secrets[name] = SecretState(state)
 	}
-	for _, f := range st.Invalid {
-		x := Fault{Path: settings.Join(valueMember, f.Path), Code: f.Code}
+	for _, f := range invalid(st.Value, st.Invalid) {
+		x := Fault{Path: inValue(isForm(reflect.TypeFor[T]()), f.Path), Code: f.Code}
 		if f.Range != nil {
 			x.Range = &httpwire.EnvelopeRange{Min: f.Range.Min, Max: f.Range.Max, Of: f.Range.Of}
 		}
 		v.Invalid = append(v.Invalid, x)
 	}
 	return v
+}
+
+// invalid is found, what the store holds against v, and what v's types do, which
+// the store does not ask.
+func invalid[T any](v T, found errcode.FieldErrors) errcode.FieldErrors {
+	all := slices.Clone(found)
+	refused, _ := httpwire.FieldsRefused(v) // it is written as JSON in the answer too, which says what is wrong
+	for _, f := range refused {
+		if !slices.ContainsFunc(all, func(o errcode.Field) bool { return o.Path == f.Path }) {
+			all = append(all, f)
+		}
+	}
+	return all
 }
 
 func savedOf(at time.Time, by string) *Saved {

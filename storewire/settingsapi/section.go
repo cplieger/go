@@ -40,7 +40,8 @@ type Section[T, S any] struct {
 	// ReadRight and SaveRight are the rights this section asks for in place of
 	// the set's, as [httpwire.Access.Scope] names them. The set then needs May.
 	ReadRight, SaveRight string
-	// Codes are what Rule and Saved answer with, those of a field among them.
+	// Codes are what the section's own Check, Rule and Saved answer with, those of
+	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
 	// Warns are the codes Rule warns with.
 	Warns []errcode.Code
@@ -224,9 +225,15 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 	if err != nil {
 		return err
 	}
+	refused, err := httpwire.FieldsRefused(st.Value)
+	if err != nil {
+		return err
+	}
 	body := Save[T, S]{Value: st.Value}
 	f, err := s.judge(ctx, body, &old, st.Secrets, func(f *Findings) error {
 		f.quiet = true
+		// The file was held to no type before. What stood here already is not its doing.
+		f.store(slices.DeleteFunc(refused, func(x errcode.Field) bool { return !touched(x.Path, changed) }))
 		return s.rule(ctx, tx, f, &old, st.Value)
 	})
 	if err != nil {
@@ -249,7 +256,7 @@ func (s *Section[T, S]) judge(ctx context.Context, body Save[T, S], old *setting
 	}
 	var err error
 	of := httpwire.FindingsOf(ctx, stored, body, func(of *httpwire.Findings, _ Save[T, S]) {
-		f := &Findings{of: of, secrets: secrets}
+		f := &Findings{of: of, secrets: secrets, form: isForm(reflect.TypeFor[T]())}
 		f.cleared(body.Clear, sentSecrets(body.Secrets))
 		err = say(f)
 	})
@@ -337,6 +344,15 @@ func memberName(f reflect.StructField) string {
 		return f.Name
 	}
 	return name
+}
+
+// touched reports whether path stands in one of changed, or one of them in it.
+func touched(path string, changed []string) bool {
+	in := func(at, outer string) bool {
+		rest, ok := strings.CutPrefix(at, outer)
+		return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
+	}
+	return slices.ContainsFunc(changed, func(c string) bool { return in(path, c) || in(c, path) })
 }
 
 func cutSecret(path string) (name string, is bool) { return strings.CutPrefix(path, secretsMember+".") }

@@ -34,13 +34,15 @@ adapter, err := settingsapi.Adapter(settingsapi.Set{
 	Read: readAccess, Save: saveAccess,
 	Who:  func(ctx context.Context) string { return account.Name(ctx) },
 	Rows: []settingsapi.Row{
-		&settingsapi.Section[Mail, MailSecrets]{Section: mail, Title: "Mail"},
+		&settingsapi.Section[Mail, MailSecrets]{Section: mail, Title: "Mail", Codes: []errcode.Code{"mail_no_password"}},
 		&settingsapi.Section[Scan, settingsapi.NoSecrets]{Section: scan, Title: "Scan"},
 	},
 })
 ```
 
 List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` with `wiregen.StringEnum`, so that your document names its three words.
+
+Each section of `settings.New` needs a row, and `Adapter` refuses a set where one has none: the file of the settings holds every section, so it would bring one in with no right and no rule in front of it. A section that your app saves in its own way belongs in settings of its own.
 
 Every field of a section is sent with each save, so leave `omitempty` out. A field that is sent as empty is empty then.
 
@@ -80,7 +82,7 @@ A section looks like this, and a save sends the same `value`:
 - **A repeat** after a broken connection is known. It saves nothing and answers the section as it is now.
 - **`offered`** is what a backup or a file says of a section that belongs to this installation, such as its address. It has no effect until a person saves it.
 - **`invalid`** names what a newer version no longer takes of what is stored.
-- **A field that is refused** begins with `value` or `secrets`, in the save as in the check.
+- **A field that is refused** begins with `value` or `secrets`, in the save as in the check, or with `clear` for a name in that list.
 
 ## Rules that need more than the section
 
@@ -95,9 +97,11 @@ Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, 
 },
 ```
 
+The codes you refuse with, here `mail_no_password`, stand in the `Codes` of the row and in the catalog of your table, and those you warn with in `Warns`. That goes for the section's own `Check` too. A code that is missing there fails the call with `internal_error`, and the log says which row it was.
+
 It runs in the save, in the check and in an import, so all three say the same. It reads and changes nothing. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
 
-The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else.
+The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else. A limit in a type, such as `Range`, has no such mercy: a stored value that is outside of it has to be put right with the next save. Refuse with `RefuseRange` where stored values may break the limit.
 
 `Saved` writes what has to be saved in the same step, and gets the fields that are new. Its error takes the whole save back. What has to happen afterwards, such as starting a source anew, hears of it by `DB.OnSaved` with the name `settings.mail`.
 
@@ -111,14 +115,14 @@ Settings that ask for more than a right, such as a fresh sign-in, belong in a se
 
 ## A file of settings
 
-The file has every section and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
+The file has every section that somebody has saved, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
 
-An import replaces what is there and asks for no tag. It is held to the same rules as a save, and a field that is refused is named by its section, such as `mail.port`. The answer says which sections were taken, which belong to this installation and were kept, and which secrets a person has to type.
+An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type.
 
 ## Calls of your own
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
-- **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing.
+- **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing. Its error can be an `errcode.FieldErrors`, whose paths stand inside the section: answer `invalid_body` with `value.` in front of each.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

@@ -1,7 +1,9 @@
 package settingsapi
 
 import (
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -23,12 +25,35 @@ type Findings struct {
 	secrets map[string]settings.SecretState
 	// quiet drops the warnings: an import has nobody who reads them.
 	quiet bool
+	// form is set where the values are a map[string]any, whose outermost keys the
+	// store calls fields.
+	form bool
 }
 
-func inValue(paths []string) []string {
+// inValue is path, a field of a section as the store names it, in the body of a
+// call.
+func inValue(form bool, path string) string {
+	if !form || path == "" || path[0] == '[' {
+		return settings.Join(valueMember, path)
+	}
+	name, rest := path, ""
+	if i := strings.IndexAny(path, ".["); i >= 0 {
+		name, rest = path[:i], path[i:]
+	}
+	return valueMember + "[" + name + "]" + rest
+}
+
+// isForm reports whether t is a form that is only known while the app runs.
+func isForm(t reflect.Type) bool {
+	return t.Kind() == reflect.Map && t.Elem().Kind() == reflect.Interface
+}
+
+func (f *Findings) at(path string) string { return inValue(f.form, path) }
+
+func (f *Findings) all(paths []string) []string {
 	out := make([]string, len(paths))
 	for i, p := range paths {
-		out[i] = settings.Join(valueMember, p)
+		out[i] = f.at(p)
 	}
 	return out
 }
@@ -37,18 +62,18 @@ func inValue(paths []string) []string {
 // rests on, path itself among them where it does: when none of them has changed
 // it was there before, and it only warns. One that names nothing always stands.
 func (f *Findings) Refuse(path string, code errcode.Code, restsOn ...string) {
-	f.of.Refuse(settings.Join(valueMember, path), code, inValue(restsOn)...)
+	f.of.Refuse(f.at(path), code, f.all(restsOn)...)
 }
 
 // RefuseRange refuses what stands at path for being outside of limit.
 func (f *Findings) RefuseRange(path string, limit errcode.Range, restsOn ...string) {
-	f.of.RefuseRange(settings.Join(valueMember, path), limit, inValue(restsOn)...)
+	f.of.RefuseRange(f.at(path), limit, f.all(restsOn)...)
 }
 
 // Close closes value at path, or of the entries where path is a list, so that
 // nobody chooses it. Where it was sent it is refused.
 func (f *Findings) Close(path string, value any, code errcode.Code, restsOn ...string) {
-	f.of.Close(settings.Join(valueMember, path), value, code, inValue(restsOn)...)
+	f.of.Close(f.at(path), value, code, f.all(restsOn)...)
 }
 
 // Warn warns of something that stops no save. code is one of the section's
@@ -67,14 +92,14 @@ func (f *Findings) Secret(name string) settings.SecretState { return f.secrets[n
 // the secret itself counts as well.
 func (f *Findings) RefuseSecret(name string, code errcode.Code, restsOn ...string) {
 	at := secretsMember + "." + name
-	f.of.Refuse(at, code, append(inValue(restsOn), at, clearMember)...)
+	f.of.Refuse(at, code, append(f.all(restsOn), at, clearMember)...)
 }
 
 // store takes over what the section's own Check, or the store itself, says of a
 // save. It has judged already what was there before.
 func (f *Findings) store(bad errcode.FieldErrors) {
 	for _, x := range bad {
-		at := settings.Join(valueMember, x.Path)
+		at := f.at(x.Path)
 		if name, is := cutSecret(x.Path); is && f.has(name) {
 			at = x.Path
 		}

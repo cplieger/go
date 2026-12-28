@@ -76,6 +76,9 @@ type Imported struct {
 	// Kept belong to this installation and stay as they were. The values of the
 	// file are offered.
 	Kept []string `json:"kept"`
+	// Absent are sections that the file does not hold, since nobody had saved them
+	// where it was written. They stay as they are.
+	Absent []string `json:"absent"`
 	// SecretsMissing are the secrets that a person has to type, such as
 	// mail.password.
 	SecretsMissing []string `json:"secrets_missing"`
@@ -202,8 +205,11 @@ func (s *Set) changes(ctx context.Context, c httpwire.Call[httpwire.None, Change
 			return out, err
 		}
 	}
-	if start > 0 && end > start {
+	switch {
+	case start > 0 && end > start:
 		out.PrevCursor, err = c.SealPrev([]byte(out.Items[0].ID))
+	case start > 0: // the history has let all older lines go in the meantime
+		out.PrevCursor, err = c.SealPrev([]byte("0"))
 	}
 	return out, err
 }
@@ -253,7 +259,7 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 }
 
 func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
-	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, SecretsMissing: []string{}}
+	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
 	if err := s.hasAll(ctx, s.saveAll); err != nil {
 		return out, err
 	}
@@ -271,6 +277,11 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
 	}
 	out.Sections, out.Kept, out.SecretsMissing = append(out.Sections, rep.Sections...), append(out.Kept, rep.Kept...), append(out.SecretsMissing, rep.Again...)
 	maps.Copy(out.Changed, rep.Changed)
+	for _, p := range s.sections {
+		if !slices.Contains(rep.Sections, p.name) && !slices.Contains(rep.Kept, p.name) {
+			out.Absent = append(out.Absent, p.name)
+		}
+	}
 	for name, n := range rep.Unknown {
 		out.Unknown[name] = Count(n)
 	}
