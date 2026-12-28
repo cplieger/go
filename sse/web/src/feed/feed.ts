@@ -66,7 +66,9 @@ interface Sub {
   read: Read | null;
   /** An other-epoch read was read again at once since the source's last listening frame. */
   otherEpochStaled: boolean;
-  /** Consecutive reads that gave no usable position; one that gives it resets the count. */
+  /** A full read a catch-up called for has not come back up to date: the next waits on the curve. */
+  behind: boolean;
+  /** Consecutive reads that gave no position, or one from before a frame; any other resets it. */
   failures: number;
   /** The backoff wait before the next of them. */
   wait: ReturnType<typeof setTimeout> | null;
@@ -97,7 +99,7 @@ interface Src {
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: Flight | null;
   again: boolean;
-  /** Consecutive catch-ups that brought no list up to its floor; one that does resets it. */
+  /** Consecutive catch-ups that failed as `retry` or answered from before a frame. */
   retries: number;
   /** The backoff wait after such a catch-up: none of the source's goes out during it. */
   retryWait: ReturnType<typeof setTimeout> | null;
@@ -329,14 +331,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     return src.floors.get(kind) ?? 0;
   }
 
-  /** Marks the subscription when it is below its floor, and answers whether it is not. */
-  function compare(sub: Sub, wm: Watermark): boolean {
-    if (wm.rev < floorOf(sub.src, sub.kind)) {
+  function compare(sub: Sub, wm: Watermark): void {
+    if (wm.rev >= floorOf(sub.src, sub.kind)) {
+      sub.marked = false;
+    } else {
       mark(sub);
-      return false;
     }
-    sub.marked = false;
-    return true;
   }
 
   // Rule 1. A position before the source's first listening frame waits for that frame.
@@ -347,14 +347,33 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       otherEpoch(sub);
       return;
     }
-    if (!src.logged && from?.epoch === wm.epoch && wm.rev < from.rev) {
+    const late = from?.epoch === wm.epoch && wm.rev < from.rev;
+    if (late && !src.logged) {
       // The server answered from before a frame it had sent, so reading at once may give the same.
       waitToRead(sub);
       return;
     }
+    if (!late) {
+      upToDate(sub);
+    }
+    if (src.epoch !== null) {
+      compare(sub, wm);
+    }
+  }
+
+  function upToDate(sub: Sub): void {
     sub.failures = 0;
-    if (src.epoch !== null && compare(sub, wm)) {
-      src.retries = 0;
+    sub.behind = false;
+  }
+
+  // The full read a catch-up calls for: at once, or on the curve when the last one it called for
+  // did not come back up to date.
+  function readFor(sub: Sub): void {
+    if (sub.behind) {
+      waitToRead(sub);
+    } else {
+      sub.behind = true;
+      stale(sub);
     }
   }
 
@@ -586,10 +605,11 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         // Rule 5: an answer on another epoch cannot be placed in the request's numbering, so it is
         // one of the server that restored the source, and each list reads in full.
         const moved = r.ok && fault === null;
+        src.retries = 0;
         eachHeld(flight, (s) => {
           s.otherEpochStaled ||= moved;
+          readFor(s);
         });
-        readInFull(src, flight);
       } else {
         waitToAsk(src);
         eachHeld(flight, (s) => {
@@ -609,25 +629,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }, backoff(src.retries));
   }
 
-  // At once the first time, and on the curve when the reads before brought no list to its floor.
-  function readInFull(src: Src, flight: Flight): void {
-    if (src.retries === 0) {
-      src.retries = 1;
-      eachHeld(flight, stale);
-      return;
-    }
-    waitToAsk(src);
-    eachHeld(flight, (s) => {
-      s.due = true;
-    });
-  }
-
   // Rule 5, for an answer on the request's epoch.
   function applyAnswer(flight: Flight, a: ChangesAnswer<R>): void {
     if (a.full) {
       eachHeld(flight, (s) => {
         if (!newer(s, a.rev)) {
-          stale(s);
+          readFor(s);
         }
       });
       return;
@@ -648,7 +655,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       } catch (e: unknown) {
         reportError(e);
         if (!s.stopped && s.read === null) {
-          stale(s);
+          readFor(s);
         }
       }
     });
@@ -679,7 +686,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       return;
     }
     if (signal || sink.upsert === undefined || (keys.length > 0 && sink.remove === undefined)) {
-      stale(s);
+      readFor(s);
       return;
     }
     const wm = s.watermark;
@@ -693,6 +700,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
     if (untouched()) {
       s.watermark = { epoch, rev };
+      upToDate(s);
       compare(s, s.watermark);
     }
   }
@@ -947,6 +955,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         due: false,
         read: null,
         otherEpochStaled: false,
+        behind: false,
         failures: 0,
         wait: null,
         stopped: false,

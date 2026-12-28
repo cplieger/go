@@ -80,7 +80,8 @@ export interface FeedStream {
   readonly type?: WorkerType;
   /**
    * Receives the tab's lifecycle records, from the shared stream or the tab's own: `state` for a
-   * connection status, `auth_lost` for a credential the server no longer takes.
+   * connection status, with `tab_attached` for the one a tab finds when it joins a running stream,
+   * and `auth_lost` for a credential the server no longer takes.
    */
   readonly onLifecycle?: (ev: LifecycleEvent) => void;
 }

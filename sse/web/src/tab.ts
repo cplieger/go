@@ -596,12 +596,15 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
     }
     switch (input) {
       case "visible":
+        if (link === null) {
+          // A page restored while hidden heard no pageshow.
+          spawnAndAttach(true);
+          return;
+        }
         post({ type: "visibility", ev: "visible" });
         post({ type: "ping", seq: ++pingSeq });
-        if (link !== null) {
-          lastPortMessageAt = now();
-          armWatchdog();
-        }
+        lastPortMessageAt = now();
+        armWatchdog();
         return;
       case "hidden":
         post({ type: "visibility", ev: "hidden" });

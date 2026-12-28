@@ -657,6 +657,31 @@ describe("attachToWorker: the page lifecycle", () => {
     expect(h.latest().sent[0]).toMatchObject({ type: "attach", hadWorker: true });
   });
 
+  it("spawns a replacement when a page restored while hidden becomes visible, and only one", async () => {
+    const vis = visibilityControl();
+    const h = harness({ supported: true, visibility: vis.manager });
+    vis.fire("hidden");
+    vis.fire("pagehide");
+    // The page is still hidden, so its pageshow is not handed on.
+    vis.fire("pageshow");
+    expect(h.workers).toHaveLength(1);
+    vis.fire("visible");
+    expect(h.workers).toHaveLength(2);
+    vis.fire("pageshow");
+    await waitFor("attach", () => h.latest().sent.length > 0);
+    expect(h.latest().sent[0]).toMatchObject({ type: "attach", hadWorker: true, visible: true });
+    expect(h.workers).toHaveLength(2);
+  });
+
+  it("stays detached when the page becomes visible after a sign-out", async () => {
+    const vis = visibilityControl();
+    const h = harness({ supported: true, visibility: vis.manager });
+    h.attachment.detach("logout");
+    vis.fire("visible");
+    await tick(5);
+    expect(h.workers).toHaveLength(1);
+  });
+
   it("forwards pageshow over a live port rather than spawning again", async () => {
     const vis = visibilityControl();
     const h = harness({ supported: true, visibility: vis.manager });

@@ -9,10 +9,11 @@ This page lists, newest first, what each release of sse asks you to change. A re
 3. A `catchUp` answer is checked before a sink sees a row. One with a wrong `source`, `epoch`, `rev`, `full`, `signals`, or a list of the wrong form under `upserts` or `removed`, `null` included, is reported with `reportError`, and its lists are read in full. A server of your own answers `{}` and `[]` where it has nothing.
 4. A tab that slept until the shared worker gave its line up gets the current floors, the state of the stream and a missed `auth_lost` record when it wakes. Before, it could keep a deleted row, or show a connection that had ended.
 5. `retainListening` marks its frame as lost when a `changed` frame is on another epoch than its source's. A tab that attaches then reconnects the stream once.
-6. A `catchUp` that is refused twice in a row, or that answers from before a change a frame has named, is asked again on the reconnect curve. Before, it was asked again at once, without end.
+6. A server that answers a read or a catch-up from before a change a frame has named is asked again on the reconnect curve. Before, it was asked again at once, without end.
 7. A connection that names a source under a new epoch clears its lists also after a frame that could not be read. Before, rows the person may no longer see stayed until the next read succeeded.
 8. With `deliver`, the retained frame goes only to a tab whose scope draws it.
-9. The worker host and the tab drop a port message of the wrong form. If a test posts messages by hand, give each member its type.
+9. A page that the browser restored while it was hidden joins the shared worker again when it becomes visible. Before, it could stay without a stream.
+10. The worker host and the tab drop a port message of the wrong form. If a test posts messages by hand, give each member its type.
 
 ## A feed's `listening` frame carries the version of the API as a number
 

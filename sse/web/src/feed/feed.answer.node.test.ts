@@ -238,13 +238,13 @@ describe("a round that brings no list nearer waits longer each time", () => {
         }
         await advance(10);
       }
-      // The first at once, then 1,000, 2,000 and 4,000 ms after the catch-up before each.
-      expect(reads).toEqual([50, 1_100, 3_150, 7_200]);
-      expect(calls).toBe(5);
+      // The first at once, then 500, 1,000, 2,000 and 4,000 ms after the catch-up before each.
+      expect(reads).toEqual([50, 600, 1_650, 3_700, 7_750]);
+      expect(calls).toBe(6);
 
       // A read that reaches the floor ends it: the next refusal is answered by a read at once.
       await advance(10_000);
-      expect(s.reads).toHaveLength(6);
+      expect(s.reads).toHaveLength(7);
       await lastRead(s).answer(position(["store", E1, 110]));
       const before = s.reads.length;
       h.feed.onFrame(changed("store", E1, 111, ["runs"]));
@@ -253,6 +253,56 @@ describe("a round that brings no list nearer waits longer each time", () => {
       expect(s.reads).toHaveLength(before + 1);
     },
   );
+
+  it.each<[string, Readonly<Record<string, unknown>>]>([
+    ["is full", { full: true }],
+    ["names the kind as a signal", { signals: ["runs"] }],
+  ])(
+    "a catch-up that %s, whose full read answers from before the change, is made on the curve",
+    async (_, members) => {
+      const { h, s } = await one("store");
+      const reads: number[] = [];
+      let calls = 0;
+      const start = Date.now();
+      while (Date.now() - start < 8_000) {
+        if (h.calls.length > calls) {
+          calls = h.calls.length;
+          await answer(h, members);
+        }
+        if (s.reads.length - 1 > reads.length) {
+          reads.push(Date.now() - start);
+          await lastRead(s).answer(position(["store", E1, 100]));
+        }
+        await advance(10);
+      }
+      expect(reads).toEqual([50, 600, 1_650, 3_700, 7_750]);
+    },
+  );
+
+  it("a list that changes during every read keeps reading at once while its catch-ups are refused", async () => {
+    const { h, s } = await one("store");
+    let rev = 110;
+    let reads = 0;
+    for (let round = 0; round < 10; round++) {
+      await advance(COALESCE);
+      await h.calls.at(-1)?.fail("refused");
+      expect(s.reads).toHaveLength(++reads + 1);
+      const at = rev;
+      h.feed.onFrame(changed("store", E1, ++rev, ["runs"]));
+      await lastRead(s).answer(position(["store", E1, at]));
+    }
+  });
+
+  it("the first refusal after catch-ups that failed as retry is read at once", async () => {
+    const { h, s } = await one("store");
+    await advance(COALESCE);
+    for (const wait of [500, 1_000, 2_000]) {
+      await h.calls.at(-1)?.fail("retry");
+      await advance(wait);
+    }
+    await h.calls.at(-1)?.fail("refused");
+    expect(s.log).toEqual(["read", "read"]);
+  });
 
   it("a source with no log whose reads answer from before the change is read on the curve", async () => {
     const { s } = await one("live");
