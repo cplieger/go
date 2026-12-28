@@ -124,6 +124,7 @@ func (p *product) options(t *testing.T) []httpwire.Option {
 		httpwire.WithSealer(sealed.New([32]byte{1})),
 		httpwire.WithKeyRate(l),
 		httpwire.WithFeed(binderFeed{}),
+		anyHold(),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: p.store}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },

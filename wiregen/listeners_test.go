@@ -32,7 +32,7 @@ func opsBindings() []httpwire.Binding {
 	}
 }
 
-// anyHold has a place for everybody, which the host's public stream asks for.
+// anyHold has a place for everybody, which a table with a stream asks for.
 func anyHold() httpwire.Option {
 	return httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil })
 }

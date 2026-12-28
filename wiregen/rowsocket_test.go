@@ -40,8 +40,7 @@ func TestTheDocumentOfASocketStartsTheBinder(t *testing.T) {
 	type one = httpwire.Call[table.NoteParams, httpwire.None, httpwire.None, httpwire.None]
 	bs = append(bs, httpwire.BindSocket("screens.open", func(context.Context, one) error { return nil }, func(http.ResponseWriter, *http.Request, one) {}))
 	doc := generatedDoc(t, described(tb), table.GuardCodes)
-	free := httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return func() {}, nil })
-	if _, err := httpwire.New(tb, bs, append(p.options(t), httpwire.WithSchema(doc), free)...); err != nil {
+	if _, err := httpwire.New(tb, bs, append(p.options(t), httpwire.WithSchema(doc))...); err != nil {
 		t.Errorf("New refuses the document generated for it: %v", err)
 	}
 }
