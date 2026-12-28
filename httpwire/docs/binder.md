@@ -332,7 +332,7 @@ A browser tells a page nothing about a WebSocket that was refused: no status, no
 
 ### A page of somebody else
 
-A browser sends your app's cookie with a WebSocket from any page. So httpserver's gates check where each one comes from, and a `Socket` row runs only behind a gate. A proxy in front has to pass the `Host` on with its port, `$http_host` in nginx. Tell your library to leave its own check of the origin out, `InsecureSkipVerify` in `coder/websocket`: it compares two texts only, and refuses a page whose proxy writes the port 443 out.
+A browser sends your app's cookie with a WebSocket from any page. So httpserver's gates check where each one comes from, and a `Socket` row runs only behind a gate. A proxy in front has to pass the `Host` on with its port, `$http_host` in nginx. Tell your library to leave its own check of the origin out, `InsecureSkipVerify` in `coder/websocket`: it compares two texts only, and refuses a page whose proxy writes the port 443 out. The gate has checked by then, and the row does not run without it.
 
 A page can set no header on a WebSocket. So a `Socket` row takes no `Headers`, and the account that the page was built for stands in the address, as `account_expect` (`httpwire.AccountParam`). The generated client puts it there. A session that names none, or another one, answers `account_mismatch`.
 
