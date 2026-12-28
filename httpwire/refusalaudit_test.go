@@ -778,7 +778,7 @@ func TestTheAuditorsCopyIsItsOwn(t *testing.T) {
 func equalCall(got, want refusalCall) bool {
 	return got.row == want.row && got.code == want.code && got.kind == want.kind &&
 		(want.message == "" || got.message == want.message) && (got.method == want.method || want.method == "" && got.method != "") &&
-		got.remote == cmp.Or(want.remote, "192.0.2.1:1234") && len(got.extra) == 0 && !got.sent
+		got.remote == cmp.Or(want.remote, "192.0.2.1:1234") && len(got.extra) == 0 && !got.sent && !got.ended
 }
 
 // beyondProjection names each part of r the auditor's request must not
