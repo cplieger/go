@@ -255,6 +255,7 @@ func TestCrossOriginChecksAWebSocket(t *testing.T) {
 		"a program, no cookie":               {sessionConfig("https://example.com"), nil, true},
 		"a listed page, of another site":     {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com", "Sec-Fetch-Site", "cross-site"}, false},
 		"no cookie, and every write counts":  {everyWriteConfig("https://example.com"), []string{"Origin", "https://evil.example"}, false},
+		"a program, every write counts":      {everyWriteConfig("https://example.com"), nil, false},
 		"the app's page, every write counts": {everyWriteConfig("https://example.com"), []string{"Origin", "https://example.com"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -291,6 +292,24 @@ func TestCrossOriginWebSocketNeedsNoSetting(t *testing.T) {
 				t.Errorf("served = %v, want %v", got, c.want)
 			}
 		})
+	}
+	// A list that names the host decides alone: behind a proxy that leaves the port out of
+	// Host, another service on the same machine has the address the app thinks it has.
+	listed := httpserver.CrossOriginConfig{Origins: func() []string { return []string{"https://nas.example:8443"} }, CredentialCookies: []string{"session"}}
+	for page, want := range map[string]bool{
+		"https://nas.example:8443": true,
+		"https://nas.example":      false,
+		"http://nas.example":       false,
+		"http://nas.example:8443":  false,
+	} {
+		r := requestTo(http.MethodGet, "http://nas.example/ws", "Upgrade", "websocket", "Cookie", "session=s", "Origin", page)
+		if got := serveGuarded(t, listed, r); got != want {
+			t.Errorf("a page on %s: served = %v, want %v", page, got, want)
+		}
+	}
+	other := requestTo(http.MethodGet, "http://192.0.2.10:9848/ws", "Upgrade", "websocket", "Cookie", "session=s", "Origin", "http://192.0.2.10:9848")
+	if !serveGuarded(t, listed, other) {
+		t.Error("a list with another host refuses the app's page at its address")
 	}
 	write := requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://app.example")
 	if serveGuarded(t, httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}, write) {

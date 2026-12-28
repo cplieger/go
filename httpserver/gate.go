@@ -113,7 +113,7 @@ func MatchedAuthority(ctx context.Context) (string, bool) {
 }
 
 // WithTestAuthority returns a context under which MatchedAuthority answers
-// host and true, as below a gate with no cross-origin check; CountsAsHTTPS
+// host and true, as below a gate that names no credential; CountsAsHTTPS
 // stays false. It is for tests: production never needs it, because the gates
 // set the authority, and a production caller that uses it marks an ungated
 // request as gated.

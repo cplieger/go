@@ -13,8 +13,8 @@ import (
 	"github.com/cplieger/go/urlform"
 )
 
-// CrossOriginConfig names the writes CrossOrigin checks and the origins a
-// write may name.
+// CrossOriginConfig names what CrossOrigin checks and the origins a checked
+// request may name.
 type CrossOriginConfig struct {
 	// Origins answers the origins, each scheme://host[:port], that a request
 	// with no Sec-Fetch-Site may name in Origin. CrossOrigin calls it,
@@ -33,9 +33,9 @@ type CrossOriginConfig struct {
 	// line split at ';' and ',', a line net/http's cookie parser drops
 	// included. It must not be empty unless EveryWrite is set.
 	CredentialCookies []string
-	// EveryWrite checks every write, whatever cookies it carries, for an app
-	// whose browser sends a credential other than a cookie (HTTP Basic, a TLS
-	// client certificate, network position).
+	// EveryWrite checks every write and every WebSocket, whatever cookies it
+	// carries, for an app whose browser sends a credential other than a cookie
+	// (HTTP Basic, a TLS client certificate, network position).
 	EveryWrite bool
 }
 
@@ -53,10 +53,10 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // another site without asking first, and a browser that asks names its Origin. HTTP
 // Basic is no such proof, since a browser sends it again by itself. Else it passes
 // only with Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins or
-// cfg.Hosts admits by scheme, host and port, or for a WebSocket one with the host and
-// port the request was sent to. Any other answers cross_origin_refused (403) through
-// errs (nil: WriteError). It panics when cfg.CredentialCookies is empty without
-// cfg.EveryWrite, or holds a non-token.
+// cfg.Hosts admits by scheme, host and port, or for a WebSocket whose page's host
+// cfg.Origins does not name, one with the host and port the request was sent to. Any
+// other answers cross_origin_refused (403) through errs (nil: WriteError). It panics
+// when cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
 		panic("httpserver: CrossOrigin needs a credential cookie name or EveryWrite")
@@ -135,18 +135,31 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 	if err != nil {
 		return false
 	}
-	if origins != nil {
-		for _, s := range origins() {
-			if want, bad := urlform.ParseOrigin(s); bad == nil && want == got {
-				return true
-			}
-		}
+	listed, itsHost := inOrigins(got, origins)
+	if listed {
+		return true
 	}
-	if opensWebSocket(r) {
+	// A list that names the page's host names its scheme and port too, and a proxy may
+	// have left the port out of Host.
+	if opensWebSocket(r) && !itsHost {
 		return sameHost(r, got)
 	}
 	own, err := requestOrigin(r)
 	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
+}
+
+// inOrigins reports whether origins lists page, and whether an entry has page's host.
+func inOrigins(page urlform.Origin, origins func() []string) (listed, itsHost bool) {
+	if origins == nil {
+		return false, false
+	}
+	for _, s := range origins() {
+		if want, err := urlform.ParseOrigin(s); err == nil && want.Host() == page.Host() {
+			itsHost = true
+			listed = listed || want == page
+		}
+	}
+	return listed, itsHost
 }
 
 // opensWebSocket reports a request to go on as a WebSocket (RFC 6455, section 4.1), the
