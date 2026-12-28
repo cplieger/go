@@ -125,9 +125,11 @@ func (s *resender) send(r *http.Request, tag string) *httptest.ResponseRecorder 
 	if r.GetBody != nil {
 		r.Body, _ = r.GetBody()
 	}
-	if ep := s.row(r); ep != nil && ep.IfMatch {
+	ep := s.row(r)
+	if ep != nil && ep.IfMatch {
 		r.Header.Set("If-Match", `"`+tag+`"`)
-	} else if ep != nil && ep.Keyed {
+	}
+	if ep != nil && ep.Keyed {
 		r.Header.Set("Idempotency-Key", `"`+rand.Text()+`"`)
 	}
 	rec := httptest.NewRecorder()
@@ -197,9 +199,11 @@ func (s *resender) lands(what string, r *http.Request, covered bool) (string, *h
 	switch {
 	case !landed(rec):
 		s.t.Fatalf("httpwiretest: Resend: %s answered %d %s, so there is nothing to repeat", what, rec.Code, clip(rec.Body.Bytes()))
+	case covered && after == "":
+		s.t.Errorf("httpwiretest: Resend: %s landed, and the first of Reads answers no tag after it", what)
 	case covered && after == before:
 		s.t.Errorf("httpwiretest: Resend: %s landed and the tag is still %q, so its repeat runs once more over what came after it: every save that lands gives a new tag", what, after)
-	case covered && after != "" && s.tags[after]:
+	case covered && s.tags[after]:
 		s.t.Errorf("httpwiretest: Resend: %s gave the thing the tag %q again, so an old write under it lands: a tag never comes back", what, after)
 	}
 	if covered {

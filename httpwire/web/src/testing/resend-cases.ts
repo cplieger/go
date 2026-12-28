@@ -18,6 +18,8 @@ export type ResendAnswer =
       readonly code: string;
       /** Whether the row's `noEffect` lists the code. */
       readonly noEffect: boolean;
+      /** Whether the row's `preLookup` lists it; false when absent. */
+      readonly preLookup?: boolean;
       readonly retryAfterMs?: number;
       readonly afterMs?: number;
     };
@@ -45,6 +47,13 @@ const TAG = { tag: true } as const;
 const GONE = { tag: true, gone: "note_missing" } as const;
 const STALE = { kind: "refusal", status: 412, code: "stale_version", noEffect: true } as const;
 const MISSING = { kind: "refusal", status: 404, code: "note_missing", noEffect: true } as const;
+const BUSY = {
+  kind: "refusal",
+  status: 429,
+  code: "rate_limited",
+  noEffect: true,
+  preLookup: true,
+} as const;
 const CLOSED = { kind: "refusal", status: 503, code: "store_unavailable", noEffect: true } as const;
 
 /**
@@ -160,6 +169,28 @@ export const RESEND_CASES: readonly ResendCase[] = [
     answers: [{ ...CLOSED, retryAfterMs: 5000 }, { kind: "success" }],
     sendings: 2,
     want: "done",
+  },
+  {
+    name: "too many requests at this moment",
+    method: "POST",
+    replay: KEY,
+    answers: [
+      { ...BUSY, retryAfterMs: 2000 },
+      { ...BUSY, retryAfterMs: 1000 },
+      { kind: "success" },
+    ],
+    sendings: 3,
+    want: "done",
+  },
+  {
+    name: "the app's own refusal at 503 is an answer",
+    method: "POST",
+    replay: KEY,
+    answers: [
+      { kind: "refusal", status: 503, code: "queue_full", noEffect: true, retryAfterMs: 1000 },
+    ],
+    sendings: 1,
+    want: "refused",
   },
   {
     name: "a store that stays closed past the time: nothing was done",

@@ -26,7 +26,8 @@ function run(c: ResendCase): { sendings: number; want: ResendCase["want"] } {
         ? a.kind !== "other"
         : running ||
           refused.code === "outcome_unknown" ||
-          (refused.noEffect && [429, 503].includes(refused.status));
+          refused.code === "store_unavailable" ||
+          (refused.noEffect && refused.preLookup === true && [429, 503].includes(refused.status));
     const wait = Math.max(refused?.retryAfterMs ?? 0, pause);
     if (!again || now + wait >= until) {
       return { sendings, want: nothing ? "refused" : "mayHaveRun" };
