@@ -3,13 +3,17 @@ module github.com/cplieger/go/sqlitestore
 go 1.27.5
 
 require (
+	github.com/cplieger/go/errcode v1.0.0-dev.9
 	github.com/cplieger/go/filesafe v1.3.0-dev.22
+	github.com/cplieger/go/masked v1.1.0-dev.4
+	github.com/cplieger/go/sealed/v2 v2.0.0-dev.19
 	github.com/cplieger/go/slogx v1.2.0-dev.7
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
 
 require (
+	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

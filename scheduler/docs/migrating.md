@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## The executor is gone
+
+`Executor`, its kinds, records, slots, batches and deadlines are gone, with the packages `memrecords` and `schedulertest` and the module `jobhttp`. No app used them: work that has to go on after a restart needs a list in the app's own database, in the same transaction as the app's own rows. `RunLoop`, `Stamp`, `TryLock`, `Exclusive`, `NewCommandRunner`, `trigger` and `admit` are unchanged.
+
+1. Replace `TriggerOnly()` with the zero `Cadence{}`. `RunLoop` returns at once on it, as before.
+2. Remove `Retry` from a `Cadence`. `RunLoop` never read it. Where a timer of your own used `Next` or `Anchor`, let `RunLoop` time it, or work out the instant yourself.
+3. Read the cause of a `*scheduler.Error` with `errors.Is` or `errors.As`. The field `Class` is gone, and no file or command error set it.
+
 ## An Exclusive gate is a channel
 
 `WithGate` now takes a channel, such as the shutdown context's `Done`, instead of a function. `WithGate` says what the channel must be, and [Counter file failures and panics](coordination.md#counter-file-failures-and-panics) says what a counter file failure does. A tick that waits for the counter file while the run in flight ends can now run instead of skipping. Make these edits:
