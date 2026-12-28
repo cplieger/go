@@ -124,20 +124,6 @@ func (tx *memTx) PutPreferences(r toast.PreferencesRow) error {
 	return nil
 }
 
-func (tx *memTx) PreferencesClearing(filterID, value string) ([]string, error) {
-	if err := tx.check(false); err != nil {
-		return nil, err
-	}
-	var out []string
-	for account, r := range tx.s.preferences {
-		if slices.Contains(r.Filters[filterID], value) {
-			out = append(out, account)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
 func (tx *memTx) Installation(id string) (toast.InstallationRow, bool, error) {
 	if err := tx.check(false); err != nil {
 		return toast.InstallationRow{}, false, err

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 )
 
 // forgetTx answers the reads readyToForget makes over a list of forgotten
@@ -53,7 +54,7 @@ func TestReadyToForgetPastOwingPages(t *testing.T) {
 	const free = "acc-zfree"
 	f.accounts = append(f.accounts, free)
 	t.Run("a free account after pages of owing accounts is ready", func(t *testing.T) {
-		got, err := readyToForget(f)
+		got, err := readyToForget(f, time.Unix(0, 0))
 		if err != nil || !slices.Equal(got, []string{free}) {
 			t.Errorf("readyToForget = %v, %v; want [%s]", got, err, free)
 		}
@@ -61,7 +62,7 @@ func TestReadyToForgetPastOwingPages(t *testing.T) {
 	t.Run("only owing accounts leave none ready", func(t *testing.T) {
 		g := f
 		g.accounts = f.accounts[:len(f.accounts)-1]
-		got, err := readyToForget(g)
+		got, err := readyToForget(g, time.Unix(0, 0))
 		if err != nil || len(got) != 0 {
 			t.Errorf("readyToForget = %v, %v; want none", got, err)
 		}
