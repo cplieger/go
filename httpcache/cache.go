@@ -276,7 +276,11 @@ func (*Cache) key(cred, variant string, r *http.Request) string {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		for _, value := range r.Header[name] {
+		values := r.Header[name]
+		if name == "User-Agent" && len(values) == 0 {
+			values = []string{""} // net/http then sends none in place of its own
+		}
+		for _, value := range values {
 			fields = append(fields, name, value)
 		}
 	}
