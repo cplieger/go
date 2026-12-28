@@ -25,8 +25,8 @@ type View struct {
 	Level     Level
 	Tone      Tone // the kind's Tone, or its level's for a kind with none; never ToneDefault
 	State     State
-	// Push is the row's push state: an HTTP layer reads PushNew and PushHeld
-	// as held, the states in which no surface has the toast yet.
+	// Push is the row's push state. A page lists a PushHeld toast and pops it
+	// once its hold is over, which gives it a new Rev.
 	Push PushState
 	// Quiet is a subject its kind's Sync reopened soon after a close: it
 	// lists and counts, and no page pops it.

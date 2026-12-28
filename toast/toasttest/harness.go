@@ -65,8 +65,7 @@ func WithOnChange(fn func(receiver string)) HarnessOption {
 // NewHarness builds a Service over table, clock and store and runs its
 // start, failing t on a configuration error. Its Config reads the head
 // from Harness.SetHead, authorizes every principal, finds every account
-// active, mutes nothing, resolves every role to no account, answers
-// testdata's owner values and seals with
+// active, mutes nothing, resolves every role to no account and seals with
 // testdata.Sealer; WithConfig changes any of it.
 func NewHarness(t *testing.T, table *toast.Table, clock *Clock, store toast.Store, expire func(ctx context.Context) error, opts ...HarnessOption) *Harness {
 	t.Helper()
@@ -115,17 +114,16 @@ const fixtureContact = "https://example.com/fixture"
 // config is the Harness's toast.Config over table, with o's changes.
 func (h *Harness) config(table *toast.Table, o *harnessOptions) toast.Config {
 	cfg := toast.Config{
-		Table:        table,
-		Store:        h.store,
-		Sealer:       testdata.Sealer(),
-		Push:         toast.PushConfig{Contact: fixtureContact},
-		App:          "Fixture",
-		Authorize:    testdata.NewRights().Authorize,
-		Active:       func(context.Context, string) (bool, error) { return true, nil },
-		Members:      func(context.Context, string) ([]string, error) { return nil, nil },
-		FilterValues: testdata.NewOwners().FilterValues,
-		Head:         func(context.Context) (uint64, error) { return h.head.Load(), nil },
-		Loops:        h.loops(),
+		Table:     table,
+		Store:     h.store,
+		Sealer:    testdata.Sealer(),
+		Push:      toast.PushConfig{Contact: fixtureContact},
+		App:       "Fixture",
+		Authorize: testdata.NewRights().Authorize,
+		Active:    func(context.Context, string) (bool, error) { return true, nil },
+		Members:   func(context.Context, string) ([]string, error) { return nil, nil },
+		Head:      func(context.Context) (uint64, error) { return h.head.Load(), nil },
+		Loops:     h.loops(),
 	}
 	for _, fn := range o.config {
 		fn(&cfg)
@@ -217,16 +215,14 @@ type fakeBeat struct {
 func (b *fakeBeat) C() <-chan time.Time { b.reads.Add(1); return b.c }
 func (b *fakeBeat) Beat()               { b.beats.Add(1) }
 
-// Look reports client of account visible and focused now.
-func (h *Harness) Look(account, client string) { h.report(account, client, true) }
+// OpenPage opens one page of account until the end it answers is called.
+func (h *Harness) OpenPage(account string) (end func()) { return h.svc.PageOpen(account) }
 
-// Away reports client of account hidden now.
-func (h *Harness) Away(account, client string) { h.report(account, client, false) }
-
-func (h *Harness) report(account, client string, looking bool) {
+// Shown says that a page of account has shown each toast.
+func (h *Harness) Shown(account string, shown ...toast.Shown) {
 	h.t.Helper()
-	if err := h.svc.Report(h.t.Context(), testdata.Session(account), client, looking, looking); err != nil {
-		h.t.Fatalf("Harness: Report: %v", err)
+	if err := h.svc.Shown(h.t.Context(), testdata.Session(account), shown); err != nil {
+		h.t.Fatalf("Harness: Shown: %v", err)
 	}
 	h.step()
 }

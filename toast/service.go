@@ -63,10 +63,6 @@ type Config struct {
 	// asked again at each send attempt; an error holds that attempt as for
 	// Active. It is never asked for a LockedBoth kind. nil is never muted.
 	Muted func(ctx context.Context, account, kind, subject string) (bool, error)
-	// FilterValues answers one filter's current values that p may read, in
-	// the order Settings shows them, for Kinds, Preferences and
-	// SavePreferences. Required when Table.Filters is not empty.
-	FilterValues func(ctx context.Context, p Principal, filter string) ([]FilterValue, error)
 	// Head reads the security log's head Seq. An error counts as behind.
 	Head func(ctx context.Context) (uint64, error)
 	// Loops is the app's health owner. New adds toast's loops to it in one
@@ -85,11 +81,6 @@ type Config struct {
 	Push   PushConfig
 	App    string // the app's name, for the words' {app} slot and the log events
 }
-
-// FilterValue is one value of a filter. ID is what a kind's filter fact
-// carries, 1 to 64 bytes of [A-Za-z0-9_.:-]; Label is the app's own text
-// for it, sanitized and capped at 64 runes like a fact.
-type FilterValue struct{ ID, Label string }
 
 // The loops' ids and leases. A loop reads stale after 2 × Interval + Timeout.
 const (
@@ -110,7 +101,7 @@ type beat = testhook.Beat
 
 // Service is one app's toast domain. Its methods are safe for concurrent use.
 type Service struct {
-	started time.Time // the process start, which the away hold also counts from
+	started time.Time // the process start; mu guards it
 	clock   clock.Clock
 	// newSender builds the push sender over one key pair: webpush.New in
 	// production, toasttest's sender under testhook.
@@ -118,10 +109,10 @@ type Service struct {
 	metrics   *metrics
 	kinds     *kindIndex
 	queue     *sendQueue
-	wake      chan struct{} // one slot: a presence change, MarkReady, a key opened or a send recorded
+	wake      chan struct{} // one slot: MarkReady, a key opened or a send recorded
 	key       atomic.Pointer[keyState]
 	once      sync.Map // the log lines toast writes once per process, by their key
-	presence  presence
+	pages     pages
 	gates     gates
 	// subscribes is the subscribe rate and the conflict log's rate.
 	subscribes subscribeLimits
@@ -134,7 +125,7 @@ type Service struct {
 	keyRetry   keyRetry   // owned by the goroutine that opens the key
 	sendWords  sendWords
 	sendHold   sendBackoff
-	mu         sync.Mutex // guards onChange and running
+	mu         sync.Mutex // guards onChange, running and started
 	running    bool
 	ready      atomic.Bool
 }
@@ -218,9 +209,6 @@ func checkConfig(cfg *Config) []error {
 	if cfg.Table != nil {
 		if err := CheckTable(cfg.Table); err != nil {
 			errs = append(errs, err)
-		}
-		if len(cfg.Table.Filters) > 0 && cfg.FilterValues == nil {
-			errs = append(errs, errors.New("toast: Config.FilterValues is nil while the table declares filters"))
 		}
 		if cfg.Members == nil && slices.ContainsFunc(cfg.Table.Kinds, func(k Kind) bool { return k.Receivers == RuleRole }) {
 			errs = append(errs, errors.New("toast: Config.Members is nil while the table declares a Role kind"))

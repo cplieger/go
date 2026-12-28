@@ -1,7 +1,6 @@
 package toast
 
 import (
-	"slices"
 	"time"
 )
 
@@ -79,18 +78,15 @@ func (s *Service) presetIncludes(preset string, k *Kind) bool {
 	return ok && kr <= rank
 }
 
-// includes reports whether p gets a row of k carrying filter value v ("" for
-// none): either switch on, and v not cleared under Custom. A member that
-// delivers only through its fold or digest also needs that kind included.
-func (s *Service) includes(p *person, k *Kind, v string) bool {
+// includes reports whether p gets a row of k: either switch on. A member
+// that delivers only through its fold or digest also needs that kind
+// included.
+func (s *Service) includes(p *person, k *Kind) bool {
 	if sw := s.switches(p, k); !sw.InApp && !sw.Browser {
 		return false
 	}
-	if k.Filter != "" && p.prefs.Preset == presetCustom && slices.Contains(p.prefs.Filters[k.Filter], v) {
-		return false
-	}
 	if gk, ok := s.kinds.byName[k.Into]; ok && gatheredOnly(gk) {
-		return s.includes(p, gk, "")
+		return s.includes(p, gk)
 	}
 	return true
 }

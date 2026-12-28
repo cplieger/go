@@ -16,7 +16,6 @@ import (
 const (
 	alice  = "alice"
 	bob    = "bob"
-	carol  = "carol"
 	admins = "admins"
 )
 
@@ -248,10 +247,10 @@ func (r *rig) pushed(ids ...string) {
 
 func (r *rig) advance(d time.Duration) { r.clock.Advance(d) }
 
-// heldAway reports the delivery loop's decision for a fresh row of a
-// receiver who never reported: held until 30 s after the process start.
-func heldAway(p toast.Push) bool {
-	return p.State == toast.PushHeld && p.HoldUntil.Equal(serviceStart.Add(30*time.Second))
+// offered reports the delivery loop's decision for a fresh row raised at the
+// process start, when every page counts as open: offered for 10 seconds.
+func offered(p toast.Push) bool {
+	return p.State == toast.PushOffered && p.HoldUntil.Equal(serviceStart.Add(10*time.Second))
 }
 
 // releaseFacts are a release member's facts in arr.

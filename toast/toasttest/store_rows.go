@@ -30,7 +30,7 @@ func deliveries(e *env) {
 	at := e.clock.Now()
 	want := toast.DeliveryRow{
 		NextAt: at.Add(time.Minute), SettledAt: at.Add(2 * time.Minute), FirstAt: at, ToastID: toast1, SubscriptionID: sub2,
-		Attempts: 3, State: toast.DeliveryFailed, Locked: true, Replace: true,
+		Attempts: 3, Turn: 2, HasAt: at.Add(3 * time.Minute), State: toast.DeliveryFailed, Locked: true,
 	}
 	e.update(func(tx toast.Tx) error {
 		return errors.Join(

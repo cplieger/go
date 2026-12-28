@@ -2,7 +2,6 @@ package testdata
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"github.com/cplieger/go/sealed/v2"
@@ -25,41 +24,6 @@ func OtherSealer() *sealed.Sealer {
 	k := SealerKey
 	k[0] = 0xff
 	return sealed.New(k)
-}
-
-// The owner filter's values, and the one Owners.Add brings in mid-test.
-var (
-	OwnerAlice = toast.FilterValue{ID: "alice", Label: "Alice"}
-	OwnerBob   = toast.FilterValue{ID: "bob", Label: "Bob"}
-	OwnerCarol = toast.FilterValue{ID: "carol", Label: "Carol"}
-)
-
-// Owners is a fake Config.FilterValues for the owner filter: it answers
-// OwnerAlice and OwnerBob until Add brings in another value.
-type Owners struct {
-	values []toast.FilterValue
-	mu     sync.Mutex
-}
-
-// NewOwners answers Owners holding OwnerAlice and OwnerBob.
-func NewOwners() *Owners { return &Owners{values: []toast.FilterValue{OwnerAlice, OwnerBob}} }
-
-// Add lists v after the values already answered.
-func (o *Owners) Add(v toast.FilterValue) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.values = append(o.values, v)
-}
-
-// FilterValues answers the owner filter's values to every principal and no
-// value for any other filter.
-func (o *Owners) FilterValues(_ context.Context, _ toast.Principal, filter string) ([]toast.FilterValue, error) {
-	if filter != FilterOwner {
-		return nil, nil
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return slices.Clone(o.values), nil
 }
 
 // Scope is a fake API key's scope, carried in Principal.Ref.

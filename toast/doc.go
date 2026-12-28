@@ -2,8 +2,8 @@
 //
 // An app declares its toast kinds once, in a [Table], and raises each toast
 // inside the store transaction of the fact it reports. toast then owns
-// everything up to the push service: who may still read the toast, whether
-// the person is looking, the away hold, folds, digests, the hourly cap, the
+// everything up to the push service: who may still read the toast, whether a
+// page of theirs is open to show it, folds, digests, the hourly cap, the
 // words in the reader's language and time zone, the per-device delivery
 // grants, the payload, and the retries and prunes.
 //

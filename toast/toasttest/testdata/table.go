@@ -19,8 +19,7 @@ const (
 	KindReleaseUpgrade = "release.upgrade"           // a member counted with KindReleaseBetter
 	KindReleaseGone    = "release.gone"              // a member under another count key
 	KindReviewFold     = "review.hourly"             // a window fold on an aligned hour
-	KindReview         = "review.requested"          // its member, filtered by owner
-	KindPushFailed     = "push.failed"               // an event filtered by owner
+	KindReview         = "review.requested"          // its member, grouped by owner
 	KindPickDigest     = "pick.daily"                // a digest by time that carries
 	KindPick           = "pick.waiting"              // its member
 	KindRoundDigest    = "round.digest"              // a digest by event
@@ -32,14 +31,13 @@ const (
 	KindSession        = "security.session_new"      // LockedBoth
 )
 
-// The fixture's presets, quietest first, its categories and its filter.
+// The fixture's presets, quietest first, and its categories.
 const (
 	PresetEssential  = "essential"
 	PresetStandard   = "standard"
 	PresetEverything = "everything"
 	CategoryJobs     = "jobs"
 	CategorySecurity = "account_security"
-	FilterOwner      = "owner"
 )
 
 // FactDays are the fact times' distances from the clock, in days, one per
@@ -79,8 +77,7 @@ func Table() *toast.Table {
 			{ID: PresetStandard, Label: "preset.standard", Description: "preset.standard.description"},
 			{ID: PresetEverything, Label: "preset.everything", Description: "preset.everything.description"},
 		},
-		Filters: []toast.Filter{{ID: FilterOwner, Label: "filter.owner"}},
-		Kinds:   kinds(),
+		Kinds: kinds(),
 		Words: toast.Words{
 			Default:  "en",
 			Entries:  map[string]map[string]toast.Entry{"en": english(), "ja": japanese()},
@@ -99,7 +96,7 @@ func Table() *toast.Table {
 
 func kinds() []toast.Kind {
 	release := []toast.Fact{{Name: "arr", Cap: 24}, {Name: "arr_name", Cap: 24}, {Name: "series", Cap: 28}}
-	review := []toast.Fact{{Name: "owner", Cap: 39}, {Name: "owner_login", Cap: 24}, {Name: "repo", Cap: 24}}
+	review := []toast.Fact{{Name: "owner", Cap: 24}, {Name: "owner_login", Cap: 24}, {Name: "repo", Cap: 24}}
 	return []toast.Kind{
 		{
 			Name: KindImport, Label: "label.import", Level: toast.Info, Tone: toast.ToneSuccess, Category: CategoryJobs, Preset: PresetEverything,
@@ -149,12 +146,7 @@ func kinds() []toast.Kind {
 		{
 			Name: KindReview, Label: "label.review", Level: toast.Info, Category: CategoryJobs, Preset: PresetEverything,
 			Receivers: toast.RulePerson, Read: "reviews.read", Route: "/reviews/{owner}", Words: KindReview,
-			Into: KindReviewFold, Filter: FilterOwner, Facts: review, Why: "the person was asked to review",
-		},
-		{
-			Name: KindPushFailed, Label: "label.push_failed", Level: toast.Important, Category: CategoryJobs, Preset: PresetStandard,
-			Receivers: toast.RulePerson, Read: "reviews.read", Route: "/repos/{repo}", Words: KindPushFailed,
-			Filter: FilterOwner, Facts: []toast.Fact{review[0], review[2]}, Why: "the person's push to an owner's repo failed",
+			Into: KindReviewFold, Facts: review, Why: "the person was asked to review",
 		},
 		{
 			Name: KindPickDigest, Label: "label.pick_digest", Level: toast.Info, Category: CategoryJobs, Preset: PresetStandard, Read: "picks.read",
@@ -240,7 +232,6 @@ func english() map[string]toast.Entry {
 			Title: "Review requested", Body: "On {repo}.", Action: "Review",
 			CountOne: "{n} review request", CountOther: "{n} review requests",
 		},
-		KindPushFailed: {Title: "Push failed", Body: "Your push to {repo} was refused.", Action: "Open"},
 		KindPickDigest: {
 			Title: "A pick to make", Body: "{list} waits on a choice.",
 			TitleOther: "{n} picks to make", BodyOther: "{list} wait on a choice.",
@@ -263,7 +254,6 @@ func english() map[string]toast.Entry {
 		"label.release_upgrade":        {Title: "Upgrade available"},
 		"label.release_gone":           {Title: "Release gone"},
 		"label.review_fold":            {Title: "Hourly review requests"},
-		"label.push_failed":            {Title: "Push failed"},
 		"label.pick_digest":            {Title: "Daily picks"},
 		"label.pick":                   {Title: "Pick waiting"},
 		"label.round_digest":           {Title: "Round summary"},
@@ -277,7 +267,6 @@ func english() map[string]toast.Entry {
 		"category.security":            {Title: "Account security"},
 		"preset.essential":             {Title: "Essential"},
 		"preset.essential.description": {Title: "What needs you."},
-		"filter.owner":                 {Title: "Owner"},
 	}
 }
 
@@ -301,7 +290,6 @@ func japanese() map[string]toast.Entry {
 			TitleOther: "{owner}のレビュー依頼{n}件", BodyOther: "{start}から: {counts}。",
 		},
 		KindReview:               {Title: "レビュー依頼", Body: "{repo}で。", Action: "レビュー", CountOne: "レビュー依頼{n}件", CountOther: "レビュー依頼{n}件"},
-		KindPushFailed:           {Title: "プッシュに失敗しました", Body: "{repo}へのプッシュが拒否されました。", Action: "開く"},
 		KindPickDigest:           {Title: "選択待ちが1件", Body: "{list}が選択を待っています。", TitleOther: "選択待ちが{n}件", BodyOther: "{list}が選択を待っています。"},
 		KindPick:                 {Title: "選択待ち", Body: "{series}が選択を待っています。", CountOne: "選択待ち{n}件", CountOther: "選択待ち{n}件"},
 		KindRoundDigest:          {Title: "{profile}のラウンド完了", Body: "{counts}。", TitleOther: "{profile}のラウンド完了", BodyOther: "{counts}。"},
