@@ -1,3 +1,7 @@
+github.com/cplieger/go/filesafe v1.3.0-dev.24 h1:qiLaMtOEIRH8B8nMfAdP8a728VY8QZj2c7dqQQExezU=
+github.com/cplieger/go/filesafe v1.3.0-dev.24/go.mod h1:mBUmKnS8ppoHjE3nfEz2GW7AGfbzG0j9dombWfLbaZU=
+github.com/cplieger/go/ownersock v1.1.0-dev.21 h1:lFn8/A1z7YpA98MKqukui/OmoU6lkJVzpGfLIR2uHmU=
+github.com/cplieger/go/ownersock v1.1.0-dev.21/go.mod h1:qXWBh82Yo1xwuKPYXkAoXHWWEvcO6QanagchyyWedfc=
 github.com/cplieger/go/slogx v1.2.0-dev.8 h1:yD0oye2EVMZpjTUQDBfQLZD1TWN8TjQhm4o0uOy5CYE=
 github.com/cplieger/go/slogx v1.2.0-dev.8/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
 pgregory.net/rapid v1.3.0 h1:vBvO0VSqti75J1jjYqpgPNBLKMd1+gxa9fYo7vk/Exc=

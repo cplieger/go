@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/ownersock"
 )
 
 // TestSubmit_FinalEventOverRealSocket pins the synchronous trigger contract
@@ -65,11 +68,89 @@ func TestSubmit_DaemonUnreachable(t *testing.T) {
 	if _, ok := errors.AsType[*Error](err); !ok {
 		t.Fatalf("Submit() error %v is not an *Error", err)
 	}
-	if _, ok := errors.AsType[*net.OpError](err); !ok {
+	if oe, ok := errors.AsType[*net.OpError](err); !ok {
 		t.Errorf("Submit() error %v, want the *net.OpError cause reachable", err)
+	} else if oe.Addr != nil || oe.Source != nil {
+		t.Errorf("Submit() error's *net.OpError carries Addr %v, Source %v, want neither", oe.Addr, oe.Source)
 	}
 	if !errors.Is(err, syscall.ENOENT) {
 		t.Errorf("Submit() error %v, want the ENOENT cause kept", err)
+	}
+}
+
+// TestSubmit_DialsTheCallersOwnDaemon pins the server check: Submit dials
+// through ownersock.Dial with the caller's effective uid and a deadline at
+// most dialTimeout away, and a server Dial refuses gets no payload and
+// answers ErrUnreachable carrying ownersock's code, its hint in the text.
+func TestSubmit_DialsTheCallersOwnDaemon(t *testing.T) {
+	const sock, hint = "/run/app/trigger.sock", "the socket's server could not be shown to run as the user the caller named"
+	var (
+		gotPath     string
+		gotUID      int
+		deadline    time.Time
+		hasDeadline bool
+	)
+	old := dial
+	dial = func(ctx context.Context, path string, uid int) (net.Conn, error) {
+		gotPath, gotUID = path, uid
+		deadline, hasDeadline = ctx.Deadline()
+		return nil, &ownersock.Error{Code: ownersock.CodePeerRefused, Hint: hint}
+	}
+	t.Cleanup(func() { dial = old })
+	start := time.Now()
+	_, err := Submit(t.Context(), sock, testPayload{Repos: []string{"owner/repo"}}, nil)
+	end := time.Now()
+	if gotPath != sock || gotUID != os.Geteuid() {
+		t.Errorf("dialled (%q, %d), want (%q, %d)", gotPath, gotUID, sock, os.Geteuid())
+	}
+	const bound = 5 * time.Second // the documented dial bound
+	if !hasDeadline || deadline.Before(start.Add(bound)) || deadline.After(end.Add(bound)) {
+		t.Errorf("dial deadline %v after the call (set %v), want %v after the dial", deadline.Sub(start), hasDeadline, bound)
+	}
+	if !errors.Is(err, ErrUnreachable) {
+		t.Errorf("Submit() error = %v, want ErrUnreachable", err)
+	}
+	if oe, ok := errors.AsType[*ownersock.Error](err); !ok || oe.Code != ownersock.CodePeerRefused {
+		t.Errorf("Submit() error %v, want ownersock's %s reachable", err, ownersock.CodePeerRefused)
+	}
+	if want := "dial: " + hint; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("Submit() error %q, want it to end in %q", err, want)
+	}
+}
+
+// TestError_hintOnlyForARefusedDial pins where ownersock's hint shows: only
+// for a server the dial refused, before the operating system's reason, and
+// never for another operation whose cause happens to wrap an ownersock error.
+func TestError_hintOnlyForARefusedDial(t *testing.T) {
+	const hint = "the socket's server could not be shown to run as the user the caller named"
+	refused := &ownersock.Error{Code: ownersock.CodePeerRefused, Hint: hint}
+	for _, tc := range []struct {
+		name  string
+		class error
+		op    string
+		cause error
+		want  string
+	}{
+		{"refused dial", ErrUnreachable, opDial, refused, "cannot reach the scheduler daemon: dial: " + hint},
+		{
+			"refused dial with an errno", ErrUnreachable, opDial, fmt.Errorf("%w: %w", refused, syscall.EINVAL),
+			"cannot reach the scheduler daemon: dial: " + hint + ": " + syscall.EINVAL.Error(),
+		},
+		{
+			"unavailable dial", ErrUnreachable, opDial, fmt.Errorf("%w: %w", &ownersock.Error{Code: ownersock.CodeUnavailable, Hint: "x"}, syscall.ENOENT),
+			"cannot reach the scheduler daemon: dial: " + syscall.ENOENT.Error(),
+		},
+		{
+			"a send whose cause wraps one", ErrSend, "write request", fmt.Errorf("encode: %w", refused),
+			"cannot send trigger request: write request: " + noOSReason,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &Error{Class: tc.class, Op: tc.op, cause: holdCause(tc.cause)}
+			if got := err.Error(); got != tc.want {
+				t.Errorf("Error() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -268,9 +349,9 @@ func TestSubmit_CancelledSendReportsTheCancellation(t *testing.T) {
 
 // TestErrorRendersNoPath pins where the socket path sits, not only what the
 // message says: the cause behind Unwrap, so no rendering of the struct
-// reaches it. The cause is a real DialContext failure, the one Submit
-// classifies, whose *net.OpError carries the address the caller passed and
-// stays whole.
+// reaches it. The cause is a raw DialContext failure whose *net.OpError
+// carries the address the caller passed. ownersock.Dial drops that address
+// before Submit sees it, so this fixture pins the holder on its own.
 func TestErrorRendersNoPath(t *testing.T) {
 	t.Parallel()
 	const sock = "/run/scheduler/tok3n-abc123/trigger.sock"

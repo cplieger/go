@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Submit checks the daemon's user before it sends
+
+`trigger.Submit` now dials with `ownersock.Dial` and the caller's effective uid. It sends the payload only after `SO_PEERCRED` shows that the socket's server runs as that uid, so a socket another user bound at the path receives nothing. The scheduler module now requires `ownersock`. Make these edits:
+
+1. Run a trigger client as the daemon's user, as before. A client running as root against a daemon of another user, which used to fail with `ErrSend` or `ErrConnectionLost` once the daemon closed its connection, now fails with `ErrUnreachable` before it sends anything. Its cause matches `*ownersock.Error` with the code `admin_peer_refused`, and its message ends in ownersock's hint. Update a test or a monitor that expects the old class or text for that case.
+2. Keep the socket path you passed for your own diagnostics. A `*net.OpError` that `errors.As` finds below a dial, read or write failure now has no `Addr` or `Source`, and a refused server has no `*net.OpError` at all. `errors.As` to `*ownersock.Error` gives a dial failure's code.
+3. Keep the socket path at 107 bytes or less. A longer one now fails with `ErrUnreachable` before any dial, and its cause names the length and the limit, instead of a `*net.OpError` holding `EINVAL`.
+
 ## The executor is gone
 
 `Executor`, its kinds, records, slots, batches and deadlines are gone, with the packages `memrecords` and `schedulertest` and the module `jobhttp`. No app used them: work that has to go on after a restart needs a list in the app's own database, in the same transaction as the app's own rows. `RunLoop`, `Stamp`, `TryLock`, `Exclusive`, `NewCommandRunner`, `trigger` and `admit` are unchanged.
