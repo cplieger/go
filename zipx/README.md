@@ -49,6 +49,7 @@ An error of your `io.ReaderAt` comes back as it is, and `io.ErrUnexpectedEOF` wh
 ## Unsupported by design
 
 - **What an entry unpacks to.** A small entry can unpack to many gigabytes. Read each one through an `io.LimitReader`, and keep a total for the archive.
+- **`Open` of the reader and its use as an `fs.FS`.** They build an index with one record for each folder in each name, and a name can hold thousands of folders. Go through `r.File` for a stranger's archive.
 - **Where a file is written.** A name in the archive can be `../../etc/passwd`. Write through an [`os.Root`](https://pkg.go.dev/os#Root).
 - **Other formats.** zipx reads no tar, 7z or RAR.
 

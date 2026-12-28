@@ -119,6 +119,43 @@ func TestNewReader(t *testing.T) {
 	}
 }
 
+// Go looks for the first entry at the place the archive names, and again behind the
+// bytes that stand in front of it.
+func TestNewReader_bytesInFront(t *testing.T) {
+	data := archive(t, numbered(500)...)
+	for front := range 200 {
+		for _, fill := range []string{"\x00", "PK\x01\x02"} {
+			file := append([]byte(strings.Repeat(fill, front)[:front]), data...)
+			if r, err := open(file, 500); err != nil || len(r.File) != 500 {
+				t.Errorf("%d bytes in front: NewReader = %v, want 500 entries", front, err)
+			}
+			if _, err := open(file, 200); !errors.Is(err, zipx.ErrTooMany) {
+				t.Errorf("%d bytes in front, 200 allowed: NewReader = %v, want ErrTooMany", front, err)
+			}
+		}
+	}
+}
+
+// An archive kept unpacked inside another has a list of its own near the end.
+func TestNewReader_archiveInside(t *testing.T) {
+	inner := archive(t, numbered(60)...)
+	for nameLen := 1; nameLen < 200; nameLen++ {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		f, err := w.CreateHeader(&zip.FileHeader{Name: strings.Repeat("n", nameLen), Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write(inner)
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := open(b.Bytes(), 1); err != nil {
+			t.Errorf("name of %d bytes: NewReader = %v", nameLen, err)
+		}
+	}
+}
+
 func TestNewReader_wrongCall(t *testing.T) {
 	if r, err := open(archive(t, "a"), 0); r != nil || err == nil || errors.Is(err, zipx.ErrTooMany) {
 		t.Errorf("NewReader with maxEntries 0 = %v, %v, want an error of its own", r, err)
@@ -174,8 +211,15 @@ func (f failing) ReadAt(p []byte, off int64) (int, error) {
 func TestNewReader_errorOfTheFile(t *testing.T) {
 	gone := errors.New("the disk is gone")
 	data := archive(t, numbered(100)...)
-	for name, after := range map[string]int64{"at the end": math.MaxInt64, "in the list": int64(len(data)) - 1024} {
-		if _, err := zipx.NewReader(failing{bytes.NewReader(data), after, gone}, int64(len(data)), 100); err != gone { //nolint:errorlint // as it is
+	for name, c := range map[string]struct {
+		data  []byte
+		after int64
+	}{
+		"at the end":       {data, math.MaxInt64},
+		"in the list":      {data, int64(len(data)) - 1024},
+		"at its beginning": {bytes.Repeat([]byte("no archive"), 10_000), 10},
+	} {
+		if _, err := zipx.NewReader(failing{bytes.NewReader(c.data), c.after, gone}, int64(len(c.data)), 100); err != gone { //nolint:errorlint // as it is
 			t.Errorf("%s: NewReader = %v, want the file's own error", name, err)
 		}
 	}
@@ -253,6 +297,13 @@ func (e *endless) endsInRecord() *endless {
 	return e
 }
 
+// behind puts n bytes in front of the archive, which knows nothing of them.
+func (e *endless) behind(n int64) *endless {
+	e.front += n
+	binary.LittleEndian.PutUint64(e.end[64:], uint64(e.listEnd()))
+	return e
+}
+
 func (e *endless) size() int64 { return e.listEnd() + int64(len(e.end)) }
 
 func (e *endless) listEnd() int64 { return e.front + e.entries*int64(len(e.entry)) }
@@ -287,6 +338,7 @@ func TestNewReader_memoryIsBounded(t *testing.T) {
 		"4 million entries, 5 of them named":   {newEndless(0, 0, 4_000_000, 5), 20_000},
 		"5 entries, room asked for 4 million":  {newEndless(1<<27, 0, 5, 4_000_000), 20_000},
 		"the same, asked for at the very end":  {newEndless(1<<27, 0, 5, 4_000_000).endsInRecord(), 20_000},
+		"4 million behind 46 bytes":            {newEndless(0, 0, 4_000_000, 5).behind(46), 20_000},
 		"few entries with names of 64 KB":      {newEndless(0, 65_535, 2000, 2000), 2000},
 		"few entries with long names, unnamed": {newEndless(0, 65_535, 2000, 5), 2000},
 	} {

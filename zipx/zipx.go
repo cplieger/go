@@ -48,15 +48,18 @@ func NewReader(r io.ReaderAt, size int64, maxEntries int) (*zip.Reader, error) {
 		return nil, fmt.Errorf("zipx: maxEntries is %d, want 1 or more", maxEntries)
 	}
 	w := &watched{r: r, size: size, maxEntries: maxEntries, next: -1}
-	w.maxListed = listBytes + int64(min(maxEntries, 1<<40))*entryBytes
+	w.maxListed = listBytes + min(int64(maxEntries), 1<<40)*entryBytes
 	zr, err := zip.NewReader(w, size)
+	noZIP := zr == nil && w.err == nil && errors.Is(err, zip.ErrFormat) && !w.isZIP()
 	switch {
 	case w.err != nil:
 		return nil, w.err
-	case zr == nil && errors.Is(err, zip.ErrFormat) && !w.isZIP():
+	case noZIP:
 		return nil, zip.ErrFormat
 	case zr == nil:
 		return nil, fmt.Errorf("%w: %v", ErrDamaged, err) //nolint:errorlint // it must not be zip.ErrFormat
+	case len(zr.File) > maxEntries: // of a list so short that it was not followed
+		return nil, ErrTooMany
 	}
 	w.opened = true
 	return zr, err
@@ -73,7 +76,9 @@ type watched struct {
 	hasEnd     bool
 	opened     bool
 
-	// One run of reads, each of which begins where the one before ended.
+	// One run of reads, each of which begins where the one before ended. It ends with
+	// the first thing that is no entry: Go looks at a wrong place first where bytes
+	// stand in front of the archive, and can go on right behind it.
 	next    int64
 	entries int
 	listed  int64    // their bytes
@@ -112,8 +117,14 @@ func (w *watched) look(p []byte, off int64) {
 	}
 	if off+int64(len(p)) == w.size {
 		w.hasEnd = w.hasEnd || bytes.Contains(p, []byte(endSig))
+		if w.next < 0 || w.next == w.size {
+			// Go looks for the end of the archive. What stands there can be entries of an
+			// archive inside this one.
+			w.next = w.size
+			return
+		}
 	}
-	if off != w.next {
+	if off != w.next || w.over {
 		w.entries, w.listed, w.skip, w.have, w.over = 0, 0, 0, 0, false
 	}
 	w.next = off + int64(len(p))
@@ -150,7 +161,13 @@ func (w *watched) entry() {
 
 // isZIP reports whether the file has the end of a ZIP file, or its beginning.
 func (w *watched) isZIP() bool {
+	if w.hasEnd {
+		return true
+	}
 	begin := make([]byte, len(fileSig))
-	n, _ := w.r.ReadAt(begin, 0)
-	return w.hasEnd || string(begin[:n]) == fileSig
+	n, err := w.r.ReadAt(begin, 0)
+	if err != nil && err != io.EOF { //nolint:errorlint // io.ReaderAt answers the bare value
+		w.err = err
+	}
+	return string(begin[:n]) == fileSig
 }
