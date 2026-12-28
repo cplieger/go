@@ -68,7 +68,7 @@ _, err = filesafe.WriteFileInRoot(ctx, keys, "server.key", key, filesafe.WithMod
 
 It makes, finds and refuses as `EnsurePrivateDir` does, and logs nothing: the reach is yours to tell. A folder it finds is never changed. `OpenDataDir` is for data, and a folder it makes keeps the access-control entries it inherits. `OpenPrivateDirInRoot` and `OpenDataDirInRoot` do the same for a name inside an `*os.Root` you hold.
 
-After `ErrRaced` or `ErrParentNotSynced` no folder comes back, and a retry can succeed. The `Name` of the returned root is not the path you gave, so use your own path in a message.
+After an error no folder comes back, and one the call made can stay on the disk: the next call finds it and judges it. A retry can succeed after `ErrRaced` and `ErrParentNotSynced`. The `Name` of the returned root is not the path you gave, so use your own path in a message.
 
 ### Checking without creating
 

@@ -11,9 +11,9 @@ import (
 // entries dropped where the filesystem allows), and one it finds stays as it is. The
 // parent must exist, and is synced. The [*Reach] says who besides the owner can reach
 // the folder, nil for nobody, and refuses nothing. Refusals are [CheckDataDir]'s, and
-// fs.ErrPermission for a parent that cannot be read. After [ErrRaced] and
-// [ErrParentNotSynced] a retry can succeed. The caller closes the root, whose Name is
-// not dir: use dir in a message.
+// fs.ErrPermission for a parent that cannot be read or a folder that cannot be entered.
+// After [ErrRaced] and [ErrParentNotSynced] a retry can succeed. The caller closes the
+// root, whose Name is not dir: use dir in a message.
 func OpenPrivateDir(dir string) (*os.Root, *Reach, error) {
 	return heldAbs(dir, "open the private directory", holdPrivateDir)
 }
@@ -25,8 +25,8 @@ func OpenPrivateDirInRoot(root *os.Root, name string) (*os.Root, *Reach, error) 
 	return heldInRoot(root, name, "open the private directory", holdPrivateDir)
 }
 
-// OpenDataDir is [OpenPrivateDir] for data: a folder it makes is 0700 too and keeps the
-// access-control entries it inherits, which the Reach then names.
+// OpenDataDir is [OpenPrivateDir] for data: a folder it makes keeps the access-control
+// entries it inherits, which the Reach then names.
 func OpenDataDir(dir string) (*os.Root, *Reach, error) {
 	return heldAbs(dir, "open the data directory", holdDataDir)
 }
