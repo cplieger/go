@@ -104,7 +104,7 @@ func (s *Settings) takeOver(ctx context.Context, today, tx *sqlitestore.Tx, rest
 }
 
 func takeOne(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, restored bool) error {
-	_, err := tx.ExecContext(ctx, "update settings_sections set tag = ? where name = ?", newTag(), d.about().name)
+	_, err := tx.ExecContext(ctx, "update settings_sections set tag = ?, was = '', mark = '' where name = ?", newTag(), d.about().name)
 	var now row
 	if err == nil && today != nil {
 		now, err = d.stored(ctx, today)
@@ -132,7 +132,7 @@ func takeLocal(ctx context.Context, tx *sqlitestore.Tx, d Definition, now row, r
 	if now.tag == "" {
 		return nil
 	}
-	now.tag = newTag()
+	now.anew()
 	return now.put(ctx, tx, d.about().name)
 }
 
@@ -141,14 +141,14 @@ func takeSecrets(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, n
 	if err != nil {
 		return err
 	}
+	// What belongs to this installation has the secrets of today and no others.
+	all := d.about().local && now.tag != ""
 	for _, s := range d.about().secrets {
 		same, err := d.same(s, now.body, then.body)
 		if err != nil {
 			return err
 		}
-		// What belongs to this installation has the secrets of today and no others.
-		all := d.about().local && now.tag != ""
-		if err := takeSecret(ctx, today, tx, d.about().name, s.Name, same, all); err != nil {
+		if err := takeSecret(ctx, today, tx, d.about().name, s.Name, same || all, all); err != nil {
 			return err
 		}
 	}

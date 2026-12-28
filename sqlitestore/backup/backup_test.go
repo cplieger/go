@@ -550,6 +550,33 @@ func TestRun_shareGoesInTheMiddle(t *testing.T) {
 	}
 }
 
+// The share answers with an error for a moment. The backup may lie there, so it stays.
+func TestRun_shareThatFailsInTheMiddle(t *testing.T) {
+	there := t.TempDir()
+	fails := false
+	a := newApp(t, func(c *backup.Config) {
+		c.KeyID = func() string {
+			if marker := filepath.Join(there, ".backups-of-notes"); fails {
+				fails = false
+				if err := errors.Join(os.Rename(marker, marker+"-off"), os.Mkdir(marker, 0o700)); err != nil {
+					t.Error(err)
+				}
+			}
+			return "key-1"
+		}
+	})
+	if err := a.b.MoveTo(t.Context(), there); err != nil {
+		t.Fatal(err)
+	}
+	fails = true
+	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, backup.ErrFolderGone) || len(made) != 0 {
+		t.Errorf("Run() = %v, %v, want %v", made, err, backup.ErrFolderGone)
+	}
+	if left, err := filepath.Glob(filepath.Join(there, "*.db")); err != nil || len(left) != 2 {
+		t.Errorf("there is %v, %v, want both backups", left, err)
+	}
+}
+
 // The clock is half an hour behind the last backup, and the next one fails.
 func TestState_failedWhileTheClockIsBehind(t *testing.T) {
 	a := newApp(t, nil)
