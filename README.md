@@ -62,6 +62,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`scheduler`](scheduler) | Lets your Go container run its job on an interval or an outside trigger, with no overlapping runs and a clean shutdown. |
 | [`toast`](toast) | Decides what a person using your Go app gets told, in the app and as a browser push, from a table of kinds your app raises inside its own store transactions. |
 | [`sqlitestore`](sqlitestore) | Keeps your Go app's data in SQLite files that survive power cuts, failing disks and updates, with backups made while the app runs. |
+| [`storewire`](storewire) | Joins your Go app's SQLite files to its HTTP API, so that a request sent twice takes effect once, also when the app was killed in between. |
 | [`filesafe`](filesafe) | Writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file. |
 | [`keylock`](keylock) | Gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs. |
 | [`kirocli`](kirocli) | Lets your Go app read kiro-cli's session store, find kiro-cli's data and runtime directories, and start kiro-cli's engine with faster Node.js flags. |
