@@ -130,10 +130,6 @@ func formHash(m map[string][]string) string {
 	return string(h[:])
 }
 
-func handlePurpose(purpose, credential string) sealed.Purpose {
-	return sealed.Purpose("httpwire/seal:" + lengthPrefixed(purpose, credential))
-}
-
 // openCursor answers the direction and position of a cursor sealed for p.
 // A zero-byte position is an empty slice, never nil.
 func openCursor(s *sealed.Sealer, p sealed.Purpose, value string) (direction, []byte, error) {
@@ -155,7 +151,12 @@ type scope struct {
 	// reads none.
 	guardSent map[string][]string
 	p         Principal
+	scheme    string // the Scheme the guard admitted p by, "" on a Public row
 	public    bool
+}
+
+func (s *scope) handlePurpose(purpose string) sealed.Purpose {
+	return sealed.Purpose("httpwire/seal:" + lengthPrefixed(purpose, kindWords[s.p.kind], s.scheme, s.p.credential))
 }
 
 type scopeKey struct{}
@@ -167,7 +168,7 @@ func scopeOf(ctx context.Context) *scope {
 
 // Seal seals payload, at most 1,024 bytes, under httpwire's key derived
 // from WithSealer's sealer until ttl from now, under a purpose naming purpose
-// and the principal's credential. Open rebuilds the purpose from its own
+// and the principal's kind, scheme and credential. Open rebuilds the purpose from its own
 // caller's credential, so another credential's Open fails sealed's purpose
 // check. It refuses a Public row, where a handle would come back from anyone,
 // and wraps sealed's refusals (sealed.ErrShortTTL, sealed.ErrNoKey).
@@ -181,7 +182,7 @@ func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration
 	case len(payload) > maxPosition:
 		return "", ErrPositionTooLong
 	}
-	v, err := s.api.sealer.Seal(handlePurpose(purpose, s.p.credential), payload, ttl)
+	v, err := s.api.sealer.Seal(s.handlePurpose(purpose), payload, ttl)
 	if err != nil {
 		return "", fmt.Errorf("httpwire: Seal: %w", err)
 	}
@@ -199,7 +200,7 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 	if s == nil || s.public {
 		return nil, ErrSealed
 	}
-	payload, _, err := s.api.sealer.Open(handlePurpose(purpose, s.p.credential), value)
+	payload, _, err := s.api.sealer.Open(s.handlePurpose(purpose), value)
 	switch {
 	case errors.Is(err, sealed.ErrNoKey):
 		return nil, fmt.Errorf("httpwire: Open: %w", err)

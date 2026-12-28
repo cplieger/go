@@ -1098,11 +1098,11 @@ func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
 	}
 }
 
-// keyedScheme refuses a Keyed row accepting anything but one scheme that
-// carries its credential in a cookie or a header, beside at most one
-// SchemeAmbient scheme, whose admission carries none. Whichever admits a
-// request, the key's record binds the admitted principal's kind and
-// credential id.
+// keyedScheme refuses a Keyed row accepting no scheme that carries its
+// credential in a cookie or a header, one that carries it elsewhere, or more
+// than one SchemeAmbient scheme, whose admission carries none. Whichever
+// admits a request, the key's record binds the admitted principal's kind and
+// credential id, so a session and an API key never see each other's answer.
 func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
 	carried, ambient := 0, 0
 	for _, name := range ep.Access.Schemes {
@@ -1120,8 +1120,8 @@ func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
 			return
 		}
 	}
-	if carried != 1 || ambient > 1 {
-		c.fail("%s: a Keyed row names exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", at)
+	if carried == 0 || ambient > 1 {
+		c.fail("%s: a Keyed row names a cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", at)
 	}
 }
 
