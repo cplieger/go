@@ -137,6 +137,7 @@ func TestOutcomeOfTable(t *testing.T) {
 	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther} {
 		rows = append(rows, row{fmt.Sprintf("redirect_%d", status), sendErr, callgate.Answer{Kind: callgate.OK, Status: status}, callgate.OutcomeUnknown})
 	}
+	rows = append(rows, row{"redirect_303_transient", sendErr, callgate.Answer{Kind: callgate.Transient, Status: http.StatusSeeOther, Attributed: true}, callgate.OutcomeUnknown})
 	rows = append(rows, row{"redirect_307", sendErr, callgate.Answer{Kind: callgate.OK, Status: http.StatusTemporaryRedirect}, callgate.OutcomeRefused})
 	for _, c := range []httpclient.Cause{httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS, httpclient.CauseTimeout, httpclient.CauseReset, httpclient.CauseTooLarge, httpclient.CauseUnknown} {
 		for _, attributed := range []bool{false, true} {
@@ -949,10 +950,33 @@ func TestActWriteOf(t *testing.T) {
 		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(status(http.StatusCreated))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-			return sendAs(ctx, rt, http.MethodPost, "", "write", conflict)
+			return sendAs(ctx, rt, http.MethodPost, "", "write", okErr(http.StatusCreated))
 		})
-		if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, conflict) {
+		if res.Outcome != callgate.OutcomeRefused || res.Err == nil {
 			t.Errorf("Act = %+v, want OutcomeRefused with fn's error: fn read the 2xx as refused", res)
+		}
+	})
+	inBubble(t, "still_on_its_way", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy)
+		b := g.Bind(t.Context(), secret("key-a"))
+		landed := make(chan struct{})
+		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost {
+				<-landed
+			}
+			return status(http.StatusOK)(r)
+		}))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			if err := sendAs(ctx, rt, http.MethodGet, "", "read", nil); err != nil {
+				t.Error(err)
+			}
+			go func() { _ = sendAs(ctx, rt, http.MethodPost, "", "write", nil) }()
+			synctest.Wait()
+			return errors.New("gave up waiting")
+		})
+		close(landed)
+		if res.Outcome != callgate.OutcomeUnknown {
+			t.Errorf("Act = %+v, want OutcomeUnknown: the write is on its way", res)
 		}
 	})
 	for _, tc := range []struct {

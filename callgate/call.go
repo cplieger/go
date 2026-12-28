@@ -69,6 +69,7 @@ type sent struct {
 	provisional time.Time
 	lesson      Answer
 	cause       httpclient.Cause
+	status      int
 	outcome     Outcome
 	ok          bool
 	answered    bool
@@ -107,7 +108,7 @@ func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusE
 		}
 		return a, nil
 	}
-	a.answered, a.at = true, time.Now()
+	a.answered, a.at, a.status = true, time.Now(), resp.StatusCode
 	se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
 	switch {
 	case !failed, redirectsWrite(se.Code):

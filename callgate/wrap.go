@@ -46,6 +46,10 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
+	if seen != nil && a.write {
+		// fn can return while the write is still on its way.
+		seen.add(true, &sent{ok: true, outcome: OutcomeUnknown})
+	}
 	resp, err := t.next.RoundTrip(r)
 	// A Classify that panics in answered leaves resp to no caller.
 	handed := false

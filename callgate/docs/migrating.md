@@ -7,7 +7,8 @@ This page lists, newest first, what each breaking change of callgate changed and
 `Act` and `OutcomeOf` answer `OutcomeRefused` for a write whose error `httpclient.Unsent` proves unsent, such as a connection that took too long to open. They answered `OutcomeUnknown`. In turn a cause proves nothing by itself any more: `CauseDNS`, `CauseRefused` and `CauseTLS` without that proof, and a 301, 302 or 303, are `OutcomeUnknown`. `Wrap` watches an `*http.Transport` for the proof.
 
 1. When you hand `Wrap` a transport of your own, or call `OutcomeOf` without a gate, put `httpclient.WitnessSend` around the `*http.Transport` that sends. Without it a write to a server that is down counts as one that may have run.
-2. When you end a context with a cause of your own (`context.WithCancelCause`), match an attempt's error with `context.Canceled` and read the cause with `context.Cause(ctx)`.
+2. Give the `Answer` of an error that reads a 2xx as refused that status, such as `Status: 200` for a GraphQL answer with errors. `Act` answered `OutcomeRefused` for any error after a 2xx, also for an answer that was cut off after the write had run. Without the status it answers `OutcomeUnknown` now.
+3. When you end a context with a cause of your own (`context.WithCancelCause`), match an attempt's error with `context.Canceled` and read the cause with `context.Cause(ctx)`.
 
 ## callgate requires a newer httpwire, and its 429 codes carry a default wait
 
