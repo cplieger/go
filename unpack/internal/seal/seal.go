@@ -44,19 +44,24 @@ var (
 	ErrEncrypted = errors.New("the archive is encrypted")
 	// ErrVolumes is an archive that goes on in another file.
 	ErrVolumes = errors.New("the archive goes on in another file")
+	// ErrTime is an archive that takes more time than the call allows.
+	ErrTime = errors.New("the archive takes too much time")
 	// ErrNoChild is an app that has not called rar.Child.
 	ErrNoChild = errors.New("rar.Child is not called")
 )
 
-// StartError is a program that could not be started, so its input was not looked at.
-type StartError struct{ Errno syscall.Errno } // why, 0 where the system gave no reason
+// ProgramError is a program that says nothing about its input: it could not be started, or it was ended from outside.
+type ProgramError struct {
+	Errno syscall.Errno // why it could not be started, 0 where the system gave no reason
+	Ended bool          // it was started
+}
 
-func (StartError) Error() string { return "the program could not be started" }
+func (ProgramError) Error() string { return "the program did not run to its end" }
 
-// NotStarted is the [StartError] for err, of which it keeps the system's reason alone.
+// NotStarted is the [ProgramError] for err, of which it keeps the system's reason alone.
 func NotStarted(err error) error {
 	errno, _ := errors.AsType[syscall.Errno](err)
-	return StartError{errno}
+	return ProgramError{Errno: errno}
 }
 
 // The type flags of a tar that stand for entries of a RAR which nobody can read, and the PAX records that carry what a

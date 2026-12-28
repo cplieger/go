@@ -46,9 +46,9 @@ var (
 	// ErrSource is a read of the caller's own source that failed, so the input may be fine. [errors.Is] finds it; the
 	// source's own error is not in it.
 	ErrSource = errors.New("unpack: the source could not be read")
-	// ErrProgram is a program that could not be started, the one of [Command] or the child that reads a RAR, so the
-	// input may be fine. The text of the error says why.
-	ErrProgram = errors.New("unpack: the program that reads this format could not be started")
+	// ErrProgram is a program, the one of [Command] or the child that reads a RAR, that could not be started or was ended
+	// from outside, as by a machine without memory. So the input may be fine. The text of the error says which.
+	ErrProgram = errors.New("unpack: the program that reads this format did not run to its end")
 )
 
 // reason is a refusal's text. Every reason is a constant of this package: no error it builds carries an entry name,
@@ -59,7 +59,7 @@ type reason string
 const corrupted reason = "corrupt"
 
 // failure is every error this package builds for the input or the destination: a refused entry, a destination
-// failure, a corrupt stream, a source that failed or a program that did not start. Its text is the entry's ordinal,
+// failure, a corrupt stream, a source that failed or a program that did not run. Its text is the entry's ordinal,
 // the reason, and the stream's format or the system's errno, nothing else. A destination failure with an errno has no
 // why: its errno is the reason.
 type failure struct {

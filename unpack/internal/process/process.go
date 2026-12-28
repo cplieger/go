@@ -2,12 +2,14 @@
 package process
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -19,11 +21,13 @@ type Program struct {
 	Path      string
 	Args, Env []string
 	Bounds    Bounds
+	Go        bool // it is a Go program, whose runtime says why it gave up
 }
 
 // Start runs p fed from in. The result reads its output, and a Read answers io.EOF only when the program exited with 0
 // and has read all of in, and else its *exec.ExitError or another failure. What it writes to its standard error is
-// dropped. The program is bounded before it gets the first byte of in. An error of Start is a [seal.StartError].
+// dropped. The program is bounded before it gets the first byte of in. An error of Start is a [seal.ProgramError], and so
+// is the end of a program that says nothing about in.
 //
 // Close and the end of ctx kill the program. Once a Read has ended or Close has returned, the program is gone with
 // whatever it started, and in is not read any more; what may still block is a Read of in itself.
@@ -43,8 +47,15 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 	cmd.Env = append([]string{}, p.Env...) // never nil: exec reads a nil Env as the app's own environment
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	said := &head{}
+	if p.Go {
+		cmd.Stderr, cmd.WaitDelay = said, time.Second
+	}
 	if err = cmd.Start(); err == nil {
-		if err = p.Bounds.set(cmd.Process.Pid); err != nil {
+		pid := cmd.Process.Pid
+		// A machine without memory ends this program before the app. The bounds hold where the system refuses this.
+		_ = os.WriteFile("/proc/"+strconv.Itoa(pid)+"/oom_score_adj", []byte("1000"), 0o600)
+		if err = p.Bounds.set(pid); err != nil {
 			_, _ = cmd.Cancel(), cmd.Wait()
 		}
 	}
@@ -62,7 +73,7 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 		fed <- err
 	}()
 	go func() {
-		err := cmd.Wait()
+		err := outside(cmd.Wait(), said.b)
 		_ = cmd.Cancel()         // what it started
 		_ = inW.Close()          // a feeder that still writes fails now
 		err = cmp.Or(err, <-fed) //nolint:errorlint // the first of the two that is there
@@ -73,6 +84,34 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 		r.ended <- err
 	}()
 	return r, nil
+}
+
+// noThread is how Go's runtime begins to say that the system lets it start no thread more; it ends with 2, as at a fault
+// of the program.
+var noThread = []byte("runtime: failed to create new OS thread")
+
+// outside is err, the end of a program, or a [seal.ProgramError] where that end says nothing about the input: a machine
+// without memory kills, and so may a person.
+func outside(err error, said []byte) error {
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return err
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && (status.Signal() == syscall.SIGKILL || status.Signal() == syscall.SIGTERM) {
+		return seal.ProgramError{Ended: true}
+	}
+	if bytes.Contains(said, noThread) {
+		return seal.ProgramError{Errno: syscall.EAGAIN}
+	}
+	return err
+}
+
+// head keeps the first KiB written to it.
+type head struct{ b []byte }
+
+func (h *head) Write(p []byte) (int, error) {
+	h.b = append(h.b, p[:min(len(p), 1024-len(h.b))]...)
+	return len(p), nil
 }
 
 var errLeft = errors.New("the program ended before it had read its input")

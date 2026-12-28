@@ -6,8 +6,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
+	"os/signal"
 	"runtime/debug"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/go/unpack/internal/seal"
@@ -20,6 +23,12 @@ func child(in io.Reader, out io.Writer, args []string) int {
 	if err != nil {
 		return 2
 	}
+	expired := make(chan os.Signal, 1)
+	signal.Notify(expired, syscall.SIGXCPU)
+	go func() {
+		<-expired
+		os.Exit(exits[seal.ErrTime])
+	}()
 	debug.SetMemoryLimit(int64(memory(c) / 4 * 3)) //nolint:gosec // under 16 GiB; collect before the system refuses
 	err = convert(in, out, c)
 	if err == nil {
@@ -58,12 +67,9 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 	w := bufio.NewWriterSize(out, 64<<10)
 	tw := tar.NewWriter(w)
 	for i := 0; ; i++ {
-		h, err := r.Next()
+		h, err := next(r, i)
 		if err == io.EOF { //nolint:errorlint // source and rardecode answer the sentinel itself for a clean end
 			break
-		}
-		if i == 0 && err == rardecode.ErrInvalidFileBlock { //nolint:errorlint // rardecode answers the sentinel itself
-			return rardecode.ErrBadVolumeNumber // the first file began in another part, which only RAR 5 numbers
 		}
 		if err != nil {
 			return err
@@ -74,8 +80,20 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 		if err := entry(tw, r, h, c.Only == seal.List); err != nil {
 			return err
 		}
+		if i == c.Only {
+			break // what stands behind it cannot take its time or spoil it
+		}
 	}
 	return errors.Join(tw.Close(), w.Flush())
+}
+
+// next is entry i, the one after those that were read.
+func next(r *rardecode.Reader, i int) (*rardecode.FileHeader, error) {
+	h, err := r.Next()
+	if i == 0 && err == rardecode.ErrInvalidFileBlock { //nolint:errorlint // rardecode answers the sentinel itself
+		return nil, rardecode.ErrBadVolumeNumber // the first file began in another part, which only RAR 5 numbers
+	}
+	return h, err
 }
 
 var errSize = errors.New("rar: a size cannot be")

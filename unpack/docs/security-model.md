@@ -48,7 +48,7 @@ An error names no path, entry name, link target or input bytes. An entry is name
 unpack builds every error itself, so neither its text nor its chain holds an error that your source, a decoder or a parser made:
 
 - A failed read of your source is `ErrSource`. The input may be fine, so another try makes sense. If you need the cause, keep it in your own reader. Only `io.EOF` itself ends a stream, and an error that wraps it is a failed read.
-- A program that could not be started is `ErrProgram`, with the operating system's reason, its `syscall.Errno`, beside it. The input was not looked at, so do not mark it as bad.
+- A program that could not be started is `ErrProgram`, with the operating system's reason, its `syscall.Errno`, beside it. So is a program that was ended from outside. A machine that runs out of memory ends this program before your app. Neither says anything about the input, so do not mark it as bad.
 - Once the call's context is done, the call returns the context's error, `context.Canceled` or `context.DeadlineExceeded`.
 - A destination failure keeps only the operating system's reason, its `syscall.Errno`, so `errors.Is(err, fs.ErrExist)` works but no `*fs.PathError` naming the entry is reachable.
 - A zip entry whose compression method is neither stored nor deflated is refused with `zip.ErrAlgorithm` in its chain.

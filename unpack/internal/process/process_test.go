@@ -40,6 +40,12 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "lingers on":
 		time.Sleep(time.Hour)
+	case "killed":
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		time.Sleep(time.Hour)
+	case "gives up":
+		_, _ = os.Stderr.WriteString(os.Args[1])
+		os.Exit(2)
 	case "greedy":
 		greedy(os.Args[1])
 	}
@@ -172,9 +178,37 @@ func TestStart_CloseWaitsForTheSource(t *testing.T) {
 
 func TestStart_NoSuchProgram(t *testing.T) {
 	t.Parallel()
-	want := seal.StartError{Errno: syscall.ENOENT}
+	want := seal.ProgramError{Errno: syscall.ENOENT}
 	if _, err := Start(t.Context(), Program{Path: "/nonexistent", Args: []string{"x"}}, strings.NewReader("")); err != want { //nolint:errorlint // the value itself, by contract
 		t.Errorf("Start = %#v, want %#v", err, want)
+	}
+}
+
+// TestStart_EndedFromOutside pins which ends of a program say nothing about its input.
+func TestStart_EndedFromOutside(t *testing.T) {
+	t.Parallel()
+	const thread = "runtime: failed to create new OS thread (have 2 already; errno=11)\nfatal error: newosproc\n"
+	for name, tc := range map[string]struct {
+		want error
+		args []string
+	}{
+		"killed":     {seal.ProgramError{Ended: true}, []string{"killed"}},
+		"no thread":  {seal.ProgramError{Errno: syscall.EAGAIN}, []string{"gives up", thread}},
+		"many words": {nil, []string{"gives up", strings.Repeat("words ", 100_000/6) + thread}},
+	} {
+		p := self(tc.args...)
+		p.Go = true
+		r, err := Start(t.Context(), p, strings.NewReader(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadAll(r)
+		if exit, ok := errors.AsType[*exec.ExitError](err); tc.want == nil && ok && exit.ExitCode() == 2 {
+			continue
+		}
+		if err != tc.want { //nolint:errorlint // the value itself, by contract
+			t.Errorf("%s: ReadAll = %#v, want %#v", name, err, tc.want)
+		}
 	}
 }
 
@@ -230,7 +264,11 @@ func TestBounds_Set(t *testing.T) {
 		for _, resource := range []int{syscall.RLIMIT_CPU, syscall.RLIMIT_DATA} {
 			var l syscall.Rlimit
 			lerr := prlimit(c.Process.Pid, resource, nil, &l)
-			if want := (syscall.Rlimit{Cur: step.want, Max: step.want}); err != nil || lerr != nil || l != want {
+			want := syscall.Rlimit{Cur: step.want, Max: step.want}
+			if resource == syscall.RLIMIT_CPU {
+				want.Max++
+			}
+			if err != nil || lerr != nil || l != want {
 				t.Errorf("set(%d) = %v; resource %d = %+v, %v; want %+v", step.set, err, resource, l, lerr, want)
 			}
 		}

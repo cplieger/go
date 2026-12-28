@@ -22,8 +22,8 @@ import (
 // dictionary limit and 64 MiB.
 //
 // A call that ends early, or whose context does, kills the program and whatever it started. A non-zero exit, or an end
-// before the program has read all of its input, is a corrupt stream, and a program that cannot be started is
-// [ErrProgram]. What it writes to its standard error is dropped.
+// before the program has read all of its input, is a corrupt stream, and a program that cannot be started or that
+// somebody else ends is [ErrProgram]. What it writes to its standard error is dropped.
 func Command(f Format, path string, env []string) Option { return command(f, path, env, programMemory) }
 
 // programMemory is what a program may take beside the dictionary: its buffers, and in zstd the stacks of its threads.

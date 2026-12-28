@@ -47,6 +47,9 @@ func TestMain(m *testing.M) {
 	case "hang":
 		time.Sleep(time.Hour)
 		os.Exit(0)
+	case "killed":
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		time.Sleep(time.Hour)
 	case "tell":
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		var l syscall.Rlimit
@@ -123,6 +126,15 @@ func TestCommand_NotStarted(t *testing.T) {
 	}
 	if _, err := extract(t, TarXz, []byte("input"), roomy, opt); !errors.Is(err, ErrProgram) || err.Error() != want {
 		t.Errorf("Extract = %v, want ErrProgram, %q", err, want)
+	}
+}
+
+// TestCommand_EndedFromOutside pins that a program that somebody killed says nothing about the input.
+func TestCommand_EndedFromOutside(t *testing.T) {
+	t.Parallel()
+	const want = "unpack: the program was ended from outside"
+	if _, err := decompress(t, []byte("input"), Xz, 1<<20, program(Xz, "killed")); !errors.Is(err, ErrProgram) || err.Error() != want {
+		t.Errorf("Decompress = %v, want ErrProgram, %q", err, want)
 	}
 }
 

@@ -21,7 +21,7 @@ The content is counted as well as the declared sizes, so an archive whose sizes 
 
 ## Refused, never cut short
 
-A read past a limit fails. No call returns a shortened file or stream. The error is a `*LimitError`. Its `Limit` field names the crossed `Limits` field, such as `unpack.MaxEntries`, and `At` holds the value you set. `Limit.String` gives `max_entries` for a log field. No other failure is a `*LimitError`, so an error that is not one means a corrupt or unreadable input, a refused entry, a destination that failed or a program that could not be started.
+A read past a limit fails. No call returns a shortened file or stream. The error is a `*LimitError`. Its `Limit` field names the crossed `Limits` field, such as `unpack.MaxEntries`, and `At` holds the value you set. `Limit.String` gives `max_entries` for a log field. No other failure is a `*LimitError`, so an error that is not one means a corrupt or unreadable input, a refused entry, a destination that failed or a program that did not run to its end.
 
 When `Extract` fails, the `Report` is zero and the entries written so far stay in the destination. Remove the directory if you do not want a partial tree.
 
@@ -40,7 +40,7 @@ RAR is a complex format, and a Go function that reads it cannot be stopped from 
 - **time of the processor:** 10 seconds, and one more for each 4 MiB of `MaxBytes`
 - **memory:** 256 MiB, and three times `MaxDict`
 
-An archive that hits one of them reads as corrupt. A program built with Go's race detector has no bound on its memory, since the detector takes far more. The child writes the entries as a tar, so every limit on this page holds for a RAR too.
+An archive that takes more time is refused as one that takes too much time. One that needs more memory reads as corrupt. A program built with Go's race detector has no bound on its memory, since the detector takes far more. The child writes the entries as a tar, so every limit on this page holds for a RAR too.
 
 ## Dictionaries
 
