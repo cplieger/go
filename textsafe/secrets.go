@@ -82,9 +82,9 @@ func (s *knownSecrets) clean(text string, end int, policy func(rune) rune) strin
 }
 
 // write is text as clean gives it, with the bytes of its marks.
-func (s *knownSecrets) write(text string, gone []bool, policy func(rune) rune) (string, []bool) {
+func (s *knownSecrets) write(text string, gone []bool, policy func(rune) rune) (out string, marks []bool) {
 	var b strings.Builder
-	marks := make([]bool, 0, len(text)+len(s.mark))
+	marks = make([]bool, 0, len(text)+len(s.mark))
 	add := func(part string, mark bool) {
 		b.WriteString(part)
 		for range len(part) {
@@ -120,53 +120,75 @@ func (s *knownSecrets) find(text string) (hit []bool) {
 			hit[i] = true
 		}
 	}
-	changes := func(r rune) bool { return mapSingleLine(r) != r || r == utf8.RuneError }
-	plain := !strings.ContainsAny(text, `\%+`) && !strings.ContainsFunc(text, changes)
+	plain := !strings.ContainsAny(text, `\%+`) && !strings.ContainsFunc(text, cleaningChanges)
 	for _, k := range s.list {
-		if plain && !strings.ContainsFunc(k.text, changes) {
-			for from, i := 0, 0; ; from += i + 1 {
-				if i = strings.Index(text[from:], k.text); i < 0 {
-					break
-				}
-				flag(from+i, from+i+len(k.text))
-			}
-			continue
+		if plain && !strings.ContainsFunc(k.text, cleaningChanges) {
+			k.asItIs(text, flag)
+		} else {
+			k.spellings(text, flag)
 		}
-		k.spellings(text, flag)
 	}
 	return hit
 }
 
+func cleaningChanges(r rune) bool { return mapSingleLine(r) != r || r == utf8.RuneError }
+
+// asItIs calls found for each place of k in a text that escapes nothing.
+func (k *secret) asItIs(text string, found func(from, to int)) {
+	for from := 0; ; from++ {
+		i := strings.Index(text[from:], k.text)
+		if i < 0 {
+			return
+		}
+		from += i
+		found(from, from+len(k.text))
+	}
+}
+
+// begun[i%len(begun)][n] is one more than the first place at which a spelling of the
+// first n characters of a secret begins that ends at i, 0 for none.
+type begun [longestForm + 1][]int
+
 // spellings calls found for the longest spelling of k that ends at each place of text.
 // Writers differ in what they escape, so each character may stand in any of its forms,
 // and a backslash may stand for itself or begin an escape. The work grows with the
-// length of text times that of k: begun[i%len(begun)][n] is one more than the first
-// place at which a spelling of k's first n characters begins that ends at i, 0 for none.
+// length of text times that of k.
 func (k *secret) spellings(text string, found func(from, to int)) {
-	var begun [longestForm + 1][]int
-	for i := range begun {
-		begun[i] = make([]int, len(k.chars)+1)
+	var b begun
+	for i := range b {
+		b[i] = make([]int, len(k.chars)+1)
 	}
+	edge := 0 // where the next rune of text begins
 	for i := range len(text) + 1 {
-		here := begun[i%len(begun)]
+		here := b[i%len(b)]
 		if from := here[len(k.chars)]; from > 0 {
 			found(from-1, i)
 		}
 		here[0] = i + 1
-		for n, char := range k.chars {
-			if here[n] == 0 {
-				continue
-			}
-			for _, size := range forms(text[i:], char) {
-				if size == 0 {
-					continue
-				}
-				if next := &begun[(i+size)%len(begun)][n+1]; *next == 0 || here[n] < *next {
-					*next = here[n]
-				}
-			}
+		k.step(&b, i, text[i:], i == edge)
+		if i == edge {
+			_, size := utf8.DecodeRuneInString(text[i:])
+			edge += size
 		}
 		clear(here)
+	}
+}
+
+// step takes each spelling that ends at i one character of k further into rest.
+func (k *secret) step(b *begun, i int, rest string, whole bool) {
+	here := b[i%len(b)]
+	for n, char := range k.chars {
+		if here[n] == 0 {
+			continue
+		}
+		for _, size := range forms(rest, char, whole) {
+			if size == 0 {
+				continue
+			}
+			if next := &b[(i+size)%len(b)][n+1]; *next == 0 || here[n] < *next {
+				*next = here[n]
+			}
+		}
 	}
 }
 
@@ -177,8 +199,9 @@ var shortEscapes = map[string]string{
 
 // forms are the lengths of the forms of char that text begins with, 0 for a form it does
 // not begin with: as it is, short, in JSON's \u escapes, percent-encoded, and as cleaning
-// makes it, whether that was done before or comes later.
-func forms(text, char string) (sizes [5]int) {
+// makes it, whether that was done before or comes later. whole says that text begins
+// with a whole rune.
+func forms(text, char string, whole bool) (sizes [5]int) {
 	if text == "" {
 		return sizes
 	}
@@ -191,7 +214,7 @@ func forms(text, char string) (sizes [5]int) {
 	want, _ := utf8.DecodeRuneInString(char)
 	sizes[2] = hexLen(text, `\u`, 4, utf16.AppendRune(nil, want))
 	sizes[3] = hexLen(text, "%", 2, []byte(char))
-	if got, size := utf8.DecodeRuneInString(text); mapSingleLine(want) == mapSingleLine(got) {
+	if got, size := utf8.DecodeRuneInString(text); whole && mapSingleLine(want) == mapSingleLine(got) {
 		sizes[4] = size
 	}
 	return sizes

@@ -42,6 +42,6 @@
 // shape. The package does not import net/http.
 //
 // It is not an HTML sanitizer and does not normalize Unicode. docs/policy.md,
-// docs/capping.md, docs/untrusted.md, docs/non-goals.md and docs/bearer.md
+// docs/capping.md, docs/secrets.md, docs/untrusted.md, docs/non-goals.md and docs/bearer.md
 // hold the full contract.
 package textsafe
