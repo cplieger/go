@@ -134,14 +134,13 @@ func TestOutcomeOfTable(t *testing.T) {
 			row{fmt.Sprintf("transient_%d_unattributed", status), sendErr, callgate.Answer{Kind: callgate.Transient, Status: status}, callgate.OutcomeUnknown},
 		)
 	}
-	for _, c := range []httpclient.Cause{httpclient.CauseDNS, httpclient.CauseRefused} {
-		for _, attributed := range []bool{false, true} {
-			rows = append(rows, row{fmt.Sprintf("before_send_%v_attributed%v", c, attributed), sendErr, callgate.Answer{Kind: callgate.Transient, Cause: c, Attributed: attributed}, callgate.OutcomeRefused})
-		}
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther} {
+		rows = append(rows, row{fmt.Sprintf("redirect_%d", status), sendErr, callgate.Answer{Kind: callgate.OK, Status: status}, callgate.OutcomeUnknown})
 	}
-	for _, c := range []httpclient.Cause{httpclient.CauseTLS, httpclient.CauseTimeout, httpclient.CauseReset, httpclient.CauseTooLarge, httpclient.CauseUnknown} {
+	rows = append(rows, row{"redirect_307", sendErr, callgate.Answer{Kind: callgate.OK, Status: http.StatusTemporaryRedirect}, callgate.OutcomeRefused})
+	for _, c := range []httpclient.Cause{httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS, httpclient.CauseTimeout, httpclient.CauseReset, httpclient.CauseTooLarge, httpclient.CauseUnknown} {
 		for _, attributed := range []bool{false, true} {
-			rows = append(rows, row{fmt.Sprintf("after_send_%v_attributed%v", c, attributed), sendErr, callgate.Answer{Kind: callgate.Transient, Cause: c, Attributed: attributed}, callgate.OutcomeUnknown})
+			rows = append(rows, row{fmt.Sprintf("no_proof_%v_attributed%v", c, attributed), sendErr, callgate.Answer{Kind: callgate.Transient, Cause: c, Attributed: attributed}, callgate.OutcomeUnknown})
 		}
 	}
 	for _, r := range rows {
@@ -153,25 +152,51 @@ func TestOutcomeOfTable(t *testing.T) {
 	}
 }
 
-// A write whose connection took too long to open never ran, and Wrap sees that.
-func TestAct_aSlowDialNeverRan(t *testing.T) {
-	inBubble(t, "act", func(t *testing.T) {
-		var s callgate.Set
-		g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy})
-		client := &http.Client{Transport: g.Wrap(dialsTooLong())}
-		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-			return to(ctx, client, http.MethodPost, "http://upstream.test/x", "write")
+// What the write itself met decides, whatever error fn hands back after it.
+func TestAct_theWriteItselfDecides(t *testing.T) {
+	heldElsewhere := &callgate.RefusedError{Code: callgate.CodeHeld, Service: "another"}
+	noName := &net.DNSError{Err: "no such host", Name: "other.test", IsNotFound: true}
+	answered := func(status int) http.RoundTripper {
+		return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 		})
-		if httpclient.CauseOf(res.Err) != httpclient.CauseTimeout || res.Outcome != callgate.OutcomeRefused {
-			t.Errorf("Act = %v, %v; want the timeout and OutcomeRefused", res.Outcome, res.Err)
-		}
-	})
+	}
+	// The body is sent as it is read, and its source fails for a name.
+	lateBody := roundTripFunc(func(r *http.Request) (*http.Response, error) { return nil, noName })
+	for name, c := range map[string]struct {
+		transport http.RoundTripper
+		then      error // fn's error after the write, or the write's own
+		want      callgate.Outcome
+	}{
+		"a slow dial": {dialsTooLong(), nil, callgate.OutcomeRefused},
+		"a slow dial, and an error that hides it": {dialsTooLong(), transient(httpclient.CauseTimeout), callgate.OutcomeRefused},
+		"a cause without a proof":                 {lateBody, nil, callgate.OutcomeUnknown},
+		"200, then another gate refuses a read":   {answered(http.StatusOK), heldElsewhere, callgate.OutcomeUnknown},
+		"422, then another gate refuses a read":   {answered(http.StatusUnprocessableEntity), heldElsewhere, callgate.OutcomeRefused},
+		"303, then a read that never left":        {answered(http.StatusSeeOther), transient(httpclient.CauseDNS), callgate.OutcomeUnknown},
+	} {
+		inBubble(t, name, func(t *testing.T) {
+			var s callgate.Set
+			g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy})
+			rt := g.Wrap(c.transport)
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				err := sendAs(ctx, rt, http.MethodPost, "", "write", nil)
+				if c.then != nil {
+					return c.then
+				}
+				return &upErr{msg: "the write failed", a: callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseOf(err)}, err: err}
+			})
+			if res.Outcome != c.want {
+				t.Errorf("Act = %v (%v), want %v", res.Outcome, res.Err, c.want)
+			}
+		})
+	}
 }
 
 // TestOutcomeOfCommandTable is an arr command's table: each row is the
 // Answer an arr client's classifier hands for one failure, and a command
 // may have run on a 2xx it could not attribute, on a retryable status the
-// arr did not attribute, and on every cause after the request was written.
+// arr did not attribute, and on every cause without a proof.
 func TestOutcomeOfCommandTable(t *testing.T) {
 	sendErr := errors.New("command failed")
 	rows := []struct {
@@ -189,8 +214,8 @@ func TestOutcomeOfCommandTable(t *testing.T) {
 		{"404_not_attributed", callgate.Answer{Kind: callgate.OK, Status: http.StatusNotFound}, callgate.OutcomeRefused},
 		{"401", callgate.Answer{Kind: callgate.Refused, Status: http.StatusUnauthorized}, callgate.OutcomeRefused},
 		{"403", callgate.Answer{Kind: callgate.OK, Status: http.StatusForbidden}, callgate.OutcomeRefused},
-		{"dns_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS}, callgate.OutcomeRefused},
-		{"refused_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseRefused}, callgate.OutcomeRefused},
+		{"dns_without_a_proof", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS}, callgate.OutcomeUnknown},
+		{"refused_without_a_proof", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseRefused}, callgate.OutcomeUnknown},
 		{"tls_fault_of_an_open_connection", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTLS}, callgate.OutcomeUnknown},
 		{"timeout_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout}, callgate.OutcomeUnknown},
 		{"reset_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseReset}, callgate.OutcomeUnknown},
@@ -717,9 +742,9 @@ func TestActWriteThenRefusedRead(t *testing.T) {
 		{"rate_limited", status(http.StatusTooManyRequests), callgate.OutcomeRefused},
 		{"unavailable", status(http.StatusServiceUnavailable), callgate.OutcomeUnknown},
 		{"cut", cut, callgate.OutcomeUnknown},
-		{"no_dial", func(*http.Request) (*http.Response, error) {
+		{"no_dial", httpclient.WitnessSend(&http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
-		}, callgate.OutcomeRefused},
+		}}).RoundTrip, callgate.OutcomeRefused},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore(), writesBy, func(c *callgate.Config) { c.PoolOf = poolOf })

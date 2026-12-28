@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/cplieger/go/httpclient/v2"
 )
@@ -58,9 +59,9 @@ func (r Result) Error() error {
 // nil is OutcomeOK, a write_redirect refusal or its sentinel anywhere in
 // err, which follows a write that may have run, OutcomeUnknown, any other gate refusal
 // OutcomeRefused, then an Unsure answer OutcomeUnknown, an answer that
-// refused OutcomeRefused, and a Transient answer by its attribution, by
-// its cause or by [httpclient.Unsent]. err must come from one send: where one
-// before it may have run, as after a retry, a is Unsure. It needs no Binding, so a write that crosses no gate builds its
+// refused OutcomeRefused, but for a 301, 302 or 303, and a Transient answer
+// by its attribution or, without a status, by [httpclient.Unsent]. err must come
+// from one send: a write sent more than once has an outcome for each. It needs no Binding, so a write that crosses no gate builds its
 // own Answer. An answer of no Kind is OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
@@ -77,6 +78,9 @@ func OutcomeOf(err error, a Answer) Outcome {
 	}
 	switch a.Kind {
 	case OK, Refused, Limited, Deferred:
+		if redirectsWrite(a.Status) {
+			return OutcomeUnknown
+		}
 		return OutcomeRefused
 	case Transient:
 		// A proxy's 502 or 504 can follow a forwarded request.
@@ -86,18 +90,17 @@ func OutcomeOf(err error, a Answer) Outcome {
 			}
 			return OutcomeUnknown
 		}
-		if neverLeft(err, a.Cause) {
+		if httpclient.Unsent(err) {
 			return OutcomeRefused
 		}
 	}
 	return OutcomeUnknown
 }
 
-// neverLeft reports an error that proves its request unsent ([httpclient.Unsent]), or a
-// cause that only a connection being opened has. CauseTLS is none: a server can end
-// an open connection with a TLS alert after it read the request.
-func neverLeft(err error, c httpclient.Cause) bool {
-	return c == httpclient.CauseDNS || c == httpclient.CauseRefused || httpclient.Unsent(err)
+// redirectsWrite reports a status that is the usual answer to a write that ran, whose
+// result stands at another address.
+func redirectsWrite(status int) bool {
+	return status == http.StatusMovedPermanently || status == http.StatusFound || status == http.StatusSeeOther
 }
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
@@ -125,15 +128,16 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		o = tr.followed
 		w := tr.write
 		// fn's error is the last write's own answer, read with its
-		// attribution, unless another attempt followed the write or the
-		// client deferred one unsent after it. Then only the classifier's
-		// doubt of fn's error moves the write's outcome; a deferred
-		// follow-up was never sent, so the write's trail decides. An error
-		// without a status is no answer, so an answered write keeps its own.
+		// attribution, unless another attempt followed the write, the client
+		// deferred one unsent after it, or the error is none: a refusal of a
+		// gate, or a fault without a status, which can be another call's.
+		// Then the write's trail decides, and only the classifier's doubt of
+		// fn's error moves it, but for a deferred follow-up, never sent.
 		deferred := own.answer.Kind == Deferred
-		answers := !tr.afterWrite && !deferred
-		unanswered := own.answer.Kind == Transient && own.answer.Status == 0
-		if !answers || !w.answered || unanswered {
+		_, refusal := refusalIn(own.err)
+		noAnswer := refusal || own.answer.Kind == Transient && own.answer.Status == 0
+		answers := !tr.afterWrite && !deferred && !noAnswer
+		if !answers || !w.answered {
 			o = lessSure(o, w.outcome)
 		}
 		switch {

@@ -4,9 +4,9 @@ This page lists, newest first, what each breaking change of callgate changed and
 
 ## A write that provably never left did not run
 
-`Act` and `OutcomeOf` answer `OutcomeRefused` for a write whose error `httpclient.Unsent` proves unsent, such as a connection that took too long to open. They answered `OutcomeUnknown`. A TLS fault nobody watched is `OutcomeUnknown` now, because a server can send one after it read the write. `Wrap` watches an `*http.Transport` for the proof.
+`Act` and `OutcomeOf` answer `OutcomeRefused` for a write whose error `httpclient.Unsent` proves unsent, such as a connection that took too long to open. They answered `OutcomeUnknown`. In turn a cause proves nothing by itself any more: `CauseDNS`, `CauseRefused` and `CauseTLS` without that proof, and a 301, 302 or 303, are `OutcomeUnknown`. `Wrap` watches an `*http.Transport` for the proof.
 
-1. When you hand `Wrap` a transport of your own, put `httpclient.WitnessSend` around the `*http.Transport` inside it. Without it a refused certificate counts as a write that may have run.
+1. When you hand `Wrap` a transport of your own, or call `OutcomeOf` without a gate, put `httpclient.WitnessSend` around the `*http.Transport` that sends. Without it a write to a server that is down counts as one that may have run.
 2. When you end a context with a cause of your own (`context.WithCancelCause`), match an attempt's error with `context.Canceled` and read the cause with `context.Cause(ctx)`.
 
 ## callgate requires a newer httpwire, and its 429 codes carry a default wait

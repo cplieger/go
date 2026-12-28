@@ -93,15 +93,16 @@ func (n *attempts) arrive(rewritten bool) {
 
 // met is what an attempt sent on pool met, and its status error for a
 // non-2xx. A 2xx may have run, since only fn reads whether the upstream
-// applied it; so may a status httpclient retries other than 429; any other
-// status did not, and no answer is told by its cause as OutcomeOf tells it.
+// applied it; so may a 301, 302 or 303, and a status httpclient retries other
+// than 429; any other status did not, and without an answer [httpclient.Unsent]
+// tells it.
 // A 429 teaches a limit on pool with its Retry-After and a retried status a
 // Transient answer, both unattributed.
 func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusError) {
 	a := sent{ok: true, outcome: OutcomeRefused}
 	if err != nil {
 		a.cause = httpclient.CauseOf(err)
-		if !neverLeft(err, a.cause) {
+		if !httpclient.Unsent(err) {
 			a.outcome = OutcomeUnknown
 		}
 		return a, nil
@@ -109,7 +110,7 @@ func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusE
 	a.answered, a.at = true, time.Now()
 	se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
 	switch {
-	case !failed:
+	case !failed, redirectsWrite(se.Code):
 		a.outcome = OutcomeUnknown
 	case errors.Is(se, httpclient.ErrRateLimited):
 		a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter(), Pool: pool}
