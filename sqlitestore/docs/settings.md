@@ -39,12 +39,12 @@ err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 
 A page can send a save again by itself when no answer came. `Mark` tells you: a text that is equal for two sendings of one save and for nothing else. Make it from who sends the save and from everything they send. Use a key for it, because it is stored and a save can hold a password. When `Repeated` is set, that save has already landed with everything beside it. Save nothing then, and answer with what `Set` returns. Without a mark such a save gets `ErrStale`.
 
-Every `Set` gives a new tag, also when nothing of the section is new. So two people who change only your rows beside it do not write over each other.
+A section that nobody has saved has a tag too, so two people who both save it for the first time do not write over each other. Every `Set` gives a new tag, also when nothing of the section is new. So two people who change only your rows beside it do not write over each other.
 
 | `Set` returns | What happened | What your app does |
 | --- | --- | --- |
 | `ErrStale` | somebody else has saved the section since the page was loaded | shows the stored values, which `Set` returns too |
-| `errcode.FieldErrors` | a value is not right | marks the fields |
+| `errcode.FieldErrors` | a value is not right, or a key such as `Authorization` holds a secret in the open (`FieldOpenSecret`) | marks the fields |
 | `Repeated` | the page sent the same save once more after a broken connection | saves nothing, and answers as if it had |
 | an empty `Changed` | nothing of the section is new | nothing that follows from the section |
 
@@ -110,7 +110,7 @@ Going back with `sqlitestore.Back` brings the secrets of then, each with the add
 
 ## Export and import
 
-`Export` writes the sections as one JSON text, with the tables you name and without a secret. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
+`Export` writes the sections as one JSON text, with the tables you name and without a secret. It says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
 
 For a table of your own, your function takes the rows. Only your app knows which of them keeps the secret it has today. Such a row keeps today's binding too, or the secret no longer opens.
 

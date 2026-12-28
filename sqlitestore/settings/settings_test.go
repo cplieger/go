@@ -110,6 +110,11 @@ const alice = "Alice"
 func set[T any](t *testing.T, a *app, s *settings.Section[T], who string, in settings.Input[T]) (st settings.Stored[T], err error) {
 	t.Helper()
 	err = a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		if in.Tag == "" { // as from the page of a section that nobody has saved
+			if now, err := s.Get(ctx, tx); err == nil && now.At.IsZero() {
+				in.Tag = now.Tag
+			}
+		}
 		st, err = s.Set(ctx, tx, who, in)
 		return err
 	})
@@ -157,7 +162,7 @@ func withPassword(tag, host, pass string) settings.Input[mail] {
 func TestSection_savedAndRead(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	first := get(t, a, a.mail)
-	if first.Value.Port != 587 || first.Tag != "" || first.Secrets["password"] != settings.NotSet {
+	if first.Value.Port != 587 || len(first.Tag) != 26 || !first.At.IsZero() || first.Secrets["password"] != settings.NotSet {
 		t.Errorf("before the first save = %+v", first)
 	}
 	st, err := set(t, a, a.mail, alice, withPassword("", "mail.example.org", "hunter2"))
@@ -168,7 +173,7 @@ func TestSection_savedAndRead(t *testing.T) {
 		t.Errorf("changed = %s", got)
 	}
 	got := get(t, a, a.mail)
-	if got.Value.Host != "mail.example.org" || got.Tag != st.Tag || got.Tag == "" || got.Who != "Alice" || got.Secrets["password"] != settings.Usable {
+	if got.Value.Host != "mail.example.org" || got.Tag != st.Tag || got.Tag == first.Tag || got.Who != "Alice" || got.Secrets["password"] != settings.Usable {
 		t.Errorf("after it = %+v", got)
 	}
 	if p, state := password(t, a); p != "hunter2" || state != settings.Usable {
@@ -199,7 +204,7 @@ func TestSet_oldTag(t *testing.T) {
 
 func TestSet_repeated(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
-	in := withPassword("", "a", "hunter2")
+	in := withPassword(get(t, a, a.mail).Tag, "a", "hunter2")
 	in.Mark = "one"
 	first, err := set(t, a, a.mail, alice, in)
 	if err != nil || first.Repeated {
@@ -313,7 +318,7 @@ func TestSet_refusesFields(t *testing.T) {
 	if _, err := set(t, a, a.mail, alice, in); err == nil {
 		t.Error("Set() took a secret that is none")
 	}
-	if got := get(t, a, a.mail); got.Tag != "" {
+	if got := get(t, a, a.mail); !got.At.IsZero() {
 		t.Error("something was saved")
 	}
 }
@@ -666,12 +671,14 @@ func TestTry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	err = a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, _, err := a.mail.Try(ctx, tx, settings.Input[mail]{Value: saved.Value})
+	if err := a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, secrets, err := a.mail.Try(ctx, tx, settings.Input[mail]{Value: saved.Value})
+		if len(secrets) != 0 {
+			t.Errorf("one that has to be typed again: %v, want none", secrets)
+		}
 		return err
-	})
-	if bad, _ := errors.AsType[errcode.FieldErrors](err); len(bad) != 1 || bad[0] != (errcode.Field{Path: "secrets.password", Code: errcode.FieldRequired}) {
-		t.Errorf("one that has to be typed again: %v, want it asked for", err)
+	}); err != nil {
+		t.Errorf("Try() refuses what Set takes: %v", err)
 	}
 }
 
@@ -736,6 +743,97 @@ func TestSet_guessedPassword(t *testing.T) {
 		}
 		if fmt.Sprint(st.Changed) != "[secrets.password]" || st.Who != "Bob" || changes(t, a) != lines+1 {
 			t.Errorf("changed = %v by %s, %d lines more, want the same for each guess", st.Changed, st.Who, changes(t, a)-lines)
+		}
+	}
+}
+
+// The first save of all lands, its answer is lost, and the app starts anew.
+func TestSet_firstOfAll(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	backup := filepath.Join(t.TempDir(), "b.db")
+	if err := a.db.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	in := withPassword(get(t, a, a.mail).Tag, "a", "")
+	in.Mark = "one"
+	if _, err := set(t, a, a.mail, alice, in); err != nil {
+		t.Fatal(err)
+	}
+	a.between(t, func() error { return nil })
+	if st, err := set(t, a, a.mail, alice, in); err != nil || !st.Repeated {
+		t.Errorf("after a start Set() = %v, %v, want it known", st.Repeated, err)
+	}
+	other := in
+	other.Mark = "two"
+	if _, err := set(t, a, a.mail, "Bob", other); !errors.Is(err, settings.ErrStale) {
+		t.Errorf("a second first save: error = %v, want %v", err, settings.ErrStale)
+	}
+	a.between(t, func() error {
+		return sqlitestore.Restore(t.Context(), a.c, sqlitestore.Restoring{File: "app", Backup: backup})
+	})
+	if _, err := set(t, a, a.mail, alice, in); !errors.Is(err, settings.ErrStale) {
+		t.Errorf("after a restore of what was before: error = %v, want %v", err, settings.ErrStale)
+	}
+}
+
+// A person types a header that holds a secret into the wrong place.
+func TestSet_secretInTheOpen(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	in := withPassword("", "a", "")
+	in.Value.Headers = map[string]string{"Authorization": "Bearer x"}
+	want := func(what string, err error, path string) {
+		t.Helper()
+		if bad, _ := errors.AsType[errcode.FieldErrors](err); len(bad) != 1 || bad[0] != (errcode.Field{Path: path, Code: settings.FieldOpenSecret}) {
+			t.Errorf("%s error = %v, %v, want it at %s", what, err, bad, path)
+		}
+	}
+	_, err := set(t, a, a.mail, alice, in)
+	want("Set()", err, "headers[Authorization]")
+	want("Try()", a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, _, err := a.mail.Try(ctx, tx, in)
+		return err
+	}), "headers[Authorization]")
+	if _, err := set(t, a, a.mail, alice, withPassword("", "a", "")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("Import()", a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := a.all.Import(ctx, tx, alice, bytes.Replace(out, []byte(`"X-App"`), []byte(`"Authorization"`), 1), nil)
+		return err
+	}), "mail.headers[Authorization]")
+	// An older version took it. It keeps nobody from saving something else.
+	stored(t, a, `{"host":"a","headers":{"Authorization":"Bearer x"}}`)
+	old := get(t, a, a.mail)
+	old.Value.From = "x"
+	if _, err := set(t, a, a.mail, alice, settings.Input[mail]{Tag: old.Tag, Value: old.Value}); err != nil || len(old.Invalid) != 1 {
+		t.Errorf("beside an old one: error = %v, invalid = %v", err, old.Invalid)
+	}
+}
+
+// On a new machine nobody knows of a password unless the file says that there was one.
+func TestImport_onANewMachine(t *testing.T) {
+	from := newApp(t, sealed.NewEphemeral())
+	if _, err := set(t, from, from.mail, alice, withPassword("", "a", "hunter2")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := from.all.Export(t.Context(), from.db)
+	if err != nil || strings.Contains(string(out), "hunter2") {
+		t.Fatalf("Export() = %s, %v", out, err)
+	}
+	to := newApp(t, sealed.NewEphemeral())
+	for range 2 { // and a second time it is still missing
+		var rep settings.Report
+		if err := to.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			rep, err = to.all.Import(ctx, tx, alice, out, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, state := password(t, to); state != settings.Again || fmt.Sprint(rep.Again) != "[mail.password]" {
+			t.Errorf("the password is %s, again = %v, want it asked for", state, rep.Again)
 		}
 	}
 }
@@ -849,13 +947,22 @@ func TestSection_wordNobodyKnows(t *testing.T) {
 	}
 }
 
+// openAt is where an error names a secret in the open, or nothing.
+func openAt(err error) string {
+	bad, _ := errors.AsType[errcode.FieldErrors](err)
+	if len(bad) != 1 || bad[0].Code != settings.FieldOpenSecret {
+		return ""
+	}
+	return bad[0].Path
+}
+
 // The keys of a map are known only when somebody saves them.
 func TestSet_secretAsAKeyOfAMap(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	for _, name := range []string{"password", "old_passwords", "passwd", "passphrase", "pass", "client_secret", "token", "api_key", "X-Api-Key", "privateKey", "credentials", "Authorization", "Cookie"} {
 		in := withPassword("", "a", "")
 		in.Value.Headers = map[string]string{"X-App": "notes", name: "abc"}
-		if _, err := set(t, a, a.mail, alice, in); err == nil || !strings.Contains(err.Error(), "headers["+name+"]") {
+		if _, err := set(t, a, a.mail, alice, in); openAt(err) != "headers["+name+"]" {
 			t.Errorf("Set() with %s error = %v, want one that names it", name, err)
 		}
 	}
@@ -891,8 +998,8 @@ func TestSet_rowNamedLikeASecret(t *testing.T) {
 		"a token in a map":     {jobs{Envs: map[string]map[string]string{"small": open}}, "envs[small][NPM_TOKEN]"},
 	} {
 		_, err := set(t, a, s, alice, settings.Input[jobs]{Tag: get(t, a, s).Tag, Value: tt.v})
-		if (err == nil) != (tt.path == "") || err != nil && !strings.Contains(err.Error(), fmt.Sprintf("%q", tt.path)) {
-			t.Errorf("%s: Set() error = %v, want one of %q", name, err, tt.path)
+		if (err == nil) != (tt.path == "") || openAt(err) != tt.path {
+			t.Errorf("%s: Set() error = %v at %q, want %q", name, err, openAt(err), tt.path)
 		}
 	}
 	// In a free form a name is always that of a value.
@@ -1210,7 +1317,7 @@ func TestExport_andImport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Import() error = %v", err)
 	}
-	if fmt.Sprint(rep) != "{[mail] [address] map[mail:1] [mail.password]}" {
+	if fmt.Sprint(rep) != "{[mail] [address] map[mail:[host secrets.password]] map[mail:1] [mail.password]}" {
 		t.Errorf("report = %v", rep)
 	}
 	if _, state := password(t, a); state != settings.Again {

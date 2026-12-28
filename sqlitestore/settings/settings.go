@@ -26,6 +26,8 @@ const partName = "settings"
 const tables = `
 create table settings_sections(name text primary key, body text not null, tag text not null, was text not null, mark text not null, who text not null, at int not null, offered text) strict, without rowid;
 create table settings_secrets(section text not null, name text not null, binding int not null, text text, at int not null, primary key(section, name)) strict, without rowid;
+create table settings_unsaved(one int not null primary key check(one = 1), tag text not null) strict;
+insert into settings_unsaved values(1, hex(randomblob(13)));
 create table settings_changes(id integer primary key autoincrement, at int not null, who text not null, section text not null, fields text not null) strict;`
 
 // ErrConfig says that the program describes its sections in a way that cannot work.
@@ -40,7 +42,7 @@ type Definition interface {
 	bind(*sealed.Sealer) error
 	about() about
 	stored(ctx context.Context, q sqlitestore.Queryer) (row, error)
-	take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte) (taken, error)
+	take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte, had []string) (taken, error)
 	same(s Secret, a, b string) (bool, error)
 	offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string) error
 	invalid(ctx context.Context, q sqlitestore.Queryer) (errcode.FieldErrors, error)
@@ -95,6 +97,9 @@ func (s *Settings) Part() sqlitestore.Part {
 // before has to load again; what belongs to this installation stays as it is
 // today; and a secret of today stays where it was given for the same.
 func (s *Settings) takeOver(ctx context.Context, today, tx *sqlitestore.Tx, restored bool) error {
+	if _, err := tx.ExecContext(ctx, "update settings_unsaved set tag = ?", newTag()); err != nil {
+		return err
+	}
 	for _, d := range s.sections {
 		if err := takeOne(ctx, today, tx, d, restored); err != nil {
 			return err
@@ -105,7 +110,7 @@ func (s *Settings) takeOver(ctx context.Context, today, tx *sqlitestore.Tx, rest
 
 func takeOne(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, restored bool) error {
 	_, err := tx.ExecContext(ctx, "update settings_sections set tag = ?, was = '', mark = '' where name = ?", newTag(), d.about().name)
-	var now row
+	now := row{isNew: true}
 	if err == nil && today != nil {
 		now, err = d.stored(ctx, today)
 	}
@@ -126,10 +131,17 @@ func takeLocal(ctx context.Context, tx *sqlitestore.Tx, d Definition, now row, r
 	if err != nil {
 		return err
 	}
-	if restored && then.tag != "" {
-		return d.offer(ctx, tx, now, then.body)
+	if restored && !then.isNew {
+		err := d.offer(ctx, tx, now, then.body)
+		if _, open := errors.AsType[errcode.FieldErrors](err); !open {
+			return err
+		}
+		if now.isNew { // what cannot even be offered does not hold either
+			_, err = tx.ExecContext(ctx, "delete from settings_sections where name = ?", d.about().name)
+			return err
+		}
 	}
-	if now.tag == "" {
+	if now.isNew {
 		return nil
 	}
 	now.anew()
@@ -142,7 +154,7 @@ func takeSecrets(ctx context.Context, today, tx *sqlitestore.Tx, d Definition, n
 		return err
 	}
 	// What belongs to this installation has the secrets of today and no others.
-	all := d.about().local && now.tag != ""
+	all := d.about().local && !now.isNew
 	for _, s := range d.about().secrets {
 		same, err := d.same(s, now.body, then.body)
 		if err != nil {

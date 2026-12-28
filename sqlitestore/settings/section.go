@@ -79,9 +79,9 @@ func (f findings) fields() (all errcode.FieldErrors) {
 type Stored[T any] struct {
 	Value T
 	// Tag goes to the page and comes back with its save. It is 26 letters and
-	// digits, and empty before the first save.
+	// digits, also before the first save.
 	Tag string
-	At  time.Time
+	At  time.Time // zero before the first save
 	Who string
 	// Secrets says how each one is, never what it is.
 	Secrets map[string]SecretState
@@ -101,8 +101,13 @@ type Stored[T any] struct {
 	// default.
 	Invalid errcode.FieldErrors
 
-	lost []string // the fields of another type
+	lost  []string // the fields of another type
+	isNew bool
 }
+
+// FieldOpenSecret says that a key of a map is named like a secret, "Authorization" among
+// headers, and has a text. It would stand in every backup.
+const FieldOpenSecret errcode.Code = "secret_in_the_open"
 
 // Input is a section as a page sends it.
 type Input[T any] struct {
@@ -121,6 +126,7 @@ type row struct {
 	body, tag, was, mark, who string
 	at                        int64
 	offered                   sql.NullString
+	isNew                     bool // nobody has saved the section, and the tag is that of all such
 }
 
 // anew gives a row a new tag that no save has led to: what a page has sent before may
@@ -135,10 +141,14 @@ func (r row) put(ctx context.Context, tx *sqlitestore.Tx, name string) error {
 func (s *Section[T]) about() about { return about{name: s.Name, local: s.Local, secrets: s.Secrets} }
 
 func (s *Section[T]) stored(ctx context.Context, q sqlitestore.Queryer) (row, error) {
-	r, _, err := sqlitestore.One(ctx, q, func(rows *sql.Rows) (r row, err error) {
+	r, there, err := sqlitestore.One(ctx, q, func(rows *sql.Rows) (r row, err error) {
 		err = rows.Scan(&r.body, &r.tag, &r.was, &r.mark, &r.who, &r.at, &r.offered)
 		return r, err
 	}, "select body, tag, was, mark, who, at, offered from settings_sections where name = ?", s.Name)
+	if err == nil && !there {
+		r.isNew = true
+		r.tag, _, err = sqlitestore.One(ctx, q, text1, "select tag from settings_unsaved")
+	}
 	return r, err
 }
 
@@ -161,7 +171,7 @@ func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st
 	if st.Secrets, err = s.states(ctx, q); err != nil {
 		return st, err
 	}
-	st.Tag, st.Who = r.tag, r.who
+	st.Tag, st.Who, st.isNew = r.tag, r.who, r.isNew
 	if r.at != 0 {
 		st.At = time.UnixMilli(r.at)
 	}
@@ -184,7 +194,7 @@ func (s *Section[T]) offer(ctx context.Context, tx *sqlitestore.Tx, today row, b
 		return err
 	}
 	if at := s.openText(b); at != "" {
-		return s.errOpen(at)
+		return errcode.FieldErrors{{Path: Join(s.Name, sayable(reflect.TypeFor[T](), at)), Code: FieldOpenSecret}}
 	}
 	diff, err := s.differences(a, b)
 	if err != nil {
@@ -212,6 +222,9 @@ func (s *Section[T]) invalid(ctx context.Context, q sqlitestore.Queryer) (errcod
 func (s *Section[T]) check(v T) (all findings) {
 	if s.Check != nil {
 		s.Check(&all, v)
+	}
+	if at := s.openText(v); at != "" {
+		all.Refuse(at, FieldOpenSecret, at)
 	}
 	for i := range all {
 		all[i].Path = sayable(reflect.TypeFor[T](), all[i].Path)
@@ -295,7 +308,7 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 func (s *Section[T]) refused(v T, old Stored[T], diff []string) errcode.FieldErrors {
 	diff = append(slices.Clone(diff), old.lost...) // from here on they have their default
 	return slices.DeleteFunc(s.check(v), func(f finding) bool {
-		return old.Tag != "" && len(f.restsOn) > 0 && !slices.ContainsFunc(f.restsOn, func(on string) bool {
+		return !old.isNew && len(f.restsOn) > 0 && !slices.ContainsFunc(f.restsOn, func(on string) bool {
 			return !has(reflect.TypeFor[T](), on) || slices.ContainsFunc(diff, func(d string) bool { return touches(d, on) })
 		})
 	}).fields()
@@ -303,7 +316,7 @@ func (s *Section[T]) refused(v T, old Stored[T], diff []string) errcode.FieldErr
 
 // news says whether a save has anything for the section.
 func news(r row, diff []string, todo []secretRow) bool {
-	return len(diff) > 0 || len(todo) > 0 || r.tag == "" || r.offered.Valid
+	return len(diff) > 0 || len(todo) > 0 || r.isNew || r.offered.Valid
 }
 
 // replace is for a save that no page has sent, so it needs no tag when it has nothing.
@@ -316,9 +329,6 @@ func (s *Section[T]) replace(ctx context.Context, tx *sqlitestore.Tx, who string
 
 // write puts v into next and saves that in the place of r.
 func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who string, r, next row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
-	if at := s.openText(v); at != "" {
-		return old, s.errOpen(at)
-	}
 	for _, at := range old.lost { // from here on it has its default, and nothing else says so
 		if !slices.ContainsFunc(diff, func(d string) bool { return touches(d, at) }) {
 			diff = append(diff, at)
@@ -365,10 +375,6 @@ func (s *Section[T]) put(ctx context.Context, tx *sqlitestore.Tx, who string, be
 		_, err = tx.Changed(ctx, partName+"."+s.Name)
 	}
 	return diff, err
-}
-
-func (s *Section[T]) errOpen(at string) error {
-	return fmt.Errorf("settings: section %q: the field %q holds a secret in the open", s.Name, at)
 }
 
 // kept names the secrets that go on with what they were not given for. The
@@ -425,13 +431,14 @@ func paths(bad errcode.FieldErrors) string {
 
 // taken is what an import did with a section.
 type taken struct {
-	unknown int
-	again   []string
+	unknown        int
+	again, changed []string
 }
 
 // take puts the body of an exported section in the place of the stored one. A
-// secret that was given for something else has to be given again.
-func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte) (t taken, err error) {
+// secret that was given for something else has to be given again, and so has one that
+// only the other side had.
+func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte, had []string) (t taken, err error) {
 	v, bad, err := s.decode(string(body))
 	if err != nil {
 		return t, err
@@ -457,19 +464,30 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	if err != nil {
 		return t, err
 	}
-	var todo []secretRow
+	todo, again, err := s.missing(r.body, string(body), old.Secrets, had)
+	if err != nil {
+		return t, err
+	}
+	t.again = again
+	st, err := s.replace(ctx, tx, who, r, old, v, diff, todo)
+	t.changed = st.Changed
+	return t, err
+}
+
+// missing are the secrets that a person has to give again after an import, and the rows
+// that say so where none does yet.
+func (s *Section[T]) missing(before, after string, have map[string]SecretState, had []string) (todo []secretRow, again []string, err error) {
 	for _, x := range s.Secrets {
-		same, e := s.same(x, r.body, string(body))
-		if e != nil {
-			return t, e
+		same, e := s.same(x, before, after)
+		if err = errors.Join(err, e); have[x.Name] == Usable && same || have[x.Name] == NotSet && !slices.Contains(had, x.Name) {
+			continue
 		}
-		if old.Secrets[x.Name] == Usable && !same {
+		again = append(again, s.Name+"."+x.Name)
+		if have[x.Name] != Again {
 			todo = append(todo, secretRow{name: x.Name, binding: newBinding(), at: now()})
-			t.again = append(t.again, s.Name+"."+x.Name)
 		}
 	}
-	_, err = s.replace(ctx, tx, who, r, old, v, diff, todo)
-	return t, err
+	return todo, again, err
 }
 
 func unknownFields[T any](body []byte) (n int, err error) {

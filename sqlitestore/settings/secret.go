@@ -195,8 +195,8 @@ func (s *Section[T]) changes(ctx context.Context, q sqlitestore.Queryer, in map[
 // Try returns a section as a save would leave it, with its secrets for the app's own
 // use, and saves nothing: for a button such as "test the connection". It looks at no
 // tag, and refuses the fields that [Section.Set] would refuse. A stored secret is taken
-// also for another address, as by a save. One that a person has to type again is
-// [errcode.FieldRequired].
+// also for another address, as by a save. One that a person has to type again is missing
+// there, as one that nobody has given.
 func (s *Section[T]) Try(ctx context.Context, q sqlitestore.Queryer, in Input[T]) (v T, secrets map[string]masked.Secret, err error) {
 	r, err := s.stored(ctx, q)
 	if err != nil {
@@ -221,11 +221,8 @@ func (s *Section[T]) Try(ctx context.Context, q sqlitestore.Queryer, in Input[T]
 		if err != nil {
 			return v, nil, err
 		}
-		switch state {
-		case Usable:
+		if state == Usable {
 			secrets[x.Name] = text
-		case Again:
-			bad = append(bad, errcode.Field{Path: "secrets." + x.Name, Code: errcode.FieldRequired})
 		}
 	}
 	if len(bad) > 0 {

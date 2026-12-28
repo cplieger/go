@@ -28,26 +28,22 @@ type file struct {
 	Version  string                      `json:"version"`
 	Steps    map[string]string           `json:"steps"`
 	Sections map[string]json.RawMessage  `json:"sections"`
+	Secrets  map[string][]string         `json:"secrets,omitempty"` // which ones were given, never one of them
 	Tables   map[string][]map[string]any `json:"tables,omitempty"`
 }
 
 const form = 1
 
 // Export writes the sections, and the tables of the app that belong to its
-// settings, such as its connections, as one JSON text. No secret is in it: the
-// columns a backup leaves out are missing here too.
+// settings, such as its connections, as one JSON text. No secret is in it, only which
+// ones there were: the columns a backup leaves out are missing here too.
 func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...string) ([]byte, error) {
-	f := file{Form: form, App: s.app, Sections: map[string]json.RawMessage{}, Tables: map[string][]map[string]any{}}
+	f := file{Form: form, App: s.app, Sections: map[string]json.RawMessage{}, Secrets: map[string][]string{}, Tables: map[string][]map[string]any{}}
 	err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if err := f.stand(ctx, tx); err != nil {
 			return err
 		}
-		if err := sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
-			var name, body string
-			err := r.Scan(&name, &body)
-			f.Sections[name] = json.RawMessage(body)
-			return err
-		}, "select name, body from settings_sections"); err != nil {
+		if err := f.read(ctx, tx); err != nil {
 			return err
 		}
 		for _, t := range tables {
@@ -67,6 +63,24 @@ func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...str
 		return nil, err
 	}
 	return json.MarshalIndent(f, "", "  ")
+}
+
+// read takes the sections, and which secrets they have.
+func (f *file) read(ctx context.Context, tx *sqlitestore.Tx) error {
+	return errors.Join(
+		sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
+			var name, body string
+			err := r.Scan(&name, &body)
+			f.Sections[name] = json.RawMessage(body)
+			return err
+		}, "select name, body from settings_sections"),
+		sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
+			var section, name string
+			err := r.Scan(&section, &name)
+			f.Secrets[section] = append(f.Secrets[section], name)
+			return err
+		}, "select section, name from settings_secrets order by section, name"),
+	)
 }
 
 // stand reads where the tables of the app stand.
@@ -127,11 +141,15 @@ type Report struct {
 	// Sections were taken. Kept belong to this installation and stay as they were,
 	// and the values of the file are offered.
 	Sections, Kept []string
+	// Changed are, by section, the fields that are new, in the form of
+	// [Stored.Changed]. What follows from a section hangs on it, as after a Set.
+	Changed map[string][]string
 	// Unknown counts, by section, the fields this version does not know. The empty
 	// name has the sections and tables it does not know. No name comes from the
 	// file.
 	Unknown map[string]int
-	// Again are the secrets that a person has to give again, "mail.password".
+	// Again are the secrets that a person has to give again, "mail.password": those that
+	// were given for something else, and those that only the other side had.
 	Again []string
 }
 
@@ -141,7 +159,7 @@ type Report struct {
 // [errcode.FieldErrors] has the name of the section before each path. Secrets of
 // today stay where they were given for the same.
 func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who string, b []byte, take map[string]TakeRows) (Report, error) {
-	rep := Report{Unknown: map[string]int{}}
+	rep := Report{Changed: map[string][]string{}, Unknown: map[string]int{}}
 	var here file
 	in, err := parse(b)
 	if err != nil {
@@ -160,7 +178,7 @@ func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who string, b
 			continue
 		}
 		delete(in.Sections, name)
-		if e := rep.section(ctx, tx, who, d, body); e != nil {
+		if e := rep.section(ctx, tx, who, d, body, in.Secrets[name]); e != nil {
 			return rep, e
 		}
 	}
@@ -206,7 +224,7 @@ func parse(b []byte) (f file, err error) {
 	return f, nil
 }
 
-func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who string, d Definition, body []byte) error {
+func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who string, d Definition, body []byte, had []string) error {
 	a := d.about()
 	if a.local {
 		today, err := d.stored(ctx, tx)
@@ -216,11 +234,14 @@ func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who string, 
 		rep.Kept = append(rep.Kept, a.name)
 		return d.offer(ctx, tx, today, string(body))
 	}
-	t, err := d.take(ctx, tx, who, body)
+	t, err := d.take(ctx, tx, who, body, had)
 	if err != nil {
 		return err
 	}
 	rep.Sections, rep.Again = append(rep.Sections, a.name), append(rep.Again, t.again...)
+	if len(t.changed) > 0 {
+		rep.Changed[a.name] = t.changed
+	}
 	if t.unknown > 0 {
 		rep.Unknown[a.name] = t.unknown
 	}

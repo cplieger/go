@@ -16,7 +16,11 @@ func FuzzImport_takesOnlyWhatIsRight(f *testing.F) {
 	in := withPassword("", "mail.example.com", "hunter2")
 	in.Value.TLS = new(bool)
 	if err := a.db.Save(f.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := a.mail.Set(ctx, tx, alice, in)
+		now, err := a.mail.Get(ctx, tx)
+		if err == nil {
+			in.Tag = now.Tag
+			_, err = a.mail.Set(ctx, tx, alice, in)
+		}
 		return err
 	}); err != nil {
 		f.Fatal(err)
