@@ -1,0 +1,241 @@
+package zipx_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/zipx"
+)
+
+// archive is a ZIP file with an empty entry for each name.
+func archive(t testing.TB, names ...string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for _, name := range names {
+		if _, err := w.CreateHeader(&zip.FileHeader{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func numbered(n int) []string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("file%d", i)
+	}
+	return names
+}
+
+func open(data []byte, maxEntries int) (*zip.Reader, error) {
+	return zipx.NewReader(bytes.NewReader(data), int64(len(data)), maxEntries)
+}
+
+func TestNewReader(t *testing.T) {
+	three := archive(t, "a", "dir/", "dir/b")
+	count := func(data []byte, declared uint16) []byte { // of the end record, which has no comment
+		data = slices.Clone(data)
+		binary.LittleEndian.PutUint16(data[len(data)-12:], declared)
+		return data
+	}
+	length := func(data []byte, declared uint32) []byte { // of the list
+		data = slices.Clone(data)
+		binary.LittleEndian.PutUint32(data[len(data)-10:], declared)
+		return data
+	}
+	many := archive(t, numbered(70_000)...) // Go writes a 64-bit end record past 65,535
+	for name, c := range map[string]struct {
+		data       []byte
+		maxEntries int
+		entries    int
+		want       error
+	}{
+		"fewer than allowed":         {three, 4, 3, nil},
+		"as many as allowed":         {three, 3, 3, nil},
+		"one too many":               {three, 2, 0, zipx.ErrTooMany},
+		"no entries":                 {archive(t), 1, 0, nil},
+		"bytes in front":             {append([]byte("#!/bin/sh\nexit\n"), three...), 3, 3, nil},
+		"bytes in front, too many":   {append([]byte("#!/bin/sh\nexit\n"), three...), 2, 0, zipx.ErrTooMany},
+		"64 bits, as many":           {many, 70_000, 70_000, nil},
+		"64 bits, one too many":      {many, 69_999, 0, zipx.ErrTooMany},
+		"no limit worth the name":    {three, math.MaxInt, 3, nil},
+		"a text":                     {[]byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n"), 10, 0, zip.ErrFormat},
+		"nothing":                    {nil, 10, 0, zip.ErrFormat},
+		"says one more than it has":  {count(three, 4), 10, 0, zipx.ErrDamaged},
+		"says one less than it has":  {count(three, 2), 10, 0, zipx.ErrDamaged},
+		"its list lies outside":      {length(three, 1<<31), 10, 0, zipx.ErrDamaged},
+		"cut off at the front":       {three[len(three)-30:], 10, 0, zipx.ErrDamaged},
+		"cut off at the end":         {three[:len(three)-22], 10, 0, zip.ErrFormat},
+		"a note longer than the end": {append(slices.Clone(three[:len(three)-2]), 9, 0), 10, 0, zipx.ErrDamaged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, err := open(c.data, c.maxEntries)
+			if !errors.Is(err, c.want) || errors.Is(err, zip.ErrFormat) != (c.want == zip.ErrFormat) { //nolint:errorlint // the row's own value
+				t.Fatalf("NewReader = %v, want %v", err, c.want)
+			}
+			if (r == nil) != (c.want != nil) || r != nil && len(r.File) != c.entries {
+				t.Errorf("reader %+v, want %d entries", r, c.entries)
+			}
+		})
+	}
+}
+
+func TestNewReader_wrongCall(t *testing.T) {
+	if r, err := open(archive(t, "a"), 0); r != nil || err == nil || errors.Is(err, zipx.ErrTooMany) {
+		t.Errorf("NewReader with maxEntries 0 = %v, %v, want an error of its own", r, err)
+	}
+}
+
+func TestNewReader_entriesOpen(t *testing.T) {
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	const text = "PK\x01\x02 is how an entry of the list begins. "
+	for i := range 3 {
+		f, err := w.CreateHeader(&zip.FileHeader{Name: fmt.Sprint(i), Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(f, strings.Repeat(text, 5000))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := open(b.Bytes(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.File {
+		t.Run(f.Name, func(t *testing.T) {
+			t.Parallel()
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			if got, err := io.ReadAll(rc); err != nil || string(got) != strings.Repeat(text, 5000) {
+				t.Errorf("%d bytes, error %v", len(got), err)
+			}
+		})
+	}
+}
+
+type failing struct {
+	io.ReaderAt
+	after int64
+	err   error
+}
+
+func (f failing) ReadAt(p []byte, off int64) (int, error) {
+	if off < f.after {
+		return 0, f.err
+	}
+	return f.ReaderAt.ReadAt(p, off)
+}
+
+func TestNewReader_errorOfTheFile(t *testing.T) {
+	gone := errors.New("the disk is gone")
+	data := archive(t, numbered(100)...)
+	for name, after := range map[string]int64{"at the end": math.MaxInt64, "in the list": int64(len(data)) - 1024} {
+		if _, err := zipx.NewReader(failing{bytes.NewReader(data), after, gone}, int64(len(data)), 100); err != gone { //nolint:errorlint // as it is
+			t.Errorf("%s: NewReader = %v, want the file's own error", name, err)
+		}
+	}
+}
+
+// endless is an archive whose list holds entries of one form, made as it is read.
+// front bytes stand before the list, where the files are.
+type endless struct {
+	entry   []byte
+	end     []byte
+	front   int64
+	entries int64
+	read    int64
+}
+
+func newEndless(front uint64, nameLen int, entries, declared uint64) *endless {
+	entry := make([]byte, 46+nameLen)
+	copy(entry, "PK\x01\x02")
+	binary.LittleEndian.PutUint16(entry[28:], uint16(nameLen))
+	list := uint64(len(entry)) * entries
+	end := make([]byte, 56+20+22)
+	copy(end, "PK\x06\x06")
+	binary.LittleEndian.PutUint64(end[24:], declared)
+	binary.LittleEndian.PutUint64(end[32:], declared)
+	binary.LittleEndian.PutUint64(end[40:], list)
+	binary.LittleEndian.PutUint64(end[48:], front)
+	copy(end[56:], "PK\x06\x07")
+	binary.LittleEndian.PutUint64(end[64:], front+list)
+	binary.LittleEndian.PutUint32(end[72:], 1)
+	copy(end[76:], "PK\x05\x06")
+	for i := 84; i < 96; i++ {
+		end[i] = 0xff
+	}
+	return &endless{entry: entry, front: int64(front), entries: int64(entries), end: end}
+}
+
+func (e *endless) size() int64 { return e.listEnd() + int64(len(e.end)) }
+
+func (e *endless) listEnd() int64 { return e.front + e.entries*int64(len(e.entry)) }
+
+func (e *endless) ReadAt(p []byte, off int64) (int, error) {
+	for i := range p {
+		switch at := off + int64(i); {
+		case at < e.front:
+			p[i] = 0
+		case at < e.listEnd():
+			p[i] = e.entry[(at-e.front)%int64(len(e.entry))]
+		case at < e.size():
+			p[i] = e.end[at-e.listEnd()]
+		default:
+			e.read += int64(i)
+			return i, io.EOF
+		}
+	}
+	e.read += int64(len(p))
+	return len(p), nil
+}
+
+// A list that Go would read whole is given up after what is allowed, whatever the
+// archive says of its length.
+func TestNewReader_memoryIsBounded(t *testing.T) {
+	const most = 10 << 20
+	for name, c := range map[string]struct {
+		file       *endless
+		maxEntries int
+	}{
+		"4 million entries":                    {newEndless(0, 0, 4_000_000, 4_000_000), 20_000},
+		"4 million entries, 5 of them named":   {newEndless(0, 0, 4_000_000, 5), 20_000},
+		"5 entries, room asked for 4 million":  {newEndless(1<<27, 0, 5, 4_000_000), 20_000},
+		"few entries with names of 64 KB":      {newEndless(0, 65_535, 2000, 2000), 2000},
+		"few entries with long names, unnamed": {newEndless(0, 65_535, 2000, 5), 2000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := zipx.NewReader(c.file, c.file.size(), c.maxEntries)
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, zipx.ErrTooMany) {
+				t.Errorf("NewReader = %v, want ErrTooMany", err)
+			}
+			if got := after.TotalAlloc - before.TotalAlloc; got > most {
+				t.Errorf("%d MB allocated, want at most %d", got>>20, most>>20)
+			}
+			if c.file.read > most {
+				t.Errorf("%d MB read, want at most %d", c.file.read>>20, most>>20)
+			}
+		})
+	}
+}
