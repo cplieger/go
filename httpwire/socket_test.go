@@ -208,7 +208,7 @@ func (s *screens) ask(t *testing.T, method, target string, header ...string) *he
 }
 
 // handshake is RFC 6455 section 1.3's.
-var handshake = []string{"Connection", "keep-alive, Upgrade", "Upgrade", "websocket", "Sec-WebSocket-Version", "13", "Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="}
+var handshake = []string{"Connection", "keep-alive, Upgrade", "Upgrade", "websocket", "Sec-WebSocket-Version", "13", "Sec-WebSocket-Key", "sentinelsentinelsentiA=="}
 
 func (s *screens) dial(t *testing.T, target string, header ...string) *heard {
 	t.Helper()

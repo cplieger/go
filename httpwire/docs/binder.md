@@ -353,7 +353,8 @@ for {
 }
 ```
 
-  The page then asks the check: 204 says that it may open the socket again, as after a change of its rights, and a refusal says why not, such as a sign-out. While the app restarts there is no answer, and the page asks again a little later.
+The page then asks the check: 204 says that it may open the socket again, as after a change of its rights, and a refusal says why not, such as a sign-out. While the app restarts there is no answer, and the page asks again a little later.
+
 - **Its place is free when the function returns.** Once the connection is taken over, Go no longer notices that a browser is gone. So read all the time, and send a ping with a time limit every now and then.
 - **An open socket is no sign of life of its session,** or a page left open would keep somebody signed in for ever. Tell your guard when a person has done something.
 - **When your app stops,** call `API.Shutdown` beside the server's. It ends the context of each socket with `http.ErrServerClosed` and waits for the functions.

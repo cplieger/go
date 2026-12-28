@@ -279,7 +279,7 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 		r.Header.Set("Connection", "Upgrade")
 		r.Header.Set("Upgrade", "websocket")
 		r.Header.Set("Sec-WebSocket-Version", "13")
-		r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") // RFC 6455 section 1.3's
+		r.Header.Set("Sec-WebSocket-Key", "sentinelsentinelsentiA==") // 16 bytes, as RFC 6455 section 4.1 wants
 	}
 	m.accountExpect(ep, c, r)
 	return r
