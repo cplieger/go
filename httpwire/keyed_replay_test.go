@@ -105,8 +105,8 @@ func TestKeyedReplayRule(t *testing.T) {
 			}
 			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 			kf.location, kf.etag = "/api/users/ann", `"r1"`
-			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-				return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "full", RetryAfter: 5 * time.Second}
+			kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				return jobAnswer{}, keepRefusal(ctx, kf.commit, &httpwire.Error{Code: "queue_full", Message: "full", RetryAfter: 5 * time.Second})
 			}
 			replayed := map[string]bool{}
 			for _, send := range []func() *httptest.ResponseRecorder{

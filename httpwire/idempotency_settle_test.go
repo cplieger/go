@@ -451,6 +451,36 @@ func TestAHandlersStoreUnavailableKeepsNoRecord(t *testing.T) {
 	}
 }
 
+// A refusal that says when to come back would be wrong if it were kept: who
+// obeys it, with the same key, would get it again for the whole window.
+func TestARefusalThatSaysWhenToComeBackIsNotKept(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code  errcode.Code
+		after time.Duration
+		runs  int
+	}{
+		"come back in 7 seconds": {"queue_full", 7 * time.Second, 2},
+		"nothing said":           {"queue_full", 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			full := true
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				if full {
+					return jobAnswer{}, &httpwire.Error{Code: tc.code, Message: "no room", RetryAfter: tc.after}
+				}
+				return jobAnswer{ID: "one"}, nil
+			}
+			first := kf.quickJob(testKey("w"))
+			full = false
+			again := kf.quickJob(testKey("w"))
+			if codeOf(t, first) != tc.code || kf.runsOf("jobs.quick") != tc.runs || (tc.runs == 2) != (again.Body.String() == quickOne) {
+				t.Errorf("the first %d %q, the second %d %q after %d runs, want %d runs", first.Code, first.Body, again.Code, again.Body, kf.runsOf("jobs.quick"), tc.runs)
+			}
+		})
+	}
+}
+
 // The server's half of a client that resends a keyed write on a lost
 // answer until window_s/2 (reactive v2.5.0-dev.9): every resend under the
 // key inside the window answers the record the handler committed, after a
