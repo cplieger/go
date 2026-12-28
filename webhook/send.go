@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/proxyrule"
 	"github.com/cplieger/go/ssrf/v2"
+	"github.com/cplieger/go/urlform"
 )
 
 // tryTime bounds one send, from the look-up of the name to the answer.
@@ -26,8 +28,10 @@ const maxAnswerHeaders = 64 << 10
 
 // Config sets up a [Sender]. The zero value works.
 type Config struct {
-	// Proxy names the proxy for a request, or nil for none. A proxy never
-	// decides which address is reached: the target is checked first.
+	// Proxy names the proxy for a request, or nil for none. It sees the scheme
+	// and the host of an address and no more. A proxy never decides which address
+	// is reached, the target is checked first, but for a name under [Reach.Home]:
+	// the proxy gets the name as it is.
 	Proxy func(*http.Request) (*url.URL, error)
 	// RootCAs judge a server's certificate; nil means the system's.
 	RootCAs *x509.CertPool
@@ -71,7 +75,7 @@ func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r R
 	var left atomic.Bool
 	try = httptrace.WithClientTrace(try, &httptrace.ClientTrace{WroteHeaders: func() { left.Store(true) }})
 	// The transport alone: a client would follow a redirect, or read where it leads.
-	resp, err := s.transport(req.URL, r).RoundTrip(req.WithContext(try))
+	resp, err := s.transport(try, req.URL, r).RoundTrip(req.WithContext(try))
 	if err != nil {
 		return failed(ctx, err, host, left.Load())
 	}
@@ -106,7 +110,38 @@ func (t *Template) build(v Values, m *Message) (*http.Request, bool) {
 
 // transport reaches one server with one connection, so none is left over from
 // an older permission and net/http has nothing to send a request on twice.
-func (s *Sender) transport(u *url.URL, r Reach) *http.Transport {
+func (s *Sender) transport(ctx context.Context, u *url.URL, r Reach) *http.Transport {
+	var t *http.Transport
+	if proxy := s.byName(ctx, u, r); proxy != nil {
+		t = httpclient.Transport(httpclient.WithProxy(http.ProxyURL(proxy)))
+	} else {
+		t = s.guarded(u, r)
+	}
+	t.DisableKeepAlives = true
+	t.MaxResponseHeaderBytes = maxAnswerHeaders
+	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: s.cfg.RootCAs}
+	return t
+}
+
+// byName is the proxy that gets the name of u as it is, nil for none. Under Home the
+// address is the operator's own, so there is nobody to guard against, and in some
+// networks the proxy alone can look a name up. An address, this machine's own name and a
+// proxy that is not usable are left to guarded, which knows what to say of them.
+func (s *Sender) byName(ctx context.Context, u *url.URL, r Reach) *url.URL {
+	name := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if s.cfg.Proxy == nil || !r.Home || urlform.CheckHostname(name) != "" || name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return nil
+	}
+	ask := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}, Host: u.Host, Header: http.Header{}}
+	proxy, err := s.cfg.Proxy(ask.WithContext(ctx))
+	if err != nil || proxy == nil || proxyrule.CheckURL(proxy) != nil {
+		return nil
+	}
+	return proxy
+}
+
+// guarded judges each address that the name of u leads to when it connects.
+func (s *Sender) guarded(u *url.URL, r Reach) *http.Transport {
 	opts := []ssrf.TransportOption{
 		ssrf.WithAllowedPorts(port(u)),
 		ssrf.WithLogger(slog.New(slog.DiscardHandler)),
@@ -123,11 +158,7 @@ func (s *Sender) transport(u *url.URL, r Reach) *http.Transport {
 	} else {
 		opts = append(opts, ssrf.WithURLPolicy(ssrf.NewURLPolicy()))
 	}
-	t := ssrf.SafeTransport(opts...)
-	t.DisableKeepAlives = true
-	t.MaxResponseHeaderBytes = maxAnswerHeaders
-	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: s.cfg.RootCAs}
-	return t
+	return ssrf.SafeTransport(opts...)
 }
 
 func refused(why SendReason, host string) Result {
@@ -143,6 +174,8 @@ func answered(resp *http.Response, host string) Result {
 		return r
 	case code >= 300 && code < 400:
 		r.Reason = ReasonRedirected
+	case code == http.StatusProxyAuthRequired:
+		r.Reason = ReasonProxy
 	case code == http.StatusUnauthorized, code == http.StatusForbidden:
 		r.Reason = ReasonForbidden
 	case code == http.StatusNotFound, code == http.StatusGone:
@@ -163,6 +196,7 @@ func failed(ctx context.Context, err error, host string, left bool) Result {
 	r := Result{Outcome: Again, Unsure: left, Host: host}
 	guard, guarded := errors.AsType[*ssrf.Error](err)
 	proxy, proxied := errors.AsType[*ssrf.ProxyError](err)
+	named, byName := httpclient.ProxyConnectErrorOf(err)
 	switch {
 	case ctx.Err() != nil:
 		r.Reason = ReasonCanceled
@@ -171,6 +205,11 @@ func failed(ctx context.Context, err error, host string, left bool) Result {
 	case proxied:
 		r.Reason = ReasonProxy
 		if proxy.Reason == ssrf.ProxyAuthRequired {
+			r.Outcome = Never
+		}
+	case byName:
+		r.Reason = ReasonProxy
+		if named.ProxyConnectReason() == httpclient.ProxyAuthRequired {
 			r.Outcome = Never
 		}
 	case httpclient.CauseOf(err) == httpclient.CauseTLS:
