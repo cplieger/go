@@ -1,10 +1,13 @@
 package webhook
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
+	"time"
 )
 
 // A name that nobody can look up here, since .invalid never exists (RFC 6761).
@@ -33,22 +36,24 @@ func TestSend_handsANameToTheProxy(t *testing.T) {
 		asked   string // "" for nothing
 		outcome Outcome
 		reason  SendReason
+		unsure  bool
 	}{
-		"http at home":              {"http://" + nameOfTheProxy + ":8123/x", Reach{Home: true}, 200, "POST " + nameOfTheProxy + ":8123", Accepted, ""},
-		"https at home":             {"https://" + nameOfTheProxy + "/x", Reach{Home: true}, 502, "CONNECT " + nameOfTheProxy + ":443", Again, ReasonProxy},
-		"a proxy wants a password":  {"https://" + nameOfTheProxy + "/x", Reach{Home: true}, 407, "CONNECT " + nameOfTheProxy + ":443", Never, ReasonProxy},
-		"the same over http":        {"http://" + nameOfTheProxy + "/x", Reach{Home: true}, 407, "POST " + nameOfTheProxy, Never, ReasonProxy},
-		"not at home":               {"https://" + nameOfTheProxy + "/x", Reach{}, 200, "", Again, ReasonUnreachable},
-		"a server that is named":    {"https://" + nameOfTheProxy + "/x", Reach{Servers: []string{"https://" + nameOfTheProxy}}, 200, "", Again, ReasonUnreachable},
-		"this machine":              {"http://localhost:8123/x", Reach{Home: true}, 200, "", Never, ReasonNotAllowed},
-		"a cloud's keys":            {"http://169.254.169.254/x", Reach{Home: true}, 200, "", Never, ReasonNotAllowed},
-		"a cloud's keys, disguised": {"http://2852039166/x", Reach{Home: true}, 200, "", Again, ReasonUnreachable},
+		"http at home":                 {"http://" + nameOfTheProxy + ":8123/x", Reach{Home: true}, 200, "POST " + nameOfTheProxy + ":8123", Accepted, "", false},
+		"https at home":                {"https://" + nameOfTheProxy + "/x", Reach{Home: true}, 502, "CONNECT " + nameOfTheProxy + ":443", Again, ReasonProxy, false},
+		"http, and the server is down": {"http://" + nameOfTheProxy + "/x", Reach{Home: true}, 502, "POST " + nameOfTheProxy, Again, ReasonBusy, true},
+		"a proxy wants a password":     {"https://" + nameOfTheProxy + "/x", Reach{Home: true}, 407, "CONNECT " + nameOfTheProxy + ":443", Never, ReasonProxy, false},
+		"the same over http":           {"http://" + nameOfTheProxy + "/x", Reach{Home: true}, 407, "POST " + nameOfTheProxy, Never, ReasonProxy, false},
+		"not at home":                  {"https://" + nameOfTheProxy + "/x", Reach{}, 200, "", Again, ReasonUnreachable, false},
+		"a server that is named":       {"https://" + nameOfTheProxy + "/x", Reach{Servers: []string{"https://" + nameOfTheProxy}}, 200, "", Again, ReasonUnreachable, false},
+		"this machine":                 {"http://localhost:8123/x", Reach{Home: true}, 200, "", Never, ReasonNotAllowed, false},
+		"a cloud's keys":               {"http://169.254.169.254/x", Reach{Home: true}, 200, "", Never, ReasonNotAllowed, false},
+		"a cloud's keys, disguised":    {"http://2852039166/x", Reach{Home: true}, 200, "", Again, ReasonUnreachable, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, asked := proxied(t, c.status)
 			r := s.Send(t.Context(), x, set(values(x), "address", c.address), nasty(), c.reach)
-			if r.Outcome != c.outcome || r.Reason != c.reason {
-				t.Errorf("Send = %+v, want %v, %q", r, c.outcome, c.reason)
+			if r.Outcome != c.outcome || r.Reason != c.reason || r.Unsure != c.unsure {
+				t.Errorf("Send = %+v, want %v, %q, unsure %v", r, c.outcome, c.reason, c.unsure)
 			}
 			got := ""
 			select {
@@ -73,12 +78,25 @@ func TestSend_theProxyFunctionSeesNoKey(t *testing.T) {
 	}})
 	x := get(t, "home-assistant")
 	r := s.Send(t.Context(), x, set(values(x), "address", "https://"+nameOfTheProxy+"/KEY?k=KEY"), nasty(), Reach{Home: true})
-	if r.Reason != ReasonProxy || len(seen) == 0 {
-		t.Errorf("Send = %+v after %q, want proxy", r, seen)
+	if r.Reason != ReasonProxy || r.Outcome != Again || r.Unsure {
+		t.Errorf("Send = %+v, want again, proxy", r)
 	}
-	for _, s := range seen {
-		if s != "https://"+nameOfTheProxy+"/" && s != nameOfTheProxy && s != nameOfTheProxy+":443" && s != "https://"+nameOfTheProxy+":443/" {
-			t.Errorf("the function sees %q", s)
-		}
+	if want := []string{"https://" + nameOfTheProxy + "/", nameOfTheProxy}; !slices.Equal(seen, want) {
+		t.Errorf("the function sees %q, want %q and once", seen, want)
+	}
+}
+
+func TestSend_aSilentProxy(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	s := NewSender(Config{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: l.Addr().String()})})
+	s.tryTime = 200 * time.Millisecond
+	x := get(t, "home-assistant")
+	r := s.Send(t.Context(), x, set(values(x), "address", "https://"+nameOfTheProxy+"/x"), nasty(), Reach{Home: true})
+	if r.Outcome != Again || r.Reason != ReasonProxy || r.Unsure {
+		t.Errorf("Send = %+v, want again, proxy, sure", r)
 	}
 }

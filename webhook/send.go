@@ -75,9 +75,10 @@ func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r R
 	var left atomic.Bool
 	try = httptrace.WithClientTrace(try, &httptrace.ClientTrace{WroteHeaders: func() { left.Store(true) }})
 	// The transport alone: a client would follow a redirect, or read where it leads.
-	resp, err := s.transport(try, req.URL, r).RoundTrip(req.WithContext(try))
+	transport, byName := s.transport(try, req.URL, r)
+	resp, err := transport.RoundTrip(req.WithContext(try))
 	if err != nil {
-		return failed(ctx, err, host, left.Load())
+		return failed(ctx, err, host, left.Load(), byName)
 	}
 	_ = resp.Body.Close() // its connection is used for nothing else
 	return answered(resp, host)
@@ -109,43 +110,42 @@ func (t *Template) build(v Values, m *Message) (*http.Request, bool) {
 }
 
 // transport reaches one server with one connection, so none is left over from
-// an older permission and net/http has nothing to send a request on twice.
-func (s *Sender) transport(ctx context.Context, u *url.URL, r Reach) *http.Transport {
-	var t *http.Transport
-	if proxy := s.byName(ctx, u, r); proxy != nil {
-		t = httpclient.Transport(httpclient.WithProxy(http.ProxyURL(proxy)))
+// an older permission and net/http has nothing to send a request on twice. byName says
+// that a proxy gets the name of u as it is. Under Home the address is the operator's own,
+// so there is nobody to guard against, and in some networks the proxy alone can look a
+// name up. An address and this machine's own name are judged here all the same.
+func (s *Sender) transport(ctx context.Context, u *url.URL, r Reach) (t *http.Transport, byName bool) {
+	choose := s.cfg.Proxy
+	if choose != nil && r.Home && isName(u.Hostname()) {
+		ask := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}, Host: u.Host, Header: http.Header{}}
+		proxy, err := choose(ask.WithContext(ctx))
+		choose = func(*http.Request) (*url.URL, error) { return proxy, err }
+		// The guarded way has the words for a proxy that cannot be used.
+		byName = err == nil && proxy != nil && proxyrule.CheckURL(proxy) == nil
+	}
+	if byName {
+		t = httpclient.Transport(httpclient.WithProxy(choose))
 	} else {
-		t = s.guarded(u, r)
+		t = guarded(u, r, choose)
 	}
 	t.DisableKeepAlives = true
 	t.MaxResponseHeaderBytes = maxAnswerHeaders
 	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: s.cfg.RootCAs}
-	return t
+	return t, byName
 }
 
-// byName is the proxy that gets the name of u as it is, nil for none. Under Home the
-// address is the operator's own, so there is nobody to guard against, and in some
-// networks the proxy alone can look a name up. An address, this machine's own name and a
-// proxy that is not usable are left to guarded, which knows what to say of them.
-func (s *Sender) byName(ctx context.Context, u *url.URL, r Reach) *url.URL {
-	name := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if s.cfg.Proxy == nil || !r.Home || urlform.CheckHostname(name) != "" || name == "localhost" || strings.HasSuffix(name, ".localhost") {
-		return nil
-	}
-	ask := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}, Host: u.Host, Header: http.Header{}}
-	proxy, err := s.cfg.Proxy(ask.WithContext(ctx))
-	if err != nil || proxy == nil || proxyrule.CheckURL(proxy) != nil {
-		return nil
-	}
-	return proxy
+// isName reports a name other than this machine's own.
+func isName(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return urlform.CheckHostname(host) == "" && host != "localhost" && !strings.HasSuffix(host, ".localhost")
 }
 
 // guarded judges each address that the name of u leads to when it connects.
-func (s *Sender) guarded(u *url.URL, r Reach) *http.Transport {
+func guarded(u *url.URL, r Reach, proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	opts := []ssrf.TransportOption{
 		ssrf.WithAllowedPorts(port(u)),
 		ssrf.WithLogger(slog.New(slog.DiscardHandler)),
-		ssrf.WithProxy(s.cfg.Proxy),
+		ssrf.WithProxy(proxy),
 	}
 	if r.atHome(u) {
 		encrypted, named := u.Scheme == secure, r.names(u)
@@ -191,12 +191,12 @@ func answered(resp *http.Response, host string) Result {
 }
 
 // failed judges a send without an answer. left says that the request had begun
-// to leave.
-func failed(ctx context.Context, err error, host string, left bool) Result {
+// to leave, byName that a proxy was to connect it.
+func failed(ctx context.Context, err error, host string, left, byName bool) Result {
 	r := Result{Outcome: Again, Unsure: left, Host: host}
 	guard, guarded := errors.AsType[*ssrf.Error](err)
 	proxy, proxied := errors.AsType[*ssrf.ProxyError](err)
-	named, byName := httpclient.ProxyConnectErrorOf(err)
+	tunnel, _ := httpclient.ProxyConnectErrorOf(err)
 	switch {
 	case ctx.Err() != nil:
 		r.Reason = ReasonCanceled
@@ -207,13 +207,13 @@ func failed(ctx context.Context, err error, host string, left bool) Result {
 		if proxy.Reason == ssrf.ProxyAuthRequired {
 			r.Outcome = Never
 		}
-	case byName:
+	case httpclient.CauseOf(err) == httpclient.CauseTLS && tunnel == nil:
+		r.Outcome, r.Reason, r.Unsure = Never, ReasonCertificate, false
+	case byName && !left:
 		r.Reason = ReasonProxy
-		if named.ProxyConnectReason() == httpclient.ProxyAuthRequired {
+		if tunnel.ProxyConnectReason() == httpclient.ProxyAuthRequired {
 			r.Outcome = Never
 		}
-	case httpclient.CauseOf(err) == httpclient.CauseTLS:
-		r.Outcome, r.Reason, r.Unsure = Never, ReasonCertificate, false
 	default:
 		r.Reason = ReasonUnreachable
 	}
