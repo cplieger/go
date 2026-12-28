@@ -769,8 +769,8 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 		return true
 	}
 	p := PrincipalOf(r.Context())
-	ok := false
 	session := p.kind == ShapeSession
+	var ok bool
 	switch {
 	case ep.Kind == Socket:
 		ok = socketAccount(r, p.hint, session) && expectsAccount(r.Header, p.hint, false)
