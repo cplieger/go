@@ -197,7 +197,7 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 			return true, 0
 		}
 		t = rt.observedTrip(&obs, tryReq, left)
-		left = left || t.f.found&(foundUnsent|foundLeft) != foundUnsent
+		left = left || t.f.found&(foundUnsent|foundLeft|foundCut) != foundUnsent
 		retry, checkErr := rt.retry(ctx, &t)
 		switch {
 		case checkErr != nil:
@@ -208,7 +208,7 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 			return true, 0
 		case ctx.Err() != nil:
 			drainResp(t.resp)
-			t = trip{err: ctx.Err()}
+			t = trip{err: endedAfter(ctx.Err(), left)}
 			return true, 0
 		}
 		return false, t.wait
@@ -225,7 +225,7 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	case errors.Is(stopErr, ErrMaxElapsed):
 		return nil, obs.finish(ErrMaxElapsed, nil)
 	case stopErr != nil:
-		return nil, obs.finish(stopErr, nil)
+		return nil, obs.finish(endedAfter(stopErr, left), nil)
 	}
 	last := afterSends(t.err, left)
 	return t.resp, obs.finish(last, last)

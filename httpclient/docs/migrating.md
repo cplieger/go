@@ -9,6 +9,12 @@ A function you pass to `WithProxy` gets a request that holds the method, the con
 1. If your function reads a path, a query or a header, put what it needs into the context of the request. `Host` is the one of the address, also where you set another on the request. `ProxyFunc`, `http.ProxyURL` and `http.ProxyFromEnvironment` need no change.
 2. Delete code of yours that takes a key out of the address or the headers before your function sees them. The context is handed on as it is, so keep what guards a key in there.
 
+## The error of an ended context carries a proof
+
+`RoundTrip` of `WitnessSend` and of the retries marks the error of a context that ended before the request was sent, so that `Unsent` can tell.
+
+1. If you call `RoundTrip` yourself and compare its error with `==`, use `errors.Is(err, context.Canceled)`. `Do`, `GetBytes` and an `http.Client` return what they did.
+
 ## An address that cannot be shown reads [url withheld]
 
 The log lines of `GetBytes` and `StatusError.RequestOrigin` say `[url withheld]` where they said `[unparseable url]`, and also for an address that may hide a password in what reads as its path.
