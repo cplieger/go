@@ -60,7 +60,7 @@ if ep.Title.Raw() == stored.Title { /* matching stays raw */ }
 
 Tag text that does not come from a decoder with `textsafe.NewUntrusted(s)`. If your program saves a struct and reads it back, store `Raw` in a plain `string` field, because `json.Marshal` writes a tagged field in its sanitized form.
 
-The package has 16 runnable examples on pkg.go.dev, and `go test` keeps them true. [Bounding sanitized text](docs/capping.md) covers hard size limits and bounding the sanitizer's work.
+The package has 18 runnable examples on pkg.go.dev, and `go test` keeps them true. [Bounding sanitized text](docs/capping.md) covers hard size limits and bounding the sanitizer's work.
 
 ## API
 
@@ -112,6 +112,8 @@ if err := textsafe.CheckFieldValue(key); err != nil {
     return fmt.Errorf("API_KEY: %w", err) // names the reason and the place, never the key
 }
 ```
+
+It refuses a control character other than a tab (`ErrFieldControl`), a space or tab at either end, which the receiver cuts off (`ErrFieldEdgeSpace`), invalid UTF-8 (`ErrFieldInvalidUTF8`) and a letter nobody sees, such as a zero-width space (`ErrFieldInvisible`). An empty value and its length are yours to judge.
 
 ## Read a bearer credential
 
