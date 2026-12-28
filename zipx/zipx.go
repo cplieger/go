@@ -19,9 +19,9 @@ var (
 	// ErrTooMany is the refusal of an archive that lists more entries than allowed, or
 	// whose list is longer than that many entries need.
 	ErrTooMany = errors.New("zipx: the archive lists more than allowed")
-	// ErrDamaged is the refusal of an archive whose list cannot be read, or holds
-	// another number of entries than the archive says.
-	ErrDamaged = errors.New("zipx: the list of the archive is damaged")
+	// ErrDamaged is the refusal of an archive that is cut off, whose list cannot be
+	// read, or that holds another number of entries than it says.
+	ErrDamaged = errors.New("zipx: the archive is damaged")
 )
 
 // The list may hold entryBytes for each entry allowed, for its names and notes as well,
@@ -32,6 +32,7 @@ const (
 )
 
 const (
+	fileSig  = "PK\x03\x04"
 	entrySig = "PK\x01\x02"
 	endSig   = "PK\x05\x06"
 	end64Sig = "PK\x06\x06"
@@ -46,35 +47,40 @@ func NewReader(r io.ReaderAt, size int64, maxEntries int) (*zip.Reader, error) {
 	if maxEntries < 1 {
 		return nil, fmt.Errorf("zipx: maxEntries is %d, want 1 or more", maxEntries)
 	}
-	w := &watched{r: r, size: size, maxEntries: maxEntries}
+	w := &watched{r: r, size: size, maxEntries: maxEntries, next: -1}
+	w.maxListed = listBytes + int64(min(maxEntries, 1<<40))*entryBytes
 	zr, err := zip.NewReader(w, size)
 	switch {
 	case w.err != nil:
 		return nil, w.err
-	case zr == nil && errors.Is(err, zip.ErrFormat) && !w.isZIP:
+	case zr == nil && errors.Is(err, zip.ErrFormat) && !w.isZIP():
 		return nil, zip.ErrFormat
 	case zr == nil:
 		return nil, fmt.Errorf("%w: %v", ErrDamaged, err) //nolint:errorlint // it must not be zip.ErrFormat
-	case len(zr.File) > maxEntries:
-		return nil, ErrTooMany
 	}
 	w.opened = true
 	return zr, err
 }
 
-// watched is the archive as Go's reader sees it. While that reader reads the list it
-// counts the entries that go by, so it need not know where the list begins.
+// watched is the archive as Go's reader sees it. While that reader reads the list,
+// watched follows it entry by entry, from wherever it begins, and ends it in time.
 type watched struct {
 	r          io.ReaderAt
 	err        error // the refusal, or an error of r
 	size       int64
 	maxEntries int
-	entries    int
-	bytes      int64
-	next       int64   // where the last read of the list ended
-	tail       [3]byte // its last bytes, since an entry can begin across two reads
-	isZIP      bool
+	maxListed  int64
+	hasEnd     bool
 	opened     bool
+
+	// One run of reads, each of which begins where the one before ended.
+	next    int64
+	entries int
+	listed  int64    // their bytes
+	skip    int      // what is left of the last one's name and notes
+	head    [46]byte // the beginning of the next one
+	have    int      // how much of it
+	over    bool     // something else than an entry has come
 }
 
 func (w *watched) ReadAt(p []byte, off int64) (int, error) {
@@ -84,37 +90,67 @@ func (w *watched) ReadAt(p []byte, off int64) (int, error) {
 	if w.err != nil {
 		return 0, w.err
 	}
+	if off < 0 || off > w.size-int64(len(p)) {
+		return 0, io.ErrUnexpectedEOF // the archive points outside itself
+	}
 	n, err := w.r.ReadAt(p, off)
-	if err != nil && err != io.EOF { //nolint:errorlint // io.ReaderAt answers the bare value
-		w.err = err
-		return n, err
+	if n < len(p) {
+		if w.err = err; err == nil || err == io.EOF { //nolint:errorlint // io.ReaderAt answers the bare value
+			w.err = io.ErrUnexpectedEOF // the file is shorter than size
+		}
+		return n, w.err
 	}
-	if w.look(p[:n], off) {
-		w.err = ErrTooMany
-		return 0, w.err
-	}
-	return n, err
+	w.look(p, off)
+	return n, w.err
 }
 
-// look reports whether the archive is to be refused for what was read at off.
-func (w *watched) look(p []byte, off int64) bool {
-	if off+int64(len(p)) == w.size {
-		// Go looks for the end record in the last bytes, which can hold entries too: it
-		// reads those again from where the list begins.
-		w.isZIP = w.isZIP || bytes.Contains(p, []byte(endSig))
-		return false
-	}
+func (w *watched) look(p []byte, off int64) {
 	// Go makes room for as many entries as the 64-bit end record names.
 	if len(p) >= 40 && string(p[:4]) == end64Sig && binary.LittleEndian.Uint64(p[32:]) > uint64(w.maxEntries) { //nolint:gosec // it is 1 or more
-		return true
+		w.err = ErrTooMany
+		return
 	}
-	if off == w.next {
-		w.entries += bytes.Count(append(w.tail[:], p[:min(len(p), 3)]...), []byte(entrySig))
+	if off+int64(len(p)) == w.size {
+		w.hasEnd = w.hasEnd || bytes.Contains(p, []byte(endSig))
 	}
-	w.entries += bytes.Count(p, []byte(entrySig))
-	w.bytes += int64(len(p))
+	if off != w.next {
+		w.entries, w.listed, w.skip, w.have, w.over = 0, 0, 0, 0, false
+	}
 	w.next = off + int64(len(p))
-	copy(w.tail[:], p[max(0, len(p)-3):])
-	// The first entry is read twice where the archive has bytes in front of it.
-	return w.entries-1 > w.maxEntries || (w.bytes-listBytes)/entryBytes > int64(w.maxEntries)
+	for len(p) > 0 && !w.over && w.err == nil {
+		if w.skip > 0 {
+			n := min(w.skip, len(p))
+			w.skip, p = w.skip-n, p[n:]
+			continue
+		}
+		n := copy(w.head[w.have:], p)
+		w.have, p = w.have+n, p[n:]
+		if w.have == len(w.head) {
+			w.entry()
+		}
+	}
+}
+
+// entry counts the entry that begins with head.
+func (w *watched) entry() {
+	w.have = 0
+	if string(w.head[:4]) != entrySig {
+		w.over = true
+		return
+	}
+	for _, at := range []int{28, 30, 32} { // the lengths of its name, extra field and comment
+		w.skip += int(binary.LittleEndian.Uint16(w.head[at:]))
+	}
+	w.entries++
+	w.listed += int64(len(w.head) + w.skip)
+	if w.entries > w.maxEntries || w.listed > w.maxListed {
+		w.err = ErrTooMany
+	}
+}
+
+// isZIP reports whether the file has the end of a ZIP file, or its beginning.
+func (w *watched) isZIP() bool {
+	begin := make([]byte, len(fileSig))
+	n, _ := w.r.ReadAt(begin, 0)
+	return w.hasEnd || string(begin[:n]) == fileSig
 }

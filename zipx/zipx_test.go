@@ -32,6 +32,30 @@ func archive(t testing.TB, names ...string) []byte {
 	return b.Bytes()
 }
 
+// noted is an archive of two entries with a note at each.
+func noted(t testing.TB, note string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for _, name := range []string{"a", "b"} {
+		if _, err := w.CreateHeader(&zip.FileHeader{Name: name, Comment: note}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// ended is an archive of two entries with a note at its end.
+func ended(t testing.TB, note string) []byte {
+	t.Helper()
+	data := archive(t, "a", "b")
+	binary.LittleEndian.PutUint16(data[len(data)-2:], uint16(len(note)))
+	return append(data, note...)
+}
+
 func numbered(n int) []string {
 	names := make([]string, n)
 	for i := range names {
@@ -63,23 +87,25 @@ func TestNewReader(t *testing.T) {
 		entries    int
 		want       error
 	}{
-		"fewer than allowed":         {three, 4, 3, nil},
-		"as many as allowed":         {three, 3, 3, nil},
-		"one too many":               {three, 2, 0, zipx.ErrTooMany},
-		"no entries":                 {archive(t), 1, 0, nil},
-		"bytes in front":             {append([]byte("#!/bin/sh\nexit\n"), three...), 3, 3, nil},
-		"bytes in front, too many":   {append([]byte("#!/bin/sh\nexit\n"), three...), 2, 0, zipx.ErrTooMany},
-		"64 bits, as many":           {many, 70_000, 70_000, nil},
-		"64 bits, one too many":      {many, 69_999, 0, zipx.ErrTooMany},
-		"no limit worth the name":    {three, math.MaxInt, 3, nil},
-		"a text":                     {[]byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n"), 10, 0, zip.ErrFormat},
-		"nothing":                    {nil, 10, 0, zip.ErrFormat},
-		"says one more than it has":  {count(three, 4), 10, 0, zipx.ErrDamaged},
-		"says one less than it has":  {count(three, 2), 10, 0, zipx.ErrDamaged},
-		"its list lies outside":      {length(three, 1<<31), 10, 0, zipx.ErrDamaged},
-		"cut off at the front":       {three[len(three)-30:], 10, 0, zipx.ErrDamaged},
-		"cut off at the end":         {three[:len(three)-22], 10, 0, zip.ErrFormat},
-		"a note longer than the end": {append(slices.Clone(three[:len(three)-2]), 9, 0), 10, 0, zipx.ErrDamaged},
+		"fewer than allowed":          {three, 4, 3, nil},
+		"as many as allowed":          {three, 3, 3, nil},
+		"one too many":                {three, 2, 0, zipx.ErrTooMany},
+		"no entries":                  {archive(t), 1, 0, nil},
+		"bytes in front":              {append([]byte("#!/bin/sh\nexit\n"), three...), 3, 3, nil},
+		"bytes in front, too many":    {append([]byte("#!/bin/sh\nexit\n"), three...), 2, 0, zipx.ErrTooMany},
+		"64 bits, as many":            {many, 70_000, 70_000, nil},
+		"64 bits, one too many":       {many, 69_999, 0, zipx.ErrTooMany},
+		"no limit worth the name":     {three, math.MaxInt, 3, nil},
+		"a text":                      {[]byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n"), 10, 0, zip.ErrFormat},
+		"nothing":                     {nil, 10, 0, zip.ErrFormat},
+		"says one more than it has":   {count(three, 4), 10, 0, zipx.ErrDamaged},
+		"says one less than it has":   {count(three, 2), 10, 0, zipx.ErrDamaged},
+		"its list lies outside":       {length(three, 1<<31), 10, 0, zipx.ErrDamaged},
+		"cut off at the front":        {three[len(three)-30:], 10, 0, zipx.ErrDamaged},
+		"cut off at the end":          {three[:len(three)-22], 10, 0, zipx.ErrDamaged},
+		"notes that look like more":   {noted(t, strings.Repeat("PK\x01\x02", 9)), 2, 2, nil},
+		"the longest note at its end": {ended(t, strings.Repeat("n", math.MaxUint16)), 2, 2, nil},
+		"a note longer than the end":  {append(slices.Clone(three[:len(three)-2]), 9, 0), 10, 0, zipx.ErrDamaged},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, err := open(c.data, c.maxEntries)
@@ -155,6 +181,27 @@ func TestNewReader_errorOfTheFile(t *testing.T) {
 	}
 }
 
+func TestNewReader_shortFile(t *testing.T) {
+	data := archive(t, "a")
+	if _, err := zipx.NewReader(bytes.NewReader(data), int64(len(data))+100, 5); !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, zipx.ErrDamaged) {
+		t.Errorf("NewReader of a file shorter than it was said to be = %v, want io.ErrUnexpectedEOF", err)
+	}
+}
+
+// The list may hold 512 bytes for each entry allowed and 1 MiB.
+func TestNewReader_lengthOfTheList(t *testing.T) {
+	const entries = 1024
+	for nameLen, want := range map[int]error{
+		(1<<20)/entries + 512 - 46: nil,
+		(1<<20)/entries + 513 - 46: zipx.ErrTooMany,
+	} {
+		file := newEndless(0, nameLen, entries, entries)
+		if _, err := zipx.NewReader(file, file.size(), entries); !errors.Is(err, want) {
+			t.Errorf("names of %d bytes: NewReader = %v, want %v", nameLen, err, want)
+		}
+	}
+}
+
 // endless is an archive whose list holds entries of one form, made as it is read.
 // front bytes stand before the list, where the files are.
 type endless struct {
@@ -184,6 +231,15 @@ func newEndless(front uint64, nameLen int, entries, declared uint64) *endless {
 		end[i] = 0xff
 	}
 	return &endless{entry: entry, front: int64(front), entries: int64(entries), end: end}
+}
+
+// endsInRecord moves the 64-bit end record into the note at the very end.
+func (e *endless) endsInRecord() *endless {
+	record, locator, end := e.end[:56], e.end[56:76], e.end[76:]
+	binary.LittleEndian.PutUint64(locator[8:], uint64(e.listEnd())+20+22)
+	binary.LittleEndian.PutUint16(end[20:], uint16(len(record)))
+	e.end = slices.Concat(locator, end, record)
+	return e
 }
 
 func (e *endless) size() int64 { return e.listEnd() + int64(len(e.end)) }
@@ -219,6 +275,7 @@ func TestNewReader_memoryIsBounded(t *testing.T) {
 		"4 million entries":                    {newEndless(0, 0, 4_000_000, 4_000_000), 20_000},
 		"4 million entries, 5 of them named":   {newEndless(0, 0, 4_000_000, 5), 20_000},
 		"5 entries, room asked for 4 million":  {newEndless(1<<27, 0, 5, 4_000_000), 20_000},
+		"the same, asked for at the very end":  {newEndless(1<<27, 0, 5, 4_000_000).endsInRecord(), 20_000},
 		"few entries with names of 64 KB":      {newEndless(0, 65_535, 2000, 2000), 2000},
 		"few entries with long names, unnamed": {newEndless(0, 65_535, 2000, 5), 2000},
 	} {

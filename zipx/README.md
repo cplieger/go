@@ -42,9 +42,9 @@ for _, f := range r.File {
 | --- | --- |
 | `zip.ErrFormat` | The file is no ZIP |
 | `zipx.ErrTooMany` | The archive lists more than you allow |
-| `zipx.ErrDamaged` | The list cannot be read, or holds another number of entries than the archive says |
+| `zipx.ErrDamaged` | The archive is cut off, its list cannot be read, or it holds another number of entries than it says |
 
-An error of your `io.ReaderAt` comes back as it is. With `GODEBUG=zipinsecurepath=0`, `NewReader` returns the reader together with `zip.ErrInsecurePath`, as `archive/zip` does.
+An error of your `io.ReaderAt` comes back as it is, and `io.ErrUnexpectedEOF` where the file is shorter than the size you gave. With `GODEBUG=zipinsecurepath=0`, `NewReader` returns the reader together with `zip.ErrInsecurePath`, as `archive/zip` does.
 
 ## Unsupported by design
 

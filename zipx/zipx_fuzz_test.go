@@ -19,6 +19,7 @@ func FuzzNewReader(f *testing.F) {
 	f.Add(three[len(three)-30:], 5)
 	f.Add([]byte("no archive"), 1)
 	f.Add(archive(f), 1)
+	f.Add(noted(f, "PK\x01\x02PK\x01\x02"), 2)
 	f.Fuzz(func(t *testing.T, data []byte, maxEntries int) {
 		if maxEntries < 1 {
 			return
@@ -31,7 +32,7 @@ func FuzzNewReader(f *testing.F) {
 		case err == nil && (len(ours.File) > maxEntries || len(ours.File) != len(theirs.File)):
 			t.Fatalf("%d entries of %d with at most %d allowed", len(ours.File), len(theirs.File), maxEntries)
 		case errors.Is(err, zipx.ErrTooMany) && theirErr == nil && len(theirs.File) <= maxEntries &&
-			bytes.Count(data, []byte("PK\x01\x02")) <= maxEntries && !bytes.Contains(data, []byte("PK\x06\x06")):
+			!bytes.Contains(data, []byte("PK\x06\x06")): // which can ask for more than it has
 			t.Fatalf("refused as too many with %d entries and at most %d allowed", len(theirs.File), maxEntries)
 		case err != nil && !errors.Is(err, zipx.ErrTooMany) && theirErr == nil:
 			t.Fatalf("refused with %v where Go reads it", err)

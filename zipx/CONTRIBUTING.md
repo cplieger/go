@@ -4,5 +4,5 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 
 ## Rules
 
-- zipx does not read the format by itself. It watches what `zip.NewReader` reads and stops it. Keep it that way: a second reader of the format can count other entries than Go's.
-- That rests on how Go reads the list, from its first entry to its last. `TestNewReader_memoryIsBounded` goes red when a Go release does it in another way. Run it, and `FuzzNewReader`, with every new Go version.
+- zipx does not look for the list by itself. It follows what `zip.NewReader` reads, from wherever that begins, and ends it in time. Keep it that way: a second search for the list can find another one than Go's.
+- That rests on how Go reads the list: from its first entry to its last, each read where the one before ended. When a Go release does it in another way, `TestNewReader_memoryIsBounded` and `TestNewReader_lengthOfTheList` go red. Run them, and `FuzzNewReader`, with every new Go version.
