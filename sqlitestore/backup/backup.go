@@ -242,7 +242,35 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 			all = errors.Join(all, fmt.Errorf("backup: %s: %w", f.Name, err))
 		}
 	}
+	if why == Nightly {
+		b.giveRoom(ctx)
+	}
 	return made, all
+}
+
+// worth is how much has to be free in a file, and at least half of it, before its
+// saves wait for it to be written anew.
+const worth = 64 << 20
+
+// giveRoom gives the room of deleted rows back to the disk. It comes after the night's
+// backup and is no part of it.
+func (b *Backups) giveRoom(ctx context.Context) {
+	for _, f := range b.c.Store.Files {
+		db, err := b.db(f.Name)
+		if err != nil { // its backup has said so
+			continue
+		}
+		s, err := db.State(ctx)
+		if err == nil && s.FreeBytes >= worth && 2*s.FreeBytes >= s.Bytes {
+			start := time.Now()
+			if err = db.Rewrite(ctx); err == nil {
+				b.c.log().Info("backup.room_given_back", "file", f.Name, "bytes", s.FreeBytes, "seconds", time.Since(start).Seconds())
+			}
+		}
+		if err != nil {
+			b.c.log().Warn("backup.room_not_given_back", "file", f.Name, "error", err)
+		}
+	}
 }
 
 func (b *Backups) take(ctx context.Context, why Reason) error {
