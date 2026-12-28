@@ -714,6 +714,13 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 			out = append(out, p)
 		}
 	}
+	if e.account {
+		out = append(out, omitEmpty(map[string]any{
+			kwName: httpwire.AccountParam, "in": "query", kwRequired: e.sessionOnly, kwSchema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader},
+			kwDescription: "The account the page was built for: the Account-Hint of the answer it was built from, without its quotes. A page can give a WebSocket no header, so it stands here. " +
+				"Required from a signed-in session. An API key omits it. Another account is refused account_mismatch.",
+		}))
+	}
 	for _, h := range e.wireHeaders {
 		p := omitEmpty(map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema, kwDescription: h.description})
 		if h.kinds != nil {
@@ -769,6 +776,8 @@ func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[s
 		resp[kwContent] = map[string]any{"text/event-stream": media}
 	case e.Kind == endpointRedirect:
 		resp["headers"] = locationHeader()
+	case e.Kind == endpointSocket:
+		resp[kwDescription] = "The connection is a WebSocket from here on."
 	}
 	return resp
 }

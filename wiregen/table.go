@@ -23,6 +23,7 @@ var tableKinds = map[httpwire.Kind]endpointKind{
 	httpwire.Raw:      endpointRaw,
 	httpwire.Stream:   endpointEventStream,
 	httpwire.Redirect: endpointRedirect,
+	httpwire.Socket:   endpointSocket,
 }
 
 // fromTable fills g's endpoints, events and error envelope from g.Table, one
@@ -198,6 +199,8 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		conditional: row.Conditional,
 		validator:   row.Conditional && row.Access.Class == httpwire.Public,
 		setsAccount: row.SetsCredential,
+		account:     row.Kind == httpwire.Socket && takesSession(row),
+		sessionOnly: row.Access.Class == httpwire.Session,
 		admittedBy:  t.AdmittedBy(row),
 	}
 	if row.Feed {
@@ -349,7 +352,7 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	if row.Method != http.MethodGet && row.Method != http.MethodHead {
 		ext["x-resend"] = resendValue(row)
 	}
-	if row.Check {
+	if row.Check || row.Kind == httpwire.Socket {
 		ext["x-check"] = checkValue(t, row)
 	}
 	if len(row.Reasons) > 0 {
@@ -358,8 +361,8 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	return ext
 }
 
-// checkValue names the row Derive made for row's Check, and the codes it
-// warns with.
+// checkValue names the row Derive made for row's Check, or for row, a Socket,
+// and the codes it warns with.
 func checkValue(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	i := slices.IndexFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Checks == row.Name })
 	v := map[string]any{"operation": t.Endpoints[i].Name}
@@ -442,6 +445,18 @@ type wireHeader struct {
 	required    bool
 }
 
+func accountExpectSchema() map[string]any {
+	return map[string]any{kwType: schemaString, kwMinLength: 2, kwPattern: httpwire.PatternHeader}
+}
+
+// checksSocket reports whether row is the check Derive made for a Socket row.
+func checksSocket(row *httpwire.Endpoint) bool { return row.Checks != "" && row.Request == nil }
+
+// takesSession reports whether a signed-in session may call row.
+func takesSession(row *httpwire.Endpoint) bool {
+	return row.Access.Class == httpwire.Session || row.Access.Class == httpwire.Scoped
+}
+
 // accountExpectHeader is row's Account-Expect on a write, as httpwire's
 // accountExpected reads it, or as adapter by does on a row it admits.
 func accountExpectHeader(row *httpwire.Endpoint, by string) wireHeader {
@@ -454,7 +469,7 @@ func accountExpectHeader(row *httpwire.Endpoint, by string) wireHeader {
 	}
 	return wireHeader{
 		name: headerAccountExpect, required: required,
-		schema: map[string]any{kwType: schemaString, kwMinLength: 2, kwPattern: httpwire.PatternHeader},
+		schema: accountExpectSchema(),
 		description: "The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. " +
 			when,
 	}
@@ -529,6 +544,13 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.Hea
 	if row.Method != http.MethodGet {
 		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: versionSchema},
 			accountExpectHeader(row, t.AdmittedBy(row)))
+	}
+	if checksSocket(row) && takesSession(row) {
+		hs = append(hs, wireHeader{
+			name: headerAccountExpect, required: row.Access.Class == httpwire.Session, schema: accountExpectSchema(),
+			description: "The account the page was built for, as an RFC 9651 String: the Account-Hint of the answer it was built from. " +
+				"Required from a signed-in session, as the WebSocket this call is the check of requires it in its address. An API key omits it. Another account is refused account_mismatch.",
+		})
 	}
 	if t.ClientVersion {
 		hs = append(hs, wireHeader{name: httpwire.HeaderClientVersion, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})

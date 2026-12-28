@@ -31,10 +31,13 @@ const (
 	// endpointRedirect answers a redirect a browser navigation follows; the client
 	// gets a descriptor only.
 	endpointRedirect
+	// endpointSocket opens a WebSocket; the client gets a descriptor and a
+	// function that gives the address.
+	endpointSocket
 )
 
-// String returns json, raw, event-stream or redirect, or Kind(n) for a value
-// outside the constants.
+// String returns json, raw, event-stream, redirect or socket, or Kind(n) for a
+// value outside the constants.
 func (k endpointKind) String() string {
 	switch k {
 	case endpointJSON:
@@ -45,6 +48,8 @@ func (k endpointKind) String() string {
 		return "event-stream"
 	case endpointRedirect:
 		return "redirect"
+	case endpointSocket:
+		return "socket"
 	default:
 		return fmt.Sprintf("Kind(%d)", uint8(k))
 	}
@@ -117,6 +122,9 @@ type endpoint struct {
 	// it, and whether it takes an If-Match tag or an If-None-Match validator.
 	reasons     map[errcode.Code]httpwire.ReasonSet
 	wireHeaders []wireHeader
+	// account is set on a Socket row whose address names the account of a
+	// session, and sessionOnly on a row that takes nobody else.
+	account, sessionOnly bool
 	// headers are the row's Headers fields and guard the headers its guard
 	// reads, each one client argument.
 	headers []httpwire.HeaderField
@@ -216,6 +224,10 @@ func descriptorName(fn string) string { return fn + "Endpoint" }
 // taking a validator whose TS name is fn, which its descriptor holds as request.
 func requestName(fn string) string { return fn + "Request" }
 
+// addressName is the function giving the address of the Socket endpoint whose
+// TS name is fn.
+func addressName(fn string) string { return fn + "Address" }
+
 // codesName is the module-private constant holding the codes of the
 // endpoint whose TS name is fn, from which its error union is derived.
 func codesName(fn string) string { return fn + "Codes" }
@@ -223,7 +235,7 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientFailure, tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "sentList", "ENDPOINTS",
+	"clientRequest", tsClientFailure, tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "sentList", "socketAddress", "ENDPOINTS",
 	tsConditionalSpec, tsNotModified,
 }
 
@@ -311,6 +323,9 @@ func (e *endpoint) claimIdents(taken map[string]string) error {
 	}
 	if e.hasFunction() {
 		ids = append(ids, fn)
+	}
+	if e.Kind == endpointSocket {
+		ids = append(ids, addressName(fn))
 	}
 	if e.validator {
 		ids = append(ids, requestName(fn))
@@ -654,6 +669,7 @@ type clientState struct {
 	unsendable  bool
 	sentList    bool
 	withDetail  bool // a client function decodes a typed detail
+	sockets     bool
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -693,11 +709,18 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  return s === \"\" ? \"\" : `?${s}`;\n")
 		w.WriteString("}\n\n")
 	}
-	if st.functions {
+	if st.functions || st.sockets {
 		// A throwing argument getter answers no spec, which the transport
-		// answers invalid without sending.
+		// answers invalid without sending, and no address of a socket.
 		w.WriteString("function buildSpec<S>(build: () => S): S | undefined {\n")
 		w.WriteString("  try {\n    return build();\n  } catch {\n    return undefined;\n  }\n}\n\n")
+	}
+	if st.sockets {
+		// encodeURIComponent throws on a lone surrogate, which buildSpec takes.
+		w.WriteString("function socketAddress(spec: { readonly path: string } | undefined, account?: string): string | undefined {\n")
+		w.WriteString("  if (spec === undefined || account === undefined) {\n    return spec?.path;\n  }\n")
+		w.WriteString("  return `${spec.path}${spec.path.includes(\"?\") ? \"&\" : \"?\"}" + httpwire.AccountParam + "=${globalThis.encodeURIComponent(account)}`;\n")
+		w.WriteString("}\n\n")
 	}
 	if st.unsendable {
 		w.WriteString("function unsendable(check: () => unknown): boolean {\n")
@@ -821,6 +844,10 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	result, decode := endpointResult(e, st)
 	w.WriteString("  decode: " + decode + ",\n")
 	w.WriteString("} as const;\n\n")
+	if e.Kind == endpointSocket {
+		st.sockets = true
+		emitAddress(w, e, args)
+	}
 	if !e.hasFunction() {
 		return
 	}
@@ -829,6 +856,36 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	st.withDetail = st.withDetail || detailed(e.Errors)
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
+}
+
+// emitAddress writes the function that gives the address of e, a Socket: its
+// path and query, and the account a page was built for, which a page can give
+// a WebSocket nowhere else.
+func emitAddress(w *strings.Builder, e *endpoint, args *endpointArgs) {
+	fn := e.tsName()
+	sig, call := argsName+": "+pascal(fn)+"Args", argsName
+	switch {
+	case args.empty():
+		sig, call = "", ""
+	case args.optional():
+		sig += " = {}"
+	}
+	doc, account := "", ""
+	if e.account {
+		param := "account: string"
+		if !e.sessionOnly {
+			param = "account: string | undefined"
+		}
+		sig, account = joinParams(sig, param), ", account"
+		doc = " account is the Account-Hint of the answer the page was built from"
+		if !e.sessionOnly {
+			doc += ", undefined for an API key"
+		}
+		doc += "."
+	}
+	w.WriteString("/** The address of " + e.Name + " for new WebSocket(), or undefined for an argument that no address holds." + doc + " */\n")
+	w.WriteString("export function " + addressName(fn) + "(" + sig + "): string | undefined {\n")
+	w.WriteString("  return buildSpec(() => socketAddress(" + descriptorName(fn) + ".request(" + call + ")" + account + "));\n}\n\n")
 }
 
 // fieldCodeUnion is httpwire's fixed field codes as a TS union tail, the

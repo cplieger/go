@@ -684,7 +684,7 @@ func (*refBuilder) check(op *refOp, m map[string]any, at string) error {
 		return err
 	}
 	name := str(c, "operation")
-	runs := []refInline{anchorLink(camel("op", name), code(name)), text(" takes the same request, saves nothing and says what this call would refuse")}
+	runs := []refInline{anchorLink(camel("op", name), code(name)), text(" takes the same request, changes nothing and says what this call would refuse")}
 	for i, w := range list(c, "warns") {
 		sep, word := ", ", ""
 		if i == 0 {
