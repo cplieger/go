@@ -21,7 +21,8 @@ import (
 // for all of them. After [Do] or [GetBytes] it speaks for the last try alone, and of
 // the errors of two calls joined into one it says nothing. An [http.Client] also returns
 // what your own CheckRedirect or GetBody fails with: the error of another call there
-// speaks for that call. [WithNext] takes the proof away.
+// speaks for that call. [WithNext] takes the proof away, and so does the Timeout of an
+// http.Client: bound the request's context instead.
 func Unsent(err error) bool {
 	// An error too large to read whole may hold the word that a try left.
 	return factsOf(err).found&(foundUnsent|foundLeft|foundCut) == foundUnsent
