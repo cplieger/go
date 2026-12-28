@@ -1,7 +1,6 @@
 package httpserver_test
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
