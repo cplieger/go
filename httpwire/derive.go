@@ -653,6 +653,9 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 		fields, problems := textFields(ep.Query)
 		c.failEach(at+": Query ", append(problems, addressSecretProblems(fields)...))
 		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
+		if ep.Kind == Socket && slices.ContainsFunc(fields, func(f textField) bool { return f.name == AccountParam }) {
+			c.fail("%s: Query has a field %s, by which a Socket row reads the account a page was built for", at, AccountParam)
+		}
 	}
 	if ep.Request != nil {
 		c.failEach(at+": ", refusalProblems(ep.Request, newVisits()))

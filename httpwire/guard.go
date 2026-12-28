@@ -12,9 +12,10 @@ import (
 type Guard interface {
 	// Admit decides one request on one row, before any decoding. r is a
 	// bodiless copy and a a copy of the row's Access; holds is true on a
-	// Held, Stream or Socket row and on a Socket's check, which run only
-	// under a non-nil admission context that ends with the credential. There
-	// Admit may also refuse with held_limit, which Codes does not name.
+	// Held, Stream or Socket row, which run only under a non-nil admission
+	// context that ends with the credential. There Admit may also refuse with
+	// held_limit, which Codes does not name. A Socket's check asks under the
+	// Socket's own name, and counts as held while it runs.
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
 	// Access; on a row listing PersonActions it is also asked for a Session

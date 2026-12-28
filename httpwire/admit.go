@@ -20,9 +20,9 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	if holds {
 		codes = append(codes, CodeHeldLimit)
 	}
-	reads := guardReads(a.table, ep)
+	reads, heard := guardReads(a.table, ep), guardRow(ep)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		adm := g.Admit(bodiless(r), ep.Name, cloneAccess(ep.Access), holds)
+		adm := g.Admit(bodiless(r), heard, cloneAccess(ep.Access), holds)
 		if adm.refusal != nil {
 			a.refuse(w, r, ep, codes, &adm)
 			return
@@ -113,6 +113,15 @@ func eligible(a Access, p Principal, scheme string) bool {
 		return false
 	}
 	return slices.Contains(a.Schemes, scheme)
+}
+
+// guardRow is the row Admit hears for a request to ep. A socket's check is
+// asked under the socket's name, so that no guard can tell the two apart.
+func guardRow(ep *Endpoint) string {
+	if checksSocket(ep) {
+		return ep.Checks
+	}
+	return ep.Name
 }
 
 // rowHolds reports whether ep holds its connection past an ordinary answer.

@@ -549,7 +549,8 @@ func (c *checker) sameAdmission(ep *httpwire.Endpoint, ra, rb *http.Request) boo
 func admitted(g httpwire.Guard, ep *httpwire.Endpoint, r *http.Request) (httpwire.Principal, bool) {
 	c := r.Clone(r.Context())
 	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
-	v, ok := wirelink.Admitted(g.Admit(c, ep.Name, ep.Access, wirelink.Holds(ep)))
+	row, holds := wirelink.Heard(ep)
+	v, ok := wirelink.Admitted(g.Admit(c, row, ep.Access, holds))
 	p, _ := v.(httpwire.Principal)
 	return p, ok
 }

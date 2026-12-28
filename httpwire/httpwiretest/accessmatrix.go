@@ -278,17 +278,19 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 	if ep.Kind == httpwire.Socket {
 		r.Header.Set("Connection", "Upgrade")
 		r.Header.Set("Upgrade", "websocket")
+		r.Header.Set("Sec-WebSocket-Version", "13")
+		r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") // RFC 6455 section 1.3's
 	}
 	m.accountExpect(ep, c, r)
 	return r
 }
 
-// accountExpect sets the Account-Expect a client sends with a session's
-// write: the account its screen was built for.
+// accountExpect names the account a client's screen was built for, as it
+// does on a session's write, socket and check.
 func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
 	socket := ep.Kind == httpwire.Socket
-	write := ep.Method != http.MethodGet || socket
-	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || field.Given(r.Header, "Account-Expect") {
+	bound := ep.Method != http.MethodGet || socket || ep.Checks != ""
+	if !bound || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || field.Given(r.Header, "Account-Expect") {
 		return
 	}
 	if p, ok := admitted(m.guard, ep, r); ok && p.Kind() == httpwire.ShapeSession {
@@ -305,10 +307,11 @@ func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Requ
 
 func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *httptest.ResponseRecorder) {
 	m.t.Helper()
+	heard, _ := wirelink.Heard(ep)
 	switch {
 	case m.ran == nil && rec.Code >= http.StatusBadRequest:
 		m.t.Errorf("%s answered %d %s, want the row to run", at, rec.Code, answerCode(rec))
-	case m.ran == nil || m.ran.row != ep.Name:
+	case m.ran == nil || m.ran.row != heard:
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
 	case answerCode(rec) == httpwire.CodeInternalNotRun:
 		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted: a principal or scheme the row does not admit, or a code off Guard.Codes", at)

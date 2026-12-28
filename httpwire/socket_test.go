@@ -207,9 +207,12 @@ func (s *screens) ask(t *testing.T, method, target string, header ...string) *he
 	return h
 }
 
+// handshake is RFC 6455 section 1.3's.
+var handshake = []string{"Connection", "keep-alive, Upgrade", "Upgrade", "websocket", "Sec-WebSocket-Version", "13", "Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="}
+
 func (s *screens) dial(t *testing.T, target string, header ...string) *heard {
 	t.Helper()
-	return s.ask(t, http.MethodGet, target, append([]string{"Connection", "keep-alive, Upgrade", "Upgrade", "websocket"}, header...)...)
+	return s.ask(t, http.MethodGet, target, append(slices.Clone(handshake), header...)...)
 }
 
 func (h *heard) line() string {
@@ -223,13 +226,16 @@ func TestASocketAndItsCheckRefuseAlike(t *testing.T) {
 	const cookie = "sid=a"
 	for name, tc := range map[string]struct {
 		target, cookie string
-		full, ungated  bool
+		account        string
+		full           bool
 		want           errcode.Code
 		wait           string
 	}{
 		"it opens":                {target: "/api/screens/a/open", cookie: cookie},
 		"with a query":            {target: "/api/screens/a/open?rows=24", cookie: cookie},
 		"no sign-in":              {target: "/api/screens/a/open", want: "auth_required"},
+		"another signed in since": {target: "/api/screens/a/open", cookie: cookie, account: hintBert, want: "account_mismatch"},
+		"a query with a bad sign": {target: "/api/screens/a/open?rows=%zz", cookie: cookie, want: "bad_query"},
 		"the app's own no":        {target: "/api/screens/gone/open", cookie: cookie, want: "screen_gone"},
 		"the app's own not yet":   {target: "/api/screens/starting/open", cookie: cookie, want: "screen_starting", wait: "2"},
 		"a wrong query":           {target: "/api/screens/a/open?rows=many", cookie: cookie, want: "bad_query"},
@@ -249,8 +255,8 @@ func TestASocketAndItsCheckRefuseAlike(t *testing.T) {
 			if query != "" {
 				sep = "?" + query + "&"
 			}
-			open := s.dial(t, path+sep+httpwire.AccountParam+"="+hintA, head...)
-			said := s.ask(t, http.MethodGet, path+"/check"+strings.TrimSuffix("?"+query, "?"), append(head, "Client-Version", "2")...)
+			open := s.dial(t, path+sep+httpwire.AccountParam+"="+cmp.Or(tc.account, hintA), head...)
+			said := s.ask(t, http.MethodGet, path+"/check"+strings.TrimSuffix("?"+query, "?"), append(head, "Client-Version", "2", "Account-Expect", `"`+cmp.Or(tc.account, hintA)+`"`)...)
 			if tc.want == "" {
 				if open.status != http.StatusSwitchingProtocols || said.status != http.StatusNoContent {
 					t.Errorf("the socket answers %d and its check %d, want 101 and 204", open.status, said.status)
@@ -286,6 +292,12 @@ func TestASocketIsOfTheAccountThePageMeans(t *testing.T) {
 			t.Errorf("%s: %d, want %d", name, res.status, tc.want)
 		}
 	}
+	if res := s.dial(t, "/api/screens/a/open"+ownAccount, "Cookie", "sid=a", "Account-Expect", `"`+hintBert+`"`); res.code != "account_mismatch" {
+		t.Errorf("one account in the address and another in the header: %d %s, want account_mismatch", res.status, res.code)
+	}
+	if res := s.ask(t, http.MethodGet, "/api/screens/a/open/check", "Cookie", "sid=a", "Client-Version", "2"); res.code != "account_mismatch" {
+		t.Errorf("a check that names no account: %d %s, want account_mismatch", res.status, res.code)
+	}
 }
 
 func TestWhatOpensNoSocket(t *testing.T) {
@@ -298,14 +310,18 @@ func TestWhatOpensNoSocket(t *testing.T) {
 		"a plain read":              {http.MethodGet, nil, "websocket_required"},
 		"another protocol":          {http.MethodGet, []string{"Connection", "Upgrade, HTTP2-Settings", "Upgrade", "h2c"}, "websocket_required"},
 		"no word of the connection": {http.MethodGet, []string{"Upgrade", "websocket"}, "websocket_required"},
+		"no key":                    {http.MethodGet, handshake[:6], "websocket_required"},
+		"a key that is none":        {http.MethodGet, append(slices.Clone(handshake[:6]), "Sec-WebSocket-Key", "abc"), "websocket_required"},
+		"two keys":                  {http.MethodGet, append(slices.Clone(handshake), handshake[6:]...), "websocket_required"},
+		"an older version":          {http.MethodGet, append(slices.Clone(handshake[:4]), "Sec-WebSocket-Version", "8", "Sec-WebSocket-Key", handshake[7]), "websocket_required"},
 		"a write":                   {http.MethodPost, []string{"Connection", "Upgrade", "Upgrade", "websocket", "Client-Version", "2"}, "method_not_allowed"},
 	} {
 		res := s.ask(t, tc.method, "/api/screens/a/open"+ownAccount, append([]string{"Cookie", "sid=a"}, tc.header...)...)
 		if got := res.code; got != tc.want {
 			t.Errorf("%s: %d %s, want %s", name, res.status, got, tc.want)
 		}
-		if tc.want == "websocket_required" && (res.header.Get("Upgrade") != "websocket" || res.status != http.StatusUpgradeRequired) {
-			t.Errorf("%s: %d with Upgrade %q, want 426 and websocket", name, res.status, res.header.Get("Upgrade"))
+		if tc.want == "websocket_required" && (res.header.Get("Upgrade") != "websocket" || res.header.Get("Sec-WebSocket-Version") != "13" || res.status != http.StatusUpgradeRequired) {
+			t.Errorf("%s: %d with Upgrade %q and version %q, want 426, websocket and 13", name, res.status, res.header.Get("Upgrade"), res.header.Get("Sec-WebSocket-Version"))
 		}
 	}
 	if res := s.ask(t, http.MethodHead, "/api/screens/a/open"+ownAccount, "Cookie", "sid=a", "Client-Version", "2"); res.status != http.StatusMethodNotAllowed {
@@ -314,6 +330,32 @@ func TestWhatOpensNoSocket(t *testing.T) {
 	s.ungated = true
 	if res := s.dial(t, "/api/screens/a/open"+ownAccount, "Cookie", "sid=a"); res.code != "internal_not_run" || !strings.Contains(strings.Join(s.log.all(), "\n"), "a write or a WebSocket reached the API with no HTTPSGate") {
 		t.Errorf("behind no gate: %d, log %s", res.status, strings.Join(s.log.all(), "\n"))
+	}
+}
+
+// An answer over HTTP/2 that carries Upgrade or Connection is malformed (RFC
+// 9113 section 8.2.2), and curl gives it to nobody.
+func TestOverHTTP2TheRefusalOfASocketIsReadable(t *testing.T) {
+	s := newScreens(t, screensThatCount)
+	srv := httptest.NewUnstartedServer(gateHandler(s.api))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/screens/a/open"+ownAccount, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "example.com"
+	req.Header.Set("Cookie", "sid=a")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	env, err := httpwire.DecodeEnvelope(b)
+	if res.ProtoMajor != 2 || err != nil || env.Code != "websocket_required" || res.Header.Get("Upgrade") != "" || res.Header.Get("Connection") != "" {
+		t.Errorf("%s %d %v %s, want websocket_required over HTTP/2 with no connection field", res.Proto, res.StatusCode, res.Header, b)
 	}
 }
 
@@ -330,7 +372,7 @@ func TestASocketEndsWithTheSignIn(t *testing.T) {
 	}
 	(*s.out.Load())(errSignedOut)
 	line := c.line()
-	if _, end := c.in.ReadByte(); line != "bye: signed out\n" || end == nil {
+	if _, end := c.in.ReadByte(); line != "bye: signed out\n" || !errors.Is(end, io.EOF) {
 		t.Errorf("after the sign-out the page hears %q, and then %v", line, end)
 	}
 }
@@ -358,8 +400,8 @@ func TestHowASocketsFunctionEnds(t *testing.T) {
 				t.Fatalf("%d %s, want %d %s", c.status, c.code, tc.status, tc.code)
 			}
 			if tc.status == http.StatusSwitchingProtocols {
-				if b, err := c.in.ReadByte(); err == nil {
-					t.Errorf("read %q from a connection that nobody serves", b)
+				if b, err := c.in.ReadByte(); !errors.Is(err, io.EOF) {
+					t.Errorf("read %q and %v from a connection that nobody serves, want its end", b, err)
 				}
 			}
 			for range 1000 { // the connection closes a moment before the place is free
@@ -441,6 +483,11 @@ func TestDeriveMakesTheCheckOfASocket(t *testing.T) {
 		"a key":          {func(ep *httpwire.Endpoint) { ep.Keyed = true }, "Keyed"},
 		"Held":           {func(ep *httpwire.Endpoint) { ep.Held = true }, "a Held row is a JSON row"},
 		"a sign-in":      {func(ep *httpwire.Endpoint) { ep.SetsCredential = true }, "SetsCredential is set only on"},
+		"the account's name in its query": {func(ep *httpwire.Endpoint) {
+			ep.Query = reflect.TypeFor[struct {
+				Account label `json:"account_expect,omitempty"`
+			}]()
+		}, "Query has a field account_expect"},
 	} {
 		tb := screenTable(t)
 		tc.edit(&tb.Endpoints[0])
@@ -473,6 +520,12 @@ func TestNewWantsAPlaceForEachSocket(t *testing.T) {
 	if _, err := httpwire.New(described(screenTable(t)), bind, opts(countingScreens{s})...); err != nil {
 		t.Errorf("New with a guard that counts = %v", err)
 	}
+	own := append(slices.Clone(bind), httpwire.Bind("screens.open.check", func(context.Context, httpwire.Call[screenParams, screenQuery, noB, noH]) (httpwire.None, error) {
+		return httpwire.None{}, nil
+	}))
+	if _, err := httpwire.New(described(screenTable(t)), own, opts(countingScreens{s})...); err == nil || !strings.Contains(err.Error(), `binding "screens.open.check": the check of a Socket row`) {
+		t.Errorf("New with a check of the app's own = %v", err)
+	}
 	none := []httpwire.Binding{httpwire.BindSocket[screenParams, screenQuery]("screens.open", nil, nil)}
 	if _, err := httpwire.New(described(screenTable(t)), none, opts(countingScreens{s})...); err == nil || !strings.Contains(err.Error(), "nil handler") {
 		t.Errorf("New with no functions = %v", err)
@@ -487,7 +540,7 @@ func TestAGuardRefusesAHeldRowWithHeldLimit(t *testing.T) {
 	s := newScreens(t, screensThatCount)
 	s.full.Store(true)
 	open := s.dial(t, "/api/screens/a/open"+ownAccount, "Cookie", "sid=a")
-	said := s.ask(t, http.MethodGet, "/api/screens/a/open/check", "Cookie", "sid=a", "Client-Version", "2")
+	said := s.ask(t, http.MethodGet, "/api/screens/a/open/check", "Cookie", "sid=a", "Client-Version", "2", "Account-Expect", `"`+hintA+`"`)
 	if a, b := open.code, said.code; a != "held_limit" || b != "held_limit" || cmp.Or(open.header.Get("Retry-After"), "none") == "none" {
 		t.Errorf("the socket answers %s and its check %s, want held_limit with a wait", a, b)
 	}

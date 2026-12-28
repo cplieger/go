@@ -767,10 +767,14 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 	}
 	p := PrincipalOf(r.Context())
 	ok := false
-	if ep.Kind == Socket {
-		ok = socketAccount(r, p.hint, p.kind == ShapeSession)
-	} else {
-		ok = expectsAccount(r.Header, p.hint, isWrite(ep.Method) && (p.kind == ShapeSession || ep.SetsCredential))
+	session := p.kind == ShapeSession
+	switch {
+	case ep.Kind == Socket:
+		ok = socketAccount(r, p.hint, session) && expectsAccount(r.Header, p.hint, false)
+	case checksSocket(ep):
+		ok = expectsAccount(r.Header, p.hint, session)
+	default:
+		ok = expectsAccount(r.Header, p.hint, isWrite(ep.Method) && (session || ep.SetsCredential))
 	}
 	if !ok {
 		a.table.Catalog.WriteError(w, r, accountMismatch())
@@ -843,6 +847,8 @@ func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 		switch {
 		case rows[b.name] == nil:
 			c.fail("binding %q names no row", b.name)
+		case checksSocket(rows[b.name]):
+			c.fail("binding %q: the check of a Socket row runs the first function of BindSocket, and takes no binding", b.name)
 		case bound[b.name] != nil:
 			c.fail("row %q is bound twice", b.name)
 		case b.nilHandler:

@@ -49,9 +49,9 @@ func init() {
 	}
 	wirelink.Unfilled = unfilledBody
 	wirelink.BinderOnly = binderOnly
-	wirelink.Holds = func(v any) bool {
+	wirelink.Heard = func(v any) (row string, holds bool) {
 		ep, _ := v.(*Endpoint)
-		return rowHolds(ep)
+		return guardRow(ep), rowHolds(ep)
 	}
 	wirelink.NullOf = func(t reflect.Type) reflect.Type {
 		v, _ := nullElem(t, jsonshape.SideRead)

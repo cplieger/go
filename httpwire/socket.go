@@ -3,6 +3,7 @@ package httpwire
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,7 +50,7 @@ func (b *Binding) socketCheck() *Binding {
 // socketChecks binds the check of each Socket row that is bound.
 func (c *newChecker) socketChecks(bound map[string]*Binding) {
 	for i := range c.t.Endpoints {
-		if ep := &c.t.Endpoints[i]; checksSocket(ep) && bound[ep.Checks] != nil && bound[ep.Name] == nil {
+		if ep := &c.t.Endpoints[i]; checksSocket(ep) && bound[ep.Checks] != nil {
 			bound[ep.Name] = bound[ep.Checks].socketCheck()
 		}
 	}
@@ -74,13 +75,34 @@ func socketCheckOf(ep *Endpoint) Endpoint {
 // before its admission.
 func (a *API) webSocket(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ProtoMajor == 1 && r.ProtoAtLeast(1, 1) && lists(r.Header, headerUpgrade, "websocket") && lists(r.Header, headerConnection, "upgrade") {
+		if opensWebSocket(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		put(w.Header(), fieldValue{headerUpgrade, "websocket"}, fieldValue{headerConnection, headerUpgrade})
+		put(w.Header(), fieldValue{"Sec-WebSocket-Version", socketVersion})
+		if r.ProtoMajor == 1 { // RFC 9113 section 8.2.2 allows neither field on HTTP/2
+			put(w.Header(), fieldValue{headerUpgrade, "websocket"}, fieldValue{headerConnection, headerUpgrade})
+		}
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeWebsocketRequired, Message: "this address opens a WebSocket"})
 	})
+}
+
+// socketVersion is the one version of the protocol, RFC 6455's.
+const socketVersion = "13"
+
+// opensWebSocket reports whether r asks for a WebSocket as RFC 6455 section
+// 4.2.1 has it. What it lacks here, the app's library would refuse in words
+// of its own.
+func opensWebSocket(r *http.Request) bool {
+	version, key := field.Values(r.Header, "Sec-WebSocket-Version"), field.Values(r.Header, "Sec-WebSocket-Key")
+	return r.ProtoMajor == 1 && r.ProtoAtLeast(1, 1) && lists(r.Header, headerUpgrade, "websocket") && lists(r.Header, headerConnection, "upgrade") &&
+		len(version) == 1 && version[0] == socketVersion && len(key) == 1 && isNonce(key[0])
+}
+
+// isNonce reports whether s is 16 bytes in base64.
+func isNonce(s string) bool {
+	b, err := base64.StdEncoding.DecodeString(s)
+	return err == nil && len(b) == 16
 }
 
 // lists reports whether the list field name of h holds token.
@@ -96,16 +118,17 @@ func lists(h http.Header, name, token string) bool {
 }
 
 // socketAccount reports whether the account r's address names is hint's. A
-// page always names it, so a session with none is refused.
+// page always names it, so a session with none is refused. What else is wrong
+// with the query, the row's decoding says.
 func socketAccount(r *http.Request, hint string, required bool) bool {
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	switch vs := q[AccountParam]; {
-	case err != nil || len(vs) > 1:
-		return false
-	case len(vs) == 0:
+	q, _ := url.ParseQuery(r.URL.RawQuery)
+	switch vs := q[AccountParam]; len(vs) {
+	case 0:
 		return !required
-	default:
+	case 1:
 		return hint != "" && vs[0] == hint
+	default:
+		return false
 	}
 }
 

@@ -329,20 +329,12 @@ func TestAccessMatrixServesASocketAndItsCheck(t *testing.T) {
 	open := httpwire.Endpoint{Name: "screens.open", Method: http.MethodGet, Path: "/screens/open", Kind: httpwire.Socket, Summary: "Open", Description: "Opens.", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}}
 	tb.Endpoints = append(tb.Endpoints, open)
 	g := newMatrixGuard()
-	g.want["screens.open"], g.want["screens.open.check"] = g.want["me.get"], g.want["me.get"]
+	g.want["screens.open"] = g.want["me.get"] // the guard hears this name for the check too
 	r := record(t, func(rt testing.TB) {
 		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
 	})
 	if len(r.failures) != 0 {
 		t.Errorf("AccessMatrix failed a table with a socket: %q", r.failures)
-	}
-	g.want["screens.open.check"] = slices.Clone(g.want["me.get"])
-	g.want["screens.open.check"][1] = codeForbidden
-	r = record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
-	})
-	if !r.failed(`row "screens.open.check"`) {
-		t.Errorf("AccessMatrix passes a check that refuses whom the socket takes: %q", r.failures)
 	}
 }
 
