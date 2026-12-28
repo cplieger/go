@@ -194,6 +194,130 @@ func TestAct_theWriteItselfDecides(t *testing.T) {
 	}
 }
 
+// An error of another attempt is never read as the write's own answer, also where both
+// were answered with the same status.
+func TestAct_anotherAttemptSaysNothingOfTheWrite(t *testing.T) {
+	refused := answer(callgate.Answer{Kind: callgate.OK, Status: http.StatusOK})
+	type sender func(ctx context.Context, method string) error
+	for name, c := range map[string]struct {
+		fn   func(ctx context.Context, send sender, release func()) error
+		want callgate.Outcome
+	}{
+		"the write alone": {func(ctx context.Context, send sender, _ func()) error {
+			return errors.Join(send(ctx, http.MethodPost), refused)
+		}, callgate.OutcomeRefused},
+		"a read that ended before it": {func(ctx context.Context, send sender, release func()) error {
+			release()
+			return errors.Join(send(ctx, http.MethodGet), send(ctx, http.MethodPost), refused)
+		}, callgate.OutcomeRefused},
+		"a read under way beside it": {func(ctx context.Context, send sender, release func()) error {
+			read := make(chan error)
+			go func() { read <- send(ctx, http.MethodGet) }()
+			synctest.Wait()
+			err := send(ctx, http.MethodPost)
+			release()
+			return errors.Join(err, <-read, refused)
+		}, callgate.OutcomeUnknown},
+	} {
+		inBubble(t, name, func(t *testing.T) {
+			g := newGate(t, newStore(), writesBy)
+			b := g.Bind(t.Context(), secret("key-a"))
+			held := make(chan struct{})
+			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					<-held
+				}
+				return status(http.StatusOK)(r)
+			}))
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				return c.fn(ctx, func(ctx context.Context, method string) error {
+					return sendAs(ctx, rt, method, "", "write", nil)
+				}, func() { close(held) })
+			})
+			if res.Outcome != c.want {
+				t.Errorf("Act = %+v, want outcome %d", res, c.want)
+			}
+		})
+	}
+}
+
+// A write that Admit let through may have run until its hook tells more.
+func TestAct_admittedWrite(t *testing.T) {
+	failed := errors.New("the client gave up")
+	for name, c := range map[string]struct {
+		hook func(*callgate.Admitted)
+		want callgate.Outcome
+	}{
+		"nothing told yet":     {func(*callgate.Admitted) {}, callgate.OutcomeUnknown},
+		"sent, no answer":      {func(a *callgate.Admitted) { a.Done(true, 0) }, callgate.OutcomeUnknown},
+		"sent, refused":        {func(a *callgate.Admitted) { a.Done(true, http.StatusConflict) }, callgate.OutcomeRefused},
+		"answered, not ended":  {func(a *callgate.Admitted) { a.Headers(http.StatusConflict, http.Header{}) }, callgate.OutcomeRefused},
+		"never sent after all": {func(a *callgate.Admitted) { a.Done(false, 0) }, callgate.OutcomeRefused},
+	} {
+		inBubble(t, name, func(t *testing.T) {
+			g := newGate(t, newStore(), writesBy)
+			b := g.Bind(t.Context(), secret("key-a"))
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				read, err := g.Admit(ctx, callgate.Attempt{Known: true})
+				if err != nil {
+					return err
+				}
+				read.Done(true, http.StatusOK)
+				write, err := g.Admit(ctx, callgate.Attempt{Write: true, Known: true})
+				if err != nil {
+					return err
+				}
+				c.hook(write)
+				return failed
+			})
+			if res.Outcome != c.want {
+				t.Errorf("Act = %+v, want outcome %d", res, c.want)
+			}
+		})
+	}
+}
+
+// A goroutine that fn leaves behind sends no write once Act has answered.
+func TestAct_refusesAnAttemptAfterFnReturned(t *testing.T) {
+	inBubble(t, "late", func(t *testing.T) {
+		sent := false
+		g := newGate(t, newStore(), writesBy)
+		b := g.Bind(t.Context(), secret("key-a"))
+		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			sent = true
+			return status(http.StatusOK)(r)
+		}))
+		answered, late := make(chan struct{}), make(chan error)
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			go func() {
+				<-answered
+				late <- sendAs(ctx, rt, http.MethodPost, "", "write", nil)
+			}()
+			return errors.New("fn waited long enough")
+		})
+		close(answered)
+		if err := <-late; !errors.Is(err, context.Canceled) || sent {
+			t.Errorf("the late write: sent %v, error %v; want it refused with context.Canceled after %+v", sent, err, res)
+		}
+	})
+}
+
+// A deadline joined to a doubt of the classifier keeps the doubt.
+func TestAct_aDeadlineKeepsTheDoubt(t *testing.T) {
+	inBubble(t, "doubt", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy)
+		b := g.Bind(t.Context(), secret("key-a"))
+		rt := g.Wrap(status(http.StatusConflict))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			_ = sendAs(ctx, rt, http.MethodPost, "", "write", nil)
+			return errors.Join(answer(callgate.Answer{Kind: callgate.OK, Status: http.StatusConflict, Unsure: true}), context.DeadlineExceeded)
+		})
+		if res.Outcome != callgate.OutcomeUnknown || !res.Answer.Unsure {
+			t.Errorf("Act = %+v, want OutcomeUnknown and the doubt", res)
+		}
+	})
+}
+
 // TestOutcomeOfCommandTable is an arr command's table: each row is the
 // Answer an arr client's classifier hands for one failure, and a command
 // may have run on a 2xx it could not attribute, on a retryable status the

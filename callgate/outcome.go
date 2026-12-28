@@ -61,8 +61,9 @@ func (r Result) Error() error {
 // OutcomeRefused, then an Unsure answer and a 301, 302 or 303
 // OutcomeUnknown, an answer that refused OutcomeRefused, and a Transient answer
 // by its attribution or, without a status, by [httpclient.Unsent]. err must come
-// from one send: a write sent more than once has an outcome for each. It needs no Binding, so a write that crosses no gate builds its
-// own Answer. An answer of no Kind is OutcomeUnknown.
+// from one send: a write sent more than once has an outcome for each. It needs no
+// Binding, so a write that crosses no gate builds its own Answer. An answer of no
+// Kind is OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
 		return OutcomeOK
@@ -110,7 +111,8 @@ func redirectsWrite(status int) bool {
 // Act sees only the attempts fn sends through this gate's Wrap or Admit, and
 // tells a write by Config.WriteOf or the Attempt's fact, which must be known
 // for every attempt that may write. Like Call's, fn must not call its own
-// gate. Held answers OutcomeRefused with ErrActionClass.
+// gate. An attempt it makes after it returned is refused. Held answers
+// OutcomeRefused with ErrActionClass.
 func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) error) Result {
 	if c == Held {
 		return Result{Outcome: OutcomeRefused, Err: ErrActionClass}
@@ -128,15 +130,15 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		o = tr.followed
 		w := tr.write
 		// fn's error speaks for the last write only as its answer, read with
-		// its attribution: nothing followed the write, and the error carries
-		// the write's own status. Any other can be another call's, a fault
-		// after the answer or a gate's refusal. Then what the write met
-		// decides, and only the classifier's doubt of fn's error moves it,
-		// but for a deferred follow-up, never sent.
+		// its attribution: no attempt followed the write or was under way
+		// beside it, and the error carries the write's own status. Any other
+		// can be another call's, a fault after the answer or a gate's refusal.
+		// Then what the write met decides, and only the classifier's doubt of
+		// fn's error moves it, but for a deferred follow-up, never sent.
 		deferred := own.answer.Kind == Deferred
 		_, refusal := refusalIn(own.err)
 		switch {
-		case !tr.afterWrite && !deferred && !refusal && w.answered && own.answer.Status == w.status:
+		case !tr.afterWrite && !tr.beside && !deferred && !refusal && w.answered && own.answer.Status == w.status:
 			o = lessSure(o, OutcomeOf(own.err, own.answer))
 		case !deferred && doubted(own.err, own.answer):
 			o = OutcomeUnknown

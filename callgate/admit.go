@@ -63,6 +63,7 @@ func (a *Admitted) Headers(status int, header http.Header) {
 func (a *Admitted) Done(dispatched bool, status int) {
 	a.once.Do(func() {
 		if !dispatched {
+			a.ended(false)
 			return
 		}
 		a.heard.Do(func() {
@@ -76,9 +77,16 @@ func (a *Admitted) Done(dispatched bool, status int) {
 	})
 }
 
-// count adds the attempt's time since Admit to the time cap's window.
+// count adds the attempt's time since Admit to the time cap's window, at its end.
 func (a *Admitted) count() {
+	a.ended(true)
 	a.g.count(a.pool, a.start)
+}
+
+func (a *Admitted) ended(dispatched bool) {
+	if a.seen != nil {
+		a.seen.end(a.write, dispatched)
+	}
 }
 
 // answered records what the attempt met for the call it runs under, and
@@ -170,6 +178,9 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 	classify := cfg.Classify
 	if seen != nil {
 		classify = seen.classify
+		if err := seen.begin(a.Write); err != nil {
+			return nil, err
+		}
 	}
 	return &Admitted{g: g, seen: seen, classify: classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
 }
