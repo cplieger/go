@@ -239,7 +239,7 @@ func TestTablesGenerateApart(t *testing.T) {
 		}
 	})
 	t.Run("the host document starts its table", func(t *testing.T) {
-		if _, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(host)); err != nil {
+		if _, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(host), anyHold()); err != nil {
 			t.Errorf("New(host table, host document): %v", err)
 		}
 	})
