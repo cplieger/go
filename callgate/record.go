@@ -299,13 +299,15 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 	return deleted, false, nil
 }
 
-// Forget deletes credential's disable records, stored or not yet stored, so
-// a credential the app replaced or deleted is no longer refused and leaves
-// the store; one with no record is nil. A store error is returned with the
-// credential still refused in memory. A gate that left its Set answers
-// ErrRemoved or ErrClosed and forgets nothing. A ctx that ends first starts
-// no store call, changes nothing and answers its error, a credential with no
-// record included; a delete that completed is applied and answers nil.
+// Forget forgets what the gate holds against credential: its disable records,
+// stored or not yet stored, and the wait after a refusal with its count. So a
+// credential the app replaced or deleted leaves the store, and one whose
+// address a person corrected is sent again at once; one with nothing against
+// it is nil. A store error is returned with the credential still refused in
+// memory. A gate that left its Set answers ErrRemoved or ErrClosed and
+// forgets nothing. A ctx that ends first starts no store call, changes
+// nothing and answers its error, a credential with no record included; a
+// delete that completed is applied and answers nil.
 func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	if credential.IsZero() {
 		return ctx.Err()
@@ -332,7 +334,11 @@ func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	if err := endedUnless(ctx, deleted); err != nil {
 		return err
 	}
-	g.clearMemory(credential.Key())
+	key := credential.Key()
+	g.clearMemory(key)
+	if c := g.lookup(key); c != nil {
+		c.failures, c.authUntil, c.waitStatus = 0, time.Time{}, 0
+	}
 	g.publish(time.Now())
 	return nil
 }
