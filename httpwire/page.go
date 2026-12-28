@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/sealed/v2"
 )
@@ -130,10 +131,6 @@ func formHash(m map[string][]string) string {
 	return string(h[:])
 }
 
-func handlePurpose(purpose, credential string) sealed.Purpose {
-	return sealed.Purpose("httpwire/seal:" + lengthPrefixed(purpose, credential))
-}
-
 // openCursor answers the direction and position of a cursor sealed for p.
 // A zero-byte position is an empty slice, never nil.
 func openCursor(s *sealed.Sealer, p sealed.Purpose, value string) (direction, []byte, error) {
@@ -155,7 +152,15 @@ type scope struct {
 	// reads none.
 	guardSent map[string][]string
 	p         Principal
+	scheme    string   // the Scheme the guard admitted p by, "" on a Public row
+	sent      *decoded // the request, on a row whose Attempt is asked for
+	built     APIVersion
+	faults    []errcode.Field // what the types refused of a check's body
 	public    bool
+}
+
+func (s *scope) handlePurpose(purpose string) sealed.Purpose {
+	return sealed.Purpose("httpwire/seal:" + lengthPrefixed(purpose, kindWords[s.p.kind], s.scheme, s.p.credential))
 }
 
 type scopeKey struct{}
@@ -167,7 +172,7 @@ func scopeOf(ctx context.Context) *scope {
 
 // Seal seals payload, at most 1,024 bytes, under httpwire's key derived
 // from WithSealer's sealer until ttl from now, under a purpose naming purpose
-// and the principal's credential. Open rebuilds the purpose from its own
+// and the principal's kind, scheme and credential. Open rebuilds the purpose from its own
 // caller's credential, so another credential's Open fails sealed's purpose
 // check. It refuses a Public row, where a handle would come back from anyone,
 // and wraps sealed's refusals (sealed.ErrShortTTL, sealed.ErrNoKey).
@@ -181,7 +186,7 @@ func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration
 	case len(payload) > maxPosition:
 		return "", ErrPositionTooLong
 	}
-	v, err := s.api.sealer.Seal(handlePurpose(purpose, s.p.credential), payload, ttl)
+	v, err := s.api.sealer.Seal(s.handlePurpose(purpose), payload, ttl)
 	if err != nil {
 		return "", fmt.Errorf("httpwire: Seal: %w", err)
 	}
@@ -199,7 +204,7 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 	if s == nil || s.public {
 		return nil, ErrSealed
 	}
-	payload, _, err := s.api.sealer.Open(handlePurpose(purpose, s.p.credential), value)
+	payload, _, err := s.api.sealer.Open(s.handlePurpose(purpose), value)
 	switch {
 	case errors.Is(err, sealed.ErrNoKey):
 		return nil, fmt.Errorf("httpwire: Open: %w", err)
@@ -210,9 +215,10 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 }
 
 // WithSealer sets s, such as a sealed.KeyFile's Sealer, whose
-// Derive("httpwire/v1") seals list cursors and Seal's handles, so they
-// outlive a restart that loads the same key; s's WithLongestTTL needs no
-// entry for them. Without it, New derives from sealed.NewEphemeral. The
+// Derive("httpwire/v1") seals list cursors and Seal's handles and makes
+// each Attempt, so they outlive a restart that loads the same key; s's WithLongestTTL needs no
+// entry for them. Without it, New derives from sealed.NewEphemeral, and
+// refuses a table with a row that ResendOf answers ResendTag for. The
 // derived sealer holds no previous key, so a cursor or handle sealed before
 // a key rotation no longer opens. A Sealer holding no key, such as a nil
 // KeyFile's or one not yet created, is taken too: docs/concepts/paging.md

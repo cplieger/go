@@ -73,6 +73,7 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
+	c.checks()
 	c.needsGuard()
 	for _, o := range d.Owners {
 		c.checkOwner(o, "Table.Owners")
@@ -285,6 +286,7 @@ func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 		ep.RequestTypes = slices.Clone(ep.RequestTypes)
 		ep.Access.Schemes = slices.Clone(ep.Access.Schemes)
 		ep.Codes = slices.Clone(ep.Codes)
+		ep.Warns = slices.Clone(ep.Warns)
 		ep.Owners = cloneOwners(ep.Owners, owners)
 		ep.Changes = slices.Clone(ep.Changes)
 		ep.Events = slices.Clone(ep.Events)
@@ -489,6 +491,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.refusalCodes(ep, at)
 	c.codes(ep, at)
 	c.reasons(ep, at)
+	c.gone(ep, at)
 }
 
 // reservedVerbs ties each reserved verb to its row shape (app-api-layer.md
@@ -638,6 +641,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	if ep.Params != nil && ep.Params != noneType {
 		c.pathParams(ep, at)
 		fields, _ := textFields(ep.Params)
+		c.failEach(at+": Params ", addressSecretProblems(fields))
 		c.failEach(at+": ", textPartProblems(ep.Params, fields, parts, text))
 	}
 	if ep.Headers != nil && ep.Headers != noneType {
@@ -646,7 +650,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	}
 	if ep.Query != nil && ep.Query != noneType {
 		fields, problems := textFields(ep.Query)
-		c.failEach(at+": Query ", problems)
+		c.failEach(at+": Query ", append(problems, addressSecretProblems(fields)...))
 		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
 	}
 	if ep.Request != nil {
@@ -1098,11 +1102,11 @@ func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
 	}
 }
 
-// keyedScheme refuses a Keyed row accepting anything but one scheme that
-// carries its credential in a cookie or a header, beside at most one
-// SchemeAmbient scheme, whose admission carries none. Whichever admits a
-// request, the key's record binds the admitted principal's kind and
-// credential id.
+// keyedScheme refuses a Keyed row accepting no scheme that carries its
+// credential in a cookie or a header, one that carries it elsewhere, or more
+// than one SchemeAmbient scheme, whose admission carries none. Whichever
+// admits a request, the key's record binds the admitted principal's kind and
+// credential id, so a session and an API key never see each other's answer.
 func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
 	carried, ambient := 0, 0
 	for _, name := range ep.Access.Schemes {
@@ -1120,8 +1124,8 @@ func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
 			return
 		}
 	}
-	if carried != 1 || ambient > 1 {
-		c.fail("%s: a Keyed row names exactly one cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", at)
+	if carried == 0 || ambient > 1 {
+		c.fail("%s: a Keyed row names a cookie, header or bearer scheme in Access.Schemes, and at most one SchemeAmbient scheme beside it", at)
 	}
 }
 

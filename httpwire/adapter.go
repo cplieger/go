@@ -292,18 +292,25 @@ func (ac *adapterChecker) ownRows(a *Adapter) {
 func (ac *adapterChecker) bindings(a *Adapter) {
 	at := fmt.Sprintf("adapter %q", a.Name)
 	bound := map[string]bool{}
+	var rows []string
+	for i := range a.Endpoints {
+		rows = append(rows, a.Endpoints[i].Name)
+		if a.Endpoints[i].Check {
+			rows = append(rows, a.Endpoints[i].Name+"."+checkVerb)
+		}
+	}
 	for i := range a.Bindings {
 		name := a.Bindings[i].name
 		switch {
-		case !slices.ContainsFunc(a.Endpoints, func(ep Endpoint) bool { return ep.Name == name }):
+		case !slices.Contains(rows, name):
 			ac.fail("%s: binding %q names no row of the adapter", at, name)
 		case bound[name]:
 			ac.fail("%s: row %q is bound twice", at, name)
 		}
 		bound[name] = true
 	}
-	for i := range a.Endpoints {
-		if name := a.Endpoints[i].Name; !bound[name] {
+	for _, name := range rows {
+		if !bound[name] {
 			ac.fail("%s: row %q has no binding", at, name)
 		}
 	}

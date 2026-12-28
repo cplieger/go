@@ -298,7 +298,7 @@ func TestRules(t *testing.T) {
 	})
 	for want, parts := range map[string][]sqlitestore.Part{
 		"a is not strict":           {part("app", "create table a(x int)")},
-		"words_log is not strict":   {part("app", "create table a(x text) strict; create virtual table words using fts5(x, content='a'); create table words_log(x int)")},
+		"words_log is not strict":   {part("app", "create table a(id integer primary key autoincrement, x text) strict; create virtual table words using fts5(x, content='a'); create table words_log(x int)")},
 		"liberty of the part lib":   {part("lib", "create table lib(x int) strict; create table liberty(x int) strict"), part("app", "create table a(x int) strict")},
 		"other of the part lib":     {part("lib", "create table other(x int) strict"), part("app", "create table lib2(x int) strict")},
 		"a.id is not autoincrement": {part("app", "create table a(id integer primary key, x text default 'autoincrement') strict")},
@@ -343,7 +343,7 @@ func TestSchemaAndRows(t *testing.T) {
 // table in step and a table whose name begins with its name are the app's.
 func TestSchemaSeesWhatStandsBesideASearchTable(t *testing.T) {
 	db := storetest.DB(t, sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: `
-		create table a(x text) strict;
+		create table a(id integer primary key autoincrement, x text) strict;
 		create virtual table words using fts5(x, content='a');
 		create table words_log(x int) strict;
 		create trigger words_ai after insert on a begin insert into words(rowid, x) values(new.rowid, new.x); end`}}})
@@ -369,7 +369,7 @@ func TestSchemaSeesWhatStandsBesideASearchTable(t *testing.T) {
 func TestSchemaIsTheSameAfterARestore(t *testing.T) {
 	c := sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Files: []sqlitestore.File{{Name: "notes", Parts: []sqlitestore.Part{{
 		Name: "app", Steps: []sqlitestore.Step{{SQL: `
-			create table z(x text) strict;
+			create table z(id integer primary key autoincrement, x text) strict;
 			create virtual table words using fts5(x, content='z');
 			create table a(x int) strict;
 			create index z_x on z(x)`}},
@@ -411,7 +411,7 @@ func TestBackup(t *testing.T) {
 		create table users(id integer primary key autoincrement, name text not null, token text, note text,
 			loud text generated always as (upper(name)) stored) strict;
 		create table seen(n int not null) strict;
-		create table titles(name text not null) strict;
+		create table titles(id integer primary key autoincrement, name text not null) strict;
 		create virtual table words using fts5(name, content='titles');
 		create virtual table hits using fts5(body);
 		create virtual table loose using fts5(body, content='');
@@ -434,13 +434,13 @@ func TestBackup(t *testing.T) {
 	fill("insert into keys(owner, key) values('ann', 'secret')")
 	fill("insert into hits values('text')")
 	fill("insert into loose(rowid, body) values(1, 'text')")
-	fill("insert into titles values('a')")
+	fill("insert into titles(name) values('a')")
 	fill("insert into words(words) values('rebuild')")
 	says(t, func(r testing.TB) { storetest.Backup(r, db, file) }, "the table seen is empty")
 	fill("insert into seen values(1)")
 	storetest.Backup(t, db, file)
 	got, err := os.ReadFile(file)
-	if want := "hits_content: id, c0\nhits_docsize: id, sz\nkeys: owner, key = NULL, shown\nloose_docsize: id, sz\nseen: no rows\ntitles: name\nusers: id, name, token = NULL, note never filled, loud\nwords_docsize: no rows\n"; err != nil || string(got) != want {
+	if want := "hits_content: id, c0\nhits_docsize: id, sz\nkeys: owner, key = NULL, shown\nloose_docsize: id, sz\nseen: no rows\ntitles: id, name\nusers: id, name, token = NULL, note never filled, loud\nwords_docsize: no rows\n"; err != nil || string(got) != want {
 		t.Errorf("the backup is written as %q (%v), want %q", got, err, want)
 	}
 	t.Setenv("UPDATE_GOLDEN", "")

@@ -110,7 +110,7 @@ Going back with `sqlitestore.Back` brings the secrets of then, each with the add
 
 ## Export and import
 
-`Export` writes the sections as one JSON text, with the tables you name and without a secret. It says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
+`Export` writes the sections as one JSON text, with the tables you name and without a secret. A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
 
 For a table of your own, your function takes the rows. Only your app knows which of them keeps the secret it has today. Such a row keeps today's binding too, or the secret no longer opens.
 

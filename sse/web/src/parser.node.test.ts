@@ -227,4 +227,26 @@ describe("parser checklist", () => {
       ["message", "3", null, ""],
     ]);
   });
+
+  it.each(["\n", "\r\n", "\r"])(
+    "item 21: a frame with line end %j counts the same wherever it is cut, one byte for each line end",
+    (eol) => {
+      const text = ["id: a", "data: one", "", "data: two", "", ""].join(eol);
+      const whole = run();
+      whole.feed(text);
+      const want = [17, 11];
+      expect(whole.events.map((e) => e.bytes)).toEqual(want);
+      const other: [number, number[]][] = [];
+      for (let cut = 1; cut < text.length; cut++) {
+        const r = run();
+        r.feed(text.slice(0, cut));
+        r.feed(text.slice(cut));
+        const got = r.events.map((e) => e.bytes);
+        if (got.join() !== want.join()) {
+          other.push([cut, got]);
+        }
+      }
+      expect(other).toEqual([]);
+    },
+  );
 });

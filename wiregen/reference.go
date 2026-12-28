@@ -143,7 +143,7 @@ var (
 	}
 	operationMembers = []string{
 		kwDescription, "operationId", kwParameters, "requestBody", "responses", "security", "summary", "tags",
-		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-feed", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-shown-once",
+		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-feed", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-resend", "x-shown-once",
 	}
 	httpMethods = []string{"delete", "get", "head", "options", "patch", "post", "put", "trace"}
 )
@@ -485,7 +485,7 @@ func (b *refBuilder) operation(path, method string, v any, at string) (refOp, er
 	if op.Description, err = b.prose("row "+name+" Description", mdRowDescription, str(m, kwDescription), 3); err != nil {
 		return refOp{}, err
 	}
-	steps := []func(*refOp, map[string]any, string) error{b.access, b.security, b.personOnly, b.rowFlags, b.idempotency, b.requestBody, b.parameters, b.responses, b.reasons}
+	steps := []func(*refOp, map[string]any, string) error{b.access, b.security, b.personOnly, b.rowFlags, b.idempotency, b.resend, b.requestBody, b.parameters, b.responses, b.reasons}
 	for _, step := range steps {
 		if err := step(&op, m, at); err != nil {
 			return refOp{}, err
@@ -644,6 +644,32 @@ func (b *refBuilder) idempotency(op *refOp, m map[string]any, at string) error {
 	}
 	runs := []refInline{b.conceptRef("idempotency", "Idempotency-Key"), text(" required; window "), code(literal(p["window_s"])), text(" seconds")}
 	op.Facts = append(op.Facts, refFact{"Idempotency", runs})
+	return nil
+}
+
+// resend says how a client sends the write again by itself.
+func (b *refBuilder) resend(op *refOp, m map[string]any, at string) error {
+	v, ok := m["x-resend"]
+	if !ok {
+		return nil
+	}
+	r, err := object(v, at+"/x-resend", "by", "gone")
+	if err != nil {
+		return err
+	}
+	how := map[string]string{
+		httpwire.ResendKey.String():   "a client sends it again by itself, with the same key",
+		httpwire.ResendTag.String():   "a client sends it again by itself, with the same tag",
+		httpwire.ResendNever.String(): "no client sends it again by itself",
+	}[str(r, "by")]
+	if how == "" {
+		return noRendering(str(r, "by"), at+"/x-resend/by")
+	}
+	runs := []refInline{b.conceptRef("resend", "x-resend"), text(" " + how)}
+	if gone := str(r, "gone"); gone != "" {
+		runs = append(runs, text(", and "), code(gone), text(" then means done"))
+	}
+	op.Facts = append(op.Facts, refFact{"After a lost answer", runs})
 	return nil
 }
 

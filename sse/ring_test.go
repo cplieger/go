@@ -12,7 +12,7 @@ func TestRing_evictsByAge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(pin.c)
+	defer leave(h, pin.c)
 	for range 3 {
 		if err := h.Publish(Event{Data: []byte("e")}); err != nil {
 			t.Fatalf("Setup: Publish: %v", err)
@@ -33,7 +33,7 @@ func TestRing_evictsByAge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(sub.c)
+	defer leave(h, sub.c)
 	if sub.hello.Verdict != VerdictGapFloor {
 		t.Errorf("subscribe(offset 1) after expiry verdict = %s, want gap_floor", sub.hello.Verdict)
 	}
@@ -72,7 +72,7 @@ func TestRing_evictsByBytes(t *testing.T) {
 		if sub.hello.Verdict != tt.wantVerdict || len(sub.replay) != tt.wantReplay {
 			t.Errorf("subscribe(offset %d) = (%s, %d frames), want (%s, %d)", tt.offset, sub.hello.Verdict, len(sub.replay), tt.wantVerdict, tt.wantReplay)
 		}
-		h.unsubscribe(sub.c)
+		leave(h, sub.c)
 	}
 
 	// The ring sits exactly at the cap, so one more byte over it evicts the
@@ -93,22 +93,36 @@ func TestRing_sinceCopies(t *testing.T) {
 	for i := uint64(1); i <= 3; i++ {
 		r.append(&entry{offset: i, event: Event{Topic: "a"}})
 	}
-	got := r.since(0, All())
+	got := r.since(0, All(), 8)
 	if len(got) != 3 {
 		t.Fatalf("since(0) returned %d entries, want 3", len(got))
 	}
 	got[0].offset = 99
 	got[1].event.Topic = "mutated"
-	again := r.since(0, All())
+	again := r.since(0, All(), 8)
 	if again[0].offset != 1 || again[1].event.Topic != "a" {
 		t.Errorf("since(0) after mutating a previous result = %+v, want the ring unchanged", again)
 	}
-	filtered := r.since(1, Topics("a"))
+	filtered := r.since(1, Topics("a"), 8)
 	if len(filtered) != 2 || filtered[0].offset != 2 || filtered[1].offset != 3 {
 		t.Errorf("since(1, a) = %+v, want offsets [2 3]", filtered)
 	}
-	if got := r.since(3, All()); len(got) != 0 {
+	if got := r.since(3, All(), 8); len(got) != 0 {
 		t.Errorf("since(head) = %+v, want empty", got)
+	}
+}
+
+func TestRing_sinceStopsAtItsLimit(t *testing.T) {
+	r := newRing(8)
+	for i := uint64(1); i <= 8; i++ {
+		r.append(&entry{offset: i, event: Event{Topic: []string{"a", "b"}[i%2]}})
+	}
+	got := r.since(1, Topics("b"), 2)
+	if len(got) != 2 || got[0].offset != 3 || got[1].offset != 5 {
+		t.Errorf("since(1, b, 2) = %+v, want the two oldest of the topic, offsets [3 5]", got)
+	}
+	if cap(got) > 2 {
+		t.Errorf("since(1, b, 2) holds room for %d entries, want no more than it returns", cap(got))
 	}
 }
 
@@ -116,7 +130,7 @@ func TestRing_zeroCapacityIsInert(t *testing.T) {
 	r := newRing(0)
 	r.append(&entry{offset: 1, size: 40})
 	r.evict(time.Now(), time.Minute, 1)
-	if got := r.since(0, All()); len(got) != 0 {
+	if got := r.since(0, All(), 8); len(got) != 0 {
 		t.Errorf("since on a zero-capacity ring = %+v, want empty", got)
 	}
 	if r.floor() != 0 || r.len() != 0 || r.bytes != 0 {

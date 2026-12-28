@@ -100,10 +100,24 @@ type Endpoint struct {
 	Kind   Kind
 
 	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
-	// naming one cookie or header scheme in Access.Schemes, beside at most
-	// one SchemeAmbient scheme.
+	// naming a cookie, header or bearer scheme in Access.Schemes, such as a
+	// session's and an API key's, beside at most one SchemeAmbient scheme.
 	Keyed   bool
 	IfMatch bool // takes If-Match naming the tag it was read at
+	// Gone is the code, 404 or 410, by which a DELETE row under If-Match says
+	// that its thing is not there. A client that sent the DELETE before and
+	// got no answer takes it for done.
+	Gone errcode.Code
+	// Check gives the row a second one, <Name>.check, a POST at its Path with
+	// /check behind it: it takes the same request, saves nothing, and answers
+	// what this row would refuse (Checked), while somebody still fills in a
+	// form. Derive makes it, BindCheck binds it, and both handlers run one
+	// rule by FindingsOf.
+	Check bool
+	// Checks is, on a row that Derive made for a Check, the row it is of.
+	Checks string
+	// Warns are the codes the rule warns with on a row with a Check.
+	Warns []errcode.Code
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool
@@ -155,7 +169,8 @@ type Event struct {
 
 // Access says who a row admits. Its classes are the guard's.
 type Access struct {
-	// Scope is the key scope: required on Scoped, optional on Key and on a
+	// Scope is the name of one of the app's permissions, which the guard
+	// holds the caller to: required on Scoped, optional on Key and on a
 	// PersonOnly Session row, refused on every other class.
 	Scope string
 	// Schemes are the Table's Schemes this row accepts, any one admitting a

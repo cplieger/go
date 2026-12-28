@@ -2,6 +2,36 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
+## The hub and the client close their small gaps
+
+### Server
+
+1. `Shutdown` returns nil only when the presence hook of the last client has ended too. If that hook waits for something your shutdown ends later, end that first. Move a call of `Shutdown` out of a presence hook, where it would wait for itself.
+2. `WithKeepaliveEvent("message")` is refused. Give the keepalive a name of its own, or none.
+3. `PresenceEvent.ClientID` is unique in the process, also with several hubs. It does not start at 1 for each hub any more.
+4. A hub without `WithLogger` writes to the logger that is the default at that moment. A `slog.SetDefault` after `New` reaches it now.
+5. With a `WithReconnectDelay` of more than 29.5 seconds, `WithReplayTTL` has to be longer by as much, or `New` refuses it. A client could stay away longer than the frames it needed.
+
+### Page
+
+1. A stream or a digest that is answered with a redirect is a failed request, so a sign-in page in between is not followed. Answer 401 where a sign-in is gone: only that is `auth_lost`.
+2. After a stream that ended early, the client waits the server's `retry` and a random part above it. Before, all tabs came back at the same moment after a restart. A test with a fixed clock has to allow for that part.
+3. A frame whose `id` is malformed or of another epoch ends the connection. The next one presents no cursor, and your `revalidate` gets a full run (`ctx.full` is true). Before, the frame was dropped and the page went on without it. A server that writes `id` lines of its own on this stream leaves them out.
+4. `createDigestClient` throws a `RangeError` for a `maxSubjects` that is not a positive whole number, and `timeoutMs` bounds the answer's body too.
+
+## A feed reads a failed list again by itself
+
+1. A `read` that fails is made again on the stream's reconnect curve, 500 ms doubling to 30 s with jitter, until one succeeds or its subscription stops. Before, a list that heard no further frame stayed as it was. Remove a retry of your own around `sink.read`, and let a screen that shows an error take the rows a later read brings.
+2. A read whose position is on another epoch than the source's is made again on that curve too, from the second one after a `listening` frame on.
+3. A `catchUp` answer is checked before a sink sees a row. One with a wrong `source`, `epoch`, `rev`, `full`, `signals`, or a list of the wrong form under `upserts` or `removed`, `null` included, is reported with `reportError`, and its lists are read in full. A server of your own answers `{}` and `[]` where it has nothing.
+4. A tab that slept until the shared worker gave its line up gets the current floors, the state of the stream and a missed `auth_lost` record when it wakes. Before, it could keep a deleted row, or show a connection that had ended.
+5. `retainListening` marks its frame as lost when a `changed` frame is on another epoch than its source's. A tab that attaches then reconnects the stream once.
+6. A server that answers a read or a catch-up from before a change a frame has named is asked again on the reconnect curve. Before, it was asked again at once, without end.
+7. A connection that names a source under a new epoch clears its lists also after a frame that could not be read. Before, rows the person may no longer see stayed until the next read succeeded.
+8. With `deliver`, the retained frame goes only to a tab whose scope draws it.
+9. A page that the browser restored while it was hidden joins the shared worker again when it becomes visible. Before, it could stay without a stream.
+10. The worker host and the tab drop a port message of the wrong form. If a test posts messages by hand, give each member its type.
+
 ## A feed's `listening` frame carries the version of the API as a number
 
 httpwire's `Wire-Version` is a number such as `3.4` from [its version numbers](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#an-api-has-a-version-number-in-place-of-a-fingerprint) on, and `wire` in a `listening` frame is the same number. Take both versions in one update.
@@ -57,7 +87,7 @@ New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingU
 ### The stream's lifetime
 
 1. A stream lives exactly as long as its request's context. `Serve` admits no frame, keepalive, mark or `sse:reset` once the context is done, and drops what is queued and the rest of a replay. `Serve` on a context that is already done writes nothing and subscribes nothing.
-2. Run `Serve` under a context that ends with the principal's credential and view: on an httpwire Stream row behind access's Guard, the hold context, which httpwire guarantees on every holding row from its Keyed tag. From the access tag carrying AC4, that context ends on any change to the principal's credential or view, on `EndHolds(userID)` and at access's periodic recheck. Keep your own stream recheck until you pin both tags, and call `EndHolds(userID)` after a commit that narrows your own object authorization ([Serving a stream](hub.md#serving-a-stream)).
+2. Run `Serve` under a context that ends with the principal's credential and view: on an httpwire Stream row behind access's Guard, the hold context, which httpwire guarantees on every holding row from v1.0.0-dev.56 on. From the access tag carrying AC4, that context ends on any change to the principal's credential or view, on `EndHolds(userID)` and at access's periodic recheck. Keep your own stream recheck until you pin both tags, and call `EndHolds(userID)` after a commit that narrows your own object authorization ([Serving a stream](hub.md#serving-a-stream)).
 3. A departure's `Cause` is `closed` whenever the context's end caused it, a connect hook that fails after the end included, where that reported `hook_failed`. A write admitted while the context was live that then fails stays `dead`, though net/http cancels the request context on that failure.
 4. A test that serves under an already-cancelled context to read the handshake synchronously now gets nothing, whatever it serves into. Move it onto a live stream: `ssetest.Serve` with `ssetest.NewFrameReader`, or `ssetest.NewRecorder()` inside a `synctest` bubble, cancelling the context after `synctest.Wait`. A refusal such as the 400 `sse_scope` is then served on a live context too.
 

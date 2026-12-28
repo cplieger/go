@@ -392,7 +392,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
   );
 
   it(
-    "re-read in flight: a rejected re-read with no frames gives none until a listening frame at the old floor, which gives one",
+    "re-read in flight: a rejected re-read of a quiet list is tried again when its 500 ms wait ends, with no frame",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session, { failedRead: "reject", random: () => 1 });
@@ -401,13 +401,11 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.readFail(1, "unavailable", "queue");
       await session.bump("live", ["queue"]);
       await waitFor("the failed re-read", async () => (await session.state()).reads["queue"] === 2);
-      await sleep(1500);
-      expect(queue.rereads).toBe(1);
-      await session.drop(true);
       await waitFor("the re-read's seed", () => queue.seeds === 1);
-      await sleep(QUIET_MS);
+      await sleep(2 * QUIET_MS);
       expect(queue.rereads).toBe(2);
-      expect(listenings(page)).toBe(2);
+      expect((queue.rereadAt[1] ?? 0) - (queue.rereadAt[0] ?? 0)).toBeGreaterThanOrEqual(490);
+      expect(listenings(page)).toBe(1);
       expect((await session.state()).sources[0]?.floors).toEqual({ queue: 8 });
     },
     CASE_MS,
@@ -517,7 +515,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
     "a catch-up answered maintenance waits on the curve, frames only mark, and a listening frame ends the wait at once",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
-      const page = open(session, { random: () => 1, timing: { baseMs: 3000, capMs: 30_000 } });
+      const page = open(session, { random: () => 1, timing: { baseMs: 12_000, capMs: 30_000 } });
       const runs = await page.watch("runs");
       await waitFor("the listening frame", () => listenings(page) === 1);
       await session.changesFail(1);
@@ -530,7 +528,8 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       const droppedAt = performance.now();
       await session.drop(true);
       await waitFor("the caught-up rows", () => runs.rows.get("r2") === "b");
-      expect(performance.now() - droppedAt).toBeLessThan(2000);
+      // Far before the wait's own end, 12 s after the catch-up that failed.
+      expect(performance.now() - droppedAt).toBeLessThan(8_000);
       expect(await queries(session)).toEqual([
         ["store", 100, ["runs"], "maintenance"],
         ["store", 100, ["runs"], "rows"],

@@ -42,7 +42,7 @@ func drawRing(t *rapid.T) *ringModel {
 func (m *ringModel) resolveAndReplay(since uint64, topic string, replyCap int) (Verdict, bool, []entry) {
 	var replay []entry
 	matched := func() int {
-		replay = m.r.since(since, topicOrAll(topic))
+		replay = m.r.since(since, topicOrAll(topic), m.r.len())
 		return len(replay)
 	}
 	verdict, resumed := resolve(Cursor{Epoch: testEpoch, Offset: since}, true, testEpoch, m.r.floor(), m.head, m.r.len(), replyCap, matched)

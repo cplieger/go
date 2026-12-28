@@ -40,7 +40,7 @@ type DB struct {
 	behind bool    // lacks a step of the program
 	in     members // the files of its set, as it knows them
 
-	backing sync.Mutex // one backup at a time
+	backing chan struct{} // one backup at a time
 }
 
 const (
@@ -73,7 +73,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}

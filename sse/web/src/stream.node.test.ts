@@ -809,7 +809,6 @@ describe("stream runtime", () => {
     const conn = await h.open({ head: "1" });
     conn.push(frame("message", "held", id(2)));
     conn.push(frame("sse:future", "{}", null));
-    conn.push(frame("message", "x", "not-a-cursor"));
     conn.push(KEEPALIVE_FRAME);
     await flush();
     h.runs[0]!.resolve();
@@ -863,6 +862,8 @@ describe("stream runtime", () => {
     h.visibility.emit("visible");
     await flush();
     h.last().push(helloFrame({ resumed: true, head: "3" }));
+    await flush();
+    h.last().push(frame("message", "x", "not-a-cursor"));
     await flush();
     versions.observe({ kind: "chat", ref: "c" }, "1", B);
     const kinds = new Set(h.events.map((e) => e.kind));

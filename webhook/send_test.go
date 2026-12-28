@@ -222,10 +222,8 @@ func TestSend_reach(t *testing.T) {
 		{"out of the allowed path", "http://10.0.0.9:8123/api/webhook/a%2f..b", Reach{Servers: servers}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-			defer cancel()
 			x := get(t, "home-assistant")
-			r := NewSender(Config{}).Send(ctx, x, set(values(x), "address", c.address), nasty(), c.reach)
+			r := NewSender(Config{}).Send(t.Context(), x, set(values(x), "address", c.address), nasty(), c.reach)
 			if got := r.Reason == ReasonNotAllowed && r.Outcome == Never; got != c.refused {
 				t.Errorf("Send = %+v, refused %v, want %v", r, got, c.refused)
 			}

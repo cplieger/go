@@ -69,7 +69,8 @@ type handle struct {
 	tell bool
 }
 
-const straceCalls = "open,openat,openat2,creat,close,read,write,writev,pwrite64,pwritev,pwritev2,ftruncate,truncate,fallocate,fsync,fdatasync,sync_file_range,msync,unlink,unlinkat,rmdir,rename,renameat,renameat2,link,linkat,symlink,symlinkat,mkdir,mkdirat,dup,dup2,dup3,fcntl,lseek,copy_file_range,sendfile,splice,mmap"
+// With a question mark, a call that ARM does not have.
+const straceCalls = "?open,openat,openat2,?creat,close,read,write,writev,pwrite64,pwritev,pwritev2,ftruncate,truncate,fallocate,fsync,fdatasync,sync_file_range,msync,?unlink,unlinkat,?rmdir,?rename,renameat,renameat2,?link,linkat,?symlink,symlinkat,?mkdir,mkdirat,dup,?dup2,dup3,fcntl,lseek,copy_file_range,sendfile,splice,mmap"
 
 var (
 	straceLine   = regexp.MustCompile(`^(\d+) +(.*)$`)

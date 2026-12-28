@@ -2,6 +2,62 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A secret in a request has a type of its own
+
+Nothing changes for an API that does not use it. Give a password or a key in a `Request` the type `httpwire.Secret` ([A secret in a request](binder.md#a-secret-in-a-request)): the handler then holds it as a `masked.Secret`, and `Derive` refuses it in an answer. The JSON a client sends stays the same.
+
+## A form can learn what is wrong before it is sent
+
+Nothing changes for an API that does not use it. `Endpoint.Check` and `Warns`, `BindCheck`, `FindingsOf`, `Findings`, `Checked` and `FieldsRefused` are new, and so are `httpwiretest.Rule` and `httpwiretest.Check` ([What a form learns before it is sent](binder.md#what-a-form-learns-before-it-is-sent)). Generate with the wiregen version that names them.
+
+## A refusal says one waiting time, and an answer is kept only in the row's type
+
+1. `Retry-After` and `retry_after_ms` always say the same. A handler that sets the header itself before `Catalog.WriteError` gives the time in `Error.RetryAfter` instead: the writer takes a header off that the envelope does not repeat. `ListenerResponder` also reads a time given as a date.
+2. A refusal that takes the place of another, such as `internal_error` for one whose detail does not fit, no longer carries the other's `WWW-Authenticate`.
+3. `KeepAnswer` panics for a value of another type than the handler answers, such as a pointer to it. Before, the kept value went out in place of the handler's own.
+4. A `Raw` or `Redirect` producer that returns an error before it has written anything answers it as a JSON handler does: an `*Error` with a code of the row, or an owner's. Return it in place of a call of `Catalog.WriteError` where that is shorter.
+5. `httpwiretest.Resend` also takes a write under a key. Run it for each `Keyed` row ([Testing an API](testing.md#resend)).
+
+## A client sends a save again by itself after a lost answer
+
+A connection that breaks before the answer to a save arrives leaves the page asking whether it was saved. Clients now send such a save again on their own ([Sending a write again](concepts/resend.md)), and the server does it once.
+
+### Source
+
+The steps concern each `PUT` and `DELETE` row under `If-Match`, but for an upload, a sign-in, a `ShownOnce` row and a `Public` row, which no client sends again by itself.
+
+1. Give each such `DELETE` row its `Gone`: the code, at 404 or 410, by which the handler says that the thing is not there. `Derive` refuses the row without it. `not_found` is refused, since it also says that the server has no such call. The row answers 204 with no body: a client that finds the thing gone on a repeat takes that for the success, and would have nothing to hand on.
+2. Give `New` the option `WithSealer` with the `Sealer` of a `sealed.KeyFile`, if your app does not yet. The key makes the mark by which a repeat is known, and it has to be the same after a restart. `New` refuses the table without it.
+3. In the handler of each such row, hand `httpwire.Attempt(ctx)` to the store together with the tag. A store of your own keeps two values more beside a thing's tag: the tag that its newest change started from, and that change's attempt. A write whose tag is no longer the current one was here already when both are its own. An empty attempt is equal to none.
+4. For a write that was here already, run nothing and answer a success with what is there now. Look at who may write the thing before you compare. This is right only where one transaction has everything the save does: save what has to happen outside as an intent in it, or take `If-Match` off the row ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
+5. Give a new tag with every save that lands, also when nothing in it is new. No two states of a thing share a tag, so never make it from the content alone. Do this step before you generate the document: with a tag that comes back, a repeat can land over somebody else's newer change.
+6. Run `httpwiretest.Resend` for each of these rows ([Testing an API](testing.md#resend)).
+7. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)). A `Keyed` row that calls another service before it has saved, or that answers `outcome_unknown` for such a call, would do it again at each repeat: let it save the intent with its answer, and send it from somewhere else ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
+8. A handler's refusal of a `Keyed` row that has `NoEffect` and a `Retry-After` is no longer kept, so whoever comes back after that time with the same key is looked at again. Any other refusal still answers its key until the window ends.
+9. `ShapeGuard` holds `Shape` alone. Nothing called `Shapes` and `Admits`, so a guard may drop both.
+
+A row whose handler does not do steps 3 and 4 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
+
+### A client of your own
+
+These steps concern a client that sends its requests with a transport of its own, not with `@cplieger/reactive`.
+
+1. Send a write again as [Sending a write again](concepts/resend.md) says, and hold your transport to `RESEND_CASES` from `@cplieger/httpwire/testing`.
+2. In a test over `TRANSPORT_FIXTURE`, read the key of a case from `c.key`, where it was `c.opts.key`: a transport makes the key itself, so it is no option of a call. The cases about a key that a caller gives are gone.
+3. Each failure in `TRANSPORT_FIXTURE` has `mayHaveRun` in its `want`. Give it from your transport, or compare without it.
+
+### Wire
+
+Nothing changes until you generate the document with a wiregen version that writes `x-resend`.
+
+## A row that never runs twice takes a session and an API key
+
+A `Keyed` row may now name several cookie, header or bearer schemes in `Access.Schemes`, so a page and a program start the same job at one address. Each is a caller of its own: neither gets the other's kept answer.
+
+A kept answer and a handle of `Seal` are bound to the scheme too. One that an app kept before the update answers `idempotency_credential_changed` to a resend after it, until its window ends, and an older handle no longer opens.
+
+An app that admits keys of two issuers puts the issuer into the credential it gives `KeyPrincipal`, such as `partner:7`. The rate of a key (`WithKeyRate`) and an owner check that compares `Principal.Credential` read that text alone.
+
 ## A full or damaged store has a code of its own
 
 `store_full` (507) and `store_damaged` (503) are httpwire's own codes now, beside `store_unavailable`. All three say that the handler's first save did not happen. A `Keyed` row answers them as they are and never keeps them, so a resend under the key runs once the store is well. A row holds one when an owner of its `Owners` maps an error to it. If your app has a code for the same, map its store's error to these instead, but only where the request has surely done nothing: a save of which nobody knows how it ended stays `outcome_unknown`. `NewCatalog` refuses a code of your own with one of these names and another status.

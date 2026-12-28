@@ -448,10 +448,6 @@ func peerAddr(remoteAddr string) (netip.Addr, bool) {
 // it. The Host is empty when the request named none: HTTP/1.0 or HTTP/2
 // without one, or an empty Host header.
 func (p *HostPolicy) LogRefusal(r *http.Request) {
-	var logger *slog.Logger
-	if p != nil {
-		logger = p.logger
-	}
 	reason := "host not in allowlist"
 	switch {
 	case r.Host == "":
@@ -467,5 +463,12 @@ func (p *HostPolicy) LogRefusal(r *http.Request) {
 	if id := RequestIDFromContext(r.Context()); id != "" {
 		attrs = append(attrs, slog.String("request_id", id))
 	}
-	orDefault(logger).LogAttrs(r.Context(), slog.LevelWarn, "httpserver: host not allowed", attrs...)
+	orDefault(p.log()).LogAttrs(r.Context(), slog.LevelWarn, "httpserver: host not allowed", attrs...)
+}
+
+func (p *HostPolicy) log() *slog.Logger {
+	if p == nil {
+		return nil
+	}
+	return p.logger
 }

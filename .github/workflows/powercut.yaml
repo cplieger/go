@@ -15,6 +15,7 @@ on:
       - sqlitestore/conn.go
       - sqlitestore/db.go
       - sqlitestore/folder.go
+      - sqlitestore/rewrite.go
       - sqlitestore/set.go
       - sqlitestore/go.mod
       - sqlitestore/powercut*_test.go
@@ -35,7 +36,9 @@ jobs:
       max-parallel: 4
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    runs-on: ubuntu-26.04
+    # Apps run on both kinds of processor: a pull request is tried on x86-64, and the
+    # weekly run and one by hand on ARM.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
     # A hang detector, not a budget: a part takes up to an hour.
     timeout-minutes: 120
     permissions:
@@ -75,7 +78,7 @@ jobs:
       actions: read
       contents: read
       issues: write
-    uses: cplieger/ci/.github/workflows/notify-failure.yaml@cc7303044706e6b14e5d46e818b4e8b660a89aca # v3
+    uses: cplieger/ci/.github/workflows/notify-failure.yaml@054b2b05f920abd26ec25302eb84f59eaf877541 # v3
     with:
       workflow: ${{ github.workflow }}
       run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

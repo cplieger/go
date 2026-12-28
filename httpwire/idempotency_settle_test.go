@@ -451,6 +451,65 @@ func TestAHandlersStoreUnavailableKeepsNoRecord(t *testing.T) {
 	}
 }
 
+// An answer of another type would go out in place of the handler's own.
+func TestKeepAnswerOfAnotherType(t *testing.T) {
+	for name, resp := range map[string]any{"another": struct{ Name string }{"x"}, "a pointer": &jobAnswer{ID: "x"}, "nothing": nil} {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		var said any
+		kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			defer func() { said = recover(); panic(said) }()
+			httpwire.KeepAnswer(ctx, resp, nil)
+			return jobAnswer{ID: "x"}, nil
+		}
+		rec := kf.quickJob(testKey("t"))
+		if text, _ := said.(string); rec.Code < http.StatusInternalServerError || !strings.Contains(text, `in row "jobs.quick", whose handler answers httpwire_test.jobAnswer`) {
+			t.Errorf("%s: %d, and it panicked with %v", name, rec.Code, said)
+		}
+	}
+}
+
+// A kept refusal says the wait it was kept with, however long.
+func TestAKeptWaitIsTheWholeOne(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, keepRefusal(ctx, kf.commit, &httpwire.Error{Code: "queue_full", Message: "full", RetryAfter: 1 << 32 * time.Second})
+	}
+	first, again := kf.quickJob(testKey("w")), kf.quickJob(testKey("w"))
+	if want := "4294967296"; first.Header().Get("Retry-After") != want || again.Header().Get("Retry-After") != want {
+		t.Errorf("Retry-After %q and then %q, want %s", first.Header().Get("Retry-After"), again.Header().Get("Retry-After"), want)
+	}
+}
+
+// A refusal that says when to come back would be wrong if it were kept: who
+// obeys it, with the same key, would get it again for the whole window.
+func TestARefusalThatSaysWhenToComeBackIsNotKept(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code  errcode.Code
+		after time.Duration
+		runs  int
+	}{
+		"come back in 7 seconds": {"queue_full", 7 * time.Second, 2},
+		"nothing said":           {"queue_full", 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			full := true
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				if full {
+					return jobAnswer{}, &httpwire.Error{Code: tc.code, Message: "no room", RetryAfter: tc.after}
+				}
+				return jobAnswer{ID: "one"}, nil
+			}
+			first := kf.quickJob(testKey("w"))
+			full = false
+			again := kf.quickJob(testKey("w"))
+			if codeOf(t, first) != tc.code || kf.runsOf("jobs.quick") != tc.runs || (tc.runs == 2) != (again.Body.String() == quickOne) {
+				t.Errorf("the first %d %q, the second %d %q after %d runs, want %d runs", first.Code, first.Body, again.Code, again.Body, kf.runsOf("jobs.quick"), tc.runs)
+			}
+		})
+	}
+}
+
 // The server's half of a client that resends a keyed write on a lost
 // answer until window_s/2 (reactive v2.5.0-dev.9): every resend under the
 // key inside the window answers the record the handler committed, after a
