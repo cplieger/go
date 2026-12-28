@@ -105,7 +105,8 @@ func (w *watched) ReadAt(p []byte, off int64) (int, error) {
 		}
 		return n, w.err
 	}
-	if w.look(p, off); w.err != nil {
+	w.look(p, off)
+	if w.err != nil {
 		return 0, w.err // Go would go on reading what it got beside an error
 	}
 	return n, nil
