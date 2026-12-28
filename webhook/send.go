@@ -33,7 +33,8 @@ type Config struct {
 	// is reached, the target is checked first, but for a name under [Reach.Home]:
 	// the proxy gets the name as it is.
 	Proxy func(*http.Request) (*url.URL, error)
-	// RootCAs judge a server's certificate; nil means the system's.
+	// RootCAs judge a server's certificate, and that of an https proxy which gets
+	// a name as it is; nil means the system's.
 	RootCAs *x509.CertPool
 	// UserAgent names the app; "" means "webhook".
 	UserAgent string
@@ -57,7 +58,8 @@ func NewSender(c Config) *Sender {
 // nothing of the answer but its status and how long to wait. Which address is
 // reached is judged when the connection is made, for the address the name leads
 // to: never a link's own addresses, a public one by https alone, one at home as
-// r allows, and this machine only when r.Servers names it.
+// r allows, and this machine only when r.Servers names it. Of a name that
+// Config.Proxy gets as it is, the proxy judges the address.
 func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r Reach) Result {
 	req, ok := t.build(v, &m)
 	if !ok {
