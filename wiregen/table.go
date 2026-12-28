@@ -352,8 +352,8 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	if row.Method != http.MethodGet && row.Method != http.MethodHead {
 		ext["x-resend"] = resendValue(row)
 	}
-	if row.Check || row.Kind == httpwire.Socket {
-		ext["x-check"] = checkValue(t, row)
+	if v := checkValue(t, row); v != nil {
+		ext["x-check"] = v
 	}
 	if len(row.Reasons) > 0 {
 		ext["x-reasons"] = reasonsValue(row)
@@ -362,9 +362,12 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 }
 
 // checkValue names the row Derive made for row's Check, or for row, a Socket,
-// and the codes it warns with.
+// and the codes it warns with; nil for a row with no check.
 func checkValue(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	i := slices.IndexFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Checks == row.Name })
+	if i < 0 {
+		return nil
+	}
 	v := map[string]any{"operation": t.Endpoints[i].Name}
 	if len(row.Warns) > 0 {
 		v["warns"] = slices.Sorted(slices.Values(row.Warns))
