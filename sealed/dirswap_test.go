@@ -80,16 +80,6 @@ func keyDirLines(h *logRecorder) []string {
 	return out
 }
 
-func fsDirLines(lines []string) []string {
-	var out []string
-	for _, l := range lines {
-		if strings.HasPrefix(l, "WARN filesafe: private directory ") {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
 var opens = []struct {
 	name string
 	open func(ctx context.Context, path string, opts ...KeyFileOption) error
@@ -145,67 +135,20 @@ func TestKeyDirLineDescribesTheDirectoryOpened(t *testing.T) {
 	}
 }
 
-// TestCreateLogsTheKeyDirItOpens checks that the one filesafe line about
-// the key directory Create makes describes the directory it opens and
-// writes in: one made at 0700, replaced by one at 0750 between the make and
-// the open, is reported at 0750's reach, and sealed adds no line.
-func TestCreateLogsTheKeyDirItOpens(t *testing.T) {
+// TestCreateLogsTheReachOfTheKeyDir checks Create's one line about a key
+// directory everybody can reach, which it finds and leaves as it is.
+func TestCreateLogsTheReachOfTheKeyDir(t *testing.T) {
 	dir := filepath.Join(privateDir(t), "keys")
-	path := filepath.Join(dir, "sealing.key")
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.Chmod(dir, 0o755)); err != nil {
+		t.Fatal(err)
+	}
 	rec, opt := newRecorder()
-	f := openKeyless(t, path, opt)
-	var made *filesafe.Reach
-	stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-		res, err := filesafe.EnsurePrivateDir(d, opts...)
-		if err == nil && d == dir {
-			made = res.Reach
-			swapDir(t, dir, 0o750, "")
-		}
-		return res, err
-	})
+	f := openKeyless(t, filepath.Join(dir, "sealing.key"), opt)
 	if err := f.Create(t.Context()); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	opened := dirReach(t, dir)
-	if sameReach(made, opened) {
-		t.Fatalf("fixture invalid: both directories' reach is %v", opened)
-	}
-	if got := fsDirLines(rec.got()); len(got) != 1 || !strings.HasSuffix(got[0], " reach="+opened.String()) {
-		t.Errorf("filesafe directory lines %q, want one with reach %q", got, opened.String())
-	}
-	if got := rec.sealedLines(); len(got) != 0 {
-		t.Errorf("sealed lines %q, want none", got)
-	}
-	if _, err := os.Lstat(path); err != nil {
-		t.Errorf("the key file is not in the directory Create opened: %v", err)
-	}
-}
-
-// TestCreateLogsTheKeyDirWhenTheLeaseFails checks that a Create whose lease
-// fails, as where the app's user cannot make the lock file, still reports
-// the key directory it opened, as it is once the lease failed: a directory
-// made at 0700 and widened to 0755 during the lease's try.
-func TestCreateLogsTheKeyDirWhenTheLeaseFails(t *testing.T) {
-	dir := filepath.Join(privateDir(t), "keys")
-	rec, opt := newRecorder()
-	f := openKeyless(t, filepath.Join(dir, "sealing.key"), opt)
-	var made *filesafe.Reach
-	stubAcquireLease(t, func(context.Context, string) (*filesafe.Lease, error) {
-		made = dirReach(t, dir)
-		if err := os.Chmod(dir, 0o755); err != nil {
-			t.Error(err)
-		}
-		return nil, syscall.EACCES
-	})
-	if err := f.Create(t.Context()); !errors.Is(err, syscall.EACCES) {
-		t.Fatalf("Create = %v, want the lease's EACCES", err)
-	}
-	want := dirReach(t, dir)
-	if want == nil || sameReach(made, want) {
-		t.Fatalf("fixture invalid: the reach at 0700 %v and at 0755 %v", made, want)
-	}
-	if got := fsDirLines(rec.got()); len(got) != 1 || !strings.HasSuffix(got[0], " reach="+want.String()) {
-		t.Errorf("filesafe directory lines %q, want one with reach %q", got, want.String())
+	if got, want := rec.got(), []string{reachLine("key_dir", dirReach(t, dir))}; !slices.Equal(got, want) {
+		t.Errorf("lines\n%q\nwant\n%q", got, want)
 	}
 }
 
@@ -229,67 +172,8 @@ func TestCreateLogsTheKeyDirAfterTheLeaseWait(t *testing.T) {
 	if want == nil {
 		t.Fatal("fixture invalid: filesafe shows no reach for a directory at 0755")
 	}
-	if got := fsDirLines(rec.got()); len(got) != 1 || !strings.HasSuffix(got[0], " reach="+want.String()) {
-		t.Errorf("filesafe directory lines %q, want one with reach %q", got, want.String())
-	}
-}
-
-// TestCreateLogsTheKeyDirMovedDuringTheLease checks that a Create whose
-// key directory is moved away once it holds the lease, so its recheck
-// answers ErrKeyFileChanged, still reports the directory it opened.
-func TestCreateLogsTheKeyDirMovedDuringTheLease(t *testing.T) {
-	dir := filepath.Join(privateDir(t), "keys")
-	rec, opt := newRecorder()
-	f := openKeyless(t, filepath.Join(dir, "sealing.key"), opt)
-	stubAcquireLease(t, func(ctx context.Context, lockPath string) (*filesafe.Lease, error) {
-		l, err := filesafe.AcquireLease(ctx, lockPath)
-		if cerr := os.Chmod(dir, 0o755); cerr != nil {
-			t.Error(cerr)
-		}
-		if rerr := os.Rename(dir, dir+".moved"); rerr != nil {
-			t.Error(rerr)
-		}
-		return l, err
-	})
-	if err := f.Create(t.Context()); !errors.Is(err, ErrKeyFileChanged) {
-		t.Fatalf("Create = %v, want ErrKeyFileChanged", err)
-	}
-	want := dirReach(t, dir+".moved")
-	if want == nil {
-		t.Fatal("fixture invalid: filesafe shows no reach for a directory at 0755")
-	}
-	if got := fsDirLines(rec.got()); len(got) != 1 || !strings.HasSuffix(got[0], " reach="+want.String()) {
-		t.Errorf("filesafe directory lines %q, want one with reach %q", got, want.String())
-	}
-}
-
-// TestRotationDirLogsTheOneOpened is TestCreateLogsTheKeyDirItOpens for a
-// rotation directory the run makes.
-func TestRotationDirLogsTheOneOpened(t *testing.T) {
-	path := filepath.Join(privateDir(t), "sealing.key")
-	rec, opt := newRecorder()
-	f := createKeyFile(t, path, opt)
-	rot := path + rotationSuffix
-	var made *filesafe.Reach
-	stubEnsurePrivateDirInRoot(t, func(root *os.Root, name string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-		res, err := filesafe.EnsurePrivateDirInRoot(root, name, opts...)
-		if err == nil && name == filepath.Base(rot) {
-			made = res.Reach
-			swapDir(t, rot, 0o750, "")
-		}
-		return res, err
-	})
-	before := len(rec.got())
-	openRotation(t, f)
-	opened := dirReach(t, rot)
-	if sameReach(made, opened) {
-		t.Fatalf("fixture invalid: both directories' reach is %v", opened)
-	}
-	if got := fsDirLines(rec.got()[before:]); len(got) != 1 || !strings.HasSuffix(got[0], " reach="+opened.String()) {
-		t.Errorf("filesafe directory lines %q, want one with reach %q", got, opened.String())
-	}
-	if got := rec.sealedLines(); len(got) != 0 {
-		t.Errorf("sealed lines %q, want none", got)
+	if got, want := rec.got(), []string{reachLine("key_dir", want)}; !slices.Equal(got, want) {
+		t.Errorf("lines\n%q\nwant\n%q", got, want)
 	}
 }
 
@@ -328,12 +212,12 @@ func TestFIFOAtADirectoryNeverWaits(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		f := openKeyless(t, filepath.Join(dir, "sealing.key"))
 		var readerWaited func() bool
-		stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-			res, err := filesafe.EnsurePrivateDir(d, opts...)
+		stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
+			opened, reach, err := filesafe.OpenPrivateDir(d)
 			if err == nil && d == dir {
 				readerWaited = fifoAt(t, dir)
 			}
-			return res, err
+			return opened, reach, err
 		})
 		err := f.Create(t.Context())
 		if readerWaited == nil {
@@ -430,12 +314,12 @@ func TestFileAtTheKeyDirIsRefused(t *testing.T) {
 	t.Run("Create", func(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		f := openKeyless(t, filepath.Join(dir, "sealing.key"))
-		stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-			res, err := filesafe.EnsurePrivateDir(d, opts...)
+		stubOpenPrivateDir(t, func(d string) (*os.Root, *filesafe.Reach, error) {
+			opened, reach, err := filesafe.OpenPrivateDir(d)
 			if err == nil && d == dir {
 				putFile(t, dir)
 			}
-			return res, err
+			return opened, reach, err
 		})
 		stubPutBack(t, dir, 0, false)
 		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotDirectory}, nil)

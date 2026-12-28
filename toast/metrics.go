@@ -9,7 +9,7 @@ import (
 // The label values of toast's metric families, each seeded at 0.
 var (
 	levelLabels  = []string{"critical", "important", "info"}
-	dropReasons  = []string{"unknown_kind", "subject", "fact_missing", "filter_value", "route", "receiver_rule", "bound"}
+	dropReasons  = []string{"unknown_kind", "subject", "fact_missing", "route", "receiver_rule", "bound"}
 	pushOutcomes = []string{
 		outcomeAccepted, outcomeRetried, outcomeFailed, outcomeExpired, outcomePruned, outcomeCapped, outcomeUnauthorized,
 	}

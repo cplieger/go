@@ -40,7 +40,7 @@ var (
 	ErrNoToast = errors.New("toast: no toast row")
 )
 
-// RateLimitError is a presence or subscribe refusal with its wait.
+// RateLimitError is a subscribe refusal with its wait.
 type RateLimitError struct{ RetryAfter time.Duration }
 
 // Error names the refusal and its wait in whole seconds.

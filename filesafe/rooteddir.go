@@ -146,8 +146,9 @@ type rootedDir struct {
 
 // confirmPinHook, when set by a test, runs in confirm after the fresh parent
 // is pinned and compared and before the leaf is looked up through it;
-// leafMadeHook runs in createLeaf after the made lookup.
-var confirmPinHook, leafMadeHook func(name string)
+// leafMadeHook runs in createLeaf after the made lookup, and holdHook before the
+// judged directory is opened as a root.
+var confirmPinHook, leafMadeHook, holdHook func(name string)
 
 // leafCreate is what judgeRootedDir does about an absent leaf: checkOnly
 // creates nothing, ensureKeep creates it and keeps it whatever the verdict,
@@ -167,8 +168,9 @@ const (
 // name; errors name clean (rootedDir). It is the rooted forms' one path: a
 // verdict's failure leaves by verdictErr, and under ensureRollback a leaf
 // this call made whose open or verdict then failed is removed (removeCreated).
-// owner is the uid a found directory must be owned by.
-func judgeRootedDir(root *os.Root, rel, clean string, create leafCreate, owner int64, verdict func(f *os.File, created bool) error) error {
+// owner is the uid a found directory must be owned by. With hold set, which a
+// check cannot have, the directory comes back open.
+func judgeRootedDir(root *os.Root, rel, clean string, create leafCreate, owner int64, hold bool, verdict func(f *os.File, created bool) error) (*os.Root, error) {
 	ensure := create != checkOnly
 	d, err := openRootedDir(root, rel, clean, ensure, owner)
 	if d != nil {
@@ -183,14 +185,49 @@ func judgeRootedDir(root *os.Root, rel, clean string, create leafCreate, owner i
 		if create == ensureRollback && d != nil && d.made != nil && !errors.Is(err, ErrRaced) {
 			err = d.pin.removeCreated(filepath.Base(d.rel), d.made, err)
 		}
-		return err
+		return nil, err
 	}
 	if ensure {
 		if err := d.sync(); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return d.confirm()
+	if err := d.confirm(); err != nil || !hold {
+		return nil, err
+	}
+	return d.hold()
+}
+
+// hold opens the judged directory as a root, which has to be the one the verdict's
+// handle is on.
+func (d *rootedDir) hold() (*os.Root, error) {
+	if holdHook != nil {
+		holdHook(d.clean)
+	}
+	from, name, base := d.root, ".", filepath.Base(d.rel)
+	if d.pin != nil {
+		from, name = d.pin.root, childDirOpenName(base)
+	}
+	held, err := from.OpenRoot(name)
+	if err != nil {
+		err = leafPathErr(err, d.clean)
+		if d.pin != nil {
+			err = d.racedIf(err, d.leaf, leafLookup(d.pin, base, d.clean))
+		}
+		return nil, err
+	}
+	judged, err := d.f.Stat()
+	if err == nil {
+		var now os.FileInfo
+		if now, err = held.Stat("."); err == nil && !os.SameFile(judged, now) {
+			err = d.raced(nil)
+		}
+	}
+	if err != nil {
+		_ = held.Close()
+		return nil, err
+	}
+	return held, nil
 }
 
 // openRootedDir opens rel inside root, creating the leaf at 0700 through the
@@ -222,7 +259,7 @@ func openRootDot(root *os.Root, clean string, owner int64) (*rootedDir, error) {
 		}
 		return nil, err
 	}
-	return &rootedDir{f: f, rel: ".", clean: clean, owner: owner}, nil
+	return &rootedDir{root: root, f: f, rel: ".", clean: clean, owner: owner}, nil
 }
 
 // openLeaf opens the leaf through the pin and compares the open with its

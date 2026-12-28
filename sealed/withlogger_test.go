@@ -74,22 +74,13 @@ func TestWithLoggerOpens(t *testing.T) {
 	})
 }
 
-// TestWithLoggerCreate checks that the KeyFile's logger reaches the
-// warnings of the filesafe calls Create makes: a key directory Create finds
-// at 0750 is judged by EnsurePrivateDir, whose warning lands on the passed
-// logger with filesafe's reach, and sealed adds no line of its own for it.
+// TestWithLoggerCreate checks that Create's warning about a key directory it
+// finds at 0755 lands on the KeyFile's logger and nothing on slog.Default.
 // Serial: it swaps slog.Default.
 func TestWithLoggerCreate(t *testing.T) {
 	dir := filepath.Join(privateDir(t), "keys")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.Chmod(dir, 0o755)); err != nil {
 		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	r := dirReach(t, dir)
-	if r == nil {
-		t.Fatal("fixture invalid: filesafe shows no reach for a directory at 0750")
 	}
 	def := recordDefault(t)
 	rec, opt := newRecorder()
@@ -97,17 +88,8 @@ func TestWithLoggerCreate(t *testing.T) {
 	if err := f.Create(t.Context()); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	var dirLines []string
-	for _, l := range rec.got() {
-		if strings.HasPrefix(l, "WARN filesafe: ") && strings.Contains(l, "directory") {
-			dirLines = append(dirLines, l)
-		}
-	}
-	if len(dirLines) != 1 || !strings.HasSuffix(dirLines[0], " reach="+r.String()) {
-		t.Errorf("the passed logger's filesafe directory lines = %q, want one with reach %q", dirLines, r.String())
-	}
-	if got := rec.sealedLines(); len(got) != 0 {
-		t.Errorf("sealed logged %q for the key directory filesafe judged, want nothing", got)
+	if got, want := rec.sealedLines(), []string{reachLine("key_dir", dirReach(t, dir))}; !slices.Equal(got, want) {
+		t.Errorf("the passed logger received\n%q\nwant\n%q", got, want)
 	}
 	if got := def.got(); len(got) != 0 {
 		t.Errorf("slog.Default received %q, want nothing", got)

@@ -44,8 +44,7 @@ var errOtherDir = errors.New("not the key directory this KeyFile opened")
 
 // discardFS quiets a filesafe call whose warning another line covers: the
 // open's write of the key file it read, whose read logged that file's
-// reach, the directory sync in that write's place, and a directory's ensure,
-// judged again on the handle opened after it.
+// reach, and the directory sync in that write's place.
 var discardFS = filesafe.WithLogger(slog.New(slog.DiscardHandler))
 
 const (
@@ -88,19 +87,19 @@ func sameReach(a, b *filesafe.Reach) bool { return a == b || a != nil && b != ni
 // runs, a failed parent sync, lookup, open or Lstat, a disk that takes no
 // change or no sync.
 var (
-	acquireLease           = filesafe.AcquireLease
-	checkDataDir           = filesafe.CheckDataDir
-	checkDataDirInRoot     = filesafe.CheckDataDirInRoot
-	chtimesInRoot          = (*os.Root).Chtimes
-	ensurePrivateDir       = filesafe.EnsurePrivateDir
-	ensurePrivateDirInRoot = filesafe.EnsurePrivateDirInRoot
-	leaseCovers            = (*filesafe.Lease).Covers
-	lstatPath              = os.Lstat
-	lstatInRoot            = (*os.Root).Lstat
-	openRegularInRoot      = filesafe.OpenRegularInRootNoFollow
-	syncDirInRoot          = filesafe.SyncDirInRoot
-	syncFile               = (*os.File).Sync
-	writeFileInRoot        = filesafe.WriteFileInRoot
+	acquireLease         = filesafe.AcquireLease
+	checkDataDir         = filesafe.CheckDataDir
+	checkDataDirInRoot   = filesafe.CheckDataDirInRoot
+	chtimesInRoot        = (*os.Root).Chtimes
+	leaseCovers          = (*filesafe.Lease).Covers
+	lstatPath            = os.Lstat
+	lstatInRoot          = (*os.Root).Lstat
+	openPrivateDir       = filesafe.OpenPrivateDir
+	openPrivateDirInRoot = filesafe.OpenPrivateDirInRoot
+	openRegularInRoot    = filesafe.OpenRegularInRootNoFollow
+	syncDirInRoot        = filesafe.SyncDirInRoot
+	syncFile             = (*os.File).Sync
+	writeFileInRoot      = filesafe.WriteFileInRoot
 )
 
 // refusals are filesafe's verdicts that what a path names is a symlink,
@@ -793,7 +792,7 @@ func refused(err error) bool {
 	return false
 }
 
-// dirErr maps an EnsurePrivateDir or EnsurePrivateDirInRoot error for dir,
+// dirErr maps an OpenPrivateDir or OpenPrivateDirInRoot error for dir,
 // a key or rotation directory: a failed parent sync leaves the directory's
 // entry where a power loss can take it, with every file in it. A cause that
 // names another path, dir's parent, names one the caller never passed, so
@@ -922,10 +921,12 @@ func (f *KeyFile) create(ctx context.Context) error {
 		}
 	}
 	dir := filepath.Dir(f.path)
-	if _, err := ensurePrivateDir(dir, discardFS); err != nil {
+	root, _, err := openPrivateDir(dir) // takeKeyDir tells the reach once it has the lease
+	if err != nil {
 		return f.unlessClosing(dirErr(keyDirAt(dir), err))
 	}
-	if err := f.takeKeyDir(ctx, dir); err != nil {
+	if err := f.takeKeyDir(ctx, dir, root); err != nil {
+		_ = root.Close()
 		return f.unlessClosing(err)
 	}
 	b := readKeyBytes(ctx, st.root, keyFileAt(f.path))
@@ -981,38 +982,25 @@ func (f *KeyFile) writeNew(ctx context.Context) error {
 	return f.write(ctx, opCreate, &ring{keys: [2]ringKey{rk}, n: 1}, nil)
 }
 
-// takeKeyDir opens the key directory dir as f's root and takes the lease.
-// The directory is checked again after the lease, since a lease wait has
-// no bound. Create's ensure is quiet, so filesafe reports the directory
-// opened here, on the way out whatever the answer; the report decides
-// nothing, as checkPinned judges that directory.
-func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) (err error) {
-	root, err := openDirRoot(dir)
-	if err != nil {
-		if rerr := rootRefusal(dir); rerr != nil {
-			return rerr
-		}
-		return f.unlessDirGone(err, pathErr(keyDirAt(dir), err))
-	}
-	defer func() {
-		_, _ = ensurePrivateDirInRoot(root, ".", filesafe.WithLogger(f.st.log))
-		if err != nil {
-			_ = root.Close()
-		}
-	}()
+// takeKeyDir takes the lease in the key directory dir, open as root, and makes
+// both f's. The directory is checked again after the lease, since a lease wait
+// has no bound.
+func (f *KeyFile) takeKeyDir(ctx context.Context, dir string, root *os.Root) error {
 	lease, err := f.takeLease(ctx)
 	if err != nil {
 		return f.unlessDirGone(err, err)
 	}
+	var reach *filesafe.Reach
 	if _, err = checkDataDir(dir); err != nil {
 		err = pathErr(keyDirAt(dir), err)
 	} else {
-		_, err = checkPinned(root, dir)
+		reach, err = checkPinned(root, dir)
 	}
 	if err != nil {
 		releaseLease(lease)
 		return f.unlessDirGone(err, err)
 	}
+	logReach(f.st.log, reachKeyDir, reach)
 	f.st.root, f.st.src.lease = root, lease
 	return nil
 }
