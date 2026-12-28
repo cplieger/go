@@ -18,7 +18,7 @@ func TestWatched_followsTheEntries(t *testing.T) {
 		return string(b) + name + extra + comment
 	}
 	list := strings.Repeat(entry("a", "", "")+entry("", entrySig, entrySig+entrySig)+entry("name", "x", strings.Repeat("c", 90)), 15)
-	data := list + endSig + entry("behind the end", "", "")
+	data := list + endSig + strings.Repeat("\x00", 42) + entry("behind the end", "", "")
 	for size := 1; size <= 200; size++ {
 		w := &watched{size: 1 << 20, maxEntries: 45, maxListed: int64(len(list)), next: -1}
 		for off := 0; off < len(data); off += size {

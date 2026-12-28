@@ -95,7 +95,7 @@ func TestNewReader(t *testing.T) {
 		"bytes in front, too many":    {append([]byte("#!/bin/sh\nexit\n"), three...), 2, 0, zipx.ErrTooMany},
 		"64 bits, as many":            {many, 70_000, 70_000, nil},
 		"64 bits, one too many":       {many, 69_999, 0, zipx.ErrTooMany},
-		"no limit worth the name":     {three, math.MaxInt, 3, nil},
+		"no limit worth the name":     {many, math.MaxInt, 70_000, nil},
 		"a text":                      {[]byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n"), 10, 0, zip.ErrFormat},
 		"nothing":                     {nil, 10, 0, zip.ErrFormat},
 		"says one more than it has":   {count(three, 4), 10, 0, zipx.ErrDamaged},
@@ -128,7 +128,7 @@ func TestNewReader_wrongCall(t *testing.T) {
 func TestNewReader_entriesOpen(t *testing.T) {
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
-	const text = "PK\x01\x02 is how an entry of the list begins. "
+	text := "PK\x01\x02" + strings.Repeat("\x00", 42) // as a whole entry of the list looks
 	for i := range 3 {
 		f, err := w.CreateHeader(&zip.FileHeader{Name: fmt.Sprint(i), Method: zip.Store})
 		if err != nil {
@@ -185,6 +185,17 @@ func TestNewReader_shortFile(t *testing.T) {
 	data := archive(t, "a")
 	if _, err := zipx.NewReader(bytes.NewReader(data), int64(len(data))+100, 5); !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, zipx.ErrDamaged) {
 		t.Errorf("NewReader of a file shorter than it was said to be = %v, want io.ErrUnexpectedEOF", err)
+	}
+}
+
+// An archive that points outside itself is damaged, and the file is not to blame.
+func TestNewReader_pointsOutside(t *testing.T) {
+	for _, at := range []uint64{1 << 20, math.MaxInt64, 1 << 63, math.MaxUint64} {
+		file := newEndless(0, 0, 5, 5)
+		binary.LittleEndian.PutUint64(file.end[56+8:], at)
+		if _, err := zipx.NewReader(file, file.size(), 5); !errors.Is(err, zipx.ErrDamaged) {
+			t.Errorf("end record said to be at %d: NewReader = %v, want ErrDamaged", at, err)
+		}
 	}
 }
 
