@@ -143,9 +143,8 @@ func (o connector) prepare(ctx context.Context, d rawConn) error {
 	case making:
 		// SQLite turns the log on through a rollback file and says nothing when
 		// the folder's sync after deleting it fails. Back after a power cut, that
-		// file would undo the whole database, so it is never made. auto_vacuum has
-		// no effect once the log is on.
-		want = append([]string{"journal_mode=memory", "auto_vacuum=incremental"}, want...)
+		// file would undo the whole database, so it is never made.
+		want = append([]string{"journal_mode=memory"}, want...)
 	}
 	if o.as != reading {
 		// Where SQLite puts a large sort, and what takes one large statement back. An image

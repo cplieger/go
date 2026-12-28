@@ -15,6 +15,7 @@ on:
       - sqlitestore/conn.go
       - sqlitestore/db.go
       - sqlitestore/folder.go
+      - sqlitestore/rewrite.go
       - sqlitestore/set.go
       - sqlitestore/go.mod
       - sqlitestore/powercut*_test.go
@@ -35,7 +36,9 @@ jobs:
       max-parallel: 4
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    runs-on: ubuntu-26.04
+    # Apps run on both kinds of processor: a pull request is tried on x86-64, and the
+    # weekly run and one by hand on ARM.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
     # A hang detector, not a budget: a part takes up to an hour.
     timeout-minutes: 120
     permissions:
