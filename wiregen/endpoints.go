@@ -223,13 +223,14 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "sentList", "ENDPOINTS",
+	"clientRequest", tsClientFailure, tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "unsendable", "sentList", "ENDPOINTS",
 	tsConditionalSpec, tsNotModified,
 }
 
 // The transport module's types a client imports: the spec, a call's
 // result, and a conditional GET's spec and its 304 result.
 const (
+	tsClientFailure   = "ClientFailure"
 	tsClientResult    = "ClientResult"
 	tsEndpointSpec    = "EndpointSpec"
 	tsConditionalSpec = "ConditionalSpec"
@@ -678,8 +679,8 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	w.WriteString(headerComment)
 	g.emitClientImports(w, st)
 	if st.functions {
-		w.WriteString("/** Options of every generated client function, which it hands the transport unchanged: key is a Keyed row's Idempotency-Key, expect the Account-Expect value. */\n")
-		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */\n  readonly keepalive?: true;\n}\n\n")
+		w.WriteString("/** Options of every generated client function, which it hands the transport unchanged: expect is the Account-Expect value. */\n")
+		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly expect?: string;\n  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */\n  readonly keepalive?: true;\n  /** Called before each pause after which a write is sent again, with what the last sending came back with. */\n  readonly onAgain?: (failure: ClientFailure<string>) => void;\n}\n\n")
 	}
 	if st.qs {
 		w.WriteString("function qs(entries: readonly (readonly [string, string | number | boolean | readonly (string | number | boolean)[] | undefined])[]): string {\n")
@@ -1463,7 +1464,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 		types = append(types, tsEndpointSpec)
 	}
 	if st.functions {
-		types = append(types, tsClientResult)
+		types = append(types, tsClientFailure, tsClientResult)
 		w.WriteString("import { clientRequest } from \"" + transportModule + "\";\n")
 	}
 	if st.conditional {
@@ -1542,7 +1543,7 @@ func (g *generator) emitDetailNarrowing(w *strings.Builder, details []errorRef, 
 
 const withDetailFunc = `async function withDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<Detailed<R>> {
   const r = await answer;
-  const v = r as { readonly failure?: unknown; readonly code?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
+  const v = r as { readonly failure?: unknown; readonly code?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly mayHaveRun?: unknown; readonly envelope?: { readonly detail?: unknown } };
   const entry = v.failure === "http" && typeof v.code === "string" && globalThis.Object.hasOwn(ERROR_CODES, v.code)
     ? (ERROR_CODES as globalThis.Record<string, { readonly detail?: (d: unknown) => unknown }>)[v.code]
     : undefined;
@@ -1553,7 +1554,7 @@ const withDetailFunc = `async function withDetail<R>(answer: globalThis.Promise<
   try {
     return { ...r, detail: entry.detail(raw) } as unknown as Detailed<R>;
   } catch {
-    return { ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as Detailed<R>;
+    return { ok: false, failure: "decode", status: v.status, headers: v.headers, mayHaveRun: v.mayHaveRun } as unknown as Detailed<R>;
   }
 }
 

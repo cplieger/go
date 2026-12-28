@@ -17,7 +17,7 @@ const reactiveCopy = "testdata/ts/reactive"
 
 // reactiveCommit is the cplieger/reactive commit reactiveCopy holds, which
 // its COMMIT file records.
-const reactiveCommit = "a0396efde059d29997cf9fa425f3548eeda1dac2"
+const reactiveCommit = "e16bb9fd2f4ddd635ab585d79ea081a4d75a1499"
 
 // reactiveMain calls the golden client as an app does and holds each result
 // to the narrow type its row declares.

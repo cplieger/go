@@ -39,11 +39,13 @@ export interface FetchConfig {
    *  Returns the `Response` it got, or its `clone()`: a built object loses
    *  the `"opaqueredirect"` type a refused redirect is recognised by. */
   fetchFn?: typeof fetch;
-  /** Inject headers on every request. Mutate the provided instance and/or
-   *  return a replacement (a returned `Headers` wins wholesale, otherwise the
-   *  mutated instance is used). May be async — read late-bound state (a token
-   *  set after boot) from inside the hook rather than reconfiguring the
-   *  instance. */
+  /** Inject headers on every request, once its options and own `headers` pass
+   *  their checks and its body is prepared. Mutate the provided instance and/or
+   *  return a replacement, which wins wholesale; the request sends a copy, so
+   *  the headers the library sets after the hook never reach an object the hook
+   *  keeps. A result carrying `Wire-Version`, `Wire-Passive` or `Account-Expect`
+   *  is an `"invalid"` failure. May be async: read late-bound state (a token set
+   *  after boot) from inside the hook rather than reconfiguring the instance. */
   prepareHeaders?: (headers: Headers) => Headers | undefined | Promise<Headers | undefined>;
   /** Optional cap on the response body size in bytes. Unset or `Infinity`
    *  means unlimited. When set, a larger body is rejected instead of buffered.
@@ -56,14 +58,16 @@ export interface FetchConfig {
    *  throw or a rejection is logged with `console.error` and swallowed, so it
    *  can never replace or delay the caller's failure. */
   onError?: (err: ApiErr, req: FailedRequest) => void | Promise<void>;
-  /** The API's `WIRE_VERSION`, 16 lowercase hex digits; {@link createFetch}
-   *  throws a `TypeError` on another form. Set, every method but GET and HEAD
+  /** The API's `WIRE_VERSION`, such as `3.4`; {@link createFetch}
+   *  throws on any other shape. Every request but GET and HEAD
    *  sends it as `Wire-Version`, and an answer counts as this API's only with
-   *  one well-formed `Wire-Version`, on a write this one: any other answer
+   *  one well-formed `Wire-Version`, on a write one that serves this one: the
+   *  same first number, and the second not lower. Any other answer
    *  fails with code `"unexpected"`. */
   wireVersion?: string;
-  /** Called once per instance for each well-formed `Wire-Version` other than
-   *  {@link wireVersion} an answer carries. A throw is logged with
+  /** Called once per instance for each version an answer carries that does not
+   *  serve {@link wireVersion}: the page is older than the server, or the
+   *  server went back. A throw is logged with
    *  `console.error`. */
   onWireChanged?: (wireVersion: string) => void;
   /** Called with a failure's lifted code when {@link authLostCodes} lists it.
@@ -154,7 +158,9 @@ interface RequestOptionsBase {
   rawBody?: BodyInit;
   /** Caller cancellation signal, composed with the request timeout. */
   signal?: AbortSignal;
-  /** Per-request headers, merged before the global `prepareHeaders` hook. */
+  /** Per-request headers, merged before the global `prepareHeaders` hook. One named
+   *  `Wire-Version`, `Wire-Passive` or `Account-Expect`, which the library sets, is an
+   *  `"invalid"` failure. */
   headers?: Record<string, string> | Headers;
   /** Overrides the default request timeout (`API_TIMEOUT_MS`) for this request. */
   timeoutMs?: number;
@@ -170,6 +176,11 @@ interface RequestOptionsBase {
    *  failure and nothing is sent. The browser counts every keepalive body still in flight against
    *  the limit, and fails a request past it as `"network"` with `sent: true`. */
   keepalive?: true;
+  /** Sent as `Wire-Passive: ?1` on a GET or HEAD: the mark for a read the page starts on its own, such as
+   *  a feed's re-read, which a server tracking activity does not count. On a write, or as a value
+   *  other than `true`, it is an `"invalid"` failure and nothing is sent. Read only as an own
+   *  property. */
+  passive?: true;
 }
 
 /** Options for a request whose 2xx body is read as JSON, the default. */

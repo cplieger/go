@@ -23,6 +23,8 @@ Every operation that writes carries `x-resend`, and the document has the concept
 
 The spec of a `PUT` or a `DELETE` under a tag carries `replay: { tag: true }`, with `gone` on a `DELETE`. A transport of your own that tells a `Keyed` write by `replay` reads `replay.windowMs` instead.
 
+`ClientOpts` loses `key` and gets `onAgain`. The transport makes the key of a `Keyed` call and sends it again under that key by itself, so take `key` out of each call, and with it the code that kept a key for a second press. After a failure with `mayHaveRun`, read what is there now before the person acts again. `onAgain` is called before each pause, for a line such as "No connection, trying again". A type of your own named `ClientFailure` needs another name.
+
 ### Tools
 
 The new command `cmd/apiversion` holds the version of an API's document to what changed since the last release ([The version check](http-client.md#the-version-check)).

@@ -1,4 +1,4 @@
-import { makeRequest, makeRequestRaw, WIRE_VERSION } from "./request.js";
+import { isWireVersion, makeRequest, makeRequestRaw } from "./request.js";
 import { makeVerbs } from "./verbs.js";
 import type { FetchVerbs } from "./verbs.js";
 import type { FetchConfig, RequestFn, RequestRawFn } from "./types.js";
@@ -29,11 +29,8 @@ export function createFetch(config: FetchConfig = {}): FetchInstance {
   }
   const cfg: FetchConfig = Object.freeze(Object.assign(Object.create(null) as FetchConfig, config));
   const { wireVersion, authLostCodes }: { wireVersion?: unknown; authLostCodes?: unknown } = cfg;
-  if (
-    wireVersion !== undefined &&
-    !(typeof wireVersion === "string" && WIRE_VERSION.test(wireVersion))
-  ) {
-    throw new TypeError("createFetch: wireVersion must be 16 lowercase hex digits");
+  if (wireVersion !== undefined && !isWireVersion(wireVersion)) {
+    throw new TypeError("createFetch: wireVersion must be a version such as 3.4");
   }
   if (
     authLostCodes !== undefined &&

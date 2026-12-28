@@ -41,7 +41,7 @@ func TestSpecBuild(t *testing.T) {
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": specBuildMain})
 	want := strings.Join([]string{
 		"wire true true",
-		`throwing {"ok":false,"failure":"invalid","status":0} 0`,
+		`throwing {"ok":false,"failure":"invalid","status":0,"mayHaveRun":false} 0`,
 		`"李" invalid 0 `,
 		`"é" invalid 0 `,
 		"\"a\x7f\" invalid 0 ", // JSON.stringify leaves DEL unescaped
