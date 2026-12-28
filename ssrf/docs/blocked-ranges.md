@@ -15,6 +15,7 @@ The IPv4 list follows RFC 6890, RFC 5737 and RFC 2544.
 - `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`, the TEST-NET-1, TEST-NET-2 and TEST-NET-3 documentation ranges
 - `198.18.0.0/15`, benchmarking
 - `192.88.99.0/24`, the deprecated 6to4 relay
+- `168.63.129.16`, where a machine on Azure reaches [the services of its host](https://learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16)
 
 ## IPv6
 

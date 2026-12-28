@@ -2,13 +2,19 @@
 
 This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff sealed/<old tag>..sealed/<new tag> -- sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
+## The warning about a key directory is sealed's own
+
+`Create` and `rotate-key` tell of a directory they make or find with `sealed.file.reachable`, as an open does, and only when everybody can reach it. It was filesafe's line, also for a group.
+
+1. If a log query or an alert looks for `filesafe: private directory is not shown owner-only` on the app's lines, look for `sealed.file.reachable` with `file` set to `key_dir` or `rotation_dir`.
+
 ## sealed builds for Linux only
 
 sealed supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
 ## Key files and directories report who else can reach them
 
-sealed now builds on filesafe v1.3.0-dev.16 and reports reach instead of refusing it. A key file, key directory, rotation directory, rotation record or copy that someone besides the app's user can read or enter no longer fails `OpenKeyFile`, `OpenKeyFileReadOnly`, `Create`, `rotate-key` or `RetireKey`. sealed logs each one an open or a rotation finds as a `sealed.file.reachable` warning, once per call. filesafe warns, as each happens, about a directory `Create` or `rotate-key` makes, or `Create` finds, and a file `Create`, `rotate-key` or `RetireKey` writes, that others can reach ([What it logs](key-file.md#what-it-logs)).
+sealed now builds on filesafe v1.3.0-dev.16 and reports reach instead of refusing it. A key file, key directory, rotation directory, rotation record or copy that someone besides the app's user can read or enter no longer fails `OpenKeyFile`, `OpenKeyFileReadOnly`, `Create`, `rotate-key` or `RetireKey`. sealed logs each one an open or a rotation finds as a `sealed.file.reachable` warning, once per call. filesafe warns, as each happens, about a file `Create`, `rotate-key` or `RetireKey` writes that others can reach ([What it logs](key-file.md#what-it-logs)).
 
 1. Pass the app's logger to `OpenKeyFile` and `OpenKeyFileReadOnly` with `WithLogger`, as in `sealed.OpenKeyFile(ctx, path, sealed.WithLongestTTL(ttl), sealed.WithLogger(logger))`. The `KeyFile` keeps it for `Create`, `rotate-key` and `RetireKey`. Without it, or with a nil logger, the lines go to `slog.Default()`, read again for each line.
 2. Watch for the warning `sealed.file.reachable`, with its `file` attribute (`key_file`, `key_dir`, `rotation_dir`, `rotation_record` or `rotation_copy`) and its `reach` attribute. The warnings of the filesafe calls sealed makes go to the same logger. On macOS and the BSDs filesafe reads no access-control list, so every reach there is unproven and logs, as [What it logs](key-file.md#what-it-logs) lists.
