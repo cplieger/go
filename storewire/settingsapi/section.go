@@ -267,7 +267,7 @@ func (s *Section[T, S]) landed(ctx context.Context, tx *sqlitestore.Tx, changed 
 }
 
 // judge collects what stands against body, with secrets as they are after it.
-func (s *Section[T, S]) judge(ctx context.Context, body Save[T, S], old *settings.Stored[T], secrets map[string]settings.SecretState, say func(*Findings) error) (*httpwire.Findings, error) {
+func (*Section[T, S]) judge(ctx context.Context, body Save[T, S], old *settings.Stored[T], secrets map[string]settings.SecretState, say func(*Findings) error) (*httpwire.Findings, error) {
 	var stored *Save[T, S]
 	if !old.At.IsZero() {
 		stored = &Save[T, S]{Value: old.Value}

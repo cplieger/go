@@ -233,7 +233,7 @@ type answer struct {
 	status int
 }
 
-func (a *app) request(t testing.TB, method, path, tag, body string) *http.Request {
+func (*app) request(t testing.TB, method, path, tag, body string) *http.Request {
 	t.Helper()
 	ctx := httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true})
 	r := httptest.NewRequestWithContext(ctx, method, "/api/settings/"+path, strings.NewReader(body))
