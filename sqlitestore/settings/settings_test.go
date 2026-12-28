@@ -613,6 +613,55 @@ func TestSet_findingAtAKeyOfAPerson(t *testing.T) {
 	}
 }
 
+// A person presses "test the connection" before they save.
+func TestTry(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	saved, err := set(t, a, a.mail, alice, withPassword("", "here", "stored"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed := func(s string) map[string]settings.SecretChange {
+		return map[string]settings.SecretChange{"password": settings.Replace(masked.NewSecret(s))}
+	}
+	for name, tt := range map[string]struct {
+		change  func(*mail)
+		secrets map[string]settings.SecretChange
+		want    string // the password, or the path that is refused
+	}{
+		"nothing typed":                 {func(*mail) {}, nil, "stored"},
+		"an empty field":                {func(*mail) {}, typed(""), "stored"},
+		"another field":                 {func(m *mail) { m.From = "x" }, nil, "stored"},
+		"another host":                  {func(m *mail) { m.Host = "evil" }, nil, "! secrets.password"},
+		"another host and password":     {func(m *mail) { m.Host = "there" }, typed("new"), "new"},
+		"the password is taken away":    {func(m *mail) { m.Host = "there" }, map[string]settings.SecretChange{"password": settings.Clear()}, ""},
+		"a wrong port":                  {func(m *mail) { m.Port = 0 }, typed("new"), "! port"},
+		"a secret that the app has not": {func(*mail) {}, map[string]settings.SecretChange{"nobody": settings.Clear()}, "! secrets"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := settings.Input[mail]{Value: get(t, a, a.mail).Value, Secrets: tt.secrets}
+			tt.change(&in.Value)
+			var v mail
+			var secrets map[string]masked.Secret
+			err := a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+				v, secrets, err = a.mail.Try(ctx, tx, in)
+				return err
+			})
+			got := secrets["password"].Reveal()
+			if bad, _ := errors.AsType[errcode.FieldErrors](err); len(bad) > 0 {
+				got = "! " + bad[0].Path
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want || err == nil && v.Host != in.Value.Host {
+				t.Errorf("Try() = %+v, %q, want %q", v, got, tt.want)
+			}
+		})
+	}
+	if got := get(t, a, a.mail); got.Tag != saved.Tag || got.Value.Host != "here" {
+		t.Errorf("after all of them = %+v, want nothing saved", got)
+	}
+}
+
 func TestSection_mapOfEntries(t *testing.T) {
 	type profile struct {
 		Memory int               `json:"memory"`

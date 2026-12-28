@@ -87,6 +87,8 @@ A page never gets a secret. `Stored.Secrets` says how each one is:
 
 No value may have a name like `password`, `token` or `Authorization`. `New` looks at the names of your fields, and `Set` at the keys of your maps. The key of a struct or of another map is the name of a row, such as a profile, and may be any.
 
+`Try` is for a button such as "test the connection". It returns the values and secrets as a save would leave them, and saves nothing. A stored secret is in it only while all fields in its `For` are the same. For another host a person types the password again, because a test leaves no trace of where a password went.
+
 A list of things that each have a secret, such as connections, is a table of your own. `Seal` and `OpenSealed` are for its column, and `Part.Secret` keeps that column out of a backup.
 
 ## After an update
