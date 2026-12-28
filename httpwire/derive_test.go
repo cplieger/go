@@ -311,7 +311,7 @@ func TestUnionOfEachRow(t *testing.T) {
 			"upgrade_required", "auth_required", "auth_recent_auth_required",
 		}, everyRow),
 		"events.wait": join([]errcode.Code{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
-		"live.stream": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		"live.stream": join([]errcode.Code{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
 		// A Public row reads no account, so account_mismatch is not in its union.
 		"auth.sso": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required"}, everyRow[:len(everyRow)-1]),
 	}

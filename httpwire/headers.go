@@ -36,7 +36,7 @@ const HeaderClientVersion = "Client-Version"
 // HeaderPassive, which it leaves to the app.
 var ownedHeaders = []string{
 	headerConnection, "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
-	headerTransferEncoding, "Upgrade", headerContentType, headerContentLength, "Host", headerAuthorization, "Cookie",
+	headerTransferEncoding, headerUpgrade, headerContentType, headerContentLength, "Host", headerAuthorization, "Cookie",
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
 	HeaderClientVersion, HeaderPassive,
 }

@@ -26,7 +26,7 @@ import (
 // ownedFields are the fields a write path owns, as binder.md lists them.
 var ownedFields = []string{
 	"Wire-Version", "X-Request-Id", "Account-Hint", "Cache-Control", "Content-Type", "X-Content-Type-Options", "Location", "ETag",
-	"Content-Length", "Transfer-Encoding", "Retry-After", "Allow", "Upgrade", "Connection", "WWW-Authenticate", "Feed-Position",
+	"Content-Length", "Transfer-Encoding", "Retry-After", "Allow", "Upgrade", "Connection", "Sec-WebSocket-Version", "WWW-Authenticate", "Feed-Position",
 	"Content-Security-Policy",
 }
 

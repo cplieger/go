@@ -86,7 +86,7 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		"unsupported_media_type": true, "cursor_invalid": true, "if_match_required": true, "if_match_invalid": true,
 		"idempotency_key_invalid": true, "idempotency_key_required": true, "idempotency_key_unsupported": true,
 		"bad_body": true, "body_too_large": true, "internal_not_run": true, "idempotency_store_full": true,
-		"sealing_key_unavailable": true, "http11_required": true,
+		"sealing_key_unavailable": true, "http11_required": true, "websocket_required": true,
 		"invalid_body": false, "invalid_path": false, "store_unavailable": false, "store_full": false, "store_damaged": false, "bad_query": false, "bad_header": false,
 		"idempotency_key_reused": false, "idempotency_credential_changed": false,
 		"idempotency_in_flight": false, "outcome_unknown": false,

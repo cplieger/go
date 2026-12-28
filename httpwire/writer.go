@@ -31,6 +31,7 @@ const (
 
 	headerTransferEncoding   = "Transfer-Encoding"
 	headerConnection         = "Connection"
+	headerUpgrade            = "Upgrade"
 	headerContentTypeOptions = "X-Content-Type-Options"
 
 	// nosniff is the X-Content-Type-Options value every answer httpwire
@@ -93,6 +94,7 @@ type wireWriter struct {
 	over     bool // a whole answer passed maxHeldWhole
 	past     bool // a write went past the declared length
 	broken   bool // a write beneath failed
+	taken    bool // a Socket row's library has the connection, or answered itself
 	// replacing is set while replace writes the replacement, the writer's
 	// own answer, which no mark fails.
 	replacing bool
@@ -150,7 +152,7 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
-			w.log("httpwire: a handler wrote 101 Switching Protocols, which no row takes; not sent")
+			w.log("httpwire: a handler wrote 101 Switching Protocols, which only a Socket row's function does; not sent")
 		}
 		return
 	}
@@ -448,6 +450,9 @@ func (w *wireWriter) returned() {
 // with no final status (returned) and drops every trailer set after the
 // headers went out (dropTrailers).
 func (w *wireWriter) end() {
+	if w.taken {
+		return
+	}
 	w.returned()
 	dropTrailers(w.w.Header())
 }
