@@ -178,7 +178,7 @@ func (s *notes) remove(_ context.Context, c httpwire.Call[noteParams, none, none
 	return httpwire.None{}, nil
 }
 
-func (s *notes) table(t testing.TB) *httpwire.Table {
+func (*notes) table(t testing.TB) *httpwire.Table {
 	session := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
 	row := func(name, method, path, summary string, codes ...errcode.Code) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: session, Params: reflect.TypeFor[noteParams](), Codes: codes}
