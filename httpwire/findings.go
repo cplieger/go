@@ -292,6 +292,11 @@ func (f *Findings) Close(field string, value any, code errcode.Code, restsOn ...
 	}
 }
 
+// Unfinished reports whether a field of the request is still missing or wrong,
+// which only a check gets to see. A judge that needs the whole of it, such as a
+// store's own, then waits.
+func (f *Findings) Unfinished() bool { return len(f.faults) > 0 }
+
 // Warn warns of something that stops no save. code is one of the row's
 // Warns.
 func (f *Findings) Warn(code errcode.Code) {
