@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -137,6 +138,11 @@ func (o connector) prepare(ctx context.Context, d rawConn) error {
 		// file would undo the whole database, so it is never made. auto_vacuum has
 		// no effect once the log is on.
 		want = append([]string{"journal_mode=memory", "auto_vacuum=incremental"}, want...)
+	}
+	if o.as != reading {
+		// Where SQLite puts a large sort, and what takes one large statement back. An image
+		// can have no other place that takes a file. It holds for the whole process.
+		want = append(want, "temp_store_directory='"+strings.ReplaceAll(filepath.Dir(o.path), "'", "''")+"'")
 	}
 	if err := set(ctx, d, want...); err != nil {
 		return err
