@@ -277,9 +277,9 @@ func (s *Service) admitSend(ctx context.Context, tx *store.Tx, d *store.Delivery
 	ttl, left := policy.RemainingTTL(a.row.ExpiresAt, now)
 	switch {
 	case !left, !eligible(&a.sub, &a.row):
-		return false, s.settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
+		return false, settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
 	case !s.mayTell(tx, a):
-		return false, s.settleDelivery(tx, a, store.DeliveryExpired, outcomeUnauthorized)
+		return false, settleDelivery(tx, a, store.DeliveryExpired, outcomeUnauthorized)
 	}
 	if !a.row.Locked {
 		if a.row.Push.State != PushSent {
@@ -313,7 +313,7 @@ func (s *Service) notNow(tx *store.Tx, a *attempt) error {
 		return s.putPending(tx, a, "")
 	case PushNone, PushSent, PushCapped:
 	}
-	return s.settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
+	return settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
 }
 
 // takeBuilt gives a b's message with the TTL left, when b was built from
@@ -326,7 +326,7 @@ func (s *Service) takeBuilt(ctx context.Context, tx *store.Tx, a *attempt, b *bu
 		return false, nil
 	case b.oversize:
 		s.oversize(ctx, a.row.Kind)
-		return false, s.settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
+		return false, settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
 	}
 	a.msg = webpush.Message{Payload: b.payload, TTL: ttl, Urgency: b.urgency, Topic: b.topic}
 	return true, nil
@@ -348,7 +348,7 @@ func (s *Service) stored(ctx context.Context, tx *store.Tx, a *attempt, key *key
 	a.row, a.kind, a.sub = row, s.kinds.byName[row.Kind], sub
 	switch {
 	case !found || !sendsYet(&row) || a.kind == nil || !subFound:
-		return false, s.settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
+		return false, settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
 	case !sub.ExpiresAt.IsZero() && !now.Before(sub.ExpiresAt):
 		return false, s.prune(ctx, tx, a, pruneExpired)
 	case sub.KeyID != key.keyID:
@@ -381,7 +381,7 @@ func (s *Service) appChecks(tx *store.Tx, a *attempt) (done bool, err error) {
 	case aerr != nil || merr != nil:
 		return true, errors.Join(aerr, merr)
 	case !active, muted:
-		return true, s.settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
+		return true, settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
 	}
 	return false, nil
 }

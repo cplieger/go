@@ -1,5 +1,2 @@
+// Package ledger stands for the follower's door.
 package ledger
-
-import (
-	_ "github.com/cplieger/bolttable/v2"
-)

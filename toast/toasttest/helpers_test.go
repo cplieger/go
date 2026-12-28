@@ -109,12 +109,4 @@ func saves(t *testing.T, db *sqlitestore.DB) uint64 {
 	return s.Saves
 }
 
-func ids(rows []store.Toast) []string {
-	out := make([]string, len(rows))
-	for i := range rows {
-		out[i] = rows[i].ID
-	}
-	return out
-}
-
 func same(a, b any) bool { return reflect.DeepEqual(a, b) }

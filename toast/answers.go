@@ -58,7 +58,7 @@ func (s *Service) answered(ctx context.Context, tx *store.Tx, a *attempt, res *w
 		return s.prune(ctx, tx, a, pruneGone)
 	case webpush.TooLarge:
 		s.oversize(ctx, a.row.Kind)
-		return s.settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
+		return settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
 	case webpush.Unauthorized, webpush.Rejected:
 		return s.refusal(ctx, tx, a, refusalCode(res, nil))
 	default:
@@ -81,7 +81,7 @@ func (s *Service) refusedSend(ctx context.Context, tx *store.Tx, a *attempt, per
 	default:
 		s.logOnceCtx(ctx, "send\x00"+string(perr.Reason), slog.LevelError, "toast.send.refused", "code", string(perr.Reason))
 	}
-	return s.settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
+	return settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
 }
 
 // refusal starts the host's refusal state; the subscription is kept, an
@@ -89,7 +89,7 @@ func (s *Service) refusedSend(ctx context.Context, tx *store.Tx, a *attempt, per
 func (s *Service) refusal(ctx context.Context, tx *store.Tx, a *attempt, code string) error {
 	s.refusing(ctx, a.host, code)
 	if !a.row.Locked {
-		return s.settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
+		return settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
 	}
 	return s.retry(ctx, tx, a, 0)
 }
@@ -137,10 +137,10 @@ func (s *Service) waitHold(ctx context.Context, tx *store.Tx, a *attempt, until 
 // spent ends a delivery out of its budget.
 func (s *Service) spent(ctx context.Context, tx *store.Tx, a *attempt) error {
 	if a.delivery.Locked {
-		return s.settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
+		return settleDelivery(tx, a, store.DeliveryExpired, outcomeExpired)
 	}
 	s.log().Log(ctx, slog.LevelWarn, "toast.delivery.budget_spent", "kind", a.row.Kind, "push_host", a.host)
-	return s.settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
+	return settleDelivery(tx, a, store.DeliveryFailed, outcomeFailed)
 }
 
 // putPending writes a's delivery back pending, while it still is a's.
@@ -155,7 +155,7 @@ func (*Service) putPending(tx *store.Tx, a *attempt, outcome string) error {
 }
 
 // settleDelivery ends a's delivery in state, while it is still a's.
-func (s *Service) settleDelivery(tx *store.Tx, a *attempt, state store.DeliveryState, outcome string) error {
+func settleDelivery(tx *store.Tx, a *attempt, state store.DeliveryState, outcome string) error {
 	if _, own, err := standing(tx, a); err != nil || !own {
 		return err
 	}

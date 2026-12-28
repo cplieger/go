@@ -255,7 +255,7 @@ func (d *decider) targets(row *store.Toast) ([]store.Subscription, error) {
 // host may have asked for; one the subscription has accepted before is a
 // silent replacement, no sooner than policy's coalescing window after it.
 func (d *decider) putDelivery(row *store.Toast, sub *store.Subscription, prev []store.Delivery) error {
-	old, _ := deliveryTo(prev, sub.ID)
+	old := deliveryTo(prev, sub.ID)
 	dr := store.Delivery{
 		ToastID: row.ID, SubscriptionID: sub.ID, State: store.DeliveryPending, Locked: row.Locked,
 		NextAt: d.now, HasAt: old.HasAt, Turn: old.Turn + 1,
@@ -269,13 +269,14 @@ func (d *decider) putDelivery(row *store.Toast, sub *store.Subscription, prev []
 	return d.tx.PutDelivery(&dr)
 }
 
-func deliveryTo(ds []store.Delivery, subscription string) (store.Delivery, bool) {
+// deliveryTo is the one of ds to subscription, zero for none.
+func deliveryTo(ds []store.Delivery, subscription string) store.Delivery {
 	for i := range ds {
 		if ds[i].SubscriptionID == subscription {
-			return ds[i], true
+			return ds[i]
 		}
 	}
-	return store.Delivery{}, false
+	return store.Delivery{}
 }
 
 // dueSends answers the pending deliveries due now that no sender holds, as

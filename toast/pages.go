@@ -98,7 +98,7 @@ func (s *Service) Shown(ctx context.Context, p Principal, shown []Shown) error {
 			if _, ok := s.readable(tx, p, &row); !found || !ok || row.Locked || row.Rev != one.Rev {
 				continue
 			}
-			if err := s.cancelPush(tx, &row); err != nil {
+			if err := cancelPush(tx, &row); err != nil {
 				return err
 			}
 		}

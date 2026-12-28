@@ -220,14 +220,14 @@ func (s *Service) applyTo(tx *store.Tx, row *store.Toast, old, updated *person) 
 		}
 		return s.closeIfOpen(tx, row.ID, store.CauseKindOff)
 	case s.switches(old, k).Browser && !s.switches(updated, k).Browser:
-		return s.cancelPush(tx, row)
+		return cancelPush(tx, row)
 	}
 	return nil
 }
 
 // cancelPush cancels an open row's pushes not yet sent. A held row keeps its
 // hold, whose end the pages wait for, and is decided then.
-func (s *Service) cancelPush(tx *store.Tx, row *store.Toast) error {
+func cancelPush(tx *store.Tx, row *store.Toast) error {
 	switch row.Push.State {
 	case PushNew, PushCapped, PushOffered:
 		if err := tx.PutPush(row.ID, store.Push{State: PushNone}); err != nil {
