@@ -499,11 +499,6 @@ func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
 	return httpwire.Shape{Principal: p.Kind()}
 }
 
-func (fixtureGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession}}
-}
-func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-
 // fixtureOwner is the cursor owner the fixture's principal names: a
 // session's account, a key's credential.
 func fixtureOwner(p httpwire.Principal) string {

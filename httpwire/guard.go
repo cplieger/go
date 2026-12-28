@@ -25,16 +25,10 @@ type Guard interface {
 }
 
 // ShapeGuard is the optional part of a Guard that projects a principal to
-// its shape, for httpwiretest's same-shape check and a feed's views.
+// its shape, for httpwiretest's checks.
 type ShapeGuard interface {
 	// Shape is the shape of a principal Admit admitted.
 	Shape(p Principal) Shape
-	// Shapes are every shape the guard can admit.
-	Shapes() []Shape
-	// Admits reports whether a principal of shape s passes a row with this
-	// Access with no step-up: false on every RecentAuth row, and false for
-	// a key shape on a PersonOnly row.
-	Admits(s Shape, a Access) bool
 }
 
 // PersonGuard is the optional part of a Guard that decides an action a row

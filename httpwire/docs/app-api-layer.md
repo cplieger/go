@@ -256,7 +256,7 @@ A person who sees no answer presses again, and a second send of a write that tak
 
 ### 5.1 Declare each row's route kind
 
-Each row MUST declare who it admits by the standard's route kinds ([security standard rules 4.1 to 4.3][std]). A row is `Public`, `Session`, `Key`, or `Scoped` with a scope. No row admits "a key or a recent sign-in" ([security standard rule 4.1][std]). A host-only act is not a route kind of the product table: it is a row of the socket table (section 6).
+Each row MUST declare who it admits by the standard's route kinds ([security standard rules 4.1 to 4.3][std]). A row is `Public`, `Session`, `Key`, or `Scoped` with a scope, the name of one of the app's permissions. No row admits "a key or a recent sign-in" ([security standard rule 4.1][std]). A host-only act is not a route kind of the product table: it is a row of the socket table (section 6).
 
 A person action is declared in one of two ways:
 

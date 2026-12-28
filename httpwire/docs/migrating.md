@@ -15,6 +15,8 @@ A connection that breaks before the answer to a save arrives leaves the page ask
 5. Run `httpwiretest.Resend` for each of these rows ([Testing an API](testing.md#resend)).
 6. Keep the answers of `Keyed` rows in the transaction of the effect, across a restart. The guide no longer allows a store that forgets them when the app stops ([2.2](app-api-layer.md#22-open-the-one-transaction-in-the-domain-owner)).
 
+7. `ShapeGuard` holds `Shape` alone. Nothing called `Shapes` and `Admits`, so a guard may drop both.
+
 A row whose handler does not do steps 2 to 4 yet answers a repeat with `stale_version`, as before, and the client then says that the save may have run.
 
 ### Wire

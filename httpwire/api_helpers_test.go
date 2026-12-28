@@ -131,11 +131,6 @@ func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
 	return httpwire.Shape{Principal: p.Kind()}
 }
 
-func (fixtureGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession}, {Principal: httpwire.ShapeKey}}
-}
-func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-
 type fixtureFeed struct{}
 
 func (fixtureFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
