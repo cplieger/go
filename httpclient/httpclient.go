@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -24,8 +23,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/cplieger/go/proxyrule"
 	"github.com/cplieger/go/urlform"
@@ -1362,167 +1359,6 @@ func New(timeout time.Duration, opts ...TransportOption) *http.Client {
 		Timeout:       timeout,
 		CheckRedirect: DefaultRedirectPolicy,
 	}
-}
-
-// --- Secret redaction ---
-
-// Secret is a credential value being redacted: the needle the redaction
-// helpers scan FOR, never the text they scan. It is a distinct type so the
-// value-to-hide and the text-to-scan cannot be transposed at a call site — a
-// reversed call turns the redactor into a leak, scanning the credential for
-// occurrences of the log text and returning the credential untouched. With
-// the positions typed apart, a plain string variable in the secret position
-// is a compile error; the caller converts exactly the value that is the
-// credential (httpclient.Secret(token)) and nothing else fits there.
-//
-// Convert at the call boundary, never store one: Secret carries no logging
-// protection of its own — formatting a Secret with %v/%s or logging it via
-// slog prints the credential verbatim. The zero value ("") disables
-// redaction: every helper returns its input unredacted when the secret is
-// empty, because there is nothing to scan for. Callers redacting a
-// possibly-absent credential must treat empty as "no redaction happened",
-// not as "redaction succeeded".
-type Secret string
-
-// RedactTransportError returns [LogSafeError] of err behind prefix, with the
-// secret redacted from the prefix. Returns nil for nil input. The reduced
-// error's text is built from types alone, so only the prefix can hold the
-// secret, and the chain is kept: errors.Is, errors.As, [IsTransient] and
-// [CauseOf] answer on the result as on LogSafeError's. An empty prefix adds
-// nothing, and an empty secret redacts nothing.
-func RedactTransportError(err error, prefix string, secret Secret) error {
-	if err == nil {
-		return nil
-	}
-	reduced := LogSafeError(err)
-	if prefix == "" {
-		return reduced
-	}
-	return fmt.Errorf("%s: %w", RedactSecretString(prefix, secret), reduced)
-}
-
-// RedactSecret is RedactTransportError(err, "", Secret(secret)): with no
-// prefix there is nothing the secret can be in, so it returns
-// [LogSafeError] of err.
-func RedactSecret(err error, secret string) error {
-	return RedactTransportError(err, "", Secret(secret))
-}
-
-// RedactSecretString replaces every occurrence of secret in s with "REDACTED",
-// each of its characters as it is, as JSON escapes it or as a URL encodes it, and
-// returns the result. It is the string-level building block behind RedactSecret
-// and RedactTransportError, exposed for callers that must redact a secret from a
-// plain string — a captured HTTP response body destined for an error field or a
-// log line — rather than from an error value. An empty secret is a no-op (s is
-// returned unchanged), matching the error-shaped variants.
-//
-// The match is byte-exact otherwise, which puts three obligations on the
-// caller:
-//
-//  1. Pass the secret decoded. A haystack in another representation, such as
-//     base64 or HTML, is not matched, and the mismatch is silent: nothing is
-//     replaced and no error is reported.
-//  2. Call this on BOTH sides of any normalizing transform (textsafe
-//     Sanitize/SanitizeSingleLine, unicode/norm NFC/NFKC, strconv.Unquote,
-//     JSON/URL/HTML unescape, case folding, whitespace collapse), passing the
-//     needle in the representation each side carries. A call placed only before
-//     the transform misses a secret the transform CONSTRUCTS out of text the
-//     needle never matched; a call placed only after it misses a secret the
-//     transform REWRITES, leaving a near-complete fragment of the value.
-//  3. Put any byte cap (ReadLimitedBody, a bounded sanitizer preset, a plain
-//     truncation) LAST. A cut that splits the value leaves a surviving prefix
-//     this function can no longer match.
-//
-// Composed, that order is: redact, normalize, redact, cap.
-//
-// httpclient itself renders a request URL as its scheme and host alone, so
-// a credential elsewhere in a URL passed to it needs no redaction.
-func RedactSecretString(s string, secret Secret) string {
-	if secret == "" {
-		return s
-	}
-	if !strings.ContainsAny(s, `\%+`) {
-		return strings.ReplaceAll(s, string(secret), "REDACTED")
-	}
-	var out strings.Builder
-	copied := 0
-	for i := 0; i < len(s); {
-		n := 0
-		if s[i] == secret[0] || strings.IndexByte(`\%+`, s[i]) >= 0 {
-			n = spelledLen(s[i:], string(secret))
-		}
-		if n == 0 {
-			i++
-			continue
-		}
-		out.WriteString(s[copied:i])
-		out.WriteString("REDACTED")
-		i += n
-		copied = i
-	}
-	out.WriteString(s[copied:])
-	return out.String()
-}
-
-// spelledLen is the length of the longest start of s that spells secret, each
-// character in any of its forms, since writers differ in what they escape. It is
-// 0 for none. ends holds every place the characters so far can end at: a
-// backslash stands for itself or begins an escape.
-func spelledLen(s, secret string) int {
-	ends := []int{0}
-	for secret != "" {
-		_, size := utf8.DecodeRuneInString(secret)
-		var next []int
-		for _, end := range ends {
-			for _, n := range charLens(s[end:], secret[:size]) {
-				if n > 0 && !slices.Contains(next, end+n) {
-					next = append(next, end+n)
-				}
-			}
-		}
-		if len(next) == 0 {
-			return 0
-		}
-		ends, secret = next, secret[size:]
-	}
-	return slices.Max(ends)
-}
-
-// shortEscapes are JSON's two-character escapes and a query's plus for a space.
-var shortEscapes = map[string]string{
-	`"`: `\"`, `\`: `\\`, "/": `\/`, "\b": `\b`, "\f": `\f`, "\n": `\n`, "\r": `\r`, "\t": `\t`, " ": "+",
-}
-
-// charLens are the lengths of the forms of char that s begins with, 0 for a form
-// it does not begin with: as it is, short, in JSON's \u escapes, percent-encoded.
-func charLens(s, char string) (lens [4]int) {
-	if strings.HasPrefix(s, char) {
-		lens[0] = len(char)
-	}
-	if short := shortEscapes[char]; short != "" && strings.HasPrefix(s, short) {
-		lens[1] = len(short)
-	}
-	r, _ := utf8.DecodeRuneInString(char)
-	lens[2] = hexLen(s, `\u`, 4, utf16.AppendRune(nil, r))
-	lens[3] = hexLen(s, "%", 2, []byte(char))
-	return lens
-}
-
-// hexLen is the length of units at the start of s, each as lead and its hex
-// digits, 0 where s does not begin with them.
-func hexLen[T byte | uint16](s, lead string, digits int, units []T) int {
-	n := 0
-	for _, unit := range units {
-		text, ok := strings.CutPrefix(s[n:], lead)
-		if !ok || len(text) < digits {
-			return 0
-		}
-		if v, err := strconv.ParseUint(text[:digits], 16, 16); err != nil || v != uint64(unit) {
-			return 0
-		}
-		n += len(lead) + digits
-	}
-	return n
 }
 
 // projectBudget bounds one reduction: the places it renders, a nil slot of a

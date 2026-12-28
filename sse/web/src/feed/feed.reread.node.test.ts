@@ -155,21 +155,22 @@ describe("a re-read in flight", () => {
     expect(s.log).toEqual(["read", "read", "read"]);
   });
 
-  it("a rejected re-read with no frames waits for the next listening frame", async () => {
+  it("a rejected re-read with no frames is tried again when its wait ends, or at once by a listening frame", async () => {
     const h = harness({ random: () => 1 });
     h.feed.onFrame(live({ queue: 10 }));
     const s = sink();
     await watchAt(h.feed, "queue", s, position(["live", E2, 10]));
     s.reads[1]?.reject(new Error("read failed"));
     await settle();
-    await advance(10_000);
-    expect(s.log).toEqual(["read", "read"]);
-
-    h.feed.onFrame(live({ queue: 10 }));
-    await advance(COALESCE - 1);
+    await advance(499);
     expect(s.log).toEqual(["read", "read"]);
     await advance(1);
     expect(s.log).toEqual(["read", "read", "read"]);
+
+    s.reads[2]?.reject(new Error("read failed"));
+    await settle();
+    h.feed.onFrame(live({ queue: 10 }));
+    expect(s.log).toEqual(["read", "read", "read", "read"]);
   });
 
   it("after a rejected re-read the subscription is not covered", async () => {
@@ -180,12 +181,9 @@ describe("a re-read in flight", () => {
     h.feed.onFrame(store({ runs: 5 }, E2));
     s.reads[1]?.reject(new Error("read failed"));
     await settle();
-    await advance(10_000);
-    expect(s.log).toEqual(["read", "read"]);
-
     // A frame below every revision the subscription ever held still finds it uncovered.
     h.feed.onFrame(changed("store", E2, 6, ["runs"]));
-    await advance(COALESCE);
+    await advance(500);
     expect(s.log).toEqual(["read", "read", "read"]);
     expect(h.calls).toHaveLength(0);
   });
@@ -210,6 +208,39 @@ describe("one end condition", () => {
 });
 
 describe("a reread leaving a catch-up", () => {
+  it("one seeded exactly where that catch-up began takes none of its answer and is caught up from its seed", async () => {
+    const h = harness();
+    h.feed.onFrame(store({ runs: 1 }));
+    const first = sink();
+    const sub = await watchAt(h.feed, "runs", first, position(["store", E1, 1]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 1]));
+    h.feed.onFrame(changed("store", E1, 2, ["runs"]));
+    await advance(COALESCE);
+    sub.reread();
+    await lastRead(first).answer(position(["store", E1, 1]));
+    await h.calls[0]?.answer({ rev: 2, upserts: { runs: [{ id: "r2" }] } });
+    expect(first.log).toEqual(["read", "read"]);
+    await advance(COALESCE);
+    expect(h.calls.map((c) => c.q.since)).toEqual([1, 1]);
+    await h.calls[1]?.answer({ rev: 2, upserts: { runs: [{ id: "r2" }] } });
+    expect(first.log).toEqual(["read", "read", "upsert r2"]);
+  });
+
+  it("one whose seed covers the floor after a catch-up failed as retry is asked for no more", async () => {
+    const h = harness({ random: () => 1 });
+    h.feed.onFrame(store({ runs: 1 }));
+    const s = sink();
+    const sub = await watchAt(h.feed, "runs", s, position(["store", E1, 1]));
+    h.feed.onFrame(changed("store", E1, 2, ["runs"]));
+    await advance(COALESCE);
+    await h.calls[0]?.fail("retry");
+    sub.reread();
+    await lastRead(s).answer(position(["store", E1, 2]));
+    await advance(100_000);
+    expect(h.calls).toHaveLength(1);
+    expect(s.log).toEqual(["read", "read"]);
+  });
+
   it("a catch-up whose only subscription rereads is aborted, so the next change sends its own", async () => {
     const h = harness();
     h.feed.onFrame(store({ runs: 1 }));

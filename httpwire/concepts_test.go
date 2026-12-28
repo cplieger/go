@@ -19,7 +19,7 @@ var baseConcepts = []string{"envelope", "wire-version", "request-id", "transport
 // everyConcept is httpwire's concept order, which every document keeps.
 var everyConcept = []string{
 	"envelope", "wire-version", "request-id", "accounts", "bodies", "paging",
-	"idempotency", "if-match", "conditional", "streams", "transport",
+	"idempotency", "if-match", "resend", "conditional", "streams", "transport",
 }
 
 // conceptTable is a table of one Public read, which carries only the
@@ -108,14 +108,14 @@ func TestConcepts(t *testing.T) {
 				Name: "notes.add", Method: http.MethodPost, Path: "/notes/add", Summary: "Add a note", Description: "Adds a note.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Access: public,
 			},
-			want: with("bodies"),
+			want: with("bodies", "resend"),
 		},
 		"a bytes body": {
 			row: &httpwire.Endpoint{
 				Name: "files.upload", Method: http.MethodPost, Path: "/files/{id}/upload", Summary: "Store a file", Description: "Stores a file.",
 				Params: reflect.TypeFor[transportID](), RequestTypes: []string{"image/png"}, Access: public,
 			},
-			want: with("bodies"),
+			want: with("bodies", "resend"),
 		},
 		"a List row":        {row: new(listRow()), want: with("paging")},
 		"a Conditional row": {row: new(conditionalRow()), want: with("conditional")},
@@ -125,7 +125,7 @@ func TestConcepts(t *testing.T) {
 				Name: "jobs.launch", Method: http.MethodPost, Path: "/jobs/launch", Summary: "Launch a job", Description: "Launches a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted, Access: key, Keyed: true,
 			},
-			want: with("bodies", "idempotency"),
+			want: with("bodies", "idempotency", "resend"),
 		},
 		"an IfMatch row": {
 			schemes: []httpwire.Scheme{keyScheme},
@@ -133,7 +133,7 @@ func TestConcepts(t *testing.T) {
 				Name: "settings.save", Method: http.MethodPut, Path: "/settings", Summary: "Save settings", Description: "Saves the settings.",
 				Request: reflect.TypeFor[otherBody](), Access: key, IfMatch: true,
 			},
-			want: with("bodies", "if-match"),
+			want: with("bodies", "if-match", "resend"),
 		},
 		"a Stream row": {
 			row: &httpwire.Endpoint{

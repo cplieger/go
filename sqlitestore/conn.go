@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -68,6 +69,7 @@ const (
 	reading
 	making  // an empty file, or a backup, becomes a live one
 	scratch // a copy nobody else has, which may be lost
+	looking // a finished backup, perhaps on a share: nobody changes it, so no lock is needed
 )
 
 type connector struct {
@@ -79,7 +81,11 @@ type connector struct {
 func (connector) Driver() driver.Driver { return &sqlite.Driver{} }
 
 func (o connector) Connect(ctx context.Context) (driver.Conn, error) {
-	u := url.URL{Scheme: "file", Path: o.path, RawQuery: "mode=rw&_dqs=0&_defensive=1"}
+	how := "mode=rw"
+	if o.as == looking {
+		how = "mode=ro&immutable=1"
+	}
+	u := url.URL{Scheme: "file", Path: o.path, RawQuery: how + "&_dqs=0&_defensive=1"}
 	d, err := o.Driver().Open(u.String())
 	if err != nil {
 		return nil, err
@@ -121,7 +127,10 @@ type driverRows interface {
 }
 
 func (o connector) prepare(ctx context.Context, d rawConn) error {
-	if o.as == scratch {
+	switch o.as {
+	case looking:
+		return set(ctx, d, "query_only=1")
+	case scratch:
 		return set(ctx, d, "journal_mode=memory", "synchronous=off", "foreign_keys=0")
 	}
 	if n, err := d.FileControlPersistWAL("main", 1); err != nil || n != 1 {
@@ -137,6 +146,11 @@ func (o connector) prepare(ctx context.Context, d rawConn) error {
 		// file would undo the whole database, so it is never made. auto_vacuum has
 		// no effect once the log is on.
 		want = append([]string{"journal_mode=memory", "auto_vacuum=incremental"}, want...)
+	}
+	if o.as != reading {
+		// Where SQLite puts a large sort, and what takes one large statement back. An image
+		// can have no other place that takes a file. It holds for the whole process.
+		want = append(want, "temp_store_directory='"+strings.ReplaceAll(filepath.Dir(o.path), "'", "''")+"'")
 	}
 	if err := set(ctx, d, want...); err != nil {
 		return err

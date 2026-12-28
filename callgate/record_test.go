@@ -82,6 +82,28 @@ func TestRecordsPerCredential(t *testing.T) {
 			t.Errorf("records after Forget = %v, want tok-b's only", fps)
 		}
 	})
+	inBubble(t, "forget_ends_the_wait", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(t.Context(), secret("tok-a"))
+		other := g.Bind(t.Context(), secret("tok-b"))
+		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
+		_ = other.Call(t.Context(), callgate.Person, returns(refused()))
+		if err := g.Forget(t.Context(), secret("tok-a")); err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		if s := b.State(); s.Health != callgate.HealthOK || s.Status != 0 {
+			t.Errorf("State after Forget = %+v, want ok", s)
+		}
+		_, err := ran(t, other, callgate.Person)
+		if wait := waitOf(t, err, callgate.CodeCredentialWait); wait != 5*time.Minute {
+			t.Errorf("tok-b's wait after Forget of tok-a = %v, want its own 5m", wait)
+		}
+		_ = b.Call(t.Context(), callgate.Person, returns(refused()))
+		_, err = ran(t, b, callgate.Person)
+		if wait := waitOf(t, err, callgate.CodeCredentialWait); wait != 5*time.Minute {
+			t.Errorf("wait after a new refusal = %v, want the first one, 5m", wait)
+		}
+	})
 	inBubble(t, "new_token_keeps_old_record", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)

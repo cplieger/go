@@ -333,9 +333,9 @@ func TestReadOnlyWritesNothing(t *testing.T) {
 				t.Error("the read-only open wrote a file")
 				return filesafe.Result{}, errors.ErrUnsupported
 			})
-			stubEnsurePrivateDir(t, func(string, ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+			stubOpenPrivateDir(t, func(string) (*os.Root, *filesafe.Reach, error) {
 				t.Error("the read-only open made a directory")
-				return filesafe.PrivateDirResult{}, errors.ErrUnsupported
+				return nil, nil, errors.ErrUnsupported
 			})
 			before := dirState(t, dir)
 			// A coarse mtime clock could hide a write within its tick.

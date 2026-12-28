@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/textsafe"
 )
 
 // CredentialNames is what a gate counts as a credential besides an
@@ -52,7 +54,7 @@ func cookieCarriesCredential(h http.Header, names []string) bool {
 			}
 			name, _, ok := strings.Cut(part, "=")
 			name = strings.Trim(name, " \t")
-			if !ok || !isToken(name) || slices.Contains(names, name) {
+			if !ok || !textsafe.IsToken(name) || slices.Contains(names, name) {
 				return true
 			}
 		}

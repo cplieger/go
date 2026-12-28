@@ -3,7 +3,11 @@ import type { Frame } from "../stream.js";
 import type { TabAttachment } from "../tab.js";
 import type { TimingConfig } from "../timing.js";
 
-/** The `changes.get` answer: the rows of every asked kind changed since the request's revision. */
+/**
+ * The `changes.get` answer: the rows of every asked kind changed since the request's revision. The
+ * feed checks it before a sink sees a row; one with a member of another form is reported with
+ * `reportError`, and its kinds re-read in full.
+ */
 export interface ChangesAnswer<R extends Record<string, unknown>> {
   readonly source: string;
   readonly epoch: string;
@@ -47,7 +51,8 @@ export interface FeedSink<Row> {
   /**
    * Reads the kind in full and returns that read's promise, calling `seed` with each response's
    * headers (every page's) before it settles; a call after it settled or `signal` aborted is
-   * ignored. A read that rejects, throws, or settles with no `seed` call has failed. Pages by
+   * ignored. A read that rejects, throws, or settles with no `seed` call has failed, and the
+   * feed makes it again on the backoff curve while the subscription stands. Pages by
    * keyset or a stable snapshot, or restarts an offset traversal when the collection changed;
    * stages pages by key, shows them only once the read succeeded unaborted, passes `signal` to
    * its requests and commits no row once it aborted: the feed aborts a read of a lost source.
@@ -75,7 +80,8 @@ export interface FeedStream {
   readonly type?: WorkerType;
   /**
    * Receives the tab's lifecycle records, from the shared stream or the tab's own: `state` for a
-   * connection status, `auth_lost` for a credential the server no longer takes.
+   * connection status, with `tab_attached` for the one a tab finds when it joins a running stream,
+   * and `auth_lost` for a credential the server no longer takes.
    */
   readonly onLifecycle?: (ev: LifecycleEvent) => void;
 }
