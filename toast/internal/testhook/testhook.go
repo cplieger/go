@@ -22,6 +22,8 @@ type Hooks struct {
 	// test drives or counts their beats, and answers them in specs order.
 	// nil calls Config.Loops.AddAll.
 	AddLoops func(specs []health.LoopSpec) ([]Beat, error)
+	// Bound is how many toasts one person has at most, 0 for the store's own.
+	Bound int
 }
 
 // Beat is the part of *health.Loop toast's loops call.

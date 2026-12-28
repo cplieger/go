@@ -1,11 +1,14 @@
 package toasttest
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -132,7 +135,7 @@ func TestBurstFold(t *testing.T) {
 	})
 	t.Run("a receiver whose preferences leave the fold out keeps its members", func(t *testing.T) {
 		r := newRig(t)
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Custom: map[string]toast.Switches{testdata.KindReleaseFold: {}}})
+		r.prefs(store.Preferences{Account: alice, Preset: "custom", Custom: map[string]store.Switches{testdata.KindReleaseFold: {}}})
 		r.better(1, 5, "sonarr")
 		if _, ok := r.open(alice, foldSubject("sonarr", serviceStart)); ok {
 			t.Error("alice, with the fold off, got a fold")
@@ -179,9 +182,9 @@ func TestFoldClose(t *testing.T) {
 	closers := []struct {
 		name  string
 		close func(r *rig)
-		cause toast.CloseCause
+		cause store.CloseCause
 	}{
-		{name: "Close", cause: toast.CauseResolved, close: func(r *rig) {
+		{name: "Close", cause: store.CauseResolved, close: func(r *rig) {
 			for i := 1; i <= 3; i++ {
 				r.closeSubject(fmt.Sprintf("release:sonarr:%d", i), toast.Resolved)
 			}
@@ -190,7 +193,7 @@ func TestFoldClose(t *testing.T) {
 			}
 			r.closeSubject("release:sonarr:4", toast.Resolved)
 		}},
-		{name: "ClosePrefix", cause: toast.CauseMuted, close: func(r *rig) { r.closePrefix("release:sonarr:", toast.Muted) }},
+		{name: "ClosePrefix", cause: store.CauseMuted, close: func(r *rig) { r.closePrefix("release:sonarr:", toast.Muted) }},
 	}
 	for _, c := range closers {
 		t.Run("the last member's "+c.name+" closes the fold with its cause", func(t *testing.T) {
@@ -220,7 +223,7 @@ func TestFoldClose(t *testing.T) {
 			t.Fatalf("Sync folds: 4 subjects in one Sync made fold %+v (open %v)", f, ok)
 		}
 		r.sync(testdata.KindReleaseBetter)
-		if got := r.toast(f.ID); got.State != toast.Closed || got.Cause != toast.CauseResolved {
+		if got := r.toast(f.ID); got.State != toast.Closed || got.Cause != store.CauseResolved {
 			t.Errorf("fold = %+v, want closed Resolved", got)
 		}
 	})
@@ -277,7 +280,7 @@ func TestCrossKindReplaceInFold(t *testing.T) {
 			r.closeSubject(fmt.Sprintf("release:sonarr:%d", i), toast.Resolved)
 		}
 		r.raise(toast.Toast{Kind: testdata.KindItemFailed, Subject: "release:sonarr:4", To: toast.Accounts(alice), Facts: map[string]any{"item": "x"}})
-		if got := r.toast(f.ID); got.State != toast.Closed || got.Cause != toast.CauseSuperseded {
+		if got := r.toast(f.ID); got.State != toast.Closed || got.Cause != store.CauseSuperseded {
 			t.Errorf("fold = state %v cause %v, want closed superseded", got.State, got.Cause)
 		}
 	})
@@ -303,7 +306,7 @@ func TestCrossKindReplaceInFold(t *testing.T) {
 		r.better(1, 4, "sonarr")
 		old, _ := r.open(alice, "release:sonarr:2")
 		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindReleaseFold: {}}))
-		if f := r.toast(old.Fold); f.State != toast.Closed || f.Cause != toast.CauseKindOff {
+		if f := r.toast(old.Fold); f.State != toast.Closed || f.Cause != store.CauseKindOff {
 			t.Fatalf("fold = %v %v, want closed kind_off", f.State, f.Cause)
 		}
 		r.raise(release(testdata.KindReleaseGone, "release:sonarr:2", "sonarr", "Series 2"))
@@ -355,7 +358,7 @@ func TestWindowFold(t *testing.T) {
 	})
 	t.Run("in the receiver's zone", func(t *testing.T) {
 		r := newRig(t)
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything, TZ: "Asia/Kolkata"})
+		r.prefs(store.Preferences{Account: alice, Preset: testdata.PresetEverything, TZ: "Asia/Kolkata"})
 		r.raise(review("review:1", alice, "alice"))
 		m, _ := r.open(alice, "review:1")
 		w, _ := r.window(m.Window)
@@ -368,7 +371,7 @@ func TestWindowFold(t *testing.T) {
 		r.everything(alice)
 		r.raise(review("review:1", alice, "alice"))
 		first, _ := r.open(alice, "review:1")
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: testdata.PresetEverything, TZ: "Asia/Kolkata"})
+		r.prefs(store.Preferences{Account: alice, Preset: testdata.PresetEverything, TZ: "Asia/Kolkata"})
 		r.advance(10 * time.Minute)
 		r.raise(review("review:2", alice, "alice"))
 		if second, _ := r.open(alice, "review:2"); second.Window != first.Window {
@@ -384,7 +387,7 @@ func TestWindowFold(t *testing.T) {
 	})
 	t.Run("a member whose fold is off is not written", func(t *testing.T) {
 		r := newRig(t)
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Custom: map[string]toast.Switches{
+		r.prefs(store.Preferences{Account: alice, Preset: "custom", Custom: map[string]store.Switches{
 			testdata.KindReviewFold: {}, testdata.KindReview: {InApp: true, Browser: true},
 		}})
 		r.raise(review("review:1", alice, "alice"))
@@ -395,8 +398,8 @@ func TestWindowFold(t *testing.T) {
 	for _, sw := range []toast.Switches{{InApp: true}, {Browser: true}} {
 		t.Run(fmt.Sprintf("a member with only %+v on is written", sw), func(t *testing.T) {
 			r := newRig(t)
-			r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Custom: map[string]toast.Switches{
-				testdata.KindReviewFold: {Browser: true}, testdata.KindReview: sw,
+			r.prefs(store.Preferences{Account: alice, Preset: "custom", Custom: map[string]store.Switches{
+				testdata.KindReviewFold: {Browser: true}, testdata.KindReview: store.Switches(sw),
 			}})
 			r.raise(review("review:1", alice, "alice"))
 			if _, ok := r.open(alice, "review:1"); !ok {
@@ -406,7 +409,7 @@ func TestWindowFold(t *testing.T) {
 	}
 	t.Run("a member with both switches off is not written", func(t *testing.T) {
 		r := newRig(t)
-		r.prefs(toast.PreferencesRow{Account: alice, Preset: "custom", Custom: map[string]toast.Switches{
+		r.prefs(store.Preferences{Account: alice, Preset: "custom", Custom: map[string]store.Switches{
 			testdata.KindReviewFold: {InApp: true, Browser: true}, testdata.KindReview: {},
 		}})
 		r.raise(review("review:1", alice, "alice"))
@@ -423,7 +426,9 @@ func round(subject, receiver, profile string) toast.Toast {
 func TestDigestDue(t *testing.T) {
 	due := func(r *rig, kind string) {
 		r.t.Helper()
-		r.commit(func(s *toast.Service, txn toast.Txn) error { return s.DigestDue(txn, kind) })
+		r.commit(func(ctx context.Context, s *toast.Service, tx *sqlitestore.Tx) error {
+			return s.DigestDue(ctx, tx, kind)
+		})
 	}
 	digestSubject := func(day int) string { return fmt.Sprintf("round:hd:2026-12-%02d", day) }
 	t.Run("delivers each waiting member now, once per local date", func(t *testing.T) {
@@ -463,13 +468,13 @@ func TestDigestDue(t *testing.T) {
 		r.advance(6 * time.Hour) // the next date, inside the digest's 8 h TTL
 		r.raise(round("item:2", alice, "hd"))
 		due(r, testdata.KindRoundDigest)
-		if got := r.toast(first.ID); got.State != toast.Closed || got.Cause != toast.CauseSuperseded {
+		if got := r.toast(first.ID); got.State != toast.Closed || got.Cause != store.CauseSuperseded {
 			t.Errorf("day 1's digest = state %v cause %v, want closed superseded", got.State, got.Cause)
 		}
 		if m, _ := r.open(alice, "item:1"); m.ID != "" {
 			t.Errorf("day 1's member is still open: %+v", m)
 		}
-		if m := r.ofKind(alice, testdata.KindRound)[0]; m.Cause != toast.CauseFolded {
+		if m := r.ofKind(alice, testdata.KindRound)[0]; m.Cause != store.CauseFolded {
 			t.Errorf("day 1's member cause = %v, want folded", m.Cause)
 		}
 		if _, ok := r.open(alice, digestSubject(18)); !ok {
