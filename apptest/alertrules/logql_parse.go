@@ -228,13 +228,11 @@ func (p *logParser) unary() logExpr {
 	return p.primary()
 }
 
-func (p *logParser) number() float64 {
+func (p *logParser) number() {
 	t := p.next()
-	v, err := strconv.ParseFloat(t.text, 64)
-	if t.kind != tokNumber || err != nil {
+	if _, err := strconv.ParseFloat(t.text, 64); t.kind != tokNumber || err != nil {
 		p.fail("want a number, found %q", t.text)
 	}
-	return v
 }
 
 func (p *logParser) primary() logExpr {
