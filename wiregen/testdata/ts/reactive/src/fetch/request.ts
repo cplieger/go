@@ -1,4 +1,10 @@
-import { decodeEnvelope, MAX_ENVELOPE_BYTES, type ErrorEnvelope } from "@cplieger/httpwire";
+import {
+  apiVersionServes,
+  decodeEnvelope,
+  MAX_ENVELOPE_BYTES,
+  parseApiVersion,
+  type ErrorEnvelope,
+} from "@cplieger/httpwire";
 
 import type { FetchConfig } from "./types.js";
 import { API_TIMEOUT_MS, requestSignal, type AbortSource } from "./timeout.js";
@@ -36,9 +42,42 @@ export const KEEPALIVE_MAX_BYTES = 65_536;
 /** The Fetch standard's redirect statuses. */
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-/** A well-formed `Wire-Version`: 16 lowercase hex digits. Two fields reach
- *  script joined as `a, b`, which it refuses. @internal */
-export const WIRE_VERSION = /^[0-9a-f]{16}$/;
+/** @internal Whether `text` is an API's version, such as `3.4`. Two `Wire-Version` fields reach
+ *  script joined as `a, b`, which is none. */
+export const isWireVersion = (text: unknown): text is string =>
+  typeof text === "string" && parseApiVersion(text) !== undefined;
+
+/** @internal Whether an API of version `server` serves a client built for `built`. */
+function serves(server: string, built: string): boolean {
+  const [now, then] = [parseApiVersion(server), parseApiVersion(built)];
+  return now !== undefined && then !== undefined && apiVersionServes(now, then);
+}
+
+/** @internal The headers only the library sets: a request whose own headers carry one is
+ *  `invalid`. */
+export const WIRE_HEADERS: readonly string[] = ["wire-version", "wire-passive", "account-expect"];
+
+function refuseWireHeaders(headers: Headers, from: string): void {
+  for (const name of WIRE_HEADERS) {
+    if (headers.has(name)) {
+      throw new TypeError(`${from} may not set ${name}: the library sets it`);
+    }
+  }
+}
+
+/** @internal A copy of the `Headers` a `prepareHeaders` hook gave, or of `headers` when it gave
+ *  none or `null`. Only a result with a callable `then` is copied when it settles; any other,
+ *  another frame's `Headers` included, is copied before this returns, so an object the hook
+ *  hands every request cannot change this one later. */
+export function settledHeaders(
+  result: Headers | undefined | PromiseLike<Headers | undefined>,
+  headers: Headers,
+): Headers | Promise<Headers> {
+  const copy = (h: HeadersInit | null | undefined): Headers => new Headers(h ?? headers);
+  return typeof (result as Partial<PromiseLike<unknown>> | null | undefined)?.then === "function"
+    ? Promise.resolve(result).then(copy)
+    : copy(result as HeadersInit | undefined);
+}
 
 /** @internal `s` as an RFC 9651 String, or `undefined` when it holds a character outside printable ASCII. */
 export function sfString(s: string): string | undefined {
@@ -57,8 +96,8 @@ export function accountHintOf(headers: Headers): string | undefined {
 }
 
 /**
- * @internal Whether an answer is this API's: one well-formed `Wire-Version`, on a write
- * `wireVersion` itself. Each other well-formed version goes to `onWireChanged` once.
+ * @internal Whether an answer is this API's: one well-formed `Wire-Version`, on a write one that
+ * serves `wireVersion`. Each version that does not goes to `onWireChanged` once.
  */
 export function fromApi(
   headers: Headers,
@@ -68,12 +107,15 @@ export function fromApi(
   onWireChanged: ((wireVersion: string) => void) | undefined,
 ): boolean {
   const version = headers.get("Wire-Version");
-  const wellFormed = version !== null && WIRE_VERSION.test(version);
-  if (wellFormed && version !== wireVersion && !announced.has(version)) {
+  if (!isWireVersion(version)) {
+    return false;
+  }
+  const served = serves(version, wireVersion);
+  if (!served && !announced.has(version)) {
     announced.add(version);
     callHook("onWireChanged", onWireChanged, version);
   }
-  return wellFormed && (!write || version === wireVersion);
+  return !write || served;
 }
 
 /** @internal Call an app's hook, reporting a throw with `console.error` so it cannot change the result. */
@@ -97,13 +139,16 @@ export function ownField<O extends object, K extends keyof O & string>(
 }
 
 /** Extract a human-readable message from an unknown thrown value without
- *  risking a `[object Object]` stringification. */
-function errMsg(e: unknown): string {
-  if (e instanceof Error || e instanceof DOMException) {
-    return e.message;
-  }
-  if (typeof e === "string") {
-    return e;
+ *  risking a `[object Object]` stringification.
+ *  @internal */
+export function errMsg(e: unknown): string {
+  try {
+    const said: unknown = e instanceof Error || e instanceof DOMException ? e.message : e;
+    if (typeof said === "string" && said !== "") {
+      return said;
+    }
+  } catch {
+    // A message getter that throws says nothing.
   }
   return "unknown error";
 }
@@ -204,12 +249,16 @@ export function joinUrl(baseUrl: string | undefined, path: string): string {
   return `${base}${safeSuffix(path)}`;
 }
 
+/** Whether `v` is a Headers, another frame's included. */
+const isHeaders = (v: object): v is Headers =>
+  v instanceof Headers || Object.prototype.toString.call(v) === "[object Headers]";
+
 /** Merge caller-supplied headers (object or Headers) into the target. */
 function mergeHeaders(target: Headers, source: Record<string, string> | Headers | undefined): void {
   if (source === undefined) {
     return;
   }
-  if (source instanceof Headers) {
+  if (isHeaders(source)) {
     source.forEach((value, key) => {
       target.set(key, value);
     });
@@ -557,6 +606,10 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
       if (keepalive !== undefined && keepalive !== true) {
         throw new TypeError("keepalive must be true");
       }
+      const passive: unknown = ownField(opts, "passive");
+      if (passive !== undefined && (passive !== true || write)) {
+        throw new TypeError("passive must be true, on a GET or HEAD request");
+      }
       if (rawBody !== undefined && body != null) {
         throw new TypeError("body and rawBody are mutually exclusive");
       }
@@ -580,6 +633,7 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
         headers.set("Content-Type", JSON_CT);
       }
       mergeHeaders(headers, optHeaders);
+      refuseWireHeaders(headers, "headers");
       const sent = rawBody ?? encoded;
       // Before the hook, so a refused body calls no hook and the hook sees the inferred type.
       if (keepalive === true && write && sent !== undefined) {
@@ -602,17 +656,20 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
 
       let effectiveHeaders = headers;
       if (cfg.prepareHeaders !== undefined) {
-        const prepared = await cfg.prepareHeaders(headers);
-        if (prepared !== undefined) {
-          effectiveHeaders = prepared;
-        }
+        // A copy: the headers set below must not reach an object the hook keeps for later calls.
+        const prepared = settledHeaders(cfg.prepareHeaders(headers), headers);
+        // Awaited only for an async hook, so a synchronous one sends in the same turn as no hook.
+        effectiveHeaders = prepared instanceof Headers ? prepared : await prepared;
+        refuseWireHeaders(effectiveHeaders, "prepareHeaders");
       }
-      // Set after the hook: the transport owns both.
       if (write && wireVersion !== undefined) {
         effectiveHeaders.set("Wire-Version", wireVersion);
       }
       if (accountExpect !== undefined) {
         effectiveHeaders.set("Account-Expect", accountExpect);
+      }
+      if (passive === true) {
+        effectiveHeaders.set("Wire-Passive", "?1");
       }
       init.headers = effectiveHeaders;
       if (encoded !== undefined) {
@@ -659,11 +716,7 @@ export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
         !fromApi(res.headers, write, wireVersion, announced, announce)
       ) {
         // A write's wire_mismatch under another version is httpwire's refusal before anything ran.
-        if (
-          write &&
-          statusOf(res) === 409 &&
-          WIRE_VERSION.test(res.headers.get("Wire-Version") ?? "")
-        ) {
+        if (write && statusOf(res) === 409 && isWireVersion(res.headers.get("Wire-Version"))) {
           // Read once; the body is consumed either way, so it is never cancelled after.
           const err = await readErrorResponse(res, cfg.maxResponseBytes, true, winner);
           return err.code === "wire_mismatch" || err.status === 0

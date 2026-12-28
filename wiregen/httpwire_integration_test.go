@@ -75,7 +75,7 @@ fake.refuse(ENDPOINTS["notes.get"], "not_found");
 const show = (r: { ok: boolean; status: number; data?: unknown; code?: string }): string =>
   JSON.stringify({ ok: r.ok, status: r.status, data: r.data, code: r.code });
 const ada = { body: { name: "ada" } };
-console.log(show(await usersRegister(ada, { key: "00000000-0000-4000-8000-000000000001" })));
+console.log(show(await usersRegister(ada)));
 console.log(show(await eventsWait()));
 console.log(show(await notesGet({ id: "n1" })));
 const tryAnswer = (answer: () => void): void => {
@@ -107,7 +107,7 @@ func TestEndpointsFeedTheFakeServer(t *testing.T) {
 }
 
 const fixtureCasesMain = `import { serveTransportCase, TRANSPORT_FIXTURE, type TransportCase } from "@cplieger/httpwire/testing";
-import { clientRequest, useFetch, type ClientResult, type NotModified, type RequestOpts, type StorableSpec } from "./fetch-client.js";
+import { clientRequest, useFetch, useKey, type ClientResult, type NotModified, type RequestOpts, type StorableSpec } from "./fetch-client.js";
 import {
   ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, eventsWaitEndpoint, filesGet, filesGetEndpoint, notesGet, notesGetEndpoint,
   notesSave, notesSaveEndpoint, sessionChangeEndpoint, usersRegister, usersRegisterEndpoint,
@@ -205,6 +205,7 @@ async function project(r: Result): Promise<Record<string, unknown>> {
   if (r.failure === "refused") o["code"] = r.code;
   if ("retryAfterMs" in r && r.retryAfterMs !== undefined) o["retryAfterMs"] = r.retryAfterMs;
   if ("sent" in r) o["sent"] = r.sent;
+  o["mayHaveRun"] = r.mayHaveRun;
   return o;
 }
 
@@ -251,10 +252,10 @@ for (const c of TRANSPORT_FIXTURE.cases) {
     onWireChanged: hook("onWireChanged"), onAuthLost: hook("onAuthLost"), authLostCodes: c.opts?.authLostCodes ?? [],
   });
   if (c.opts?.abort === "beforeSend") ctrl.abort();
+  useKey(c.key);
   const opts: RequestOpts = {
     signal: ctrl.signal,
     ...(c.opts?.timeoutMs === undefined ? {} : { timeoutMs: c.opts.timeoutMs }),
-    ...(c.opts?.key === undefined ? {} : { key: c.opts.key }),
     ...(c.opts?.account?.expect === undefined ? {} : { expect: c.opts.account.expect }),
   };
   const g = generated(c.spec);

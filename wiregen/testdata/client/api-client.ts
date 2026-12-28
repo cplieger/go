@@ -38,7 +38,7 @@ export interface EndpointSpec<S extends number = number, M extends HttpMethod = 
   readonly codes: readonly string[];
   readonly noEffect: readonly string[];
   readonly preLookup: readonly string[];
-  readonly replay?: { readonly windowMs: number };
+  readonly replay?: { readonly windowMs: number } | { readonly tag: true; readonly gone?: string };
 }
 
 // A conditional GET's spec, which always carries its validator: only a
@@ -62,6 +62,12 @@ type Unerased<Sp> = "ifNoneMatch" extends keyof Sp ? unknown : { readonly ifNone
 
 export type ClientResult<T, E extends string, S extends number = number> =
   | { readonly ok: true; readonly status: S; readonly data: T; readonly headers: Headers }
+  | ClientFailure<E>;
+
+export type ClientFailure<E extends string> = Failure<E> & { readonly mayHaveRun: boolean };
+
+// What one sending that is no success came back with.
+type Failure<E extends string> =
   | {
       readonly ok: false;
       readonly failure: "http";
@@ -98,12 +104,17 @@ export type Decoder<T> = (v: unknown, status: number) => T;
 export interface RequestOpts {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
-  readonly key?: string;
   readonly expect?: string;
+  /** Never called: this transport sends once, and what is sent again is RESEND_CASES' to hold. */
+  readonly onAgain?: (failure: ClientFailure<string>) => void;
 }
 
-// A Keyed request's key, sent as an sf-string.
-const KEY = /^[A-Za-z0-9_-]{22,255}$/;
+let nextKey: string | undefined;
+
+/** Makes key the one every Keyed request goes with, in place of a random one. */
+export function useKey(key: string | undefined): void {
+  nextKey = key;
+}
 
 // The sf-string of v (RFC 9651 section 3.3.3), undefined when it holds a
 // character outside printable ASCII.
@@ -184,10 +195,9 @@ function acceptOf(answers: Readonly<Record<number, AnswerShape>>): string {
 // What a call sends from the live spec and its options, or undefined for
 // one that is invalid: a method and path off the spec's route, a
 // malformed spec, a header value Headers refuses, a body that does not
-// serialize, a Keyed spec without a well-formed key, a key on any other
-// spec, an expect no sf-string holds.
+// serialize, an expect no sf-string holds.
 function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined): Sent | undefined {
-  if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined) || !onRoute(spec) || malformed(spec)) {
+  if (spec === undefined || !onRoute(spec) || malformed(spec)) {
     return undefined;
   }
   let headers: Headers;
@@ -197,11 +207,8 @@ function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined
     return undefined;
   }
   headers.set("Accept", acceptOf(spec.answers));
-  if (opts?.key !== undefined) {
-    if (!KEY.test(opts.key)) {
-      return undefined;
-    }
-    headers.set("Idempotency-Key", `"${opts.key}"`);
+  if (spec.replay !== undefined && "windowMs" in spec.replay) {
+    headers.set("Idempotency-Key", `"${nextKey ?? globalThis.crypto.randomUUID()}"`);
   }
   if (opts?.expect !== undefined) {
     const expect = sfString(opts.expect);
@@ -238,6 +245,11 @@ export interface NotModified {
   readonly notModified: true;
   readonly headers: Headers;
 }
+
+type Answered<T, E extends string> =
+  | { readonly ok: true; readonly status: number; readonly data: T; readonly headers: Headers }
+  | NotModified
+  | Failure<E>;
 
 export interface Answer {
   readonly status: number;
@@ -305,8 +317,25 @@ export function clientRequest<T, E extends string>(
 ): Promise<ClientResult<T, E> | NotModified> {
   const req = requestOf(spec, opts);
   if (spec === undefined || req === undefined) {
-    return Promise.resolve({ ok: false, failure: "invalid", status: 0 });
+    return Promise.resolve(failed({ ok: false, failure: "invalid", status: 0 }, false));
   }
+  return answered<T, E>(spec, req, decode, opts).then((r) => (r.ok ? r : failed(r, !isRead(req.method))));
+}
+
+// Whether a write that failed with f may have run: only an unsent one, and
+// one refused with a code that ran nothing, surely did not.
+function failed<E extends string>(f: Failure<E>, write: boolean): ClientFailure<E> {
+  const nothing =
+    f.failure === "invalid" || ("sent" in f && !f.sent) || (f.failure === "http" && f.noEffect && f.code !== "idempotency_in_flight");
+  return { ...f, mayHaveRun: write && !nothing };
+}
+
+function answered<T, E extends string>(
+  spec: StorableSpec,
+  req: Sent,
+  decode: Decoder<T>,
+  opts: RequestOpts | undefined,
+): Promise<Answered<T, E>> {
   // The version a request is sent under judges its answer, whatever the
   // caller edits the spec to while it is out.
   const sentWire = spec.wire;
@@ -403,7 +432,7 @@ function refusal<E extends string>(
   headers: Headers,
   envelope: ErrorEnvelope,
   header: number | undefined,
-): ClientResult<never, E> {
+): Failure<E> {
   const code = envelope.code;
   const ms = envelope.retry_after_ms ?? header;
   const after = ms === undefined ? {} : { retryAfterMs: ms };
