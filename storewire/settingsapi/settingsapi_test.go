@@ -1,0 +1,825 @@
+package settingsapi_test
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/httpwiretest"
+	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire/settingsapi"
+)
+
+type (
+	text string
+	port int
+	mail struct {
+		Host    text          `json:"host"`
+		User    text          `json:"user"`
+		Headers map[text]text `json:"headers"`
+		Port    port          `json:"port"`
+	}
+	mailSecrets struct {
+		Password httpwire.Secret `json:"password,omitzero"`
+	}
+	site struct {
+		Address text `json:"address"`
+	}
+	scan struct {
+		Report bool `json:"report"`
+		Hours  port `json:"hours"`
+	}
+	everything struct {
+		Mail settingsapi.View[mail] `json:"mail"`
+		Site settingsapi.View[site] `json:"site"`
+		Scan settingsapi.View[scan] `json:"scan"`
+	}
+)
+
+func (text) Bytes() (lo, hi int)   { return 0, 64 }
+func (port) Range() (lo, hi int64) { return 1, 65535 }
+
+const hint = "AAAAAAAAAAAAAAAAAAAAAA"
+
+// app is an app with three sections: one with a secret, one that belongs to the
+// installation, and one whose rule reads the first.
+type app struct {
+	set    *sqlitestore.Set
+	api    *httpwire.API
+	mail   *settings.Section[mail]
+	log    bytes.Buffer
+	config func() sqlitestore.Config
+	serve  func(testing.TB)
+	// lacks is a right that the caller does not have.
+	lacks string
+	// saved are the calls of Saved.
+	saved []string
+}
+
+func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) httpwire.Admission {
+	p := httpwire.SessionPrincipal("s:"+cmp.Or(r.Header.Get("Sid"), "1"), hint, nil)
+	if access.Scope == a.lacks {
+		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
+	}
+	return httpwire.Admitted(r.Context(), p, "session")
+}
+
+func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
+
+func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
+	t.Helper()
+	return appIn(t, filepath.Join(t.TempDir(), "live"), sqlitestore.Create, edit...)
+}
+
+func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), edit ...func(*settingsapi.Set)) *app {
+	t.Helper()
+	a := &app{lacks: "nothing"}
+	seal := sealed.New([32]byte{1}) // the same after a restart
+	a.mail = &settings.Section[mail]{
+		Name: "mail", Default: func() mail { return mail{Port: 25} },
+		Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port", "user"}}},
+		Check: func(f settings.Findings, m mail) {
+			if m.User == "root" {
+				f.Refuse("user", "mail_no_root", "user")
+			}
+		},
+	}
+	siteSection := &settings.Section[site]{Name: "site", Local: true}
+	scanSection := &settings.Section[scan]{Name: "scan", Default: func() scan { return scan{Hours: 24} }}
+	sections, err := settings.New("test", seal, a.mail, siteSection, scanSection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: "create table hosts(name text primary key) strict"}}}
+	set := settingsapi.Set{
+		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
+		Read: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "read"},
+		Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "settings"},
+		Who:  func(context.Context) string { return "ada" },
+		May:  func(_ context.Context, right string) bool { return right != a.lacks },
+		Tables: []settingsapi.Table{{Name: "hosts", Take: func(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]any) error {
+			for _, r := range rows {
+				if _, err := tx.ExecContext(ctx, "insert into hosts values(?) on conflict do nothing", r["name"]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}},
+		Rows: []settingsapi.Row{
+			&settingsapi.Section[mail, mailSecrets]{
+				Section: a.mail, Title: "Mail", SaveRight: "connections",
+				Codes: []errcode.Code{"mail_no_root", "mail_no_password", "mail_unknown_host"}, Warns: []errcode.Code{"mail_in_the_open"},
+				Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, m mail) error {
+					if m.User != "" && f.Secret("password") == settings.NotSet {
+						f.RefuseSecret("password", "mail_no_password", "user")
+					}
+					if m.Port == 25 {
+						f.Warn("mail_in_the_open")
+					}
+					if m.Host == "nowhere" {
+						return &httpwire.Error{Code: "mail_unknown_host", Message: "no such host"}
+					}
+					return nil
+				},
+				Saved: func(ctx context.Context, tx *sqlitestore.Tx, st settings.Stored[mail]) error {
+					a.saved = append(a.saved, strings.Join(st.Changed, " "))
+					_, err := tx.ExecContext(ctx, "insert into hosts values(?) on conflict do nothing", string(st.Value.Host))
+					return err
+				},
+			},
+			&settingsapi.Section[site, settingsapi.NoSecrets]{Section: siteSection},
+			&settingsapi.Section[scan, settingsapi.NoSecrets]{
+				Section: scanSection, Codes: []errcode.Code{"scan_no_mail"},
+				Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, _ *scan, s scan) error {
+					m, err := a.mail.Get(ctx, q)
+					if s.Report && (m.Value.Host == "" || m.Value.Port == 25) {
+						f.Refuse("report", "scan_no_mail", "report")
+					}
+					return err
+				},
+			},
+			settingsapi.All[everything]{},
+		},
+	}
+	for _, e := range edit {
+		e(&set)
+	}
+	a.config = func() sqlitestore.Config {
+		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), notes}}}}
+	}
+	if a.set, err = open(t.Context(), a.config()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.set.Close(context.Background()) })
+	adapter, err := settingsapi.Adapter(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := httpwire.Spec{Status: http.StatusUnprocessableEntity, Remediation: "Change it.", NoEffect: true}
+	catalog, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
+		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Ask.", NoEffect: true, PreLookup: true},
+		"mail_no_root":   own, "mail_no_password": own, "mail_unknown_host": own, "mail_in_the_open": own, "scan_no_mail": own,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := &httpwire.Table{
+		Prefix: "/api", Catalog: catalog, Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
+		Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: rowNames(adapter)}},
+	}
+	a.serve = func(t testing.TB) {
+		t.Helper()
+		a.start(t, table, seal)
+	}
+	a.serve(t)
+	return a
+}
+
+// start serves the app, as it does when its program starts.
+func (a *app) start(t testing.TB, table *httpwire.Table, seal *sealed.Sealer) {
+	t.Helper()
+	keys, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.api, err = httpwire.New(table, nil, httpwire.WithKeyRate(keys), httpwire.WithLogger(slog.New(slog.NewTextHandler(&a.log, nil))), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(a),
+		httpwire.WithSealer(seal), httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:1" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// again closes the file and opens it, as a restart does.
+func (a *app) again(t testing.TB) {
+	t.Helper()
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	set, err := sqlitestore.Open(context.Background(), a.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.set = set
+	a.serve(t)
+}
+
+func rowNames(a *httpwire.Adapter) (all []string) {
+	for i := range a.Endpoints {
+		all = append(all, a.Endpoints[i].Name)
+	}
+	return all
+}
+
+type answer struct {
+	header http.Header
+	body   string
+	code   errcode.Code
+	fields map[string]errcode.Code
+	status int
+}
+
+func (*app) request(t testing.TB, method, path, tag, body string) *http.Request {
+	t.Helper()
+	ctx := httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true})
+	r := httptest.NewRequestWithContext(ctx, method, "/api/settings/"+path, strings.NewReader(body))
+	if method != http.MethodGet {
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Wire-Version", "1.0")
+		r.Header.Set("Account-Expect", `"`+hint+`"`)
+	}
+	if tag != "" {
+		r.Header.Set("If-Match", `"`+tag+`"`)
+	}
+	return r
+}
+
+// call sends one request, with If-Match where tag is given.
+func (a *app) call(t testing.TB, method, path, tag, body string) answer {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	a.api.ServeHTTP(rec, a.request(t, method, path, tag, body))
+	out := answer{status: rec.Code, body: strings.TrimSpace(rec.Body.String()), header: rec.Header(), fields: map[string]errcode.Code{}}
+	var env struct {
+		Code   errcode.Code `json:"code"`
+		Fields []struct {
+			Path string       `json:"path"`
+			Code errcode.Code `json:"code"`
+		} `json:"fields"`
+	}
+	if rec.Code >= http.StatusBadRequest && json.Unmarshal(rec.Body.Bytes(), &env) == nil {
+		out.code = env.Code
+		for _, f := range env.Fields {
+			out.fields[f.Path] = f.Code
+		}
+	}
+	return out
+}
+
+func view[T any](t testing.TB, a answer) settingsapi.View[T] {
+	t.Helper()
+	var v settingsapi.View[T]
+	if a.status != http.StatusOK || json.Unmarshal([]byte(a.body), &v) != nil {
+		t.Fatalf("%d %s, want a section", a.status, a.body)
+	}
+	return v
+}
+
+func TestASectionIsReadAndSaved(t *testing.T) {
+	a := newApp(t)
+	v := view[mail](t, a.call(t, http.MethodGet, "mail", "", ""))
+	if v.Value.Port != 25 || v.Tag == "" || v.Saved != nil || v.Secrets["password"] != "not_set" {
+		t.Errorf("before the first save: %+v", v)
+	}
+	body := `{"value":{"headers":{},"host":"mail.example.org","user":"ada","port":587},"secrets":{"password":"geheim"}}`
+	got := a.call(t, http.MethodPut, "mail", v.Tag, body)
+	w := view[mail](t, got)
+	if w.Value.Host != "mail.example.org" || w.Tag == v.Tag || w.Saved == nil || w.Saved.By != "ada" || w.Secrets["password"] != "usable" || strings.Contains(got.body, "geheim") {
+		t.Errorf("after it: %s", got.body)
+	}
+	if again := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")); !reflect.DeepEqual(again, w) {
+		t.Errorf("the next read answers %+v, the save %+v", again, w)
+	}
+	if want := []string{"host port user secrets.password"}; !slices.Equal(a.saved, want) {
+		t.Errorf("Saved heard %q, want %q", a.saved, want)
+	}
+
+	// A repeat after a lost answer is known, and saves nothing.
+	if r := view[mail](t, a.call(t, http.MethodPut, "mail", v.Tag, body)); r.Tag != w.Tag || len(a.saved) != 1 {
+		t.Errorf("a repeat answers the tag %s and Saved ran %d times, want %s and once", r.Tag, len(a.saved), w.Tag)
+	}
+	if r := a.call(t, http.MethodPut, "mail", v.Tag, `{"value":{"headers":{},"user":"","host":"","port":26}}`); r.code != "stale_version" {
+		t.Errorf("another save under the old tag: %d %s, want stale_version", r.status, r.body)
+	}
+	c := view[mail](t, a.call(t, http.MethodPut, "mail", w.Tag, `{"value":{"headers":{},"user":"","host":"","port":26},"clear":["password"]}`))
+	if c.Secrets["password"] != "not_set" {
+		t.Errorf("a cleared secret is %s", c.Secrets["password"])
+	}
+}
+
+// What a save refuses its check says, by the same path and code.
+func TestTheCheckSaysWhatTheSaveSays(t *testing.T) {
+	for name, tc := range map[string]struct {
+		path, body string
+		want       map[string]errcode.Code
+		code       errcode.Code // of a refusal without a field
+	}{
+		"nothing is wrong":                     {"mail", `{"value":{"headers":{},"user":"","host":"m","port":25}}`, nil, ""},
+		"the section's own check":              {"mail", `{"value":{"headers":{},"host":"","user":"root","port":25},"secrets":{"password":"x"}}`, map[string]errcode.Code{"value.user": "mail_no_root"}, ""},
+		"a secret that is missing":             {"mail", `{"value":{"headers":{},"host":"","user":"ada","port":25}}`, map[string]errcode.Code{"secrets.password": "mail_no_password"}, ""},
+		"a type":                               {"mail", `{"value":{"headers":{},"user":"","host":"","port":0}}`, map[string]errcode.Code{"value.port": "range"}, ""},
+		"a secret among the plain values":      {"mail", `{"value":{"user":"","host":"","port":25,"headers":{"Authorization":"Bearer x"}}}`, map[string]errcode.Code{"value.headers": settings.FieldOpenSecret}, ""},
+		"a name in clear that nobody knows":    {"mail", `{"value":{"headers":{},"user":"","host":"","port":25},"clear":["token"]}`, map[string]errcode.Code{"clear[0]": "unknown"}, ""},
+		"a secret that is sent and cleared":    {"mail", `{"value":{"headers":{},"user":"","host":"","port":25},"secrets":{"password":"x"},"clear":["password"]}`, map[string]errcode.Code{"clear[0]": "duplicate"}, ""},
+		"a rule over another section":          {"scan", `{"value":{"report":true,"hours":1}}`, map[string]errcode.Code{"value.report": "scan_no_mail"}, ""},
+		"an error of the rule":                 {"mail", `{"value":{"headers":{},"user":"","host":"nowhere","port":1}}`, nil, "mail_unknown_host"},
+		"a section with no secrets takes none": {"scan", `{"value":{"report":false,"hours":1},"secrets":{"password":"x"}}`, map[string]errcode.Code{"secrets": "unknown"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t)
+			tag := view[map[string]any](t, a.call(t, http.MethodGet, tc.path, "", "")).Tag
+			check := a.call(t, http.MethodPost, tc.path+"/check", "", tc.body)
+			save := a.call(t, http.MethodPut, tc.path, tag, tc.body)
+			if tc.code != "" {
+				if check.code != tc.code || save.code != tc.code {
+					t.Errorf("the check answers %s and the save %s, want %s", check.body, save.body, tc.code)
+				}
+				return
+			}
+			var said httpwire.Checked
+			if err := json.Unmarshal([]byte(check.body), &said); err != nil || check.status != http.StatusOK {
+				// A member nobody knows refuses the check as it does the save.
+				if check.code != "invalid_body" || !reflect.DeepEqual(check.fields, tc.want) || !reflect.DeepEqual(save.fields, tc.want) {
+					t.Fatalf("the check answers %d %s and the save %v, want %v", check.status, check.body, save.fields, tc.want)
+				}
+				return
+			}
+			fields := map[string]errcode.Code{}
+			for at, f := range said.Fields {
+				fields[at] = f.Code
+			}
+			if !reflect.DeepEqual(fields, orEmpty(tc.want)) || !reflect.DeepEqual(save.fields, orEmpty(tc.want)) {
+				t.Errorf("the check says %v and the save %d %v, want %v", fields, save.status, save.fields, tc.want)
+			}
+			if (save.status == http.StatusOK) != (len(tc.want) == 0) {
+				t.Errorf("the save answers %d %s", save.status, save.body)
+			}
+		})
+	}
+}
+
+func orEmpty(m map[string]errcode.Code) map[string]errcode.Code {
+	if m == nil {
+		return map[string]errcode.Code{}
+	}
+	return m
+}
+
+func TestTheHistoryTheListAndAllOfThem(t *testing.T) {
+	a := newApp(t)
+	tag := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	for _, hours := range []string{"1", "2", "3", "4", "5"} {
+		tag = view[scan](t, a.call(t, http.MethodPut, "scan", tag, `{"value":{"report":false,"hours":`+hours+`}}`)).Tag
+	}
+	list := a.call(t, http.MethodGet, "sections", "", "")
+	if want := `{"name":"scan","title":"scan","invalid":false,"secret_missing":false,"offered":false}`; list.status != http.StatusOK || !strings.Contains(list.body, `"name":"mail","title":"Mail"`) || !strings.Contains(list.body, `"by":"ada"},`+want[1:]) {
+		t.Errorf("the sections: %s", list.body)
+	}
+	type page struct {
+		httpwire.List[settingsapi.Change]
+	}
+	read := func(query string) (p page) {
+		t.Helper()
+		got := a.call(t, http.MethodGet, "changes"+query, "", "")
+		if err := json.Unmarshal([]byte(got.body), &p); err != nil || got.status != http.StatusOK {
+			t.Fatalf("the history: %d %s", got.status, got.body)
+		}
+		return p
+	}
+	first := read("?limit=2")
+	second := read("?limit=2&cursor=" + first.NextCursor)
+	back := read("?limit=2&cursor=" + second.PrevCursor)
+	ids := func(p page) (all []string) {
+		for _, c := range p.Items {
+			all = append(all, c.ID)
+		}
+		return all
+	}
+	if !slices.Equal(ids(first), []string{"5", "4"}) || !slices.Equal(ids(second), []string{"3", "2"}) || !slices.Equal(ids(back), ids(first)) || first.Total != 5 || second.Offset != 2 {
+		t.Errorf("the pages are %v, %v and back %v of %d", ids(first), ids(second), ids(back), first.Total)
+	}
+	if c := first.Items[0]; c.By != "ada" || c.Section != "scan" || !slices.Equal(c.Fields, []string{"hours"}) {
+		t.Errorf("a line is %+v", c)
+	}
+	var all everything
+	if got := a.call(t, http.MethodGet, "all", "", ""); got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &all) != nil || all.Scan.Value.Hours != 5 || all.Mail.Value.Port != 25 || all.Scan.Tag != tag {
+		t.Errorf("all of them: %d %s", got.status, got.body)
+	}
+}
+
+func TestAFileGoesOutAndComesIn(t *testing.T) {
+	a := newApp(t)
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"headers":{},"host":"one.example.org","user":"ada","port":25},"secrets":{"password":"geheim"}}`))
+	tag = view[site](t, a.call(t, http.MethodGet, "site", "", "")).Tag
+	view[site](t, a.call(t, http.MethodPut, "site", tag, `{"value":{"address":"old.example.org"}}`))
+	tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	view[scan](t, a.call(t, http.MethodPut, "scan", tag, `{"value":{"report":false,"hours":3}}`))
+	file := a.call(t, http.MethodGet, "export", "", "")
+	if file.status != http.StatusOK || strings.Contains(file.body, "geheim") || !strings.Contains(file.header.Get("Content-Disposition"), "settings.json") || !strings.Contains(file.body, "one.example.org") {
+		t.Fatalf("the file: %d %v %s", file.status, file.header, file.body)
+	}
+
+	other := newApp(t)
+	got := other.call(t, http.MethodPost, "import", "", file.body)
+	var said settingsapi.Imported
+	if err := json.Unmarshal([]byte(got.body), &said); err != nil || got.status != http.StatusOK {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	if !slices.Equal(said.Sections, []string{"mail", "scan"}) || !slices.Equal(said.Kept, []string{"site"}) || !slices.Equal(said.SecretsMissing, []string{"mail.password"}) || len(other.saved) != 1 || other.saved[0] != "host user secrets.password" {
+		t.Errorf("the import says %s, and Saved ran %d times", got.body, len(other.saved))
+	}
+	if v := view[site](t, other.call(t, http.MethodGet, "site", "", "")); v.Value.Address != "" || v.Offered == nil || v.Offered.Address != "old.example.org" {
+		t.Errorf("what belongs to the installation: %+v", v)
+	}
+	for name, tc := range map[string]struct {
+		from, to string
+		code     errcode.Code
+		field    string
+	}{
+		"the section's own check":  {`"ada"`, `"root"`, "invalid_body", "mail.user"},
+		"an error of its rule":     {"one.example.org", "nowhere", "mail_unknown_host", ""},
+		"a file of another app":    {`"app": "test"`, `"app": "else"`, "settings_file_foreign", ""},
+		"a value outside its type": {`"port": 25`, `"port": 0`, "invalid_body", "mail.port"},
+		"a refusal of a rule":      {`"report": false`, `"report": true`, "invalid_body", "scan.report"},
+		"no file of settings":      {`"settings_file": 1`, `"settings_file": 9`, "settings_file_foreign", ""},
+	} {
+		if !strings.Contains(file.body, tc.from) {
+			t.Fatalf("%s: the file has no %s: %s", name, tc.from, file.body)
+		}
+		got := other.call(t, http.MethodPost, "import", "", strings.Replace(file.body, tc.from, tc.to, 1))
+		if got.code != tc.code || tc.field != "" && got.fields[tc.field] == "" {
+			t.Errorf("%s: %d %s, want %s at %q", name, got.status, got.body, tc.code, tc.field)
+		}
+	}
+}
+
+// Whoever may save the settings, and not the connections, changes nothing of
+// them by a file either.
+func TestAFileAsksForEveryRightInIt(t *testing.T) {
+	a := newApp(t)
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "connections"
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing || !strings.Contains(got.body, "connections") {
+		t.Errorf("the import without a right: %d %s", got.status, got.body)
+	}
+	if got := a.call(t, http.MethodPut, "mail", "x", `{"value":{"headers":{},"user":"","host":"","port":25}}`); got.code != "auth_forbidden" {
+		t.Errorf("the save without its right: %d %s", got.status, got.body)
+	}
+	a = newApp(t, func(s *settingsapi.Set) {
+		s.Rows[0].(*settingsapi.Section[mail, mailSecrets]).ReadRight = "secrets"
+	})
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"headers":{},"user":"","host":"","port":26}}`))
+	a.lacks = "secrets"
+	for _, path := range []string{"export", "all"} {
+		if got := a.call(t, http.MethodGet, path, "", ""); got.code != settingsapi.CodeRightMissing || got.header.Get("Content-Disposition") != "" {
+			t.Errorf("%s without a right: %d %v %s", path, got.status, got.header, got.body)
+		}
+	}
+	for _, path := range []string{"sections", "changes"} {
+		if got := a.call(t, http.MethodGet, path, "", ""); got.status != http.StatusOK || strings.Contains(got.body, "mail") {
+			t.Errorf("%s without a right: %d %s", path, got.status, got.body)
+		}
+	}
+}
+
+// The kit plays the client that got no answer: again at once, after a restart,
+// four times at once, after somebody else's save.
+func TestARepeatedSaveLandsOnce(t *testing.T) {
+	a := newApp(t)
+	first := true
+	const host = `{"value":{"host":"%","user":"","port":26,"headers":{}},"secrets":{"password":"geheim"}}`
+	httpwiretest.Resend(t, &httpwiretest.Rewrite{
+		Start: func() *httpwire.API {
+			if !first {
+				a.again(t)
+			}
+			first = false
+			return a.api
+		},
+		Write:  a.request(t, http.MethodPut, "mail", "", strings.Replace(host, "%", "one", 1)),
+		Change: a.request(t, http.MethodPut, "mail", "", strings.Replace(host, "%", "two", 1)),
+		Reads:  []*http.Request{a.request(t, http.MethodGet, "mail", "", ""), a.request(t, http.MethodGet, "changes", "", "")},
+		Other: func(r *http.Request) *http.Request {
+			r = r.Clone(r.Context())
+			r.Header.Set("Sid", "2")
+			return r
+		},
+	})
+}
+
+// Odd values, each sent to the check and to the save of an app of its own.
+func TestCheckAndSaveAgreeOnOddValues(t *testing.T) {
+	for _, body := range []string{
+		`{}`, `{"value":null}`, `{"value":{}}`, `{"value":[]}`,
+		`{"value":{"host":null,"user":"","port":25,"headers":{}}}`,
+		`{"value":{"host":"","user":"","port":"25","headers":{}}}`,
+		`{"value":{"host":"","user":"","port":25,"headers":null}}`,
+		`{"value":{"host":"","user":"root","port":0,"headers":{}}}`,
+		`{"value":{"host":"","user":"root","port":25,"headers":{"X-App":"a","Authorization":"b"}}}`,
+		`{"value":{"host":"","user":"","port":25,"headers":{"a].b[c":"x","/config":"y"}}}`,
+		`{"value":{"host":"","user":"ada","port":25,"headers":{}},"secrets":{"password":""}}`,
+		`{"value":{"host":"","user":"ada","port":25,"headers":{}},"secrets":{"password":null}}`,
+		`{"value":{"host":"","user":"ada","port":25,"headers":{}},"secrets":{"password":7}}`,
+		`{"value":{"host":"","user":"ada","port":25,"headers":{}},"secrets":{"password":"x"},"clear":[]}`,
+		`{"value":{"host":"","user":"ada","port":25,"headers":{}},"secrets":{"password":"` + strings.Repeat("x", 5000) + `"}}`,
+		`{"value":{"host":"","user":"","port":25,"headers":{}},"clear":["password","password"]}`,
+		`{"value":{"host":"","user":"","port":25,"headers":{}},"clear":[""]}`,
+		`{"value":{"host":"","user":"","port":25,"headers":{}},"other":1}`,
+	} {
+		t.Run(body[:min(len(body), 90)], func(t *testing.T) {
+			a := newApp(t)
+			tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+			httpwiretest.Check(t, a.api, a.request(t, http.MethodPut, "mail", tag, body))
+		})
+	}
+}
+
+// What was wrong before an update keeps nobody from saving something else, in
+// the check as in the save, and a person reads it in the section.
+func TestAStricterVersionLetsTheRestBeSaved(t *testing.T) {
+	strict := false
+	a := newApp(t, func(s *settingsapi.Set) {
+		row, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+		row.Rule = func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, was *mail, m mail) error {
+			if strict && m.Host == "old" {
+				f.Refuse("host", "mail_unknown_host", "host")
+			}
+			if was != nil && was.Host == "old" && m.Host == "" {
+				f.Refuse("host", "mail_no_root", "host")
+			}
+			return nil
+		}
+	})
+	body := func(host, port string) string {
+		return `{"value":{"host":"` + host + `","user":"","port":` + port + `,"headers":{}}}`
+	}
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	tag = view[mail](t, a.call(t, http.MethodPut, "mail", tag, body("old", "26"))).Tag
+	strict = true
+	if got := a.call(t, http.MethodPost, "mail/check", "", body("old", "27")); got.body != `{"fields":{},"warnings":[{"code":"mail_unknown_host","field":"value.host"}]}` {
+		t.Errorf("the check of another field answers %s, want a warning", got.body)
+	}
+	tag = view[mail](t, a.call(t, http.MethodPut, "mail", tag, body("old", "27"))).Tag
+	if got := a.call(t, http.MethodPut, "mail", tag, body("", "27")); got.fields["value.host"] != "mail_no_root" {
+		t.Errorf("a rule that compares with before: %d %s", got.status, got.body)
+	}
+}
+
+func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
+	section := func(name string) *settings.Section[scan] { return &settings.Section[scan]{Name: name} }
+	type wrong struct {
+		Token httpwire.Secret `json:"token,omitzero"`
+	}
+	type plain struct {
+		Token string `json:"token"`
+	}
+	for want, edit := range map[string]func(*settingsapi.Set){
+		"it needs a Name, Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
+		"the section \"extra\" has no row":        func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
+		"the row \"mail\" has no section":         func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
+		"cannot be named \"import\"": func(s *settingsapi.Set) {
+			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("import")})
+		},
+		"names no section of the store": func(s *settingsapi.Set) { s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{}) },
+		"has the secrets [\"token\"]": func(s *settingsapi.Set) {
+			s.Rows = append(s.Rows, &settingsapi.Section[scan, wrong]{Section: section("more")})
+		},
+		"plain.Token is no httpwire.Secret": func(s *settingsapi.Set) {
+			s.Rows = append(s.Rows, &settingsapi.Section[scan, plain]{Section: section("more")})
+		},
+		"so the set needs May": func(s *settingsapi.Set) { s.May = nil },
+		"everything lacks the section \"more\"": func(s *settingsapi.Set) {
+			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("more")})
+		},
+		"is no View of a section of that name": func(s *settingsapi.Set) {
+			s.Rows = append(s.Rows, settingsapi.All[struct {
+				Mail settingsapi.View[scan] `json:"mail"`
+			}]{})
+		},
+		"the table \"hosts\"": func(s *settingsapi.Set) { s.Save.Scope = ""; s.Tables[0].SaveRight = "connections" },
+	} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Rows, set.Tables = slices.Clone(set.Rows), slices.Clone(set.Tables)
+		edit(&set)
+		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Adapter = %v, want %q", err, want)
+		}
+	}
+	if _, err := settingsapi.Adapter(); err == nil {
+		t.Error("Adapter takes no set at all")
+	}
+}
+
+// A history that lost its oldest lines while somebody paged through it answers
+// an empty page with a way back.
+func TestAHistoryThatLostLinesWhileSomebodyPages(t *testing.T) {
+	a := newApp(t)
+	tag := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	for i := range 6 {
+		tag = view[scan](t, a.call(t, http.MethodPut, "scan", tag, `{"value":{"report":false,"hours":`+strconv.Itoa(i+1)+`}}`)).Tag
+	}
+	page := func(query string) (p httpwire.List[settingsapi.Change]) {
+		t.Helper()
+		got := a.call(t, http.MethodGet, "changes"+query, "", "")
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &p) != nil {
+			t.Fatalf("%d %s", got.status, got.body)
+		}
+		return p
+	}
+	next := page("?limit=4").NextCursor
+	db, err := a.set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "delete from settings_changes where id < 4")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	empty := page("?limit=4&cursor=" + next)
+	if len(empty.Items) != 0 || empty.PrevCursor == "" || empty.NextCursor != "" {
+		t.Fatalf("after the lines went: %+v", empty)
+	}
+	if back := page("?limit=4&cursor=" + empty.PrevCursor); len(back.Items) == 0 || back.Items[len(back.Items)-1].ID != "4" {
+		t.Errorf("the way back: %+v", back)
+	}
+}
+
+// No answer, no line of the log, no history and no file has a secret in it.
+func TestASecretIsNowhere(t *testing.T) {
+	a := newApp(t)
+	const planted = "correct-horse-battery"
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	body := `{"value":{"host":"one","user":"ada","port":26,"headers":{}},"secrets":{"password":"` + planted + `"}}`
+	var said []string
+	for _, c := range []struct {
+		method, path, tag, body string
+		status                  int
+	}{
+		{http.MethodPost, "mail/check", "", body, http.StatusOK},
+		{http.MethodPut, "mail", tag, body, http.StatusOK},
+		{http.MethodPut, "mail", "old", body, http.StatusPreconditionFailed},
+		{http.MethodPut, "mail", tag, strings.Replace(body, "26", "0", 1), http.StatusBadRequest},
+		{http.MethodPost, "mail/check", "", strings.Replace(body, `"ada"`, `"root"`, 1), http.StatusOK},
+		{http.MethodGet, "mail", "", "", http.StatusOK},
+		{http.MethodGet, "sections", "", "", http.StatusOK},
+		{http.MethodGet, "changes", "", "", http.StatusOK},
+		{http.MethodGet, "export", "", "", http.StatusOK},
+		{http.MethodGet, "all", "", "", http.StatusOK},
+	} {
+		got := a.call(t, c.method, c.path, c.tag, c.body)
+		if got.status != c.status {
+			t.Fatalf("%s %s: %d %s, want %d", c.method, c.path, got.status, got.body, c.status)
+		}
+		said = append(said, got.body)
+	}
+	said = append(said, a.log.String())
+	for _, s := range said {
+		if strings.Contains(s, planted) {
+			t.Errorf("the secret stands in %s", s)
+		}
+	}
+}
+
+// The kit serves each row and holds its answers to what the table declares.
+func TestTheCallsKeepTheirContract(t *testing.T) {
+	a := newApp(t)
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	good := `{"value":{"host":"one","user":"ada","port":26,"headers":{}},"secrets":{"password":"x"}}`
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, good))
+	tag = view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	httpwiretest.Contract(t, a.api, []httpwiretest.Case{
+		{Row: "settings.mail.get", Request: a.request(t, http.MethodGet, "mail", "", "")},
+		{Row: "settings.mail.save", Request: a.request(t, http.MethodPut, "mail", tag, good)},
+		{Row: "settings.mail.save", Request: a.request(t, http.MethodPut, "mail", "old", good)},
+		{Row: "settings.mail.save.check", Request: a.request(t, http.MethodPost, "mail/check", "", good)},
+		{Row: "settings.site.get", Request: a.request(t, http.MethodGet, "site", "", "")},
+		{Row: "settings.scan.save.check", Request: a.request(t, http.MethodPost, "scan/check", "", `{}`)},
+		{Row: "settings.sections", Request: a.request(t, http.MethodGet, "sections", "", "")},
+		{Row: "settings.changes", Request: a.request(t, http.MethodGet, "changes", "", "")},
+		{Row: "settings.export", Request: a.request(t, http.MethodGet, "export", "", "")},
+		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", file)},
+		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", "{}")},
+		{Row: "settings.all", Request: a.request(t, http.MethodGet, "all", "", "")},
+	})
+}
+
+// A section can be a map of things by name. What was wrong with one of them
+// before keeps nobody from saving another.
+func TestASectionThatIsAMap(t *testing.T) {
+	for name, strict := range map[string]bool{"before the update": false, "after it": true} {
+		t.Run(name, func(t *testing.T) {
+			kinds := &settings.Section[map[text]scan]{Name: "kinds", Default: func() map[text]scan { return map[text]scan{} }}
+			on := false
+			a := newApp(t, func(s *settingsapi.Set) {
+				var err error
+				if s.Settings, err = settings.New("test", nil, kinds); err != nil {
+					t.Fatal(err)
+				}
+				s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[text]scan, settingsapi.NoSecrets]{
+					Section: kinds, Codes: []errcode.Code{"scan_no_mail"},
+					Rule: func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *map[text]scan, now map[text]scan) error {
+						for name, k := range now {
+							if on && k.Hours > 100 {
+								f.Refuse("["+string(name)+"].hours", "scan_no_mail", "["+string(name)+"].hours")
+							}
+						}
+						return nil
+					},
+				}}
+			})
+			tag := view[map[text]scan](t, a.call(t, http.MethodGet, "kinds", "", "")).Tag
+			tag = view[map[text]scan](t, a.call(t, http.MethodPut, "kinds", tag, `{"value":{"big":{"report":false,"hours":200},"small":{"report":false,"hours":1}}}`)).Tag
+			on = strict
+			other := view[map[text]scan](t, a.call(t, http.MethodPut, "kinds", tag, `{"value":{"big":{"report":false,"hours":200},"small":{"report":false,"hours":2}}}`))
+			got := a.call(t, http.MethodPut, "kinds", other.Tag, `{"value":{"big":{"report":false,"hours":300},"small":{"report":false,"hours":2}}}`)
+			if want := map[bool]errcode.Code{true: "scan_no_mail"}[strict]; got.fields["value"] != want {
+				t.Errorf("%d %s, want %q at value", got.status, got.body, want)
+			}
+		})
+	}
+}
+
+// A form that is only known while the app runs has its fields in a map.
+func TestASectionThatIsAFormOfTheApp(t *testing.T) {
+	form := &settings.Section[map[string]any]{
+		Name: "forge", Default: func() map[string]any { return map[string]any{} },
+		Check: func(f settings.Findings, v map[string]any) {
+			if v["host"] == "nowhere" {
+				f.Refuse("host", "scan_no_mail", "host")
+			}
+		},
+	}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, form); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]any, settingsapi.NoSecrets]{Section: form, Codes: []errcode.Code{"scan_no_mail"}}}
+	})
+	tag := view[map[string]any](t, a.call(t, http.MethodGet, "forge", "", "")).Tag
+	if got := a.call(t, http.MethodPut, "forge", tag, `{"value":{"host":"nowhere"}}`); got.fields["value"] != "scan_no_mail" {
+		t.Errorf("%d %s, want scan_no_mail at value", got.status, got.body)
+	}
+	if v := view[map[string]any](t, a.call(t, http.MethodPut, "forge", tag, `{"value":{"host":"here"}}`)); v.Value["host"] != "here" {
+		t.Errorf("saved %+v", v)
+	}
+}
+
+// An import into a new app runs Saved also for a section that is at its
+// defaults, and a rule about a secret holds up no file.
+func TestAnImportSavesWhatFollows(t *testing.T) {
+	a := newApp(t)
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"host":"","user":"","port":25,"headers":{}}}`))
+	other := newApp(t)
+	if got := other.call(t, http.MethodPost, "import", "", a.call(t, http.MethodGet, "export", "", "").body); got.status != http.StatusOK || !slices.Equal(other.saved, []string{""}) {
+		t.Errorf("%d %s, and Saved heard %q, want it once with nothing changed", got.status, got.body, other.saved)
+	}
+
+	strict := newApp(t, func(s *settingsapi.Set) {
+		row, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+		row.Rule = func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, m mail) error {
+			if m.User != "" && f.Secret("password") != settings.Usable {
+				f.RefuseSecret("password", "mail_no_password", "user")
+			}
+			return nil
+		}
+	})
+	tag = view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"host":"one","user":"ada","port":26,"headers":{}},"secrets":{"password":"x"}}`))
+	got := strict.call(t, http.MethodPost, "import", "", a.call(t, http.MethodGet, "export", "", "").body)
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"secrets_missing":["mail.password"]`) {
+		t.Errorf("%d %s, want the file taken and the password asked for", got.status, got.body)
+	}
+	v := view[mail](t, strict.call(t, http.MethodGet, "mail", "", ""))
+	if got := strict.call(t, http.MethodPut, "mail", v.Tag, `{"value":{"host":"one","user":"ada","port":27,"headers":{}}}`); got.status != http.StatusOK {
+		t.Errorf("another field beside a password that is still to be typed: %d %s", got.status, got.body)
+	}
+}
+
+// A section with calls of the app's own has none here, and a file brings it in
+// under its right and its rule all the same.
+func TestASectionWithCallsOfTheAppsOwn(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		row, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+		row.OwnCalls = true
+	})
+	if got := a.call(t, http.MethodGet, "mail", "", ""); got.status != http.StatusNotFound {
+		t.Errorf("settings.mail.get: %d %s, want no such call", got.status, got.body)
+	}
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "connections"
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("the import without the section's right: %d %s", got.status, got.body)
+	}
+}
