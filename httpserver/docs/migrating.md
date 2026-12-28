@@ -4,11 +4,11 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 ## A WebSocket has to prove where it comes from
 
-`CrossOrigin`, and with it the gates, look at a request that opens a WebSocket as at a write. A page on another site could open one to your app, and the browser sent the cookie along.
+`CrossOrigin`, and with it the gates, look at a request that opens a WebSocket as at a write. A page on another site could open one to your app, the browser sent the cookie along, and the page could read what came back. So a WebSocket that names its page in `Origin` is checked without a cookie too, and by a gate whose `CredentialNames` are empty.
 
 1. If your app has no gate, put the route that opens the WebSocket inside `CrossOrigin`. It is a `GET`, so it may stand outside today. A gate looks at every route by itself.
-2. Let each proxy in front of your app pass `Host` on as the browser sent it, with its port. In nginx that is `proxy_set_header Host $http_host;`, since `$host` leaves the port out. If a proxy cannot do that, list the address people type: in `Origins`, or with a gate in its `Authorities`.
-3. Let a program that opens a WebSocket with a cookie send your app's address in `Origin`, or `Authorization: Bearer` in place of the cookie. With `EveryWrite` a program without a cookie needs one of the two as well.
+2. Let each proxy in front of your app pass `Host` on as the browser sent it, with its port. In nginx that is `proxy_set_header Host $http_host;`, since `$host` leaves the port out. If a proxy cannot do that, list the address people type: in `Origins`, or with a gate in its `Authorities`. The name the proxy sends in `Host` has to pass your Host check as before.
+3. Let a program that opens a WebSocket with a cookie send your app's address in `Origin`, or `Authorization: Bearer` in place of the cookie. With `EveryWrite` a program without a cookie needs one of the two as well. If a program names an `Origin`, let it be your app's address.
 4. A check of the `Origin` that your WebSocket library makes can stay. It is no longer the only one.
 
 `ResolveClient` also reads `X-Forwarded-Proto: wss` from a trusted proxy as HTTPS. Traefik sends it for a WebSocket.

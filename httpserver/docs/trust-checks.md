@@ -127,7 +127,7 @@ Brackets around an IPv4 address, a zone outside brackets, a bad port and an IPv4
 
 ## Cross-origin writes
 
-`CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write, or with `EveryWrite` any write, that does not prove it came from your app's own origin. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
+`CrossOrigin(next, errs, cfg)` serves `next` and refuses a cookie-authenticated write, or with `EveryWrite` any write, that does not prove it came from your app's own origin. It looks at a request that opens a WebSocket in the same way. A refused request gets 403 with the code `cross_origin_refused` through `errs`, nil being `WriteError`.
 
 On the [two-port listener](listener.md) the gates mount it for you, from the authority list and `GateConfig.CredentialNames`, so an app there calls it on no product port. The rest of this section describes the check they mount.
 
@@ -138,7 +138,7 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 })
 ```
 
-It checks a request only when both of these hold:
+It checks a WebSocket that names an `Origin`, as every browser does. A browser lets the page read what comes over a WebSocket, so an app without a sign-in needs this too. It checks any other request, a WebSocket without an `Origin` included, only when both of these hold:
 
 - its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`, or it opens a WebSocket, which it says with `Upgrade: websocket`
 - `EveryWrite` is true, or it carries a cookie that `CredentialCookies` names. The name matches in any ASCII case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
@@ -159,7 +159,7 @@ A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback add
 
 `Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostSetting` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address or `localhost` and the policy was built with `WithDirectHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
 
-With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
+With `EveryWrite` false, a write with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 
 Set `EveryWrite` when a browser can prove who it is without a cookie. A browser sends HTTP Basic credentials it has cached, and a TLS client certificate, on a request that another site's page starts. A server that trusts its network, such as one bound only to the LAN, is reached from any page the browser on that network loads. With `EveryWrite` true, every write must prove its origin as above, cookie or not, so a script or command-line client that writes to the app sends a bearer key, or an `Origin` that passes. `CredentialCookies` may then be empty, and no request is matched against it. An app served over plain HTTP on a LAN sets `EveryWrite` and passes its host allowlist as `Hosts`, or lists in `Origins` every address the browser uses for it:
 

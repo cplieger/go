@@ -250,7 +250,10 @@ func TestCrossOriginChecksAWebSocket(t *testing.T) {
 		"Firefox, another port":              {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com:8443", "Sec-Fetch-Site", "same-site"}, false},
 		"a program with the cookie":          {sessionConfig("https://example.com"), []string{"Cookie", "session=s"}, false},
 		"a program with a key":               {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Authorization", "Bearer k"}, true},
-		"no cookie":                          {sessionConfig("https://example.com"), []string{"Origin", "https://evil.example"}, true},
+		"another site, no cookie":            {sessionConfig("https://example.com"), []string{"Origin", "https://evil.example"}, false},
+		"the app's page, no cookie":          {sessionConfig("https://example.com"), []string{"Origin", "https://example.com"}, true},
+		"a program, no cookie":               {sessionConfig("https://example.com"), nil, true},
+		"a listed page, of another site":     {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com", "Sec-Fetch-Site", "cross-site"}, false},
 		"no cookie, and every write counts":  {everyWriteConfig("https://example.com"), []string{"Origin", "https://evil.example"}, false},
 		"the app's page, every write counts": {everyWriteConfig("https://example.com"), []string{"Origin", "https://example.com"}, true},
 	} {
@@ -296,8 +299,7 @@ func TestCrossOriginWebSocketNeedsNoSetting(t *testing.T) {
 }
 
 // Only a WebSocket is looked at so: a program that offers HTTP/2 on a plain read, as curl
-// and Java's client do, goes on to the handler. Every spelling a server takes for a
-// WebSocket counts.
+// and Java's client do, goes on to the handler.
 func TestCrossOriginKnowsAWebSocketFromAnotherProtocol(t *testing.T) {
 	for name, c := range map[string]struct {
 		upgrade []string

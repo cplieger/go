@@ -41,21 +41,22 @@ type CrossOriginConfig struct {
 
 const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 
-// CrossOrigin serves next, refusing a write it checks that does not prove it
-// came from the app's own origin. A write is a request whose method is not GET,
-// HEAD, OPTIONS or TRACE, or that opens a WebSocket: a browser does so from any
-// page, and sends the cookies along. It checks a write that
-// carries one of cfg.CredentialCookies, or every write when cfg.EveryWrite is
-// set. That passes with a bearer
-// credential and neither Sec-Fetch-Site nor Origin, which only a program sends: a
-// page cannot attach one to a request to another site without asking first, and a
-// browser that asks names its Origin. HTTP Basic is no such proof, since a browser
-// sends it again by itself. Else it passes only with Sec-Fetch-Site: same-origin or,
-// with none, one Origin that cfg.Origins or
-// cfg.Hosts admits by scheme, host and port, or for a WebSocket one with the
-// host and port the request was sent to; any other answers
-// cross_origin_refused (403) through errs (nil: WriteError). It panics when
-// cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
+// CrossOrigin serves next, refusing a request it checks that does not prove it
+// comes from the app's own origin. It checks writes, any method but GET, HEAD,
+// OPTIONS and TRACE, and requests that open a WebSocket, which a browser sends from
+// any page with the cookies: those that carry one of cfg.CredentialCookies, or all
+// when cfg.EveryWrite is set. A WebSocket whose page is named in Origin is checked
+// without a cookie too, since that page reads all that comes over it.
+//
+// A checked request passes with a bearer credential and neither Sec-Fetch-Site nor
+// Origin, which only a program sends: a page cannot attach one to a request to
+// another site without asking first, and a browser that asks names its Origin. HTTP
+// Basic is no such proof, since a browser sends it again by itself. Else it passes
+// only with Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins or
+// cfg.Hosts admits by scheme, host and port, or for a WebSocket one with the host and
+// port the request was sent to. Any other answers cross_origin_refused (403) through
+// errs (nil: WriteError). It panics when cfg.CredentialCookies is empty without
+// cfg.EveryWrite, or holds a non-token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
 		panic("httpserver: CrossOrigin needs a credential cookie name or EveryWrite")
@@ -65,17 +66,26 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 			panic("httpserver: CrossOrigin CredentialCookies[" + strconv.Itoa(i) + "] is not an HTTP token")
 		}
 	}
+	return checkOrigin(next, errs, cfg)
+}
+
+// checkOrigin is CrossOrigin, also for a cfg that names no credential: that one checks
+// only the WebSockets a page opens.
+func checkOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
 	if errs == nil {
 		errs = WriteError
 	}
 	names := slices.Clone(cfg.CredentialCookies)
 	origins, hosts, everyWrite := cfg.Origins, cfg.Hosts, cfg.EveryWrite
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if safeMethod(r.Method) && !opensWebSocket(r) || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r, origins, hosts) {
-			next.ServeHTTP(w, r)
+		socket := opensWebSocket(r)
+		checked := (socket || !safeMethod(r.Method)) && (everyWrite || carriesCookie(r.Header.Values("Cookie"), names)) ||
+			socket && len(r.Header.Values("Origin")) > 0
+		if checked && !provesOrigin(r, origins, hosts) {
+			errs(w, r, http.StatusForbidden, codeCrossOriginRefused, "cross-origin request refused")
 			return
 		}
-		errs(w, r, http.StatusForbidden, codeCrossOriginRefused, "cross-origin request refused")
+		next.ServeHTTP(w, r)
 	})
 }
 

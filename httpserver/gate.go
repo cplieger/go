@@ -64,8 +64,8 @@ type gateRequest struct {
 	https bool
 }
 
-// crossOriginCover is what the cross-origin check a request ran through
-// checks: its credential cookies, or every write. The zero value is no check.
+// crossOriginCover is which writes the cross-origin check a request ran through
+// checks: those with its credential cookies, or all. The zero value is none.
 type crossOriginCover struct {
 	cookies    []string
 	everyWrite bool
@@ -134,16 +134,18 @@ func WithTestAuthorityCovering(ctx context.Context, host string, names Credentia
 // cross-origin check over every cookie in names, matched case-insensitively,
 // and, when names.EveryWrite is set, over every write. A gate checks the
 // names its GateConfig.CredentialNames answered for the live Certs
-// generation; a gate whose names have no cookie and no EveryWrite runs no
-// check. Outside a gate it is false; below one, names with no cookie and no
-// EveryWrite are always covered.
+// generation; a gate whose names have no cookie and no EveryWrite checks no
+// write. Every gate checks each WebSocket that names an Origin. Outside a gate
+// it is false; below one, names with no cookie and no EveryWrite are always
+// covered.
 func CrossOriginCovers(r *http.Request, names CredentialNames) bool {
 	v, ok := r.Context().Value(gateKey{}).(*gateRequest)
 	return ok && v.cover.covers(names)
 }
 
-// CountsAsHTTPS reports whether the gate counted the request as HTTPS: one
-// X-Forwarded-Proto: https where a trusted proxy handed it on, else its own TLS.
+// CountsAsHTTPS reports whether the gate counted the request as HTTPS: by
+// ClientResolution.ForwardedHTTPS where a trusted proxy handed it on, else by its
+// own TLS.
 // Outside a gate it is false.
 func CountsAsHTTPS(ctx context.Context) bool {
 	v, ok := ctx.Value(gateKey{}).(*gateRequest)
@@ -254,8 +256,7 @@ func cloneSurfaces(ss []ProtocolSurface) []ProtocolSurface {
 }
 
 // build is the gate's handler for the generation of a: a cross-origin check
-// over gateChain, or gateChain alone when the app names no cookie and no
-// EveryWrite. A name CrossOrigin would panic on is an error naming its
+// over gateChain. A name CrossOrigin would panic on is an error naming its
 // position, never the name.
 func (g *gate) build(a *Authorities) (http.Handler, error) {
 	n := g.names()
@@ -264,12 +265,9 @@ func (g *gate) build(a *Authorities) (http.Handler, error) {
 			return nil, fmt.Errorf("httpserver: %s: CredentialNames().Cookies[%d] is not an HTTP token", g.spec.name, i)
 		}
 	}
-	if len(n.Cookies) == 0 && !n.EveryWrite {
-		return gateChain, nil
-	}
 	cover := crossOriginCover{cookies: slices.Clone(n.Cookies), everyWrite: n.EveryWrite}
 	origins := a.originList()
-	return covering(cover, CrossOrigin(gateChain, g.refuse, CrossOriginConfig{
+	return covering(cover, checkOrigin(gateChain, g.refuse, CrossOriginConfig{
 		Origins:           func() []string { return origins },
 		Hosts:             a.hostPolicy(),
 		CredentialCookies: cover.cookies,

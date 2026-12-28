@@ -72,7 +72,7 @@ Pass an empty string to leave out a header that has a default. The middleware bu
 
 ### HSTS
 
-The `Strict-Transport-Security` header is sent by the [listener's gates](listener.md#the-gates), `HTTPSGate` and `HTTPGate`, from `GateConfig.HSTS`, and by nothing else. They send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto: https`. Any other answer carries none, so a plain request never gets it, and neither does a trusted proxy's request that its client sent in clear. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
+The `Strict-Transport-Security` header is sent by the [listener's gates](listener.md#the-gates), `HTTPSGate` and `HTTPGate`, from `GateConfig.HSTS`, and by nothing else. They send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto` that says `https` or `wss`. Any other answer carries none, so a plain request never gets it, and neither does a trusted proxy's request that its client sent in clear. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
 
 `HSTS` has three named fields: `MaxAge`, `IncludeSubdomains` and `Preload`. `MaxAge` is truncated to whole seconds, and a negative value counts as zero. A gate is not built from a policy whose `MaxAge` is under one year.
 
