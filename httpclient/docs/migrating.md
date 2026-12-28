@@ -4,10 +4,10 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 
 ## httpclient takes no secret out of a text any more
 
-`Secret`, `RedactSecret`, `RedactSecretString` and `RedactTransportError` are gone. [textsafe](https://github.com/cplieger/go/tree/main/textsafe) version 2 cleans a text, caps it and takes your secrets out of it in one step, in every order right.
+`Secret`, `RedactSecret`, `RedactSecretString` and `RedactTransportError` are gone. [textsafe](https://github.com/cplieger/go/tree/main/textsafe) version 2 (`github.com/cplieger/go/textsafe/v2`) cleans a text, caps it and takes your secrets out of it in one step. It finds a secret as it stands and as JSON or a URL writes it, as `RedactSecretString` did.
 
 1. Replace `RedactSecret(err, key)` and `RedactTransportError(err, "", key)` with `LogSafeError(err)`, which they returned.
-2. Replace `RedactTransportError(err, prefix, key)` with `fmt.Errorf("%s: %w", prefix, httpclient.LogSafeError(err))`. If the prefix can hold the key, give it to `textsafe.SanitizeSingleLine(prefix, key)` first.
+2. Replace `RedactTransportError(err, prefix, key)` with `fmt.Errorf("%s: %w", prefix, httpclient.LogSafeError(err))`, where `err` is not nil: the old function gave back nil for nil, `fmt.Errorf` does not. If the prefix can hold the key, give it to `textsafe.SanitizeSingleLine(prefix, key)` first.
 3. Replace `RedactSecretString(text, httpclient.Secret(key))` with the function of textsafe that cleans the text for the place it goes to, such as `textsafe.SanitizeSingleLineBounded(text, 300, key)` for a log line. Delete your second pass after the cleaning and your own cap. Where nothing else may change, use `textsafe.CapBytes(text, limit, key)`.
 4. The mark is `[redacted]` where it was `REDACTED`. If a test, an alert or a log query looks for the old word, change it.
 

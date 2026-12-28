@@ -157,6 +157,30 @@ func FuzzParseRetryAfterResponse(f *testing.F) {
 	})
 }
 
+// No word of an error from outside gets into the text, whatever it says.
+func FuzzLogSafeError(f *testing.F) {
+	f.Add("dial tcp: connection refused")
+	f.Add("https://user:password@host.example/?key=1")
+	f.Add("line\r\nbreak \x1b[31m \xff")
+	f.Fuzz(func(t *testing.T, words string) {
+		const canary = "canary-4f1b"
+		foreign := &testError{msg: words + canary}
+		for name, err := range map[string]error{
+			"alone":          foreign,
+			"wrapped":        &wrapError{msg: words + canary, err: foreign},
+			"in a URL error": &url.Error{Op: "Get", URL: words + canary, Err: foreign},
+		} {
+			got := LogSafeError(err)
+			if got == nil {
+				t.Fatalf("%s: LogSafeError(non-nil error) = nil", name)
+			}
+			if strings.Contains(got.Error(), canary) {
+				t.Fatalf("%s: LogSafeError shows the error's own words: %q", name, got.Error())
+			}
+		}
+	})
+}
+
 func FuzzSafeDouble(f *testing.F) {
 	f.Add(int64(0))
 	f.Add(int64(1))
