@@ -1,0 +1,81 @@
+# The power-cut tests of sqlitestore: every week, by hand, and on a pull request that
+# changes what they judge. They take hours, so they run in parts side by side and
+# `ci / validate` does not wait for them.
+name: Power cuts
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/powercut.yaml
+      - sqlitestore/backup.go
+      - sqlitestore/change.go
+      - sqlitestore/conn.go
+      - sqlitestore/db.go
+      - sqlitestore/folder.go
+      - sqlitestore/set.go
+      - sqlitestore/go.mod
+      - sqlitestore/powercut*_test.go
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: powercut-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  part:
+    strategy:
+      fail-fast: false
+      # The account's runners are shared.
+      max-parallel: 4
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    runs-on: ubuntu-26.04
+    # A hang detector, not a budget: a part takes up to an hour.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: sqlitestore
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: sqlitestore/go.mod
+          cache: false
+
+      - name: Install strace
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends strace
+
+      - name: Cut the power
+        env:
+          GOWORK: "off"
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          go test -count=1 -timeout 110m -v -run '^TestPowerCut' -powercut 8 -powercut-part "$PART" .
+
+  notify:
+    needs: part
+    if: always() && github.event_name != 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    uses: cplieger/ci/.github/workflows/notify-failure.yaml@cc7303044706e6b14e5d46e818b4e8b660a89aca # v3
+    with:
+      workflow: ${{ github.workflow }}
+      run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

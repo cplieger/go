@@ -34,6 +34,7 @@ type FakeSender struct {
 	answers []fakeAnswer
 	sent    []Push
 	keys    []string // the public keys of the senders built, one per key pair
+	sending func()   // what a test does while a push is on its way
 	mu      sync.Mutex
 }
 
@@ -97,12 +98,15 @@ func (s *fakeKeyed) PublicKey() string { return s.public }
 func (s *fakeKeyed) Send(_ context.Context, sub webpush.Subscription, m webpush.Message) (webpush.Result, error) {
 	f := s.f
 	f.mu.Lock()
-	now, lookup := f.now, f.lookup
+	now, lookup, sending := f.now, f.lookup, f.sending
 	a := fakeAnswer{status: http.StatusCreated}
 	if len(f.answers) > 0 {
 		a, f.answers = f.answers[0], f.answers[1:]
 	}
 	f.mu.Unlock()
+	if sending != nil {
+		sending()
+	}
 	p := Push{Endpoint: sub.Endpoint, Topic: m.Topic, Urgency: string(m.Urgency), TTL: m.TTL, size: len(m.Payload)}
 	if now != nil {
 		p.At = now()

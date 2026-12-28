@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // Budget and the Capped pair are sold entirely on a COST property: for a valid-UTF-8
@@ -118,7 +118,7 @@ func TestSanitizeCappedWorkBoundDoesNotScaleWithInput(t *testing.T) {
 		capFirstBytes = append(capFirstBytes, allocBytesPerRun(runs, capFirst))
 		capFirstAllocs = append(capFirstAllocs, testing.AllocsPerRun(runs, capFirst))
 		sanitizeFirstBytes = append(sanitizeFirstBytes, allocBytesPerRun(runs, func() {
-			sinkString, sinkBool = legacyCapped(in, limit, "...", textsafe.SanitizeSingleLine)
+			sinkString, sinkBool = legacyCapped(in, limit, "...", plain(textsafe.SanitizeSingleLine))
 		}))
 	}
 	for i, got := range capFirstBytes {
@@ -261,7 +261,7 @@ func BenchmarkWorkBound(b *testing.B) {
 		call func(string) (string, bool)
 	}{
 		{"sanitize_first", func(s string) (string, bool) {
-			return legacyCapped(s, limit, marker, textsafe.SanitizeSingleLine)
+			return legacyCapped(s, limit, marker, plain(textsafe.SanitizeSingleLine))
 		}},
 		{"cap_first", func(s string) (string, bool) {
 			return textsafe.SanitizeSingleLineCapped(s, limit, marker)

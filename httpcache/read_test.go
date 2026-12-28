@@ -134,6 +134,31 @@ func TestEveryHeaderThatVariesTheAnswerIsKeyed(t *testing.T) {
 	}
 }
 
+// net/http sends no line for a header without a value, and a line for an empty one.
+func TestAHeaderWithoutAValueIsNoEmptyOne(t *testing.T) {
+	s, url := newCacheServer(t, `{"n":1}`)
+	tr := newCacheTransport(t, nil, httpcache.Config{})
+	for i, value := range [][]string{nil, {""}, {"", ""}} {
+		cacheGet(t, tr, http.MethodGet, url, http.Header{"X-Mode": value})
+		if got := s.lastValidator(); got != "" {
+			t.Errorf("read %d, X-Mode %q, carried If-None-Match %q, want none: it is another request", i, value, got)
+		}
+	}
+}
+
+// Without a User-Agent net/http sends its own, and with one that has no value none. An
+// empty credential is a line of its own.
+func TestNoUserAgentIsNotTheDefaultOne(t *testing.T) {
+	s, url := newCacheServer(t, `{"n":1}`)
+	tr := newCacheTransport(t, nil, httpcache.Config{})
+	for i, header := range []http.Header{{}, {"User-Agent": nil}, {"user-agent": {"mine"}}, {"Authorization": {""}}} {
+		cacheGet(t, tr, http.MethodGet, url, header)
+		if got := s.lastValidator(); got != "" {
+			t.Errorf("read %d, %v, carried If-None-Match %q, want none: it is another request", i, header, got)
+		}
+	}
+}
+
 // profile is a second Go type the same body decodes into.
 type profile account
 

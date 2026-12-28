@@ -25,7 +25,8 @@
     "typescript"
   ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sha256": "./src/sha256.ts"
   },
   "files": [
     "src/",
@@ -60,6 +61,6 @@
   },
   "overrides": {
     "qs": "^6.17.2",
-    "minimatch": "^11.0.22"
+    "minimatch": "^11.0.23"
   }
 }

@@ -46,6 +46,7 @@ const (
 	kPermanent             // Permanent's mark
 	kMark                  // MarkTransient's mark
 	kAttempt               // AttemptTimeout's mark
+	kSend                  // the witness's mark
 	kExhausted             // GetBytes's error once its retries ran out
 	kStage                 // *stageError
 	kElapsed               // *elapsedError
@@ -75,6 +76,7 @@ var kinds = map[reflect.Type]kind{
 	reflect.TypeFor[*permanentError]():                   kPermanent,
 	reflect.TypeFor[*transientError]():                   kMark,
 	reflect.TypeFor[*attemptTimeoutError]():              kAttempt,
+	reflect.TypeFor[*sendError]():                        kSend,
 	reflect.TypeFor[*exhaustedError]():                   kExhausted,
 	reflect.TypeFor[*hintedExhaustedError]():             kExhausted,
 	reflect.TypeFor[*stageError]():                       kStage,
@@ -273,7 +275,7 @@ type source struct {
 // stands for no place, so it is read and reduced as itself.
 func sourceOf(err error) *source {
 	switch err.(type) {
-	case *diagError, *permanentError, *transientError, *attemptTimeoutError, *stageError,
+	case *diagError, *permanentError, *transientError, *attemptTimeoutError, *sendError, *stageError,
 		*elapsedError, *exhaustedError, *hintedExhaustedError, *ProxyConnectError:
 	default:
 		return nil
@@ -440,6 +442,15 @@ func (c *capture) sample(s *sample) {
 	}
 }
 
+// kindFinding is what a value's kind alone says.
+var kindFinding = map[kind]finding{
+	kTLS:       foundTLS,
+	kMaxBytes:  foundTooLarge,
+	kTooLarge:  foundTooLarge,
+	kPermanent: foundPermanent,
+	kAttempt:   foundAttempt | foundTimeout,
+}
+
 // ownFacts are the facts a value of a type the read knows states about
 // itself.
 func ownFacts(s *sample) {
@@ -458,6 +469,11 @@ func ownFacts(s *sample) {
 		s.tmo = answer[bool]{v: e.Timeout(), ok: true}
 	case *StatusError:
 		s.local = s.local.join(statusFacts(e))
+	case *sendError:
+		s.local.found |= foundUnsent
+		if e.left {
+			s.local.found = foundLeft
+		}
 	case *hintedExhaustedError:
 		if h := unbox(e.hint); h > 0 {
 			s.local.hint = answer[time.Duration]{v: h, ok: true}
@@ -466,17 +482,8 @@ func ownFacts(s *sample) {
 	if s.tmo.v {
 		s.local.found |= foundTimeout
 	}
-	switch s.kind {
-	case kTLS:
-		s.local.found |= foundTLS
-	case kMaxBytes, kTooLarge:
-		s.local.found |= foundTooLarge
-	case kPermanent:
-		s.local.found |= foundPermanent
-	case kMark:
-		s.local.verdict = answer[bool]{v: true, ok: true}
-	case kAttempt:
-		s.local.found |= foundAttempt | foundTimeout
+	s.local.found |= kindFinding[s.kind]
+	if s.kind == kMark || s.kind == kAttempt {
 		s.local.verdict = answer[bool]{v: true, ok: true}
 	}
 }
@@ -763,13 +770,12 @@ func (c *capture) replayAt(rec *record, p int, shown []bool) result {
 	return c.replay(rec, p, shown)
 }
 
-// over adds the AttemptTimeout mark a door applies as an uncharged place over
-// root, the place it marks.
+// over adds a mark a door applies as an uncharged place over root, the place it
+// marks.
 func (c *capture) over(root *result, mark error) result {
-	i := c.samples.add(sample{v: mark, kind: kAttempt, local: facts{
-		found:   foundAttempt | foundTimeout,
-		verdict: answer[bool]{v: true, ok: true},
-	}})
+	s := sample{v: mark, kind: kinds[reflect.TypeOf(mark)]}
+	ownFacts(&s)
+	i := c.samples.add(s)
 	at := noPlace
 	if c.keep {
 		at = len(c.places)
@@ -830,7 +836,7 @@ func fold(s *sample, b *below) result {
 		r.base, r.tmo = cause, answer[bool]{v: b.child.f.timedOut(), ok: true}
 	case kAttempt:
 		r.f, r.tmo = f.then(b.f), answer[bool]{v: true, ok: true}
-	case kPermanent, kMark, kStage, kElapsed:
+	case kPermanent, kMark, kSend, kStage, kElapsed:
 		r.f, r.tmo = f.then(b.f), answer[bool]{v: b.f.timedOut(), ok: true}
 	case kErrno:
 		r.f, r.tmo = f, s.tmo
@@ -973,7 +979,7 @@ func (v *viewer) of(at, root int, inPCE bool) error {
 			out.cause = boxValue(v.of(k, k, true))
 		}
 		return out
-	case kPermanent, kMark, kAttempt, kStage, kElapsed, kExhausted:
+	case kPermanent, kMark, kAttempt, kSend, kStage, kElapsed, kExhausted:
 		return v.mark(root, pl, s)
 	}
 	return v.foreign(root, pl, s)
@@ -1121,6 +1127,8 @@ func (v *viewer) mark(root int, pl *place, s *sample) error {
 		return &transientError{Err: cause, src: &src}
 	case kAttempt:
 		return &attemptTimeoutError{Err: cause, src: &src}
+	case kSend:
+		return &sendError{Err: cause, src: &src, left: s.local.found&foundLeft != 0}
 	}
 	return &stageError{err: boxValue(cause), stage: s.label, src: &src}
 }

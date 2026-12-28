@@ -1,0 +1,472 @@
+package sqlitestore
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cplieger/go/filesafe"
+)
+
+// Config names the files of an app and what is in them.
+type Config struct {
+	// Dir is the folder of the live files, absolute, and holds nothing else. A
+	// backup tool leaves it out.
+	Dir string
+	// Version is the app's own, named when a file is refused.
+	Version string
+	// Files are changed together or not at all by an update.
+	Files []File
+	// KeepOld is how long the files stay that an update, a restore, [Back] or a reset
+	// has replaced, with everything that was deleted since. They go at the first start
+	// or change after that. Those of an older update go before when the room is
+	// needed. The zero value is 30 days.
+	KeepOld time.Duration
+	// Logger takes warnings and the steps of an update. Nil is what slog.Default()
+	// is at that moment.
+	Logger *slog.Logger
+}
+
+func (c *Config) log() *slog.Logger { return cmp.Or(c.Logger, slog.Default()) }
+
+// File is one SQLite file of an app.
+type File struct {
+	// Name makes the file: "notes" is notes.db. It has letters, digits, - and _.
+	Name string
+	// Parts are the owners of the tables in it, libraries first.
+	Parts []Part
+	// Gone names parts this version has given up, such as that of a library the
+	// app no longer uses. The store forgets them. A step of the app takes their
+	// tables away, and the names stay in this list.
+	Gone []string
+}
+
+// Set is the open files of an app.
+type Set struct {
+	c     Config
+	lease *filesafe.Lease
+	fuse  bool
+	moved string // a file a person says was moved here
+	// logGone says that another program has carried its log into it.
+	logGone bool
+	coming  map[string]bool  // the files that are there after the change under way, or were lost before
+	goes    map[string]bool  // those it takes away
+	left    map[string]error // the files an update had to leave out, and why
+	wrote   time.Time        // the newest write to the live files, by whatever clock
+
+	mu      sync.Mutex
+	dbs     map[string]*DB
+	errs    map[string]error
+	closing bool
+
+	one  sync.Mutex // one Close at a time
+	gone bool
+}
+
+const (
+	lockName = "lock"
+	lockWait = 5 * time.Second
+	keepOld  = 30 * 24 * time.Hour
+)
+
+// take checks the folder and locks it, and undoes a change that was cut short.
+func take(ctx context.Context, c Config, birth bool) (*Set, error) {
+	if err := c.valid(); err != nil {
+		return nil, err
+	}
+	if birth {
+		if err := makeDir(c.Dir); err != nil {
+			return nil, err
+		}
+	} else if here, err := exists(c.Dir); err != nil {
+		return nil, err
+	} else if !here {
+		return nil, ErrMissing
+	}
+	dir, err := filepath.EvalSymlinks(c.Dir) // a person may have put it on another disk
+	if err != nil {
+		return nil, plain(err)
+	}
+	c.Dir = dir
+	fuse, err := kind(c.Dir)
+	if err != nil {
+		return nil, err
+	}
+	reach, err := filesafe.CheckDataDir(c.Dir)
+	if err != nil {
+		return nil, plain(err)
+	}
+	if reach != nil {
+		c.log().Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
+	}
+	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
+	wait, cancel := context.WithTimeout(ctx, lockWait)
+	defer cancel()
+	s.lease, err = filesafe.AcquireLease(wait, filepath.Join(c.Dir, lockName))
+	if errors.Is(err, filesafe.ErrLeaseHeld) {
+		return nil, ErrLocked
+	}
+	if err != nil {
+		return nil, plain(err)
+	}
+	if err := inOrder(s.lastWrite, s.undo); err != nil {
+		s.release()
+		return nil, err
+	}
+	s.clean()
+	return s, nil
+}
+
+// release gives the lock back. The kernel has it back in any case when the file
+// is closed, so there is nothing to do about an error.
+func (s *Set) release() {
+	if err := s.lease.Close(); err != nil {
+		s.c.log().Warn("sqlitestore.lock.close_failed", "error", plain(err))
+	}
+}
+
+func (c *Config) valid() error {
+	if !filepath.IsAbs(c.Dir) || len(c.Files) == 0 {
+		return fmt.Errorf("%w: a store needs an absolute folder and at least one file", ErrConfig)
+	}
+	for i, f := range c.Files {
+		if f.Name == "" || strings.Trim(strings.ToLower(f.Name), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
+			return fmt.Errorf("%w: file %d has no name of its own, of letters, digits, - and _", ErrConfig, i+1)
+		}
+		if err := f.valid(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *File) valid() error {
+	for i, p := range f.Parts {
+		if p.Name == "" || slices.Contains(f.Gone, p.Name) || slices.ContainsFunc(f.Parts[:i], func(o Part) bool { return o.Name == p.Name }) {
+			return fmt.Errorf("%w: part %d of %q has no name of its own", ErrConfig, i+1, f.Name)
+		}
+		if i := slices.IndexFunc(p.Secret, func(s string) bool { t, col, _ := strings.Cut(s, "."); return t == "" || col == "" }); i >= 0 {
+			return fmt.Errorf("%w: a secret is named table.column, not %q", ErrConfig, p.Secret[i])
+		}
+	}
+	return nil
+}
+
+// Create makes the files of a new store and opens them. A folder that holds
+// anything of a store already is [ErrExists]: a file, a log whose file is lost, a
+// file from before an update.
+func Create(ctx context.Context, c Config) (*Set, error) {
+	s, err := take(ctx, c, true)
+	if err != nil {
+		return nil, err
+	}
+	left, err := list(c.Dir, func(name string) bool {
+		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
+	})
+	if err != nil || len(left) > 0 {
+		s.release()
+		return nil, cmp.Or(err, ErrExists)
+	}
+	files := make([]changed, len(c.Files))
+	for i, f := range c.Files {
+		files[i] = changed{Name: f.Name, New: true}
+	}
+	err = s.change(change{By: byBirth, Files: files}, func(string) error { return s.build(ctx, files) })
+	if err == nil {
+		err = s.openAll(ctx)
+	}
+	return s.orClose(ctx, err)
+}
+
+// Open opens the files of a store, after an update when the app has new steps.
+// Its error is one of the folder, the lock or the update. A single file that
+// does not open leaves the others usable, and [Set.DB] says why. With no file
+// there at all the error is [ErrMissing]: the app decides whether that is a
+// first start.
+func Open(ctx context.Context, c Config) (*Set, error) {
+	s, err := take(ctx, c, false)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.openAll(ctx); err == nil {
+		err = s.nothing()
+	}
+	if err == nil {
+		err = s.update(ctx)
+	}
+	return s.orClose(ctx, err)
+}
+
+// nothing says whether every file is missing.
+func (s *Set) nothing() error {
+	none := ErrMissing
+	for _, f := range s.c.Files {
+		err := s.errs[f.Name]
+		if !errors.Is(err, ErrMissing) {
+			return nil
+		}
+		if errors.Is(err, ErrLogAlone) {
+			none = fmt.Errorf("sqlitestore: %s: %w", f.Name, err)
+		}
+	}
+	return none
+}
+
+func (s *Set) orClose(ctx context.Context, err error) (*Set, error) {
+	if err != nil {
+		return nil, errors.Join(err, s.Close(context.WithoutCancel(ctx)))
+	}
+	return s, nil
+}
+
+func (s *Set) openAll(ctx context.Context) error {
+	for _, f := range s.c.Files {
+		if s.dbs[f.Name] != nil {
+			continue
+		}
+		if err := s.left[f.Name]; err != nil {
+			s.errs[f.Name] = err
+			continue
+		}
+		d, err := s.open(ctx, f, true)
+		delete(s.errs, f.Name)
+		if err != nil {
+			s.errs[f.Name] = err
+		} else {
+			s.dbs[f.Name] = d
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// update takes the open files that lack a step through it, and makes a file
+// that is new in this version.
+func (s *Set) update(ctx context.Context) error {
+	var files []changed
+	for _, f := range s.c.Files {
+		d := s.dbs[f.Name]
+		switch {
+		case d != nil && d.behind:
+			files = append(files, changed{Name: f.Name})
+		case errors.Is(s.errs[f.Name], ErrMissing) && !errors.Is(s.errs[f.Name], ErrLogAlone) && !s.listed(f.Name):
+			files = append(files, changed{Name: f.Name, New: true})
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	if err := s.together(); err != nil {
+		return err
+	}
+	s.c.log().Info("sqlitestore.update.start", "version", s.c.Version, "files", len(files))
+	if err := s.carryOut(ctx, files); err != nil {
+		return err
+	}
+	s.c.log().Info("sqlitestore.update.done", "version", s.c.Version)
+	err := s.openAll(ctx)
+	for name, d := range s.dbs { // one that could not be read a moment ago has missed the update
+		if d.behind {
+			delete(s.dbs, name)
+			s.errs[name] = errors.Join(errMissed, d.close(ctx))
+		}
+	}
+	return err
+}
+
+// together says whether every file can have its part in an update. Without one of
+// another version, one that opens a moment later, or one that a person can still
+// confirm or put back, there would be no way back for all of them.
+func (s *Set) together() error {
+	for name, err := range s.errs {
+		if !lost(err) || errors.Is(err, ErrCopied) || errors.Is(err, ErrLogMissing) || errors.Is(err, ErrLogAlone) {
+			return fmt.Errorf("sqlitestore: nothing is updated because of %q: %w", name, err)
+		}
+	}
+	for _, d := range s.dbs {
+		for _, name := range d.in.all { // one of them may know of a lost file, and the others learn of it
+			s.coming[name] = true
+		}
+	}
+	return nil
+}
+
+// lost says whether a file is gone or damaged. With any other error it can open a
+// moment later.
+func lost(err error) bool {
+	return slices.ContainsFunc([]error{ErrMissing, ErrDamaged, ErrCopied, ErrLogMissing}, func(is error) bool { return errors.Is(err, is) }) || cannotRead(err)
+}
+
+// carryOut updates the files, all of them or none. One whose damage shows only now
+// holds the others back no more than one that does not open.
+func (s *Set) carryOut(ctx context.Context, files []changed) error {
+	for len(files) > 0 {
+		err := inOrder(
+			func() error { return s.makeRoom(ctx, files) },
+			func() error {
+				return s.change(change{By: byUpdate, Files: files}, func(string) error { return s.build(ctx, files) })
+			},
+		)
+		if err == nil {
+			return nil
+		}
+		bad, is := errors.AsType[*fileError](err)
+		if !is {
+			return err
+		}
+		s.c.log().Warn("sqlitestore.update.file_left_out", "file", bad.name, "error", bad.err)
+		s.left[bad.name] = bad.err
+		files = slices.DeleteFunc(files, func(f changed) bool { return f.Name == bad.name })
+	}
+	return nil
+}
+
+var errMissed = errors.New("sqlitestore: this file has still to go through the update, with the next start")
+
+// makeRoom closes the files that will change and sees whether the disk holds
+// their copies.
+func (s *Set) makeRoom(ctx context.Context, files []changed) error {
+	var need int64
+	for _, f := range files {
+		if f.New {
+			continue
+		}
+		if d := s.dbs[f.Name]; d != nil {
+			if err := d.close(ctx); err != nil {
+				return err
+			}
+			delete(s.dbs, f.Name)
+		}
+		st, err := os.Stat(s.path(f.Name))
+		if err != nil {
+			return plain(err)
+		}
+		need += 2 * st.Size() // the copy, and the file written anew at worst
+	}
+	return s.enough(need)
+}
+
+// fileError is damage that shows only while a file is read or changed as a whole.
+type fileError struct {
+	name string
+	err  error
+}
+
+func (e *fileError) Error() string { return "sqlitestore: " + e.name + ": " + e.err.Error() }
+func (e *fileError) Unwrap() error { return e.err }
+
+// listed says whether an open file knows of name, so that it was there before.
+// With no file open nobody can tell, and then it was.
+func (s *Set) listed(name string) bool {
+	if len(s.dbs) == 0 {
+		return true
+	}
+	for _, d := range s.dbs {
+		if slices.Contains(d.in.all, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// build makes the new files among files and runs the steps the others lack.
+func (s *Set) build(ctx context.Context, files []changed) error {
+	for _, f := range s.c.Files {
+		i := slices.IndexFunc(files, func(o changed) bool { return o.Name == f.Name })
+		if i < 0 {
+			continue
+		}
+		if err := s.buildOne(ctx, f, files[i].New); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
+	p := s.path(f.Name)
+	if isNew {
+		if err := inOrder(
+			func() error { return put(eof{}, p) },
+			func() error { return emptyLog(walOf(p)) },
+			func() error { return syncPath(s.c.Dir) },
+		); err != nil {
+			return err
+		}
+	}
+	as := writing
+	if isNew {
+		as = making
+	}
+	c, err := openConn(ctx, p, as)
+	if err != nil {
+		return err
+	}
+	h := have{}
+	if !isNew {
+		h, _, err = readParts(ctx, c)
+	}
+	if err == nil {
+		err = s.run(ctx, c, f, h, isNew)
+	}
+	if err == nil {
+		err = c.settle(ctx)
+	}
+	err = errors.Join(err, c.close())
+	if errors.Is(err, ErrDamaged) || cannotRead(err) {
+		return &fileError{f.Name, err}
+	}
+	return inOrder(func() error { return err }, func() error { return syncPath(p) })
+}
+
+// DB returns an open file, or why it did not open.
+func (s *Set) DB(name string) (*DB, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return nil, ErrClosed
+	}
+	if d := s.dbs[name]; d != nil {
+		return d, nil
+	}
+	if err := s.errs[name]; err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("sqlitestore: no file %q in this store", name)
+}
+
+// Close lets nobody in, waits until every save and read has ended, and closes
+// the files. When the context ends first it returns [ErrBusy], the folder stays
+// locked, and Close may be called again.
+func (s *Set) Close(ctx context.Context) error {
+	s.one.Lock()
+	defer s.one.Unlock()
+	if s.gone {
+		return nil
+	}
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+	var all error
+	for name, d := range s.dbs { // nobody else reads or changes it now
+		err := d.close(ctx)
+		if errors.Is(err, ErrBusy) {
+			return errors.Join(all, err)
+		}
+		delete(s.dbs, name)
+		all = errors.Join(all, err)
+	}
+	s.gone = true
+	s.release()
+	return all
+}
