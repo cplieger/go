@@ -153,6 +153,12 @@ Every client exports `WIRE_VERSION`, the `Version` of the table it was built fro
 
 `apiversion.Check(released, now)` compares two documents of one API and says whether the version of the second is high enough for what changed, by [httpwire's table of changes](https://github.com/cplieger/go/blob/dev/httpwire/docs/api-version.md). Its error names each change that asks for a higher number, with the call it is in and the library that brought it, since a new version of a library can change an app's API too. A change it does not know asks for the first number.
 
+The command does the same with two files. It exits 1 when the version is too low, and 2 when a document cannot be read:
+
+```sh
+go run github.com/cplieger/go/wiregen/v3/cmd/apiversion released.json openapi.json
+```
+
 Hold the document of the last stable release against the new one before each release. A document does not show everything, so `apiversion.Unseen()` lists what `Check` cannot see: a changed meaning, another default, another order, a stricter check of the app's own, and fewer names in a map. Raise the first number yourself for those. An error that wraps `ErrNoVersion` says that the release is from before version numbers and holds nothing to compare with, and one that wraps `ErrInput` that a document cannot be read.
 
 ## Validation

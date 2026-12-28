@@ -23,6 +23,10 @@ Every operation that writes carries `x-resend`, and the document has the concept
 
 The spec of a `PUT` or a `DELETE` under a tag carries `replay: { tag: true }`, with `gone` on a `DELETE`. A transport of your own that tells a `Keyed` write by `replay` reads `replay.windowMs` instead.
 
+### Tools
+
+The new command `cmd/apiversion` holds the version of an API's document to what changed since the last release ([The version check](http-client.md#the-version-check)).
+
 ## An answer can say what can be done with a thing now
 
 This release builds on httpwire v1.0.0-dev.108, whose `Offers` is new, and changes nothing for a table that does not use it. A field of that type crosses as a list whose members are told apart by `call` ([What can be done with a thing](type-mapping.md#what-can-be-done-with-a-thing)).
