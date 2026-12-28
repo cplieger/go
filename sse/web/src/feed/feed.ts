@@ -16,7 +16,15 @@ import type {
 } from "./types.js";
 import { FEED_VERSION, FeedVersionMismatch } from "./version.js";
 import type { ChangedFrame, ListeningFrame } from "./wire.js";
-import { parseChanged, parseListening, parsePosition, validKind, validSource } from "./wire.js";
+import {
+  MAX_REV,
+  parseChanged,
+  parseListening,
+  parsePosition,
+  validEpoch,
+  validKind,
+  validSource,
+} from "./wire.js";
 
 const DEFAULT_COALESCE_MS = 50;
 const MAX_COALESCE_MS = 1_000;
@@ -52,11 +60,11 @@ interface Sub {
   marked: boolean;
   /** The read in flight: frames only mark the subscription until it settles. */
   read: Read | null;
-  /** Rule 1's allowance: an other-epoch read was read again since the source's last listening frame. */
+  /** An other-epoch read was read again at once since the source's last listening frame. */
   otherEpochStaled: boolean;
-  /** Consecutive failed reads; a read that settles with a seed resets it. */
+  /** Consecutive reads that gave no usable position; one that gives it resets the count. */
   failures: number;
-  /** The backoff wait after a failed read. */
+  /** The backoff wait before the next of them. */
   wait: ReturnType<typeof setTimeout> | null;
   stopped: boolean;
 }
@@ -91,6 +99,50 @@ type ByKind<T> = Readonly<Record<string, readonly T[] | undefined>>;
 
 const own = <T>(table: ByKind<T>, kind: string): readonly T[] =>
   (Object.hasOwn(table, kind) ? table[kind] : undefined) ?? [];
+
+const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === "string";
+
+/**
+ * What makes a catch-up answer unusable, by member and never by value; null when every member the
+ * feed reads is sound. A row's own form is the app's decoder's to check. `revision` below `since`
+ * is refused on the request's epoch only: another epoch numbers anew.
+ */
+function answerFault(answer: unknown, source: string, flight: Flight): string | null {
+  if (!isObject(answer)) {
+    return "it is no object";
+  }
+  const { epoch, rev, signals, upserts, removed } = answer;
+  if (answer["source"] !== source) {
+    return "source is not the one asked for";
+  }
+  if (!isText(epoch) || !validEpoch(epoch)) {
+    return "epoch is not an epoch";
+  }
+  if (!Number.isSafeInteger(rev) || (rev as number) < 0 || (rev as number) > MAX_REV) {
+    return "rev is not a revision";
+  }
+  if (epoch === flight.epoch && (rev as number) < flight.since) {
+    return "rev is before the one asked from";
+  }
+  if (typeof answer["full"] !== "boolean") {
+    return "full is not true or false";
+  }
+  if (signals !== undefined && !(Array.isArray(signals) && signals.every(isText))) {
+    return "signals is not a list of kinds";
+  }
+  if (!isObject(upserts) || !Object.values(upserts).every(Array.isArray)) {
+    return "upserts is not a list of rows for each kind";
+  }
+  if (
+    !isObject(removed) ||
+    !Object.values(removed).every((keys) => Array.isArray(keys) && keys.every(isText))
+  ) {
+    return "removed is not a list of keys for each kind";
+  }
+  return null;
+}
 
 type SharedWorkerCtor = new (
   url: string,
@@ -276,18 +328,40 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
   function check(sub: Sub, wm: Watermark): void {
     sub.watermark = wm;
     const epoch = sub.src.epoch;
-    if (epoch === null) {
+    if (epoch !== null && wm.epoch !== epoch) {
+      otherEpoch(sub);
       return;
     }
-    if (wm.epoch === epoch) {
+    sub.failures = 0;
+    if (epoch !== null) {
       compare(sub, wm);
-      return;
     }
-    sub.marked = false;
-    if (!sub.otherEpochStaled) {
+  }
+
+  // The first such read since the source's listening frame is read again at once, a later one on
+  // the curve: the server may have moved on, with its listening frame still under way.
+  function otherEpoch(sub: Sub): void {
+    if (sub.otherEpochStaled) {
+      waitToRead(sub);
+    } else {
       sub.otherEpochStaled = true;
       stale(sub);
     }
+  }
+
+  // Reads the subscription again after its next step on the curve, unless a listening frame or
+  // reread() does so earlier.
+  function waitToRead(sub: Sub): void {
+    sub.failures++;
+    sub.wait = setTimeout(() => {
+      sub.wait = null;
+      if (sub.src.retryWait === null) {
+        stale(sub);
+      } else {
+        // The end of the source's retry wait flushes it.
+        sub.marked = true;
+      }
+    }, backoff(sub.failures));
   }
 
   function fold(r: Read, wm: Watermark | null): void {
@@ -339,24 +413,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
     sub.read = null;
     if (!ok || (!r.missing && r.at === null)) {
-      sub.failures++;
-      sub.wait = setTimeout(() => {
-        sub.wait = null;
-        // During the source's retry wait the subscription stays marked: the wait's end flushes it.
-        if (sub.marked && sub.src.retryWait === null) {
-          stale(sub);
-        }
-      }, backoff(sub.failures));
+      waitToRead(sub);
       return;
     }
-    sub.failures = 0;
     sub.marked = false;
     if (r.at === "two") {
-      if (!sub.otherEpochStaled) {
-        sub.otherEpochStaled = true;
-        stale(sub);
-      }
+      otherEpoch(sub);
     } else if (r.missing) {
+      sub.failures = 0;
       if (r.dirty) {
         mark(sub);
       }
@@ -391,10 +455,10 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       if (!sub.marked || sub.read !== null || sub.wait !== null) {
         continue;
       }
-      if (sub.watermark === null || !src.logged) {
-        stale(sub);
-      } else if (sub.watermark.epoch === src.epoch) {
+      if (src.logged && src.epoch !== null && sub.watermark?.epoch === src.epoch) {
         ask.push(sub);
+      } else {
+        stale(sub);
       }
     }
     if (ask.length === 0 || src.epoch === null) {
@@ -480,10 +544,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       return;
     }
     try {
-      if (r.ok) {
+      const fault = r.ok ? answerFault(r.answer, src.name, flight) : null;
+      if (fault !== null) {
+        reportError(new Error(`feed: the catch-up answer is refused: ${fault}`));
+      }
+      if (r.ok && fault === null) {
         src.retries = 0;
         applyAnswer(flight, r.answer);
-      } else if (r.failure === "refused") {
+      } else if (r.ok || r.failure === "refused") {
         eachHeld(flight, stale);
       } else {
         eachHeld(flight, (s) => {
@@ -504,10 +572,18 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
   // numbering, so it reads as a full answer from the server that restored the source.
   function applyAnswer(flight: Flight, a: ChangesAnswer<R>): void {
     const epoch = flight.epoch;
-    if (a.full || a.epoch !== epoch) {
+    if (a.epoch !== epoch) {
       eachHeld(flight, (s) => {
-        s.otherEpochStaled ||= a.epoch !== epoch;
+        s.otherEpochStaled = true;
         stale(s);
+      });
+      return;
+    }
+    if (a.full) {
+      eachHeld(flight, (s) => {
+        if (!newer(s, a.rev)) {
+          stale(s);
+        }
       });
       return;
     }
@@ -526,6 +602,16 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     });
   }
 
+  // A seed newer than the answer already holds the answer's rows or newer ones: it needs neither
+  // them nor a read, only its own comparison.
+  function newer(s: Held, rev: number): boolean {
+    if (s.watermark.rev <= rev) {
+      return false;
+    }
+    compare(s, s.watermark);
+    return true;
+  }
+
   // A sink that cannot take the answer's rows of its kind (no upsert, or removals and no remove)
   // is re-read: moving its watermark would show rows the answer changed as covered.
   function applyRows(
@@ -537,16 +623,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     keys: readonly string[],
   ): void {
     const sink = s.sink;
+    if (newer(s, rev)) {
+      return;
+    }
     if (signal || sink.upsert === undefined || (keys.length > 0 && sink.remove === undefined)) {
       stale(s);
       return;
     }
     const wm = s.watermark;
-    // A seed newer than the answer already holds these rows or newer ones.
-    if (wm.rev > rev) {
-      compare(s, wm);
-      return;
-    }
     // The sink's own upsert may stop or re-read it, and that read then decides it.
     const untouched = (): boolean => !s.stopped && s.watermark === wm;
     if (rows.length > 0) {
@@ -665,6 +749,11 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       for (const sub of src.subs) {
         sub.otherEpochStaled = false;
         const wm = sub.watermark;
+        if (wm?.epoch === src.epoch && sub.wait !== null) {
+          // Its read was ahead of this frame, which names the epoch the read found.
+          endWait(sub);
+          sub.failures = 0;
+        }
         if (moved) {
           sub.otherEpochStaled = true;
           stale(sub);

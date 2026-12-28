@@ -109,53 +109,171 @@ export type WorkerToTab =
   /** Every frame after it comes from a connection the tab's `reset` of `change` started or joined. */
   | { readonly type: "reset_done"; readonly change: string };
 
-const TAB_TYPES: ReadonlySet<string> = new Set<TabToWorker["type"]>([
-  "attach",
-  "visibility",
-  "network",
-  "ping",
-  "detach",
-  "heartbeat_ack",
-  "observed",
-  "reconnect",
-  "reset",
-  "set_tag",
-  "revalidate_done",
-  "revalidate_failed",
-  "frame_failed",
-  "set_scope",
-]);
+type Check = (value: unknown) => boolean;
 
-const WORKER_TYPES: ReadonlySet<string> = new Set<WorkerToTab["type"]>([
-  "frame",
-  "lifecycle",
-  "heartbeat",
-  "pong",
-  "revalidate_run",
-  "revalidate_abort",
-  "stale",
-  "state",
-  "scope_set",
-  "scope_failed",
-  "reset_done",
-]);
+/** A check for each member of a message or record, so a member added to the type needs one here. */
+type Checks<M> = { readonly [K in keyof M]-?: Check };
 
-function typeOf(value: unknown): string | null {
-  if (typeof value !== "object" || value === null) {
-    return null;
-  }
-  const type = (value as { type?: unknown }).type;
-  return typeof type === "string" ? type : null;
+const text: Check = (v) => typeof v === "string";
+const flag: Check = (v) => typeof v === "boolean";
+const whole: Check = (v) => Number.isSafeInteger(v);
+const amount: Check = (v) => Number.isFinite(v);
+const orNull =
+  (check: Check): Check =>
+  (v) =>
+    v === null || check(v);
+const optional =
+  (check: Check): Check =>
+  (v) =>
+    v === undefined || check(v);
+const listOf =
+  (check: Check): Check =>
+  (v) =>
+    Array.isArray(v) && v.every(check);
+const oneOf =
+  <T extends string>(names: Readonly<Record<T, true>>): Check =>
+  (v) =>
+    typeof v === "string" && Object.hasOwn(names, v);
+
+/** Members this side does not know pass: the other side may be a newer build. */
+function record<M>(checks: Checks<M>): Check {
+  const entries = Object.entries<Check>(checks);
+  return (v) => {
+    if (typeof v !== "object" || v === null) {
+      return false;
+    }
+    const members = v as Readonly<Record<string, unknown>>;
+    return entries.every(([name, check]) => check(members[name]));
+  };
 }
 
-/** Narrows a port message to the tab-to-worker vocabulary. */
+/** Picks the checks by the member `by`; a name without checks is refused. */
+function variant(by: string, checks: Readonly<Record<string, Check>>): Check {
+  return (v) => {
+    if (typeof v !== "object" || v === null) {
+      return false;
+    }
+    const name = (v as Readonly<Record<string, unknown>>)[by];
+    return typeof name === "string" && Object.hasOwn(checks, name) && checks[name]?.(v) === true;
+  };
+}
+
+type Variants<U, By extends keyof U> = Readonly<Record<U[By] & string, Check>>;
+type Members<U, By extends PropertyKey, T> = Omit<Extract<U, Readonly<Record<By, T>>>, By>;
+
+const cursor = record<Cursor>({ epoch: text, offset: text });
+const subject: Checks<Subject> = { kind: text, ref: text };
+const scope = orNull(listOf(text));
+
+const runContext = record<PortRevalidateContext>({
+  cause: oneOf<RevalidateCause>({ visible: true, pageshow: true, online: true, hello: true }),
+  epoch: orNull(text),
+  generation: whole,
+  full: flag,
+  build: optional(orNull(text)),
+  changed: optional(listOf(record<Changed>({ ...subject, version: text }))),
+  removed: optional(
+    listOf(
+      record<Removed>({
+        ...subject,
+        reason: oneOf<Removed["reason"]>({ gone: true, forbidden: true }),
+      }),
+    ),
+  ),
+});
+
+type StateMembers<K> = Members<PortStreamState, "kind", K>;
+const attempt = { generation: whole, attempt: whole };
+const streamState = variant("kind", {
+  stopped: record<StateMembers<"stopped">>({ generation: whole }),
+  connecting: record<StateMembers<"connecting">>({ ...attempt, visible: flag, online: flag }),
+  open: record<StateMembers<"open">>({
+    ...attempt,
+    keepaliveMs: amount,
+    build: optional(orNull(text)),
+    visible: flag,
+    online: flag,
+  }),
+  backoff: record<StateMembers<"backoff">>({
+    ...attempt,
+    until: amount,
+    visible: flag,
+    online: flag,
+  }),
+  offline: record<StateMembers<"offline">>({ ...attempt, visible: flag }),
+  hidden_closed: record<StateMembers<"hidden_closed">>({ ...attempt, online: flag }),
+} satisfies Variants<PortStreamState, "kind">);
+
+type TabMembers<T> = Members<TabToWorker, "type", T>;
+const tabMessage = variant("type", {
+  attach: record<TabMembers<"attach">>({
+    tabId: text,
+    visible: flag,
+    online: flag,
+    hadWorker: flag,
+    tag: text,
+    scope: optional(scope),
+    scopeSeq: optional(whole),
+  }),
+  visibility: record<TabMembers<"visibility">>({
+    ev: oneOf<VisibilityInput>({ visible: true, hidden: true, pagehide: true, pageshow: true }),
+  }),
+  network: record<TabMembers<"network">>({ online: flag }),
+  ping: record<TabMembers<"ping">>({ seq: whole }),
+  // A cause of a newer tab still ends its port.
+  detach: record<TabMembers<"detach">>({ cause: text }),
+  heartbeat_ack: record<TabMembers<"heartbeat_ack">>({ seq: whole }),
+  observed: record<TabMembers<"observed">>({
+    subject: record<Subject>(subject),
+    version: text,
+    epoch: text,
+  }),
+  reconnect: record<TabMembers<"reconnect">>({ resetCursor: flag }),
+  reset: record<TabMembers<"reset">>({ change: text }),
+  set_tag: record<TabMembers<"set_tag">>({ tag: text }),
+  revalidate_done: record<TabMembers<"revalidate_done">>({ runId: whole }),
+  revalidate_failed: record<TabMembers<"revalidate_failed">>({
+    runId: whole,
+    cause: text,
+    status: optional(amount),
+  }),
+  frame_failed: record<TabMembers<"frame_failed">>({ generation: whole, cursor: orNull(cursor) }),
+  set_scope: record<TabMembers<"set_scope">>({ seq: whole, topics: scope }),
+} satisfies Variants<TabToWorker, "type">);
+
+type WorkerMembers<T> = Members<WorkerToTab, "type", T>;
+const workerMessage = variant("type", {
+  frame: record<WorkerMembers<"frame">>({
+    frame: record<Frame>({ type: text, data: text, id: orNull(cursor) }),
+    generation: whole,
+  }),
+  // The tab hands a record on and reads none of it, and a newer host may report a kind of its own.
+  lifecycle: record<WorkerMembers<"lifecycle">>({
+    event: record<Pick<LifecycleEvent, "kind">>({ kind: text }),
+  }),
+  heartbeat: record<WorkerMembers<"heartbeat">>({ seq: whole }),
+  pong: record<WorkerMembers<"pong">>({ seq: whole }),
+  revalidate_run: record<WorkerMembers<"revalidate_run">>({ runId: whole, ctx: runContext }),
+  revalidate_abort: record<WorkerMembers<"revalidate_abort">>({ runId: whole }),
+  stale: () => true,
+  state: record<WorkerMembers<"state">>({ state: streamState, scope: optional((v) => v === true) }),
+  scope_set: record<WorkerMembers<"scope_set">>({ seq: whole, epoch: text, offset: text }),
+  scope_failed: record<WorkerMembers<"scope_failed">>({
+    seq: whole,
+    cause: oneOf<ScopeFailure>({ stopped: true, superseded: true, link: true }),
+  }),
+  reset_done: record<WorkerMembers<"reset_done">>({ change: text }),
+} satisfies Variants<WorkerToTab, "type">);
+
+/**
+ * Narrows a port message to the tab-to-worker vocabulary, every member checked. An optional member
+ * an older tab leaves out passes, and so does one this build does not know.
+ */
 export function isTabMessage(value: unknown): value is TabToWorker {
-  const type = typeOf(value);
-  return type !== null && TAB_TYPES.has(type);
+  return tabMessage(value);
 }
 
-/** Narrows a port message to the worker-to-tab vocabulary. */
+/** Narrows a port message to the worker-to-tab vocabulary, as `isTabMessage` does for the other way. */
 export function isWorkerMessage(value: unknown): value is WorkerToTab {
-  const type = typeOf(value);
-  return type !== null && WORKER_TYPES.has(type);
+  return workerMessage(value);
 }

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { retainListening } from "./feed/retain.js";
+import type { LifecycleEvent } from "./lifecycle.js";
 import type { TabToWorker, WorkerToTab } from "./port-protocol.js";
 import type { Frame } from "./stream.js";
 import {
   FAKE_CLOCK,
+  KEEPALIVE_FRAME,
   type ScriptedFetch,
   flush,
   frame,
@@ -16,6 +18,7 @@ import { type WorkerHost, type WorkerHostOptions, createWorkerHost } from "./wor
 const A = "aaaaaaaaaaaaaaaa";
 const E1 = "9f2c4e1a7b3d5f60819a2b3c4d5e6f70";
 const W1 = "3.4";
+const HB = 60_000;
 
 const LISTENING = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":5}}]}`;
 const changedData = (rev: number): string =>
@@ -29,7 +32,7 @@ function hostWith(retain: WorkerHostOptions["retain"]): { host: WorkerHost; sf: 
     url: "/events",
     fetch: sf.fetch,
     versions: createVersionMap(),
-    heartbeatMs: 60_000,
+    heartbeatMs: HB,
     revalidate: () => Promise.resolve(),
     ...(retain === undefined ? {} : { retain }),
   });
@@ -37,14 +40,25 @@ function hostWith(retain: WorkerHostOptions["retain"]): { host: WorkerHost; sf: 
   return { host, sf };
 }
 
-/** A tab's port: every frame and state message the host posts it, in order. */
-function tab(host: WorkerHost, tabId: string): { readonly got: WorkerToTab[] } {
+interface Tab {
+  /** Every frame, state message and record the host posted, in order. */
+  readonly got: WorkerToTab[];
+  /** A page that sleeps answers no heartbeat until it wakes. */
+  asleep: boolean;
+}
+
+/** A tab's port, which answers each heartbeat while it is awake. */
+function tab(host: WorkerHost, tabId: string): Tab {
   const channel = new MessageChannel();
   const got: WorkerToTab[] = [];
+  const self: Tab = { got, asleep: false };
   channel.port2.onmessage = (event: MessageEvent) => {
     const m = event.data as WorkerToTab;
-    if (m.type === "frame" || m.type === "state") {
+    if (m.type === "frame" || m.type === "state" || m.type === "lifecycle") {
       got.push(m);
+    } else if (m.type === "heartbeat" && !self.asleep) {
+      const ack: TabToWorker = { type: "heartbeat_ack", seq: m.seq };
+      channel.port2.postMessage(ack);
     }
   };
   host.attach(channel.port1);
@@ -57,7 +71,7 @@ function tab(host: WorkerHost, tabId: string): { readonly got: WorkerToTab[] } {
     tag: "",
   };
   channel.port2.postMessage(attach);
-  return { got };
+  return self;
 }
 
 const settle = (): Promise<void> => flush(10);
@@ -75,6 +89,20 @@ async function push(sf: ScriptedFetch, type: string, data: string, id: string | 
 
 const frames = (got: readonly WorkerToTab[]): Frame[] =>
   got.flatMap((m) => (m.type === "frame" ? [m.frame] : []));
+
+const records = (got: readonly WorkerToTab[]): LifecycleEvent[] =>
+  got.flatMap((m) => (m.type === "lifecycle" ? [m.event] : []));
+
+async function beats(n: number, sf: ScriptedFetch): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    vi.advanceTimersByTime(HB / 2);
+    sf.connections.at(-1)?.push(KEEPALIVE_FRAME);
+    await settle();
+    vi.advanceTimersByTime(HB / 2);
+    sf.connections.at(-1)?.push(KEEPALIVE_FRAME);
+    await settle();
+  }
+}
 
 beforeEach(() => {
   vi.useFakeTimers(FAKE_CLOCK);
@@ -102,7 +130,7 @@ describe("createWorkerHost: retain", () => {
 
     const retained = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":9}}]}`;
     const generation = host.stream().state().generation;
-    expect(second.got.map((m) => m.type)).toEqual(["frame", "state", "frame"]);
+    expect(second.got.map((m) => m.type)).toEqual(["frame", "state", "lifecycle", "frame"]);
     expect(second.got[0]).toEqual({
       type: "frame",
       frame: { type: "listening", data: retained, id: null },
@@ -155,5 +183,83 @@ describe("createWorkerHost: retain", () => {
     const second = tab(host, "t2");
     await settle();
     expect(frames(second.got)).toEqual([]);
+  });
+});
+
+describe("createWorkerHost: a tab that slept", () => {
+  /** Two tabs on an open stream, the second asleep until its port expired. */
+  async function asleep(): Promise<{ host: WorkerHost; sf: ScriptedFetch; second: Tab }> {
+    const { host, sf } = hostWith(retainListening);
+    tab(host, "t1");
+    const second = tab(host, "t2");
+    await open(sf);
+    await push(sf, "listening", LISTENING, null);
+    second.asleep = true;
+    await beats(5, sf);
+    second.got.length = 0;
+    return { host, sf, second };
+  }
+
+  it("gets what it missed as the retained frame, before any later one and before it counts as repaired", async () => {
+    const { host, sf, second } = await asleep();
+    await push(sf, "changed", changedData(9), `${A}:1`);
+    expect(second.got).toEqual([]);
+
+    second.asleep = false;
+    await beats(1, sf);
+    await push(sf, "changed", changedData(10), `${A}:2`);
+
+    const retained = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":9}}]}`;
+    expect(frames(second.got).map((f) => f.data)).toEqual([retained, changedData(10)]);
+    const repaired = second.got.findIndex(
+      (m) => m.type === "lifecycle" && m.event.kind === "port_repaired",
+    );
+    expect(second.got.findIndex((m) => m.type === "frame")).toBe(0);
+    expect(repaired).toBeGreaterThan(0);
+    expect(host.stream().state().kind).toBe("open");
+  });
+
+  it("hears of a connection that broke meanwhile", async () => {
+    const { host, sf, second } = await asleep();
+    sf.connections.at(-1)?.end();
+    await settle();
+    const now = host.stream().state();
+    expect(now.kind).not.toBe("open");
+    expect(second.got).toEqual([]);
+
+    second.asleep = false;
+    vi.advanceTimersByTime(HB);
+    await settle();
+    const state = second.got.find((m) => m.type === "state");
+    const record = records(second.got).find((e) => e.kind === "state");
+    expect(state?.state.kind).toBe(record?.to);
+    expect(record?.from).toBe("open");
+  });
+
+  it("hears of the sign-in that ended meanwhile, once", async () => {
+    const { host, sf, second } = await asleep();
+    sf.expect({ status: 401 });
+    sf.connections.at(-1)?.end();
+    await settle();
+    vi.advanceTimersByTime(HB);
+    await settle();
+    expect(host.stream().state().kind).toBe("stopped");
+    expect(second.got).toEqual([]);
+
+    const lost = (): LifecycleEvent[] => records(second.got).filter((e) => e.kind === "auth_lost");
+    second.asleep = false;
+    vi.advanceTimersByTime(HB);
+    await settle();
+    expect(lost()).toEqual([{ kind: "auth_lost", route: "stream", status: 401 }]);
+    expect(records(second.got).find((e) => e.kind === "state")).toMatchObject({ to: "stopped" });
+
+    second.asleep = true;
+    vi.advanceTimersByTime(HB * 5);
+    await settle();
+    second.asleep = false;
+    vi.advanceTimersByTime(HB);
+    await settle();
+    expect(records(second.got).filter((e) => e.kind === "port_repaired")).toHaveLength(2);
+    expect(lost()).toHaveLength(1);
   });
 });
