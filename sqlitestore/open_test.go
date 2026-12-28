@@ -616,3 +616,39 @@ func TestConfig_wrongInTheProgram(t *testing.T) {
 		}
 	}
 }
+
+// A step writes the first row, and the table grows. SQLite must not go on as if the
+// table had that one row.
+func TestOpen_tableThatGrows(t *testing.T) {
+	step := func(rows int) sqlitestore.Step {
+		return sqlitestore.Step{SQL: fmt.Sprintf(`create table items_%[1]d(id integer primary key, root int not null, body text not null) strict;
+			create index items_%[1]d_root on items_%[1]d(root);
+			with n(i) as (select 1 union all select i + 1 from n where i < %[1]d) insert into items_%[1]d select i, i, 'a' from n`, rows)}
+	}
+	c := config(t, file("app", step(1), step(2000)))
+	closed(t, create(t, c))
+	s := open(t, c)
+	if err := db(t, s, "app").Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		for _, rows := range []int{1, 2000} {
+			plan, err := sqlitestore.All(ctx, tx, func(r *sql.Rows) (line string, err error) {
+				var skip any
+				err = r.Scan(&skip, &skip, &skip, &line)
+				return line, err
+			}, fmt.Sprintf("explain query plan select body from items_%d where root = ?", rows), 1)
+			if err != nil {
+				return err
+			}
+			if want := fmt.Sprintf("USING INDEX items_%d_root", rows); !strings.Contains(fmt.Sprint(plan), want) {
+				t.Errorf("with %d rows the plan is %q, want %s", rows, plan, want)
+			}
+		}
+		known, _, err := sqlitestore.One(ctx, tx, func(r *sql.Rows) (all string, err error) { err = r.Scan(&all); return all, err }, "select group_concat(tbl) from sqlite_stat1")
+		if err == nil && known != "items_2000" {
+			t.Errorf("SQLite has numbers of %q, want those of the large table alone", known)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+}
