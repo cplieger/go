@@ -44,7 +44,8 @@ func (w witnessed) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err, unsent := watchSend(w.next, req)
 	// http.Client looks for this very type to say that a server speaks plain HTTP.
 	if _, plain := err.(tls.RecordHeaderError); unsent && !plain { //nolint:errorlint // as http.Client looks
-		err = &sendError{Err: err}
+		// The rules that retry a hang-up know net/http's bare io.EOF only without a mark on it.
+		err = &sendError{Err: nameHangUp(err)}
 	}
 	return resp, err
 }
