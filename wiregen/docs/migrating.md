@@ -6,7 +6,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ### Source
 
-This release builds on httpwire v1.0.0-dev.@@HW and `@cplieger/reactive` v3.0.0-dev.@@RX. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
+This release builds on httpwire v1.0.0-dev.112 and `@cplieger/reactive` v3.0.0-dev.21. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
 
 ### Wire
 
