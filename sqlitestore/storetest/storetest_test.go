@@ -253,13 +253,17 @@ func TestNoScan(t *testing.T) {
 		create index more_open on more_notes(n) where state = 'open';
 		create index more_state on more_notes(state collate nocase);
 		create table more_log(n int not null) strict;
-		create trigger more_gone after delete on more_notes begin delete from more_log where n = old.n; end`}}})
+		create trigger more_gone after delete on more_notes begin delete from more_log where n = old.n; end;
+		create trigger more_new after update of state on more_notes begin
+			update more_log set n = n + 1 where rowid in (select old.n union select new.n);
+		end`}}})
 	says(t, func(r testing.TB) {
 		storetest.NoScan(r, db, "notes", "select id from notes where body = ?")
 		storetest.NoScan(r, db, "notes", "select n.id from notes n where n.id = ?")
 		storetest.NoScan(r, db, "more_notes", "select n from more_notes where state like ?", "op%")
 		storetest.NoScan(r, db, "notes", "select n from more_notes")
 		storetest.NoScan(r, db, "more_notes", "update more_notes set n = 1 where id = ?")
+		storetest.NoScan(r, db, "more_notes", "update more_notes set state = 'done' where id = ?")
 	})
 	for statement, table := range map[string]string{
 		"select body from notes where body like ?":                               "notes",
