@@ -259,9 +259,22 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 		func() error { return known(raise(ctx, c, before)) },
 		func() error { return links(ctx, c) },
 		func() error { return leavesOut(ctx, c, f) },
-		// SQLite looks at how the rows are spread, and picks its indexes by that.
-		func() error { return known(c.do(ctx, "pragma optimize=0x10002")) },
+		func() error { return known(measure(ctx, c, "pragma optimize=0x10002")) },
 	)
+}
+
+// measure lets SQLite look at how the rows are spread, since it picks its indexes by
+// that. What it has seen of a small table is forgotten again: once such a table has
+// grown, SQLite would go on walking through all of it.
+func measure(ctx context.Context, c *conn, how string) error {
+	if err := c.do(ctx, how); err != nil {
+		return err
+	}
+	there, err := texts(ctx, c, "select name from sqlite_schema where name = 'sqlite_stat1'")
+	if err != nil || len(there) == 0 {
+		return err
+	}
+	return c.do(ctx, "delete from sqlite_stat1 where tbl in (select tbl from sqlite_stat1 group by tbl having max(cast(stat as int)) < 1000); analyze sqlite_schema")
 }
 
 // note writes down where the parts of a file stand and which files belong to it.

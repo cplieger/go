@@ -19,7 +19,7 @@ import (
 func hostTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
-		Prefix: "/v1", Catalog: fixtureCatalog(t),
+		Prefix: "/one", Catalog: fixtureCatalog(t),
 		Schemes: []httpwire.Scheme{
 			{Name: "enrol_token", Kind: httpwire.SchemeNone},
 			{Name: "host_cert", Kind: httpwire.SchemeMutualTLS},
@@ -52,8 +52,8 @@ func hostDoc(t *testing.T, edit func(doc map[string]any)) []byte {
 		"openapi": "3.1.0", "info": map[string]any{"title": "host", "version": "1"},
 		"components": map[string]any{"securitySchemes": map[string]any{"host_cert": map[string]any{"type": "mutualTLS"}}},
 		"paths": map[string]any{
-			"/v1/enrol": map[string]any{"post": op("host.enrol", "Enrol a host", []any{})},
-			"/v1/renew": map[string]any{"post": op("host.renew", "Renew a host", []any{map[string]any{"host_cert": []any{}}})},
+			"/one/enrol": map[string]any{"post": op("host.enrol", "Enrol a host", []any{})},
+			"/one/renew": map[string]any{"post": op("host.renew", "Renew a host", []any{map[string]any{"host_cert": []any{}}})},
 		},
 	}
 	if edit != nil {
@@ -84,7 +84,7 @@ func TestRowSchemes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New of a listener whose rows accept different schemes: %v", err)
 	}
-	for path, scheme := range map[string]string{"/v1/enrol": "enrol_token", "/v1/renew": "host_cert"} {
+	for path, scheme := range map[string]string{"/one/enrol": "enrol_token", "/one/renew": "host_cert"} {
 		rec := httptest.NewRecorder()
 		req := gatedRequest(http.MethodPost, path, http.NoBody)
 		expectSession(req)
@@ -110,7 +110,7 @@ func TestRowSchemes(t *testing.T) {
 func TestRowSchemesInherited(t *testing.T) {
 	doc := hostDoc(t, func(doc map[string]any) {
 		doc["security"] = []any{map[string]any{"host_cert": []any{}}}
-		delete(hostOp(doc, "/v1/renew"), "security")
+		delete(hostOp(doc, "/one/renew"), "security")
 	})
 	if _, err := newHost(hostTable(t), doc); err != nil {
 		t.Fatalf("New of a document whose renewal inherits the document's requirement: %v", err)

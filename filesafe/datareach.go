@@ -23,31 +23,34 @@ func ensureDataDir(clean string) (*Reach, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return dataDirInRoot(root, rel, clean, ensureKeep)
+	_, reach, err := dataDirInRoot(root, rel, clean, ensureKeep, false)
+	return reach, err
 }
 
 // checkDataDirInRoot is CheckDataDirInRoot after argument validation.
 func checkDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
-	return dataDirInRoot(root, clean, clean, checkOnly)
+	_, reach, err := dataDirInRoot(root, clean, clean, checkOnly, false)
+	return reach, err
 }
 
 // ensureDataDirInRoot is EnsureDataDirInRoot after argument validation.
 func ensureDataDirInRoot(root *os.Root, clean string) (*Reach, error) {
-	return dataDirInRoot(root, clean, clean, ensureKeep)
+	_, reach, err := dataDirInRoot(root, clean, clean, ensureKeep, false)
+	return reach, err
 }
 
 // dataDirInRoot judges rel inside root as a data directory, errors naming
-// clean.
-func dataDirInRoot(root *os.Root, rel, clean string, create leafCreate) (*Reach, error) {
+// clean, and opens it where hold is set.
+func dataDirInRoot(root *os.Root, rel, clean string, create leafCreate, hold bool) (*os.Root, *Reach, error) {
 	var reach *Reach
-	err := judgeRootedDir(root, rel, clean, create, uidOf(os.Geteuid()), func(f *os.File, created bool) (err error) {
+	held, err := judgeRootedDir(root, rel, clean, create, uidOf(os.Geteuid()), hold, func(f *os.File, created bool) (err error) {
 		reach, err = dataDirReach(f, clean, created)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return reach, nil
+	return held, reach, nil
 }
 
 // dataDirReach is the data-directory verdict on an open directory. One this

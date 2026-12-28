@@ -377,6 +377,26 @@ func Join(section, path string) string {
 	return section + "." + path
 }
 
+// has says whether a value of type t can have something at path.
+func has(t reflect.Type, path string) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case path == "", t.Kind() == reflect.Interface, isForm(t): // the last two are known while the app runs
+		return true
+	case path[0] == '[':
+		_, rest, closed := strings.Cut(path, "]")
+		return closed && inside(t) != reflect.TypeFor[any]() && has(inside(t), strings.TrimPrefix(rest, "."))
+	}
+	name := path
+	if i := strings.IndexAny(path, ".["); i >= 0 {
+		name = path[:i]
+	}
+	field := fieldTypes(t)[name]
+	return field != nil && has(field, strings.TrimPrefix(path[len(name):], "."))
+}
+
 // touches says whether a change of one path concerns another: it is the same, lies
 // in it or has it inside.
 func touches(changed, path string) bool {

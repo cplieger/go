@@ -14,7 +14,6 @@ import (
 func peopleCases() []storeCase {
 	return []storeCase{
 		{name: "preferences keep every field and a write replaces them", run: preferences},
-		{name: "PreferencesClearing answers the accounts clearing a value", run: preferencesClearing},
 		{name: "an installation keeps every field", run: installationRoundTrip},
 		{name: "a subscription keeps every field and is found by its endpoint", run: subscriptionRoundTrip},
 		{name: "one endpoint holds one subscription", run: endpointUnique},
@@ -38,7 +37,7 @@ func peopleCases() []storeCase {
 func preferences(e *env) {
 	want := toast.PreferencesRow{
 		Custom:  map[string]toast.Switches{kindA: {InApp: true}, kindB: {Browser: true}},
-		Filters: map[string][]string{"owner": {"alice", "bob"}}, Account: receiver1, Preset: custom, TZ: "Europe/Paris", Revision: "r1",
+		Account: receiver1, Preset: custom, TZ: "Europe/Paris", Revision: "r1",
 	}
 	e.update(func(tx toast.Tx) error { return tx.PutPreferences(want) })
 	get := func() toast.PreferencesRow {
@@ -57,34 +56,6 @@ func preferences(e *env) {
 	}
 	if found := read(e, func(tx toast.Tx) (bool, error) { _, ok, err := tx.Preferences(receiver2); return ok, err }); found {
 		e.t.Error("Preferences answers a document never written")
-	}
-}
-
-func preferencesClearing(e *env) {
-	prefs := func(account string, owners ...string) toast.PreferencesRow {
-		return toast.PreferencesRow{Filters: map[string][]string{"owner": owners}, Account: account, Preset: custom}
-	}
-	other := toast.PreferencesRow{Filters: map[string][]string{"team": {"alice"}}, Account: "acc-4", Preset: custom}
-	e.update(func(tx toast.Tx) error {
-		return errors.Join(
-			tx.PutPreferences(prefs(receiver3, "alice")),
-			tx.PutPreferences(prefs(receiver1, "bob", "alice")),
-			tx.PutPreferences(prefs(receiver2, "bob")),
-			tx.PutPreferences(other),
-		)
-	})
-	clearing := func(value string) []string {
-		return read(e, func(tx toast.Tx) ([]string, error) { return tx.PreferencesClearing("owner", value) })
-	}
-	if got, want := clearing("alice"), []string{receiver1, receiver3}; !slices.Equal(got, want) {
-		e.t.Errorf("PreferencesClearing(owner, alice) = %v, want %v", got, want)
-	}
-	e.update(func(tx toast.Tx) error { return tx.PutPreferences(prefs(receiver1, "bob")) })
-	if got, want := clearing("alice"), []string{receiver3}; !slices.Equal(got, want) {
-		e.t.Errorf("PreferencesClearing after a rewrite = %v, want %v", got, want)
-	}
-	if got := clearing("carol"); len(got) != 0 {
-		e.t.Errorf("PreferencesClearing of a value nobody cleared = %v, want none", got)
 	}
 }
 

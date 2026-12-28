@@ -58,7 +58,20 @@ A path names a field as the page has it: a field of a struct after a dot, the ke
 
 A check of two sections runs in the same save, after `Set`. Return `errcode.FieldErrors` with the name of the section before each path: `settings.Join("profiles", "[medium].memory")` is `profiles[medium].memory`.
 
-A stored value that a stricter version no longer takes does not keep a person from saving another field. `Set` and `Change` refuse only what is new or changed.
+A stored value that a stricter version no longer takes does not keep a person from saving another field. For that, each finding of your `Check` names the fields it rests on:
+
+```go
+func checkMail(f settings.Findings, m Mail) {
+    if m.Port < 1 || m.Port > 65535 {
+        f.Refuse("port", errcode.FieldRange, "port")
+    }
+    if !m.TLS && !local(m.Host) {
+        f.Refuse("tls", "needs_tls", "tls", "host")
+    }
+}
+```
+
+When none of these fields has changed, the finding was there before, and the save goes through. In the example, a person who enters another host is asked about `tls` again. A finding that names no field, or one that does not exist, always stands. So what you forget to name annoys somebody and lets nothing dangerous pass.
 
 Read a section with `Get` where you need it. A copy in memory can show what a save has taken back.
 

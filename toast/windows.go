@@ -39,7 +39,7 @@ func (s *Service) join(tx Tx, row *ToastRow, k, gk *Kind, p *person) error {
 	if err := s.count(tx, &w, g, row); err != nil {
 		return err
 	}
-	if gk.Fold != nil && gk.Fold.Mode == FoldBurst && w.Members > burstAt && s.includes(p, gk, "") {
+	if gk.Fold != nil && gk.Fold.Mode == FoldBurst && w.Members > burstAt && s.includes(p, gk) {
 		// A burst fold that cannot be written leaves its members on their own.
 		if _, err := s.writeGatherer(tx, &w, gk, p, now); err != nil {
 			return err

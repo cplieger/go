@@ -84,5 +84,5 @@ func (d *DB) Identity() string { return d.in.id }
 // Optimize lets SQLite look at how the rows are spread, where that has changed, so
 // that it picks good indexes. Once a day is often enough. An update does it too.
 func (d *DB) Optimize(ctx context.Context) error {
-	return d.saveOwn(ctx, func(c *conn) error { return c.do(ctx, "pragma optimize") })
+	return d.saveOwn(ctx, func(c *conn) error { return measure(ctx, c, "pragma optimize") })
 }

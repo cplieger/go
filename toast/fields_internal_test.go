@@ -8,10 +8,10 @@ import (
 )
 
 // TestFieldsValid holds every path and code a field refusal answers to
-// errcode.Field.Valid, the map members through memberPath over names a
+// errcode.Field.Valid, the kinds through kindPath over names a
 // table may declare.
 func TestFieldsValid(t *testing.T) {
-	limit256, limit267 := int64(maxCleared), int64(maxOrigin)
+	limit267 := int64(maxOrigin)
 	fields := []errcode.Field{
 		{Path: "preset", Code: errcode.FieldRequired},
 		{Path: "preset", Code: errcode.FieldMalformed},
@@ -22,12 +22,9 @@ func TestFieldsValid(t *testing.T) {
 		{Path: "tz", Code: errcode.FieldMalformed},
 		{Path: pathCustom, Code: errcode.FieldUnion},
 		{Path: pathCustom, Code: errcode.FieldRequired},
-		{Path: pathFilters, Code: errcode.FieldUnion},
-		{Path: pathFilters, Code: errcode.FieldRange, Range: &errcode.Range{Max: &limit256, Of: errcode.RangeItems}},
-		{Path: memberPath(pathCustom, "host.reenrol_required"), Code: errcode.FieldUnknown},
-		{Path: memberPath(pathCustom, "account.refused"), Code: codeKindLocked},
-		{Path: memberPath(pathCustom, replyKind), Code: codeKindLocked},
-		{Path: memberPath(pathFilters, "owner"), Code: errcode.FieldUnknown},
+		{Path: kindPath("host.reenrol_required"), Code: errcode.FieldUnknown},
+		{Path: kindPath("account.refused"), Code: codeKindLocked},
+		{Path: kindPath(replyKind), Code: codeKindLocked},
 		{Path: "endpoint", Code: "push_host_unknown"},
 		{Path: "endpoint", Code: errcode.FieldMalformed},
 		{Path: "keys", Code: errcode.FieldMalformed},
@@ -42,9 +39,9 @@ func TestFieldsValid(t *testing.T) {
 		})
 	}
 	for _, key := range []string{"", "a/b", "a[b", "x\x01", strings.Repeat("k", 129)} {
-		t.Run("memberPath keeps a key no element holds out", func(t *testing.T) {
-			if got := memberPath(pathCustom, key); got != pathCustom {
-				t.Errorf("memberPath(%q) = %q, want %q", key, got, pathCustom)
+		t.Run("kindPath keeps a key no element holds out", func(t *testing.T) {
+			if got := kindPath(key); got != pathCustom {
+				t.Errorf("kindPath(%q) = %q, want %q", key, got, pathCustom)
 			}
 		})
 	}

@@ -138,7 +138,6 @@ type Kind struct {
 	Read     string   // the app's permission, passed to Config.Authorize
 	Route    string   // root-relative route template, {fact} slots
 	Subject  string   // subject template, {fact} slots; at most 128 bytes rendered
-	Filter   string   // a Table.Filters id, also the name of the kind's fact that carries the value; "" for none
 	Into     string   // a member kind: the fold or digest kind its toasts gather into, "" for none
 	Count    string   // a member kind: the words key of the count form it is counted under; "" is its own Words key
 	Words    string   // the words table key
@@ -165,12 +164,6 @@ type Category struct{ ID, Label string }
 
 // Preset carries an id and the words keys of its label and description.
 type Preset struct{ ID, Label, Description string }
-
-// Filter narrows the kinds that name it by one object the person picks,
-// such as an arr, an account, a host or an owner. ID is also the fact name
-// each of those kinds declares, whose value in a raise is the filter value;
-// the values themselves are the app's data, answered by Config.FilterValues.
-type Filter struct{ ID, Label string }
 
 // Entry is one words entry: {fact} slots in each string. On a fold or
 // digest kind, Title and Body are its words for one member, TitleOther and
@@ -228,6 +221,5 @@ type Table struct {
 	Default    string // a Presets ID
 	Categories []Category
 	Presets    []Preset // 1 to 3, quietest first
-	Filters    []Filter
 	Kinds      []Kind
 }

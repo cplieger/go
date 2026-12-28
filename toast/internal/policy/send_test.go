@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+var t0 = time.Date(2026, time.March, 10, 12, 0, 0, 0, time.UTC)
+
 func TestCoalesceAt(t *testing.T) {
 	t.Run("a replacement within 2 minutes waits", func(t *testing.T) {
 		if got, want := CoalesceAt(t0.Add(-30*time.Second), t0), t0.Add(90*time.Second); !got.Equal(want) {

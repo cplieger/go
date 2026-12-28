@@ -25,12 +25,12 @@ type Section[T any] struct {
 	// Nil is the zero value of T. A field added later has its default too. A
 	// pointer that stays nil tells "never chosen" from "chosen".
 	Default func() T
-	// Check returns what is wrong with a value, with paths inside the section, in
-	// the form of [Stored.Changed]: a field of a struct after a dot, the key of a map
-	// in brackets, "retry.times" or "[medium].memory" or "headers[X-App]". It
-	// looks at nothing else: a check of two sections, or of the app's own rows,
-	// runs after Set in the same save.
-	Check func(T) errcode.FieldErrors
+	// Check says what is wrong with a value, with paths inside the section, in the
+	// form of [Stored.Changed]: a field of a struct after a dot, the key of a map in
+	// brackets, "retry.times" or "[medium].memory" or "headers[X-App]". It looks at
+	// nothing else: a check of two sections, or of the app's own rows, runs after Set
+	// in the same save.
+	Check func(f Findings, v T)
 	// Secrets are kept apart from T, which never holds one.
 	Secrets []Secret
 	// Local says that the values belong to this installation: its address, the mail
@@ -40,6 +40,33 @@ type Section[T any] struct {
 	Local bool
 
 	seal *sealed.Sealer
+}
+
+// Findings takes what a [Section.Check] has against a value.
+type Findings interface {
+	// Refuse refuses what stands at path. restsOn names all fields the finding rests
+	// on, that of path too. When none of them has changed, it was there before, as
+	// after an update with a stricter rule, and keeps nobody from saving something
+	// else. A finding that names none, or a field there is not, always stands.
+	Refuse(path string, code errcode.Code, restsOn ...string)
+}
+
+type finding struct {
+	errcode.Field
+	restsOn []string
+}
+
+type findings []finding
+
+func (f *findings) Refuse(path string, code errcode.Code, restsOn ...string) {
+	*f = append(*f, finding{errcode.Field{Path: path, Code: code}, restsOn})
+}
+
+func (f findings) fields() (all errcode.FieldErrors) {
+	for _, x := range f {
+		all = append(all, x.Field)
+	}
+	return all
 }
 
 // Stored is a section as it is in the file.
@@ -132,7 +159,7 @@ func (s *Section[T]) read(ctx context.Context, q sqlitestore.Queryer, r row) (st
 	if r.at != 0 {
 		st.At = time.UnixMilli(r.at)
 	}
-	st.Invalid = append(st.Invalid, s.check(st.Value)...)
+	st.Invalid = append(st.Invalid, s.check(st.Value).fields()...)
 	if r.offered.Valid {
 		v, _, err := s.decode(r.offered.String)
 		if err != nil {
@@ -172,11 +199,11 @@ func (s *Section[T]) invalid(ctx context.Context, q sqlitestore.Queryer) (errcod
 	return st.Invalid, err
 }
 
-func (s *Section[T]) check(v T) errcode.FieldErrors {
-	if s.Check == nil {
-		return nil
+func (s *Section[T]) check(v T) (all findings) {
+	if s.Check != nil {
+		s.Check(&all, v)
 	}
-	return s.Check(v)
+	return all
 }
 
 // Set puts the section into the app's save, which has to end well for it to be
@@ -253,10 +280,12 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 // not touched. A stricter version must not keep a person from saving another field,
 // nor from repairing one wrong value beside the next.
 func (s *Section[T]) refused(v T, old Stored[T], diff []string) errcode.FieldErrors {
-	return slices.DeleteFunc(s.check(v), func(f errcode.Field) bool {
-		was := slices.ContainsFunc(old.Invalid, func(o errcode.Field) bool { return o.Path == f.Path && o.Code == f.Code })
-		return was && !slices.ContainsFunc(diff, func(d string) bool { return touches(d, f.Path) })
-	})
+	diff = append(slices.Clone(diff), old.lost...) // from here on they have their default
+	return slices.DeleteFunc(s.check(v), func(f finding) bool {
+		return old.Tag != "" && len(f.restsOn) > 0 && !slices.ContainsFunc(f.restsOn, func(on string) bool {
+			return !has(reflect.TypeFor[T](), on) || slices.ContainsFunc(diff, func(d string) bool { return touches(d, on) })
+		})
+	}).fields()
 }
 
 // news says whether a save has anything for the section.
@@ -367,7 +396,7 @@ func (s *Section[T]) bind(seal *sealed.Sealer) error {
 		}
 	}
 	// Else nobody could save another field before this one is right.
-	if bad := s.check(v); len(bad) > 0 {
+	if bad := s.check(v).fields(); len(bad) > 0 {
 		return fmt.Errorf("section %q: Check refuses the default: %s", s.Name, paths(bad))
 	}
 	return nil
@@ -394,7 +423,7 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	if err != nil {
 		return t, err
 	}
-	if bad = append(bad, s.check(v)...); len(bad) > 0 {
+	if bad = append(bad, s.check(v).fields()...); len(bad) > 0 {
 		for i := range bad {
 			bad[i].Path = Join(s.Name, bad[i].Path)
 		}
