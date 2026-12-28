@@ -116,7 +116,7 @@ Sending once still needs a deadline. Every gated call MUST have one, carried fro
 
 ### 8. A write whose answer was lost is settled before any resend
 
-This rule covers a write whose repeat would make a second effect, such as a posted comment. The gate MUST NOT resend such a write, and rule 7 keeps every layer below it from resending one. A write whose answer does not prove whether it ran is a write that may have run. A timeout, a reset connection, a lost answer and a write redirected into a GET are all such writes.
+This rule covers a write whose repeat would make a second effect, such as a posted comment. The gate MUST NOT resend such a write, and rule 7 keeps every layer below it from resending one. A write whose answer does not prove whether it ran is a write that may have run. A timeout after the connection was open, a reset connection, a lost answer and a write redirected into a GET are all such writes.
 
 A failure does not show that the side effect did not happen. The AWS Builders' Library puts it as "a timeout or failure doesn't necessarily mean that side effects haven't happened".
 
