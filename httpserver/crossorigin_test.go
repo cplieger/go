@@ -233,6 +233,35 @@ func TestCrossOriginSafeMethodsPassUnchecked(t *testing.T) {
 	}
 }
 
+// A browser opens a WebSocket from any page and sends the cookie along. Chromium says
+// where from in Origin alone, the others in Sec-Fetch-Site too (tried in all three on
+// 28 December 2026).
+func TestCrossOriginChecksAWebSocket(t *testing.T) {
+	socket := []string{"Connection", "Upgrade", "Upgrade", "websocket", "Sec-WebSocket-Version", "13"}
+	for name, c := range map[string]struct {
+		cfg    httpserver.CrossOriginConfig
+		header []string
+		want   bool
+	}{
+		"Chromium, the app's page":           {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com"}, true},
+		"Chromium, another port":             {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com:8443"}, false},
+		"Chromium, another site":             {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://evil.example"}, false},
+		"Firefox, the app's page":            {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com", "Sec-Fetch-Site", "same-origin"}, true},
+		"Firefox, another port":              {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Origin", "https://example.com:8443", "Sec-Fetch-Site", "same-site"}, false},
+		"a program with the cookie":          {sessionConfig("https://example.com"), []string{"Cookie", "session=s"}, false},
+		"a program with a key":               {sessionConfig("https://example.com"), []string{"Cookie", "session=s", "Authorization", "Bearer k"}, true},
+		"no cookie":                          {sessionConfig("https://example.com"), []string{"Origin", "https://evil.example"}, true},
+		"no cookie, and every write counts":  {everyWriteConfig("https://example.com"), []string{"Origin", "https://evil.example"}, false},
+		"the app's page, every write counts": {everyWriteConfig("https://example.com"), []string{"Origin", "https://example.com"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := serveGuarded(t, c.cfg, guardedRequest(http.MethodGet, append(socket, c.header...)...)); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func everyWriteConfig(origins ...string) httpserver.CrossOriginConfig {
 	return httpserver.CrossOriginConfig{
 		Origins:    func() []string { return origins },

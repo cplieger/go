@@ -140,14 +140,14 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 
 It checks a request only when both of these hold:
 
-- its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`
+- its method is anything but `GET`, `HEAD`, `OPTIONS` or `TRACE`, or it asks for another protocol with an `Upgrade` header, as a WebSocket does
 - `EveryWrite` is true, or it carries a cookie that `CredentialCookies` names. The name matches in any ASCII case on every `Cookie` line as sent, split at `;` and at `,`, so a line that the net/http cookie parser drops still counts, as does a line an intermediary folded with a comma.
 
 A checked request passes in one of these cases:
 
 - it has one `Sec-Fetch-Site`, and its value is `same-origin`
 - it has no `Sec-Fetch-Site` and one `Origin`, equal to an entry of `Origins()` by scheme, host and port. Hosts compare ignoring ASCII case, IPv6 addresses by value, and a missing port is the scheme's default, so `https://APP.example.com:443` equals `https://app.example.com`.
-- it has no `Sec-Fetch-Site` and one `Origin`, equal in the same way to the request's own origin, and `Hosts` lists the request's `Host`. The request's own origin is `https` when the request arrived over TLS and `http` otherwise, with the host and port of `Host`.
+- it has no `Sec-Fetch-Site` and one `Origin`, equal in the same way to the request's own origin, and `Hosts` lists the request's `Host`. The request's own origin is `https` when the request arrived over TLS, or when a gate counts it so because a trusted proxy said so, and `http` otherwise, with the host and port of `Host`.
 - it has neither `Sec-Fetch-Site` nor `Origin`, and carries a key as `Authorization: Bearer`. No page can make a browser send that. A page cannot attach such a key to a request to another site without asking first, and a browser that asks names the page's `Origin`. HTTP Basic does not count, since a browser sends it again by itself. A proxy that adds a key of its own to a browser's requests has to pass both headers on, which proxies do unless told otherwise. Without them such a request looks like a program's.
 
 Every other checked request is refused. That covers `same-site`, `cross-site` and `none`, an `Origin` on another scheme such as `http://app.example.com`, and a request with neither header and no such key. An `Origin` with a path beyond one closing slash, a query, a fragment, user information or a percent-escape is refused too, since a browser never sends one.
@@ -156,7 +156,7 @@ Every other checked request is refused. That covers `same-site`, `cross-site` an
 
 A browser sends `Sec-Fetch-Site` only to an `https` address or to a loopback address such as localhost or 127.0.0.1. A write to an app reached over plain HTTP, such as `http://192.0.2.10:8080` on a LAN, and without a key of its own, therefore passes only by `Origin`, through `Origins()` or `Hosts`. With both left nil, every such write is refused.
 
-`Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostSetting` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address or `localhost` and the policy was built with `WithDirectHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS the request's own origin reads `http` and never matches, so such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address; to admit a browser without it, such as Safari before 16.4, list the `https` origin in `Origins`.
+`Hosts` is your app's host allowlist, the `HostPolicy` from `ParseHostSetting` that its Host check uses. With it, a write whose `Origin` is the request's own origin passes when the request's `Host` is on the list, or is an IP address or `localhost` and the policy was built with `WithDirectHosts`. `WithLoopbackExempt` does not apply here, because it admits by the connection's peer and not by a name you listed. The list is what refuses DNS rebinding: an attacker's page whose name now points at your server sends that name in both `Host` and `Origin`, so they match and only the list tells the request apart. A nil `Hosts` admits no write by its own origin. Behind a proxy that ends TLS, and outside a gate, the request's own origin reads `http` and never matches. Such an app relies on `Sec-Fetch-Site`, which current browsers send to an `https` address. For a WebSocket from Chromium, which comes without it, and for a browser such as Safari before 16.4, list the `https` origin in `Origins`.
 
 With `EveryWrite` false, a request with no credential cookie passes, whatever its fetch headers say. That covers a key in a header, `Authorization`, a client certificate, and another app's cookie on a shared host name.
 
@@ -171,7 +171,7 @@ api := httpserver.CrossOrigin(apiMux, nil, httpserver.CrossOriginConfig{
 
 `CrossOrigin` panics when `CredentialCookies` is empty and `EveryWrite` is false, or when the list holds a name that is not an HTTP token. It copies the list, so a later change to your slice does not reach it.
 
-Wrap every route that changes state in it. It never checks a `GET`, so a route that changes state on a `GET`, such as a WebSocket handshake that starts a session, needs its own `Origin` check. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a checked cross-site `POST` there with no Content-Security-Policy. The cross-site `POST` that `httpservertest.CheckSPA` sends carries no cookie, so with `EveryWrite` false the check does not catch that wrapping. Put the Host allowlist outside it.
+Wrap every route that changes state in it, and every route that opens a WebSocket. A page on any site can open one to your app, and the browser sends your cookie along. It checks no other `GET`, so a route that changes state on one needs a check of its own. An `SPA` handler answers only `GET` and `HEAD`, and refuses any other method itself, so it needs no guard. Wrapping a whole app root that includes `SPA` would answer a checked cross-site `POST` there with no Content-Security-Policy. The cross-site `POST` that `httpservertest.CheckSPA` sends carries no cookie, so with `EveryWrite` false the check does not catch that wrapping. Put the Host allowlist outside it.
 
 ## Loopback-only endpoints
 

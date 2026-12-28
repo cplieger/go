@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## A WebSocket has to prove where it comes from
+
+`CrossOrigin`, and with it the gates, look at a request that asks for another protocol as at a write. A page on another site could open a WebSocket to your app, and the browser sent the cookie along.
+
+1. If your app is reached over `https` behind a proxy and calls `CrossOrigin` by itself, list its `https` origin in `Origins`. Below a gate there is nothing to do.
+2. A program that opens a WebSocket with a cookie sends `Origin` too, or `Authorization: Bearer` in place of the cookie.
+3. A check of the `Origin` that your WebSocket library makes can stay. It is no longer the only one.
+
 ## FailureLimiter takes the place of FailedAuthRateLimit
 
 `FailedAuthRateLimit` is gone. `FailureLimiter` and its `Middleware` ask before your handler checks a credential, and count each client by itself.

@@ -41,9 +41,11 @@ type CrossOriginConfig struct {
 const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 
 // CrossOrigin serves next, refusing a write it checks that does not prove it
-// came from the app's own origin. It checks only a request whose method is not
-// GET, HEAD, OPTIONS or TRACE and that carries one of cfg.CredentialCookies,
-// or any such request when cfg.EveryWrite is set. That passes with a bearer
+// came from the app's own origin. A write is a request whose method is not GET,
+// HEAD, OPTIONS or TRACE, or that asks for another protocol: a browser opens a
+// WebSocket from any page, and sends the cookies along. It checks a write that
+// carries one of cfg.CredentialCookies, or every write when cfg.EveryWrite is
+// set. That passes with a bearer
 // credential and neither Sec-Fetch-Site nor Origin, which only a program sends: a
 // page cannot attach one to a request to another site without asking first, and a
 // browser that asks names its Origin. HTTP Basic is no such proof, since a browser
@@ -67,7 +69,7 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 	names := slices.Clone(cfg.CredentialCookies)
 	origins, hosts, everyWrite := cfg.Origins, cfg.Hosts, cfg.EveryWrite
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if safeMethod(r.Method) || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r, origins, hosts) {
+		if safeMethod(r.Method) && len(r.Header.Values("Upgrade")) == 0 || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r, origins, hosts) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -132,12 +134,13 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
 }
 
-// requestOrigin is the origin r was sent to, its scheme read from r.TLS. A
-// TLS-terminating proxy makes it http, which needs no match: a browser with
-// Fetch Metadata sends Sec-Fetch-Site to an https URL.
+// requestOrigin is the origin r was sent to. Behind a proxy that ends TLS a gate knows
+// that it was https. Outside a gate it reads http there, which matters for a WebSocket
+// alone: Chromium sends no Sec-Fetch-Site with one, and with every other request to an
+// https URL it does.
 func requestOrigin(r *http.Request) (urlform.Origin, error) {
 	scheme := "http"
-	if r.TLS != nil {
+	if r.TLS != nil || CountsAsHTTPS(r.Context()) {
 		scheme = "https"
 	}
 	return urlform.ParseOrigin(scheme + "://" + r.Host)
