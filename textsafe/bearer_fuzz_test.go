@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 var token68Pattern = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)

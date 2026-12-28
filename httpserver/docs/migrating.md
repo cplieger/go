@@ -28,6 +28,12 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 1. Replace `httpserver.` by `textsafe.` in front of those names. An error's text begins with `textsafe:`.
 
+## The warning about the folder of the certificate keys has new words
+
+`OpenCerts` writes `httpserver: others can reach the folder of the certificate keys` where filesafe wrote `filesafe: private directory is not shown owner-only`. The level, the logger and the `reach` attribute are the same.
+
+1. If a log query or an alert looks for the old words, look for the new ones.
+
 ## A request body is read by the rules of encoding/json/v2
 
 `DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.
