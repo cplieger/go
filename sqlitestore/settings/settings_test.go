@@ -755,6 +755,9 @@ func TestSet_firstOfAll(t *testing.T) {
 	if err := a.db.Backup(t.Context(), backup); err != nil {
 		t.Fatal(err)
 	}
+	if got := fmt.Sprint(a.all.Names()); got != "[mail address]" {
+		t.Errorf("Names() = %s", got)
+	}
 	in := withPassword(get(t, a, a.mail).Tag, "a", "")
 	in.Mark = "one"
 	if _, err := set(t, a, a.mail, alice, in); err != nil {
