@@ -7,6 +7,7 @@ import {
   serveTransportCase,
   TRANSPORT_FIXTURE,
   type TransportCase,
+  type TransportFailure,
   type TransportWant,
 } from "./index.js";
 
@@ -20,8 +21,6 @@ const INIT = {
 } as const;
 // "The hint": 128 random bits as unpadded base64url, whose last character holds 2 bits, or "".
 const CANONICAL_HINT = /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/;
-// Rule 1: the keys the server takes, 22 to 255 base64url characters (replay-record "The refusals").
-const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 // RFC 9110 section 5.6.7 IMF-fixdate, the HTTP-date form a sender generates.
 const IMF_DATE = /^[A-Z][a-z]{2}, (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -106,12 +105,15 @@ async function readEnvelope(res: Response): Promise<ArrayBuffer> {
   return out.buffer;
 }
 
+/** What one sending came back with, before the caller hears whether the write may have run. */
+type Answer = Extract<TransportWant, { ok: true }> | (TransportFailure & { readonly ok: false });
+
 // "Reading a body": a read that rejects answers its captured abort source, else truncated.
 function readFailed(
   status: number,
   after: { retryAfterMs?: number },
   aborted: () => "timeout" | "cancelled" | undefined,
-): TransportWant {
+): Answer {
   const src = aborted();
   return src === undefined
     ? { ok: false, failure: "truncated", status, ...after }
@@ -127,9 +129,8 @@ function acceptOf(answers: TransportCase["spec"]["answers"]): string {
   return [...new Set([...types, "application/json"])].join(", ");
 }
 
-// Rule 1's checks that a case's spec and options can fail.
-function invalid(c: TransportCase): boolean {
-  const { spec, opts } = c;
+// Rule 1's checks that a case's spec can fail.
+function invalid({ spec }: TransportCase): boolean {
   const url = new URL(spec.path, ORIGIN);
   const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
   const read = spec.method === "GET" || spec.method === "HEAD";
@@ -152,9 +153,7 @@ function invalid(c: TransportCase): boolean {
         spec.body?.kind === "bytes" ||
         Object.values(spec.answers).some((a) => a.body === "bytes"))) ||
     Object.keys(spec.answers).some((s) => Number(s) < 200 || Number(s) > 299) ||
-    !routeMatches(spec.route, spec.method, url.pathname) ||
-    (opts?.key !== undefined) !== (spec.replay !== undefined) ||
-    (opts?.key !== undefined && !KEY.test(opts.key))
+    !routeMatches(spec.route, spec.method, url.pathname)
   );
 }
 
@@ -197,6 +196,26 @@ function accountHint(h: Headers): string | null {
   return hint !== undefined && CANONICAL_HINT.test(hint) ? hint : null;
 }
 
+// "Sending a write again": only an unsent write, and one refused with a code that ran nothing, is
+// known to have done nothing.
+function didNothing(f: TransportFailure): boolean {
+  switch (f.failure) {
+    case "invalid":
+      return true;
+    case "http":
+      return f.noEffect && f.code !== "idempotency_in_flight";
+    case "network":
+    case "timeout":
+    case "cancelled":
+      return !f.sent;
+    case "refused":
+    case "unexpected":
+    case "truncated":
+    case "decode":
+      return false;
+  }
+}
+
 // A transport written from the client contract's rules 1 to 9, "Reading a body", "Media types
 // and Retry-After" and "The expected account", so each case's want is checked against what the
 // fixture really serves. `hint` is the Account-Hint of an answer from this API, as the caller
@@ -207,7 +226,9 @@ async function clientRequest(
   calls: Calls,
 ): Promise<{ readonly got: TransportWant; readonly hint: string | null }> {
   const seen: { hint: string | null } = { hint: null };
-  const got = await send(c, fetchFn, calls, seen);
+  const res = await send(c, fetchFn, calls, seen);
+  const write = c.spec.method !== "GET" && c.spec.method !== "HEAD";
+  const got = res.ok ? res : { ...res, mayHaveRun: write && !didNothing(res) };
   return { got, hint: seen.hint };
 }
 
@@ -216,7 +237,7 @@ async function send(
   fetchFn: typeof fetch,
   calls: Calls,
   seen: { hint: string | null },
-): Promise<TransportWant> {
+): Promise<Answer> {
   const { spec } = c;
   const opts = c.opts ?? {};
   const ep = TRANSPORT_FIXTURE.endpoints[spec.operation];
@@ -235,8 +256,8 @@ async function send(
   if (spec.ifNoneMatch !== undefined) {
     headers.set("If-None-Match", spec.ifNoneMatch);
   }
-  if (opts.key !== undefined) {
-    headers.set("Idempotency-Key", `"${opts.key}"`);
+  if (spec.replay !== undefined && "windowMs" in spec.replay) {
+    headers.set("Idempotency-Key", `"${c.key ?? ""}"`);
   }
   let body: string | undefined;
   if (spec.body?.kind === "json") {
@@ -297,7 +318,7 @@ async function underAnotherVersion(
   status: number,
   after: { retryAfterMs?: number },
   aborted: () => "timeout" | "cancelled" | undefined,
-): Promise<TransportWant> {
+): Promise<Answer> {
   if (status !== 409 || mediaType(res.headers) !== "application/json") {
     await res.body?.cancel();
     return { ok: false, failure: "unexpected", status, ...after };
@@ -320,7 +341,7 @@ async function choose(
   aborted: () => "timeout" | "cancelled" | undefined,
   calls: Calls,
   seen: { hint: string | null },
-): Promise<TransportWant> {
+): Promise<Answer> {
   const { spec } = c;
   const { status } = res;
   const retry = retryAfterHeader(res.headers);
@@ -396,7 +417,7 @@ function answered(
   res: Response,
   buf: ArrayBuffer,
   shape: TransportCase["spec"]["answers"][number],
-): TransportWant {
+): Answer {
   const { status } = res;
   const ep = TRANSPORT_FIXTURE.endpoints[c.spec.operation];
   try {
@@ -484,7 +505,7 @@ describe("TRANSPORT_FIXTURE", () => {
     expect(
       TRANSPORT_FIXTURE.cases.some((c) => c.spec.headers?.["If-Match"] !== undefined && c.want.ok),
     ).toBe(true);
-    expect(TRANSPORT_FIXTURE.cases.some((c) => c.opts?.key !== undefined && c.want.ok)).toBe(true);
+    expect(TRANSPORT_FIXTURE.cases.some((c) => c.key !== undefined && c.want.ok)).toBe(true);
     const names = TRANSPORT_FIXTURE.cases.map((c) => c.name);
     expect(new Set(names).size).toBe(names.length);
   });
@@ -543,11 +564,6 @@ describe("TRANSPORT_FIXTURE", () => {
       "an answer status outside 2xx is invalid",
       "replay with a bytes body is invalid",
       "a header value Headers refuses is invalid",
-      "a key on a spec without replay is invalid",
-      "a Keyed spec without a key is invalid",
-      ...["21 characters", "256 characters", "base64 padding", "a quote"].map(
-        (n) => `a Keyed key outside 22 to 255 base64url characters is invalid (${n})`,
-      ),
       "a download's JSON refusal is http",
       "a download cut after its headers is truncated",
       "a zero-byte download is ok",
