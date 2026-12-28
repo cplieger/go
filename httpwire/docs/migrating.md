@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A full or damaged store has a code of its own
+
+`store_full` (507) and `store_damaged` (503) are httpwire's own codes now, beside `store_unavailable`. All three say that the handler's first save did not happen. A `Keyed` row answers them as they are and never keeps them, so a resend under the key runs once the store is well. A row holds one when an owner of its `Owners` maps an error to it. If your app has a code for the same, map its store's error to these instead: `NewCatalog` refuses an app's own code of one of these names.
+
 ## Derive refuses a version in an address, and Cases that nothing reads
 
 ### Source
