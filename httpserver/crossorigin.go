@@ -59,7 +59,7 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // for a WebSocket the host and port the request was sent to. Where Host has no port and
 // cfg.Origins names that host, cfg.Origins alone decides on a WebSocket. Any other
 // answers cross_origin_refused (403) through errs (nil: WriteError), and for a WebSocket
-// a warning names what it sent. It panics when
+// a warning says what did not fit. It panics when
 // cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
@@ -156,26 +156,18 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
 }
 
-// logSocketRefusal says what the request named, since a page learns nothing of a WebSocket
-// that was refused. The logger is that of the host policy, whose list a WebSocket does not
-// ask, so the advice names a list only where there is one of origins.
+// logSocketRefusal says why a WebSocket was refused, since a page learns nothing of the
+// answer. It shows none of the headers, only what did not fit. The logger is that of the
+// host policy, whose list a WebSocket does not ask, so the advice names a list only where
+// there is one of origins.
 func logSocketRefusal(r *http.Request, hosts *HostPolicy, hasOrigins bool) {
-	// Only an origin that reads as one is shown: another text can hold anything.
-	page, readable := "none", false
-	if sent := r.Header.Values("Origin"); len(sent) > 0 {
-		page = "unreadable"
-		if o, err := urlform.ParseOrigin(sent[0]); err == nil && len(sent) == 1 {
-			page, readable = boundLoggedPath(o.String(), maxLoggedHost), true
-		}
-	}
+	reason, setting := socketRefusal(r)
 	attrs := []slog.Attr{
-		slog.String("origin", page),
+		slog.String("reason", reason),
 		slog.String("host", boundLoggedPath(r.Host, maxLoggedHost)),
 		slog.String("remote", r.RemoteAddr),
 	}
-	if site := r.Header.Values("Sec-Fetch-Site"); len(site) > 0 {
-		attrs = append(attrs, slog.String("sec_fetch_site", boundLoggedPath(site[0], maxLoggedHost)))
-	} else if readable {
+	if setting {
 		fix := "when the page is this app's own, let the proxy pass Host on with its port"
 		if hasOrigins {
 			fix += ", or list the page's address"
@@ -186,6 +178,29 @@ func logSocketRefusal(r *http.Request, hosts *HostPolicy, hasOrigins bool) {
 		attrs = append(attrs, slog.String("request_id", id))
 	}
 	orDefault(hosts.log()).LogAttrs(r.Context(), slog.LevelWarn, "httpserver: WebSocket not allowed", attrs...)
+}
+
+// socketRefusal names what provesOrigin missed, and whether a setting can help.
+func socketRefusal(r *http.Request) (reason string, setting bool) {
+	sent := r.Header.Values("Origin")
+	switch {
+	case len(r.Header.Values("Sec-Fetch-Site")) > 0:
+		return "the browser says that the page is not the app's", false
+	case len(sent) == 0:
+		return "no Origin and no key", false
+	}
+	page, err := urlform.ParseOrigin(sent[0])
+	if err != nil || len(sent) > 1 {
+		return "the Origin cannot be read", false
+	}
+	own, err := urlform.ParseOrigin(page.Scheme() + "://" + r.Host)
+	switch {
+	case err != nil || own.Host() != page.Host():
+		return "the page has another host name", true
+	case own.Port() != page.Port():
+		return "the page has another port", true
+	}
+	return "the page's scheme or port is not the one expected", true
 }
 
 // inOrigins reports whether origins lists page, and whether an entry has page's host.

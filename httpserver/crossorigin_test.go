@@ -328,8 +328,8 @@ func TestCrossOriginWebSocketBehindAProxyThatDropsThePort(t *testing.T) {
 	}
 }
 
-// A page learns nothing of a WebSocket that was refused, so the log says what it named, and
-// what to change where a setting can help. A refused write is in the answer.
+// A page learns nothing of a WebSocket that was refused, so the log says what did not fit,
+// and what to change where a setting can help. A refused write is in the answer.
 func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
 	line := func(t *testing.T, r *http.Request, origins ...string) map[string]string {
 		t.Helper()
@@ -355,26 +355,25 @@ func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
 	const proxy, list = "let the proxy pass Host on", "list the page's address"
 	for name, c := range map[string]struct {
 		header, origins []string
-		origin, site    string
+		reason          string
 		proxy, list     bool
 	}{
-		"another port":                      {header: []string{"Origin", "https://app.example:8443"}, origin: "https://app.example:8443", proxy: true},
-		"another port, and there is a list": {header: []string{"Origin", "https://app.example:8443"}, origins: []string{"https://b.example"}, origin: "https://app.example:8443", proxy: true, list: true},
-		"the browser says another site":     {header: []string{"Origin", "https://app.example", "Sec-Fetch-Site", "cross-site"}, origin: "https://app.example", site: "cross-site"},
-		"a program with the cookie":         {origin: "none"},
-		"an address with a password":        {header: []string{"Origin", "https://me:KEY@app.example"}, origin: "unreadable"},
-		"two origins":                       {header: []string{"Origin", "https://app.example", "Origin", "https://KEY.example"}, origin: "unreadable"},
+		"another port":                      {header: []string{"Origin", "https://app.example:8443"}, reason: "the page has another port", proxy: true},
+		"another port, and there is a list": {header: []string{"Origin", "https://app.example:8443"}, origins: []string{"https://b.example"}, reason: "the page has another port", proxy: true, list: true},
+		"another host":                      {header: []string{"Origin", "https://KEY.example"}, reason: "the page has another host name", proxy: true},
+		"the list has another port":         {header: []string{"Origin", "https://app.example"}, origins: []string{"https://app.example:8443"}, reason: "the page's scheme or port is not the one expected", proxy: true, list: true},
+		"the browser says another site":     {header: []string{"Origin", "https://app.example", "Sec-Fetch-Site", "KEY"}, reason: "the browser says that the page is not the app's"},
+		"a program with the cookie":         {reason: "no Origin and no key"},
+		"an address with a password":        {header: []string{"Origin", "https://me:KEY@app.example"}, reason: "the Origin cannot be read"},
+		"two origins":                       {header: []string{"Origin", "https://app.example", "Origin", "https://KEY.example"}, reason: "the Origin cannot be read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := line(t, socket(c.header...), c.origins...)
-			if got["origin"] != c.origin || got["host"] != "app.example" || got["sec_fetch_site"] != c.site ||
-				strings.Contains(got["fix"], proxy) != c.proxy || strings.Contains(got["fix"], list) != c.list || strings.Contains(fmt.Sprint(got), "KEY") {
-				t.Errorf("the line holds %v", got)
+			if got["reason"] != c.reason || got["host"] != "app.example" || strings.Contains(got["fix"], proxy) != c.proxy ||
+				strings.Contains(got["fix"], list) != c.list || strings.Contains(fmt.Sprint(got), "KEY") {
+				t.Errorf("the line holds %v, want the reason %q", got, c.reason)
 			}
 		})
-	}
-	if got := line(t, socket("Origin", "https://"+strings.Repeat("a", 60)+"."+strings.Repeat("b", 60)+"."+strings.Repeat("c", 60)+".example")); len(got["origin"]) < 60 || len(got["origin"]) > 160 {
-		t.Errorf("a long origin is logged as %q, want it bounded", got["origin"])
 	}
 	if got := line(t, socket("Origin", "https://app.example")); len(got) != 0 {
 		t.Errorf("a WebSocket that is served logs %v", got)
