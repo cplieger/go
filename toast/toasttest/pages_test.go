@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/toast"
+	"github.com/cplieger/go/toast/internal/store"
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
@@ -45,7 +46,7 @@ func TestOffer(t *testing.T) {
 		r.h.OpenPage(alice)
 		raised := r.clock.Now()
 		r.raise(itemFailed("item:1"))
-		if row, _ := r.open(alice, "item:1"); row.Push != (toast.Push{State: toast.PushOffered, HoldUntil: raised.Add(10 * time.Second)}) {
+		if row, _ := r.open(alice, "item:1"); row.Push != (store.Push{State: toast.PushOffered, HoldUntil: raised.Add(10 * time.Second)}) {
 			t.Fatalf("push = %+v, want offered for 10 seconds", row.Push)
 		}
 		r.h.Advance(9 * time.Second)
@@ -193,7 +194,7 @@ func TestShown(t *testing.T) {
 		r.closeSubject("item:2", toast.Resolved)
 		was := r.toast(closed.ID)
 		r.h.Shown(alice, gone, toast.Shown{ID: closed.ID, Rev: was.Rev})
-		if ds := r.deliveries(gone.ID); r.toast(gone.ID).Push.State != toast.PushSent || len(ds) != 1 || ds[0].State != toast.DeliveryAccepted {
+		if ds := r.deliveries(gone.ID); r.toast(gone.ID).Push.State != toast.PushSent || len(ds) != 1 || ds[0].State != store.DeliveryAccepted {
 			t.Errorf("deliveries of the sent one = %+v, want accepted", ds)
 		}
 		if got := r.toast(closed.ID); got.Push != was.Push || got.State != toast.Closed {
@@ -311,7 +312,7 @@ func TestOfferOverARetry(t *testing.T) {
 		r, f := setup(t)
 		r.h.Advance(time.Second)
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); sent(f) != 2 || len(ds) != 1 || ds[0].State != toast.DeliveryAccepted {
+		if ds := r.deliveries(row.ID); sent(f) != 2 || len(ds) != 1 || ds[0].State != store.DeliveryAccepted {
 			t.Errorf("pushes = %d, deliveries = %+v; want the retry accepted", sent(f), ds)
 		}
 	})
@@ -320,7 +321,7 @@ func TestOfferOverARetry(t *testing.T) {
 		r.h.Shown(alice, shown(r, "item:1"))
 		r.h.Advance(time.Hour)
 		row, _ := r.open(alice, "item:1")
-		if ds := r.deliveries(row.ID); sent(f) != 1 || len(ds) != 1 || ds[0].State != toast.DeliveryExpired {
+		if ds := r.deliveries(row.ID); sent(f) != 1 || len(ds) != 1 || ds[0].State != store.DeliveryExpired {
 			t.Errorf("pushes = %d, deliveries = %+v; want the retry expired unsent", sent(f), ds)
 		}
 	})
