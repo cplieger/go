@@ -476,7 +476,7 @@ A path segment would put two versions of one resource at two URLs, which breaks 
 
 ## 12. Held requests
 
-An app with `Held` rows, such as long polls, MUST pass `httpwire.WithHold` a hold that caps held requests per credential and in total, and refuses over the cap with `held_limit` (429). An app with `Stream` rows MUST cap open streams per credential and in total. The guard counts open streams and refuses past the cap with an app code of its own, flagged `PreLookup` and `NoEffect` and listed in its `Codes`. httpwire counts no held requests and no streams itself. How held requests, and upgraded connections the app serves outside its tables, end at shutdown is the app's composition root's, outside this guide.
+An app with `Held` rows, such as long polls, or `Socket` rows MUST cap what is held per credential: by a guard that counts (`httpwire.HoldGuard`), or by `httpwire.WithHold`, which can cap it in total as well. An app with `Stream` rows MUST cap open streams per credential in its guard. Past the cap each refuses with `held_limit` (429). httpwire counts none itself. `API.Shutdown` ends the sockets when the app stops. How held requests and streams end then is the app's composition root's, outside this guide.
 
 Each held request and each open stream keeps a connection and a goroutine open, so one credential with no cap could take them all.
 
@@ -549,7 +549,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - A Go client that writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and stops sending again when the time of the operation's `x-resend` is over.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, on a table whose `ClientVersion` is set the CLI and other clients the app ships send their version in `Client-Version`, and an app with clients it does not ship never requires that header (10.3).
 - A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included, and no table serves an upgrade (11).
-- An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
+- An app with `Held`, `Stream` or `Socket` rows caps what is held per credential, in its guard or through `WithHold`, and refuses with `held_limit` (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
 - The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each row whose `x-resend` is `tag` or `key` (13.3).

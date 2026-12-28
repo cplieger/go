@@ -320,6 +320,32 @@ func TestAccessMatrixServesTheCheckOfASave(t *testing.T) {
 	}
 }
 
+type countingMatrixGuard struct{ matrixGuard }
+
+func (countingMatrixGuard) CountsHolds() {}
+
+func TestAccessMatrixServesASocketAndItsCheck(t *testing.T) {
+	tb := matrixTable(t)
+	open := httpwire.Endpoint{Name: "screens.open", Method: http.MethodGet, Path: "/screens/open", Kind: httpwire.Socket, Summary: "Open", Description: "Opens.", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}}
+	tb.Endpoints = append(tb.Endpoints, open)
+	g := newMatrixGuard()
+	g.want["screens.open"], g.want["screens.open.check"] = g.want["me.get"], g.want["me.get"]
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
+	})
+	if len(r.failures) != 0 {
+		t.Errorf("AccessMatrix failed a table with a socket: %q", r.failures)
+	}
+	g.want["screens.open.check"] = slices.Clone(g.want["me.get"])
+	g.want["screens.open.check"][1] = codeForbidden
+	r = record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
+	})
+	if !r.failed(`row "screens.open.check"`) {
+		t.Errorf("AccessMatrix passes a check that refuses whom the socket takes: %q", r.failures)
+	}
+}
+
 // The rows of an adapter that admits them itself never ask the guard, so the
 // matrix leaves them out and still serves the table's other rows.
 func TestAccessMatrixLeavesOutTheRowsAnAdapterAdmits(t *testing.T) {

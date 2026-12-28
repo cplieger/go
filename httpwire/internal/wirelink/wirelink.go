@@ -51,6 +51,8 @@ var (
 	// its field and the value it closes in one text, and what it rests on. It
 	// answers the rule's mistake, "" for none.
 	Findings func(findings any, each func(of string, restsOn []string)) (mistake string)
+	// Holds reports whether an *httpwire.Endpoint is held, as Admit hears it.
+	Holds func(ep any) bool
 	// NullOf answers the T of an httpwire.Null[T], nil for any other type.
 	NullOf func(t reflect.Type) reflect.Type
 )

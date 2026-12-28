@@ -82,6 +82,10 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 	sg, _ := guard.(httpwire.ShapeGuard)
 	mg := markGuard{Guard: guard, shape: sg, m: m}
 	marked := markedGuard(guard, mg)
+	if _, ok := guard.(httpwire.HoldGuard); ok {
+		// markedGuard does not pass that word on.
+		opts = append([]httpwire.Option{httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil })}, opts...)
+	}
 	api, err := httpwire.New(stubAdapters(table), bs, append(slices.Clone(opts), httpwire.WithGuard(marked))...)
 	if err != nil {
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
@@ -271,6 +275,10 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 	// The mark goes on the request Apply answered, which may carry its own
 	// context.
 	r = r.WithContext(httpserver.WithTestAuthorityCovering(r.Context(), "example.com", m.table.CredentialNames()))
+	if ep.Kind == httpwire.Socket {
+		r.Header.Set("Connection", "Upgrade")
+		r.Header.Set("Upgrade", "websocket")
+	}
 	m.accountExpect(ep, c, r)
 	return r
 }
@@ -278,7 +286,8 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 // accountExpect sets the Account-Expect a client sends with a session's
 // write: the account its screen was built for.
 func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
-	write := ep.Method != http.MethodGet
+	socket := ep.Kind == httpwire.Socket
+	write := ep.Method != http.MethodGet || socket
 	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || field.Given(r.Header, "Account-Expect") {
 		return
 	}
@@ -286,6 +295,10 @@ func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Requ
 		// A blank value under any spelling is no value: the default
 		// replaces every one.
 		field.Delete(r.Header, "Account-Expect")
+		if socket {
+			r.URL.RawQuery = httpwire.AccountParam + "=" + p.Hint()
+			return
+		}
 		r.Header.Set("Account-Expect", strconv.Quote(p.Hint()))
 	}
 }

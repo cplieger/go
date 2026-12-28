@@ -10,6 +10,20 @@ Nothing changes for an API that does not use it. Give a password or a key in a `
 
 Nothing changes for an API that does not use it. `Endpoint.Check` and `Warns`, `BindCheck`, `FindingsOf`, `Findings` and `Checked` are new, and so are `httpwiretest.Rule` and `httpwiretest.Check` ([What a form learns before it is sent](binder.md#what-a-form-learns-before-it-is-sent)). Generate with the wiregen version that names them.
 
+## A WebSocket is a row of the table
+
+A row of the new kind `Socket` opens a WebSocket behind every check that other rows have ([Two-way connections](binder.md#two-way-connections)). A connection you open outside your table can move in.
+
+### Source
+
+1. This release needs httpserver v3.0.0-dev.@@HS, whose gates check where a WebSocket comes from.
+2. A guard that counts held requests and streams for each session or key implements `HoldGuard` and refuses with `held_limit` in `Admit`. Do not name it in `Codes`. A `Held` row then needs no `WithHold`. A guard that refused with a code of its own there can drop it.
+3. A switch over `Kind` gets `Socket`, and `Admit` hears `holds` for it and its check.
+
+### Wire
+
+Each `Stream` row publishes `held_limit`, and `websocket_required` (426) is a new code of httpwire's. Regenerate the document and the generated client.
+
 ## A refusal says one waiting time, and an answer is kept only in the row's type
 
 1. `Retry-After` and `retry_after_ms` always say the same. A handler that sets the header itself before `Catalog.WriteError` gives the time in `Error.RetryAfter` instead: the writer takes a header off that the envelope does not repeat. `ListenerResponder` also reads a time given as a date.

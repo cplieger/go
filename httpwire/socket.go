@@ -110,13 +110,13 @@ func socketAccount(r *http.Request, hint string, required bool) bool {
 }
 
 func (a *API) runSocket(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
+	markRan(r)
 	if err := b.may(r.Context(), d); err != nil {
 		a.writeError(aw, r, aw.ep, err)
 		return
 	}
 	ctx, done := a.sockets.open(r.Context())
 	defer done()
-	markRan(r)
 	s := &socketWriter{w: aw.w}
 	defer s.end(a, aw)
 	b.take(s, r.WithContext(ctx), d)

@@ -40,6 +40,8 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 
 ## Offers
 
+`Contract` opens no socket: give it a case for the socket's check. `AccessMatrix` serves both. Test the function that takes the connection against a real server (`httptest.NewServer`).
+
 `httpwiretest.Offers(t, api, pull.Offers, request)` calls each call that an answer says is blocked, and fails the test when the call answers another code, reason or detail, or none. `request` builds the request for a call by its name, on the same thing in the same state. It finds a check that stands in the call and not in the rule ([What can be done with a thing now](binder.md#what-can-be-done-with-a-thing-now)). An open offer is not called, since its call would act: test that it works in the call's own test. An offer that was left out for a wrong code is not in the answer, so this check cannot see it: let your tests fail on a log line at ERROR. `Contract` fails a success answer that leaves out offers nobody filled, those of a list only for a case that asks for them with `offers=true`.
 
 ## Rule and Check
