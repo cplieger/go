@@ -122,15 +122,7 @@ A non-positive `burst` or `interval` returns the handler unwrapped, so a configu
 | `WithRateLimitError(code, msg)` | Set the 429 envelope's code and message |
 | `WithRateLimitResponder(fn)` | Render the 429 through your own `ErrorResponder`, the hook `Recoverer` takes for its 500 |
 
-### Presets
-
-For a route guarded by one static credential, use `FailureLimiter` and its `Middleware` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)). `FailedAuthRateLimit(when, msg, opts...)` caps how many requests with a failed credential reach the handler and its log. It throttles the requests `when` reports as presenting a failed credential, at a burst of 10 and one token every 6 seconds. It answers 429 with the code `too_many_auth_failures` and `msg`. `opts` apply after the preset's own, so `WithRateLimitResponder` renders the 429 on another content type.
-
-A valid credential never takes a token, so the tuning does not need to leave room for your own senders. `msg` is yours because the credential differs per service. An empty `msg` becomes `too many failed authentication attempts`. A nil `when` throttles every request the middleware sees, for a caller that has already filtered the failed requests itself.
-
-The failed-auth preset caps how many failed attempts reach the guarded handler. The `when` predicate runs on every request before the bucket check, so a credential check inside it is not capped. Access lines are capped only when the limiter sits outside `Logging`. Without the preset, a guessing run at wire speed gets a 401 and an access line for every attempt.
-
-For other numbers, compose `RateLimiter` directly.
+For a route guarded by one key or token, use `FailureLimiter` and its `Middleware` ([Client IP, hosts and credentials](trust-checks.md#failed-authentication-limits)). It asks before your handler checks anything, and it counts each client by itself.
 
 ## KeyedRateLimiter
 

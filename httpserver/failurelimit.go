@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // FailureLimits configures a FailureLimiter.
@@ -202,6 +204,11 @@ func (f *FailureLimiter) MarkGood(group string, client netip.Addr) {
 	f.trusted[key][group] = now
 }
 
+// failedAuthCode is one code for every app, since log queries and alerts look for it.
+const failedAuthCode errcode.Code = "too_many_auth_failures"
+
+const failedAuthMsg = "too many failed authentication attempts"
+
 // Middleware asks Decide once for each request that presents a credential, and
 // refuses a throttled one with too_many_auth_failures (429) through errs (nil:
 // WriteError), with Retry-After in whole seconds rounded up, at least 1. The
@@ -226,7 +233,7 @@ func (f *FailureLimiter) Middleware(client func(*http.Request) netip.Addr, crede
 			}
 			if throttled, wait := f.Decide(client(r), !valid); throttled {
 				setRetryAfter(w.Header(), wait)
-				errs(w, r, http.StatusTooManyRequests, failedAuthCode, failedAuthDefaultMsg)
+				errs(w, r, http.StatusTooManyRequests, failedAuthCode, failedAuthMsg)
 				return
 			}
 			next.ServeHTTP(w, r)

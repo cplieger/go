@@ -264,7 +264,7 @@ That writes `Bearer realm="myapp"`. Each parameter's value is written as a quote
 
 ## Failed-authentication limits
 
-`FailureLimiter` throttles clients that keep failing to authenticate. Use it in a handler that must check a credential before it can answer anything, such as a webhook endpoint. `RateLimiter`'s `FailedAuthRateLimit` preset is a single bucket for the whole process. `FailureLimiter` counts per client and across clients, and a request it throttles never moves its counts.
+`FailureLimiter` throttles clients that keep failing to authenticate. Use it in a handler that must check a credential before it can answer anything, such as a webhook endpoint. It counts per client and across clients, and a request it throttles never moves its counts.
 
 `NewFailureLimiter(limits)` checks a `FailureLimits` and returns a limiter, or an error naming the first field out of range:
 

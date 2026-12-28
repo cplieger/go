@@ -70,7 +70,7 @@ The remediation is empty here because `has_dependents` is the app's own code, ou
 | `method_not_allowed` | 405 | no | `MethodNotAllowed`, `RequireMethod`, `SPA`, `OutagePage`, the ops listener; the helpers run inside a handler that may already have acted |
 | `bad_request` | 400 | no | `DecodeBody`, inside a handler that may already have acted |
 | `loopback_only` | 403 | yes | `LoopbackOnly` |
-| `too_many_auth_failures` | 429 | yes | `FailedAuthRateLimit`, `FailureLimiter.Middleware` |
+| `too_many_auth_failures` | 429 | yes | `FailureLimiter.Middleware` |
 | `rate_limited` | 429 | yes | `RateLimiter`, `KeyedRateLimiter` |
 | `host_not_allowed` | 403 | yes | `HostPolicy`, the ops listener, the gates |
 | `timeout` | 503 | no | `RouteTimeout`, whose handler may still commit after the 503 |

@@ -2,6 +2,15 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## FailureLimiter takes the place of FailedAuthRateLimit
+
+`FailedAuthRateLimit` is gone. `FailureLimiter` and its `Middleware` ask before your handler checks a credential, and count each client by itself.
+
+1. Build one limiter when your program starts, such as `NewFailureLimiter(FailureLimits{PerKey: 10, PerKeyWindow: time.Minute, MaxKeys: 4096})`, and put `limiter.Middleware(client, credential, errs)` where `FailedAuthRateLimit(when, msg)` stood. `client` answers the address to count by, and `credential` whether the request presents a key and whether it is right. [Failed-authentication limits](trust-checks.md#failed-authentication-limits) has the whole example.
+2. Behind a proxy, give `ResolveClient` every proxy on the way in, or all clients count as one.
+3. The code stays `too_many_auth_failures`. The message is `too many failed authentication attempts`. For words of your own, or another form, pass your `ErrorResponder` as `errs`.
+4. In a test that sends wrong keys and then the right one, expect 429 for the right one too while the client is held.
+
 ## What may stand in a header is textsafe's
 
 `CheckFieldValue`, `FieldValueError`, the four `ErrField` reasons, `Challenge` and `AuthParam` are gone from httpserver. textsafe has them under the same names, so a client can use them without a server library. `SetChallenge` stays and takes `textsafe.Challenge`.
