@@ -76,7 +76,8 @@ func WithKeyRate(l KeyLimiter) Option {
 	return func(o *options) { o.keyRate, o.keyRateSet = l, true }
 }
 
-// WithHold sets the hold a Held row runs under, called once for each request
+// WithHold sets the hold a row that is held runs under (Held, a Stream, a Socket
+// and its check), called once for each request
 // that reaches it, after admission, Account-Expect and the key rate and
 // before the wire version check, with a bodiless copy of the request. Its
 // refusal must leave the app's state and the caller's retry eligibility

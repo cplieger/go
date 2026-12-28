@@ -44,6 +44,9 @@ var (
 	// Admitted answers the principal an httpwire.Admission admits, and ok
 	// false for a refusal.
 	Admitted func(adm any) (principal any, ok bool)
+	// End runs what an httpwire.Admission has to run at the end of its call,
+	// for one that no binder gets.
+	End func(adm any)
 	// BinderOnly reports whether only httpwire's binder answers code, so
 	// no guard declares or answers it.
 	BinderOnly func(code errcode.Code) bool

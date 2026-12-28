@@ -550,7 +550,9 @@ func admitted(g httpwire.Guard, ep *httpwire.Endpoint, r *http.Request) (httpwir
 	c := r.Clone(r.Context())
 	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
 	row, holds := wirelink.Heard(ep)
-	v, ok := wirelink.Admitted(g.Admit(c, row, ep.Access, holds))
+	adm := g.Admit(c, row, ep.Access, holds)
+	defer wirelink.End(adm)
+	v, ok := wirelink.Admitted(adm)
 	p, _ := v.(httpwire.Principal)
 	return p, ok
 }

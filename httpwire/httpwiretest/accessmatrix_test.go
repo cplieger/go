@@ -321,9 +321,24 @@ func TestAccessMatrixServesTheCheckOfASave(t *testing.T) {
 	}
 }
 
-type countingMatrixGuard struct{ matrixGuard }
+// countingMatrixGuard has one place, and gives it back at the end of a call.
+type countingMatrixGuard struct {
+	taken *atomic.Int32
+	matrixGuard
+}
 
 func (countingMatrixGuard) CountsHolds() {}
+
+func (g countingMatrixGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	if !holds {
+		return g.matrixGuard.Admit(r, row, a, holds)
+	}
+	if g.taken.Add(1) > 1 {
+		g.taken.Add(-1)
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: httpwire.CodeHeldLimit, Message: "too many"}, "")
+	}
+	return g.matrixGuard.Admit(r, row, a, holds).OnEnd(func() { g.taken.Add(-1) })
+}
 
 func TestAccessMatrixServesASocketAndItsCheck(t *testing.T) {
 	tb := matrixTable(t)
@@ -332,7 +347,7 @@ func TestAccessMatrixServesASocketAndItsCheck(t *testing.T) {
 	g := newMatrixGuard()
 	g.want["screens.open"] = g.want["me.get"] // the guard hears this name for the check too
 	r := record(t, func(rt testing.TB) {
-		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
+		httpwiretest.AccessMatrix(rt, described(tb), countingMatrixGuard{&atomic.Int32{}, g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
 	})
 	if len(r.failures) != 0 {
 		t.Errorf("AccessMatrix failed a table with a socket: %q", r.failures)

@@ -277,7 +277,7 @@ func uncoveredCredential(r *http.Request, names httpserver.CredentialNames) stri
 
 // rowHandler is ep's handler under the binder's order: the gate check on a
 // write when the gate checks the table's writes, admission, the
-// expected account, the key rate, the hold on a Held row, then the wire
+// expected account, the key rate, the hold on a row that is held, then the wire
 // version on a write, decoding and the handler. So a refused principal is
 // never decoded and a key over its rate costs no decode. On a row its
 // adapter admits only the wire version is checked (handOver).

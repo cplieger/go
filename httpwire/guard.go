@@ -3,6 +3,7 @@ package httpwire
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/cplieger/go/errcode"
 )
@@ -162,7 +163,7 @@ func (p Principal) Ext() any { return p.ext }
 // internal_not_run.
 type Admission struct {
 	ctx       context.Context
-	end       func()
+	ends      []func()
 	refusal   *Error
 	scheme    string
 	challenge string
@@ -182,12 +183,13 @@ func Admitted(ctx context.Context, p Principal, scheme string) Admission {
 
 // OnEnd is a with f to run once when the call it decides has ended, whatever
 // ended it: a refusal after it and a panic too. The row's handler has returned
-// then, a Socket's connection is closed, and an answer of a known length has
-// not gone out whole, so a caller that asks again at once finds free what f
-// frees. A panic in f is logged, and the answer stands. A second f takes the
-// first one's place.
+// then, a Keyed row's answer is settled, and neither has an answer of a known
+// length gone out whole nor a Socket's connection closed, so a caller that asks
+// again at once finds free what f frees. A panic in f is logged, and the answer
+// stands. A guard around another adds its f to the other's: all run, the last
+// first.
 func (a Admission) OnEnd(f func()) Admission {
-	a.end = f
+	a.ends = append(slices.Clip(a.ends), f)
 	return a
 }
 

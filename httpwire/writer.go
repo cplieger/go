@@ -313,15 +313,16 @@ func (w *wireWriter) send() {
 		return
 	}
 	w.sent = true
-	if !w.running {
-		w.free()
-	}
 	if f := w.refusal; f != nil {
 		w.refusal = nil
 		f.hand()
 	}
 	if w.code != "" {
 		logCode(w.in, w.code)
+	}
+	// Behind the auditor's record, whose context a guard may end here.
+	if !w.running {
+		w.free()
 	}
 	h := w.w.Header()
 	if w.committed != nil {
@@ -351,16 +352,22 @@ func (w *wireWriter) send() {
 // onEnd has f run once the row's handler has returned, or the request ended
 // without it, in front of the bytes that make the answer whole: a caller that
 // has it and asks again at once finds its place free.
-func (w *wireWriter) onEnd(f func()) {
-	if f != nil {
-		w.ends = append(w.ends, f)
+func (w *wireWriter) onEnd(fs ...func()) {
+	for _, f := range fs {
+		if f != nil {
+			w.ends = append(w.ends, f)
+		}
 	}
 }
 
-// returnedFrom runs as a producer or a socket's function returns or panics.
+// returnedFrom runs as a producer or a socket's function returns or panics. An
+// answer that has not started is still to be judged, and send runs the ends in
+// front of it.
 func (w *wireWriter) returnedFrom() {
 	w.running = false
-	w.free()
+	if w.sent {
+		w.free()
+	}
 }
 
 // free runs what onEnd was given, the last first. A panic in one is logged and

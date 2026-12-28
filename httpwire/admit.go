@@ -23,7 +23,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	reads, heard := guardReads(a.table, ep), guardRow(ep)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		adm := g.Admit(bodiless(r), heard, cloneAccess(ep.Access), holds)
-		rowWriter(w).onEnd(adm.end)
+		rowWriter(w).onEnd(adm.ends...)
 		if adm.refusal != nil {
 			a.refuse(w, r, ep, codes, &adm)
 			return

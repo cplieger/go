@@ -71,6 +71,12 @@ func init() {
 		adm, _ := v.(Admission)
 		return adm.p, adm.refusal == nil
 	}
+	wirelink.End = func(v any) {
+		adm, _ := v.(Admission)
+		for _, f := range adm.ends {
+			f()
+		}
+	}
 	wirelink.Script = func(v any, h http.Handler, rows ...string) {
 		a, _ := v.(*API)
 		if a.scripts == nil {

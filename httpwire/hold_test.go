@@ -53,7 +53,7 @@ func (g endingGuard) Admit(r *http.Request, row string, a httpwire.Access, holds
 	if g.f.admission != nil {
 		adm = *g.f.admission
 	}
-	return adm.OnEnd(func() {
+	return adm.OnEnd(func() { g.f.first++ }).OnEnd(func() {
 		g.f.ends++
 		if g.f.atEnd != nil {
 			g.f.atEnd()
@@ -75,6 +75,7 @@ type holdFixture struct {
 	runs      int
 	returns   int // how often one of them returned
 	ends      int
+	first     int // how often the function of a guard within ran
 }
 
 func newHoldFixture(t *testing.T) *holdFixture {
@@ -339,8 +340,8 @@ func TestTheHoldAndTheGuardHearTheEndOnce(t *testing.T) {
 				f.answer = c.answer(cancel)
 			}
 			answer(f.api, gated(nudgeRequest(c.body, c.header...).WithContext(ctx)))
-			if f.runs != c.runs || f.releases != c.releases || f.ends != 1 {
-				t.Errorf("%d handler entries, %d releases and %d ends for the guard, want %d, %d and 1", f.runs, f.releases, f.ends, c.runs, c.releases)
+			if f.runs != c.runs || f.releases != c.releases || f.ends != 1 || f.first != 1 {
+				t.Errorf("%d handler entries, %d releases and %d and %d ends for the two guards, want %d, %d, 1 and 1", f.runs, f.releases, f.ends, f.first, c.runs, c.releases)
 			}
 		})
 	}

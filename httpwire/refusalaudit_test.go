@@ -42,6 +42,7 @@ type refusalCall struct {
 	remote  string
 	extra   []string // beyondProjection of the request it was handed
 	sent    bool     // the answer's status had gone out when it was called
+	ended   bool     // the admission's context had ended when it was called
 }
 
 // sentWatch is a recorder that notes when the answer's status goes out.
@@ -72,6 +73,12 @@ type auditingGuard struct {
 	more   []errcode.Code
 }
 
+// Admit ends its context with the call, as a guard that counts does.
+func (g auditingGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	ctx, end := context.WithCancel(r.Context())
+	return g.fixtureGuard.Admit(r.WithContext(ctx), row, a, holds).OnEnd(end)
+}
+
 func (g auditingGuard) Codes(a httpwire.Access) []errcode.Code {
 	codes := g.fixtureGuard.Codes(a)
 	if a.Class != httpwire.Public {
@@ -90,7 +97,7 @@ func (g auditingGuard) Person(context.Context, string) error {
 func (g auditingGuard) Refused(r *http.Request, row string, e *httpwire.Error) {
 	*g.calls = append(*g.calls, refusalCall{
 		row: row, code: e.Code, message: e.Message, kind: httpwire.PrincipalOf(r.Context()).Kind(),
-		method: r.Method, remote: r.RemoteAddr, extra: beyondProjection(r), sent: g.rec.sent,
+		method: r.Method, remote: r.RemoteAddr, extra: beyondProjection(r), sent: g.rec.sent, ended: r.Context().Err() != nil,
 	})
 	// The auditor's edits reach neither the answer nor the refusal.
 	e.Message = "edited by the auditor"
