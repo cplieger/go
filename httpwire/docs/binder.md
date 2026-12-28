@@ -291,7 +291,7 @@ A rule that is new after an update must not stop a person from changing somethin
 
 A finding that names nothing always stands. `full_rights_need_a_list` above names nothing on purpose: a machine that may reach everything must not get full rights, whoever chose that before. So a word that is forgotten asks a person to repair something first, and lets nothing dangerous pass. `httpwiretest.Rule` finds a finding that rests on more than it names.
 
-- A list or a map counts as one value, and so does raw JSON. Whoever adds an entry or moves one has changed the list. A list whose order does not count (`Set`) is refused as a whole, because httpwire sorts it.
+- A list counts as one value, and so does raw JSON. Whoever adds an entry or moves one has changed the list. An entry of a map is looked at by itself, so name it: `profiles[medium].memory`. A list whose order does not count (`Set`) is refused as a whole, because httpwire sorts it.
 - A limit that stored data may break belongs into the rule and not into the type, because the types are held before the rule runs.
 
 ### What a check answers
