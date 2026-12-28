@@ -56,18 +56,12 @@ func TestSafeDouble_property(t *testing.T) {
 }
 
 // TestReduction_non_nil_input_never_yields_nil_property is the invariant net
-// under the *url.Error reductions across the whole shape space a caller can
-// hand them: any non-nil input yields a non-nil, URL-free error. The unit
-// table (redact_url_test.go) pins the specific shapes that used to return nil
-// or panic; this generates the cause, the wrapping, and the prefix/secret
-// combinations around them. A fuzz target is deliberately not used here — the
-// inputs are error SHAPES, not the byte strings testing.F generates, and
-// FuzzRedactTransportError already fuzzes the text-and-secret half (its
-// signature must stay stable to keep its committed corpus).
+// under LogSafeError across the shapes of a *url.Error a caller can hand it:
+// any non-nil input yields a non-nil, URL-free error. The unit table
+// (redact_url_test.go) pins the shapes that used to return nil or panic.
 func TestReduction_non_nil_input_never_yields_nil_property(t *testing.T) {
 	t.Parallel()
-	// Distinctive so a coincidental re-formation is impossible; the fuzz
-	// target's rationale for the same sentinel style applies.
+	// Distinctive, so that it cannot come about by chance.
 	const secret = "AKIAIOSFODNN7EXAMPLE"
 	rapid.Check(t, func(t *rapid.T) {
 		causes := []error{nil, errRequestFailed, &testError{msg: "dial tcp: connection refused"}}
@@ -81,20 +75,12 @@ func TestReduction_non_nil_input_never_yields_nil_property(t *testing.T) {
 		if rapid.Bool().Draw(t, "wrapped") {
 			in = &wrapError{msg: rapid.String().Draw(t, "wrapMsg"), err: ue}
 		}
-		prefix := rapid.SampledFrom([]string{"", "fetch"}).Draw(t, "prefix")
-		sec := rapid.SampledFrom([]string{"", secret, "absent"}).Draw(t, "secret")
-
-		results := map[string]error{
-			"LogSafeError":         LogSafeError(in),
-			"RedactTransportError": RedactTransportError(in, prefix, Secret(sec)),
+		got := LogSafeError(in)
+		if got == nil {
+			t.Fatalf("LogSafeError(non-nil error) = nil (cause=%v)", cause)
 		}
-		for name, got := range results {
-			if got == nil {
-				t.Fatalf("%s(non-nil error) = nil (cause=%v prefix=%q secret=%q)", name, cause, prefix, sec)
-			}
-			if strings.Contains(got.Error(), secret) {
-				t.Fatalf("%s leaked the URL secret: %q", name, got.Error())
-			}
+		if strings.Contains(got.Error(), secret) {
+			t.Fatalf("LogSafeError leaked the URL secret: %q", got.Error())
 		}
 	})
 }
@@ -167,39 +153,6 @@ func FuzzParseRetryAfterResponse(f *testing.F) {
 		if diff > 2*time.Second {
 			t.Fatalf("ParseRetryAfter(%q)=%v but min(ParseRetryAfterResponse, cap)=%v (diff %v): consistency broken",
 				val, pra, capped, diff)
-		}
-	})
-}
-
-func FuzzRedactTransportError(f *testing.F) {
-	f.Add("connection refused", "prefix", "mykey123")
-	f.Add("", "prefix", "")
-	f.Add("error with mykey123 inside", "fetch", "mykey123")
-	f.Add("no secret here", "download", "absent")
-
-	f.Fuzz(func(t *testing.T, errMsg, prefix, secret string) {
-		var err error
-		if errMsg != "" {
-			err = &testError{msg: errMsg}
-		}
-		// Panic-safety: exercise redaction with the arbitrary fuzzed secret.
-		result := RedactTransportError(err, prefix, Secret(secret))
-		if err == nil {
-			if result != nil {
-				t.Fatal("expected nil for nil input")
-			}
-			return
-		}
-		// Leak property: a distinctive sentinel embedded in the fuzzed message
-		// must never survive redaction. Asserting "output contains the arbitrary
-		// fuzzed secret" is unsound — short/degenerate secrets coincidentally
-		// recur in the error structure (separators, the REDACTED marker, text
-		// re-joined when a marker is removed) even though every real occurrence is
-		// replaced. A distinctive token cannot be coincidentally re-formed.
-		const sentinel = "AKIAIOSFODNN7EXAMPLE"
-		sres := RedactTransportError(&testError{msg: errMsg + sentinel}, prefix, sentinel)
-		if sres != nil && strings.Contains(sres.Error(), sentinel) {
-			t.Fatalf("sentinel secret survived redaction: %q", sres.Error())
 		}
 	})
 }

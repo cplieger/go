@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## httpclient takes no secret out of a text any more
+
+`Secret`, `RedactSecret`, `RedactSecretString` and `RedactTransportError` are gone. [textsafe](https://github.com/cplieger/go/tree/main/textsafe) version 2 cleans a text, caps it and takes your secrets out of it in one step, in every order right.
+
+1. Replace `RedactSecret(err, key)` and `RedactTransportError(err, "", key)` with `LogSafeError(err)`, which they returned.
+2. Replace `RedactTransportError(err, prefix, key)` with `fmt.Errorf("%s: %w", prefix, httpclient.LogSafeError(err))`. If the prefix can hold the key, give it to `textsafe.SanitizeSingleLine(prefix, key)` first.
+3. Replace `RedactSecretString(text, httpclient.Secret(key))` with the function of textsafe that cleans the text for the place it goes to, such as `textsafe.SanitizeSingleLineBounded(text, 300, key)` for a log line. Delete your second pass after the cleaning and your own cap. Where nothing else may change, use `textsafe.CapBytes(text, limit, key)`.
+4. The mark is `[redacted]` where it was `REDACTED`. If a test, an alert or a log query looks for the old word, change it.
+
 ## A proxy function sees where a request goes and nothing else
 
 A function you pass to `WithProxy` gets a request that holds the method, the context, and the scheme and host. It got the whole request, with the key in its headers, its query or its path.
@@ -113,8 +122,7 @@ Proxy failures:
 2. `errors.As` no longer reaches a `*url.Error` or an `*fs.PathError` in the result. It reaches copies of a `*net.OpError`, a `*net.DNSError` and an `*os.SyscallError` in place of the originals: a `*net.OpError` keeps `Op` and `Net` and loses its addresses, and a `*net.DNSError` keeps its flags and loses `Name`, `Server` and `Err`. Code that read the host name from a `*net.DNSError` reads it from the request instead.
 3. A foreign error's own `Is` alias or `As` answer is no longer asked on the result. `errors.Is` against an error value of yours still matches it by identity, and against a mark you built (a `MarkTransient(err)` kept as a variable) only through its cause: match the cause.
 4. The retry round tripper's `RoundTrip` returns the reduced error, so a `*url.Error` that your base `RoundTripper`, `PrepareRetry` or `GetBody` returned is reduced too. A wrapper of your own keeps its type and its `IsTransient` and `RetryAfterHint` answers in the record and in what `GetBytes` returns.
-5. `RedactTransportError` and `RedactSecret` keep the chain: they return the reduced error, behind the prefix with the secret redacted from it, never a new error with no chain. Classify their result directly.
-6. The `net.Error` a reduced error hands out for a foreign `net.Error` reports `Temporary()` false. Read `IsTransient` instead. (Added later: this note was missing from v2.0.0-dev.20's list.)
+5. The `net.Error` a reduced error hands out for a foreign `net.Error` reports `Temporary()` false. Read `IsTransient` instead. (Added later: this note was missing from v2.0.0-dev.20's list.)
 
 ## A wrapped timeout reads CauseTimeout, and log lines name a failure by its class
 

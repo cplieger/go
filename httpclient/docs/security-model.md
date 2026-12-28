@@ -152,7 +152,7 @@ Every operand an error of this package holds is behind an accessor, so no `fmt` 
 - `StatusError.Code`. The status is peer-selected, and a caller branches on it, logs it and serializes it; an error record with no status identifies nothing. A reduced error is not itself a `*StatusError`: `errors.As` hands out a copy of it, which carries `Code`. It is an `int` that keeps the status it was given, as the response or your code supplied it; HTTP requires three digits (RFC 9110 section 15), so a conforming peer's status carries no tenant, path or credential.
 - `RedirectRefusedError.Origin`. It is the one fact about a refusal a caller cannot obtain any other way, and consumers read it for control flow and render it. It holds an authority the peer named and nothing else, which is why the inherited case leaves it empty.
 
-`LogSafeError(err)` is the reduction httpclient applies to every transport error it logs, to the errors `GetBytes` and the retry round tripper return, and to what an observer receives. Use it when you wrap transport errors into your own messages: reduce first, then wrap. It rebuilds the error so that its text comes from types alone, and it never turns a non-nil error into nil. It equals `RedactTransportError(err, "", "")`. Each error in the tree is rebuilt by what it is:
+`LogSafeError(err)` is the reduction httpclient applies to every transport error it logs, to the errors `GetBytes` and the retry round tripper return, and to what an observer receives. Use it when you wrap transport errors into your own messages: reduce first, then wrap. It rebuilds the error so that its text comes from types alone, and it never turns a non-nil error into nil. Each error in the tree is rebuilt by what it is:
 
 - This package's own errors keep their fixed text. A `*ResponseTooLargeError`, `ReadCAFile`'s errors and the package's sentinels stay as they are. A `*StatusError`, a `*ProxyError` and a `*RedirectRefusedError` render their own text, and the value stays behind a box, so no `%#v` prints a field such as `Origin`: `errors.As` hands out a fresh copy of each on every call, and `errors.Is` still matches the original. A `*ProxyConnectError` is rebuilt over its reduced cause. The marks (`Permanent`, `MarkTransient`, `AttemptTimeout`), the transport's steps, the `ErrMaxElapsed` stop and `GetBytes`'s `retries exhausted after` error are rebuilt in their own types over the reduced cause.
 - A `*url.Error` renders its cause and still counts as one error, so a reduction read again is charged as its original was. One with no cause, and a nil pointer of one of this package's types, renders `request failed`.
@@ -194,20 +194,10 @@ The URL reduction strips an envelope httpclient added, so it cannot clean text t
 
 `Drain` and `DrainClose` log on `slog.Default()`, which no option can reroute (only the bodies `GetBytes` drains log on its `WithLogger`), so they drop the read error instead of logging it. Nothing you can act on is lost, because a drain runs only where the body is already being thrown away and the outcome is reported by the code that threw it away.
 
-## Redacting a secret you hold
+## A secret in a text of the server's
 
-- `RedactSecretString(s, secret)` replaces every copy of `secret` in `s` with `REDACTED`, also where JSON escaped its characters or a URL percent-encoded them, as a server does that repeats your key in its error.
-- `RedactSecret(err, secret)` returns `LogSafeError(err)`: the reduced text holds no words an error's own type wrote, so nothing is left for the secret to be in.
-- `RedactTransportError(err, prefix, secret)` reduces err, puts the prefix in front with the secret redacted from it, and keeps the chain.
+`LogSafeError` keeps no word that an error's own type wrote, so no key of yours can be in its text. A text you read yourself, such as the body of an error, can quote the key you sent. Hand it to [textsafe](https://github.com/cplieger/go/tree/main/textsafe), whose functions clean a text, cap it and take the secrets you name out of it in one step:
 
-`RedactSecretString` and `RedactTransportError` take the secret as the `Secret` type, so the secret and the text to scan cannot be swapped. A swapped call would return the secret untouched, and it does not compile. An untyped string constant converts by itself, so only a `string` variable needs `httpclient.Secret(token)`. `RedactSecret` takes a plain string, because its two parameters already differ in type.
-
-Convert to `Secret` at the call and never store one. Printing or logging a `Secret` shows the value. An empty secret turns redaction off, so treat an empty credential as "nothing redacted".
-
-Apart from those two encodings the match is exact, byte for byte, which puts three rules on you:
-
-1. Pass the secret as you send it, not encoded. It does not match text in another encoding, such as base64 or HTML, and nothing tells you.
-2. Redact on both sides of any transform that rewrites text, such as a sanitizer, Unicode normalization, unquoting or unescaping. Redacting only before it misses a secret the transform builds. Redacting only after it misses a secret the transform changes.
-3. Apply any length cap last. A cut through the secret leaves a prefix the full value no longer matches.
-
-Together, the order is redact, normalize, redact, cap.
+```go
+reason := textsafe.SanitizeSingleLineBounded(string(body), 300, apiKey)
+```
