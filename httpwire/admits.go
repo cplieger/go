@@ -33,6 +33,7 @@ func (c *tableChecker) admitted(ep *Endpoint, at string) {
 	}{
 		{ep.Kind == Raw, "Kind Raw"},
 		{ep.Kind == Stream, "Kind Stream"},
+		{ep.Kind == Socket, "Kind Socket"},
 		{ep.Keyed, "Keyed"},
 		{ep.Held, "Held"},
 		{ep.IfMatch, "IfMatch"},

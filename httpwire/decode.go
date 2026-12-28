@@ -208,6 +208,9 @@ func decodeQuery(r *http.Request, ep *Endpoint) (value any, refused []errcode.Fi
 			c.addField(refusalAt(f.typ, f.name, refused))
 		}
 	}
+	if ep.Kind == Socket {
+		delete(vals, AccountParam)
+	}
 	for k := range vals {
 		if !slices.ContainsFunc(fields, func(f textField) bool { return f.name == k }) {
 			c.add("", errcode.FieldUnknown)

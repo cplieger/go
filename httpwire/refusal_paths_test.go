@@ -417,6 +417,7 @@ func driveRowFeatures(d *drove) {
 	d.send("events.wait", "internal_error", header(hHandler, "stray"))
 	d.send("archive.export", "internal_error", header(hHandler, "panic"))
 	d.send("live.stream", "internal_error", header(hHandler, "panic"))
+	d.send("live.stream", "held_limit", header(hGuard, "held_limit"))
 	d.send("jobs.list", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
 	d.send("jobs.list", "cursor_invalid", func(tg *rowTarget) { tg.path += "?cursor=AAAA" })
 	d.send("job.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })

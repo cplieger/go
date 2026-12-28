@@ -715,13 +715,20 @@ func empty(v any, steps []step) {
 	}
 }
 
-// checks adds the check of each row that has one, after the adapters' rows
-// are in, and lets the row answer invalid_body from its handler.
+// checks adds the check of each row that has one, as every Socket row does,
+// after the adapters' rows are in, and lets a save answer invalid_body from its
+// handler.
 func (c *tableChecker) checks() {
 	for i := range c.t.Endpoints {
 		ep := &c.t.Endpoints[i]
 		if p := c.checkProblem(ep); p != "" {
 			c.fail("%s: %s", rowAt(ep), p)
+			continue
+		}
+		if ep.Kind == Socket {
+			ep.Access.Passive = ep.Access.Class != Public
+			c.guardReadsOn(ep.Name, ep.Name+"."+checkVerb)
+			c.t.Endpoints = append(c.t.Endpoints, socketCheckOf(ep))
 			continue
 		}
 		if !ep.Check {

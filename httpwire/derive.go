@@ -197,6 +197,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u.addIf(ep.Params != nil, CodeInvalidPath)
 	u.addIf(len(ep.RequestTypes) > 0, CodeUnsupportedMediaType, CodeBadBody, CodeBodyTooLarge, CodeUploadOverCap)
 	u.addIf(ep.Kind == Raw, CodeHTTP11Required)
+	u.addIf(ep.Kind == Socket, CodeWebsocketRequired)
 	u.addIf(ep.Query != nil, CodeBadQuery)
 	u.addIf(ep.Headers != nil, CodeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)
@@ -206,7 +207,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	u.addIf(write, CodeWireMismatch)
 	u.addIf(len(ep.PersonActions) > 0, CodePersonRequired)
 	u.addIf(admitsKey(ep.Access.Class), CodeRateLimited)
-	u.addIf(ep.Held, CodeHeldLimit)
+	u.addIf(rowHolds(ep), CodeHeldLimit)
 	u.addIf(t.ClientVersion, CodeUpgradeRequired)
 	if guardCodes != nil {
 		u.add(rowGuardCodes(ep, guardCodes)...)
@@ -652,6 +653,9 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 		fields, problems := textFields(ep.Query)
 		c.failEach(at+": Query ", append(problems, addressSecretProblems(fields)...))
 		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
+		if ep.Kind == Socket && slices.ContainsFunc(fields, func(f textField) bool { return f.name == AccountParam }) {
+			c.fail("%s: Query has a field %s, by which a Socket row reads the account a page was built for", at, AccountParam)
+		}
 	}
 	if ep.Request != nil {
 		c.failEach(at+": ", refusalProblems(ep.Request, newVisits()))
@@ -737,21 +741,19 @@ func (c *tableChecker) failEach(prefix string, problems []string) {
 	}
 }
 
-var kindNames = map[Kind]string{JSON: "JSON", Raw: "Raw", Stream: "Stream", Redirect: "Redirect"}
+var kindNames = map[Kind]string{JSON: "JSON", Raw: "Raw", Stream: "Stream", Redirect: "Redirect", Socket: "Socket"}
 
 func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 	kind, ok := kindNames[ep.Kind]
 	if !ok {
-		c.fail("%s: Kind %d is not JSON, Raw, Stream or Redirect", at, ep.Kind)
+		c.fail("%s: Kind %d is not JSON, Raw, Stream, Redirect or Socket", at, ep.Kind)
 		return
 	}
 	if ep.Kind != JSON && ep.Response != nil {
 		c.fail("%s: a %s row sets no Response", at, kind)
 	}
 	c.rawFields(ep, at)
-	if (ep.Kind == Stream || ep.Kind == Redirect) && ep.Method != http.MethodGet {
-		c.fail("%s: a %s row is a GET", at, kind)
-	}
+	c.onlyGet(ep, at, kind)
 	if ep.IfMatch && ep.Kind != JSON {
 		c.fail("%s: an IfMatch row is a JSON row, whose handler receives the tag in its Call", at)
 	}
@@ -771,6 +773,21 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 	}
 	c.bodyTypes(ep, at)
 	c.pointerAnswers(ep, at)
+}
+
+// onlyGet holds a row a browser opens by itself to a GET, and a socket, whose
+// request a page cannot shape, to no Headers.
+func (c *tableChecker) onlyGet(ep *Endpoint, at, kind string) {
+	switch ep.Kind {
+	case Stream, Redirect, Socket:
+		if ep.Method != http.MethodGet {
+			c.fail("%s: a %s row is a GET", at, kind)
+		}
+	default:
+	}
+	if ep.Kind == Socket && ep.Headers != nil {
+		c.fail("%s: a Socket row takes no Headers, since a browser sends none of a page's with a WebSocket; take them in the Query", at)
+	}
 }
 
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
@@ -959,6 +976,8 @@ func primaryStatus(ep *Endpoint) int {
 		return ep.Status
 	case ep.Kind == Redirect:
 		return http.StatusFound
+	case ep.Kind == Socket:
+		return http.StatusSwitchingProtocols
 	case ep.Kind == JSON && ep.Response == nil:
 		return http.StatusNoContent
 	}
@@ -977,6 +996,9 @@ func isRedirectStatus(st int) bool {
 // (RFC 9110 section 15.3.6), something no generated client can act on.
 func isSuccess2xx(st int) bool { return st >= 200 && st <= 299 && st != http.StatusResetContent }
 
+// oneStatus is the status of a kind that has one alone.
+var oneStatus = map[Kind]int{Stream: http.StatusOK, Socket: http.StatusSwitchingProtocols}
+
 // statusProblem answers why a primary status does not fit the row's kind, or
 // "". An EventSource reads a stream only at 200
 // (https://html.spec.whatwg.org/multipage/server-sent-events.html).
@@ -986,9 +1008,9 @@ func statusProblem(ep *Endpoint, st int) string {
 		if !isRedirectStatus(st) {
 			return "is not a redirect: use 301, 302, 303, 307 or 308"
 		}
-	case ep.Kind == Stream:
-		if st != http.StatusOK {
-			return "is not 200, the one status a stream answers"
+	case oneStatus[ep.Kind] != 0:
+		if want := oneStatus[ep.Kind]; st != want {
+			return fmt.Sprintf("is not %d, the one status a %s answers", want, strings.ToLower(kindNames[ep.Kind]))
 		}
 	case !isSuccess2xx(st):
 		return "is not a 2xx other than 205"
@@ -1013,6 +1035,8 @@ func successProblem(ep *Endpoint, s Success) string {
 		return "sets Response to httpwire.None; leave it nil to declare none"
 	case ep.Kind != JSON && s.Response != nil:
 		return "sets a Response, which only a JSON row answers"
+	case ep.Kind == Socket:
+		return "is not 101, the one status a socket answers"
 	case ep.Kind == Redirect:
 		if !isRedirectStatus(s.Status) {
 			return "is not a redirect: use 301, 302, 303, 307 or 308"
@@ -1097,7 +1121,7 @@ func (c *tableChecker) keyed(ep *Endpoint, at string) {
 // setsCredential refuses SetsCredential on a row whose answer the binder cannot
 // hold until its handler returns.
 func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
-	if ep.SetsCredential && (ep.Kind == JSON && c.t.AdmittedBy(ep) == "" || ep.Kind == Stream) {
+	if ep.SetsCredential && (ep.Kind == JSON && c.t.AdmittedBy(ep) == "" || ep.Kind == Stream || ep.Kind == Socket) {
 		c.fail("%s: SetsCredential is set only on a Raw or Redirect row, whose answer the binder holds until its handler returns", at)
 	}
 }
