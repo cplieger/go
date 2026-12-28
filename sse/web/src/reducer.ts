@@ -40,7 +40,8 @@ export type ClientState =
  * are the client's own decisions — silence past the watchdog interval, a frame over the buffer
  * cap, and the three ways a hold ends without delivering. An attempt still connecting reports one
  * of these too, and the reducer reads every one of them as a `network` connect failure there. All
- * of them take one transition and none discards the cursor, so the next attempt resumes from it.
+ * of them take one transition and none discards the cursor, so the next attempt resumes from it,
+ * unless a frame's id named no place, which discards it before the end is reported.
  */
 export type StreamEnd =
   | "eof"
@@ -170,6 +171,16 @@ export function jitter(
   return rand * Math.min(cfg.capMs, cfg.baseMs * 2 ** attempt);
 }
 
+/**
+ * The wait after a stream that ended: the server's `retry:`, then a random part above it, so the
+ * tabs a restart cut off come back one after another. The part reaches the backoff's own bound for
+ * the attempt, and at least `baseMs`.
+ */
+function retryAfter(retryMs: number, attempt: number, rand: number, cfg: TimingConfig): number {
+  const bound = Math.min(cfg.capMs, cfg.baseMs * 2 ** attempt);
+  return retryMs + rand * Math.max(bound - retryMs, cfg.baseMs);
+}
+
 function same(state: ClientState): Reduction {
   return { state, effects: [] };
 }
@@ -251,7 +262,7 @@ function endStream(
     };
   }
   if (now - state.openedAt < cfg.stableMs || reason === "reset:shutdown") {
-    const delay = Math.max(jitter(state.attempt, rand, cfg), retryMs);
+    const delay = retryAfter(retryMs, state.attempt, rand, cfg);
     effects.push(abort(g, reason), arm("backoff", delay));
     return {
       state: {
