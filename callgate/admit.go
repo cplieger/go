@@ -38,12 +38,12 @@ var errNoAnswer = errors.New("callgate: the attempt met no answer")
 // class rides ctx. The client must not retry: the gate's hold is the retry
 // policy.
 func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
-	cfg := g.config()
 	seen := g.attemptsOf(ctx)
+	cfg := g.config(seen)
 	if seen != nil {
 		seen.arrive(false)
 	}
-	return g.admit(ctx, &cfg, seen, a, a.Write || !a.Known, "")
+	return g.admit(ctx, cfg, seen, a, a.Write || !a.Known, "")
 }
 
 // Headers reports the attempt's answer once its status and headers arrive,
@@ -63,6 +63,7 @@ func (a *Admitted) Headers(status int, header http.Header) {
 func (a *Admitted) Done(dispatched bool, status int) {
 	a.once.Do(func() {
 		if !dispatched {
+			a.ended(false)
 			return
 		}
 		a.heard.Do(func() {
@@ -76,9 +77,16 @@ func (a *Admitted) Done(dispatched bool, status int) {
 	})
 }
 
-// count adds the attempt's time since Admit to the time cap's window.
+// count adds the attempt's time since Admit to the time cap's window, at its end.
 func (a *Admitted) count() {
+	a.ended(true)
 	a.g.count(a.pool, a.start)
+}
+
+func (a *Admitted) ended(dispatched bool) {
+	if a.seen != nil {
+		a.seen.end(a.write, dispatched)
+	}
 }
 
 // answered records what the attempt met for the call it runs under, and
@@ -167,11 +175,12 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 	if err := g.grant(ctx, seen, a.Pool); err != nil {
 		return nil, err
 	}
-	classify := cfg.Classify
 	if seen != nil {
-		classify = seen.classify
+		if err := seen.begin(a.Write); err != nil {
+			return nil, err
+		}
 	}
-	return &Admitted{g: g, seen: seen, classify: classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
+	return &Admitted{g: g, seen: seen, classify: cfg.Classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
 }
 
 // grant is an attempt's last check, after the write cap's commit: it waits

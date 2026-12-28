@@ -38,16 +38,23 @@ func get(t *testing.T, client *http.Client, url string) error {
 	return err
 }
 
-// closedPort returns an address on loopback nothing listens on.
+// closedPort returns an address on loopback nothing listens on. A socket holds the port
+// without listening: a port that was only closed can be another program's a moment later.
 func closedPort(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	ln.Close()
-	return addr
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	held, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", held.(*syscall.SockaddrInet4).Port)
 }
 
 // hangUpServer accepts each connection and, once the request has arrived,

@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"time"
+
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 // View is one toast as a reader sees it, words rendered.
@@ -62,12 +64,12 @@ func (s *Service) Get(ctx context.Context, p Principal, id, lang string) (View, 
 		return View{}, ErrStarting
 	}
 	var v View
-	err := s.cfg.Store.View(ctx, func(tx Tx) error {
+	err := s.read(ctx, func(tx *store.Tx) error {
 		row, found, err := tx.Toast(id)
 		if err != nil {
 			return err
 		}
-		k, ok := s.readable(ctx, p, &row)
+		k, ok := s.readable(tx, p, &row)
 		if !found || !ok {
 			return ErrNotFound
 		}
@@ -83,22 +85,27 @@ func (s *Service) Get(ctx context.Context, p Principal, id, lang string) (View, 
 
 // readable answers row's kind when the row is p's and p passes its read
 // check now.
-func (s *Service) readable(ctx context.Context, p Principal, row *ToastRow) (*Kind, bool) {
+func (s *Service) readable(tx *store.Tx, p Principal, row *store.Toast) (*Kind, bool) {
 	k, ok := s.kinds.byName[row.Kind]
 	if !ok || row.Receiver != p.Account || p.Account == "" {
 		return nil, false
 	}
-	return k, s.authorized(ctx, p, row)
+	return k, s.authorized(tx, p, row)
 }
 
 // authorized is row's read check for p now. The cap's fold counts only p's
 // own rows and names none, so no app permission guards it.
-func (s *Service) authorized(ctx context.Context, p Principal, row *ToastRow) bool {
-	return row.Kind == capKind || s.cfg.Authorize(ctx, p, row.Kind, row.Subject)
+func (s *Service) authorized(tx *store.Tx, p Principal, row *store.Toast) bool {
+	return row.Kind == capKind || s.mayRead(tx, p, row.Kind, row.Subject)
+}
+
+// mayRead asks the app inside tx.
+func (s *Service) mayRead(tx *store.Tx, p Principal, kind, subject string) bool {
+	return s.cfg.Authorize(tx.Context(), tx.DB(), p, kind, subject)
 }
 
 // reading answers account's zone, the best table language for lang, and now.
-func (s *Service) reading(tx Tx, account, lang string) (reading, error) {
+func (s *Service) reading(tx *store.Tx, account, lang string) (reading, error) {
 	who, err := s.person(tx, account)
 	if err != nil {
 		return reading{}, err
@@ -106,7 +113,7 @@ func (s *Service) reading(tx Tx, account, lang string) (reading, error) {
 	return reading{now: s.clock.Now(), loc: who.loc, lang: s.kinds.langs.best(lang)}, nil
 }
 
-func (s *Service) view(tx Tx, r *reading, k *Kind, row *ToastRow) (View, error) {
+func (s *Service) view(tx *store.Tx, r *reading, k *Kind, row *store.Toast) (View, error) {
 	w := s.words(r, k, row)
 	v := View{
 		ID: row.ID, Kind: row.Kind, Level: k.Level, Tone: k.Level.tone(k.Tone), Facts: maps.Clone(row.Facts),
@@ -124,7 +131,7 @@ func (s *Service) view(tx Tx, r *reading, k *Kind, row *ToastRow) (View, error) 
 
 // waiting reports a member that delivers only through its window fold or
 // digest, which has not formed: it lists nowhere yet.
-func (s *Service) waiting(k *Kind, row *ToastRow) bool { return s.waitingKind(k) && row.Fold == "" }
+func (s *Service) waiting(k *Kind, row *store.Toast) bool { return s.waitingKind(k) && row.Fold == "" }
 
 // List answers p's toasts that pass p's read check, newest first. A member
 // lists only under its fold or digest, with View.Fold set, and a member that
@@ -139,15 +146,15 @@ func (s *Service) List(ctx context.Context, p Principal, q ListQuery) (ListPage,
 		limit = listDefault
 	}
 	var page ListPage
-	err := s.cfg.Store.View(ctx, func(tx Tx) error {
+	err := s.read(ctx, func(tx *store.Tx) error {
 		r, err := s.reading(tx, p.Account, q.Lang)
 		if err != nil {
 			return err
 		}
-		if page.OpenTotal, page.Badge, err = s.openCounts(ctx, tx, p); err != nil {
+		if page.OpenTotal, page.Badge, err = s.openCounts(tx, p); err != nil {
 			return err
 		}
-		page.Toasts, page.Next, err = s.listPage(ctx, tx, &r, p, q, limit)
+		page.Toasts, page.Next, err = s.listPage(tx, &r, p, q, limit)
 		return err
 	})
 	if err != nil {
@@ -159,15 +166,15 @@ func (s *Service) List(ctx context.Context, p Principal, q ListQuery) (ListPage,
 // listPage reads p's rows from q.Cursor until limit of them list or none
 // is left; each read asks for no more than the page still needs, so the
 // position it answers follows the last row the page took.
-func (s *Service) listPage(ctx context.Context, tx Tx, r *reading, p Principal, q ListQuery, limit int) ([]View, string, error) {
+func (s *Service) listPage(tx *store.Tx, r *reading, p Principal, q ListQuery, limit int) ([]View, string, error) {
 	views := []View{}
 	from := q.Cursor
 	for {
-		rows, next, err := tx.ToastsOf(p.Account, Range{From: from, Limit: limit - len(views), OpenOnly: q.OpenOnly})
+		rows, next, err := tx.ToastsOf(p.Account, store.Range{From: from, Limit: limit - len(views), OpenOnly: q.OpenOnly})
 		if err != nil {
 			return nil, "", err
 		}
-		if views, err = s.appendViews(ctx, tx, r, p, q.OpenOnly, rows, views); err != nil {
+		if views, err = s.appendViews(tx, r, p, q.OpenOnly, rows, views); err != nil {
 			return nil, "", err
 		}
 		if from = next; from == "" || len(views) == limit {
@@ -178,10 +185,10 @@ func (s *Service) listPage(ctx context.Context, tx Tx, r *reading, p Principal, 
 
 // appendViews appends the rows that list for p to views: each p may read,
 // not waiting for its fold, and with openOnly not listed under a fold.
-func (s *Service) appendViews(ctx context.Context, tx Tx, r *reading, p Principal, openOnly bool, rows []ToastRow, views []View) ([]View, error) {
+func (s *Service) appendViews(tx *store.Tx, r *reading, p Principal, openOnly bool, rows []store.Toast, views []View) ([]View, error) {
 	for i := range rows {
 		row := &rows[i]
-		k, ok := s.readable(ctx, p, row)
+		k, ok := s.readable(tx, p, row)
 		if !ok || s.waiting(k, row) || openOnly && row.Fold != "" {
 			continue
 		}
@@ -196,27 +203,23 @@ func (s *Service) appendViews(ctx context.Context, tx Tx, r *reading, p Principa
 
 // openCounts counts p's open toasts that stand on their own and pass p's
 // read check, and of those the Critical and Important ones.
-func (s *Service) openCounts(ctx context.Context, tx Tx, p Principal) (total, badge int, err error) {
-	for from := ""; ; {
-		rows, next, err := tx.ToastsOf(p.Account, Range{From: from, Limit: batch, OpenOnly: true})
-		if err != nil {
-			return 0, 0, err
+func (s *Service) openCounts(tx *store.Tx, p Principal) (total, badge int, err error) {
+	rows, err := tx.OpenOf(p.Account)
+	if err != nil {
+		return 0, 0, err
+	}
+	for i := range rows {
+		row := &rows[i]
+		k, ok := s.readable(tx, p, row)
+		if !ok || row.Fold != "" || s.waiting(k, row) {
+			continue
 		}
-		for i := range rows {
-			row := &rows[i]
-			k, ok := s.readable(ctx, p, row)
-			if !ok || row.Fold != "" || s.waiting(k, row) {
-				continue
-			}
-			total++
-			if k.Level != Info {
-				badge++
-			}
-		}
-		if from = next; from == "" {
-			return total, badge, nil
+		total++
+		if k.Level != Info {
+			badge++
 		}
 	}
+	return total, badge, nil
 }
 
 // Dismiss closes the toast on every surface as dismissed. It is
@@ -232,12 +235,12 @@ func (s *Service) MarkSeen(ctx context.Context, p Principal, id string) error {
 }
 
 func (s *Service) settle(ctx context.Context, p Principal, id string, state State) error {
-	return s.cfg.Store.Update(ctx, func(tx Tx) error {
+	return s.save(ctx, func(tx *store.Tx) error {
 		row, found, err := tx.Toast(id)
 		if err != nil {
 			return err
 		}
-		if _, ok := s.readable(ctx, p, &row); !found || !ok {
+		if _, ok := s.readable(tx, p, &row); !found || !ok {
 			return ErrNotFound
 		}
 		if row.State != Open {

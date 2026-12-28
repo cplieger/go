@@ -492,6 +492,10 @@ func TestResolveClientReadsForwardedHTTPSFromATrustedPeerOnly(t *testing.T) {
 	}{
 		{"one https field from a trusted peer", "10.0.0.1:4000", []string{"https"}, true},
 		{"https in another case, with spaces", "10.0.0.1:4000", []string{"  HTTPS \t"}, true},
+		{"wss, as Traefik writes it for a WebSocket", "10.0.0.1:4000", []string{"wss"}, true},
+		{"ws, as Traefik writes it without TLS", "10.0.0.1:4000", []string{"ws"}, false},
+		{"https and wss in one list", "10.0.0.1:4000", []string{"https, wss"}, false},
+		{"wss from an untrusted peer", "192.168.1.50:4000", []string{"wss"}, false},
 		{"https spelled with U+017F", "10.0.0.1:4000", []string{"http\u017f"}, false},
 		{"https followed by U+00A0", "10.0.0.1:4000", []string{"https\u00a0"}, false},
 		{"a list holding https first", "10.0.0.1:4000", []string{"https, http"}, false},

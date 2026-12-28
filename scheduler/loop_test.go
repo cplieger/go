@@ -205,10 +205,10 @@ func TestRunLoopFromLast(t *testing.T) {
 		})
 	})
 
-	t.Run("TriggerOnly returns at once", func(t *testing.T) {
+	t.Run("the zero Cadence returns at once", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			for _, c := range []Cadence{TriggerOnly(), {}} {
+			for _, c := range []Cadence{{}} {
 				ran, armed := loopRuns(t, LoopOptions{Cadence: c}, 1, 0)
 				if len(ran) != 0 || len(armed) != 0 {
 					t.Errorf("RunLoop(%+v) ran %v and armed %v, want neither", c, ran, armed)
