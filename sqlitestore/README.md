@@ -72,7 +72,7 @@ A read inside a save of the same file is refused with `ErrNested`, because it wo
 - Nightly backups: the package [backup](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/backup), `DB.BackupWith` and `Look`.
 - Commands: the package [storecmd](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/storecmd), `Examine` and `Reset`.
 - Settings: the package [settings](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/settings).
-- How a file is: `DB.State`, `State.Conditions`, `DB.Stopped`, `DB.Limit`, `DB.Shrink`.
+- How a file is: `DB.State`, `State.Conditions`, `DB.Stopped`, `DB.Limit`, `DB.Rewrite`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sqlitestore).
 

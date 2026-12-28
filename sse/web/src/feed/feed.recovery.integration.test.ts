@@ -515,7 +515,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
     "a catch-up answered maintenance waits on the curve, frames only mark, and a listening frame ends the wait at once",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
-      const page = open(session, { random: () => 1, timing: { baseMs: 3000, capMs: 30_000 } });
+      const page = open(session, { random: () => 1, timing: { baseMs: 12_000, capMs: 30_000 } });
       const runs = await page.watch("runs");
       await waitFor("the listening frame", () => listenings(page) === 1);
       await session.changesFail(1);
@@ -528,7 +528,8 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       const droppedAt = performance.now();
       await session.drop(true);
       await waitFor("the caught-up rows", () => runs.rows.get("r2") === "b");
-      expect(performance.now() - droppedAt).toBeLessThan(2000);
+      // Far before the wait's own end, 12 s after the catch-up that failed.
+      expect(performance.now() - droppedAt).toBeLessThan(8_000);
       expect(await queries(session)).toEqual([
         ["store", 100, ["runs"], "maintenance"],
         ["store", 100, ["runs"], "rows"],

@@ -129,6 +129,7 @@ type Binding struct {
 // decoded is a request's parts, a nil part standing for its type's zero
 // value; sent is what the request carried for them.
 type decoded struct {
+	result                       reflect.Type // what the row's handler answers
 	params, query, body, headers any
 	list                         *listCursor
 	upload                       io.Reader
@@ -211,9 +212,11 @@ func stubBinding(ep *Endpoint) Binding {
 // answer and returns the error it failed with. P, Q, B and H are the row's
 // Params, Query, Request and Headers types as Bind takes them (NoParts where
 // it has none), and c holds what the binder read and checked of them; an
-// upload is c.Upload, which r.Body reads too. Before anything of the
-// answer went out the row answers internal_error, after it the connection
-// aborts, so a client never reads a failed producer's answer as whole. A
+// upload is c.Upload, which r.Body reads too. An error it returns before it has
+// written anything is answered as a [Handler]'s is, by the row's codes and
+// owners. After that the row answers internal_error while nothing went out,
+// and then the connection aborts, so a client never reads a failed producer's
+// answer as whole. A
 // body read past the row's upload cap takes priority over the producer's
 // error, answered upload_over_cap the same way: before anything went out,
 // else an abort. An answer the binder already wrote in the producer's place

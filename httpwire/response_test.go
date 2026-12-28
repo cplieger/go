@@ -503,6 +503,36 @@ func TestAHeldAnswerIsReplacedNotAborted(t *testing.T) {
 	})
 }
 
+// A download that is not there says so as a JSON row does, and takes nothing
+// along of what it was going to be.
+func TestAProducersErrorIsAnswered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"a code of the row":        {fmt.Errorf("export: %w", &httpwire.Error{Code: "job_missing", Message: "no such job"}), "job_missing"},
+		"a code of another row":    {&httpwire.Error{Code: "stale_version", Message: "no"}, "internal_error"},
+		"an error nobody has told": {errProducer, "internal_error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := producing(t, func(tb *httpwire.Table) {
+				rowOf(tb, "archive.export").Codes = []errcode.Code{"job_missing"}
+			}, "archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				w.Header().Set("Content-Disposition", "attachment")
+				return tc.err
+			})
+			overEach(t, h, func(t *testing.T, srv *httptest.Server) {
+				f := fetch(t, srv, http.MethodPost, "/api/archive/export")
+				env, err := httpwire.DecodeEnvelope([]byte(f.body))
+				if err != nil || string(env.Code) != tc.want || f.header.Get("Content-Disposition") != "" || f.header.Get("Content-Type") != "application/json" {
+					t.Errorf("%d %v %q, want %s and none of the download's headers", f.status, f.header, f.body, tc.want)
+				}
+			})
+		})
+	}
+}
+
 // Test 4's upload case: a producer that read past its cap after its
 // answer started is aborted.
 func TestAStartedAnswerOverItsUploadCapIsAborted(t *testing.T) {

@@ -906,3 +906,43 @@ func TestList_filesOfAStranger(t *testing.T) {
 		}
 	}
 }
+
+// The room of deleted rows goes back to the disk at night, when it is worth that the
+// saves wait.
+func TestRun_givesRoomBack(t *testing.T) {
+	a := newApp(t, nil)
+	free := func() int64 {
+		t.Helper()
+		d, err := a.set.DB("notes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := d.State(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.FreeBytes
+	}
+	freed := func(megabytes int) {
+		t.Helper()
+		a.save(t, "notes", fmt.Sprintf("with recursive n(i) as (select 1 union all select i+1 from n where i < %d) insert into notes(body) select printf('%%.*c', 1000000, 'x') from n", megabytes))
+		a.save(t, "notes", "delete from notes")
+	}
+	freed(20)
+	a.run(t, backup.Nightly)
+	if n := free(); n < 19_000_000 {
+		t.Errorf("a nightly run has given back less than it is worth: %d bytes are free", n)
+	}
+	freed(70)
+	a.run(t, backup.ByHand)
+	if n := free(); n < 69_000_000 {
+		t.Errorf("a run by hand has given room back: %d bytes are free", n)
+	}
+	a.run(t, backup.Nightly)
+	if n := free(); n != 0 {
+		t.Errorf("after the night %d bytes are free", n)
+	}
+	if !strings.Contains(a.log.String(), "backup.room_given_back file=notes") {
+		t.Errorf("nothing says so:\n%s", a.log.String())
+	}
+}

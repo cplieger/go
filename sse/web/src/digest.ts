@@ -37,7 +37,7 @@ export interface DigestSnapshot {
  * applying its answer is the caller's step. `check` splits the snapshot into POSTs of at most
  * `maxSubjects` and stops at the first must_refetch, since a refusal makes every remaining batch
  * moot. It rejects with DigestStatusError on any status but 200, with a TimeoutError DOMException
- * when a POST's request phase outlives `timeoutMs`, and with a plain Error when a 200 body is not
+ * when a POST outlives `timeoutMs`, and with a plain Error when a 200 body is not
  * a positioned digest answer.
  */
 export interface DigestClient {
@@ -49,9 +49,10 @@ export interface DigestClient {
  * How the client reaches the route. `url` is POSTed with `credentials: "same-origin"`; `fetch`
  * (default globalThis.fetch) is where a consumer adds its credentials or bearer header; `headers`
  * is merged first, so it cannot displace the Accept and Content-Type the route requires.
- * `timeoutMs` (default digestTimeoutMs) bounds one POST up to its response headers only: the body
- * read is bounded by `check`'s signal alone, and by nothing when it is omitted. `maxSubjects`
- * defaults to DIGEST_MAX_SUBJECTS, the cap the server enforces at its own default.
+ * `timeoutMs` (default digestTimeoutMs) bounds one POST, its body included. A redirect is refused
+ * and rejects as a failed request does. `maxSubjects`, a positive whole number, defaults to
+ * DIGEST_MAX_SUBJECTS, the cap the server enforces at its own default; `createDigestClient` throws
+ * a RangeError for any other.
  */
 export interface DigestClientOptions {
   readonly url: string;
@@ -181,17 +182,14 @@ interface Deadline {
 
 function composeSignal(signal: AbortSignal | undefined, timeoutMs: number): Deadline {
   const controller = new AbortController();
+  const follow = (): void => {
+    controller.abort(signal?.reason);
+  };
   if (signal !== undefined) {
     if (signal.aborted) {
       controller.abort(signal.reason);
     } else {
-      signal.addEventListener(
-        "abort",
-        () => {
-          controller.abort(signal.reason);
-        },
-        { once: true, signal: controller.signal },
-      );
+      signal.addEventListener("abort", follow, { once: true });
     }
   }
   const timer = setTimeout(() => {
@@ -201,6 +199,7 @@ function composeSignal(signal: AbortSignal | undefined, timeoutMs: number): Dead
     signal: controller.signal,
     release: () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", follow);
     },
   };
 }
@@ -210,6 +209,9 @@ export function createDigestClient(opts: DigestClientOptions): DigestClient {
   const doFetch: typeof fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMING.digestTimeoutMs;
   const maxSubjects = opts.maxSubjects ?? DIGEST_MAX_SUBJECTS;
+  if (!Number.isSafeInteger(maxSubjects) || maxSubjects < 1) {
+    throw new RangeError("createDigestClient: maxSubjects is not a positive whole number");
+  }
   const headers: Record<string, string> = {
     ...opts.headers,
     Accept: "application/json",
@@ -226,23 +228,25 @@ export function createDigestClient(opts: DigestClientOptions): DigestClient {
       body["epoch"] = epoch;
     }
     const deadline = composeSignal(signal, timeoutMs);
-    let response: Response;
+    let parsed: unknown;
     try {
-      response = await doFetch(opts.url, {
+      const response = await doFetch(opts.url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
         credentials: "same-origin",
         cache: "no-store",
+        redirect: "error",
         signal: deadline.signal,
       });
+      if (response.status !== 200) {
+        response.body?.cancel().catch(() => undefined);
+        throw new DigestStatusError(response.status);
+      }
+      parsed = await response.json();
     } finally {
       deadline.release();
     }
-    if (response.status !== 200) {
-      throw new DigestStatusError(response.status);
-    }
-    const parsed: unknown = await response.json();
     const position = readPosition(parsed);
     if (position === null || !isRecord(parsed)) {
       throw new Error("digest: malformed response");

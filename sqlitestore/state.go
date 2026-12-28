@@ -146,55 +146,6 @@ func (d *DB) Limit(ctx context.Context, bytes int64) error {
 	})
 }
 
-// Shrink gives room of deleted rows back to the disk, and takes the words of
-// deleted rows out of the index of every search table. It works in steps so small
-// that no save waits long. SQLite uses the room again by itself, so this is for a
-// file that will stay smaller, and for words that have to go.
-func (d *DB) Shrink(ctx context.Context) error {
-	var search []searchTable
-	if err := d.asStore(ctx, func(c *conn) (err error) { search, err = searchTables(ctx, c); return err }); err != nil {
-		return err
-	}
-	for _, t := range search {
-		if err := d.mergeWords(ctx, t.name); err != nil {
-			return err
-		}
-	}
-	for {
-		var before, after int64
-		err := d.saveOwn(ctx, func(c *conn) error {
-			err := c.QueryRowContext(ctx, "pragma freelist_count").Scan(&before)
-			if err == nil && before > 0 {
-				err = errors.Join(c.do(ctx, "pragma incremental_vacuum(256)"), c.QueryRowContext(ctx, "pragma freelist_count").Scan(&after))
-			}
-			return err
-		})
-		if err != nil || after == 0 || after >= before {
-			return err
-		}
-	}
-}
-
-// mergeWords puts the index of a search table together, which is when the words
-// of deleted rows go.
-func (d *DB) mergeWords(ctx context.Context, table string) error {
-	for pages := -64; ; pages = 64 { // below zero it begins on all of the index
-		var before, after int64
-		err := d.saveOwn(ctx, func(c *conn) error {
-			return inOrder(
-				func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&before) },
-				func() error {
-					return c.do(ctx, fmt.Sprintf("insert into %s(%[1]s, rank) values('merge', %d)", quote(table), pages))
-				},
-				func() error { return c.QueryRowContext(ctx, "select total_changes()").Scan(&after) },
-			)
-		})
-		if err != nil || after-before < 2 { // nothing was left to do, as FTS5 tells it
-			return err
-		}
-	}
-}
-
 // saveOwn is a save of the store itself.
 func (d *DB) saveOwn(ctx context.Context, do func(*conn) error) error {
 	return d.inTurn(ctx, func() error {

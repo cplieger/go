@@ -2,6 +2,7 @@ package httpwiretest
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -13,12 +14,13 @@ import (
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
-// Rewrite is a write that a client repeats under its tag
-// (httpwire.ResendTag), with what Resend needs to see what a repeat does.
-// Its requests carry their own principal, and Resend gives each the
-// If-Match or the new Idempotency-Key its row takes.
+// Rewrite is a write that a client repeats by itself, under its tag or its key
+// (httpwire.ResendOf), with what Resend needs to see what a repeat does.
+// Its requests carry their own principal, and Resend gives each the If-Match,
+// or the Idempotency-Key and the Wire-Version, its row takes.
 type Rewrite struct {
 	// Start serves the app over the data of this test, where the thing is
 	// there. A second call is a restart: the API before it gets no request
@@ -27,15 +29,16 @@ type Rewrite struct {
 	// Write is the write.
 	Write *http.Request
 	// Change is another write to the thing by the same caller, with other
-	// content: of the same row, or for a DELETE of the row that saves.
+	// content: of the same row, or for a DELETE of the row that saves. Nil for
+	// a write under a key that carries nothing.
 	Change *http.Request
 	// Other answers a copy of a request as another caller who may do the
 	// same: another account, or an API key. Nil where the row admits one
 	// caller alone.
 	Other func(*http.Request) *http.Request
 	// Reads read everything Write saves, and answer the same until something
-	// is written. The first reads the thing, with its tag in the answer's
-	// tag field.
+	// is written. For a write under a tag the first reads the thing, with its
+	// tag in the answer's tag field.
 	Reads []*http.Request
 	// Beside are writes of other rows to what Write saves and no tag covers.
 	Beside []*http.Request
@@ -56,32 +59,32 @@ type Rewrite struct {
 func Resend(t testing.TB, w *Rewrite) {
 	t.Helper()
 	s := resender{t: t, w: w, tags: map[string]bool{}}
-	for _, r := range append(append([]*http.Request{w.Write, w.Change}, w.Reads...), w.Beside...) {
+	for _, r := range append(append([]*http.Request{w.Write, w.Change, w.Remake}, w.Reads...), w.Beside...) {
 		s.keep(r)
-	}
-	if w.Remake != nil {
-		s.keep(w.Remake)
 	}
 	s.start()
 	row := s.row(w.Write)
-	if row == nil || httpwire.ResendOf(row) != httpwire.ResendTag {
-		t.Fatalf("httpwiretest: Resend: %s %s is no write a client repeats under its tag", w.Write.Method, w.Write.URL.Path)
-		return
-	}
-	s.gone = row.Gone
-	if len(w.Reads) == 0 || s.now().tag == "" {
-		t.Fatalf("httpwiretest: Resend: the first of Reads answers no tag, so no write can name one")
+	if row == nil || httpwire.ResendOf(row) == httpwire.ResendNever {
+		t.Fatalf("httpwiretest: Resend: %s %s is no write a client repeats by itself", w.Write.Method, w.Write.URL.Path)
 		return
 	}
 	if a, b := s.now(), s.now(); !reflect.DeepEqual(a, b) {
 		t.Fatalf("httpwiretest: Resend: Reads answer %v and then %v with no write between, so they cannot show what a write changed", a.answers, b.answers)
 		return
 	}
-	if row.Method == http.MethodDelete {
-		s.remove()
+	if row.Keyed {
+		s.keyed()
 		return
 	}
-	s.save()
+	s.gone = row.Gone
+	switch {
+	case len(w.Reads) == 0 || s.now().tag == "":
+		t.Fatalf("httpwiretest: Resend: the first of Reads answers no tag, so no write can name one")
+	case row.Method == http.MethodDelete:
+		s.remove()
+	default:
+		s.save()
+	}
 }
 
 // atOnce is how many times Resend sends one write at the same moment.
@@ -93,13 +96,14 @@ type resender struct {
 	c    *checker
 	tags map[string]bool // every tag the thing had
 	made string          // the last one a write gave
+	key  string          // the key of every write under one, "" for a new one each time
 	gone errcode.Code
 }
 
 // keep reads r's body once, so r can be sent more than once.
 func (s *resender) keep(r *http.Request) {
 	s.t.Helper()
-	if r.Body == nil {
+	if r == nil || r.Body == nil {
 		return
 	}
 	body, err := io.ReadAll(r.Body)
@@ -130,7 +134,10 @@ func (s *resender) send(r *http.Request, tag string) *httptest.ResponseRecorder 
 		r.Header.Set("If-Match", `"`+tag+`"`)
 	}
 	if ep != nil && ep.Keyed {
-		r.Header.Set("Idempotency-Key", `"`+rand.Text()+`"`)
+		r.Header.Set("Idempotency-Key", `"`+cmp.Or(s.key, rand.Text())+`"`)
+		if r.Header.Get("Wire-Version") == "" {
+			r.Header.Set("Wire-Version", wirelink.Inspect(s.c.api).Version)
+		}
 	}
 	rec := httptest.NewRecorder()
 	s.c.api.ServeHTTP(rec, r)
@@ -250,6 +257,46 @@ func (s *resender) refused(when string, r *http.Request, tag string, want errcod
 		s.wrong(when, rec, string(want))
 	}
 	return rec
+}
+
+// keyed sends the write under one key: several times at once, again, after a
+// restart, and as what is no repeat.
+func (s *resender) keyed() {
+	s.t.Helper()
+	w, before := s.w, s.now()
+	s.key = rand.Text()
+	var first *httptest.ResponseRecorder
+	for _, rec := range s.together("") {
+		switch {
+		case !landed(rec) && answerCode(rec) != httpwire.CodeIdempotencyInFlight:
+			s.t.Fatalf("httpwiretest: Resend: the write answered %d %s, so there is nothing to repeat", rec.Code, clip(rec.Body.Bytes()))
+			return
+		case landed(rec) && first == nil:
+			first = rec
+		case landed(rec):
+			s.sameAs("sent several times at once", rec, first)
+		}
+	}
+	if first == nil || reflect.DeepEqual(s.now(), before) {
+		s.t.Fatalf("httpwiretest: Resend: the write landed and Reads answer what they did before, so they would not show a second effect")
+		return
+	}
+	s.sameAs("sent again", s.still("sent again", w.Write, ""), first)
+	if w.Change != nil {
+		s.refused("sent with other content under the same key", w.Change, "", httpwire.CodeIdempotencyKeyReused)
+	}
+	if w.Other != nil {
+		s.refused("another caller's under the same key", w.Other(w.Write), "", httpwire.CodeIdempotencyCredentialChanged)
+	}
+	s.start()
+	s.sameAs("sent again after a restart", s.still("sent again after a restart", w.Write, ""), first)
+}
+
+func (s *resender) sameAs(when string, rec, first *httptest.ResponseRecorder) {
+	s.t.Helper()
+	if !reflect.DeepEqual(said(rec), said(first)) {
+		s.wrong(when, rec, "the first one's answer, "+clip(first.Body.Bytes()))
+	}
 }
 
 func (s *resender) save() {

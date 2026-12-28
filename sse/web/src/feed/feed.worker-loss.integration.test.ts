@@ -38,6 +38,8 @@ describe.skipIf(!fixture || !sharedWorker)("the feed when its worker is lost", (
       // count as spawns that never sent one.
       await sleep(2 * HB);
       page.send({ type: "test:silence" });
+      // The worker reads the message in a task of its own, which the commit's frame could overtake.
+      await sleep(HB);
       await session.commit("store", [{ kind: "runs", key: "r1", value: "a" }]);
       await waitFor("the commit's row", () => runs.rows.get("r1") === "a");
       await sleep(QUIET_MS);

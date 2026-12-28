@@ -47,4 +47,14 @@ var (
 	// BinderOnly reports whether only httpwire's binder answers code, so
 	// no guard declares or answers it.
 	BinderOnly func(code errcode.Code) bool
+	// Findings hands each finding of an *httpwire.Findings to each: its code,
+	// its field and the value it closes in one text, and what it rests on. It
+	// answers the rule's mistake, "" for none.
+	Findings func(findings any, each func(of string, restsOn []string)) (mistake string)
+	// NullOf answers the T of an httpwire.Null[T], nil for any other type.
+	NullOf func(t reflect.Type) reflect.Type
 )
+
+// BrokenRule is the message of an invalid_body that a rule of the app answers,
+// by which httpwiretest tells it from one of the types.
+const BrokenRule = "the request breaks a rule of this app"
