@@ -8,7 +8,7 @@ A row of the new kind `Socket` opens a WebSocket behind every check that other r
 
 ### Source
 
-1. This release needs httpserver v3.0.0-dev.@@HS, whose gates check where a WebSocket comes from.
+1. This release needs httpserver v3.0.0-dev.83, whose gates check where a WebSocket comes from.
 2. A guard that counts held requests and streams for each session or key implements `HoldGuard` and refuses with `held_limit` in `Admit`. Do not name it in `Codes`. A `Held` row then needs no `WithHold`. A guard that refused with a code of its own there can drop it.
 3. A switch over `Kind` gets `Socket`. `Admit` hears `holds` for it and for its check, which asks under the socket's name.
 
