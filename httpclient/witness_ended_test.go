@@ -88,3 +88,31 @@ func TestWitnessSend_contextEndedBefore(t *testing.T) {
 		t.Errorf("the server saw %d requests, want none", n)
 	}
 }
+
+// A try that left decides for the call, also when the next one was never sent.
+func TestUnsent_canceledAfterATryThatLeft(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var served atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		served.Add(1)
+		panic(http.ErrAbortHandler)
+	}))
+	defer srv.Close()
+	rt := NewRetryRoundTripper(&http.Transport{DisableKeepAlives: true}, TransportConfig{
+		MaxAttempts: 3, BaseDelay: time.Nanosecond, RetryNonIdempotent: true,
+		PrepareRetry: func(*http.Request) error { cancel(); return nil },
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("write"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := rt.RoundTrip(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("RoundTrip answers")
+	}
+	if served.Load() != 1 || Unsent(err) {
+		t.Errorf("the server saw %d tries, Unsent(%v) = %v, want 1 and false", served.Load(), err, Unsent(err))
+	}
+}
