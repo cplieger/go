@@ -463,15 +463,26 @@ func (w *wireWriter) feed() bool { return w.position != "" && w.status/100 == 2 
 // started with; e's status is at least 400, so a producer's hint report
 // does not count. What the handler writes afterwards goes nowhere.
 func (w *wireWriter) replace(e *Error) {
-	h := w.w.Header()
-	clear(h)
-	maps.Copy(h, w.pre)
+	w.restore()
 	w.status, w.committed, w.last, w.left, w.body, w.refusal, w.answered, w.code = 0, nil, nil, 0, nil, nil, 0, ""
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
 	w.replacing = true
 	w.a.table.Catalog.WriteError(w, w.r, e)
 	w.replacing, w.replaced = false, e.Code
+}
+
+// restore puts back the header the row started with.
+func (w *wireWriter) restore() {
+	h := w.w.Header()
+	clear(h)
+	maps.Copy(h, w.pre)
+}
+
+// untouched reports whether a Raw or Redirect producer has written nothing yet,
+// so that its error is an answer like a JSON handler's.
+func (w *wireWriter) untouched() bool {
+	return w.ep.Kind != Stream && w.status == 0 && w.replaced == "" && !w.sent
 }
 
 // checkStatus logs a status a Raw, Stream or Redirect producer writes off
