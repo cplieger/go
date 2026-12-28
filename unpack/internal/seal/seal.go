@@ -21,15 +21,20 @@ const (
 
 // Call is what a call asks of a decoder.
 type Call struct {
+	Files    []int  // for Chosen: the entries' indexes, in the archive's order
 	MaxBytes int64  // what may come out
 	MaxDict  uint32 // the bytes of dictionary it may hold
-	Only     int    // for Rar alone: one of All, List and an entry's index
+	What     What   // for Rar alone
 }
 
-// Which entries of an archive a decoder gives.
+// What says which entries of an archive a decoder gives.
+type What uint8
+
+// The answers. Each chosen entry is followed by one of the type FlagWhole or FlagBroken, which judges it.
 const (
-	All  = -1 // each with its content
-	List = -2 // each without
+	All    What = iota // each with its content
+	List               // each without
+	Chosen             // the ones of Files with their content
 )
 
 // Decode opens the stream r and reads it up to its io.EOF. A stream that needs a larger dictionary than the call allows
@@ -69,6 +74,8 @@ func NotStarted(err error) error {
 const (
 	FlagEncrypted = 'E'
 	FlagUnknown   = 'U' // an entry without a size, or of a kind that is not unpacked
+	FlagWhole     = 'W'
+	FlagBroken    = 'B'
 	RecordSize    = "CPLIEGER.unpack.size"
 	RecordPacked  = "CPLIEGER.unpack.packed"
 )

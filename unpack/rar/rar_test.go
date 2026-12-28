@@ -31,7 +31,14 @@ var limits = unpack.Limits{MaxBytes: 1 << 20, MaxEntries: 100, MaxEntryBytes: 1 
 
 func pick(t *testing.T, data []byte, choose func([]unpack.Entry) (int, error)) ([]byte, error) {
 	t.Helper()
-	return unpack.Pick(t.Context(), bytes.NewReader(data), int64(len(data)), limits, choose, Reader())
+	files, err := unpack.Pick(t.Context(), bytes.NewReader(data), int64(len(data)), limits, func(es []unpack.Entry) ([]int, error) {
+		i, err := choose(es)
+		return []int{i}, err
+	}, Reader())
+	if err != nil {
+		return nil, err
+	}
+	return files[0].Data, files[0].Err
 }
 
 func index(i int) func([]unpack.Entry) (int, error) {
@@ -96,6 +103,54 @@ func TestReader_ListsAndReads(t *testing.T) {
 	}
 }
 
+// counted counts the bytes that are read of a source.
+type counted struct {
+	io.ReaderAt
+	n int64
+}
+
+func (c *counted) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.ReaderAt.ReadAt(p, off)
+	c.n += int64(n)
+	return n, err
+}
+
+// TestReader_Several pins that several files come out of one way through the archive, that MaxBytes is for their contents
+// alone, and that a broken one costs no other.
+func TestReader_Several(t *testing.T) {
+	t.Parallel()
+	for name, data := range both(three...) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := limits
+			l.MaxBytes = int64(len("subtitle") + len("#!"))
+			for _, tc := range []struct {
+				data []byte
+				bad  bool
+			}{{data, false}, {bytes.Replace(data, []byte("subtitle"), []byte("subtitlE"), 1), true}} {
+				src := &counted{ReaderAt: bytes.NewReader(tc.data)}
+				files, err := unpack.Pick(t.Context(), src, int64(len(tc.data)), l, func([]unpack.Entry) ([]int, error) { return []int{3, 2, 1}, nil }, Reader())
+				if err != nil || len(files) != 3 {
+					t.Fatalf("Pick = %d files, %v; want 3", len(files), err)
+				}
+				if most := 4*int64(len(tc.data)) + 1024; src.n > most { // twice for the archive, and to find where it begins
+					t.Errorf("%d bytes of %d were read, want at most %d", src.n, len(tc.data), most)
+				}
+				if files[0].Err != nil || len(files[0].Data) != 0 || files[1].Err != nil || string(files[1].Data) != "#!" {
+					t.Errorf("the others = %+v, want an empty one and #!", files[:2])
+				}
+				f := files[2]
+				if !tc.bad && (f.Err != nil || string(f.Data) != "subtitle") {
+					t.Errorf("the first = %+v, want subtitle", f)
+				}
+				if tc.bad && (f.Data != nil || f.Err == nil || f.Err.Error() != "unpack: corrupt rar stream") {
+					t.Errorf("the broken one = %+v, want a corrupt rar alone", f)
+				}
+			}
+		})
+	}
+}
+
 // TestReader_CutOff pins that an archive cut at any byte is not whole, but for the one place nobody can see: between two
 // files of the older form.
 func TestReader_CutOff(t *testing.T) {
@@ -107,7 +162,7 @@ func TestReader_CutOff(t *testing.T) {
 	}
 	for name, data := range map[string][]byte{"RAR 5": five, "RAR 4": four} {
 		for n := len(sig5); n < len(data); n += 1 + rand.IntN(6) {
-			err := convert(bytes.NewReader(data[:n]), io.Discard, seal.Call{Only: seal.All, MaxDict: 1 << 22})
+			err := convert(bytes.NewReader(data[:n]), io.Discard, seal.Call{MaxDict: 1 << 22})
 			if whole := name == "RAR 4" && unseen[n]; whole != (err == nil) {
 				t.Errorf("%s cut to %d of %d bytes = %v, want it taken for whole: %t", name, n, len(data), err, whole)
 			}
@@ -249,7 +304,7 @@ func TestReader_StopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	data := rar5(0, three...)
-	if _, err := unpack.Pick(ctx, bytes.NewReader(data), int64(len(data)), limits, index(1), Reader()); !errors.Is(err, context.Canceled) {
+	if _, err := unpack.Pick(ctx, bytes.NewReader(data), int64(len(data)), limits, func([]unpack.Entry) ([]int, error) { return []int{1}, nil }, Reader()); !errors.Is(err, context.Canceled) {
 		t.Errorf("Pick = %v, want context.Canceled", err)
 	}
 }
@@ -268,8 +323,8 @@ func (a *asked) Read(p []byte) (int, error) {
 	return a.Reader.Read(p)
 }
 
-// childFor is the folder in /proc of the child that this test started for a dictionary of dict bytes.
-func childFor(t *testing.T, dict uint32) string {
+// childOf is the folder in /proc of the one child that runs. No test beside it may start another.
+func childOf(t *testing.T) string {
 	t.Helper()
 	names, err := filepath.Glob("/proc/[0-9]*/cmdline")
 	if err != nil {
@@ -278,7 +333,7 @@ func childFor(t *testing.T, dict uint32) string {
 	for _, name := range names {
 		b, _ := os.ReadFile(name)
 		status, _ := os.ReadFile(filepath.Join(filepath.Dir(name), "status"))
-		if string(b) == fmt.Sprintf("%s\x00%d\x00%d\x00", childName, seal.List, dict) &&
+		if string(b) == childName+"\x00" &&
 			bytes.Contains(status, fmt.Appendf(nil, "\nPPid:\t%d\n", os.Getpid())) {
 			return filepath.Dir(name)
 		}
@@ -287,11 +342,11 @@ func childFor(t *testing.T, dict uint32) string {
 	return "/nonexistent"
 }
 
-// read reads a small RAR in a child of its own, which look sees before it gets the first byte.
+// read reads a small RAR in a child of its own, which look sees before it gets the first byte of it.
 func read(t *testing.T, dict uint32, look func(proc string)) error {
 	t.Helper()
-	src := &asked{bytes.NewReader(rar5(0, three...)), func() { look(childFor(t, dict)) }}
-	r, err := start(t.Context(), src, seal.Call{MaxBytes: 40 << 20, MaxDict: dict, Only: seal.List})
+	src := &asked{bytes.NewReader(rar5(0, three...)), func() { look(childOf(t)) }}
+	r, err := start(t.Context(), src, seal.Call{MaxBytes: 40 << 20, MaxDict: dict, What: seal.List})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,8 +357,7 @@ func read(t *testing.T, dict uint32, look func(proc string)) error {
 // TestReader_BoundsItsChild pins that the child is bounded before it gets the first byte, and that a machine without
 // memory ends it before the app.
 func TestReader_BoundsItsChild(t *testing.T) {
-	t.Parallel()
-	const dict = 1<<22 + 7 // of no other test
+	const dict = 1<<22 + 7
 	var seconds, memory, first string
 	if err := read(t, dict, func(proc string) {
 		b, _ := os.ReadFile(filepath.Join(proc, "limits"))
@@ -331,8 +385,7 @@ func TestReader_BoundsItsChild(t *testing.T) {
 
 // TestReader_KilledChild pins that a child which somebody ends says nothing about the archive.
 func TestReader_KilledChild(t *testing.T) {
-	t.Parallel()
-	err := read(t, 1<<22+8, func(proc string) {
+	err := read(t, 1<<22, func(proc string) {
 		if pid, _ := strconv.Atoi(filepath.Base(proc)); pid > 0 {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
@@ -347,11 +400,11 @@ func TestConvert_StopsBehindTheChosen(t *testing.T) {
 	t.Parallel()
 	cut := rar5(0, three[1])
 	cut = append(cut[:len(cut)-8], "no block"...) // in place of the closing one
-	c := seal.Call{Only: 0, MaxDict: 1 << 22}
+	c := seal.Call{What: seal.Chosen, Files: []int{0}, MaxDict: 1 << 22}
 	if err := convert(bytes.NewReader(cut), io.Discard, c); err != nil {
 		t.Errorf("the first file = %v, want nil", err)
 	}
-	c.Only = seal.All
+	c.What = seal.All
 	if err := convert(bytes.NewReader(cut), io.Discard, c); err == nil {
 		t.Error("the whole archive = nil, want an error")
 	}

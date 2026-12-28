@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"io"
+
+	"github.com/cplieger/go/unpack/internal/seal"
 )
 
 // tarStream reads a tar entry by entry and says io.EOF only for a whole one.
@@ -18,8 +20,8 @@ type tarStream struct {
 	left   int64 // the current entry's size, still to be charged when it is stepped over
 }
 
-func openTar(ctx context.Context, b *budget, src io.Reader, ds decoders, only int) (*tarStream, error) {
-	d, err := decode(ctx, b, src, ds, only)
+func openTar(ctx context.Context, b *budget, src io.Reader, ds decoders, ask seal.Call) (*tarStream, error) {
+	d, err := decode(ctx, b, src, ds, ask)
 	if err != nil {
 		return nil, err
 	}

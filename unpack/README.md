@@ -39,18 +39,20 @@ limits := unpack.Limits{MaxBytes: 3 << 30, MaxEntries: 20_000, MaxEntryBytes: 3 
 report, err := unpack.Extract(ctx, root, file, unpack.TarGz, limits)
 ```
 
-Read one file out of an archive held in memory. Your function sees every entry and names one. Input that is no archive answers `ErrNotArchive`:
+Read files out of an archive held in memory. Your function sees every entry and names the ones you want. Input that is no archive answers `ErrNotArchive`:
 
 ```go
-data, err := unpack.Pick(ctx, bytes.NewReader(body), int64(len(body)), limits, func(entries []unpack.Entry) (int, error) {
+files, err := unpack.Pick(ctx, bytes.NewReader(body), int64(len(body)), limits, func(entries []unpack.Entry) (chosen []int, err error) {
     for i, e := range entries {
         if e.Regular && strings.HasSuffix(e.Name, ".srt") {
-            return i, nil
+            chosen = append(chosen, i)
         }
     }
-    return 0, errNoSubtitle
+    return chosen, nil
 })
 ```
+
+`err` says that not one file could be read. If you chose one file and `err` is nil, `files[0].Data` is its content. If you chose several, look at the `Err` of each: a broken file does not cost you the others.
 
 Decompress a gzip response body, and tell a limit from a corrupt body:
 
@@ -85,7 +87,7 @@ func main() {
 ```
 
 ```go
-data, err := unpack.Pick(ctx, src, size, limits, choose, rar.Reader())
+files, err := unpack.Pick(ctx, src, size, limits, choose, rar.Reader())
 ```
 
 The examples on pkg.go.dev are runnable but for `ExampleCommand`, which reads a file, and `go test` keeps them true.
@@ -93,7 +95,7 @@ The examples on pkg.go.dev are runnable but for `ExampleCommand`, which reads a 
 ## API
 
 - `Extract(ctx, root, src, format, limits, opts...)` writes a whole tar, zip or RAR into an `os.Root` and returns a `Report` of the entries and bytes it wrote.
-- `Pick(ctx, src, size, limits, choose, opts...)` gives `choose` the list of entries and returns the content of the one it names. It finds out the format by itself.
+- `Pick(ctx, src, size, limits, choose, opts...)` gives `choose` the list of entries and returns the contents of the ones it names, in that order. It reads the archive once for the list and once for all of them, and finds out the format by itself.
 - `Decompress(ctx, src, format, maxOut, maxDict, opts...)` returns the content of one compressed file as an `io.ReadCloser`.
 - `FormatOf(name)` returns a file name without its extension, and the `Format` the extension names.
 - `xz.Decoder()` and `Command(format, path, env)` are the options that read xz and zstd, and `rar.Reader()` the one that reads RAR.

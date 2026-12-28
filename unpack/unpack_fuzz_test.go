@@ -180,11 +180,30 @@ func FuzzPick(f *testing.F) {
 		if want, ok := namesOf(data, isZip); ok && !slices.EqualFunc(list, want, func(e Entry, name string) bool { return e.Name == name }) {
 			t.Fatalf("listed %+v, the standard library %q", list, want)
 		}
+		var whole []int
 		for i, e := range list {
 			b, err := pick(t.Context(), data, fuzzLimits, i)
+			if err == nil {
+				whole = append(whole, i)
+			}
 			assertLimitNamed(t, err, fuzzLimits, MaxEntryBytes, MaxBytes)
 			if err == nil && (!e.Regular || int64(len(b)) != e.Size || int64(len(b)) > fuzzLimits.MaxEntryBytes) {
 				t.Fatalf("entry %d read %d bytes, listed %+v", i, len(b), e)
+			}
+		}
+		// What one call for each file reads, one call for all of them reads as well, unless they are too large together.
+		slices.Reverse(whole)
+		files, err := several(t, data, fuzzLimits, whole...)
+		if assertLimitNamed(t, err, fuzzLimits, MaxBytes); err != nil {
+			if !isLimit(err, MaxBytes, fuzzLimits.MaxBytes) {
+				t.Fatalf("all files together = %v", err)
+			}
+			return
+		}
+		for k, i := range whole {
+			b, _ := pick(t.Context(), data, fuzzLimits, i)
+			if files[k].Err != nil && !isLimit(files[k].Err, MaxBytes, fuzzLimits.MaxBytes) || files[k].Err == nil && !bytes.Equal(files[k].Data, b) {
+				t.Fatalf("entry %d = %d bytes, %v in one call with others; %d alone", i, len(files[k].Data), files[k].Err, len(b))
 			}
 		}
 	})

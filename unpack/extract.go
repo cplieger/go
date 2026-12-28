@@ -97,7 +97,7 @@ func (x *extractor) dest(err error) error { return destFailed(x.entry, err) }
 
 // untar extracts a tar stream, decoded from src by format.
 func (x *extractor) untar(ctx context.Context, src io.Reader, ds decoders) error {
-	t, err := openTar(ctx, x.b, src, ds, seal.All)
+	t, err := openTar(ctx, x.b, src, ds, seal.Call{})
 	if err != nil {
 		return err
 	}

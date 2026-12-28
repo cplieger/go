@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/cplieger/go/unpack/internal/seal"
@@ -25,20 +26,29 @@ type Entry struct {
 	Dir, Regular, Encrypted bool
 }
 
-// Pick returns the content of one file of the archive in src, size bytes long. It calls choose once with every entry
-// in archive order, and reads the entry at the index that choose returns; an error of choose is Pick's own answer.
+// File is one file that [Pick] read: its content, or why it could not be read.
+type File struct {
+	Err  error
+	Data []byte
+}
+
+// Pick returns files of the archive in src, size bytes long. It calls choose once with every entry in archive order,
+// and reads the entries at the indexes that choose returns, in one way through the archive. The files come back in the
+// order of these indexes. An error of choose is Pick's own answer.
+//
+// An error says that not one file could be read. Else each file has its content or an error of its own, so a broken one
+// costs no other, as far as the format allows: in a solid Rar and in a compressed tar it costs those behind it.
 //
 // The format is known by the first bytes: every tar format, Zip and Rar, these two also behind something else as in a
 // self-extracting archive. Input that is none of them is [ErrNotArchive], also a compressed file that holds no tar, and
-// a tar without an entry, which is nothing but zeros. A tar is walked twice, once for the list and once up to the
-// chosen entry, and both walks count against MaxBytes. Of a Zip only the chosen entry counts. A Rar is read twice too,
-// and there the chosen entry counts and about 1.5 KiB for each entry of the list. MaxEntryBytes bounds the chosen entry
-// alone, so a large file beside it does no harm. A name over 4096 bytes is refused, and all names together stay under
-// 64 MiB.
+// a tar without an entry, which is nothing but zeros. MaxBytes bounds the chosen files together, by the sizes in the list
+// before the first one is read. A tar is walked twice, once for the list and once up to the last chosen entry, and all
+// that both walks read counts too. MaxEntryBytes bounds a chosen entry alone, so a large file beside it does no harm. A
+// name over 4096 bytes is refused, and all names together stay under 64 MiB.
 //
 // The content is whole and has the archive's own checksum where a Zip or a Rar gives one, but for the BLAKE2 one of a
 // Rar, which is not checked. Of the rest of the archive Pick promises nothing. src must not change during the call.
-func Pick(ctx context.Context, src io.ReaderAt, size int64, l Limits, choose func([]Entry) (int, error), opts ...Option) ([]byte, error) {
+func Pick(ctx context.Context, src io.ReaderAt, size int64, l Limits, choose func([]Entry) ([]int, error), opts ...Option) ([]File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -61,9 +71,9 @@ func Pick(ctx context.Context, src io.ReaderAt, size int64, l Limits, choose fun
 	if f != Zip {
 		return p.tar(ctx, ds)
 	}
-	content, err := p.zip()
+	files, err := p.zip()
 	if sure || !errors.Is(err, errNoContainer) {
-		return content, err
+		return files, err
 	}
 	at, err := p.rarBehind()
 	if err != nil {
@@ -79,7 +89,7 @@ func Pick(ctx context.Context, src io.ReaderAt, size int64, l Limits, choose fun
 type picker struct {
 	src    *sourceAt
 	b      *budget
-	choose func([]Entry) (int, error)
+	choose func([]Entry) ([]int, error)
 	size   int64
 }
 
@@ -123,23 +133,48 @@ func (p *picker) rarBehind() (bool, error) {
 	return bytes.Contains(head, []byte(rarSig)), nil
 }
 
-// chosen asks for the entry to read and checks the answer.
-func (p *picker) chosen(list []Entry) (int, error) {
-	i, err := p.choose(list)
-	switch {
-	case err != nil:
-		return 0, err
-	case i < 0 || i >= len(list):
-		return 0, refuse(0, "no entry has the chosen index")
-	case list[i].Encrypted:
-		return 0, refuse(0, "the entry is encrypted")
-	case !list[i].Regular:
-		return 0, refuse(0, "the chosen entry is no regular file")
+// chosen asks for the entries to read and checks the answer.
+func (p *picker) chosen(list []Entry) ([]int, error) {
+	answer, err := p.choose(list)
+	if err != nil {
+		return nil, err
 	}
-	return i, p.b.declared(list[i].Size)
+	seen := make(map[int]bool, len(answer))
+	room := p.b.lim.MaxBytes
+	for _, i := range answer {
+		switch {
+		case i < 0 || i >= len(list):
+			return nil, refuse(0, "no entry has the chosen index")
+		case seen[i]:
+			return nil, refuse(0, "an entry is chosen twice")
+		case list[i].Encrypted:
+			return nil, refuse(0, "the entry is encrypted")
+		case !list[i].Regular:
+			return nil, refuse(0, "the chosen entry is no regular file")
+		}
+		if err := p.b.declared(list[i].Size); err != nil {
+			return nil, err
+		}
+		if room -= list[i].Size; room < 0 {
+			return nil, p.b.limit(MaxBytes, p.b.lim.MaxBytes)
+		}
+		seen[i] = true
+	}
+	return slices.Clone(answer), nil
 }
 
-func (p *picker) zip() ([]byte, error) {
+// picked is Pick's answer for files.
+func (p *picker) picked(files []File) ([]File, error) {
+	if err := p.b.ctxErr(); err != nil {
+		return nil, err
+	}
+	if len(files) == 0 || slices.ContainsFunc(files, func(f File) bool { return f.Err == nil }) {
+		return files, nil
+	}
+	return nil, files[0].Err
+}
+
+func (p *picker) zip() ([]File, error) {
 	zr, view, err := openZip(p.b, p.src, p.size)
 	if err != nil {
 		return nil, err
@@ -152,22 +187,36 @@ func (p *picker) zip() ([]byte, error) {
 			Dir: mode.IsDir(), Regular: mode.IsRegular(), Encrypted: f.Flags&zipEncrypted != 0,
 		}
 	}
-	i, err := p.chosen(list)
-	if err == nil {
-		err = method(zr.File[i], 0)
-	}
+	chosen, err := p.chosen(list)
 	if err != nil {
 		return nil, err
 	}
-	r, err := member(p.b, view, zr.File[i])
-	if err != nil {
-		return nil, err
+	files := make([]File, len(chosen))
+	for k, i := range chosen {
+		files[k] = p.zipFile(view, zr.File[i])
+		p.b.fault = nil // the next one is judged by itself
 	}
-	content, err := io.ReadAll(p.b.content(p.b.stream(r), false))
-	if err != nil {
-		return nil, err // what was read so far is no file
+	return p.picked(files)
+}
+
+func (p *picker) zipFile(view io.ReaderAt, f *zip.File) File {
+	if err := method(f, 0); err != nil {
+		return File{Err: err}
 	}
-	return content, nil
+	r, err := member(p.b, view, f)
+	if err != nil {
+		return File{Err: err}
+	}
+	return read(p.b.content(p.b.stream(r), false))
+}
+
+// read is the file that r holds. What came before an error is no file.
+func read(r io.Reader) File {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return File{Err: err}
+	}
+	return File{Data: data}
 }
 
 // declaredSize is a zip's unsigned size as an int64, -1 when it does not fit: a wrapped size would read as small.
@@ -178,55 +227,82 @@ func declaredSize(n uint64) int64 {
 	return int64(n)
 }
 
-func (p *picker) tar(ctx context.Context, ds decoders) ([]byte, error) {
+// rarFrame is more than the reader of a Rar writes for one entry beside its content: headers and names, in both walks.
+const rarFrame = 32 << 10
+
+func (p *picker) tar(ctx context.Context, ds decoders) ([]File, error) {
+	if p.b.f == Rar {
+		// MaxBytes is for the files alone: the headers around them are not the archive's.
+		p.b.streamed = -min(min(p.b.lim.MaxEntries, 1<<40)*rarFrame, math.MaxInt64-p.b.lim.MaxBytes)
+	}
 	list, err := p.tarList(ctx, ds)
 	if err != nil {
 		return nil, err
 	}
-	i, err := p.chosen(list)
-	if err != nil {
+	chosen, err := p.chosen(list)
+	if err != nil || len(chosen) == 0 {
 		return nil, err
 	}
 	p.b.entries = 0 // the second walk counts anew
-	// The reader of a RAR gives the chosen entry alone, as the first one.
-	only, before := seal.All, i
-	if p.b.f == Rar {
-		only, before = i, 0
-	}
-	t, err := p.open(ctx, ds, only)
+	inOrder := slices.Sorted(slices.Values(chosen))
+	t, err := p.open(ctx, ds, seal.Call{What: seal.Chosen, Files: inOrder})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = t.Close() }()
-	var got Entry
-	for range before + 1 {
-		if got, err = p.next(t); err != nil {
-			return nil, changed(err)
+	got := make(map[int]File, len(chosen))
+	next, goesOn := 0, true
+	var f File
+	for _, i := range inOrder {
+		if goesOn {
+			skip := i - next
+			if next = i + 1; p.b.f == Rar {
+				skip = 0 // its reader gives the chosen ones alone
+			}
+			f, goesOn = p.tarFile(t, skip, list[i])
 		}
+		got[i] = f // the stream ended with the last error: so it is for all that follow
 	}
-	if got != list[i] {
-		return nil, errChanged
+	files := make([]File, len(chosen))
+	for k, i := range chosen {
+		files[k] = got[i]
 	}
-	content, err := io.ReadAll(p.b.content(t.tr, false))
-	if err == nil && p.b.f == Rar {
-		// The file's sum is checked behind its last byte, and the reader says so at its own end.
-		if _, err = t.next(); end(err) {
-			err = nil
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	return content, nil
+	return p.picked(files)
 }
 
-func (p *picker) open(ctx context.Context, ds decoders, only int) (*tarStream, error) {
-	return openTar(ctx, p.b, io.NewSectionReader(p.src, 0, p.size), ds, only)
+// tarFile reads the entry behind the next skip ones, which the list has as want. goesOn says that another can follow.
+func (p *picker) tarFile(t *tarStream, skip int, want Entry) (f File, goesOn bool) {
+	var got Entry
+	for range skip + 1 {
+		var err error
+		if got, err = p.next(t); err != nil {
+			return File{Err: changed(err)}, false
+		}
+	}
+	if got != want {
+		return File{Err: errChanged}, false
+	}
+	f = read(p.b.content(t.tr, false))
+	if f.Err != nil || p.b.f != Rar {
+		return f, f.Err == nil
+	}
+	// The file's sum is checked behind its last byte, and the reader says then whether it was right.
+	switch hdr, err := t.next(); {
+	case err != nil && !end(err):
+		return File{Err: err}, false
+	case err == nil && hdr.Typeflag == seal.FlagWhole:
+		return f, true
+	}
+	return File{Err: corrupt(Rar)}, true
+}
+
+func (p *picker) open(ctx context.Context, ds decoders, ask seal.Call) (*tarStream, error) {
+	return openTar(ctx, p.b, io.NewSectionReader(p.src, 0, p.size), ds, ask)
 }
 
 // tarList walks the whole tar once.
 func (p *picker) tarList(ctx context.Context, ds decoders) ([]Entry, error) {
-	t, err := p.open(ctx, ds, seal.List)
+	t, err := p.open(ctx, ds, seal.Call{What: seal.List})
 	if err != nil {
 		return nil, err
 	}
