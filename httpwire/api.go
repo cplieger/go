@@ -480,9 +480,12 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	case aw.replaced == "" && aw.readOverCap():
 		a.failRow(aw, "httpwire: a row's producer read past its upload cap after its answer started")
 		return
-	case err != nil:
+	case err != nil && !aw.untouched():
 		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
 		return
+	case err != nil:
+		aw.restore()
+		a.writeError(aw, r, aw.ep, err)
 	}
 	aw.returned()
 	if !aw.complete() {
@@ -533,8 +536,13 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		}
 	}
 	if ep.Keyed {
+		d.result = b.result
 		a.keyed(aw, r, ep, d, run)
 		return
+	}
+	if s := scopeOf(r.Context()); s != nil && ResendOf(ep) == ResendTag {
+		s.sent = d
+		s.built, _, _ = builtFor(r.Header)
 	}
 	markRan(r)
 	run(aw, r)
@@ -642,15 +650,30 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 		d.headers = v
 	}
 	if ep.Request != nil {
-		v, e := a.decodeBody(r.Context(), d.jsonBody, ep)
-		if e != nil {
+		if e := a.typedBody(r, ep, d); e != nil {
 			return e
 		}
-		d.body = v
 	}
 	if ep.List {
 		return a.openPage(r, ep, d)
 	}
+	return nil
+}
+
+// typedBody reads d's body into ep's Request. A check answers what is wrong
+// with a form that nobody has finished, so there a field with a fault stays
+// empty and the scope holds what is wrong with it.
+func (a *API) typedBody(r *http.Request, ep *Endpoint, d *decoded) *Error {
+	v, e := a.decodeBody(r.Context(), d.jsonBody, ep)
+	if s := scopeOf(r.Context()); e != nil && ep.Checks != "" && s != nil {
+		if rest, faults, ok := withoutFaults(ep.Request, d.jsonBody); ok {
+			v, s.faults, e = rest, faults, nil
+		}
+	}
+	if e != nil {
+		return e
+	}
+	d.body = v
 	return nil
 }
 
@@ -751,7 +774,7 @@ func (a *API) keyRate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p := PrincipalOf(r.Context()); p.kind == ShapeKey {
 			if wait, ok := a.o.keyRate.Take(p.credential); !ok {
-				a.table.Catalog.WriteError(w, r, &Error{Code: CodeRateLimited, Message: "this API key is over its request rate", RetryAfter: max(wait, time.Second)})
+				a.table.Catalog.WriteError(w, r, &Error{Code: CodeRateLimited, Message: "this API key is over its request rate", RetryAfter: max(wait, time.Millisecond)})
 				return
 			}
 		}
@@ -1007,6 +1030,9 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	}
 	if _, ok := o.guard.(PersonGuard); !ok && o.guard != nil && len(ep.PersonActions) > 0 {
 		c.fail("row %q: a row listing PersonActions needs a Guard implementing PersonGuard", ep.Name)
+	}
+	if ResendOf(ep) == ResendTag && !o.sealerSet {
+		c.fail("row %q: a client sends this write again by itself after a lost answer, and the repeat is known by WithSealer's key, also after a restart: pass it the Sealer of a sealed.KeyFile", ep.Name)
 	}
 	if len(ep.Changes) > 0 && o.feed == nil {
 		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)

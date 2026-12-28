@@ -22,6 +22,9 @@ const sharedWorker = typeof SharedWorker !== "undefined";
 const HB = 300;
 const WATCHDOG_MS = 3 * HB;
 
+// A wait far past the case's length: only the frame may end it.
+const HOLD_RETRY = { timing: { baseMs: 60_000, capMs: 60_000 }, random: () => 1 } as const;
+
 const { open, detachAll } = pageOpener(entryUrl);
 afterEach(detachAll);
 
@@ -282,7 +285,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
     "seed on another epoch: a newer seed received before the frame is read again once, its re-read waits and the frame covers it",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
-      const page = open(session);
+      const page = open(session, HOLD_RETRY);
       await waitFor("the listening frame", () => listenings(page) === 1);
       await session.hold();
       await session.drop(true);
@@ -305,7 +308,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
     "seed on another epoch: a full answer on another epoch costs one re-read",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
-      const page = open(session);
+      const page = open(session, HOLD_RETRY);
       const runs = await page.watch("runs");
       await waitFor("the listening frame", () => listenings(page) === 1);
       await session.changesHold(true);

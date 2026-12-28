@@ -242,8 +242,8 @@ func TestKindsEmit(t *testing.T) {
 		"export const eventsStreamEndpoint = {",
 		"export const authCallbackEndpoint = {\n  name: \"auth.callback\",\n  method: \"GET\",\n  path: \"/api/auth/callback\",\n  codes: authCallbackCodes,\n  statuses: [302],\n",
 		"    if (status !== 302) {\n",
-		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */\n  readonly keepalive?: true;\n}\n",
-		"import { clientRequest } from \"@cplieger/reactive/fetch\";\nimport type { ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";",
+		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly expect?: string;\n  /** Sends the request with fetch's keepalive, so it can outlive the page; a body over 64 KiB is refused with nothing sent. */\n  readonly keepalive?: true;\n  /** Called before each pause after which a write is sent again, with what the last sending came back with. */\n  readonly onAgain?: (failure: ClientFailure<string>) => void;\n}\n",
+		"import { clientRequest } from \"@cplieger/reactive/fetch\";\nimport type { ClientFailure, ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";",
 		"export const ENDPOINTS = {\n  \"auth.callback\": authCallbackEndpoint,\n  \"events.stream\": eventsStreamEndpoint,\n  \"items.delete\": itemsDeleteEndpoint,\n" +
 			"  \"items.get\": itemsGetEndpoint,\n  \"list.items\": listItemsEndpoint,\n  \"subs.render\": subsRenderEndpoint,\n} as const;\n",
 	} {

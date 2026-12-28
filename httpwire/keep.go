@@ -127,9 +127,7 @@ func (b *answerBuffer) answer() (ans KeptAnswer, ok bool) {
 			ans.Code = env.Code
 		}
 	}
-	if s, err := strconv.ParseInt(h.Get(headerRetryAfter), 10, 32); err == nil && s > 0 {
-		ans.RetryAfter = time.Duration(s) * time.Second
-	}
+	ans.RetryAfter = waitIn(h.Get(headerRetryAfter))
 	return ans, true
 }
 
@@ -182,7 +180,8 @@ func (kr *keyedRun) keepOnce() {
 // kept rule does not keep and outside a Keyed handler. An answer past the row's
 // MaxAnswer answers tooLarge, wrapping ErrAnswerTooLarge: the handler
 // rolls back and returns it, and settle says what the run then answers. A
-// second KeepAnswer in one run panics.
+// second KeepAnswer in one run panics, and so does a resp of another type than
+// the handler answers.
 func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept bool, tooLarge error) {
 	kr, ok := runOf(ctx)
 	if !ok {
@@ -194,9 +193,13 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 	if err != nil {
 		kr.a.writeError(b, r, kr.ep, err)
 	} else {
+		// Another type than the handler answers would replace its answer.
+		if t := reflect.TypeOf(resp); t == nil || !t.AssignableTo(kr.d.result) {
+			panic(fmt.Sprintf("httpwire: KeepAnswer of a %T in row %q, whose handler answers %s", resp, kr.ep.Name, kr.d.result))
+		}
 		rep := reply{body: resp}
 		if s, isAnswer := resp.(statusAnswer); isAnswer {
-			if _, isStatus := statusBody(reflect.TypeOf(resp)); isStatus {
+			if _, isStatus := statusBody(kr.d.result); isStatus {
 				rep = s.answer()
 			}
 		}

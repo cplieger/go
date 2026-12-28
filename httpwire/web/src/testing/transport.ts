@@ -38,8 +38,11 @@ export interface TransportSpec {
   readonly noEffect: readonly string[];
   /** The codes of `codes` the catalog flags `PreLookup`, set apart from `noEffect`. */
   readonly preLookup: readonly string[];
-  /** A Keyed row's published x-idempotency. */
-  readonly replay?: { readonly windowMs: number };
+  /**
+   * How a client sends the write again after a lost answer: under its key, for a Keyed row's
+   * published x-idempotency, or under its tag, with the code that means done on a DELETE.
+   */
+  readonly replay?: { readonly windowMs: number } | { readonly tag: true; readonly gone?: string };
 }
 
 /** The transport's options for one call. */
@@ -48,8 +51,6 @@ export interface TransportOptions {
   readonly timeoutMs?: number;
   /** The caller's signal, aborted before the call or once the answer's headers arrived. */
   readonly abort?: "beforeSend" | "duringBody";
-  /** A Keyed attempt's key, sent as `Idempotency-Key`. */
-  readonly key?: string;
   /** The app's `authLostCodes`. */
   readonly authLostCodes?: readonly string[];
   /** `onWireChanged` and `onAuthLost` throw when called. */
@@ -139,8 +140,18 @@ export interface TransportExchange {
 export type TransportWant =
   | { readonly ok: true; readonly status: number; readonly data?: unknown }
   | { readonly ok: true; readonly status: 304; readonly notModified: true }
-  | {
+  | (TransportFailure & {
       readonly ok: false;
+      /**
+       * Whether the write may have run all the same: `false` on a read, where nothing was sent,
+       * and on a refusal whose code is flagged `NoEffect`, but for `idempotency_in_flight`.
+       */
+      readonly mayHaveRun: boolean;
+    });
+
+/** What a failed call came back with, by its `failure`. */
+export type TransportFailure =
+  | {
       readonly failure: "http";
       readonly status: number;
       readonly code: string;
@@ -151,26 +162,23 @@ export type TransportWant =
       readonly detail?: ErrorEnvelope["detail"];
     }
   | {
-      readonly ok: false;
       readonly failure: "refused";
       readonly status: number;
       readonly code: string;
       readonly retryAfterMs?: number;
     }
   | {
-      readonly ok: false;
       readonly failure: "unexpected" | "truncated";
       readonly status: number;
       readonly retryAfterMs?: number;
     }
-  | { readonly ok: false; readonly failure: "decode"; readonly status: number }
+  | { readonly failure: "decode"; readonly status: number }
   | {
-      readonly ok: false;
       readonly failure: "network" | "timeout" | "cancelled";
       readonly status: 0;
       readonly sent: boolean;
     }
-  | { readonly ok: false; readonly failure: "invalid"; readonly status: 0 };
+  | { readonly failure: "invalid"; readonly status: 0 };
 
 /** One case: the spec and options the transport is called with, its exchanges in order, and its result. */
 export interface TransportCase {
@@ -180,9 +188,17 @@ export interface TransportCase {
   readonly spec: TransportSpec;
   /** The transport's options. */
   readonly opts?: TransportOptions;
+  /**
+   * The key of a `Keyed` row's request, unquoted. A transport makes a random one for each call,
+   * so a test puts this one in its place.
+   */
+  readonly key?: string;
   /** The requests the transport must send, in order; empty when it must send none. */
   readonly exchanges: readonly TransportExchange[];
-  /** The result the transport must give. */
+  /**
+   * The result the transport must give, or have before its first pause where it sends a write
+   * again by itself (`RESEND_CASES` holds what it does then).
+   */
   readonly want: TransportWant;
   /** How often the transport calls each hook and `console.error`; an absent count is 0. */
   readonly calls?: TransportCalls;

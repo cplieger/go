@@ -73,6 +73,7 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
+	c.checks()
 	c.needsGuard()
 	for _, o := range d.Owners {
 		c.checkOwner(o, "Table.Owners")
@@ -285,6 +286,7 @@ func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 		ep.RequestTypes = slices.Clone(ep.RequestTypes)
 		ep.Access.Schemes = slices.Clone(ep.Access.Schemes)
 		ep.Codes = slices.Clone(ep.Codes)
+		ep.Warns = slices.Clone(ep.Warns)
 		ep.Owners = cloneOwners(ep.Owners, owners)
 		ep.Changes = slices.Clone(ep.Changes)
 		ep.Events = slices.Clone(ep.Events)
@@ -489,6 +491,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.refusalCodes(ep, at)
 	c.codes(ep, at)
 	c.reasons(ep, at)
+	c.gone(ep, at)
 }
 
 // reservedVerbs ties each reserved verb to its row shape (app-api-layer.md
@@ -638,6 +641,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	if ep.Params != nil && ep.Params != noneType {
 		c.pathParams(ep, at)
 		fields, _ := textFields(ep.Params)
+		c.failEach(at+": Params ", addressSecretProblems(fields))
 		c.failEach(at+": ", textPartProblems(ep.Params, fields, parts, text))
 	}
 	if ep.Headers != nil && ep.Headers != noneType {
@@ -646,7 +650,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	}
 	if ep.Query != nil && ep.Query != noneType {
 		fields, problems := textFields(ep.Query)
-		c.failEach(at+": Query ", problems)
+		c.failEach(at+": Query ", append(problems, addressSecretProblems(fields)...))
 		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
 	}
 	if ep.Request != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sealed/v2"
 	"github.com/cplieger/go/wiregen/v3/testdata/hosttable"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -120,6 +121,7 @@ func (p *product) options(t *testing.T) []httpwire.Option {
 	return []httpwire.Option{
 		httpwire.WithGuard(binderGuard{}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "fixture" }),
+		httpwire.WithSealer(sealed.New([32]byte{1})),
 		httpwire.WithKeyRate(l),
 		httpwire.WithFeed(binderFeed{}),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: p.store}),

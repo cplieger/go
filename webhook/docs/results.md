@@ -15,7 +15,7 @@
 | The connection ended after the request had begun to leave | `Again` | `unreachable` | yes |
 | The TLS connection failed, such as for an unknown certificate | `Never` | `certificate` | no |
 | The address may not be reached | `Never` | `not_allowed` | no |
-| The proxy failed | `Again` | `proxy` | when the request had begun to leave |
+| The proxy failed, or did not get through to a server it was given by name | `Again` | `proxy` | when the request had begun to leave |
 | The proxy wants a password | `Never` | `proxy` | no |
 | A value or the template does not fit any more | `Never` | `setup` | no |
 | Your context ended | `Again` | `canceled` | when the request had begun to leave |

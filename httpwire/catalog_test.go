@@ -576,7 +576,7 @@ func TestNewCatalogTakesAPreLookupCodeWithAnEffect(t *testing.T) {
 }
 
 // A listener writer's own Retry-After, a rate limiter's time to its next
-// token, is the refusal's wait; with none, or an HTTP-date, the code's
+// token, is the refusal's wait; with none, or a time that is over, the code's
 // default goes out.
 func TestListenerResponderKeepsTheWritersWait(t *testing.T) {
 	respond := httpwire.ListenerResponder(newCatalog(t))
@@ -584,15 +584,15 @@ func TestListenerResponderKeepsTheWritersWait(t *testing.T) {
 		set, header string
 		ms          int64
 	}{
-		"the limiter's 7 s":              {"7", "7", 7000},
-		"padded":                         {" 7\t", "7", 7000},
-		"none takes rate_limited's 1 s":  {"", "1", 1000},
-		"zero takes the default":         {"0", "1", 1000},
-		"two values take the default":    {"7|9", "1", 1000},
-		"an HTTP-date takes the default": {"Fri, 18 Dec 2026 22:00:00 GMT", "1", 1000},
-		"the largest whole-second wait":  {"9223372036", "9223372036", 9223372036000},
-		"one past time.Duration":         {"9223372037", "1", 1000},
-		"one that would wrap":            {"18446744075", "1", 1000},
+		"the limiter's 7 s":             {"7", "7", 7000},
+		"padded":                        {" 7\t", "7", 7000},
+		"none takes rate_limited's 1 s": {"", "1", 1000},
+		"zero takes the default":        {"0", "1", 1000},
+		"two values take the default":   {"7|9", "1", 1000},
+		"a date that is over":           {"Fri, 18 Dec 2026 22:00:00 GMT", "1", 1000},
+		"the largest whole-second wait": {"9223372036", "9223372036", 9223372036000},
+		"one past time.Duration":        {"9223372037", "1", 1000},
+		"one that would wrap":           {"18446744075", "1", 1000},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -605,6 +605,26 @@ func TestListenerResponderKeepsTheWritersWait(t *testing.T) {
 				t.Errorf("Retry-After %q, retry_after_ms %d; want %q and %d", got, env.RetryAfterMS, tc.header, tc.ms)
 			}
 		})
+	}
+}
+
+func TestListenerResponderReadsADate(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Retry-After", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
+	httpwire.ListenerResponder(newCatalog(t))(rec, httptest.NewRequest(http.MethodGet, "/api/x", nil), http.StatusTooManyRequests, "rate_limited", "slow down")
+	if got, ms := rec.Header().Get("Retry-After"), envelopeOf(t, rec).RetryAfterMS; ms < 3_500_000 || ms > 3_600_000 || len(got) != 4 {
+		t.Errorf("Retry-After %q, retry_after_ms %d, want about an hour in both", got, ms)
+	}
+}
+
+// What was set for a refusal goes with it when another one takes its place.
+func TestAReplacedRefusalLeavesNoChallengeAndNoWait(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("WWW-Authenticate", `Bearer realm="app"`)
+	rec.Header().Set("Retry-After", "7")
+	newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "person_required", Message: "Sign in.", Detail: struct{ A int }{1}})
+	if env := envelopeOf(t, rec); env.Code != "internal_error" || rec.Header().Get("WWW-Authenticate") != "" || rec.Header().Get("Retry-After") != "" || env.RetryAfterMS != 0 {
+		t.Errorf("%d %s with the header %v, want internal_error alone", rec.Code, env.Code, rec.Header())
 	}
 }
 
@@ -652,8 +672,8 @@ func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
 	}
 }
 
-// An inherited Retry-After is kept when WriteError gives no delay, since
-// httpserver's rate limiter sets one before the refusal is written.
+// A Retry-After that was set in front goes when the refusal has no wait, since
+// the envelope would say none.
 func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 	c := newCatalog(t)
 	const canon = "X-Request-Id"
@@ -702,7 +722,6 @@ func TestWriteErrorSendsEachFieldOnce(t *testing.T) {
 				"X-Content-Type-Options": {"nosniff"},
 				canon:                    {env.RequestID},
 				"Cache-Control":          {"no-store"},
-				"Retry-After":            {"7"},
 				"X-App":                  {"kept"},
 			}
 			for k, vs := range tc.ids {

@@ -101,8 +101,8 @@ describe("rule 8: another feed format", () => {
     expect(h.reconnect).not.toHaveBeenCalled();
   });
 
-  it("entering another format sends none of the reads and catch-ups already scheduled", async () => {
-    const h = harness({ random: () => 0.999 });
+  it("entering another format sends none of the reads and catch-ups that frames scheduled, and a failed read is still tried again", async () => {
+    const h = harness({ random: () => 1 });
     h.feed.onFrame(both({ runs: 150 }, {}));
     const queue = sink();
     await watchAt(h.feed, "queue", queue, position());
@@ -124,9 +124,27 @@ describe("rule 8: another feed format", () => {
     h.feed.onFrame(listening([], W1, FEED_VERSION + 1));
     await advance(60_000);
     expect(h.calls).toHaveLength(1);
-    expect(queue.log).toEqual(["read", "read"]);
+    expect(queue.log).toEqual(["read", "read", "read"]);
     expect(unlogged.log).toEqual(["read"]);
     expect(runs.log).toEqual(["read"]);
+  });
+
+  it("a failed read whose wait ended inside its source's retry wait is still made after another format came", async () => {
+    const h = harness({ random: () => 1 });
+    h.feed.onFrame(both({ runs: 100, budgets: 100 }, {}));
+    const failed = sink();
+    h.feed.watch("budgets", failed);
+    failed.reads[0]?.reject(new Error("read failed"));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 100]));
+    h.feed.onFrame(changed("store", E1, 101, ["runs"]));
+    await advance(COALESCE);
+    // The read's wait ends at 500, the source's at 550.
+    await h.calls[0]?.fail("retry");
+    await advance(470);
+    expect(failed.log).toEqual(["read"]);
+    h.feed.onFrame(listening([], W1, FEED_VERSION + 1));
+    await advance(30);
+    expect(failed.log).toEqual(["read", "read"]);
   });
 
   it("an own-format frame that does not parse ends another format's path and is lost track", () => {

@@ -941,7 +941,7 @@ func (w *boundWalk) instant(path string) {
 	b := w.readValue()
 	switch {
 	case w.err != nil:
-	case string(b) == "null":
+	case string(b) == jsonNull:
 		if w.side == jsonshape.SideWrite {
 			w.add(path, errcode.FieldRequired)
 		}

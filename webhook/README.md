@@ -69,7 +69,9 @@ A stored webhook names its template and holds no copy of it. So a corrected temp
 
 ## Who may reach what
 
-The zero `Reach` allows public addresses by `https` alone. `Reach.Home` allows any server on a private network, with or without encryption. Use it for an admin's own webhook, or for a tool without users. `Reach.Servers` lists how an address at home may begin, such as `http://ha.lan:8123/api/webhook/`. A server on the machine webhook runs on is reached only when an entry of `Reach.Servers` names it, `Reach.Home` alone does not allow it. With a proxy, `127.0.0.1` is the proxy's own machine. No setting allows a cloud's metadata address.
+The zero `Reach` allows public addresses by `https` alone. `Reach.Home` allows any server on a private network, with or without encryption. Use it for an admin's own webhook, or for a tool without users. `Reach.Servers` lists how an address at home may begin, such as `http://ha.lan:8123/api/webhook/`. A server on the machine webhook runs on is reached only when an entry of `Reach.Servers` names it, `Reach.Home` alone does not allow it. No setting lets webhook connect to a cloud's metadata address.
+
+With a proxy, webhook looks a name up itself, checks the address and asks the proxy for that address. Under `Reach.Home` it hands the proxy the name as it stands, so a network where only the proxy can look names up works, and so does a proxy that allows by name. The proxy then decides which address the name leads to, a public one over plain `http` too, and none of the rules above holds for it. Over plain `http` a proxy also reads the whole message, with the key in its address. `127.0.0.1` is the proxy's own machine.
 
 If your app runs in a container, webhook cannot tell the public IPv6 address of a device at home from any other public address. Such a device can be reached by `https`.
 

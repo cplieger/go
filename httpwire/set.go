@@ -178,6 +178,14 @@ func holdsSet(t reflect.Type, side jsonshape.Side) bool {
 			return r
 		}
 	}
+	r := holds(key.t, side, func(t reflect.Type) bool { return isSet(t) && jsonshape.CodecsOf(t).On(side) == jsonshape.CodecKind })
+	setHolders.Store(key, r)
+	return r
+}
+
+// holds reports whether is answers true for t or a type a value of t stores on
+// side.
+func holds(t reflect.Type, side jsonshape.Side, is func(reflect.Type) bool) bool {
 	seen := map[reflect.Type]bool{}
 	var reach func(t reflect.Type) bool
 	reach = func(t reflect.Type) bool {
@@ -186,11 +194,9 @@ func holdsSet(t reflect.Type, side jsonshape.Side) bool {
 			return false
 		}
 		seen[t] = true
-		return isSet(t) && jsonshape.CodecsOf(t).On(side) == jsonshape.CodecKind || slices.ContainsFunc(stored(t, side), reach)
+		return is(t) || slices.ContainsFunc(stored(t, side), reach)
 	}
-	r := reach(key.t)
-	setHolders.Store(key, r)
-	return r
+	return reach(t)
 }
 
 // sortSets sorts the sets v holds, walking a struct's exported and

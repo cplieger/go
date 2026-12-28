@@ -67,17 +67,24 @@ func ListenerResponder(c *Catalog, apis ...*API) httpserver.ErrorResponder {
 	}
 }
 
-// inheritedWait is the one delay-seconds Retry-After a writer in front set,
-// a rate limiter's time to its next token, so the refusal carries it and
-// not the code's default; 0 for none, several, zero, an HTTP-date or one
-// past time.Duration (RFC 9110 sections 5.5 and 10.2.3).
+// inheritedWait is the one Retry-After a writer in front set, seconds or a
+// date, such as a rate limiter's time to its next token, so the refusal carries
+// it and not the code's default; 0 for none, several, a time that is over, or
+// one past time.Duration (RFC 9110 sections 5.5 and 10.2.3).
 func inheritedWait(h http.Header) time.Duration {
 	vs := h.Values(headerRetryAfter)
 	if len(vs) != 1 {
 		return 0
 	}
-	n, err := strconv.ParseUint(strings.Trim(vs[0], " \t"), 10, 64)
-	if err != nil || n == 0 || n > math.MaxInt64/uint64(time.Second) {
+	return waitIn(strings.Trim(vs[0], " \t"))
+}
+
+func waitIn(s string) time.Duration {
+	if at, err := http.ParseTime(s); err == nil {
+		return max(time.Until(at), 0)
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	if err != nil || n > math.MaxInt64/uint64(time.Second) {
 		return 0
 	}
 	return time.Duration(n) * time.Second

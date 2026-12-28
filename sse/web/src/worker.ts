@@ -8,6 +8,7 @@ import {
   type WorkerToTab,
   isTabMessage,
 } from "./port-protocol.js";
+import type { StreamStateKind } from "./state.js";
 import {
   type Frame,
   type RevalidateContext,
@@ -64,7 +65,8 @@ export interface WorkerHostOptions extends Omit<
   readonly deliver?: (frame: Frame, scope: ReadonlySet<string>) => boolean;
   /**
    * Folded over every frame the stream delivers, in order, into the host's retained frame, which
-   * each attaching tab receives before any later frame (the change feed passes `retainListening`).
+   * a tab that attaches, or answers again after its port expired, receives before any later frame
+   * (the change feed passes `retainListening`).
    * The retained frame is cleared when the connection ends; a throw drops it, is reported with
    * `reportError`, and reconnects the stream.
    */
@@ -89,6 +91,11 @@ export interface WorkerHost {
   close(): void;
 }
 
+interface Heard {
+  readonly state: StreamStateKind;
+  readonly authLost: LifecycleEvent | null;
+}
+
 interface PortEntry {
   readonly port: MessagePort;
   tabId: string | null;
@@ -97,6 +104,8 @@ interface PortEntry {
   lastAckAt: number;
   unacked: number;
   expired: boolean;
+  /** What the tab knew of the stream when its port expired. */
+  heard: Heard;
   /** The tab's scope; null, the default, is everything. */
   scope: readonly string[] | null;
   /** The set `deliver` checks, rebuilt with the scope. */
@@ -160,6 +169,8 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   let retained: Frame | null = null;
   /** The account change whose reset's connection has not opened yet. */
   let pendingChange: string | null = null;
+  /** The record of the 401 that stopped the stream, until the stream starts again. */
+  let authLost: LifecycleEvent | null = null;
 
   const now = (): number => Date.now();
 
@@ -361,10 +372,15 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         if (event.from === "open") {
           retained = null;
         }
+        if (event.from === "stopped") {
+          authLost = null;
+        }
         broadcast({ type: "state", state: stream.state(), scope: true });
         if (event.to === "stopped") {
           failPendingScopes("stopped");
         }
+      } else if (event.kind === "auth_lost") {
+        authLost = event;
       }
       emit(event);
     },
@@ -509,6 +525,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       return;
     }
     entry.expired = true;
+    entry.heard = { state: stream.state().kind, authLost };
     // Its repair reads in full.
     entry.owedRun = false;
     entry.missed = 0;
@@ -522,13 +539,42 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     if (entry.tabId === null) {
       return;
     }
-    entry.expired = false;
-    entry.unacked = 0;
+    // Still expired while its readings are folded, so a change they cause reaches it once, below.
     visibility.attach(entry.tabId, entry.visible);
     online.attach(entry.tabId, entry.online);
+    entry.expired = false;
+    entry.unacked = 0;
     post(entry, { type: "stale" });
+    postPresent(entry);
+    postMissed(entry);
     perPortFull(entry);
     emit({ kind: "port_repaired" });
+  }
+
+  /**
+   * Posts a port what holds now: the host is one thread and the stream fans only to live ports, so
+   * the retained frame reaches the tab before any later one.
+   */
+  function postPresent(entry: PortEntry): void {
+    const state = stream.state();
+    if (retained !== null && draws(entry, retained)) {
+      post(entry, { type: "frame", frame: retained, generation: state.generation });
+      entry.unacked++;
+    }
+    post(entry, { type: "state", state, scope: true });
+  }
+
+  /** The records a page acts on that passed the port while it was expired. */
+  function postMissed(entry: PortEntry): void {
+    const { kind, generation } = stream.state();
+    const { heard } = entry;
+    if (kind !== heard.state) {
+      const event: LifecycleEvent = { kind: "state", from: heard.state, to: kind, generation };
+      post(entry, { type: "lifecycle", event });
+    }
+    if (authLost !== null && authLost !== heard.authLost) {
+      post(entry, { type: "lifecycle", event: authLost });
+    }
   }
 
   /**
@@ -624,15 +670,8 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     } else if (message.hadWorker) {
       perPortFull(entry);
     }
-    const state = stream.state();
-    // The host is one thread and the stream fans only to registered ports, so the retained frame
-    // reaches this tab before any later frame.
-    if (retained !== null) {
-      post(entry, { type: "frame", frame: retained, generation: state.generation });
-      entry.unacked++;
-    }
-    post(entry, { type: "state", state, scope: true });
-    emit({ kind: "tab_attached", replaced, state: state.kind });
+    postPresent(entry);
+    emit({ kind: "tab_attached", replaced, state: stream.state().kind });
   }
 
   function onMessage(entry: PortEntry, message: TabToWorker): void {
@@ -787,6 +826,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         lastAckAt: now(),
         unacked: 0,
         expired: false,
+        heard: { state: "stopped", authLost: null },
         scope: null,
         scopeSet: null,
         pendingScopes: [],

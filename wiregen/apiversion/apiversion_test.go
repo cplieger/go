@@ -41,7 +41,7 @@ const released = `{
     "/api/jobs": {
       "post": {
         "operationId": "jobs.start", "summary": "Words", "tags": ["jobs"],
-        "x-access": {"class": "session"}, "security": [{"session": []}], "x-idempotency": {"window_s": 600}, "x-max-body-bytes": 65536,
+        "x-access": {"class": "session"}, "security": [{"session": []}], "x-idempotency": {"window_s": 600}, "x-resend": {"by": "key"}, "x-max-body-bytes": 65536,
         "x-reasons": {"job_refused": {"listed": ["busy"]}},
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Start"}}}},
         "responses": {
@@ -230,6 +230,9 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		"a call needs a key for repeats":       {change{func(t *testing.T, d object) { delete(post(t, d), "x-idempotency") }, inPost + "the call now needs an Idempotency-Key"}, first, true},
 		"a repeat is known for a shorter time": {change{func(t *testing.T, d object) { at(t, post(t, d), "x-idempotency")["window_s"] = 60 }, inPost + "a repeated write is recognised for a shorter time (60 s, before 600 s)"}, first, false},
 		"a repeat is known for a longer time":  {change{func(t *testing.T, d object) { at(t, post(t, d), "x-idempotency")["window_s"] = 900 }, inPost + "a repeated write is recognised for a longer time"}, second, false},
+		"a save may be sent again no more":     {change{func(t *testing.T, d object) { post(t, d)["x-resend"] = object{"by": "never"} }, inPost + "a client may no longer send the write again by its key"}, first, false},
+		"a save may be sent again now":         {change{func(t *testing.T, d object) { post(t, d)["x-resend"] = object{"by": "never"} }, inPost + "a client may now send the write again by itself, by its key"}, second, true},
+		"another code says that it is gone":    {change{func(t *testing.T, d object) { post(t, d)["x-resend"] = object{"by": "key", "gone": "job_gone"} }, inPost + "a repeat that finds nothing answers job_gone, before none"}, first, false},
 		"a smaller body":                       {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 1024 }, inPost + "the limit x-max-body-bytes of the request's body is now 1024, before 65536"}, first, false},
 		"a larger body":                        {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 99999 }, inPost + "the limit x-max-body-bytes of the request's body is now 99999, before 65536"}, second, false},
 		"the live updates forget a kind":       {change{func(t *testing.T, d object) { delete(get(t, d), "x-changes") }, inGet + `the live updates no longer tell of its kind "jobs"`}, first, false},

@@ -3,19 +3,25 @@ package sqlitestore_test
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"golang.org/x/sys/unix"
 )
 
 var people = []sqlitestore.Step{{SQL: `create table people(id integer primary key autoincrement, mail text not null unique) strict;
@@ -499,5 +505,92 @@ func TestSave_loggerThatClosesTheStore(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the logger waits for the save, and the save for the logger")
+	}
+}
+
+// An image can have a root that takes no file, and no /tmp.
+func TestStore_needsNoOtherFolder(t *testing.T) {
+	c := config(t, file("app", people...))
+	c.Dir = filepath.Join(filepath.Dir(c.Dir), "it's here")
+	s := create(t, c)
+	d := db(t, s, "app")
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "with recursive n(i) as (select 1 union all select i+1 from n where i < 40000) insert into people(mail) select hex(randomblob(60)) from n")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		before := deletedFiles(t)
+		rows, err := tx.QueryContext(ctx, "select mail from people order by mail || ''")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if at := slices.DeleteFunc(deletedFiles(t), func(p string) bool { return slices.Contains(before, p) }); len(at) == 0 || slices.ContainsFunc(at, func(p string) bool { return filepath.Dir(p) != c.Dir }) {
+			t.Errorf("a large sort uses %q, want files in %q", at, c.Dir)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deletedFiles are those this process has open. SQLite's temporary files have no name.
+func deletedFiles(t *testing.T) (all []string) {
+	t.Helper()
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		p, _ := os.Readlink("/proc/self/fd/" + fd.Name())
+		if p, is := strings.CutSuffix(p, " (deleted)"); is {
+			all = append(all, p)
+		}
+	}
+	return all
+}
+
+// A folder can hand rights down to all that is made in it, as homes and shares do.
+func TestStore_filesArePrivate(t *testing.T) {
+	c := config(t, file("app", people...))
+	// Version 2, then kind, rights and id: the owner, one other person, the group, the mask, everybody.
+	rights := []byte{2, 0, 0, 0}
+	for _, e := range [][3]uint32{{1, 7, math.MaxUint32}, {2, 7, 12345}, {4, 7, math.MaxUint32}, {16, 7, math.MaxUint32}, {32, 7, math.MaxUint32}} {
+		rights = binary.LittleEndian.AppendUint16(rights, uint16(e[0]))
+		rights = binary.LittleEndian.AppendUint16(rights, uint16(e[1]))
+		rights = binary.LittleEndian.AppendUint32(rights, e[2])
+	}
+	if err := unix.Setxattr(filepath.Dir(c.Dir), "system.posix_acl_default", rights, 0); err != nil {
+		t.Logf("no rights to hand down on this file system: %v", err)
+	}
+	s := create(t, c)
+	d := db(t, s, "app")
+	if err := add(d, "a"); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(filepath.Dir(c.Dir), "b.db")
+	if err := d.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	private := func(p string, e fs.DirEntry, err error) error {
+		if err != nil || p == filepath.Dir(c.Dir) {
+			return err
+		}
+		st, err := e.Info()
+		if err == nil && st.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s is open to others: %v", e.Name(), st.Mode())
+		}
+		return err
+	}
+	if err := filepath.WalkDir(filepath.Dir(c.Dir), private); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	c.Files[0].Parts[0].Steps = append(slices.Clone(people), sqlitestore.Step{SQL: "create table more(id int) strict"})
+	closed(t, open(t, c)) // and what an update sets aside
+	if err := filepath.WalkDir(filepath.Dir(c.Dir), private); err != nil {
+		t.Fatal(err)
 	}
 }
