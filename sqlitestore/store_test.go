@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -500,4 +502,48 @@ func TestSave_loggerThatClosesTheStore(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the logger waits for the save, and the save for the logger")
 	}
+}
+
+// An image can have a root that takes no file, and no /tmp.
+func TestStore_needsNoOtherFolder(t *testing.T) {
+	c := config(t, file("app", people...))
+	c.Dir = filepath.Join(filepath.Dir(c.Dir), "it's here")
+	s := create(t, c)
+	d := db(t, s, "app")
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "with recursive n(i) as (select 1 union all select i+1 from n where i < 40000) insert into people(mail) select hex(randomblob(60)) from n")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		before := deletedFiles(t)
+		rows, err := tx.QueryContext(ctx, "select mail from people order by mail || ''")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if at := slices.DeleteFunc(deletedFiles(t), func(p string) bool { return slices.Contains(before, p) }); len(at) == 0 || slices.ContainsFunc(at, func(p string) bool { return filepath.Dir(p) != c.Dir }) {
+			t.Errorf("a large sort uses %q, want files in %q", at, c.Dir)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deletedFiles are those this process has open. SQLite's temporary files have no name.
+func deletedFiles(t *testing.T) (all []string) {
+	t.Helper()
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		p, _ := os.Readlink("/proc/self/fd/" + fd.Name())
+		if p, is := strings.CutSuffix(p, " (deleted)"); is {
+			all = append(all, p)
+		}
+	}
+	return all
 }

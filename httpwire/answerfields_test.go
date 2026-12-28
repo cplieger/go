@@ -468,8 +468,8 @@ func answerPaths() map[string]answerPath {
 	keptServe, keptRuns := keyed("users.register", func(kf *keyedFixture) { kf.location, kf.etag = "/api/users/ada", `"u1"` })
 	plainServe, plainRuns := keyed("jobs.quick", nil)
 	refusedServe, refusedRuns := keyed("jobs.quick", func(kf *keyedFixture) {
-		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second}
+		kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			return jobAnswer{}, keepRefusal(ctx, kf.commit, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second})
 		}
 	})
 	keyedRequest := func(target, body string) func(*testing.T) *http.Request {
