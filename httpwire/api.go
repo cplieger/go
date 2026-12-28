@@ -533,6 +533,7 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		}
 	}
 	if ep.Keyed {
+		d.result = b.result
 		a.keyed(aw, r, ep, d, run)
 		return
 	}
@@ -770,7 +771,7 @@ func (a *API) keyRate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p := PrincipalOf(r.Context()); p.kind == ShapeKey {
 			if wait, ok := a.o.keyRate.Take(p.credential); !ok {
-				a.table.Catalog.WriteError(w, r, &Error{Code: CodeRateLimited, Message: "this API key is over its request rate", RetryAfter: max(wait, time.Second)})
+				a.table.Catalog.WriteError(w, r, &Error{Code: CodeRateLimited, Message: "this API key is over its request rate", RetryAfter: max(wait, time.Millisecond)})
 				return
 			}
 		}

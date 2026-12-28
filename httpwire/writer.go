@@ -27,6 +27,7 @@ const (
 	headerETag          = "ETag"
 	headerLocation      = "Location"
 	headerRetryAfter    = "Retry-After"
+	headerChallenge     = "WWW-Authenticate"
 
 	headerTransferEncoding   = "Transfer-Encoding"
 	headerConnection         = "Connection"

@@ -129,6 +129,7 @@ type Binding struct {
 // decoded is a request's parts, a nil part standing for its type's zero
 // value; sent is what the request carried for them.
 type decoded struct {
+	result                       reflect.Type // what the row's handler answers
 	params, query, body, headers any
 	list                         *listCursor
 	upload                       io.Reader

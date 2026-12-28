@@ -451,6 +451,35 @@ func TestAHandlersStoreUnavailableKeepsNoRecord(t *testing.T) {
 	}
 }
 
+// An answer of another type would go out in place of the handler's own.
+func TestKeepAnswerOfAnotherType(t *testing.T) {
+	for name, resp := range map[string]any{"another": struct{ Name string }{"x"}, "a pointer": &jobAnswer{ID: "x"}, "nothing": nil} {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		var said any
+		kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			defer func() { said = recover(); panic(said) }()
+			httpwire.KeepAnswer(ctx, resp, nil)
+			return jobAnswer{ID: "x"}, nil
+		}
+		rec := kf.quickJob(testKey("t"))
+		if text, _ := said.(string); rec.Code < http.StatusInternalServerError || !strings.Contains(text, `in row "jobs.quick", whose handler answers httpwire_test.jobAnswer`) {
+			t.Errorf("%s: %d, and it panicked with %v", name, rec.Code, said)
+		}
+	}
+}
+
+// A kept refusal says the wait it was kept with, however long.
+func TestAKeptWaitIsTheWholeOne(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, keepRefusal(ctx, kf.commit, &httpwire.Error{Code: "queue_full", Message: "full", RetryAfter: 1 << 32 * time.Second})
+	}
+	first, again := kf.quickJob(testKey("w")), kf.quickJob(testKey("w"))
+	if want := "4294967296"; first.Header().Get("Retry-After") != want || again.Header().Get("Retry-After") != want {
+		t.Errorf("Retry-After %q and then %q, want %s", first.Header().Get("Retry-After"), again.Header().Get("Retry-After"), want)
+	}
+}
+
 // A refusal that says when to come back would be wrong if it were kept: who
 // obeys it, with the same key, would get it again for the whole window.
 func TestARefusalThatSaysWhenToComeBackIsNotKept(t *testing.T) {
