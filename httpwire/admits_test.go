@@ -399,6 +399,9 @@ func TestDeriveHoldsAnAdmittedRowToItsAdaptersDoor(t *testing.T) {
 		},
 		"a Keyed row": {doorEdit(func(ep *httpwire.Endpoint) { ep.Keyed = true }), "Keyed is set, which the binder acts on"},
 		"a Held row":  {doorEdit(func(ep *httpwire.Endpoint) { ep.Held = true }), "Held is set, which the binder acts on"},
+		"a Socket row": {doorEdit(func(ep *httpwire.Endpoint) {
+			ep.Kind, ep.Method, ep.Request, ep.Response = httpwire.Socket, http.MethodGet, nil, nil
+		}), "Kind Socket is set, which the binder acts on"},
 		"a Raw row": {doorEdit(func(ep *httpwire.Endpoint) {
 			ep.Kind, ep.Response, ep.ContentTypes = httpwire.Raw, nil, []string{"text/plain"}
 		}), "Kind Raw is set"},

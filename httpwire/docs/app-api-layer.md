@@ -82,7 +82,7 @@ For a write whose effect lands outside the app and whose repeat would create a s
 - a row whose own store commit returned without saying whether it landed MUST answer `outcome_unknown`;
 - any other row MUST record the outcome as unresolved and answer a success whose body names that state and its recovery action, and it MUST NOT answer the `outcome_unknown` code, unless the commit that records that outcome itself returned unknown, which the first bullet covers.
 
-The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8. When a job carries the outside write, the job's record holds the confirmed or unresolved outcome with its recovery action, and the start answers as the [jobs guide][jobs] says.
+The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8. When a job carries the outside write, the job's record holds the confirmed or unresolved outcome with its recovery action, and the start answers as [Jobs over the API][jobs] says.
 
 A resend MUST NOT send that intent again, and a resend of an unresolved flow returns its recorded state and recovery action. Where the write is a person's press that 4.7 covers, a further press under a new intent is refused `action_unresolved`, whose `action_id` names the row that holds that state and its recovery action.
 
@@ -101,7 +101,7 @@ On a `Keyed` row, the replay record MUST be bound to the credential identity the
 
 A new sign-in or a restarted command is a new intent. A client that cannot reproduce the first attempt, with the same credential, key and request, MUST read the outcome before it acts again, never resend under another credential.
 
-A `Keyed` row's kept answer MUST be a receipt or a kept refusal ([security standard rule 3.15][std]). A success answer's receipt is the new item's ids, its status and its revision, never the object's data. A job start's receipt is the job at admission, as the [jobs guide][jobs] defines it. The client reads the object through its read row. A refusal of a resend discloses no kept data and performs no write. A replay skips the handler, so the owner's object check is not repeated for a resend inside the row's window: an app whose object access must end inside the window revokes the credential or its scope. An answer that carries one-time material is marked `ShownOnce` and is never `Keyed` ([security standard rule 3.15][std]), and access's resend class for its row applies (4.6).
+A `Keyed` row's kept answer MUST be a receipt or a kept refusal ([security standard rule 3.15][std]). A success answer's receipt is the new item's ids, its status and its revision, never the object's data. A job start's receipt is the job at admission, as [Jobs over the API][jobs] defines it. The client reads the object through its read row. A refusal of a resend discloses no kept data and performs no write. A replay skips the handler, so the owner's object check is not repeated for a resend inside the row's window: an app whose object access must end inside the window revokes the credential or its scope. An answer that carries one-time material is marked `ShownOnce` and is never `Keyed` ([security standard rule 3.15][std]), and access's resend class for its row applies (4.6).
 
 A record keyed by the row and key alone would hand one caller's result to another caller, or one request's result to a different request. A kept answer holding object data could show a caller data their current rights no longer allow. A receipt shows that credential nothing beyond what it already received for that request.
 
@@ -190,7 +190,7 @@ A write SHOULD be safe to repeat by its shape before any key is added. The shape
 
 - a `PUT` that sets state, with a client-supplied id where the row creates something. It is safe across another write in between only when its overwrite or create precondition allows that result.
 - a save under a revision, which sends `If-Match`. The domain owner MUST compare the complete `Call.IfMatch` with the current tag inside the transaction that applies the edit, and on a mismatch return `stale_version` (412) and change nothing, unless the request repeats the newest change (below).
-- a start that refuses a second start of a running scope with a 409, while the client reads the running job from the job list (the [jobs guide][jobs] owns the start's codes)
+- a start that refuses a second start of a running scope with a 409, while the client reads the running job from the job list ([Jobs over the API][jobs] has the start's codes)
 - a write whose own row claims a unique, lasting state before it acts, such as a flow row moved to `converting`, so that no resend and no restart can send it again. Its row exposes an unresolved outcome as a state with its recovery action (2.3). The state alone proves neither success nor failure.
 
 A shape that holds its own answer needs no key store and no window.
@@ -215,7 +215,7 @@ A row MUST be `Keyed`, taking an `Idempotency-Key`, when a repeat would create a
 
 - an effect outside the app, such as a posted comment, whose intent the row commits together with its answer (2.3), unless its target is a row that records the outcome (the last shape of 4.2)
 - an effect inside the app where the server assigns the new item's id or picks the item, and the duplicate is acted on and is neither removable nor self-voiding, such as a post others read, a reservation that others are refused behind, or claiming the next task
-- a job start whose kind declares it keyed; whether a kind's start is keyed is the kind's, by the effect of a duplicate run ([jobs guide][jobs] 3.4)
+- a job start whose kind declares it keyed; whether a kind's start is keyed is the kind's, by the effect of a duplicate run ([Jobs over the API][jobs])
 
 A server-assigned create whose duplicate the owner can see and remove, that expires unused, or that voids the one before it (a new token replacing the last) SHOULD NOT be keyed. After a lost answer on such a create, the client reads the outcome before it offers the create again. Every other write SHOULD NOT be keyed. A client-supplied id with `PUT` is preferred to a key wherever the client can name the new item.
 
@@ -235,11 +235,11 @@ The person who saved a form cannot know more than the page does. Where the serve
 
 ### 4.5 Read a start's outcome before offering another start
 
-After a start whose answer was lost or ambiguous, the client MUST read the job list, or the domain row that records the outcome, before it offers a new start. The start's refusals and the cooldown after a run are the [jobs guide][jobs]'s (3.2 and 3.7).
+After a start whose answer was lost or ambiguous, the client MUST read the job list, or the domain row that records the outcome, before it offers a new start. The start's refusals and the time after a run stand in [Jobs over the API][jobs].
 
 A start that refuses a running scope is safe to repeat while the job runs. Once it has finished, only a read tells the client whether the first start ran.
 
-- API: none in httpwire. The start rows and their codes are the jobs guide's.
+- API: none in httpwire. The start rows and their codes stand in [Jobs over the API][jobs].
 
 ### 4.6 Keep access's resend classes on its rows
 
@@ -467,8 +467,6 @@ A form left open while another person signs in on that browser would otherwise s
 
 A second API MUST be a second `httpwire.Table` with its own `Prefix` and its own committed document (1.2), built with its own `httpwire.New` and sharing the app's one catalog (3.3 above). A port that serves both APIs mounts each at what it claims, its `Prefix` with the paths under it and its `/.well-known/` rows' paths, and builds its writers' responder with `httpwire.ListenerResponder(catalog, product, second)`. That responder answers each refusal under the `Wire-Version` of the API claiming the request's decoded path once cleaned, else as sent, and a refusal no API claims through `catalog` with no `Wire-Version`. It panics when it is built if two APIs' claims meet, naming the path and the fix: one `Prefix` at or under the other's, an empty `Prefix` beside another API (an empty `Prefix` serves its listener alone), or one `/.well-known/` path. Its wire types live in that contract's own package (section 9). Its version token's major number is the app's own. The token travels in the handshake or in a header the table reads, and MUST NOT be a segment of the URL path. A second table's `Prefix` names what it serves (`/host`, `/admin`), or is empty when its listener serves that API alone. It never holds a version segment such as `/v1`, for the reason 1.3 gives. A second API MAY be served by another role of the same binary, over a connection that role dialled.
 
-httpwire has no upgrade binding, so no table serves an upgrade.
-
 A path segment would put two versions of one resource at two URLs, which breaks every link and stored URL at each major change.
 
 - Rests on: [Zalando rules 113][z113] and [115][z115], no URL versioning. Google's [AIP-185][aip185] puts the major version in the path; this guide does not, because a second table's version travels in its handshake or header.
@@ -476,7 +474,7 @@ A path segment would put two versions of one resource at two URLs, which breaks 
 
 ## 12. Held requests
 
-An app with `Held` rows, such as long polls, MUST pass `httpwire.WithHold` a hold that caps held requests per credential and in total, and refuses over the cap with `held_limit` (429). An app with `Stream` rows MUST cap open streams per credential and in total. The guard counts open streams and refuses past the cap with an app code of its own, flagged `PreLookup` and `NoEffect` and listed in its `Codes`. httpwire counts no held requests and no streams itself. How held requests, and upgraded connections the app serves outside its tables, end at shutdown is the app's composition root's, outside this guide.
+An app with `Held` rows, such as long polls, or `Socket` rows MUST cap what is held per credential: by a guard that counts (`httpwire.HoldGuard`), or by `httpwire.WithHold`, which can cap it in total as well. An app with `Stream` rows MUST cap open streams per credential in its guard. Past the cap each refuses with `held_limit` (429). httpwire counts none itself. `API.Shutdown` ends the sockets when the app stops. How held requests and streams end then is the app's composition root's, outside this guide.
 
 Each held request and each open stream keeps a connection and a goroutine open, so one credential with no cap could take them all.
 
@@ -548,14 +546,14 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - The CLI is hand-written and decodes errors with `DecodeEnvelope` (10.1).
 - A Go client that writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and stops sending again when the time of the operation's `x-resend` is over.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, on a table whose `ClientVersion` is set the CLI and other clients the app ships send their version in `Client-Version`, and an app with clients it does not ship never requires that header (10.3).
-- A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included, and no table serves an upgrade (11).
-- An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
+- A second API is a second table with its own document, its `Prefix` names what it serves (`/host`, `/admin`) or is empty when its listener serves it alone, its version is never a path segment, a fixed `/v1` included (11).
+- An app with `Held`, `Stream` or `Socket` rows caps what is held per credential, in its guard or through `WithHold`, and refuses with `held_limit` (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
 - The tests run `Contract` on each table, `Sentinels` in each owner package, and `Resend` for each row whose `x-resend` is `tag` or `key` (13.3).
 
 [std]: https://github.com/cplieger/access/blob/446302f/docs/app-security-standard.md
-[jobs]: https://github.com/cplieger/go/blob/9294599ace7b3d4a31fa16965bb8488beff91dd8/scheduler/docs/app-jobs.md
+[jobs]: jobs.md
 [store]: https://github.com/cplieger/bolttable/blob/dev/docs/app-store.md
 [upstreams]: https://github.com/cplieger/go/blob/dev/callgate/docs/app-upstreams.md
 [torznab]: https://torznab.github.io/spec-1.3-draft/torznab/Specification-v1.3.html

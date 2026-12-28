@@ -50,6 +50,7 @@ export const WIRE_CODES = [
   "unsupported_media_type",
   "upgrade_required",
   "upload_over_cap",
+  "websocket_required",
   "wire_mismatch",
 ] as const;
 Object.freeze(WIRE_CODES);

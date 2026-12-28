@@ -23,7 +23,7 @@ import (
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
-// Case is one request Contract serves. A case naming no row, a Stream row,
+// Case is one request Contract serves. A case naming no row, a Stream or Socket row,
 // or a request the API routes to another row fails.
 type Case struct {
 	// Request is built by the test, carrying its own principal.
@@ -155,6 +155,9 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 		return nil, nil, false
 	case ep.Kind == httpwire.Stream:
 		c.t.Errorf("httpwiretest: row %q is a Stream row, whose answer Contract cannot read", cs.Row)
+		return nil, nil, false
+	case ep.Kind == httpwire.Socket:
+		c.t.Errorf("httpwiretest: row %q is a Socket row, which Contract cannot open: give a case for its check, %s.check", cs.Row, cs.Row)
 		return nil, nil, false
 	}
 	if !c.reaches(ep, cs.Request) {
@@ -546,7 +549,8 @@ func (c *checker) sameAdmission(ep *httpwire.Endpoint, ra, rb *http.Request) boo
 func admitted(g httpwire.Guard, ep *httpwire.Endpoint, r *http.Request) (httpwire.Principal, bool) {
 	c := r.Clone(r.Context())
 	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
-	v, ok := wirelink.Admitted(g.Admit(c, ep.Name, ep.Access, ep.Held || ep.Kind == httpwire.Stream))
+	row, holds := wirelink.Heard(ep)
+	v, ok := wirelink.Admitted(g.Admit(c, row, ep.Access, holds))
 	p, _ := v.(httpwire.Principal)
 	return p, ok
 }

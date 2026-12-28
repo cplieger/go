@@ -104,9 +104,10 @@ const (
 	bindRaw
 	bindStream
 	bindHandler
+	bindSocket
 )
 
-var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", bindStream: "BindStream", bindHandler: "BindHandler"}
+var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", bindStream: "BindStream", bindHandler: "BindHandler", bindSocket: "BindSocket"}
 
 // Binding pairs a row, by name, with its handler. New checks it against
 // the row.
@@ -115,7 +116,10 @@ type Binding struct {
 	// produce writes a Raw, Redirect or Stream row's answer.
 	produce func(http.ResponseWriter, *http.Request, *decoded) error
 	// run's status zero is the row's primary one.
-	run        func(context.Context, *decoded) (reply, error)
+	run func(context.Context, *decoded) (reply, error)
+	// may decides whether a Socket row's connection opens, and take opens it.
+	may        func(context.Context, *decoded) error
+	take       func(http.ResponseWriter, *http.Request, *decoded)
 	name       string
 	kind       bindKind
 	nilHandler bool
@@ -205,6 +209,7 @@ func stubBinding(ep *Endpoint) Binding {
 		name: ep.Name, kind: kindBinding(ep.Kind), stub: true,
 		run:     func(context.Context, *decoded) (reply, error) { return reply{}, errStub },
 		produce: func(http.ResponseWriter, *http.Request, *decoded) error { panic(errStub) },
+		may:     func(context.Context, *decoded) error { return errStub },
 	}
 }
 
@@ -257,6 +262,8 @@ func kindBinding(k Kind) bindKind {
 		return bindRaw
 	case Stream:
 		return bindStream
+	case Socket:
+		return bindSocket
 	case JSON:
 		return bindJSON
 	}

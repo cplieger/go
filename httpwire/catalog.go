@@ -78,7 +78,8 @@ const (
 	// requires, or one sending no Client-Version where the floor requires
 	// it.
 	CodeUpgradeRequired errcode.Code = "upgrade_required"
-	// CodeHeldLimit answers a Held row past its hold's cap.
+	// CodeHeldLimit answers a row that is held, a Held, Stream or Socket one,
+	// past the cap of the hold or of the guard.
 	CodeHeldLimit errcode.Code = "held_limit"
 	// CodePersonRequired answers an API key on an action only a signed-in
 	// session may take.
@@ -97,6 +98,9 @@ const (
 	// CodeSealingKeyUnavailable answers a row that seals while the sealing
 	// key has not loaded.
 	CodeSealingKeyUnavailable errcode.Code = "sealing_key_unavailable"
+	// CodeWebsocketRequired answers a request to a Socket row that asks for no
+	// WebSocket.
+	CodeWebsocketRequired errcode.Code = "websocket_required"
 	// CodeHTTP11Required answers a Raw row reached over a protocol that
 	// cannot carry its answer.
 	CodeHTTP11Required errcode.Code = "http11_required"
@@ -195,6 +199,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 	CodeStoreDamaged:                 {Status: http.StatusServiceUnavailable, Remediation: "The server cannot read its data. Restore a backup, then send the request again.", NoEffect: true},
 	CodeAccountsUnavailable:          {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	CodeSealingKeyUnavailable:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
+	CodeWebsocketRequired:            {Status: http.StatusUpgradeRequired, Remediation: "Open a WebSocket at this address, over HTTP/1.1.", NoEffect: true},
 	CodeHTTP11Required:               {Status: http.StatusUpgradeRequired, Remediation: "Retry over HTTP/1.1 or HTTP/2.", NoEffect: true},
 	CodeOutcomeUnknown:               {Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."},
 	CodeIdempotencyCredentialChanged: {Status: http.StatusConflict, Remediation: "This key's request was made under an earlier sign-in and was answered there. Check whether the action happened before doing it again.", NoEffect: true},
@@ -213,7 +218,7 @@ var libraryCodes = map[errcode.Code]errcode.Spec{
 var preLookupCodes = []errcode.Code{
 	CodeUpgradeRequired, CodeAccountMismatch, CodeWireMismatch, CodeAccountsUnavailable, CodeHeldLimit, CodePersonRequired,
 	CodeUnsupportedMediaType, CodeCursorInvalid, CodeIfMatchRequired, CodeIfMatchInvalid, CodeIdempotencyKeyInvalid, CodeIdempotencyKeyRequired, CodeIdempotencyKeyUnsupported,
-	CodeBadBody, CodeBodyTooLarge, CodeInternalNotRun, CodeIdempotencyStoreFull, CodeSealingKeyUnavailable, CodeHTTP11Required,
+	CodeBadBody, CodeBodyTooLarge, CodeInternalNotRun, CodeIdempotencyStoreFull, CodeSealingKeyUnavailable, CodeHTTP11Required, CodeWebsocketRequired,
 }
 
 // libraryDelays are the default waits of the built-in retryable 503s and

@@ -313,7 +313,7 @@ func returns(err error) func(context.CancelFunc) func(context.Context) error {
 	}
 }
 
-func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
+func TestHeldLimitOnlyOnRowsThatHold(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.Endpoints = append(tb.Endpoints, heldWrite())
 	got, err := httpwire.Derive(described(tb), guardCodes)
@@ -321,7 +321,7 @@ func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]bool{
-		"events.wait": true, "events.nudge": true, "live.stream": false, "jobs.start": false, "jobs.list": false,
+		"events.wait": true, "events.nudge": true, "live.stream": true, "jobs.start": false, "jobs.list": false,
 	} {
 		if has := slices.Contains(row(got, name).Errors, "held_limit"); has != want {
 			t.Errorf("%s publishes held_limit %v, want %v", name, has, want)

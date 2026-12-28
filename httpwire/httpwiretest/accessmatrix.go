@@ -82,6 +82,10 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 	sg, _ := guard.(httpwire.ShapeGuard)
 	mg := markGuard{Guard: guard, shape: sg, m: m}
 	marked := markedGuard(guard, mg)
+	if _, ok := guard.(httpwire.HoldGuard); ok {
+		// markedGuard does not pass that word on.
+		opts = append([]httpwire.Option{httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil })}, opts...)
+	}
 	api, err := httpwire.New(stubAdapters(table), bs, append(slices.Clone(opts), httpwire.WithGuard(marked))...)
 	if err != nil {
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
@@ -271,31 +275,43 @@ func (m *matrix) request(ep *httpwire.Endpoint, c Credential) *http.Request {
 	// The mark goes on the request Apply answered, which may carry its own
 	// context.
 	r = r.WithContext(httpserver.WithTestAuthorityCovering(r.Context(), "example.com", m.table.CredentialNames()))
+	if ep.Kind == httpwire.Socket {
+		r.Header.Set("Connection", "Upgrade")
+		r.Header.Set("Upgrade", "websocket")
+		r.Header.Set("Sec-WebSocket-Version", "13")
+		r.Header.Set("Sec-WebSocket-Key", "sentinelsentinelsentiA==") // 16 bytes, as RFC 6455 section 4.1 wants
+	}
 	m.accountExpect(ep, c, r)
 	return r
 }
 
-// accountExpect sets the Account-Expect a client sends with a session's
-// write: the account its screen was built for.
+// accountExpect names the account a client's screen was built for, as it
+// does on a session's write, socket and check.
 func (m *matrix) accountExpect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
-	write := ep.Method != http.MethodGet
-	if !write || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || field.Given(r.Header, "Account-Expect") {
+	socket := ep.Kind == httpwire.Socket
+	bound := ep.Method != http.MethodGet || socket || ep.Checks != ""
+	if !bound || c.Kind != Session && c.Kind != SessionStepUp && c.Kind != SessionRecent || field.Given(r.Header, "Account-Expect") {
 		return
 	}
 	if p, ok := admitted(m.guard, ep, r); ok && p.Kind() == httpwire.ShapeSession {
 		// A blank value under any spelling is no value: the default
 		// replaces every one.
 		field.Delete(r.Header, "Account-Expect")
+		if socket {
+			r.URL.RawQuery = httpwire.AccountParam + "=" + p.Hint()
+			return
+		}
 		r.Header.Set("Account-Expect", strconv.Quote(p.Hint()))
 	}
 }
 
 func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *httptest.ResponseRecorder) {
 	m.t.Helper()
+	heard, _ := wirelink.Heard(ep)
 	switch {
 	case m.ran == nil && rec.Code >= http.StatusBadRequest:
 		m.t.Errorf("%s answered %d %s, want the row to run", at, rec.Code, answerCode(rec))
-	case m.ran == nil || m.ran.row != ep.Name:
+	case m.ran == nil || m.ran.row != heard:
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
 	case answerCode(rec) == httpwire.CodeInternalNotRun:
 		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted: a principal or scheme the row does not admit, or a code off Guard.Codes", at)

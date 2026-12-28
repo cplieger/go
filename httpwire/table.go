@@ -114,7 +114,8 @@ type Endpoint struct {
 	// form. Derive makes it, BindCheck binds it, and both handlers run one
 	// rule by FindingsOf.
 	Check bool
-	// Checks is, on a row that Derive made for a Check, the row it is of.
+	// Checks is, on a row that Derive made for a Check or a Socket row, the row
+	// it is of.
 	Checks string
 	// Warns are the codes the rule warns with on a row with a Check.
 	Warns []errcode.Code
@@ -226,6 +227,12 @@ const (
 	// Redirect answers a 3xx whose Location the handler builds from server
 	// values only.
 	Redirect
+	// Socket is a GET that opens a WebSocket, which a library of the app's
+	// serves (BindSocket). It is held and ends with the credential, as a Stream
+	// does, takes no Headers, since a browser sends none of a page's, and is no
+	// sign of life of its session (Access.Passive). Derive makes a second row
+	// for it, <Name>.check, which says why it does not open.
+	Socket
 )
 
 // Table is an app's API: its rows, owners and feed kinds.

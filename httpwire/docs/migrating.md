@@ -2,6 +2,20 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A WebSocket is a row of the table
+
+A row of the new kind `Socket` opens a WebSocket behind every check that other rows have ([Two-way connections](binder.md#two-way-connections)). A connection you open outside your table can move in.
+
+### Source
+
+1. This release needs httpserver v3.0.0-dev.83, whose gates check where a WebSocket comes from.
+2. A guard that counts held requests and streams for each session or key implements `HoldGuard` and refuses with `held_limit` in `Admit`. Do not name it in `Codes`. A `Held` row then needs no `WithHold`. A guard that refused with a code of its own there can drop it.
+3. A switch over `Kind` gets `Socket`. `Admit` hears `holds` for it and for its check, which asks under the socket's name.
+
+### Wire
+
+Each `Stream` row publishes `held_limit`, and `websocket_required` (426) is a new code of httpwire's. Regenerate the document and the generated client.
+
 ## A secret in a request has a type of its own
 
 Nothing changes for an API that does not use it. Give a password or a key in a `Request` the type `httpwire.Secret` ([A secret in a request](binder.md#a-secret-in-a-request)): the handler then holds it as a `masked.Secret`, and `Derive` refuses it in an answer. The JSON a client sends stays the same.
@@ -518,7 +532,7 @@ Decided by vote 13412, amended by vote 14367.
 ### Source
 
 1. An app with its own guard adds `Refused(r *http.Request, row string, e *httpwire.Error)`, making it an `httpwire.RefusalAuditor`, and records each refusal there as it records its `Admit` and `Person` refusals. The binder hands it each 403 refusal the catalog writes after admission and the answer sends, that neither its `Admit` nor its `Person` returned (not a 403 a producer writes itself, nor a kept answer a resend replays), as [Refusals the guard did not decide](binder.md#refusals-the-guard-did-not-decide) lists, once, just before the answer is sent; `r` holds only the method, the socket peer's address (`RemoteAddr`) and the handler's context, with `PrincipalOf(r.Context())` the admitted principal. Record the code, the row and the principal, never the refusal's message, field paths or `Upstream` as written. An app on access/fleet's guard has nothing to wire once it takes the access release whose guard implements it.
-2. Drop any security-log call an app put in a binding or predicate for the same refusal, such as jobhttp's admin test, or the refusal is recorded twice.
+2. Drop any security-log call an app put in a binding or predicate for the same refusal, such as an admin test, or the refusal is recorded twice.
 
 ### Testing
 
