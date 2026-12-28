@@ -646,15 +646,30 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 		d.headers = v
 	}
 	if ep.Request != nil {
-		v, e := a.decodeBody(r.Context(), d.jsonBody, ep)
-		if e != nil {
+		if e := a.typedBody(r, ep, d); e != nil {
 			return e
 		}
-		d.body = v
 	}
 	if ep.List {
 		return a.openPage(r, ep, d)
 	}
+	return nil
+}
+
+// typedBody reads d's body into ep's Request. A check answers what is wrong
+// with a form that nobody has finished, so there a field with a fault stays
+// empty and the scope holds what is wrong with it.
+func (a *API) typedBody(r *http.Request, ep *Endpoint, d *decoded) *Error {
+	v, e := a.decodeBody(r.Context(), d.jsonBody, ep)
+	if s := scopeOf(r.Context()); e != nil && ep.Checks != "" && s != nil {
+		if rest, faults, ok := withoutFaults(ep.Request, d.jsonBody); ok {
+			v, s.faults, e = rest, faults, nil
+		}
+	}
+	if e != nil {
+		return e
+	}
+	d.body = v
 	return nil
 }
 

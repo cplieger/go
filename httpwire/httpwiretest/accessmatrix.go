@@ -78,11 +78,7 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 		}
 	}
 	m := &matrix{t: t, want: expect}
-	bs := make([]httpwire.Binding, 0, len(table.Endpoints))
-	for i := range table.Endpoints {
-		b, _ := wirelink.Stub(&table.Endpoints[i]).(httpwire.Binding)
-		bs = append(bs, b)
-	}
+	bs := stubs(table.Endpoints)
 	sg, _ := guard.(httpwire.ShapeGuard)
 	mg := markGuard{Guard: guard, shape: sg, m: m}
 	marked := markedGuard(guard, mg)
@@ -103,6 +99,21 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 	}
 }
 
+// stubs binds each of rows, and the check of each that has one, to a handler
+// that answers internal_error.
+func stubs(rows []httpwire.Endpoint) []httpwire.Binding {
+	var bs []httpwire.Binding
+	for i := range rows {
+		b, _ := wirelink.Stub(&rows[i]).(httpwire.Binding)
+		bs = append(bs, b)
+		if rows[i].Check {
+			b, _ = wirelink.Stub(&httpwire.Endpoint{Name: rows[i].Name + ".check"}).(httpwire.Binding)
+			bs = append(bs, b)
+		}
+	}
+	return bs
+}
+
 // stubAdapters is a shallow copy of table whose adapters are copies binding
 // each of their rows to a stub, so the caller's table and adapters are
 // never written.
@@ -115,13 +126,11 @@ func stubAdapters(table *httpwire.Table) *httpwire.Table {
 			continue
 		}
 		a := *u.Adapter
-		a.Bindings = make([]httpwire.Binding, 0, len(a.Endpoints))
-		for j := range a.Endpoints {
-			b, _ := wirelink.Stub(&a.Endpoints[j]).(httpwire.Binding)
-			if u.Admits {
-				b = httpwire.BindHandler(a.Endpoints[j].Name, http.NotFoundHandler())
+		a.Bindings = stubs(a.Endpoints)
+		if u.Admits {
+			for j := range a.Endpoints {
+				a.Bindings[j] = httpwire.BindHandler(a.Endpoints[j].Name, http.NotFoundHandler())
 			}
-			a.Bindings = append(a.Bindings, b)
 		}
 		u.Adapter = &a
 	}

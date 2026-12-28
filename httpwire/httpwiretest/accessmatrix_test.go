@@ -304,6 +304,22 @@ func TestAccessMatrixPassesAGuardThatFollowsAccess(t *testing.T) {
 	}
 }
 
+// The check that Derive makes for a save is a row like any other, but for the
+// fresh sign-in that the save alone asks for.
+func TestAccessMatrixServesTheCheckOfASave(t *testing.T) {
+	tb := matrixTable(t)
+	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "me.edit" })
+	tb.Endpoints[i].Check, tb.Endpoints[i].Request = true, reflect.TypeFor[permitBody]()
+	g := newMatrixGuard()
+	g.want["me.edit.check"] = g.want["me.get"]
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), g, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
+	})
+	if len(r.failures) != 0 {
+		t.Errorf("AccessMatrix failed a table with a check: %q", r.failures)
+	}
+}
+
 // The rows of an adapter that admits them itself never ask the guard, so the
 // matrix leaves them out and still serves the table's other rows.
 func TestAccessMatrixLeavesOutTheRowsAnAdapterAdmits(t *testing.T) {

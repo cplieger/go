@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/sealed/v2"
 )
@@ -154,6 +155,7 @@ type scope struct {
 	scheme    string   // the Scheme the guard admitted p by, "" on a Public row
 	sent      *decoded // the request, on a row whose Attempt is asked for
 	built     APIVersion
+	faults    []errcode.Field // what the types refused of a check's body
 	public    bool
 }
 
