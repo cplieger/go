@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -424,6 +425,54 @@ func TestACheckNeverHidesAFault(t *testing.T) {
 		if codeOf(t, rec) != "invalid_body" {
 			t.Errorf("%s: %d %s, want invalid_body", at, rec.Code, rec.Body)
 		}
+	}
+}
+
+// A finding of one entry of a map was there before when that entry has not
+// changed, whatever else in the map has.
+func TestAFindingOfAMapEntryRestsOnThatEntry(t *testing.T) {
+	type sites struct {
+		Sites  map[label]site  `json:"sites"`
+		Labels map[label]label `json:"labels"`
+	}
+	stored := sites{
+		Sites:  map[label]site{"a": {Address: "http:a", Port: 1}, "b": {Address: "b", Port: 1}, "x].y[z": {Address: "http:x", Port: 1}},
+		Labels: map[label]label{"a": "old", "a].b[c": "old"},
+	}
+	for name, tc := range map[string]struct {
+		edit   func(*sites)
+		field  string
+		stands bool
+	}{
+		"another entry":                      {func(s *sites) { s.Sites["b"] = site{Address: "c", Port: 1} }, "sites[a].address", false},
+		"a new entry":                        {func(s *sites) { s.Sites["c"] = site{Address: "c", Port: 1} }, "sites[a].address", false},
+		"another field of the entry":         {func(s *sites) { s.Sites["a"] = site{Address: "http:a", Port: 2} }, "sites[a].address", false},
+		"that field of the entry":            {func(s *sites) { s.Sites["a"] = site{Address: "http:c", Port: 1} }, "sites[a].address", true},
+		"the entry goes":                     {func(s *sites) { delete(s.Sites, "a") }, "sites[a]", true},
+		"a key that a path cannot name":      {func(s *sites) { s.Sites["x].y[z"] = site{Address: "http:q", Port: 1} }, "sites[x].y[z].address", true},
+		"a key that a path reads as another": {func(s *sites) { s.Labels["a].b[c"] = "new" }, "labels[a].b[c]", true},
+		"nothing of a key that is no path":   {func(*sites) {}, "labels[a].b[c]", false},
+	} {
+		sent := sites{Sites: maps.Clone(stored.Sites), Labels: maps.Clone(stored.Labels)}
+		tc.edit(&sent)
+		f := httpwire.FindingsOf(t.Context(), &stored, sent, func(f *httpwire.Findings, _ sites) { f.Refuse(tc.field, "unknown", tc.field) })
+		if got := f.Refusal() != nil; got != tc.stands {
+			t.Errorf("%s: the finding stands: %v (%v), want %v", name, got, f.Refusal(), tc.stands)
+		}
+	}
+}
+
+func TestFieldsRefusedOfAValueFromElsewhere(t *testing.T) {
+	bad, err := httpwire.FieldsRefused(machine{Name: "a", Host: "b", Memory: 99, Sites: []site{{Address: "c"}}})
+	got := map[string]errcode.Code{}
+	for _, f := range bad {
+		got[f.Path] = f.Code
+	}
+	if want := map[string]errcode.Code{"memory": "range", "sites[0].port": "range"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("FieldsRefused = %v, %v, want %v", got, err, want)
+	}
+	if bad, err := httpwire.FieldsRefused(machine{Name: "a", Host: "b", Memory: 9}); err != nil || bad != nil {
+		t.Errorf("FieldsRefused of a good value = %v, %v", bad, err)
 	}
 }
 

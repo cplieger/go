@@ -325,8 +325,6 @@ func (f *Findings) finding(code errcode.Code, field string, restsOn []string) (o
 			return of, p, false
 		case i == 0:
 			of.at, p = at, to
-		default:
-			of.restOn[i-1] = at
 		}
 	}
 	return of, p, true
@@ -384,18 +382,63 @@ func within(at, outer string) bool {
 	return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
 }
 
-// before reports whether nothing of rests on has changed. A list or a map
-// counts as one value, so what rests on an entry rests on all of them.
+// before reports whether nothing of rests on has changed.
 func (f *Findings) before(of finding) bool {
-	return !f.isNew && len(of.restOn) > 0 && !slices.ContainsFunc(of.restOn, func(at string) bool {
-		steps := stepsOf(at)
-		if i := slices.IndexFunc(steps, func(s step) bool { return s.entry }); i >= 0 {
-			steps = steps[:i]
+	return !f.isNew && len(of.restOn) > 0 && !slices.ContainsFunc(of.restOn, func(at string) bool { return !f.unchanged(at) })
+}
+
+// unchanged reports whether the field at path is as it is stored. A list counts
+// as one value, since its entries have no name of their own, and so does a
+// value of any form. An entry of a map is looked at by itself.
+func (f *Findings) unchanged(path string) bool {
+	steps := stepsOf(path)
+	first := slices.IndexFunc(steps, func(s step) bool { return s.entry })
+	if first < 0 {
+		at, _, _ := f.named(path)
+		steps, first = stepsOf(at), len(stepsOf(at))
+	}
+	was, had := valueAt(f.stored, steps[:first])
+	is, has := valueAt(f.sent, steps[:first])
+	if f.mapEntry(steps, first) {
+		x, there := valueAt(was, steps[first:])
+		y, too := valueAt(is, steps[first:])
+		if there || too {
+			return there == too && reflect.DeepEqual(x, y)
 		}
-		was, had := valueAt(f.stored, steps)
-		is, has := valueAt(f.sent, steps)
-		return had != has || !reflect.DeepEqual(was, is)
-	})
+	}
+	return had == has && reflect.DeepEqual(was, is)
+}
+
+// mapEntry reports whether steps lead at first into an entry of a map, and from
+// there to a field that its type has. A key can hold what a path reads as
+// further steps, and those lead nowhere.
+func (f *Findings) mapEntry(steps []step, first int) bool {
+	if first == len(steps) {
+		return false
+	}
+	of, ok := placeIn(f.types[0], f.sent, steps[:first])
+	if !ok || of.depth != first {
+		return false
+	}
+	t, _ := through(of.t, jsonshape.SideWrite)
+	if t.Kind() != reflect.Map {
+		return false
+	}
+	rest := steps[first+1:]
+	in, ok := placeIn(t.Elem(), nil, rest)
+	return ok && in.depth == len(rest) && !slices.ContainsFunc(rest, func(s step) bool { return s.entry })
+}
+
+// FieldsRefused is the fields of v for which a request with v as its body would
+// be refused by v's types, nil for none: for a value that came to the app by
+// another way, such as a file.
+func FieldsRefused(v any) (errcode.FieldErrors, error) {
+	b, err := jsonv2.Marshal(v, comparedAs)
+	if err != nil {
+		return nil, err
+	}
+	_, refused := decodeAs(reflect.TypeOf(v), b, jsonshape.SideRead)
+	return writable(refused), nil
 }
 
 var errRule = errors.New("httpwire: a rule of the app made a mistake, as logged before this")
