@@ -93,7 +93,7 @@ func (s *knownSecrets) clean(text string, from, to int, policy func(rune) rune) 
 func (s *knownSecrets) write(text string, gone []bool, policy func(rune) rune) (out string, marks []bool) {
 	var b strings.Builder
 	b.Grow(len(text))
-	marks = make([]bool, 0, len(text)+len(s.mark))
+	marks = make([]bool, 0, len(text))
 	add := func(part string, mark bool) {
 		b.WriteString(part)
 		for range len(part) {

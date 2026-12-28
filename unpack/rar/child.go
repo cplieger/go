@@ -58,12 +58,9 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 	w := bufio.NewWriterSize(out, 64<<10)
 	tw := tar.NewWriter(w)
 	for i := 0; ; i++ {
-		h, err := r.Next()
+		h, err := next(r, i)
 		if err == io.EOF { //nolint:errorlint // source and rardecode answer the sentinel itself for a clean end
 			break
-		}
-		if i == 0 && err == rardecode.ErrInvalidFileBlock { //nolint:errorlint // rardecode answers the sentinel itself
-			return rardecode.ErrBadVolumeNumber // the first file began in another part, which only RAR 5 numbers
 		}
 		if err != nil {
 			return err
@@ -74,8 +71,20 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 		if err := entry(tw, r, h, c.Only == seal.List); err != nil {
 			return err
 		}
+		if i == c.Only {
+			break // what stands behind it cannot take its time or spoil it
+		}
 	}
 	return errors.Join(tw.Close(), w.Flush())
+}
+
+// next is entry i, the one after those that were read.
+func next(r *rardecode.Reader, i int) (*rardecode.FileHeader, error) {
+	h, err := r.Next()
+	if i == 0 && err == rardecode.ErrInvalidFileBlock { //nolint:errorlint // rardecode answers the sentinel itself
+		return nil, rardecode.ErrBadVolumeNumber // the first file began in another part, which only RAR 5 numbers
+	}
+	return h, err
 }
 
 var errSize = errors.New("rar: a size cannot be")

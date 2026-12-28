@@ -93,11 +93,14 @@ func (d *decoded) Close() error {
 
 // refusal is err, which a decoder returned, as the call reports it.
 func (b *budget) refusal(err error) error {
-	if b.ctxErr() != nil {
-		return b.project(err)
+	if b.ctxErr() != nil || b.in.failed.Load() {
+		return b.project(err) // what the decoder says of an input that broke off is not about the input
 	}
-	if u, ok := err.(seal.StartError); ok { //nolint:errorlint // the value itself, by contract
-		return &failure{why: "the program could not be started", errno: u.Errno, sentinel: ErrProgram}
+	if p, ok := err.(seal.ProgramError); ok { //nolint:errorlint // the value itself, by contract
+		if p.Ended {
+			return &failure{why: "the program was ended from outside", sentinel: ErrProgram}
+		}
+		return &failure{why: "the program could not be started", errno: p.Errno, sentinel: ErrProgram}
 	}
 	switch err { //nolint:errorlint // the sentinels themselves, by contract
 	case seal.ErrDict:
@@ -106,6 +109,8 @@ func (b *budget) refusal(err error) error {
 		return refuse(0, "the archive is encrypted")
 	case seal.ErrVolumes:
 		return refuse(0, "the archive goes on in another file")
+	case seal.ErrTime:
+		return refuse(0, "the archive takes too much time")
 	case seal.ErrNoChild:
 		return &failure{why: "rar.Child is not called at the start of main", sentinel: ErrProgram}
 	}

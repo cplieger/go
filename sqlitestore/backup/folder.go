@@ -52,8 +52,8 @@ func (b *Backups) marked(dir, word string) error {
 // that is gone now. The folder comes from a person on the server, never from a
 // request.
 func (b *Backups) From(dir string) *Backups {
-	o := &Backups{c: b.c, turn: make(chan struct{}, 1), born: b.born, files: map[string]FileState{}, from: true}
-	o.c.Dir = dir
+	o := backupsOf(b.c, b.born)
+	o.c.Dir, o.from = dir, true
 	return o
 }
 
@@ -260,11 +260,37 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	if err != nil || r.App != b.c.App {
 		return Backup{}, errors.Join(ErrNotOurs, err)
 	}
+	x := b.described(&r)
+	x.Name, x.File, x.Store, x.Bytes = name, a.File, a.Store, st.Size()
+	x.OthersCanChange, x.Fits = othersCanChange(dir, st), fit(a.Fits)
+	return x, nil
+}
+
+// described is what a backup says of itself.
+func (b *Backups) described(r *record) Backup {
 	return Backup{
-		Name: name, File: a.File, Store: a.Store, Made: r.Run, Since: r.Since, Took: r.Took, Bytes: st.Size(), Why: r.Why, Who: r.Who,
-		Version: r.Version, KeyID: r.KeyID, OtherKey: b.c.KeyID != nil && r.KeyID != b.c.KeyID(), OthersCanChange: othersCanChange(dir, st),
-		Without: r.Without, Rows: r.Rows, Fits: fit(a.Fits), digest: r.Digest,
-	}, nil
+		Made: r.Run, Since: r.Since, Took: r.Took, Why: r.Why, Who: r.Who, Version: r.Version, KeyID: r.KeyID,
+		OtherKey: b.c.KeyID != nil && r.KeyID != b.c.KeyID(), Without: r.Without, Rows: r.Rows, digest: r.Digest,
+	}
+}
+
+// Source returns the backup that a file of the store was restored from, and when that
+// was, also by the command on the server. ok is false for a file that was not restored,
+// or not from a backup of this package. It has what the backup says of itself, so not
+// its name, which a person can have changed.
+func (b *Backups) Source(ctx context.Context, file string) (from Backup, at time.Time, ok bool, err error) {
+	db, err := b.db(file)
+	if err != nil {
+		return from, at, false, err
+	}
+	text, at, err := db.From(ctx)
+	var r record
+	if err != nil || json.Unmarshal([]byte(text), &r) != nil || r.App != b.c.App {
+		return from, time.Time{}, false, err
+	}
+	from = b.described(&r)
+	from.File = file
+	return from, at, true, nil
 }
 
 // named says whether a file has the name of a backup of this app, and of when.

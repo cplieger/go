@@ -63,7 +63,12 @@ After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` 
 
 SQLite uses the room of deleted rows again for new ones. A file that will stay smaller gives it back to the disk with `DB.Rewrite`, and the nightly run of the package `backup` does that for you when it is worth it, see [Nightly backups](nightly-backups.md).
 
-The text of deleted rows is written over in the file. Three places can hold it longer: the log, until later saves have filled it again; the index of a search table; and the files that a change has replaced, until the first start or change after 30 days. A few remains can stay in the file itself.
+The text of deleted rows is written over in the file. These places can hold it longer:
+
+- the log, until later saves have filled it again
+- the index of a search table
+- the files that a change has replaced, until the first start or change after 30 days
+- the file itself, for a few remains
 
 When something has to be gone for certain, call `DB.Rewrite`, while your app runs. It writes the file anew and empties its log. Afterwards nothing that was deleted before is left in either, nor in the index of a search table. Saves wait for it, 2 or 3 seconds for 100 MB, so call it at night. It needs room for the file twice more. The files that a change has replaced keep the old text for their 30 days, because a person can still go back to them.
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"slices"
+	"time"
 )
 
 // About is what a backup says of itself.
@@ -37,6 +38,47 @@ func Look(ctx context.Context, c Config, path string) (a About, err error) {
 	return a, err
 }
 
+// From returns what the backup said of itself that the file was restored from, as
+// [DB.BackupWith] was given it, and when that was. It is empty for a file that was never
+// restored, or from a backup that said nothing. Another restore and [Back] change it.
+func (d *DB) From(ctx context.Context) (text string, at time.Time, err error) {
+	var ms int64
+	err = d.asStore(ctx, func(c *conn) error {
+		there, e := texts(ctx, c, "select name from sqlite_schema where name = 'sqlitestore_from'")
+		if e != nil || len(there) == 0 {
+			return e
+		}
+		return c.QueryRowContext(ctx, "select text, at from sqlitestore_from").Scan(&text, &ms)
+	})
+	if ms != 0 {
+		at = time.UnixMilli(ms)
+	}
+	return text, at, err
+}
+
+// keepAbout keeps in a restored file what the backup said of itself, under another name:
+// a closed live file must not look like a backup.
+func keepAbout(ctx context.Context, c *conn) error {
+	// A version before this one has left it in its backups.
+	if err := c.do(ctx, "drop table if exists sqlitestore_from"); err != nil {
+		return err
+	}
+	there, err := saysOfItself(ctx, c)
+	if err == nil && there {
+		err = c.do(ctx, fromSQL+"; insert into sqlitestore_from select text, ?1 from sqlitestore_about limit 1", time.Now().UnixMilli())
+	}
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, "drop table if exists sqlitestore_about") // also one that a stranger has made
+}
+
+// saysOfItself is false for a table of another form, which nothing is read from.
+func saysOfItself(ctx context.Context, q Queryer) (bool, error) {
+	there, err := texts(ctx, q, "select name from sqlite_schema where name = 'sqlitestore_about' and sql = ?", aboutSQL)
+	return len(there) > 0, err
+}
+
 func (a *About) read(ctx context.Context, q *conn, c Config) error {
 	h, in, err := readParts(ctx, q)
 	if err != nil {
@@ -46,11 +88,11 @@ func (a *About) read(ctx context.Context, q *conn, c Config) error {
 	for _, p := range h {
 		a.Version = p.version
 	}
-	there, err := texts(ctx, q, "select name from sqlite_schema where name = 'sqlitestore_about' and sql = ?", aboutSQL)
+	there, err := saysOfItself(ctx, q)
 	if err != nil {
 		return err
 	}
-	if len(there) > 0 {
+	if there {
 		if e := Each(ctx, q, func(r *sql.Rows) error { return r.Scan(&a.Text) }, "select text from sqlitestore_about"); e != nil {
 			return e
 		}

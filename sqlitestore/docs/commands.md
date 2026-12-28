@@ -39,4 +39,8 @@ What `restore`, `back` and `reset` replace stays for 30 days, and `store back` r
 | `--from=FOLDER` | the backups are in another folder. It works for `backups` and `restore` |
 | `--without-log` | a person has opened the file with another SQLite program, which carries the log into it. It works for `confirm` |
 
+`store restore` takes only files that your app has made with `backup`. A copy of a live file is refused, also when it was made while the app was stopped.
+
+When your app cannot open its store, let it log what a person can do. `storecmd.Explain("notes", err)` turns the error of `Open` or `Set.DB` into one or two sentences that name the command.
+
 The exit code is 0 when it is done, 1 when it could not be done or `check` has found something, and 2 when the command was not understood.
