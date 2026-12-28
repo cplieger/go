@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/go/urlform"
 )
@@ -42,8 +43,8 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 
 // CrossOrigin serves next, refusing a write it checks that does not prove it
 // came from the app's own origin. A write is a request whose method is not GET,
-// HEAD, OPTIONS or TRACE, or that asks for another protocol: a browser opens a
-// WebSocket from any page, and sends the cookies along. It checks a write that
+// HEAD, OPTIONS or TRACE, or that opens a WebSocket: a browser does so from any
+// page, and sends the cookies along. It checks a write that
 // carries one of cfg.CredentialCookies, or every write when cfg.EveryWrite is
 // set. That passes with a bearer
 // credential and neither Sec-Fetch-Site nor Origin, which only a program sends: a
@@ -51,7 +52,7 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // browser that asks names its Origin. HTTP Basic is no such proof, since a browser
 // sends it again by itself. Else it passes only with Sec-Fetch-Site: same-origin or,
 // with none, one Origin that cfg.Origins or
-// cfg.Hosts admits by scheme, host and port, or for another protocol one with the
+// cfg.Hosts admits by scheme, host and port, or for a WebSocket one with the
 // host and port the request was sent to; any other answers
 // cross_origin_refused (403) through errs (nil: WriteError). It panics when
 // cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
@@ -70,7 +71,7 @@ func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 	names := slices.Clone(cfg.CredentialCookies)
 	origins, hosts, everyWrite := cfg.Origins, cfg.Hosts, cfg.EveryWrite
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if safeMethod(r.Method) && !asksForProtocol(r) || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r, origins, hosts) {
+		if safeMethod(r.Method) && !opensWebSocket(r) || !everyWrite && !carriesCookie(r.Header.Values("Cookie"), names) || provesOrigin(r, origins, hosts) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -131,16 +132,23 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 			}
 		}
 	}
-	if asksForProtocol(r) {
+	if opensWebSocket(r) {
 		return sameHost(r, got)
 	}
 	own, err := requestOrigin(r)
 	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
 }
 
-// asksForProtocol reports a request to go on in another protocol, as a WebSocket begins.
-// No page can send this header in another way.
-func asksForProtocol(r *http.Request) bool { return len(r.Header.Values("Upgrade")) > 0 }
+// opensWebSocket reports a request to go on as a WebSocket (RFC 6455, section 4.1), the
+// one protocol a page can ask for. A program that offers HTTP/2 this way (h2c) is none.
+func opensWebSocket(r *http.Request) bool {
+	for protocol := range httpfield.List(r.Header, "Upgrade", httpfield.Tokens) {
+		if equalASCIIFold(protocol, "websocket") {
+			return true
+		}
+	}
+	return false
+}
 
 // sameHost reports whether page, the Origin of a WebSocket, is at the address r was sent
 // to. Chromium names a WebSocket's page in Origin alone, and behind a proxy that ends TLS

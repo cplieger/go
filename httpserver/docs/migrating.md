@@ -4,11 +4,14 @@ This page lists, newest first, what each breaking change of httpserver changed a
 
 ## A WebSocket has to prove where it comes from
 
-`CrossOrigin`, and with it the gates, look at a request that asks for another protocol as at a write. A page on another site could open a WebSocket to your app, and the browser sent the cookie along.
+`CrossOrigin`, and with it the gates, look at a request that opens a WebSocket as at a write. A page on another site could open one to your app, and the browser sent the cookie along.
 
-1. If a proxy in front of your app does not pass `Host` on, list the address people type in `Origins`. Otherwise there is nothing to set.
-2. A program that opens a WebSocket with a cookie sends `Origin` too, or `Authorization: Bearer` in place of the cookie.
-3. A check of the `Origin` that your WebSocket library makes can stay. It is no longer the only one.
+1. If your app has no gate, put the route that opens the WebSocket inside `CrossOrigin`. It is a `GET`, so it may stand outside today. A gate looks at every route by itself.
+2. Let each proxy in front of your app pass `Host` on as the browser sent it, with its port. In nginx that is `proxy_set_header Host $http_host;`, since `$host` leaves the port out. If a proxy cannot do that, list the address people type: in `Origins`, or with a gate in its `Authorities`.
+3. Let a program that opens a WebSocket with a cookie send your app's address in `Origin`, or `Authorization: Bearer` in place of the cookie. With `EveryWrite` a program without a cookie needs one of the two as well.
+4. A check of the `Origin` that your WebSocket library makes can stay. It is no longer the only one.
+
+`ResolveClient` also reads `X-Forwarded-Proto: wss` from a trusted proxy as HTTPS. Traefik sends it for a WebSocket.
 
 ## FailureLimiter takes the place of FailedAuthRateLimit
 

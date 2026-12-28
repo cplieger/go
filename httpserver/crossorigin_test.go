@@ -295,6 +295,35 @@ func TestCrossOriginWebSocketNeedsNoSetting(t *testing.T) {
 	}
 }
 
+// Only a WebSocket is looked at so: a program that offers HTTP/2 on a plain read, as curl
+// and Java's client do, goes on to the handler. Every spelling a server takes for a
+// WebSocket counts.
+func TestCrossOriginKnowsAWebSocketFromAnotherProtocol(t *testing.T) {
+	for name, c := range map[string]struct {
+		upgrade []string
+		want    bool
+	}{
+		"none":                       {nil, true},
+		"HTTP/2":                     {[]string{"h2c"}, true},
+		"an empty field":             {[]string{""}, true},
+		"a longer name":              {[]string{"websocket2"}, true},
+		"a WebSocket":                {[]string{"websocket"}, false},
+		"in capitals":                {[]string{"WebSocket"}, false},
+		"behind another in one line": {[]string{"h2c , websocket"}, false},
+		"in a second line":           {[]string{"h2c", "websocket"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := requestTo(http.MethodGet, "https://app.example/ws", "Cookie", "session=s", "Origin", "https://evil.example")
+			for _, v := range c.upgrade {
+				r.Header.Add("Upgrade", v)
+			}
+			if got := serveGuarded(t, httpserver.CrossOriginConfig{CredentialCookies: []string{"session"}}, r); got != c.want {
+				t.Errorf("served = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func everyWriteConfig(origins ...string) httpserver.CrossOriginConfig {
 	return httpserver.CrossOriginConfig{
 		Origins:    func() []string { return origins },
