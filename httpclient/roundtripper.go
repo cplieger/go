@@ -197,7 +197,7 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 			return true, 0
 		}
 		t = rt.observedTrip(&obs, tryReq, left)
-		left = left || t.f.found&(foundUnsent|foundLeft) != foundUnsent
+		left = left || t.f.found&(foundUnsent|foundLeft|foundCut) != foundUnsent
 		retry, checkErr := rt.retry(ctx, &t)
 		switch {
 		case checkErr != nil:

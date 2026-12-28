@@ -227,24 +227,29 @@ func (e *sendError) placeOf() *source { return e.src }
 // Timeout keeps the answer of the error it marks.
 func (e *sendError) Timeout() bool { return isTimeout(e.Err) }
 
-// peelSend takes a send mark off the top of err, or off what one *url.Error there
-// holds, for the rules that look at the top alone.
+// peelSend takes the send marks off the top of err, or off what one *url.Error there
+// holds, for the rules that look at the top alone. Two witnesses leave two marks.
 func peelSend(err error) (mark *sendError, bare error) {
 	u, underURL := err.(*url.Error)
+	bare = err
 	if underURL && u != nil {
-		err = u.Err
+		bare = u.Err
 	}
-	mark, ok := err.(*sendError)
-	switch {
-	case !ok || mark == nil:
-		if underURL {
-			err = u
+	for {
+		m, ok := bare.(*sendError)
+		if !ok || m == nil {
+			break
 		}
+		mark = &sendError{Err: m.Err, left: m.left || mark != nil && mark.left}
+		bare = m.Err
+	}
+	switch {
+	case mark == nil:
 		return nil, err
 	case underURL:
-		return mark, &url.Error{Op: u.Op, URL: u.URL, Err: mark.Err}
+		return mark, &url.Error{Op: u.Op, URL: u.URL, Err: bare}
 	}
-	return mark, mark.Err
+	return mark, bare
 }
 
 // remark puts mark back over err.
