@@ -5,6 +5,7 @@ package apiversion
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -346,7 +347,7 @@ func shadows(was map[string]any, method, path string) bool {
 
 func (c *check) operation(was, is map[string]any) {
 	c.rest("the call", was, is, "summary", "description", "tags", "x-adapter", "operationId", "parameters", "requestBody", "responses",
-		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-changes", "x-max-body-bytes", "x-feed")
+		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-resend", "x-changes", "x-max-body-bytes", "x-feed")
 	if o, n := str(was, "operationId"), str(is, "operationId"); o != n {
 		c.first("the call was named %s", o)
 	}
@@ -354,6 +355,7 @@ func (c *check) operation(was, is map[string]any) {
 	c.parameters(was, is)
 	c.requestBody(members(was, "requestBody"), members(is, "requestBody"))
 	c.idempotency(members(was, "x-idempotency"), members(is, "x-idempotency"))
+	c.resend(members(was, "x-resend"), members(is, "x-resend"))
 	c.reasons(was, is)
 	c.limit("the request's body", "x-max-body-bytes", was, is, false, false)
 	each(set(list(was, "x-changes")), set(list(is, "x-changes")),
@@ -576,6 +578,26 @@ func (c *check) idempotency(was, is map[string]any) {
 		}
 		c.rest("the Idempotency-Key", was, is, "window_s")
 	}
+}
+
+// resend compares how a client sends a write again by itself. An older
+// document that does not say it is no change.
+func (c *check) resend(was, is map[string]any) {
+	if was == nil {
+		return
+	}
+	o, n := str(was, "by"), str(is, "by")
+	switch o {
+	case n:
+	case "never":
+		c.second("a client may now send the write again by itself, by its %s", n)
+	default:
+		c.first("a client may no longer send the write again by its %s", o)
+	}
+	if o, n := str(was, "gone"), str(is, "gone"); o != n && str(was, "by") == str(is, "by") {
+		c.first("a repeat that finds nothing answers %s, before %s", cmp.Or(n, "none"), cmp.Or(o, "none"))
+	}
+	c.rest("x-resend", was, is, "by", "gone")
 }
 
 func (c *check) reasons(was, is map[string]any) {

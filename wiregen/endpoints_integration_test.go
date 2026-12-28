@@ -203,25 +203,25 @@ func TestClientAgainstTransport(t *testing.T) {
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
 		`startJob.spec {"method":"POST","path":"/api/start/job","operation":"start.job","route":"POST /api/start/job","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}}` + flags("start.job") + `}`,
 		`startJob.codes ` + codes("start.job"),
-		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","noEffect":true,"preLookup":false,"envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
+		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","noEffect":true,"preLookup":false,"envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{},"mayHaveRun":false}`,
 		`startJob.429.code "job_capacity"`,
-		`startJob.409 {"ok":false,"failure":"refused","status":409,"code":"not_listed","envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
-		`startJob.429.malformed {"ok":false,"failure":"unexpected","status":429,"headers":{}}`,
+		`startJob.409 {"ok":false,"failure":"refused","status":409,"code":"not_listed","envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{},"mayHaveRun":true}`,
+		`startJob.429.malformed {"ok":false,"failure":"unexpected","status":429,"headers":{},"mayHaveRun":true}`,
 		`itemsDelete {"ok":true,"status":204,"headers":{}}`,
 		`itemsDelete.spec {"method":"DELETE","path":"/api/items/x","operation":"items.delete","route":"DELETE /api/items/{id}","answers":{"204":{"body":"none"}}` + flags("items.delete") + `}`,
-		`itemsDelete.body {"ok":false,"failure":"decode","status":204,"headers":{}}`,
+		`itemsDelete.body {"ok":false,"failure":"decode","status":204,"headers":{},"mayHaveRun":true}`,
 		`adminUsers.spec "/api/users?key=7"`,
 		`poster ["image/jpeg","jpeg"]`,
 		`poster.spec {"method":"GET","path":"/api/items/r1/poster","operation":"items.poster","route":"GET /api/items/{id}/poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}}` + flags("items.poster") + `}`,
 		`register.201 {"ok":true,"status":201,"data":{"id":"j1"},"headers":{}}`,
 		`register.200 {"ok":true,"status":200,"data":{"id":"j1"},"headers":{}}`,
-		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{}}`,
+		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{},"mayHaveRun":true}`,
 		`eventsWait.200 {"ok":true,"status":200,"data":{"rev":4},"headers":{}}`,
 		`eventsWait.204 {"ok":true,"status":204,"headers":{}}`,
-		`eventsWait.bad {"ok":false,"failure":"decode","status":200,"headers":{}}`,
+		`eventsWait.bad {"ok":false,"failure":"decode","status":200,"headers":{},"mayHaveRun":true}`,
 		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
-		`itemsGet.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
+		`itemsGet.201 {"ok":false,"failure":"decode","status":201,"headers":{},"mayHaveRun":false}`,
 		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","route":"GET /api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}}` + flags("events.stream") + `}`,
 		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidc.callback","route":"GET /api/oidc/callback","answers":{}` + flags("oidc.callback") + `}`,
 		`rows [["admin.users",[200]],["events.stream",[200]],["events.wait",[200,204]],["items.delete",[204]],["items.get",[200]],["items.poster",[200]],` +
@@ -361,7 +361,7 @@ for (const second of ["\uD800", ".."]) {
 func TestUnsafePathArguments(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": unsafePathMain})
-	invalid := `{"ok":false,"failure":"invalid","status":0}`
+	invalid := `{"ok":false,"failure":"invalid","status":0,"mayHaveRun":false}`
 	want := strings.Join([]string{
 		`["..",` + invalid + `,0]`,
 		`[".",` + invalid + `,0]`,
@@ -448,7 +448,7 @@ func TestEndpointSpecShape(t *testing.T) {
 	want := map[string]string{
 		"notes.list":     `{"method": "GET", "path": "/api/notes?limit=2", "answers": ` + json200 + `}`,
 		"notes.get":      `{"method": "GET", "path": "/api/notes/n%3F1", "answers": ` + json200 + `}`,
-		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `}`,
+		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `, "replay": {"tag": true}}`,
 		"notes.delete":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
 		"notes.recent":   `{"method": "GET", "path": "/api/recent", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,
 		"jobs.start":     `{"method": "POST", "path": "/api/jobs", "body": {"kind": "json", "value": {"kind": "x"}}, "answers": {"202": {"body": "json"}}}`,
