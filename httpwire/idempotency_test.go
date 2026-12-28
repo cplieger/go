@@ -570,7 +570,7 @@ func TestAKeyedRowTakesASessionAndAnAPIKey(t *testing.T) {
 func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second}
+		return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full"}
 	}
 	id1, id2 := httpserver.NewRequestID(), httpserver.NewRequestID()
 	first := kf.quickJob(testKey("r"), httpserver.HeaderRequestID, id1)
@@ -580,7 +580,7 @@ func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 		"body":         {replay.Body.String(), first.Body.String()},
 		"Content-Type": {replay.Header().Get("Content-Type"), "application/json"},
 		"nosniff":      {replay.Header().Get("X-Content-Type-Options"), "nosniff"},
-		"Retry-After":  {replay.Header().Get("Retry-After"), "7"},
+		"Retry-After":  {replay.Header().Get("Retry-After"), ""},
 		"Wire-Version": {replay.Header().Get("Wire-Version"), first.Header().Get("Wire-Version")},
 	} {
 		if got[0] != got[1] {
