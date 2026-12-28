@@ -5,12 +5,12 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
-// TestRedactSingleLineCapped pins the redaction, sanitizing and cap, one group
-// per property.
-func TestRedactSingleLineCapped(t *testing.T) {
+// TestSecretsLeaveTheText pins what a secret leaves behind together with the
+// cleaning and the cap, one group per property.
+func TestSecretsLeaveTheText(t *testing.T) {
 	tests := []struct {
 		name    string
 		in      string
@@ -38,10 +38,24 @@ func TestRedactSingleLineCapped(t *testing.T) {
 
 		// A cut leaves no part of a secret before the marker.
 		{"cut through a redacted secret", "id SECRETVALUE tail text", 10, "...", []string{"SECRETVALUE"}, "id [red...", true},
-		{"secret prefix at the cut dropped", "0123456789 tok_12345", 18, "...", []string{"tok_1234567"}, "0123456789 ...", true},
-		{"longest secret prefix at the cut wins", "0123456789 tok_12345", 18, "...", []string{"_1x", "tok_1234567"}, "0123456789 ...", true},
-		{"prefix drop backs off to a rune start", "x€abZZZZZ", 9, "...", []string{"\xacabQ"}, "x...", true},
-		{"no prefix drop without a cut", "ends with tok_", 100, "...", []string{"tok_1234567"}, "ends with tok_", false},
+		{"a secret that begins at the last byte", "0123456789SECRETVALUE", 11, "...", []string{"SECRETVALUE"}, "01234567...", true},
+		{"a secret behind the cut", "0123456789 SECRETVALUE", 8, "...", []string{"SECRETVALUE"}, "01234...", true},
+
+		// Writers differ in what they escape, and each form counts.
+		{"JSON escapes", `{"k":"a\"b\\c\u003cd"}`, 100, "...", []string{`a"b\c<d`}, `{"k":"[redacted]"}`, false},
+		{"a URL's escapes", "https://h/?k=a%22b+c%2Fd%c3%a9&x=1", 100, "...", []string{"a\"b c/dé"}, "https://h/?k=[redacted]&x=1", false},
+		{"only some characters escaped", `x a%22b\/c y`, 100, "...", []string{`a"b/c`}, "x [redacted] y", false},
+		{"a rune of two escapes", `x \ud83d\uDE00k y`, 100, "...", []string{"😀k"}, "x [redacted] y", false},
+		{"a backslash that stands for itself", `x a\b y`, 100, "...", []string{`a\b`}, "x [redacted] y", false},
+		{"a text cleaned before", "x -----BEGIN KEY----- y", 100, "...", []string{"-----BEGIN\nKEY-----"}, "x [redacted] y", false},
+		{"no secret, but its escapes", `x a%22 y`, 100, "...", []string{`a"b`}, `x a%22 y`, false},
+
+		// What the mark and its neighbours spell goes as well, and the mark is none of them.
+		{"the mark's end and a neighbour", "x KEYz y", 100, "...", []string{"KEY", "]z"}, "x [redacted] y", false},
+		{"a neighbour and the mark's beginning", "x aKEY y", 100, "...", []string{"KEY", "a[red"}, "x [redacted] y", false},
+		{"a word of the mark", "x redacted y", 100, "...", []string{"redacted"}, "x *** y", false},
+		{"both marks", "x e* y", 100, "...", []string{"e", "*"}, "x  y", false},
+		{"what the removal joins", "<aXb>", 100, "...", []string{"X", "e", "*", "ab"}, "<>", false},
 
 		// Secrets are deduplicated, empty ones dropped, overlaps redacted whole.
 		{"empty secret dropped", "abc", 100, "...", []string{""}, "abc", false},
@@ -68,21 +82,21 @@ func TestRedactSingleLineCapped(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, cut := textsafe.RedactSingleLineCapped(tt.in, tt.n, textsafe.Marker(tt.marker), tt.secrets...)
+			got, cut := textsafe.SanitizeSingleLineCapped(tt.in, tt.n, textsafe.Marker(tt.marker), tt.secrets...)
 			if got != tt.want || cut != tt.wantCut {
-				t.Errorf("RedactSingleLineCapped(%q, %d, %q, %q) = (%q, %v), want (%q, %v)",
+				t.Errorf("SanitizeSingleLineCapped(%q, %d, %q, %q) = (%q, %v), want (%q, %v)",
 					tt.in, tt.n, tt.marker, tt.secrets, got, cut, tt.want, tt.wantCut)
 			}
 		})
 	}
 }
 
-// TestRedactSingleLineCappedLeavesSecretsAlone pins that the caller's slice
+// TestSecretsOfTheCallerStay pins that the caller's slice
 // is neither reordered nor compacted.
-func TestRedactSingleLineCappedLeavesSecretsAlone(t *testing.T) {
+func TestSecretsOfTheCallerStay(t *testing.T) {
 	secrets := []string{"b", "a", "", "b"}
 	want := slices.Clone(secrets)
-	textsafe.RedactSingleLineCapped("a b", 100, "...", secrets...)
+	textsafe.SanitizeSingleLineCapped("a b", 100, "...", secrets...)
 	if !slices.Equal(secrets, want) {
 		t.Errorf("secrets = %q after the call, want %q", secrets, want)
 	}

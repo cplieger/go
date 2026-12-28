@@ -29,8 +29,9 @@
 // exact bytes.
 //
 // Sanitize at the emit boundary, so comparisons and dedupe keys keep the raw
-// value. [RedactSingleLineCapped] also removes known secrets, matching each in
-// the text and in its sanitized form in one pass, and caps last.
+// value. Each function takes the secrets the caller knows as its last arguments
+// and writes "[redacted]" in the place of every one, in whatever form JSON or a
+// URL gives its characters.
 //
 // [SanitizeError] does the same for an error and keeps its cause.
 //

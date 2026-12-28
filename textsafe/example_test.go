@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // ExampleSanitize sanitizes an upstream-controlled title before it becomes
@@ -39,8 +39,7 @@ func ExampleCapBytes() {
 
 // ExampleCapBytesTail keeps the END of a sanitized string, for a value whose
 // identifying part sits at its tail. The marker goes in FRONT and is the
-// caller's own composition, exactly as SanitizeSingleLineBounded appends one
-// behind the head cap.
+// caller's own composition.
 func ExampleCapBytesTail() {
 	s := "葬送のフリーレン" // three bytes per rune
 	fmt.Printf("%q\n", textsafe.CapBytesTail(s, 7))
@@ -50,11 +49,11 @@ func ExampleCapBytesTail() {
 	// "...レン"
 }
 
-// ExampleRedactSingleLineCapped bounds an upstream error body that echoed the
+// ExampleSanitizeSingleLineCapped_secret bounds an upstream error body that echoed the
 // request's API key and tried to forge a second log record.
-func ExampleRedactSingleLineCapped() {
+func ExampleSanitizeSingleLineCapped_secret() {
 	body := "invalid key sk-123456\nlevel=ERROR forged"
-	text, cut := textsafe.RedactSingleLineCapped(body, 32, "...", "sk-123456")
+	text, cut := textsafe.SanitizeSingleLineCapped(body, 32, "...", "sk-123456")
 	fmt.Printf("%q %v\n", text, cut)
 	// Output: "invalid key [redacted] level=..." true
 }
@@ -70,13 +69,11 @@ func ExampleIsUnsafeMultiLine() {
 }
 
 // ExampleSanitizeSingleLineBounded bounds an upstream error message for a
-// capped log attribute: sanitization happens before the cap is measured, a
-// within-cap result comes back untouched, and an over-cap result is cut on
-// a rune boundary with the "..." marker appended outside the cap (at most
-// n+3 bytes).
+// capped log attribute: a result within the cap comes back untouched, and
+// one over it is cut on a rune boundary with "..." at its end, inside the cap.
 func ExampleSanitizeSingleLineBounded() {
 	fmt.Printf("%q\n", textsafe.SanitizeSingleLineBounded("bad\nrequest", 20))
-	fmt.Printf("%q\n", textsafe.SanitizeSingleLineBounded("葬送のフリーレン", 7))
+	fmt.Printf("%q\n", textsafe.SanitizeSingleLineBounded("葬送のフリーレン", 10))
 	// Output:
 	// "bad request"
 	// "葬送..."

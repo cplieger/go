@@ -72,8 +72,19 @@ func IsUnsafeNonASCII(r rune) bool {
 // attribute at the emit boundary — one policy shared by all of an app's
 // sinks, so they cannot drift. For a single-line sink where CR/LF must also
 // go, use SanitizeSingleLine.
-func Sanitize(s string) string {
-	return strings.Map(mapMultiLine, s)
+//
+// Every occurrence of one of secrets is written as "[redacted]", in whatever form
+// JSON or a URL gives its characters (docs/secrets.md).
+func Sanitize(s string, secrets ...string) string {
+	return sanitize(s, mapMultiLine, secrets)
+}
+
+func sanitize(s string, policy func(rune) rune, texts []string) string {
+	if len(texts) == 0 {
+		return strings.Map(policy, s)
+	}
+	known := newSecrets(texts)
+	return known.clean(s, len(s), policy)
 }
 
 // SanitizeSingleLine makes an untrusted string safe for a single-line sink —
@@ -82,8 +93,9 @@ func Sanitize(s string) string {
 // (IsUnsafeSingleLine): everything Sanitize replaces, plus CR and LF, whose raw appearance
 // in a single-line sink forges a record boundary. Invalid UTF-8 bytes become
 // U+FFFD, so the result is always valid UTF-8 and carries no line break.
-func SanitizeSingleLine(s string) string {
-	return strings.Map(mapSingleLine, s)
+// It takes secrets out as Sanitize does.
+func SanitizeSingleLine(s string, secrets ...string) string {
+	return sanitize(s, mapSingleLine, secrets)
 }
 
 // SanitizeCapped bounds s to n bytes, marker included, under the multi-line
@@ -113,10 +125,8 @@ func SanitizeSingleLine(s string) string {
 // report truncation as a fact would otherwise re-implement this composition
 // just to set its own flag.
 //
-// n bounds the TOTAL, which is what a caller with a real budget needs: a
-// record persisted under a write limit, a payload assembled under a vendor
-// byte cap, a fixed-width column. SanitizeSingleLineBounded puts its marker
-// OUTSIDE the cap (a truncated result runs to n+3 bytes).
+// It takes secrets out as Sanitize does, each one whole that begins within the first
+// n bytes, so no cut leaves the beginning of one.
 //
 // A marker longer than n cannot be shown intact, and a partial marker is
 // indistinguishable from content, so for n < len(marker) the result is the
@@ -137,10 +147,19 @@ func SanitizeSingleLine(s string) string {
 // writes; and keeping the TAIL behind a PREFIXED marker (a path's file name),
 // for which CapBytesTail is the rune-boundary walk and the marker stays the
 // caller's.
-func SanitizeCapped(s string, n int, marker string) (text string, cut bool) {
+func SanitizeCapped(s string, n int, marker Marker, secrets ...string) (text string, cut bool) {
 	// The rune-boundary cut, the marker charged inside the cap and the cut
 	// FACT are the Budget engine's, so there is one copy of that arithmetic.
-	b := NewBudget(n, marker)
+	return capped(NewBudget(n, marker, secrets...), s)
+}
+
+func capped(b *Budget, s string) (text string, cut bool) {
+	if len(s) <= b.total && len(b.secrets.list) == 0 {
+		// strings.Map gives back a clean text as it is, without a copy.
+		if text = strings.Map(b.policy, s); len(text) <= b.total {
+			return text, false
+		}
+	}
 	b.Write(s)
 	return b.Result()
 }
@@ -153,47 +172,25 @@ func SanitizeCapped(s string, n int, marker string) (text string, cut bool) {
 // degenerate case and the cut fact are identical; see SanitizeCapped for the
 // full contract, for why the CR/LF policy is a separate function, and for the
 // shapes the pair does not serve.
-func SanitizeSingleLineCapped(s string, n int, marker string) (text string, cut bool) {
-	b := NewSingleLineBudget(n, marker)
-	b.Write(s)
-	return b.Result()
+func SanitizeSingleLineCapped(s string, n int, marker Marker, secrets ...string) (text string, cut bool) {
+	return capped(NewSingleLineBudget(n, marker, secrets...), s)
 }
 
-// SanitizeSingleLineBounded is SanitizeSingleLine followed by a byte cap: an
-// over-cap result is truncated to at most n bytes on a rune boundary
-// (CapBytes) with "..." appended to mark the cut, while a result within the
-// cap is returned untouched — no marker, byte-identical to the unbounded
-// form. It is the log-bound preset for VOLUME as well as rune safety: an
-// upstream-controlled value headed for a log attribute (a query parameter, a
-// JSON key name, an upstream error body) must not balloon a record past
-// downstream log-pipeline limits, and every consumer hand-rolled exactly this
-// sanitize-cap-mark composition. The cap applies to the SANITIZED form
-// (sanitizing can grow invalid bytes into the three-byte U+FFFD, so a
-// pre-sanitize cap does not survive), and the marker sits outside the cap: a
-// truncated result is at most n+3 bytes and always ends in the marker. The
-// converse does not hold — a within-cap input may itself end in "..." — so
-// the marker marks the cut without proving one; a caller that must know
-// whether truncation occurred, supply its own marker, or hold the total
-// (marker included) under a hard budget uses SanitizeSingleLineCapped, which
-// returns the fact and counts the marker inside the cap. A non-positive n
-// yields "..." alone for a non-empty input ("" stays "", whatever n is).
-// The marker's placement outside the cap is settled contract: it stays as it is
-// so every existing call site keeps its byte-for-byte output.
-func SanitizeSingleLineBounded(s string, n int) string {
-	// The marker rides OUTSIDE the cap here, so this preset shares no
-	// arithmetic with the marker-inside-the-cap bound the Capped pair and the
-	// Budget engine hold in common; what is left is a short composition of the
-	// package's own primitives. The empty-input guard is what keeps "" empty
-	// under a non-positive cap instead of marking it.
-	clean := strings.Map(mapSingleLine, s)
-	if clean == "" || len(clean) <= n {
-		return clean
-	}
-	return CapBytes(clean, n) + defaultMarker
+// SanitizeBounded is SanitizeCapped with "..." as the marker, for a caller that does not
+// ask whether something was cut.
+func SanitizeBounded(s string, n int, secrets ...string) string {
+	text, _ := SanitizeCapped(s, n, defaultMarker, secrets...)
+	return text
 }
 
-// defaultMarker is the truncation marker SanitizeSingleLineBounded appends.
-// The Capped pair takes the marker from the caller instead.
+// SanitizeSingleLineBounded is SanitizeSingleLineCapped with "..." as the marker, for a
+// caller that does not ask whether something was cut: a value from outside on its way
+// into a log line.
+func SanitizeSingleLineBounded(s string, n int, secrets ...string) string {
+	text, _ := SanitizeSingleLineCapped(s, n, defaultMarker, secrets...)
+	return text
+}
+
 const defaultMarker = "..."
 
 // mapMultiLine and mapSingleLine are the named strings.Map functions behind
@@ -226,8 +223,12 @@ func mapSingleLine(r rune) rune {
 // class of byte the sanitizer removed. For valid UTF-8 input (any Sanitize or
 // SanitizeSingleLine output) the backoff discards at most three bytes below
 // n and the result is a valid-UTF-8 prefix of s. A non-positive n returns
-// the empty string.
-func CapBytes(s string, n int) string {
+// the empty string. It takes secrets out as Sanitize does, and changes nothing else.
+func CapBytes(s string, n int, secrets ...string) string {
+	if len(secrets) > 0 {
+		known := newSecrets(secrets)
+		s = known.clean(s, len(s), nil)
+	}
 	if n <= 0 {
 		return ""
 	}
@@ -248,8 +249,13 @@ func CapBytes(s string, n int) string {
 // partial LEADING rune encoding/json rewrites to U+FFFD, so a capped field
 // cannot open on a replacement rune. Non-positive n returns "". The cut is
 // rune-safe, not grapheme-safe: it may fall between a base rune and its
-// combining mark, which is this package's documented Unicode non-goal.
-func CapBytesTail(s string, n int) string {
+// combining mark, which is this package's documented Unicode non-goal. It takes
+// secrets out as Sanitize does, and changes nothing else.
+func CapBytesTail(s string, n int, secrets ...string) string {
+	if len(secrets) > 0 {
+		known := newSecrets(secrets)
+		s = known.clean(s, len(s), nil)
+	}
 	if n <= 0 {
 		return ""
 	}

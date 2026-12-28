@@ -36,9 +36,10 @@ import "strings"
 // treat every write as a cut. A Budget must not be copied after its first
 // write, and it is not safe for concurrent use.
 type Budget struct {
-	unsafe    func(rune) bool
+	policy    func(rune) rune
 	marker    string
 	b         strings.Builder
+	secrets   knownSecrets
 	total     int
 	remaining int
 	cut       bool
@@ -58,8 +59,11 @@ type Budget struct {
 // text, so a marker assembled from untrusted input must be sanitized by the
 // caller first. An empty marker is legal and yields a silent cap with the fact
 // still returned by Result.
-func NewBudget(n int, marker string) *Budget {
-	return &Budget{marker: marker, total: n, remaining: n, unsafe: IsUnsafeMultiLine}
+//
+// Each value is written without the secrets, as Sanitize takes them out. One that is
+// split over two values is not found.
+func NewBudget(n int, marker Marker, secrets ...string) *Budget {
+	return &Budget{marker: string(marker), total: n, remaining: n, policy: mapMultiLine, secrets: newSecrets(secrets)}
 }
 
 // NewSingleLineBudget returns a Budget of n bytes under the strict
@@ -70,8 +74,8 @@ func NewBudget(n int, marker string) *Budget {
 // policy is a second constructor rather than a parameter for the same reason
 // SanitizeSingleLineCapped is a second function, so a call site names its sink
 // instead of passing an opaque boolean.
-func NewSingleLineBudget(n int, marker string) *Budget {
-	return &Budget{marker: marker, total: n, remaining: n, unsafe: IsUnsafeSingleLine}
+func NewSingleLineBudget(n int, marker Marker, secrets ...string) *Budget {
+	return &Budget{marker: string(marker), total: n, remaining: n, policy: mapSingleLine, secrets: newSecrets(secrets)}
 }
 
 // Write appends the sanitized prefix of raw that still fits the remaining
@@ -111,12 +115,8 @@ func (b *Budget) Write(raw string) bool {
 	if len(chunk) < len(raw) {
 		b.cut = true
 	}
-	clean := strings.Map(func(r rune) rune {
-		if b.unsafe(r) {
-			return ' '
-		}
-		return r
-	}, chunk)
+	// A secret that begins in the chunk is seen whole, wherever it ends.
+	clean := b.secrets.clean(raw[:min(len(raw), len(chunk)+b.secrets.reach)], len(chunk), b.policy)
 	if len(clean) > b.remaining {
 		clean = CapBytes(clean, b.remaining)
 		b.cut = true
