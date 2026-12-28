@@ -536,6 +536,10 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		a.keyed(aw, r, ep, d, run)
 		return
 	}
+	if s := scopeOf(r.Context()); s != nil && ResendOf(ep) == ResendTag {
+		s.sent = d
+		s.built, _, _ = builtFor(r.Header)
+	}
 	markRan(r)
 	run(aw, r)
 }
@@ -1007,6 +1011,9 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	}
 	if _, ok := o.guard.(PersonGuard); !ok && o.guard != nil && len(ep.PersonActions) > 0 {
 		c.fail("row %q: a row listing PersonActions needs a Guard implementing PersonGuard", ep.Name)
+	}
+	if ResendOf(ep) == ResendTag && !o.sealerSet {
+		c.fail("row %q: a client sends this write again by itself after a lost answer, and the repeat is known by WithSealer's key, also after a restart: pass it the Sealer of a sealed.KeyFile", ep.Name)
 	}
 	if len(ep.Changes) > 0 && o.feed == nil {
 		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)

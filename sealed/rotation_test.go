@@ -291,6 +291,23 @@ func TestRotationDirSwapped(t *testing.T) {
 	checkEmptyDir(t, elsewhere)
 }
 
+// TestRotationDirMadeLogsItsReach checks the one line about a rotation
+// directory that a run makes on a disk that keeps no modes.
+func TestRotationDirMadeLogsItsReach(t *testing.T) {
+	rec, opt := newRecorder()
+	f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"), opt)
+	unproven := &filesafe.Reach{Kind: filesafe.ReachUnproven}
+	stubOpenPrivateDirInRoot(t, func(root *os.Root, name string) (*os.Root, *filesafe.Reach, error) {
+		made, _, err := filesafe.OpenPrivateDirInRoot(root, name)
+		return made, unproven, err
+	})
+	before := len(rec.got())
+	openRotation(t, f)
+	if got, want := rec.got()[before:], []string{reachLine("rotation_dir", unproven)}; !slices.Equal(got, want) {
+		t.Errorf("lines\n%q\nwant\n%q", got, want)
+	}
+}
+
 // TestRotationDirNotDurable checks that a rotation directory made with its
 // parent not synced (filesafe.ErrParentNotSynced, the directory left in
 // place) answers ErrNotDurable, and a run again uses the directory.
@@ -298,11 +315,13 @@ func TestRotationDirNotDurable(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := createKeyFile(t, path)
 	rot := path + ".rotation"
-	stubEnsurePrivateDirInRoot(t, func(root *os.Root, name string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-		if _, err := filesafe.EnsurePrivateDirInRoot(root, name, opts...); err != nil {
-			return filesafe.PrivateDirResult{}, err
+	stubOpenPrivateDirInRoot(t, func(root *os.Root, name string) (*os.Root, *filesafe.Reach, error) {
+		made, _, err := filesafe.OpenPrivateDirInRoot(root, name)
+		if err != nil {
+			return nil, nil, err
 		}
-		return filesafe.PrivateDirResult{}, fmt.Errorf("%s: %w", name, filesafe.ErrParentNotSynced)
+		_ = made.Close()
+		return nil, nil, fmt.Errorf("%s: %w", name, filesafe.ErrParentNotSynced)
 	})
 	if _, err := f.openRotationDir(true); !errors.Is(err, ErrNotDurable) || !errors.Is(err, filesafe.ErrParentNotSynced) {
 		t.Errorf("openRotationDir = %v, want ErrNotDurable matching filesafe.ErrParentNotSynced", err)

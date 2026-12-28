@@ -101,6 +101,9 @@ func TestIsPublicAddr_IPv4_NonRoutable(t *testing.T) {
 		{"Benchmarking 198.19.255.255", "198.19.255.255"},
 		{"6to4 relay 192.88.99.1", "192.88.99.1"},
 		{"6to4 relay 192.88.99.255", "192.88.99.255"},
+		{"the host of an Azure machine", "168.63.129.16"},
+		{"the host of an Azure machine, mapped", "::ffff:168.63.129.16"},
+		{"the host of an Azure machine through NAT64", "64:ff9b::168.63.129.16"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

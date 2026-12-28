@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/cplieger/go/toast/internal/store"
 )
 
 const (
@@ -15,7 +17,7 @@ const (
 	// maxOrigin is scheme://host:port at its longest: "https://", a
 	// 253-byte host and ":65535".
 	maxOrigin = 267
-	// rebindWait bounds a rebind's wait for the checkpoint, and rebindPoll
+	// rebindWait bounds a rebind's wait for the cursor, and rebindPoll
 	// is how often it reads it meanwhile.
 	rebindWait = 10 * time.Second
 	rebindPoll = 250 * time.Millisecond
@@ -43,8 +45,8 @@ func (s *Service) Key(ctx context.Context) (KeyInfo, error) {
 	case k == nil:
 		return KeyInfo{}, ErrStarting
 	}
-	var c Cursor
-	err = s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
+	var c store.Cursor
+	err = s.read(ctx, func(tx *store.Tx) (txErr error) {
 		c, _, txErr = tx.Cursor()
 		return txErr
 	})
@@ -63,7 +65,7 @@ func (s *Service) syncKey(ctx context.Context) (*keyState, error) {
 		return nil, nil
 	}
 	var stored string
-	err := s.cfg.Store.View(ctx, func(tx Tx) error {
+	err := s.read(ctx, func(tx *store.Tx) error {
 		row, _, err := tx.ServerKey()
 		stored = row.KeyID
 		return err
@@ -148,8 +150,8 @@ type Grant struct {
 }
 
 // Rebind renews subscription id's grant under p's session and records its
-// language and Hide names, after waiting up to 10 s for the revocation
-// checkpoint to reach the log's head; ErrStarting past that, wrapping the
+// language and Hide names, after waiting up to 10 s for the cursor to
+// reach the log's head; ErrStarting past that, wrapping the
 // head read's error when the last read failed. A subscription
 // that is not the proven installation's, or whose grant ended, answers
 // ErrNotFound.
@@ -163,45 +165,68 @@ func (s *Service) Rebind(ctx context.Context, p Principal, proof *Proof, id stri
 	if proof == nil {
 		return Rebound{Outcome: Unknown}, nil
 	}
-	if err := s.awaitCheckpoint(ctx); err != nil {
-		return Rebound{}, err
-	}
 	var out Rebound
-	err := s.cfg.Store.Update(ctx, func(tx Tx) error {
-		inst, refused, err := s.proveIn(tx, p.Account, proof, true)
-		if err != nil || refused != 0 {
-			out.Outcome = refused
-			return err
-		}
-		row, found, err := tx.Subscription(id)
-		if err != nil {
-			return err
-		}
-		if !found || row.Installation != inst.ID || row.Account != p.Account || row.EndSeq != 0 {
-			return ErrNotFound
-		}
-		row.RenewedAt, row.RenewedBy, row.Device, row.Lang = s.clock.Now(), p.Session, p.Device, req.Lang
-		if req.Private != nil {
-			row.Private = *req.Private
-		}
-		out = Rebound{Outcome: Renewed, Binding: row.Binding}
-		return tx.PutSubscription(row)
-	})
-	if err != nil {
+	if err := s.saveRead(ctx, func(tx *store.Tx, _ uint64) (err error) {
+		out, err = s.rebind(tx, p, proof, id, req)
+		return err
+	}); err != nil {
 		return Rebound{}, err
 	}
 	return out, nil
 }
 
-// awaitCheckpoint waits until the revocation checkpoint reaches the head,
-// for at most rebindWait; ErrStarting past that, wrapping the last head
-// read's error. A head that cannot be read counts as behind, and a missing
-// checkpoint as 0.
-func (s *Service) awaitCheckpoint(ctx context.Context) error {
+func (s *Service) rebind(tx *store.Tx, p Principal, proof *Proof, id string, req RebindRequest) (Rebound, error) {
+	if err := s.signedIn(tx, p); err != nil {
+		return Rebound{}, err
+	}
+	inst, refused, err := s.proveIn(tx, p.Account, proof, true)
+	if err != nil || refused != 0 {
+		return Rebound{Outcome: refused}, err
+	}
+	row, found, err := tx.Subscription(id)
+	if err != nil {
+		return Rebound{}, err
+	}
+	if !found || row.Installation != inst.ID || row.Account != p.Account || row.EndSeq != 0 {
+		return Rebound{}, ErrNotFound
+	}
+	row.RenewedAt, row.RenewedBy, row.Device, row.Lang = s.clock.Now(), p.Session, p.Device, req.Lang
+	if req.Private != nil {
+		row.Private = *req.Private
+	}
+	return Rebound{Outcome: Renewed, Binding: row.Binding}, tx.PutSubscription(&row)
+}
+
+// signedIn answers ErrSignedOut for a session that has ended. It is asked after
+// the log's head is read (saveRead): the app's accounts can be in another file,
+// and an end between the two then comes after that head and ends the grant.
+func (s *Service) signedIn(tx *store.Tx, p Principal) error {
+	ok, err := s.cfg.SignedIn(tx.Context(), tx.DB(), p)
+	if err == nil && !ok {
+		return ErrSignedOut
+	}
+	return err
+}
+
+// saveRead runs fn in a save that finds the app's log read to its head, which fn
+// gets: an end before it is applied, so none of them comes for the grant fn
+// writes. It waits for that at most rebindWait; ErrStarting past that, wrapping
+// the last head read's error. A head that cannot be read counts as behind, and a
+// missing cursor as 0.
+func (s *Service) saveRead(ctx context.Context, fn func(tx *store.Tx, head uint64) error) error {
 	deadline := s.clock.Now().Add(rebindWait)
 	for {
-		caught, headErr, err := s.caughtUp(ctx)
-		if err != nil || caught {
+		var (
+			caught  bool
+			headErr error
+		)
+		if err := s.save(ctx, func(tx *store.Tx) (err error) {
+			var head uint64
+			if head, caught, headErr, err = s.caughtUpIn(tx); err == nil && caught {
+				err = fn(tx, head)
+			}
+			return err
+		}); caught || err != nil && headErr == nil {
 			return err
 		}
 		left := deadline.Sub(s.clock.Now())
@@ -221,25 +246,20 @@ func (s *Service) awaitCheckpoint(ctx context.Context) error {
 	}
 }
 
-// caughtUp reports whether the checkpoint has reached the head; headErr is
-// a failed head read, which reads as behind, and err a failed store read.
-func (s *Service) caughtUp(ctx context.Context) (caught bool, headErr, err error) {
-	head, headErr := s.cfg.Head(ctx)
-	if headErr != nil {
-		return false, headErr, nil
+// caughtUpIn answers the head of the app's log and whether the cursor has
+// reached it; headErr is a failed head read, which reads as behind.
+func (s *Service) caughtUpIn(tx *store.Tx) (head uint64, caught bool, headErr, err error) {
+	if head, headErr = s.cfg.Head(tx.Context(), tx.DB()); headErr != nil {
+		return 0, false, headErr, nil
 	}
-	var cp uint64
-	err = s.cfg.Store.View(ctx, func(tx Tx) (txErr error) {
-		cp, _, txErr = tx.Checkpoint()
-		return txErr
-	})
-	return err == nil && cp >= head, nil, err
+	c, _, err := tx.Cursor()
+	return head, err == nil && c.Seq >= head, nil, err
 }
 
 // Grants answers p's account's live grants, newest renewal first.
 func (s *Service) Grants(ctx context.Context, p Principal, proof *Proof) ([]Grant, error) {
 	var out []Grant
-	err := s.cfg.Store.View(ctx, func(tx Tx) error {
+	err := s.read(ctx, func(tx *store.Tx) error {
 		current := ""
 		if proof != nil {
 			if _, refused, err := s.proveIn(tx, p.Account, proof, false); err != nil {
@@ -264,11 +284,11 @@ func (s *Service) Grants(ctx context.Context, p Principal, proof *Proof) ([]Gran
 // installation it is that device's Off and writes no stop marker; for any
 // other installation it first calls confirmOther, which answers the
 // step-up refusal when the session is not recent, then ends the grant and
-// writes the stop marker in one transaction. Idempotent; an id another
+// writes the stop marker in one save. Idempotent; an id another
 // account holds answers ErrNotFound.
 func (s *Service) Stop(ctx context.Context, p Principal, proof *Proof, id string, confirmOther func(context.Context) error) error {
 	var own, found bool
-	err := s.cfg.Store.View(ctx, func(tx Tx) error {
+	err := s.read(ctx, func(tx *store.Tx) error {
 		var err error
 		own, found, err = s.ownGrant(tx, p.Account, proof, id)
 		return err
@@ -284,7 +304,7 @@ func (s *Service) Stop(ctx context.Context, p Principal, proof *Proof, id string
 			return err
 		}
 	}
-	return s.cfg.Store.Update(ctx, func(tx Tx) error {
+	return s.save(ctx, func(tx *store.Tx) error {
 		ownNow, found, err := s.ownGrant(tx, p.Account, proof, id)
 		switch {
 		case err != nil || !found:
@@ -299,14 +319,14 @@ func (s *Service) Stop(ctx context.Context, p Principal, proof *Proof, id string
 		if err := tx.DeleteSubscription(id); err != nil {
 			return err
 		}
-		return s.leftInstallation(tx, row.Account, row.Installation, !own)
+		return s.leftInstallation(tx, row.Installation, !own)
 	})
 }
 
 // ownGrant reads subscription id: found is false for no row, ErrNotFound
 // answers another account's, and own reports the proof names its
 // installation.
-func (s *Service) ownGrant(tx Tx, account string, proof *Proof, id string) (own, found bool, err error) {
+func (s *Service) ownGrant(tx *store.Tx, account string, proof *Proof, id string) (own, found bool, err error) {
 	row, found, err := tx.Subscription(id)
 	switch {
 	case err != nil || !found:
@@ -322,59 +342,41 @@ func (s *Service) ownGrant(tx Tx, account string, proof *Proof, id string) (own,
 
 // leftInstallation ends installation id once it holds no live grant, and
 // writes its stop marker first when stop is set.
-func (s *Service) leftInstallation(tx Tx, account, id string, stop bool) error {
-	now := s.clock.Now()
+func (s *Service) leftInstallation(tx *store.Tx, id string, stop bool) error {
 	if stop {
 		inst, found, err := tx.Installation(id)
 		if err != nil || !found {
 			return err
 		}
 		if inst.StoppedAt.IsZero() {
-			inst.StoppedAt = now
-			if err := tx.PutInstallation(inst); err != nil {
+			inst.StoppedAt = s.clock.Now()
+			if err := tx.PutInstallation(&inst); err != nil {
 				return err
 			}
 		}
 	}
-	return endIfEmpty(tx, account, id, now)
+	return tx.EndEmptyInstallation(id)
 }
 
 // proveIn checks proof for account under the current epoch and answers
 // the installation it proves, refused 0, or Stopped or Unknown. With write
 // set it deletes a proven installation of another epoch, which never
 // outlives the accounts it was made for.
-func (*Service) proveIn(tx Tx, account string, proof *Proof, write bool) (inst InstallationRow, refused Outcome, err error) {
+func (*Service) proveIn(tx *store.Tx, account string, proof *Proof, write bool) (inst store.Installation, refused Outcome, err error) {
 	inst, found, err := tx.Installation(proof.Installation)
 	if err != nil || !found || inst.Account != account || !proof.proves(&inst) {
-		return InstallationRow{}, Unknown, err
+		return store.Installation{}, Unknown, err
 	}
 	c, _, err := tx.Cursor()
 	switch {
 	case err != nil:
-		return InstallationRow{}, Unknown, err
+		return store.Installation{}, Unknown, err
 	case inst.Epoch != c.Epoch && write:
-		return InstallationRow{}, Unknown, tx.DeleteInstallation(inst.ID)
+		return store.Installation{}, Unknown, tx.DeleteInstallation(inst.ID)
 	case inst.Epoch != c.Epoch:
-		return InstallationRow{}, Unknown, nil
+		return store.Installation{}, Unknown, nil
 	case !inst.StoppedAt.IsZero():
 		return inst, Stopped, nil
 	}
 	return inst, 0, nil
-}
-
-// endIfEmpty sets ended_at on installation id once it holds no live grant.
-func endIfEmpty(tx Tx, account, id string, now time.Time) error {
-	inst, found, err := tx.Installation(id)
-	if err != nil || !found || !inst.EndedAt.IsZero() {
-		return err
-	}
-	rows, err := tx.SubscriptionsOf(account)
-	if err != nil {
-		return err
-	}
-	if slices.ContainsFunc(rows, func(r SubscriptionRow) bool { return r.Installation == id && r.EndSeq == 0 }) {
-		return nil
-	}
-	inst.EndedAt = now
-	return tx.PutInstallation(inst)
 }

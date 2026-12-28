@@ -25,6 +25,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`ssrf`](ssrf) | Keeps your Go service's outbound requests off private networks and cloud metadata endpoints, by checking URLs before you fetch and every address at connect time. |
 | [`jsonx`](jsonx) | Decodes the integer fields of someone else's JSON in Go, whether a value arrives as `14`, `"14"`, `null`, `"unknown"` or `9.0`, under one policy you choose, and caps how many elements an untrusted JSON body may decode before it allocates them. |
 | [`xmlx`](xmlx) | Caps the memory and work an untrusted XML document can cost your Go program, before and during an `encoding/xml` decode. |
+| [`zipx`](zipx) | Opens a ZIP file from a stranger without letting its list of entries fill the memory, and hands your Go code the `*zip.Reader` it knows. |
 | [`pathinside`](pathinside) | Catches path traversal in Go by checking that an untrusted path stays inside its root, and that a path from a config file was written without `..`. |
 | [`keyenc`](keyenc) | Joins untrusted strings into one cache, dedupe or map key with no separator collisions, and builds the same key byte for byte in Go and TypeScript. |
 | [`secretscan`](secretscan) | Tells your Go code whether a string someone is about to post or send looks like a credential, and names the gitleaks rule that matched, with a cost that grows with the string's length up to a 64 KiB bound. |
@@ -40,7 +41,6 @@ Nothing here imports a cplieger repository outside this one.
 | [`httpcache`](httpcache) | Makes your Go client's repeated GET requests cost less: when the server answers `304 Not Modified`, the answer comes from memory. |
 | [`httpserver`](httpserver) | Hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, and serves a single-page app under a strict Content-Security-Policy. |
 | [`httpwire`](httpwire) | Declares your Go app's JSON API once, as a table of rows that binds typed handlers, answers one error envelope and replays idempotent writes, with a matching TypeScript decoder for the browser. |
-| [`jobhttp`](jobhttp) | Serves your Go app's background jobs over HTTP as `httpwire` rows: start rows that refuse a second start of a running scope, a live job list with progress, paged history, cancel and wake, over a `scheduler` executor. |
 | [`ownersock`](ownersock) | Gives your Go app an admin socket that only processes running as the app's own user can reach, serving HTTP over a unix socket with a client whose errors tell the command-line user what to do. |
 | [`sse`](sse) | Keeps browser tabs in step with your Go server's Server-Sent Events through sleep, reconnects and restarts, with a Go hub and a matching TypeScript browser client. |
 | [`webhook`](webhook) | Sends a message from your Go app to a chat, a phone service or a program of your user's own, as one web request that a JSON template file describes, so a new service is a new file. |
@@ -62,6 +62,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`scheduler`](scheduler) | Lets your Go container run its job on an interval or an outside trigger, with no overlapping runs and a clean shutdown. |
 | [`toast`](toast) | Decides what a person using your Go app gets told, in the app and as a browser push, from a table of kinds your app raises inside its own store transactions. |
 | [`sqlitestore`](sqlitestore) | Keeps your Go app's data in SQLite files that survive power cuts, failing disks and updates, with backups made while the app runs. |
+| [`storewire`](storewire) | Joins your Go app's SQLite files to its HTTP API, so that a request sent twice takes effect once, also when the app was killed in between. |
 | [`filesafe`](filesafe) | Writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file. |
 | [`keylock`](keylock) | Gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs. |
 | [`kirocli`](kirocli) | Lets your Go app read kiro-cli's session store, find kiro-cli's data and runtime directories, and start kiro-cli's engine with faster Node.js flags. |

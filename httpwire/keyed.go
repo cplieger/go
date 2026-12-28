@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -126,15 +127,15 @@ func (s *keyedRuns) unclaim(hs [32]byte) {
 // returns.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	built, _, _ := builtFor(r.Header) // wireCheck saw one
-	fp := fingerprint(ep.Name, built, d, scopeOf(r.Context()).guardSent)
+	caller := scopeOf(r.Context())
+	fp := fingerprint(ep.Name, built, d, caller.guardSent)
 	if r.Context().Err() != nil {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun, Message: "the request ended before it was run"})
 		return
 	}
 	s := a.idem
-	p := PrincipalOf(r.Context())
 	k := IdempotencyKey{Row: ep.Name, Key: d.key}
-	cred := credentialSum(p)
+	cred := credentialSum(caller.p, caller.scheme)
 	if !s.admit(cred) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyStoreFull, Message: "the server runs no more keyed requests for this credential now"})
 		return
@@ -267,11 +268,22 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	run(buf, r)
 }
 
+// storeCodes say that the store did not take the handler's first save. They
+// are never kept, so a resend under the key runs once the store is well.
+var storeCodes = []errcode.Code{CodeStoreUnavailable, CodeStoreFull, CodeStoreDamaged}
+
+// keepsNothing reports whether a handler's refusal ans did nothing and may be
+// another one the next time: the store did not take the save, or the refusal
+// says when to come back. Kept, it would answer who does so the same again.
+func (a *API) keepsNothing(ans *KeptAnswer) bool {
+	return slices.Contains(storeCodes, ans.Code) || ans.RetryAfter > 0 && a.noEffect(ans.Code)
+}
+
 // settle reads the run's outcome from one Confirm, inserting a kept
 // typed-stage or NoEffect refusal, and answers the record found when its
 // credential and fingerprint are the run's, as Load requires of a replay,
 // internal_not_run when Confirm succeeds with no record after KeepAnswer
-// refused an answer past MaxAnswer, a handler's store_unavailable as written
+// refused an answer past MaxAnswer, an answer that keepsNothing as written
 // when no record was found (a failed Confirm included), or outcome_unknown
 // for anything else the store does not establish, another request's record
 // included, since the handler may have acted.
@@ -288,9 +300,9 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	case err == nil && kr.tooLarge.Load():
 		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
 		return settled{err: &Error{Code: CodeInternalNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
-	case captured && !buf.typed && ans.Code == CodeStoreUnavailable:
-		// The handler's first transaction could not begin, so nothing
-		// committed, and a Confirm failing on the same store says no more.
+	case captured && !buf.typed && a.keepsNothing(&ans):
+		// The handler's first save did not happen, and a Confirm failing on
+		// the same store says no more.
 		return settled{rec: &ans}
 	default:
 		a.logUnsettled(kr, owed, err)
@@ -317,7 +329,7 @@ func (a *API) insertRule(ep *Endpoint, ans *KeptAnswer, captured, typed bool) (i
 		return false, ""
 	case ans.Status < http.StatusBadRequest:
 		return false, "httpwire: handler returned success without a confirmed replay record"
-	case !keepable(a.table.Catalog, ep, ans, typed):
+	case !typed && a.keepsNothing(ans), !keepable(a.table.Catalog, ep, ans, typed):
 		return false, ""
 	case typed || a.noEffect(ans.Code):
 		return true, ""

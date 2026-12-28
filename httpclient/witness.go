@@ -21,16 +21,21 @@ import (
 // for all of them. After [Do] or [GetBytes] it speaks for the last try alone, and of
 // the errors of two calls joined into one it says nothing. An [http.Client] also returns
 // what your own CheckRedirect or GetBody fails with: the error of another call there
-// speaks for that call. [WithNext] takes the proof away.
-func Unsent(err error) bool { return factsOf(err).found&(foundUnsent|foundLeft) == foundUnsent }
+// speaks for that call. [WithNext] takes the proof away, and so does the Timeout of an
+// http.Client: bound the request's context instead.
+func Unsent(err error) bool {
+	// An error too large to read whole may hold the word that a try left.
+	return factsOf(err).found&(foundUnsent|foundLeft|foundCut) == foundUnsent
+}
 
 // WitnessSend returns a RoundTripper over next whose errors [Unsent] can judge, for a
 // client without retries or below a RoundTripper of your own. [NewRetryRoundTripper]
 // does the same for the transport it stands on. Only an [*http.Transport] is watched,
 // also under [StallTimeout]. Over any other next the proof is that of the WitnessSend
 // below it, and next must send all it sends through that one and with the request's
-// context: nothing here sees what goes another way. A nil next is a [Transport]'s
-// default.
+// context: nothing here sees what goes another way. A RoundTripper of your own that
+// sends more than once needs a second WitnessSend around it, or the error speaks for
+// its last try alone. A nil next is a [Transport]'s default.
 func WitnessSend(next http.RoundTripper) http.RoundTripper {
 	if next == nil {
 		next = sharedDirect
@@ -42,9 +47,13 @@ type witnessed struct{ next http.RoundTripper }
 
 func (w witnessed) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err, unsent := watchSend(w.next, req)
-	// http.Client looks for this very type to say that a server speaks plain HTTP.
-	if _, plain := err.(tls.RecordHeaderError); unsent && !plain { //nolint:errorlint // as http.Client looks
-		err = &sendError{Err: err}
+	if unsent {
+		// http.Client says so of the bare error alone, and the mark would hide it.
+		if tlsErr, ok := err.(tls.RecordHeaderError); ok && string(tlsErr.RecordHeader[:]) == "HTTP/" { //nolint:errorlint // as http.Client looks
+			err = http.ErrSchemeMismatch
+		}
+		// The rules that retry a hang-up know net/http's bare io.EOF only without a mark on it.
+		err = &sendError{Err: nameHangUp(err)}
 	}
 	return resp, err
 }
@@ -101,6 +110,9 @@ func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, 
 			}
 		}()
 	}
+	if ended := endedBefore(req); ended != nil {
+		return nil, ended, req.Response == nil
+	}
 	if t := netTransport(next); t != nil {
 		resp, err, unsent = watchTransport(t, next, req)
 	} else {
@@ -120,6 +132,17 @@ func watchSend(next http.RoundTripper, req *http.Request) (resp *http.Response, 
 	// A redirect's hop follows a request that a server has answered.
 	unsent = unsent && req.Response == nil
 	return resp, afterSends(ownEnd(ctx, err), !unsent), unsent
+}
+
+// endedBefore is the error of a context that ended before req was sent, with the body
+// closed as a round tripper has to. net/http asks for no connection then either, but
+// shows nothing of it.
+func endedBefore(req *http.Request) error {
+	err := req.Context().Err()
+	if err != nil && req.Body != nil {
+		_ = req.Body.Close()
+	}
+	return err
 }
 
 // watchTransport is one round trip through next, which ends at t, and whether an error
@@ -179,6 +202,15 @@ func afterSends(err error, left bool) error {
 	return err
 }
 
+// endedAfter marks err, which ended a call between two tries, with the proof that no try
+// before it left.
+func endedAfter(err error, left bool) error {
+	if left {
+		return err
+	}
+	return &sendError{Err: err}
+}
+
 // sendError marks an error as [Unsent]'s proof, or takes that proof away where a try
 // before this one left. It says nothing else.
 type sendError struct {
@@ -196,24 +228,29 @@ func (e *sendError) placeOf() *source { return e.src }
 // Timeout keeps the answer of the error it marks.
 func (e *sendError) Timeout() bool { return isTimeout(e.Err) }
 
-// peelSend takes a send mark off the top of err, or off what one *url.Error there
-// holds, for the rules that look at the top alone.
+// peelSend takes the send marks off the top of err, or off what one *url.Error there
+// holds, for the rules that look at the top alone. Two witnesses leave two marks.
 func peelSend(err error) (mark *sendError, bare error) {
 	u, underURL := err.(*url.Error)
+	bare = err
 	if underURL && u != nil {
-		err = u.Err
+		bare = u.Err
 	}
-	mark, ok := err.(*sendError)
-	switch {
-	case !ok || mark == nil:
-		if underURL {
-			err = u
+	for {
+		m, ok := bare.(*sendError)
+		if !ok || m == nil {
+			break
 		}
+		mark = &sendError{Err: m.Err, left: m.left || mark != nil && mark.left}
+		bare = m.Err
+	}
+	switch {
+	case mark == nil:
 		return nil, err
 	case underURL:
-		return mark, &url.Error{Op: u.Op, URL: u.URL, Err: mark.Err}
+		return mark, &url.Error{Op: u.Op, URL: u.URL, Err: bare}
 	}
-	return mark, mark.Err
+	return mark, bare
 }
 
 // remark puts mark back over err.

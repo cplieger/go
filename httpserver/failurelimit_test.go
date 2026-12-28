@@ -480,8 +480,8 @@ func TestFailureLimiterMiddleware_refusal(t *testing.T) {
 	if got := w.Header().Get("Retry-After"); got != "2" {
 		t.Errorf("Retry-After = %q with 1.5 s left, want 2", got)
 	}
-	if body := w.Body.String(); !strings.Contains(body, `"too_many_auth_failures"`) {
-		t.Errorf("body = %s, want the code too_many_auth_failures", body)
+	if body := w.Body.String(); !strings.Contains(body, `"too_many_auth_failures"`) || !strings.Contains(body, `"too many failed authentication attempts"`) {
+		t.Errorf("body = %s, want the code too_many_auth_failures and its message", body)
 	}
 	again := ask("198.51.100.1", "wrong")
 	right, wrong := strictEnvelope(t, w), strictEnvelope(t, again)
@@ -490,12 +490,27 @@ func TestFailureLimiterMiddleware_refusal(t *testing.T) {
 		t.Errorf("a wrong key got %d %q %+v, the right one %d %q %+v: want the same", again.Code, again.Header().Get("Retry-After"), wrong, w.Code, w.Header().Get("Retry-After"), right)
 	}
 
-	own := gate(t, f, func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
+	own := gate(t, f, func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte("own " + string(code)))
+		_, _ = w.Write([]byte("own " + string(code) + ", " + msg))
 	})
-	if got := own("198.51.100.1", "right").Body.String(); got != "own too_many_auth_failures" {
+	if got := own("198.51.100.1", "right").Body.String(); got != "own too_many_auth_failures, too many failed authentication attempts" {
 		t.Errorf("body through the app's own responder = %q", got)
+	}
+}
+
+// An app with one key needs neither the global window nor what is exempt from it.
+func TestFailureLimiter_withoutTheGlobalWindow(t *testing.T) {
+	f, err := httpserver.NewFailureLimiter(httpserver.FailureLimits{PerKey: 2, PerKeyWindow: time.Minute, MaxKeys: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := netip.MustParseAddr("198.51.100.1")
+	for want := range 3 {
+		f.MarkGood("app", client)
+		if throttled, _ := f.Decide(client, true); throttled != (want == 2) {
+			t.Errorf("failure %d: throttled = %v", want+1, throttled)
+		}
 	}
 }
 

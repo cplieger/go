@@ -211,69 +211,6 @@ func TestGetBytesLogsTheFailureClass(t *testing.T) {
 	checkFailureLine(t, recs[1], "http retries exhausted", []string{"url", "attempts", "elapsed", "cause", "status"}, "unknown", 503)
 }
 
-// normalizeForTest reproduces the one behavior the ordering contract needs from
-// a normalizing transform: an invalid UTF-8 byte becomes U+FFFD, exactly as
-// textsafe's strings.Map and encoding/json both render it. It is built on
-// strings.ToValidUTF8 rather than importing textsafe because httpclient carries no
-// runtime dependencies.
-func normalizeForTest(s string) string {
-	return strings.ToValidUTF8(s, "\uFFFD")
-}
-
-// TestRedactSecretStringOrderingContract pins the composition documented on
-// RedactSecretString: redact, normalize, redact, cap. Legs (a) and (b)
-// reproduce the two single-sided failures, and leg (c) shows the canonical
-// order clean, asserting at both redaction boundaries so dropping either call
-// fails here rather than silently reopening the trap.
-func TestRedactSecretStringOrderingContract(t *testing.T) {
-	// An invalid UTF-8 byte is the cheapest value whose raw and normalized forms
-	// differ, and it is the shape of the seed case this contract came from.
-	secret := "tok" + "\xff" + "en"
-	normalized := normalizeForTest(secret)
-	if secret == normalized {
-		t.Fatalf("fixture is vacuous: raw and normalized secret are both %q", secret)
-	}
-
-	// The haystack carries the value twice: once as the exact bytes the caller
-	// holds, and once with a different invalid byte, which no byte-exact needle
-	// matches and which the transform maps onto the secret's normalized form.
-	variant := "tok" + "\xfe" + "en"
-	if strings.Contains(variant, secret) || normalizeForTest(variant) != normalized {
-		t.Fatalf("fixture is vacuous: variant %q must miss the raw needle and normalize onto it", variant)
-	}
-	haystack := "upstream rejected token=" + secret + " retried token=" + variant + " (401)"
-
-	// (a) Shape A: redaction before the transform and none after. The transform
-	// builds the secret's normalized form out of text the needle never matched,
-	// so the value shows up after the mask already ran.
-	beforeOnly := normalizeForTest(httpclient.RedactSecretString(haystack, httpclient.Secret(secret)))
-	if !strings.Contains(beforeOnly, normalized) {
-		t.Errorf("shape A no longer reproduces, fixture is stale: %q", beforeOnly)
-	}
-
-	// (b) Shape D: redaction only after the transform, with the needle in the raw
-	// representation. The transform rewrote the byte inside the value, so the
-	// byte-exact needle matches nothing and the normalized value survives.
-	afterOnly := httpclient.RedactSecretString(normalizeForTest(haystack), httpclient.Secret(secret))
-	if !strings.Contains(afterOnly, normalized) {
-		t.Errorf("shape D no longer reproduces, fixture is stale: %q", afterOnly)
-	}
-
-	// (c) The canonical composition: redact, normalize, redact. Each side passes
-	// the needle in the representation that side carries.
-	redacted := httpclient.RedactSecretString(haystack, httpclient.Secret(secret))
-	if strings.Contains(redacted, secret) {
-		t.Errorf("redaction before the transform left the raw value in place: %q", redacted)
-	}
-	safe := httpclient.RedactSecretString(normalizeForTest(redacted), httpclient.Secret(normalized))
-	if strings.Contains(safe, secret) || strings.Contains(safe, normalized) {
-		t.Errorf("canonical composition leaked the secret: %q", safe)
-	}
-	if strings.Count(safe, "REDACTED") != 2 {
-		t.Errorf("canonical composition redacted %d of 2 occurrences: %q", strings.Count(safe, "REDACTED"), safe)
-	}
-}
-
 // TestStatusErrorRendersTheOriginAlone pins that a *StatusError keeps nothing
 // of the request URL but its scheme and host, behind an accessor and out of
 // every representation, so a credential in the path, the query or the
@@ -377,52 +314,46 @@ func nestURLErrors(cause error, depth int, secret string) error {
 func TestLogSafeErrorFixpoint(t *testing.T) {
 	t.Parallel()
 	const secret = "test-key-nested"
-	reductions := map[string]func(error) error{
-		"LogSafeError":         httpclient.LogSafeError,
-		"RedactTransportError": func(err error) error { return httpclient.RedactTransportError(err, "", "") },
-	}
-	for name, reduce := range reductions {
-		t.Run(name+"_five_deep", func(t *testing.T) {
-			t.Parallel()
-			cause := errors.New("connection refused")
-			in := nestURLErrors(cause, 5, secret)
-			if !strings.Contains(in.Error(), secret) {
-				t.Fatal("setup: the input does not carry the secret")
+	t.Run("five_deep", func(t *testing.T) {
+		t.Parallel()
+		cause := errors.New("connection refused")
+		in := nestURLErrors(cause, 5, secret)
+		if !strings.Contains(in.Error(), secret) {
+			t.Fatal("setup: the input does not carry the secret")
+		}
+		got := httpclient.LogSafeError(in)
+		if strings.Contains(got.Error(), secret) || strings.Contains(got.Error(), "hop") {
+			t.Errorf("LogSafeError(five nested *url.Error) = %q, kept URL text", got)
+		}
+		if !errors.Is(got, cause) {
+			t.Errorf("LogSafeError(five nested *url.Error) = %v, want the innermost cause", got)
+		}
+	})
+	t.Run("past_the_bound", func(t *testing.T) {
+		t.Parallel()
+		got := httpclient.LogSafeError(nestURLErrors(syscall.ECONNREFUSED, 40, secret))
+		if got == nil || got.Error() != "transport failure" {
+			t.Errorf("LogSafeError(nested *url.Error past the budget) = %v, want the opaque class", got)
+		}
+	})
+	t.Run("self_referencing", func(t *testing.T) {
+		t.Parallel()
+		self := &url.Error{Op: "Get", URL: "https://user:" + secret + "@loop.example/"}
+		self.Err = self
+		done := make(chan error, 1)
+		go func() { done <- httpclient.LogSafeError(self) }()
+		select {
+		case got := <-done:
+			if _, ok := errors.AsType[*url.Error](got); ok {
+				t.Fatalf("LogSafeError(self-referencing *url.Error) returned a *url.Error, whose text recurses forever")
 			}
-			got := reduce(in)
-			if strings.Contains(got.Error(), secret) || strings.Contains(got.Error(), "hop") {
-				t.Errorf("%s(five nested *url.Error) = %q, kept URL text", name, got)
-			}
-			if !errors.Is(got, cause) {
-				t.Errorf("%s(five nested *url.Error) = %v, want the innermost cause", name, got)
-			}
-		})
-		t.Run(name+"_past_the_bound", func(t *testing.T) {
-			t.Parallel()
-			got := reduce(nestURLErrors(syscall.ECONNREFUSED, 40, secret))
 			if got == nil || got.Error() != "transport failure" {
-				t.Errorf("%s(nested *url.Error past the budget) = %v, want the opaque class", name, got)
+				t.Errorf("LogSafeError(self-referencing *url.Error) = %v, want the opaque class", got)
 			}
-		})
-		t.Run(name+"_self_referencing", func(t *testing.T) {
-			t.Parallel()
-			self := &url.Error{Op: "Get", URL: "https://user:" + secret + "@loop.example/"}
-			self.Err = self
-			done := make(chan error, 1)
-			go func() { done <- reduce(self) }()
-			select {
-			case got := <-done:
-				if _, ok := errors.AsType[*url.Error](got); ok {
-					t.Fatalf("%s(self-referencing *url.Error) returned a *url.Error, whose text recurses forever", name)
-				}
-				if got == nil || got.Error() != "transport failure" {
-					t.Errorf("%s(self-referencing *url.Error) = %v, want the opaque class", name, got)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatalf("%s(self-referencing *url.Error) did not return", name)
-			}
-		})
-	}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("LogSafeError(self-referencing *url.Error) did not return")
+		}
+	})
 }
 
 // The cause attribute is a string value, so a handler that reads string

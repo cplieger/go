@@ -334,3 +334,17 @@ func TestUnreadableKeptFileBecomesOrphan(t *testing.T) {
 	}
 	assertGone(t, dir, fileName(orphanKey))
 }
+
+// The files outlive an update, so their names never change: the SHA-256 of the
+// three parts, each with its length in front.
+func TestFileName_stays(t *testing.T) {
+	t.Parallel()
+	for want, k := range map[string]Key{
+		"98dd358d52ea3d97ea1bc2f3f8e80853c6d98a12949fcf9626d6568836343c53": {Space: "poster", ID: "tt0133093", File: "w500.jpg"},
+		"2e5cc17c29dd93a3fc756e320da6ca34d64e4a88b106929fc5d34fea170fe60d": {Space: "", ID: "a", File: ""},
+	} {
+		if got := fileName(k); got != want {
+			t.Errorf("fileName(%+v) = %s, want %s", k, got, want)
+		}
+	}
+}

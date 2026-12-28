@@ -114,10 +114,18 @@ describe("retainListening", () => {
     expect(Object.keys(held(got).sources).sort()).toEqual(["settings", "store"]);
   });
 
-  it("a changed frame for a source it holds nothing for, or on another epoch, leaves it unchanged", () => {
+  it("a changed frame on another epoch than its source's marks it lost, as a live tab loses track", () => {
+    const retained = fold(listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], W1));
+    const got = retainListening(retained, changed("store", E2, 9, ["runs"]));
+    const h = harness();
+    expect(() => h.feed.onFrame(must(got))).toThrow();
+    expect(h.reconnect).toHaveBeenCalledOnce();
+    expect(h.wires).toEqual([W1]);
+  });
+
+  it("a changed frame for a source it holds nothing for, or no news, leaves it unchanged", () => {
     const retained = fold(listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], W1));
     expect(retainListening(retained, changed("live", E1, 9, ["queue"]))).toBe(retained);
-    expect(retainListening(retained, changed("store", E2, 9, ["runs"]))).toBe(retained);
     expect(retainListening(retained, changed("store", E1, 4, ["runs"]))).toBe(retained);
     expect(retainListening(null, changed("store", E1, 9, ["runs"]))).toBeNull();
   });
