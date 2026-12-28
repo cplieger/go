@@ -187,8 +187,8 @@ func TestListen_custody(t *testing.T) {
 		listens(t, path, slog.New(slog.NewTextHandler(logs, nil)))
 		dials(t, path)
 		out := logs.String()
-		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "filesafe: private directory") {
-			t.Errorf("logs %q, want one filesafe reach warning", out)
+		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "others can reach the socket's directory") {
+			t.Errorf("logs %q, want one warning about the reach", out)
 		}
 		if strings.Contains(out, secretDir) {
 			t.Errorf("the warning %q names the directory", out)

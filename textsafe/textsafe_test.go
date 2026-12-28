@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // TestSanitize pins the shared unsafe-rune policy for the slog/JSON sinks:
@@ -334,7 +334,7 @@ func TestIsUnsafeNonASCII(t *testing.T) {
 
 // TestSanitizeSingleLineBounded covers the log-bound preset: within-cap
 // input is byte-identical to SanitizeSingleLine (no marker), an over-cap
-// result truncates on a rune boundary with the "..." marker outside the cap,
+// result truncates on a rune boundary with the "..." marker inside the cap,
 // the cap measures the SANITIZED form (invalid bytes grow into U+FFFD), and
 // the non-positive-cap and empty-input edges hold.
 func TestSanitizeSingleLineBounded(t *testing.T) {
@@ -346,12 +346,13 @@ func TestSanitizeSingleLineBounded(t *testing.T) {
 	}{
 		{"within cap untouched", "hello", 10, "hello"},
 		{"exactly at cap untouched", "hello", 5, "hello"},
-		{"over cap truncated with marker", "hello world", 5, "hello..."},
+		{"over cap truncated with marker", "hello world", 8, "hello..."},
 		{"sanitizes before capping", "a\nb\x1bc", 10, "a b c"},
-		{"rune boundary respected", "aé", 2, "a..."},
-		{"cap measures sanitized growth", "\xff\xff", 3, "\uFFFD..."},
-		{"non-positive cap yields the marker alone", "abc", 0, "..."},
-		{"negative cap yields the marker alone", "abc", -2, "..."},
+		{"rune boundary respected", "aéééé", 6, "aé..."},
+		{"cap measures sanitized growth", "\xff\xff\xff", 8, "\uFFFD..."},
+		{"no room for the marker", "abc", 2, "ab"},
+		{"zero cap", "abc", 0, ""},
+		{"negative cap", "abc", -2, ""},
 		{"empty input stays empty", "", 0, ""},
 		{"empty input with negative cap stays empty", "", -1, ""},
 	}
@@ -407,13 +408,13 @@ func TestSanitizeCappedPair(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, p := range []struct {
 				name string
-				fn   func(string, int, string) (string, bool)
+				fn   func(string, int, textsafe.Marker, ...string) (string, bool)
 				want string
 			}{
 				{"SanitizeCapped", textsafe.SanitizeCapped, tc.wantKeep},
 				{"SanitizeSingleLineCapped", textsafe.SanitizeSingleLineCapped, tc.wantStrict},
 			} {
-				got, cut := p.fn(tc.in, tc.n, tc.marker)
+				got, cut := p.fn(tc.in, tc.n, textsafe.Marker(tc.marker))
 				if got != p.want || cut != tc.wantCut {
 					t.Errorf("%s(%q, %d, %q) = (%q, %v), want (%q, %v)",
 						p.name, tc.in, tc.n, tc.marker, got, cut, p.want, tc.wantCut)
@@ -428,16 +429,6 @@ func TestSanitizeCappedPair(t *testing.T) {
 			}
 		})
 	}
-}
-
-// legacySanitizeSingleLineBounded is the byte-parity oracle for the ~15 plain
-// call sites across the cplieger repos whose output must not move by a byte.
-func legacySanitizeSingleLineBounded(s string, n int) string {
-	s = textsafe.SanitizeSingleLine(s)
-	if s == "" || len(s) <= n {
-		return s
-	}
-	return textsafe.CapBytes(s, n) + "..."
 }
 
 // legacyCapped is the sanitize-first form: it sanitizes ALL of the value and
@@ -474,17 +465,17 @@ func TestSanitizeCappedParity(t *testing.T) {
 	caps := []int{-5, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 100}
 	policies := []struct {
 		name     string
-		capped   func(string, int, string) (string, bool)
+		capped   func(string, int, textsafe.Marker, ...string) (string, bool)
 		sanitize func(string) string
 	}{
-		{"SanitizeCapped", textsafe.SanitizeCapped, textsafe.Sanitize},
-		{"SanitizeSingleLineCapped", textsafe.SanitizeSingleLineCapped, textsafe.SanitizeSingleLine},
+		{"SanitizeCapped", textsafe.SanitizeCapped, plain(textsafe.Sanitize)},
+		{"SanitizeSingleLineCapped", textsafe.SanitizeSingleLineCapped, plain(textsafe.SanitizeSingleLine)},
 	}
 	for _, in := range inputs {
 		for _, marker := range markers {
 			for _, n := range caps {
 				for _, p := range policies {
-					got, cut := p.capped(in, n, marker)
+					got, cut := p.capped(in, n, textsafe.Marker(marker))
 					wantText, wantCut := composedCapFirst(in, n, marker, p.sanitize)
 					if got != wantText || cut != wantCut {
 						t.Errorf("%s(%q, %d, %q) = (%q, %v), the cap-first form is (%q, %v)",
@@ -496,23 +487,17 @@ func TestSanitizeCappedParity(t *testing.T) {
 	}
 }
 
-// TestSanitizeSingleLineBoundedParity pins the rebuilt preset byte-for-byte
-// against that oracle across the adversarial corpus and every interesting
-// cap, including the caps just below the marker's own width and the
-// n < len(s) <= n+3 window where a marker-inside-cap primitive would decide
-// differently. The preset's marker stays OUTSIDE its cap; that is its
-// contract, not a defect the rebuild corrects.
-func TestSanitizeSingleLineBoundedParity(t *testing.T) {
-	inputs := []string{
-		"", "a", "hello world", "already ends in...", "a\nb\r\nc", "a\x1b[2Jb",
-		"a\u202evil\u202cb", "葬送のフリーレン", "a\U0001f600b", "\xff\xff\xff", "\xed\xa0\x80",
-	}
-	caps := []int{-5, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 100}
-	for _, in := range inputs {
-		for _, n := range caps {
-			got := textsafe.SanitizeSingleLineBounded(in, n)
-			if want := legacySanitizeSingleLineBounded(in, n); got != want {
-				t.Errorf("SanitizeSingleLineBounded(%q, %d) = %q, pre-rebuild form was %q", in, n, got, want)
+// The short forms are the capped ones with "..." as the marker.
+func TestBoundedIsCapped(t *testing.T) {
+	for _, in := range []string{"", "a", "hello world", "already ends in...", "a\nb\r\nc", "葬送のフリーレン", "\xff\xff\xff", "k3y and more"} {
+		for _, n := range []int{-5, 0, 1, 2, 3, 4, 7, 8, 13, 100} {
+			line, _ := textsafe.SanitizeSingleLineCapped(in, n, "...", "k3y")
+			if got := textsafe.SanitizeSingleLineBounded(in, n, "k3y"); got != line {
+				t.Errorf("SanitizeSingleLineBounded(%q, %d) = %q, want %q", in, n, got, line)
+			}
+			lines, _ := textsafe.SanitizeCapped(in, n, "...", "k3y")
+			if got := textsafe.SanitizeBounded(in, n, "k3y"); got != lines {
+				t.Errorf("SanitizeBounded(%q, %d) = %q, want %q", in, n, got, lines)
 			}
 		}
 	}

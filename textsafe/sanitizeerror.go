@@ -6,7 +6,7 @@ import "fmt"
 const defaultErrorBytes = 1024
 
 // SanitizeError returns err with a text that is safe to log: one line, without the
-// secrets and at most n bytes long, as [RedactSingleLineCapped] makes it, marker
+// secrets and at most n bytes long, as [SanitizeSingleLineCapped] makes it, marker
 // included. An n of zero or less is 1024. errors.Is and errors.As still find err, and
 // what they find has its own text. It returns nil for a nil err.
 func SanitizeError(err error, n int, marker Marker, secrets ...string) error {
@@ -16,7 +16,7 @@ func SanitizeError(err error, n int, marker Marker, secrets ...string) error {
 	if n <= 0 {
 		n = defaultErrorBytes
 	}
-	text, _ := RedactSingleLineCapped(err.Error(), n, marker, secrets...)
+	text, _ := SanitizeSingleLineCapped(err.Error(), n, marker, secrets...)
 	return &sanitizedError{text: text, err: err}
 }
 
