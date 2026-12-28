@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -194,10 +193,9 @@ func (s *Section[T]) changes(ctx context.Context, q sqlitestore.Queryer, in map[
 
 // Try returns a section as a save would leave it, with its secrets for the app's own
 // use, and saves nothing: for a button such as "test the connection". It looks at no
-// tag, and refuses the fields that [Section.Set] would refuse. A stored secret is there
-// only where all that it was given for is the same, and is [errcode.FieldRequired]
-// otherwise. A save keeps it, and the history says so, but a try leaves no trace: whoever
-// sits at somebody's open page could have it sent to an address of their own.
+// tag, and refuses the fields that [Section.Set] would refuse. A stored secret is taken
+// also for another address, as by a save. One that a person has to type again is
+// [errcode.FieldRequired].
 func (s *Section[T]) Try(ctx context.Context, q sqlitestore.Queryer, in Input[T]) (v T, secrets map[string]masked.Secret, err error) {
 	r, err := s.stored(ctx, q)
 	if err != nil {
@@ -216,21 +214,18 @@ func (s *Section[T]) Try(ctx context.Context, q sqlitestore.Queryer, in Input[T]
 		return v, nil, err
 	}
 	bad = append(s.refused(in.Value, old, diff), bad...)
-	body, err := json.Marshal(in.Value)
-	if err != nil {
-		return v, nil, err
-	}
 	secrets = map[string]masked.Secret{}
 	for _, x := range s.Secrets {
-		text, there, e := s.tried(ctx, q, x, in.Secrets[x.Name], r.body, string(body))
-		if err = errors.Join(err, e); !there {
-			bad = append(bad, errcode.Field{Path: "secrets." + x.Name, Code: errcode.FieldRequired})
-		} else if !text.IsZero() {
-			secrets[x.Name] = text
+		text, state, err := s.after(ctx, q, x.Name, in.Secrets[x.Name])
+		if err != nil {
+			return v, nil, err
 		}
-	}
-	if err != nil {
-		return v, nil, err
+		switch state {
+		case Usable:
+			secrets[x.Name] = text
+		case Again:
+			bad = append(bad, errcode.Field{Path: "secrets." + x.Name, Code: errcode.FieldRequired})
+		}
 	}
 	if len(bad) > 0 {
 		return v, nil, bad
@@ -238,21 +233,15 @@ func (s *Section[T]) Try(ctx context.Context, q sqlitestore.Queryer, in Input[T]
 	return in.Value, secrets, nil
 }
 
-// tried is one secret for [Section.Try]: the one that was typed, or the stored one, or an
-// empty one where there is none. there is false when a person has to type it.
-func (s *Section[T]) tried(ctx context.Context, q sqlitestore.Queryer, x Secret, c SecretChange, before, after string) (text masked.Secret, there bool, err error) {
-	if c.clear || !c.text.IsZero() && c.text.Reveal() != "" {
-		return c.text, true, nil
+// after is a secret as it is after a change.
+func (s *Section[T]) after(ctx context.Context, q sqlitestore.Queryer, name string, c SecretChange) (masked.Secret, SecretState, error) {
+	switch {
+	case c.clear:
+		return masked.Secret{}, NotSet, nil
+	case c.text.IsZero(), c.text.Reveal() == "":
+		return s.Secret(ctx, q, name)
 	}
-	text, state, err := s.Secret(ctx, q, x.Name)
-	if err != nil || state == NotSet {
-		return masked.Secret{}, true, err
-	}
-	same, err := s.same(x, before, after)
-	if !same || state != Usable {
-		return masked.Secret{}, false, err
-	}
-	return text, true, err
+	return c.text, Usable, nil
 }
 
 // newBinding is a number that fits a column of SQLite, and is never 0.

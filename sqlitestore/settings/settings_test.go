@@ -631,7 +631,7 @@ func TestTry(t *testing.T) {
 		"nothing typed":                 {func(*mail) {}, nil, "stored"},
 		"an empty field":                {func(*mail) {}, typed(""), "stored"},
 		"another field":                 {func(m *mail) { m.From = "x" }, nil, "stored"},
-		"another host":                  {func(m *mail) { m.Host = "evil" }, nil, "! secrets.password"},
+		"another host":                  {func(m *mail) { m.Host = "there" }, nil, "stored"},
 		"another host and password":     {func(m *mail) { m.Host = "there" }, typed("new"), "new"},
 		"the password is taken away":    {func(m *mail) { m.Host = "there" }, map[string]settings.SecretChange{"password": settings.Clear()}, ""},
 		"a wrong port":                  {func(m *mail) { m.Port = 0 }, typed("new"), "! port"},
@@ -659,6 +659,19 @@ func TestTry(t *testing.T) {
 	}
 	if got := get(t, a, a.mail); got.Tag != saved.Tag || got.Value.Host != "here" {
 		t.Errorf("after all of them = %+v, want nothing saved", got)
+	}
+	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settings_secrets set text = null")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, _, err := a.mail.Try(ctx, tx, settings.Input[mail]{Value: saved.Value})
+		return err
+	})
+	if bad, _ := errors.AsType[errcode.FieldErrors](err); len(bad) != 1 || bad[0] != (errcode.Field{Path: "secrets.password", Code: errcode.FieldRequired}) {
+		t.Errorf("one that has to be typed again: %v, want it asked for", err)
 	}
 }
 
