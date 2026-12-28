@@ -2,7 +2,9 @@ package textsafe_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 
 	"github.com/cplieger/go/textsafe"
@@ -210,4 +212,20 @@ func ExampleIsToken68() {
 	// Output:
 	// true false
 	// false false
+}
+
+func ExampleCheckFieldValue() {
+	err := textsafe.CheckFieldValue("a-token-pasted-with-a-newline\n")
+	fmt.Println(errors.Is(err, textsafe.ErrFieldControl), err)
+	// Output: true textsafe: field value holds an ASCII control byte or DEL at byte 29
+}
+
+func ExampleSanitizeError() {
+	err := fmt.Errorf("upstream said: %q\n\x1b[2Jkey=%s: %w", "no", "k3y", fs.ErrPermission)
+	safe := textsafe.SanitizeError(err, 200, "...", "k3y")
+	fmt.Println(safe)
+	fmt.Println(errors.Is(safe, fs.ErrPermission))
+	// Output:
+	// upstream said: "no"  [2Jkey=[redacted]: permission denied
+	// true
 }

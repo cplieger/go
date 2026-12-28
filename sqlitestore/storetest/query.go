@@ -86,6 +86,8 @@ func NoScan(t testing.TB, db *sqlitestore.DB, table, statement string, args ...a
 	open := map[string]bool{} // the cursors on the table
 	for _, op := range program {
 		switch op.code {
+		case "Init": // the program of a trigger numbers its cursors anew
+			clear(open)
 		case "OpenRead", "OpenWrite", "ReopenIdx":
 			open[op.p1] = op.p3 == "0" && slices.Contains(pages, op.p2)
 		case "Rewind", "Last", "Count": // from the first row on, from the last one back

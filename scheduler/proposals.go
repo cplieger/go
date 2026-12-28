@@ -3,10 +3,11 @@ package scheduler
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"time"
+
+	"github.com/cplieger/go/keyenc"
 )
 
 // The bounds on held proposals.
@@ -187,18 +188,13 @@ func (e *Executor[P]) expireLocked(now time.Time) {
 }
 
 // DigestScope answers a scope for a key too long to spell in one: prefix, a
-// slash and the lowercase hex SHA-256 of parts, each part led by its length as
-// a uvarint so no two part lists collide. A prefix outside the scope grammar
+// slash and the lowercase hex [keyenc.FieldDigest] of parts, so no two part lists
+// collide. A prefix outside the scope grammar
 // or over 63 bytes panics.
 func DigestScope(prefix string, parts ...[]byte) string {
 	if len(prefix) > maxDigestPrefix || !validScope(prefix) {
 		panic(fmt.Sprintf("scheduler: DigestScope prefix outside the scope grammar or over %d bytes", maxDigestPrefix))
 	}
-	h := sha256.New()
-	var n [binary.MaxVarintLen64]byte
-	for _, p := range parts {
-		h.Write(binary.AppendUvarint(n[:0], uint64(len(p))))
-		h.Write(p)
-	}
-	return prefix + "/" + hex.EncodeToString(h.Sum(nil))
+	sum := keyenc.FieldDigest(parts...)
+	return prefix + "/" + hex.EncodeToString(sum[:])
 }
