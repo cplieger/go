@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/cplieger/go/unpack/internal/seal"
@@ -377,6 +378,22 @@ func TestDecoder_LeavesNothingBehind(t *testing.T) {
 	}
 	if _, err := decompress(t, []byte("more"), Zstd, 100, opt); err == nil || !strings.Contains(err.Error(), "goes on after the end") {
 		t.Errorf("four bytes left = %v, want them refused", err)
+	}
+}
+
+// TestDecoder_SourceFailureComesFirst pins that a refusal by a decoder whose input broke off is not the input's fault.
+func TestDecoder_SourceFailureComesFirst(t *testing.T) {
+	t.Parallel()
+	opt := sealed(seal.Zstd, func(r io.Reader, _ uint32) (io.ReadCloser, error) {
+		_, _ = io.Copy(io.Discard, r)
+		return nil, seal.ErrTime
+	})
+	src := io.MultiReader(strings.NewReader("half"), iotest.ErrReader(errors.New("the network is gone")))
+	if _, err := Decompress(t.Context(), src, Zstd, 100, 1<<20, opt); !errors.Is(err, ErrSource) {
+		t.Errorf("Decompress = %v, want ErrSource", err)
+	}
+	if _, err := Decompress(t.Context(), strings.NewReader("whole"), Zstd, 100, 1<<20, opt); err == nil || err.Error() != "unpack: the archive takes too much time" {
+		t.Errorf("Decompress of a whole source = %v, want its time named", err)
 	}
 }
 

@@ -41,7 +41,11 @@ func TestMain(m *testing.M) {
 	case "lingers on":
 		time.Sleep(time.Hour)
 	case "killed":
-		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		s := syscall.SIGKILL
+		if len(os.Args) > 1 {
+			s = syscall.SIGHUP
+		}
+		_ = syscall.Kill(os.Getpid(), s)
 		time.Sleep(time.Hour)
 	case "gives up":
 		_, _ = os.Stderr.WriteString(os.Args[1])
@@ -193,7 +197,8 @@ func TestStart_EndedFromOutside(t *testing.T) {
 		args []string
 	}{
 		"killed":     {seal.ProgramError{Ended: true}, []string{"killed"}},
-		"no thread":  {seal.ProgramError{Errno: syscall.EAGAIN}, []string{"gives up", thread}},
+		"hung up":    {seal.ProgramError{Ended: true}, []string{"killed", "hup"}},
+		"no thread":  {seal.ProgramError{}, []string{"gives up", thread}},
 		"many words": {nil, []string{"gives up", strings.Repeat("words ", 100_000/6) + thread}},
 	} {
 		p := self(tc.args...)
@@ -240,8 +245,9 @@ func TestStart_Bounds(t *testing.T) {
 				t.Fatal(err)
 			}
 			began := time.Now()
-			if out, err := io.ReadAll(r); string(out) != "begun" || err == nil {
-				t.Errorf("ReadAll = %q, %v; want the program ended after it began", out, err)
+			out, err := io.ReadAll(r)
+			if string(out) != "begun" || err == nil || (err == seal.ErrTime) != (what == "time") { //nolint:errorlint // the value itself, by contract
+				t.Errorf("ReadAll = %q, %v; want the program ended for its %s after it began", out, err, what)
 			}
 			if took := time.Since(began); took > 30*time.Second {
 				t.Errorf("it went on for %v", took)
@@ -265,9 +271,6 @@ func TestBounds_Set(t *testing.T) {
 			var l syscall.Rlimit
 			lerr := prlimit(c.Process.Pid, resource, nil, &l)
 			want := syscall.Rlimit{Cur: step.want, Max: step.want}
-			if resource == syscall.RLIMIT_CPU {
-				want.Max++
-			}
 			if err != nil || lerr != nil || l != want {
 				t.Errorf("set(%d) = %v; resource %d = %+v, %v; want %+v", step.set, err, resource, l, lerr, want)
 			}

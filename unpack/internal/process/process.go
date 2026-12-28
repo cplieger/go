@@ -53,7 +53,7 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 	}
 	if err = cmd.Start(); err == nil {
 		pid := cmd.Process.Pid
-		// A machine without memory ends this program before the app. The bounds hold where the system refuses this.
+		// A machine without memory looks at this program before the app. The bounds hold where the system refuses this.
 		_ = os.WriteFile("/proc/"+strconv.Itoa(pid)+"/oom_score_adj", []byte("1000"), 0o600)
 		if err = p.Bounds.set(pid); err != nil {
 			_, _ = cmd.Cancel(), cmd.Wait()
@@ -73,7 +73,8 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 		fed <- err
 	}()
 	go func() {
-		err := outside(cmd.Wait(), said.b)
+		err := cmd.Wait()
+		err = p.end(err, said.b)
 		_ = cmd.Cancel()         // what it started
 		_ = inW.Close()          // a feeder that still writes fails now
 		err = cmp.Or(err, <-fed) //nolint:errorlint // the first of the two that is there
@@ -90,20 +91,30 @@ func Start(ctx context.Context, p Program, in io.Reader) (io.ReadCloser, error) 
 // of the program.
 var noThread = []byte("runtime: failed to create new OS thread")
 
-// outside is err, the end of a program, or a [seal.ProgramError] where that end says nothing about the input: a machine
-// without memory kills, and so may a person.
-func outside(err error, said []byte) error {
+// end is err, with which p ended, or what it means: [seal.ErrTime] when the system ended p for the time it took, and a
+// [seal.ProgramError] when the end says nothing about the input, since a machine without memory kills, and so may a
+// person. A signal that p raised by a fault of its own stays what it is.
+func (p Program) end(err error, said []byte) error {
 	exit, ok := errors.AsType[*exec.ExitError](err)
 	if !ok {
 		return err
 	}
-	if status, ok := exit.Sys().(syscall.WaitStatus); ok && (status.Signal() == syscall.SIGKILL || status.Signal() == syscall.SIGTERM) {
-		return seal.ProgramError{Ended: true}
+	status, _ := exit.Sys().(syscall.WaitStatus)
+	switch {
+	case bytes.Contains(said, noThread):
+		return seal.ProgramError{}
+	case !status.Signaled():
+		return err
 	}
-	if bytes.Contains(said, noThread) {
-		return seal.ProgramError{Errno: syscall.EAGAIN}
+	switch status.Signal() {
+	case syscall.SIGSEGV, syscall.SIGBUS, syscall.SIGILL, syscall.SIGFPE, syscall.SIGABRT:
+		return err
 	}
-	return err
+	// The system counts the time of a bound a little differently than the one it tells here.
+	if used := exit.UserTime() + exit.SystemTime(); p.Bounds.Seconds > 0 && used.Seconds() > 0.9*float64(p.Bounds.Seconds) {
+		return seal.ErrTime
+	}
+	return seal.ProgramError{Ended: true}
 }
 
 // head keeps the first KiB written to it.

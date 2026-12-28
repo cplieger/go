@@ -15,7 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/unpack"
 	"github.com/cplieger/go/unpack/internal/process"
@@ -330,22 +329,16 @@ func TestReader_BoundsItsChild(t *testing.T) {
 	}
 }
 
-// TestReader_EndedChild pins what the end of a child by a signal says: its time is up, or nothing about the archive.
-func TestReader_EndedChild(t *testing.T) {
+// TestReader_KilledChild pins that a child which somebody ends says nothing about the archive.
+func TestReader_KilledChild(t *testing.T) {
 	t.Parallel()
-	for i, tc := range []struct {
-		want error
-		s    syscall.Signal
-	}{{seal.ErrTime, syscall.SIGXCPU}, {seal.ProgramError{Ended: true}, syscall.SIGKILL}} {
-		err := read(t, uint32(1<<22+8+i), func(proc string) { //nolint:gosec // small
-			pid, _ := strconv.Atoi(filepath.Base(proc))
-			for end := time.Now().Add(10 * time.Second); pid > 0 && syscall.Kill(pid, tc.s) == nil && time.Now().Before(end); {
-				time.Sleep(time.Millisecond) // until it is gone: it hears SIGXCPU only once it runs
-			}
-		})
-		if err != tc.want { //nolint:errorlint // the value itself, by contract
-			t.Errorf("%v: %v, want %v", tc.s, err, tc.want)
+	err := read(t, 1<<22+8, func(proc string) {
+		if pid, _ := strconv.Atoi(filepath.Base(proc)); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
+	})
+	if want := (seal.ProgramError{Ended: true}); err != want { //nolint:errorlint // the value itself, by contract
+		t.Errorf("a killed child = %v, want %v", err, want)
 	}
 }
 

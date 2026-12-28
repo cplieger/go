@@ -83,4 +83,4 @@ func (p parent) Read(b []byte) (int, error) {
 
 // exits are the child's exit codes for what a caller can tell apart. 1 is a corrupt archive, and so is 2, with which Go's
 // runtime ends the child at a fault or when it needs more memory than it may have.
-var exits = map[error]int{seal.ErrDict: 3, seal.ErrEncrypted: 4, seal.ErrVolumes: 5, seal.ErrTime: 6}
+var exits = map[error]int{seal.ErrDict: 3, seal.ErrEncrypted: 4, seal.ErrVolumes: 5}

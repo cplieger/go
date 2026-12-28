@@ -93,8 +93,8 @@ func (d *decoded) Close() error {
 
 // refusal is err, which a decoder returned, as the call reports it.
 func (b *budget) refusal(err error) error {
-	if b.ctxErr() != nil {
-		return b.project(err)
+	if b.ctxErr() != nil || b.in.failed.Load() {
+		return b.project(err) // what the decoder says of an input that broke off is not about the input
 	}
 	if p, ok := err.(seal.ProgramError); ok { //nolint:errorlint // the value itself, by contract
 		if p.Ended {

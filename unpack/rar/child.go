@@ -6,11 +6,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"os"
-	"os/signal"
 	"runtime/debug"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/cplieger/go/unpack/internal/seal"
@@ -23,12 +20,6 @@ func child(in io.Reader, out io.Writer, args []string) int {
 	if err != nil {
 		return 2
 	}
-	expired := make(chan os.Signal, 1)
-	signal.Notify(expired, syscall.SIGXCPU)
-	go func() {
-		<-expired
-		os.Exit(exits[seal.ErrTime])
-	}()
 	debug.SetMemoryLimit(int64(memory(c) / 4 * 3)) //nolint:gosec // under 16 GiB; collect before the system refuses
 	err = convert(in, out, c)
 	if err == nil {

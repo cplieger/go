@@ -7,22 +7,20 @@ import (
 
 // Bounds is what a program may take before the system ends it or gives it no more. 0 is no bound.
 type Bounds struct {
-	Seconds uint64 // of the processor; then it gets SIGXCPU, and a second later it is killed
+	Seconds uint64 // of the processor
 	Memory  uint64 // the bytes it may write to: its heap, its private maps and the stacks of its threads but the first
 }
 
 // set bounds the program pid. It never raises a bound that stands, which takes a right the app may not have.
 func (b Bounds) set(pid int) error {
-	for resource, most := range map[int]syscall.Rlimit{
-		syscall.RLIMIT_CPU: {Cur: b.Seconds, Max: b.Seconds + 1}, syscall.RLIMIT_DATA: {Cur: b.Memory, Max: b.Memory},
-	} {
-		if most.Cur == 0 {
+	for resource, most := range map[int]uint64{syscall.RLIMIT_CPU: b.Seconds, syscall.RLIMIT_DATA: b.Memory} {
+		if most == 0 {
 			continue
 		}
 		var l syscall.Rlimit
 		err := prlimit(pid, resource, nil, &l)
 		if err == nil {
-			l.Cur, l.Max = min(l.Cur, most.Cur), min(l.Max, most.Max)
+			l.Cur, l.Max = min(l.Cur, most), min(l.Max, most)
 			err = prlimit(pid, resource, &l, nil)
 		}
 		if err != nil {
