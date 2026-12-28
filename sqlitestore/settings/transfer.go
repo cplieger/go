@@ -43,7 +43,7 @@ func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...str
 		if err := f.stand(ctx, tx); err != nil {
 			return err
 		}
-		if err := f.read(ctx, tx); err != nil {
+		if err := f.read(ctx, tx, s.sections); err != nil {
 			return err
 		}
 		for _, t := range tables {
@@ -65,22 +65,22 @@ func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...str
 	return json.MarshalIndent(f, "", "  ")
 }
 
-// read takes the sections, and which secrets they have.
-func (f *file) read(ctx context.Context, tx *sqlitestore.Tx) error {
-	return errors.Join(
-		sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
-			var name, body string
-			err := r.Scan(&name, &body)
-			f.Sections[name] = json.RawMessage(body)
+// read takes the sections of this version, and which secrets they have. A section that
+// an update has dropped stays here: nobody says any more who may see it.
+func (f *file) read(ctx context.Context, q sqlitestore.Queryer, sections []Definition) error {
+	for _, d := range sections {
+		body, had, err := d.give(ctx, q)
+		if err != nil {
 			return err
-		}, "select name, body from settings_sections where body <> ''"),
-		sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
-			var section, name string
-			err := r.Scan(&section, &name)
-			f.Secrets[section] = append(f.Secrets[section], name)
-			return err
-		}, "select section, name from settings_secrets order by section, name"),
-	)
+		}
+		if name := d.about().name; body != nil {
+			f.Sections[name] = body
+		}
+		if len(had) > 0 {
+			f.Secrets[d.about().name] = had
+		}
+	}
+	return nil
 }
 
 // stand reads where the tables of the app stand.

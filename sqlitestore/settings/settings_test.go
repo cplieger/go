@@ -755,6 +755,9 @@ func TestSet_firstOfAll(t *testing.T) {
 	if err := a.db.Backup(t.Context(), backup); err != nil {
 		t.Fatal(err)
 	}
+	if got := fmt.Sprint(a.all.Names()); got != "[mail address]" {
+		t.Errorf("Names() = %s", got)
+	}
 	in := withPassword(get(t, a, a.mail).Tag, "a", "")
 	in.Mark = "one"
 	if _, err := set(t, a, a.mail, alice, in); err != nil {
@@ -815,6 +818,70 @@ func TestSet_secretInTheOpen(t *testing.T) {
 	old.Value.From = "x"
 	if _, err := set(t, a, a.mail, alice, settings.Input[mail]{Tag: old.Tag, Value: old.Value}); err != nil || len(old.Invalid) != 1 {
 		t.Errorf("beside an old one: error = %v, invalid = %v", err, old.Invalid)
+	}
+}
+
+// An update has made a rule stricter, and a field has another type now. The file of this
+// very machine comes back all the same, and one with a new fault does not.
+func TestImport_whatWasWrongBefore(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	stored(t, a, `{"host":"a","port":0,"from":7}`)
+	out, err := a.all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(b []byte) error {
+		return a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := a.all.Import(ctx, tx, alice, b, nil)
+			return err
+		})
+	}
+	for name, change := range map[string][2]string{"another wrong port": {`"port": 0`, `"port": 70000`}, "another type elsewhere": {`"host": "a"`, `"host": 5`}} {
+		b := bytes.Replace(out, []byte(change[0]), []byte(change[1]), 1)
+		if bytes.Equal(b, out) {
+			t.Fatalf("%s: nothing was changed in %s", name, out)
+		}
+		if _, is := errors.AsType[errcode.FieldErrors](in(b)); !is {
+			t.Errorf("%s: Import() has taken it", name)
+		}
+	}
+	before := bytes.Replace(out, []byte(`"from": ""`), []byte(`"from": 7`), 1) // as the version before has written it
+	if bytes.Equal(before, out) {
+		t.Fatalf("the file has no sender: %s", out)
+	}
+	for name, b := range map[string][]byte{"what was just exported": out, "a file of the version before": before} {
+		if err := in(b); err != nil {
+			t.Errorf("Import() of %s: %v, %+v", name, err, err)
+		}
+	}
+}
+
+// An update has dropped a section, a field and a secret. They are still in the app's
+// file, and nobody knows any more who may see them.
+func TestExport_whatTheVersionNoLongerHas(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	stored(t, a, `{"host":"a","relay":"gone field"}`)
+	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			insert into settings_sections select 'machines', '{"door":"gone section"}', 'x', '', '', who, at, null from settings_sections where name = 'mail';
+			insert into settings_secrets values('machines', 'door_key', 1, null, 1), ('mail', 'relay_key', 1, null, 1), ('mail', 'password', 1, null, 1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"gone field", "relay", "machines", "gone section", "door_key"} {
+		if strings.Contains(string(out), gone) {
+			t.Errorf("Export() gave out %q:\n%s", gone, out)
+		}
+	}
+	for _, there := range []string{`"host": "a"`, `"password"`} {
+		if !strings.Contains(string(out), there) {
+			t.Errorf("Export() has no %s:\n%s", there, out)
+		}
 	}
 }
 

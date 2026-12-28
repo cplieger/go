@@ -1,0 +1,304 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/sqlitestore"
+)
+
+// elsewhere is the file in the app's own folder that names the one a person has
+// chosen. The setting itself lies in the store, which may be lost.
+const elsewhere = "elsewhere"
+
+// marker is a small file in the folder a person has chosen. A share that is not
+// mounted leaves an empty folder in its place, which takes every file and hides them
+// all when the share is back. Each choice adds a line with a random word, which
+// "elsewhere" has too: a folder chosen while the share was away has another one, and
+// two machines can share a folder.
+func (b *Backups) marker() string { return ".backups-of-" + b.c.App }
+
+func (b *Backups) mark(dir string) (word string, err error) {
+	word = rand.Text()
+	f, err := os.OpenFile(filepath.Join(dir, b.marker()), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec,nolintlint // the folder a person has chosen
+	if err != nil {
+		return "", filesafe.ReduceOSError(err)
+	}
+	_, err = f.WriteString("The backups of " + b.c.App + " go here. Without this file it takes the folder for one that is not mounted. " + word + "\n")
+	return word, filesafe.ReduceOSError(errors.Join(err, f.Sync(), f.Close()))
+}
+
+func (b *Backups) marked(dir, word string) error {
+	text, err := os.ReadFile(filepath.Join(dir, b.marker())) //nolint:gosec,nolintlint // the folder a person has chosen
+	if err == nil && word != "" && bytes.Contains(text, []byte(" "+word+"\n")) {
+		return nil
+	}
+	return errors.Join(ErrFolderGone, filesafe.ReduceOSError(err))
+}
+
+// From is the backups in another folder, to list them and to take one back: what a
+// person has brought from elsewhere, or what was made before they chose the folder
+// that is gone now. The folder comes from a person on the server, never from a
+// request.
+func (b *Backups) From(dir string) *Backups {
+	o := &Backups{c: b.c, turn: make(chan struct{}, 1), born: b.born, files: map[string]FileState{}, from: true}
+	o.c.Dir = dir
+	return o
+}
+
+// folder is where the backups go.
+func (b *Backups) folder(create bool) (string, error) {
+	if b.from {
+		if st, err := os.Stat(b.c.Dir); err != nil || !st.IsDir() {
+			return b.c.Dir, errors.Join(ErrFolderGone, filesafe.ReduceOSError(err))
+		}
+		return b.c.Dir, nil
+	}
+	text, err := os.ReadFile(filepath.Join(b.c.Dir, elsewhere))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", filesafe.ReduceOSError(err)
+	}
+	if dir, word, _ := strings.Cut(strings.TrimSpace(string(text)), "\n"); dir != "" {
+		return dir, b.marked(dir, word)
+	}
+	if create {
+		if err := os.MkdirAll(b.c.Dir, 0o700); err != nil {
+			return "", filesafe.ReduceOSError(err)
+		}
+	}
+	return b.c.Dir, nil
+}
+
+// apart refuses a folder for backups that lies in the live one, where a start
+// removes what it does not know.
+func apart(live, dir string) error {
+	rel, err := filepath.Rel(resolved(live), resolved(dir))
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+		return errors.New("backup: the folder of the backups cannot lie in the live one")
+	}
+	return err
+}
+
+// resolved is a path without its links, as far as it is there.
+func resolved(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	if up := filepath.Dir(p); up != p {
+		return filepath.Join(resolved(up), filepath.Base(p))
+	}
+	return p
+}
+
+// MoveTo sends the backups from now on to a folder a person has chosen, which has
+// to be there, or with an empty one back to the app's own. The old ones stay where
+// they are. The app calls it when the setting changes.
+func (b *Backups) MoveTo(ctx context.Context, dir string) error {
+	if err := os.MkdirAll(b.c.Dir, 0o700); err != nil {
+		return filesafe.ReduceOSError(err)
+	}
+	p := filepath.Join(b.c.Dir, elsewhere)
+	if dir == "" || filepath.Clean(dir) == filepath.Clean(b.c.Dir) {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return filesafe.ReduceOSError(err)
+		}
+		return b.refresh(ctx)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() || !filepath.IsAbs(dir) { //nolint:gosec,nolintlint // a person who may set it has chosen this folder
+		return errors.Join(ErrFolderGone, filesafe.ReduceOSError(err))
+	}
+	if err := apart(b.c.Store.Dir, dir); err != nil {
+		return err
+	}
+	word, err := b.mark(dir)
+	if err != nil {
+		return err
+	}
+	if _, err := filesafe.WriteFile(ctx, p, []byte(dir+"\n"+word+"\n")); err != nil {
+		return filesafe.ReduceOSError(err)
+	}
+	return b.refresh(ctx)
+}
+
+// Folder is the list of the backups.
+type Folder struct {
+	Dir     string
+	Backups []Backup // the newest first
+}
+
+// Backup is one backup.
+type Backup struct {
+	Name string
+	File string // of the store
+	// Store is the identity of the store. One that was made anew has another, and
+	// neither counts nor removes the backups of the old one.
+	Store string
+	// Made is when it was made, equal for all files of one run. Nothing in it has
+	// changed since Since: the nights between made the same one.
+	Made, Since time.Time
+	Took        time.Duration
+	Bytes       int64
+	Why         Reason
+	Who         string
+	Version     string // of the app that made it
+	KeyID       string
+	// OtherKey says that the app seals with another key now. The backup can be
+	// taken back, and every sealed secret has to be given again.
+	OtherKey bool
+	// OthersCanChange says that the rights of the file or its folder let somebody
+	// else than the app change it. [Backups.Restore] asks once then.
+	OthersCanChange bool
+	// Without is what it does not hold, "sessions" or "connections.token".
+	Without []string
+	// Rows is how many rows each table has.
+	Rows map[string]int64
+	// Fits is empty when this version can take it back, or says why not.
+	Fits Fit
+
+	digest string
+}
+
+// Fit says why a backup cannot be taken back.
+type Fit string
+
+// The reasons. Damage further in shows only when a backup is taken back, and then
+// nothing is changed.
+const (
+	StoreNewer    Fit = "store_newer"
+	StoreDamaged  Fit = "store_damaged"
+	StoreOtherApp Fit = "store_other_app"
+)
+
+func fit(err error) Fit {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, sqlitestore.ErrNewer):
+		return StoreNewer
+	case errors.Is(err, sqlitestore.ErrOther), errors.Is(err, sqlitestore.ErrEdited):
+		return StoreOtherApp
+	}
+	return StoreDamaged
+}
+
+// List reads the folder. Files that are not of this app are passed over. One that
+// has the name of a backup and cannot be read is in the list as damaged, and is
+// never removed by a run.
+func (b *Backups) List(ctx context.Context) (Folder, error) {
+	dir, err := b.folder(false)
+	if err != nil {
+		return Folder{Dir: dir}, err
+	}
+	all, err := b.list(ctx, dir)
+	return Folder{Dir: dir, Backups: all}, err
+}
+
+func (b *Backups) list(ctx context.Context, dir string) ([]Backup, error) {
+	es, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, filesafe.ReduceOSError(err)
+	}
+	var all []Backup
+	for _, e := range es {
+		if filepath.Ext(e.Name()) != ".db" { // a person may have given one another name
+			continue
+		}
+		x, err := b.look(ctx, dir, e.Name())
+		if errors.Is(err, ErrNotOurs) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, x)
+	}
+	slices.SortFunc(all, func(x, y Backup) int {
+		if c := y.Made.Compare(x.Made); c != 0 {
+			return c
+		}
+		return strings.Compare(x.Name, y.Name)
+	})
+	return all, nil
+}
+
+// look reads one backup. A file that says nothing of itself is not ours.
+func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
+	p := filepath.Join(dir, name)
+	at, is := b.named(name)
+	st, err := os.Lstat(p)
+	if err != nil && is && !errors.Is(err, fs.ErrNotExist) { // nobody can say what it is
+		return Backup{Name: name, Made: at, Since: at, Fits: StoreDamaged}, nil
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		return Backup{}, errors.Join(ErrNotOurs, filesafe.ReduceOSError(err))
+	}
+	a, err := sqlitestore.Look(ctx, b.c.Store, p)
+	if e := ctx.Err(); e != nil {
+		return Backup{}, e
+	}
+	if err != nil && is && damaged(p) {
+		return Backup{Name: name, Made: at, Since: at, Bytes: st.Size(), Fits: StoreDamaged}, nil
+	}
+	var r record
+	if err == nil {
+		err = json.Unmarshal([]byte(a.Text), &r)
+	}
+	if err != nil || r.App != b.c.App {
+		return Backup{}, errors.Join(ErrNotOurs, err)
+	}
+	return Backup{
+		Name: name, File: a.File, Store: a.Store, Made: r.Run, Since: r.Since, Took: r.Took, Bytes: st.Size(), Why: r.Why, Who: r.Who,
+		Version: r.Version, KeyID: r.KeyID, OtherKey: b.c.KeyID != nil && r.KeyID != b.c.KeyID(), OthersCanChange: othersCanChange(dir, st),
+		Without: r.Without, Rows: r.Rows, Fits: fit(a.Fits), digest: r.Digest,
+	}, nil
+}
+
+// named says whether a file has the name of a backup of this app, and of when.
+func (b *Backups) named(name string) (time.Time, bool) {
+	n, is := strings.CutPrefix(strings.TrimSuffix(name, ".db"), b.c.App+"-")
+	at, err := time.Parse(stamp, n[strings.LastIndex(n, "-")+1:])
+	return at, is && err == nil
+}
+
+// damaged says that a file which cannot be read was a SQLite file, or is empty. One
+// of another kind is of an older version of the app, or of nobody we know.
+func damaged(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	const magic = "SQLite format 3\x00"
+	head := make([]byte, len(magic))
+	n, err := io.ReadFull(f, head)
+	return n == 0 || err == nil && string(head) == magic
+}
+
+// Remove deletes a backup of the list. It is gone for everybody.
+func (b *Backups) Remove(ctx context.Context, name string) error {
+	dir, err := b.folder(false)
+	if err != nil {
+		return err
+	}
+	if _, err := b.find(ctx, dir, name); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, name)); err != nil {
+		return filesafe.ReduceOSError(err)
+	}
+	return b.refresh(ctx)
+}
