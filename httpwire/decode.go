@@ -1192,9 +1192,12 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 	w.read()
 	slices.SortStableFunc(stash, func(a, b stashed) int { return cmp.Compare(a.name, b.name) })
 	tag, cases := u.Cases()
-	ct, ok := cases[tagValue(stash, tag)]
-	if !ok {
-		w.add(memberPath(path, tag), errcode.FieldUnion)
+	value, sent := tagValue(stash, tag)
+	ct, ok := cases[value]
+	if !sent || !ok {
+		at := memberPath(path, tag)
+		w.register(members[tag], at)
+		w.add(at, map[bool]errcode.Code{true: errcode.FieldUnion, false: errcode.FieldRequired}[sent])
 		return
 	}
 	own := jsonMembers(ct)
@@ -1228,16 +1231,18 @@ func (w *boundWalk) union(u unioned, members map[string]jsonMember, path string)
 	w.own = outer
 }
 
-func tagValue(stash []stashed, tag string) string {
-	i, found := slices.BinarySearchFunc(stash, tag, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
-	if !found || len(stash[i].text) == 0 || stash[i].text[0] != '"' {
-		return ""
+// tagValue is the text of member tag, "" for a value that is none, and whether
+// it was sent: a null is a missing value, as at any other member.
+func tagValue(stash []stashed, tag string) (value string, sent bool) {
+	i, sent := slices.BinarySearchFunc(stash, tag, func(m stashed, n string) int { return cmp.Compare(m.name, n) })
+	if !sent || jsontext.Value(stash[i].text).Kind() != '"' {
+		return "", sent && jsontext.Value(stash[i].text).Kind() != 'n'
 	}
 	s, err := jsontext.AppendUnquote(nil, stash[i].text)
 	if err != nil {
-		return ""
+		return "", true
 	}
-	return string(s)
+	return string(s), true
 }
 
 func (w *boundWalk) register(f jsonMember, at string) {

@@ -38,7 +38,7 @@ var alwaysOnCases = []struct {
 	run  func(t *testing.T, newStore storeMaker)
 	name string
 }{
-	{name: "a LockedBoth toast raised while the holder looks reaches every subscription with no hold", run: alwaysOnLooking},
+	{name: "a LockedBoth toast raised while the holder has a page open reaches every subscription at once", run: alwaysOnPageOpen},
 	{name: "a grant the entry ended receives a LockedBoth toast, one enrolled after its Seq never does", run: alwaysOnAtSeqLocked},
 	{name: "an unlocked AtSeq row never targets an ended grant", run: alwaysOnAtSeqUnlocked},
 	{name: "a LockedBoth toast is never folded, capped or held, and a mute leaves it open", run: alwaysOnMute},
@@ -172,12 +172,12 @@ func infoToast(subject string) toast.Toast {
 	return toast.Toast{Kind: testdata.KindItemFailed, Subject: subject, To: toast.Starter(holder), Facts: map[string]any{"item": subject}}
 }
 
-func alwaysOnLooking(t *testing.T, newStore storeMaker) {
+func alwaysOnPageOpen(t *testing.T, newStore storeMaker) {
 	k := newKit(t, newStore)
 	k.subscribe(1)
 	k.subscribe(2)
 	k.h.Advance(time.Minute)
-	k.h.Look(holder, "page")
+	k.h.OpenPage(holder)
 	k.raise(lockedToast("acc:1"))
 	if n := len(k.sender.Sent()); n != 2 {
 		t.Errorf("pushes = %d, want both devices at once", n)
