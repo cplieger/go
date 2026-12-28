@@ -36,6 +36,9 @@ const (
 	repeatBeforeRight  noteFault = "a repeat is known before the caller's right is looked at"
 	deletesAnyTag      noteFault = "a DELETE compares no tag"
 	goneIsStale        noteFault = "a DELETE of what is not there is stale_version"
+	keepsNothing       noteFault = "a write under a key keeps no answer"
+	keepsInMemory      noteFault = "the kept answers end with the app"
+	findsNothing       noteFault = "the store finds no kept answer before a run"
 )
 
 type (
@@ -148,12 +151,12 @@ func (s *notes) save(ctx context.Context, c httpwire.Call[noteParams, none, note
 }
 
 // add is a write under a key, which keeps its answer as it takes effect.
-func (s *notes) add(ctx context.Context, _ httpwire.Call[none, none, none, none]) (labelBody, error) {
+func (s *notes) add(ctx context.Context, _ httpwire.Call[none, none, labelBody, none]) (labelBody, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.added++
 	made := labelBody{Label: jobID("n" + strconv.Itoa(s.added))}
-	if c, ok := httpwire.Idempotency(ctx); ok {
+	if c, ok := httpwire.Idempotency(ctx); ok && s.fault != keepsNothing {
 		if ans, kept, _ := httpwire.KeepAnswer(ctx, made, nil); kept {
 			_, _, _ = s.kept.Confirm(ctx, c.Key, ans, true)
 		}
@@ -195,7 +198,9 @@ func (s *notes) table(t testing.TB) *httpwire.Table {
 	setLabel := row("labels.write", http.MethodPost, "/labels/{id}/write", "Write a label")
 	setLabel.Request = reflect.TypeFor[labelBody]()
 	add := row("notes.add", http.MethodPost, "/notes/add", "Add a note")
-	add.Params, add.Response, add.Keyed = nil, reflect.TypeFor[labelBody](), true
+	add.Params, add.Request, add.Response, add.Keyed = nil, reflect.TypeFor[labelBody](), reflect.TypeFor[labelBody](), true
+	count := row("notes.count", http.MethodGet, "/count", "Count the notes")
+	count.Params, count.Response = nil, reflect.TypeFor[labelBody]()
 	return &httpwire.Table{
 		Prefix: "/api", Catalog: newCatalog(t, map[errcode.Code]httpwire.Spec{
 			"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in.", NoEffect: true, PreLookup: true},
@@ -203,12 +208,26 @@ func (s *notes) table(t testing.TB) *httpwire.Table {
 			"note_forbidden": {Status: http.StatusForbidden, Remediation: "Ask its owner.", NoEffect: true},
 		}),
 		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
-		Endpoints: []httpwire.Endpoint{get, save, remove, restore, label, setLabel, add},
+		Endpoints: []httpwire.Endpoint{get, save, remove, restore, label, setLabel, add, count},
 	}
+}
+
+// blind finds no kept answer before a run.
+type blind struct{ *memStore }
+
+func (blind) Load(context.Context, httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
+	return httpwire.KeptAnswer{}, false, nil
 }
 
 func (s *notes) start(t testing.TB) *httpwire.API {
 	t.Helper()
+	if s.fault == keepsInMemory {
+		s.kept = newMemStore()
+	}
+	var store httpwire.IdempotencyStore = s.kept
+	if s.fault == findsNothing {
+		store = blind{s.kept}
+	}
 	key := [32]byte{1}
 	if s.starts++; s.fault == losesTheKey {
 		key[0] = s.starts
@@ -232,6 +251,11 @@ func (s *notes) start(t testing.TB) *httpwire.API {
 		httpwire.Bind("notes.save", s.save),
 		httpwire.Bind("notes.delete", s.remove),
 		httpwire.Bind("notes.add", s.add),
+		httpwire.Bind("notes.count", func(context.Context, httpwire.Call[none, none, none, none]) (labelBody, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return labelBody{Label: jobID(strconv.Itoa(s.added))}, nil
+		}),
 		httpwire.Bind("notes.remake", func(_ context.Context, c httpwire.Call[noteParams, none, none, none]) (httpwire.None, error) {
 			return locked(func() {
 				n := &note{text: "new"}
@@ -248,7 +272,7 @@ func (s *notes) start(t testing.TB) *httpwire.API {
 			return locked(func() { s.label[string(c.Params.ID)] = string(c.Body.Label) })
 		}),
 	}, httpwire.WithSchema(tableDoc(t, tb)), httpwire.WithGuard(fixtureGuard{}), httpwire.WithCursorOwner(fixtureOwner), httpwire.WithSealer(sealed.New(key)),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s.kept}))
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: store}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -276,6 +300,10 @@ func (s *notes) rewrite(t testing.TB, method string) *httpwiretest.Rewrite {
 		Beside: []*http.Request{send(http.MethodPost, "/api/labels/a/write", `{"label":"theirs"}`)},
 		Remake: send(http.MethodPost, "/api/notes/a/remake", ""),
 		Revoke: func() { s.gone["alice"] = true },
+	}
+	if method == http.MethodPost {
+		w.Write, w.Change = send(method, "/api/notes/add", `{"label":"x"}`), send(method, "/api/notes/add", `{"label":"y"}`)
+		w.Reads = append(w.Reads, send(http.MethodGet, "/api/count", ""))
 	}
 	if method == http.MethodDelete {
 		s.n, s.note["a"].n = 7, 7 // the thing was saved before
@@ -327,6 +355,30 @@ func TestResendFailsAnAppThatMistakesARepeat(t *testing.T) {
 	}
 }
 
+func TestResendOfAWriteUnderAKey(t *testing.T) {
+	for fault, want := range map[noteFault][]string{
+		"":            nil,
+		keepsNothing:  {"the write answered 502", "so there is nothing to repeat"},
+		keepsInMemory: {"sent again after a restart: the write changed"},
+		findsNothing:  {"sent again: the write changed"},
+	} {
+		t.Run(string(fault), func(t *testing.T) {
+			s := newNotes(fault)
+			w := s.rewrite(t, http.MethodPost)
+			r := record(t, func(tb testing.TB) { httpwiretest.Resend(tb, w) })
+			if want == nil && len(r.failures) != 0 || want != nil && !r.failed(want...) {
+				t.Errorf("Resend failed with %q, want one failure holding %q", r.failures, want)
+			}
+		})
+	}
+	s := newNotes("")
+	w := s.rewrite(t, http.MethodPost)
+	w.Reads = w.Reads[:1]
+	if r := record(t, func(tb testing.TB) { httpwiretest.Resend(tb, w) }); !r.fatal || !r.failed("they would not show a second effect") {
+		t.Errorf("Resend with a read that shows nothing of the write: %q, want it refused", r.failures)
+	}
+}
+
 // One person with no API key is the only caller there is.
 func TestResendTakesARowWithOneCaller(t *testing.T) {
 	s := newNotes("")
@@ -341,7 +393,7 @@ func TestResendRefusesWhatNoClientRepeats(t *testing.T) {
 	s := newNotes("")
 	w := s.rewrite(t, http.MethodPut)
 	w.Write = w.Beside[0]
-	if r := record(t, func(tb testing.TB) { httpwiretest.Resend(tb, w) }); !r.fatal || !r.failed("no write a client repeats under its tag") {
+	if r := record(t, func(tb testing.TB) { httpwiretest.Resend(tb, w) }); !r.fatal || !r.failed("no write a client repeats by itself") {
 		t.Errorf("Resend of a write with no tag: %q, want it refused", r.failures)
 	}
 	w = s.rewrite(t, http.MethodPut)
@@ -359,7 +411,7 @@ func TestAWriteSurvivesACutConnection(t *testing.T) {
 		times                             func(*notes) int
 	}{
 		"under a tag": {http.MethodPut, "/api/notes/a", `{"text":"x","label":"x"}`, "If-Match", `"t0"`, func(s *notes) int { return s.note["a"].n }},
-		"under a key": {http.MethodPost, "/api/notes/add", "", "Idempotency-Key", `"` + strings.Repeat("k", 22) + `"`, func(s *notes) int { return s.added }},
+		"under a key": {http.MethodPost, "/api/notes/add", `{"label":"x"}`, "Idempotency-Key", `"` + strings.Repeat("k", 22) + `"`, func(s *notes) int { return s.added }},
 	}
 	for name, w := range writes {
 		for _, ran := range []bool{false, true} {
