@@ -8,7 +8,7 @@ toast brings its own tables, and the store interface is gone. Nothing is carried
 
 1. Put `toast.Part()` into your file and give it to toast: `Config.DB` in place of `Config.Store`. See [Toasts in your app's file](store.md).
 2. `Raise`, `Close`, `ClosePrefix`, `Sync`, `DigestDue`, `ReadCursor`, `Advance`, `EndGrants`, `Forget`, `Discontinue` and `Reset` take `ctx` and the `*sqlitestore.Tx` of your open save in place of a `Txn`.
-3. `Config.Authorize`, `Active`, `Muted`, `Members` and `Head` get a `*sqlitestore.Tx` behind `ctx`, and `Zone` gets both. Ask your own tables with it, never with a new `Save` or `Read`.
+3. `Config.Authorize`, `Active`, `Muted`, `Members` and `Head` get a `*sqlitestore.Tx` behind `ctx`, and `Zone` gets both. Ask your own tables with it, never with a new `Save` or `Read`. `Head` answers the highest number your security log has ever given, also when that entry is gone.
 4. `Config.SignedIn` is new and required: whether the session of a call still stands. `Subscribe`, `Resubscribe` and `Rebind` answer `ErrSignedOut` when it does not.
 5. `Kinds` answers its view and an error.
 6. `OnChange` is called after each save that wrote a person's toasts, and no longer once for each pass of the delivery loop.
