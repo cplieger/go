@@ -499,7 +499,7 @@ func TestAudience_ringChargesItsOwnIDWidth(t *testing.T) {
 // Idle audiences retire, with a keepalive of one second and replay lifetime T.
 func TestAudience_idleAudiencesRetire(t *testing.T) {
 	const keepalive = time.Second
-	ttl := replayTTLFloor(keepalive)
+	ttl := replayTTLFloor(keepalive, defaultReconnectDelay)
 	newHub := func(t *testing.T) *Hub {
 		return bareHub(t, WithKeepalive(keepalive), WithReplay(16), WithReplayTTL(ttl))
 	}
@@ -602,7 +602,7 @@ func TestAudience_idleAudiencesRetire(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := bareHub(t, WithKeepalive(keepalive))
 			h.Position(Topics("p"))
-			time.Sleep(replayTTLFloor(keepalive) - keepalive)
+			time.Sleep(replayTTLFloor(keepalive, defaultReconnectDelay) - keepalive)
 			synctest.Wait()
 			if n := audienceCount(h); n != 1 {
 				t.Errorf("audiences inside the floor = %d, want 1", n)
@@ -730,7 +730,7 @@ func TestAudience_snapshotEvictsExpiredEntries(t *testing.T) {
 func TestAudience_digestAcrossRetirement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const keepalive = time.Second
-		ttl := replayTTLFloor(keepalive)
+		ttl := replayTTLFloor(keepalive, defaultReconnectDelay)
 		h := bareHub(t, WithKeepalive(keepalive), WithReplay(16), WithReplayTTL(ttl))
 		before := h.Position(Topics("ta")).Epoch
 		slow := func(context.Context, []Held) ([]State, error) {

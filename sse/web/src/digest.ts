@@ -240,6 +240,7 @@ export function createDigestClient(opts: DigestClientOptions): DigestClient {
         signal: deadline.signal,
       });
       if (response.status !== 200) {
+        response.body?.cancel().catch(() => undefined);
         throw new DigestStatusError(response.status);
       }
       parsed = await response.json();

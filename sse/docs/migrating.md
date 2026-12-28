@@ -6,16 +6,17 @@ This page lists, newest first, what each release of sse asks you to change. A re
 
 ### Server
 
-1. `Shutdown` returns nil only when the presence hook of the last client has ended too. If that hook waits for something your shutdown ends later, end that first.
+1. `Shutdown` returns nil only when the presence hook of the last client has ended too. If that hook waits for something your shutdown ends later, end that first. Move a call of `Shutdown` out of a presence hook, where it would wait for itself.
 2. `WithKeepaliveEvent("message")` is refused. Give the keepalive a name of its own, or none.
 3. `PresenceEvent.ClientID` is unique in the process, also with several hubs. It does not start at 1 for each hub any more.
 4. A hub without `WithLogger` writes to the logger that is the default at that moment. A `slog.SetDefault` after `New` reaches it now.
+5. With a `WithReconnectDelay` of more than 29.5 seconds, `WithReplayTTL` has to be longer by as much, or `New` refuses it. A client could stay away longer than the frames it needed.
 
 ### Page
 
 1. A stream or a digest that is answered with a redirect is a failed request, so a sign-in page in between is not followed. Answer 401 where a sign-in is gone: only that is `auth_lost`.
 2. After a stream that ended early, the client waits the server's `retry` and a random part above it. Before, all tabs came back at the same moment after a restart. A test with a fixed clock waits up to 500 ms longer.
-3. A frame whose `id` is malformed or of another epoch ends the connection. The next one presents no cursor, so your `revalidate` runs. Before, the frame was dropped and the page went on without it. A server that writes `id` lines of its own on this stream leaves them out.
+3. A frame whose `id` is malformed or of another epoch ends the connection. The next one presents no cursor, and your `revalidate` gets a full run (`ctx.full` is true). Before, the frame was dropped and the page went on without it. A server that writes `id` lines of its own on this stream leaves them out.
 4. `createDigestClient` throws a `RangeError` for a `maxSubjects` that is not a positive whole number, and `timeoutMs` bounds the answer's body too.
 
 ## A feed reads a failed list again by itself

@@ -27,12 +27,12 @@ const (
 	clientBufferFloor     = 256
 	resetWriteTimeout     = 250 * time.Millisecond
 
-	// The client's watchdog window plus its backoff cap: the longest a wake-less
+	// The client's watchdog window plus its longest wait: the longest a wake-less
 	// reconnect can take to present its cursor, and so the floor for a TTL.
-	watchdogBeats      = 3
-	watchdogFloor      = 15 * time.Second
-	clientBackoffCap   = 30 * time.Second
-	replayTTLFloorBase = clientBackoffCap
+	watchdogBeats     = 3
+	watchdogFloor     = 15 * time.Second
+	clientBackoffBase = 500 * time.Millisecond
+	clientBackoffCap  = 30 * time.Second
 )
 
 type config struct {
@@ -93,8 +93,8 @@ func WithReplay(n int) Option {
 // WithReplayTTL sets the maximum age of a ring entry, and the time an
 // audience with no connection is kept (no default; required when WithReplay
 // is non-zero). Refused at or below zero, and refused below
-// max(3 × keepalive, 15s) + 30s, the window a client needs to reconnect after a
-// half-open stream.
+// max(3 × keepalive, 15s) + max(30s, WithReconnectDelay + 500ms), the window a
+// client needs to reconnect after a half-open stream.
 func WithReplayTTL(d time.Duration) Option {
 	return func(c *config) error {
 		if d <= 0 {
@@ -240,7 +240,7 @@ func WithLogger(l *slog.Logger) Option {
 // removes it). It runs on the arriving or departing stream's own goroutine,
 // after the hello flush or after the client is unregistered, never under the
 // hub lock, so a slow hook delays only that stream. A panic in it is recovered
-// and logged at Error.
+// and logged at Error. It must not call Shutdown, which waits for it.
 func WithPresence(fn func(PresenceEvent)) Option {
 	return func(c *config) error {
 		c.presence = fn
@@ -248,8 +248,11 @@ func WithPresence(fn func(PresenceEvent)) Option {
 	}
 }
 
-func replayTTLFloor(keepalive time.Duration) time.Duration {
-	return max(watchdogBeats*keepalive, watchdogFloor) + replayTTLFloorBase
+// replayTTLFloor is the longest a client can be away: its watchdog window, then
+// its longest wait, the backoff cap or the retry it was given with the random
+// part above it.
+func replayTTLFloor(keepalive, reconnectDelay time.Duration) time.Duration {
+	return max(watchdogBeats*keepalive, watchdogFloor) + max(clientBackoffCap, reconnectDelay+clientBackoffBase)
 }
 
 // validate applies the cross-field rules and derives the defaults that depend
@@ -258,8 +261,8 @@ func validate(c *config) error {
 	if c.ringSize > 0 && c.ttl == 0 {
 		return fmt.Errorf("%w: WithReplay requires WithReplayTTL", ErrConfig)
 	}
-	if floor := replayTTLFloor(c.keepalive); c.ttl != 0 && c.ttl < floor {
-		return fmt.Errorf("%w: WithReplayTTL is below the client's watchdog window plus backoff cap at WithKeepalive", ErrConfig)
+	if floor := replayTTLFloor(c.keepalive, c.reconnectDelay); c.ttl != 0 && c.ttl < floor {
+		return fmt.Errorf("%w: WithReplayTTL is below the longest a client can be away at WithKeepalive and WithReconnectDelay", ErrConfig)
 	}
 	if !c.writeTimeoutSet {
 		c.writeTimeout = writeTimeoutBeats * c.keepalive
@@ -274,7 +277,7 @@ func validate(c *config) error {
 	if !c.clientBufferSet {
 		c.clientBuffer = max(c.ringSize, clientBufferFloor)
 	}
-	c.lifetime = replayTTLFloor(c.keepalive)
+	c.lifetime = replayTTLFloor(c.keepalive, c.reconnectDelay)
 	if c.ringSize > 0 {
 		c.lifetime = c.ttl
 	}

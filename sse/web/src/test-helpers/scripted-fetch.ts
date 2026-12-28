@@ -5,6 +5,8 @@ interface ScriptedAnswer {
   readonly contentType?: string | null;
   /** Hold the headers until the test calls respond(). */
   readonly holdHeaders?: boolean;
+  /** The server redirects: a request that refuses that fails as fetch fails it, any other gets a page. */
+  readonly redirects?: boolean;
   /** Answer with no body at all. */
   readonly noBody?: boolean;
 }
@@ -196,7 +198,13 @@ export function scriptedFetch(): ScriptedFetch {
     if (request.method !== "GET") {
       return Promise.resolve(postHandler(request));
     }
-    return open(request, answers.shift() ?? {});
+    const answer = answers.shift() ?? {};
+    if (answer.redirects === true) {
+      return request.redirect === "error"
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : Promise.resolve(new Response("sign in", { headers: { "content-type": "text/html" } }));
+    }
+    return open(request, answer);
   };
 
   return {

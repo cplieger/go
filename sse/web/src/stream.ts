@@ -416,8 +416,11 @@ export function createStream(opts: StreamOptions): Stream {
   let recoveredAt = 0;
   let draining = false;
   let entering = false;
-  /** Whether a connection ended while a recovery ran (dropConnection), or a reset ended both. */
-  let recoveryCut = false;
+  /**
+   * Whether the next hello that does not resume owes a full run: a connection ended while a
+   * recovery ran (dropConnection), a reset ended both, or an id named no place (losePlace).
+   */
+  let fullOwed = false;
   let recoveryOwed = (): boolean => true;
   let binding = false;
   let knownEpoch = opts.versions.epoch();
@@ -649,7 +652,7 @@ export function createStream(opts: StreamOptions): Stream {
       connection.conn.abort(reason);
       connection = null;
       // The recovery's readers may record versions whose frames the others now never get.
-      recoveryCut ||= inflight?.recovery === true;
+      fullOwed ||= inflight?.recovery === true;
       // A dead connection's conn takes no POST, and nothing is assured until the next hello.
       leaveConnScope();
     }
@@ -673,8 +676,8 @@ export function createStream(opts: StreamOptions): Stream {
     binding = true;
     const dropped = opts.versions.bind(h.epoch);
     binding = false;
-    helloRun.full = dropped > 0 || (recoveryCut && !h.resumed);
-    recoveryCut = false;
+    helloRun.full = dropped > 0 || (fullOwed && !h.resumed);
+    fullOwed = false;
     helloRun.revalidated = false;
     if (!h.resumed) {
       cursor = { epoch: h.epoch, offset: h.head };
@@ -749,14 +752,18 @@ export function createStream(opts: StreamOptions): Stream {
   }
 
   // An id that names no place on this connection leaves none to resume from, and what it numbered
-  // may be missed: the next connection presents no cursor, so the page reconciles.
+  // is missed: the next connection presents no cursor and owes a full run. A listener of the
+  // record may reconnect at once, so both are settled before it hears of it.
   function losePlace(g: number, id: string): void {
     if (g !== state.generation) {
       return;
     }
-    emit({ kind: "bad_cursor", id });
     cursor = null;
-    handleEnd(g, "error");
+    fullOwed = true;
+    emit({ kind: "bad_cursor", id });
+    if (g === state.generation) {
+      handleEnd(g, "error");
+    }
   }
 
   function handleFrame(g: number, tf: TransportFrame): void {
@@ -1159,7 +1166,7 @@ export function createStream(opts: StreamOptions): Stream {
   function abandonRun(reason: string): void {
     if (inflight?.recovery === true) {
       recoveryDue = true;
-      recoveryCut = true;
+      fullOwed = true;
     }
     const read = inflight?.recovery === true ? null : inflight;
     if (read !== null || queued !== null) {

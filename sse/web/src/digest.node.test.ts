@@ -231,6 +231,15 @@ describe("digest client", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("a refusal's body is given up, not left open", async () => {
+    const cancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel: cancelled });
+    const script = scripted(() => new Response(body, { status: 503 }));
+    const client = createDigestClient({ url: "/digest", fetch: script.fetch });
+    await expect(client.check({ epoch: A, held: held(1) })).rejects.toMatchObject({ status: 503 });
+    expect(cancelled).toHaveBeenCalledOnce();
+  });
+
   it("refuses a redirect, so a sign-in page is a failed request and never an answer", async () => {
     const script = scripted((c) => ok(c));
     await createDigestClient({ url: "/digest", fetch: script.fetch }).check({

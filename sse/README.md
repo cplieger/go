@@ -122,7 +122,7 @@ For a server whose state lives in stores with a change log, the [feedwire](feedw
 
 ## The browser client follows the tab
 
-`createStream` owns the connection over `fetch` and `ReadableStream`, so it can send headers and see the response status. It presents the cursor it holds and treats the stream as dead after `max(3 × keepalive, 15s)` with no bytes, 45 seconds at the default keepalive. It closes a hidden tab's stream after 60 seconds and reopens it when the tab is shown. It reconnects with full-jitter backoff, after a stream that ended early no sooner than the server's `retry` says. While your `revalidate` callback runs, it holds incoming frames and then delivers them in order.
+`createStream` owns the connection over `fetch` and `ReadableStream`, so it can send headers and see the response status. It presents the cursor it holds and treats the stream as dead after `max(3 × keepalive, 15s)` with no bytes, 45 seconds at the default keepalive. It closes a hidden tab's stream after 60 seconds and reopens it when the tab is shown. It reconnects with full-jitter backoff, after a stream that ended early no sooner than the server's `retry` says, unless the page is shown again or the network comes back. While your `revalidate` callback runs, it holds incoming frames and then delivers them in order.
 
 The client needs Chrome 98, Firefox 97 or Safari 15.4 or later. `SharedWorker` is optional, and each tab falls back to its own stream where it is missing. The DOM readers are injectable, so the same client runs in Node. [web/README.md](web/README.md) documents it in full.
 

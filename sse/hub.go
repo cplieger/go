@@ -323,8 +323,10 @@ func (h *Hub) QueuedFrames() int {
 // sse:reset and waits for the stream goroutines to return, bounded by ctx.
 // Per client the wait is the remainder of a running WithOnConnect hook plus
 // max(write timeout, 250ms), and then its presence hook. A nil return means
-// that no callback of the hub runs any more, so what they use may be closed.
-// Returns ctx.Err() when ctx expires first; a later call waits on.
+// that no stream runs a WithOnConnect or WithPresence hook any more, and none
+// will. Either hook would wait for itself here. A request refused from now on
+// still reaches WithErrors' responder. Returns ctx.Err() when ctx expires
+// first; a later call waits on.
 func (h *Hub) Shutdown(ctx context.Context) error {
 	h.mu.Lock()
 	if !h.closed {

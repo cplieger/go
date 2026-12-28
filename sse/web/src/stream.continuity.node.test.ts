@@ -48,7 +48,56 @@ describe("an id that names no place on the connection", () => {
     expect(presented(h)).toEqual([null, null]);
     h.last().push(helloFrame({ head: "3" }));
     await flush();
-    expect(h.runs.at(-1)?.ctx.cause).toBe("hello");
+    expect(h.runs.at(-1)?.ctx).toMatchObject({ cause: "hello", full: true });
+  });
+
+  it("the full run stays owed when the next connection ends before its greeting", async () => {
+    const h = harness();
+    const conn = await h.open({ resumed: true });
+    conn.push(frame("message", "lost", "42"));
+    await flush();
+    await pass(2_000);
+    h.last().fail();
+    await flush();
+    await pass(2_000);
+    expect(presented(h)).toEqual([null, null, null]);
+    h.last().push(helloFrame({ head: "3" }));
+    await flush();
+    expect(h.runs.at(-1)?.ctx).toMatchObject({ cause: "hello", full: true });
+  });
+
+  it("frames held for a run are given up with it, and the next run is full", async () => {
+    const h = harness();
+    const conn = await h.open({ head: "1" });
+    expect(h.runs).toHaveLength(1);
+    conn.push(frame("message", "held", `${A}:2`));
+    conn.push(frame("message", "lost", `${B}:9`));
+    await flush();
+    expect(h.frames).toEqual([]);
+    h.runs[0]?.resolve();
+    await pass(2_000);
+    h.last().push(helloFrame({ head: "3" }));
+    await flush();
+    expect(h.runs.at(-1)?.ctx).toMatchObject({ cause: "hello", full: true });
+  });
+
+  it("a listener that reconnects on the record presents no cursor either", async () => {
+    const h: Harness = harness({
+      onLifecycle(ev) {
+        if (ev.kind === "bad_cursor") {
+          h.stream.reconnect();
+        }
+      },
+    });
+    const conn = await h.open({ resumed: true });
+    conn.push(frame("message", "one", `${A}:1`));
+    conn.push(frame("message", "lost", "42"));
+    await flush();
+    expect(presented(h)).toEqual([null, null]);
+    h.last().push(helloFrame({ head: "3" }));
+    await flush();
+    expect(h.stream.state().kind).toBe("open");
+    expect(h.runs.at(-1)?.ctx).toMatchObject({ full: true });
   });
 
   it("a frame with no id, and an id of this connection, still work", async () => {
@@ -65,16 +114,21 @@ describe("an id that names no place on the connection", () => {
   it("a server that numbers every frame wrong is asked again on the curve, not in a loop", async () => {
     vi.spyOn(Math, "random").mockReturnValue(1);
     const h = harness();
+    const start = Date.now();
+    const at: number[] = [];
     h.stream.start();
     await flush();
-    for (let i = 0; i < 120; i++) {
-      if (h.stream.state().kind === "connecting") {
+    while (Date.now() - start < 80_000) {
+      if (h.sf.connections.length > at.length) {
+        at.push(Date.now() - start);
         h.last().push(helloFrame({ resumed: true }) + frame("message", "x", "42"));
         await flush();
+        expect(h.stream.state().kind).toBe("backoff");
       }
-      await pass(1_000);
+      await pass(500);
     }
-    expect(h.sf.connections.length).toBeLessThanOrEqual(9);
+    expect(at).toEqual([0, 2_000, 4_000, 6_000, 10_000, 18_000, 34_000, 64_000]);
+    expect(presented(h).every((id) => id === null)).toBe(true);
   });
 });
 
@@ -134,10 +188,19 @@ describe("a reconnect that runs out of time during the greeting", () => {
 });
 
 describe("a redirected stream", () => {
-  it("is refused before it is followed, and is no lost sign-in", async () => {
+  it("is refused before it is followed, tried again, and is no lost sign-in", async () => {
     const h = harness();
+    h.sf.expect({ redirects: true });
     h.stream.start();
     await flush();
-    expect(h.sf.requests[0]?.redirect).toBe("error");
+    expect(h.ofKind("connect_failed")).toEqual([
+      { kind: "connect_failed", reason: { kind: "network" } },
+    ]);
+    expect(h.ofKind("auth_lost")).toEqual([]);
+    expect(h.stream.state().kind).toBe("backoff");
+    await pass(1_000);
+    h.last().push(helloFrame());
+    await flush();
+    expect(h.stream.state().kind).toBe("open");
   });
 });

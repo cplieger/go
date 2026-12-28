@@ -10,14 +10,14 @@ Each option refuses its own value at once. The rules that compare two options ru
 
 - a hello that could exceed `MaxFrameBytes`, the frame cap the client enforces, from a long build or keepalive name
 - a replay buffer without a TTL
-- a TTL below the client's watchdog window plus its backoff cap
+- a TTL below the longest a client can be away
 - a reply cap above the replay size
 - a write timeout at or below the keepalive
 
 | Option | Default | Refused |
 | --- | --- | --- |
 | `WithReplay(n)` | `0`, no replay | negative, or non-zero without `WithReplayTTL` |
-| `WithReplayTTL(d)` | none | at or below zero, or below `max(3 × keepalive, 15s) + 30s`, which is 75s at the default keepalive |
+| `WithReplayTTL(d)` | none | at or below zero, or below `max(3 × keepalive, 15s) + max(30s, WithReconnectDelay + 500ms)`, which is 75s at the defaults |
 | `WithReplayMaxBytes(n)` | `64 × MaxFrameBytes` | below `MaxFrameBytes` |
 | `WithReplyMaxEvents(n)` | `min(replay size, 256)` | negative, or above the replay size |
 | `WithClientBuffer(n)` | `max(replay size, 256)` | at or below zero |
@@ -47,7 +47,7 @@ Each audience's buffer is bounded three ways at once. `WithReplay` bounds the co
 
 An audience exists from the first `Serve`, `Position`, `Snapshot` or digest under its grant, and its buffer holds only frames published after that. An audience with no connection is retired once it has had none for its replay lifetime: `WithReplayTTL` with replay on, otherwise the client's reconnect window. A sweep that runs once per keepalive interval while some audience has no connection retires it, so the hub holds an audience per distinct grant with a connection or used within one replay lifetime. The next use of a retired grant mints a fresh epoch, so its old cursors and positions answer `epoch_changed`. Retirement goes by each audience's own idle time, so one grant's traffic or churn never retires another. `WithMaxClients` caps each audience's connections, and another audience's never count. `ClientCount`, presence events and log lines are hub-wide and operator-only: no client reads them.
 
-The TTL floor is the client's watchdog window plus its 30-second backoff cap. That is the longest a healthy client can be away before it reconnects. A shorter TTL would evict frames a resuming client is entitled to.
+The TTL floor is the client's watchdog window plus its longest wait, which is its 30-second backoff cap or a longer `WithReconnectDelay` with the random part above it. That is the longest a healthy client can be away before it reconnects. A shorter TTL would evict frames a resuming client is entitled to.
 
 `WithReplyMaxEvents` caps how many frames one reconnecting client may be sent, so a long replay cannot hold up a reconnect. It counts only the frames in the connection's scope. A resume that needs more gets the `gap_budget` verdict and no replay.
 
@@ -119,9 +119,9 @@ A refused frame consumes no offset and leaves every replay buffer untouched, bef
 - `Position(grant)` returns the grant's audience's epoch, the oldest offset it can replay and the newest offset published to it, creating the audience when no connection has used the grant yet. It evicts expired entries first, so the floor a gauge reports is the floor a new subscription would be judged against.
 - `Snapshot(grant)` returns a copy of the grant's audience's replay buffer, oldest first, with that audience's offsets and each entry's `Data` cloned, creating the audience as `Position` does. It is meant for diagnostics.
 - `ClientCount()` counts subscribed clients and `QueuedFrames()` sums the frames waiting in their channels. Both are gauge sources.
-- `Shutdown(ctx)` refuses new subscriptions, tells every client to write `sse:reset {"reason":"shutdown"}` and waits until the stream goroutines return, bounded by `ctx`. A nil answer means that no hook of the hub runs any more, the presence hook of a client that leaves included, so you can close what the hooks use. It returns `ctx.Err()` when `ctx` expires first. A later call waits on.
+- `Shutdown(ctx)` refuses new subscriptions, tells every client to write `sse:reset {"reason":"shutdown"}` and waits until the stream goroutines return, bounded by `ctx`. A nil answer means that no stream runs a `WithOnConnect` or `WithPresence` hook any more, the presence hook of a client that leaves included. Neither hook may call `Shutdown`, since it would wait for itself. A request that comes later is refused through `WithErrors`, so drain the HTTP server before you close what that responder uses. `Shutdown` returns `ctx.Err()` when `ctx` expires first. A later call waits on.
 
-Per client, the `Shutdown` wait is the rest of a running `WithOnConnect` hook plus `max(write timeout, 250ms)`. With [httpserver](https://github.com/cplieger/go/tree/main/httpserver), call `Shutdown` from the `WithPreDrain` hook of `httpserver.Run`, so streams end before the HTTP server drains.
+Per client, the `Shutdown` wait is the rest of a running `WithOnConnect` hook plus `max(write timeout, 250ms)`, and then its presence hook. With [httpserver](https://github.com/cplieger/go/tree/main/httpserver), call `Shutdown` from the `WithPreDrain` hook of `httpserver.Run`, so streams end before the HTTP server drains.
 
 ## Presence
 
