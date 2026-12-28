@@ -321,7 +321,8 @@ func dueReads() []dueRead {
 		return func(r *toast.ToastRow, at time.Time) { r.Push = toast.Push{HoldUntil: at, State: s} }
 	}
 	return []dueRead{
-		{name: "HeldDue", read: toast.Tx.HeldDue, due: pushAt(toast.PushHeld), pushMoves: true},
+		{name: "HeldDue of a held row", read: toast.Tx.HeldDue, due: pushAt(toast.PushHeld), pushMoves: true},
+		{name: "HeldDue of an offered row", read: toast.Tx.HeldDue, due: pushAt(toast.PushOffered), pushMoves: true},
 		{name: "CappedDue", read: toast.Tx.CappedDue, due: pushAt(toast.PushCapped), pushMoves: true},
 		{name: "ExpiringToasts", read: toast.Tx.ExpiringToasts, due: func(r *toast.ToastRow, at time.Time) { r.ExpiresAt = at }},
 	}

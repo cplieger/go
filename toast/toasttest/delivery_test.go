@@ -20,7 +20,7 @@ import (
 	"github.com/cplieger/go/toast/toasttest/testdata"
 )
 
-// newPushRig is a ready rig past the start's 30 s hold whose alice takes
+// newPushRig is a ready rig past the start's 10 seconds whose alice takes
 // every kind on one device, with the FakeSender its pushes go through.
 func newPushRig(t *testing.T, opts ...HarnessOption) (*rig, *FakeSender, toast.Created) {
 	t.Helper()
@@ -63,128 +63,6 @@ func pushesOf(t *testing.T, f *FakeSender, id string) []Push {
 		}
 	}
 	return out
-}
-
-func TestHold(t *testing.T) {
-	t.Run("a toast raised as the person goes away pushes 30 s after the last looking report", func(t *testing.T) {
-		r, f, _ := newPushRig(t)
-		last := r.clock.Now()
-		r.h.Look(alice, "page")
-		r.h.Advance(10 * time.Second)
-		r.h.Away(alice, "page")
-		r.raise(itemFailed("item:1"))
-		row, _ := r.open(alice, "item:1")
-		if row.Push.State != toast.PushHeld || !row.Push.HoldUntil.Equal(last.Add(30*time.Second)) {
-			t.Fatalf("push = %+v, want held until 30 s after the last looking report", row.Push)
-		}
-		r.h.Advance(19 * time.Second)
-		if n := len(f.Sent()); n != 0 {
-			t.Errorf("pushes 29 s after the last look = %d, want 0", n)
-		}
-		r.h.Advance(time.Second)
-		sent := f.Sent()
-		if len(sent) != 1 || !sent[0].At.Equal(last.Add(30*time.Second)) {
-			t.Errorf("pushes = %+v, want one at the hold's end", sent)
-		}
-	})
-	t.Run("a looking beat ends no hold: only a return from away does", func(t *testing.T) {
-		r, _, _ := newPushRig(t)
-		r.sync(testdata.KindItemStalled)
-		r.h.Look(alice, "page")
-		r.sync(testdata.KindItemStalled, itemStalled("item:1", "import"))
-		r.h.Advance(15 * time.Second)
-		r.h.Look(alice, "page")
-		if row, _ := r.open(alice, "item:1"); row.Push.State != toast.PushHeld {
-			t.Errorf("push after a beat = %+v, want the kind's Hold still held", row.Push)
-		}
-	})
-	t.Run("a return inside the hold delivers in the app with no push", func(t *testing.T) {
-		r, f, _ := newPushRig(t)
-		r.h.Look(alice, "page")
-		r.h.Away(alice, "page")
-		r.raise(itemFailed("item:1"))
-		r.h.Advance(10 * time.Second)
-		r.h.Look(alice, "page")
-		r.h.Advance(time.Hour)
-		if n := len(f.Sent()); n != 0 {
-			t.Errorf("pushes = %d, want 0", n)
-		}
-		if row, _ := r.open(alice, "item:1"); row.Push.State != toast.PushNone || row.State != toast.Open {
-			t.Errorf("row = %+v, want open with no push", row)
-		}
-	})
-}
-
-func TestHoldEndsAtReturn(t *testing.T) {
-	r, f, _ := newPushRig(t)
-	r.subscribe(testdata.Session(bob), subscribeReq(newDevice(t, 2)))
-	now := r.clock.Now()
-	held := func(receiver, kind string, n int, until time.Time) []string {
-		ids := make([]string, n)
-		r.update(func(tx toast.Tx) error {
-			for i := range ids {
-				ids[i] = fmt.Sprintf("%s-%03d", receiver, i)
-				err := tx.PutToast(toast.ToastRow{
-					ID: ids[i], Receiver: receiver, Kind: kind, Subject: fmt.Sprintf("held:%03d", i), Route: "/held",
-					RaisedAt: now, UpdatedAt: now, ExpiresAt: now.Add(4 * time.Hour), State: toast.Open,
-					Push: toast.Push{State: toast.PushHeld, HoldUntil: until},
-				})
-				if err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		return ids
-	}
-	// Bob's held rows end before alice's and outnumber one read's limit, so
-	// a pass reading the global hold index would stop short of alice's.
-	bobs := held(bob, testdata.KindDiskFull, 257, now.Add(10*time.Second))
-	alices := held(alice, testdata.KindItemFailed, 257, now.Add(20*time.Second))
-	r.h.Look(alice, "page")
-	for _, id := range alices {
-		if got := r.toast(id).Push; got.State != toast.PushNone {
-			t.Fatalf("alice's row %s = %+v after her return, want PushNone before its HoldUntil", id, got)
-		}
-	}
-	for _, id := range bobs {
-		if got := r.toast(id).Push; got.State != toast.PushHeld {
-			t.Fatalf("bob's row %s = %+v after alice's return, want still held", id, got)
-		}
-	}
-	r.h.Advance(10 * time.Second)
-	if got := r.toast(bobs[0]).Push.State; got != toast.PushSent {
-		t.Errorf("bob's row at its HoldUntil = %v, want sent", got)
-	}
-	r.h.Advance(20 * time.Second)
-	for _, p := range f.Sent() {
-		if id, _ := cp(t, p)["id"].(string); slices.Contains(alices, id) {
-			t.Fatalf("alice's row %s pushed after her return", id)
-		}
-	}
-	if n := len(f.Sent()); n != len(bobs) {
-		t.Errorf("pushes = %d, want bob's %d", n, len(bobs))
-	}
-}
-
-func TestHoldAfterRestart(t *testing.T) {
-	f := &FakeSender{}
-	r := newGrantRig(t, WithSender(f))
-	r.everything(alice)
-	r.subscribe(testdata.Session(alice), subscribeReq(newDevice(t, 1)))
-	r.raise(itemFailed("item:1"), password("acc:1"))
-	locked, _ := r.open(alice, "acc:1")
-	if sent := f.Sent(); len(sent) != 1 || cp(t, sent[0])["id"] != locked.ID {
-		t.Fatalf("pushes at start = %+v, want the locked toast alone", sent)
-	}
-	r.h.Advance(29 * time.Second)
-	if n := len(f.Sent()); n != 1 {
-		t.Errorf("pushes in the first 29 s = %d, want the locked one alone", n)
-	}
-	r.h.Advance(time.Second)
-	if n := len(f.Sent()); n != 2 {
-		t.Errorf("pushes at the 30 s mark = %d, want 2", n)
-	}
 }
 
 func TestWake(t *testing.T) {
@@ -391,44 +269,34 @@ func TestSendAuthorization(t *testing.T) {
 }
 
 func TestSurface(t *testing.T) {
-	t.Run("a looking person whose only focused page is on another window gets the push", func(t *testing.T) {
+	t.Run("a kind with In the app off, which no page shows, goes to the browser after the offer", func(t *testing.T) {
 		r, f, _ := newPushRig(t)
-		if err := r.svc.Report(t.Context(), testdata.Session(alice), "page", true, false); err != nil {
-			t.Fatalf("Report: %v", err)
-		}
+		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {Browser: true}}))
+		r.h.OpenPage(alice)
 		r.raise(itemFailed("item:1"))
+		r.h.Advance(10 * time.Second)
 		if n := len(f.Sent()); n != 1 {
 			t.Errorf("pushes = %d, want 1", n)
-		}
-	})
-	t.Run("a kind with In the app off pops nowhere while the person looks", func(t *testing.T) {
-		r, f, _ := newPushRig(t)
-		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {Browser: true}}, nil))
-		r.h.Look(alice, "page")
-		r.raise(itemFailed("item:1"))
-		if n := len(f.Sent()); n != 0 {
-			t.Errorf("pushes = %d, want 0 while looking", n)
 		}
 		if page := r.list(testdata.Session(alice), toast.ListQuery{}); len(page.Toasts) != 1 {
 			t.Errorf("listed %d, want it in For you", len(page.Toasts))
 		}
 	})
-	t.Run("turning off only In the browser cancels pending and held deliveries and keeps the row", func(t *testing.T) {
+	t.Run("turning off only In the browser cancels pending and offered deliveries and keeps the row", func(t *testing.T) {
 		f := &FakeSender{}
 		f.Answer(http.StatusServiceUnavailable, 0)
 		r, _, _ := newPushRig(t, WithSender(f))
 		r.raise(itemFailed("item:1"))
-		r.h.Look(alice, "page")
-		r.h.Away(alice, "page")
+		r.h.OpenPage(alice)
 		r.raise(itemFailed("item:2"))
-		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {InApp: true}}, nil))
+		r.mustSave(testdata.Session(alice), "", customDoc(map[string]toast.Switches{testdata.KindItemFailed: {InApp: true}}))
 		pending, _ := r.open(alice, "item:1")
-		held, _ := r.open(alice, "item:2")
+		offered, _ := r.open(alice, "item:2")
 		if ds := r.deliveries(pending.ID); len(ds) != 1 || ds[0].State != toast.DeliveryExpired {
 			t.Errorf("pending deliveries = %+v, want expired", ds)
 		}
-		if held.Push.State != toast.PushNone || held.State != toast.Open || pending.State != toast.Open {
-			t.Errorf("rows = %v/%v push %v, want both open and the held one unpushed", pending.State, held.State, held.Push.State)
+		if offered.Push.State != toast.PushNone || offered.State != toast.Open || pending.State != toast.Open {
+			t.Errorf("rows = %v/%v push %v, want both open and the offered one unpushed", pending.State, offered.State, offered.Push.State)
 		}
 		r.h.Advance(time.Hour)
 		if n := len(f.Sent()); n != 1 {
@@ -489,11 +357,11 @@ func (r *rig) gauge(name string) float64 {
 
 func TestLoopGauges(t *testing.T) {
 	const deadline, last = "toast_delivery_deadline_timestamp_seconds", "toast_delivery_last_success_timestamp_seconds"
-	t.Run("the deadline is the held row's hold end", func(t *testing.T) {
+	t.Run("the deadline is the end of the offered row's offer", func(t *testing.T) {
 		r := newGrantRig(t)
 		r.raise(itemFailed("item:1"))
-		if got, want := r.gauge(deadline), float64(serviceStart.Add(30*time.Second).Unix()); got != want {
-			t.Errorf("deadline = %v, want the held row's hold end %v", got, want)
+		if got, want := r.gauge(deadline), float64(serviceStart.Add(10*time.Second).Unix()); got != want {
+			t.Errorf("deadline = %v, want the end of the offer %v", got, want)
 		}
 		if got, want := r.gauge(last), float64(serviceStart.Unix()); got != want {
 			t.Errorf("last success = %v, want the pass's time %v", got, want)
@@ -501,10 +369,10 @@ func TestLoopGauges(t *testing.T) {
 	})
 	t.Run("an idle loop's deadline stays ahead and a pass runs at it", func(t *testing.T) {
 		r, f, _ := newPushRig(t)
-		row := awayAndHeld(r)
-		r.h.Advance(30 * time.Second)
+		row := offeredTo(r)
+		r.h.Advance(10 * time.Second)
 		if n := len(pushesOf(t, f, row.ID)); n != 1 {
-			t.Fatalf("pushes at the hold end = %d, want 1", n)
+			t.Fatalf("pushes at the offer's end = %d, want 1", n)
 		}
 		sent := r.clock.Now()
 		if got, want := r.gauge(deadline), float64(sent.Add(time.Minute).Unix()); got != want {
@@ -817,7 +685,7 @@ func TestSendBuiltFromAnOlderSubscriptionWaits(t *testing.T) {
 		},
 		{
 			name:   "replace",
-			change: func(_ *toast.SubscriptionRow, d *toast.DeliveryRow) { d.Replace = true },
+			change: func(_ *toast.SubscriptionRow, d *toast.DeliveryRow) { d.HasAt = serviceStart },
 			pushed: func(t *testing.T, p Push) bool { return notification(t, p)["silent"] == true },
 		},
 	}

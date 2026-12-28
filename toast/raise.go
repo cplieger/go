@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +43,8 @@ func Holder(account string) Receivers {
 func Role(name string) Receivers { return Receivers{rule: RuleRole, role: name} }
 
 // Accounts names an audience the caller resolved itself. It meets every
-// kind's receiver rule.
+// kind's receiver rule but Holder's of a LockedBoth kind, whose toasts reach
+// their receiver without a read check.
 func Accounts(accounts ...string) Receivers {
 	return Receivers{accounts: slices.Clone(accounts), audience: true}
 }
@@ -85,7 +85,6 @@ const (
 	dropUnknownKind  = "unknown_kind"
 	dropSubject      = "subject"
 	dropFactMissing  = "fact_missing"
-	dropFilterValue  = "filter_value"
 	dropRoute        = "route"
 	dropReceiverRule = "receiver_rule"
 	dropBound        = "bound"
@@ -96,15 +95,13 @@ const (
 	reopenWindow = 10 * time.Minute
 )
 
-var filterValueID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
-
 // dropError is a declaration bug: the toast is dropped and counted.
 type dropError struct{ reason string }
 
 func (e *dropError) Error() string { return "toast: dropped: " + e.reason }
 
 // Raise writes one toast row per receiver whose preferences include the
-// kind and do not clear its filter value, in txn; a member row joins its
+// kind, in txn; a member row joins its
 // window and may form its fold. An open toast of another kind on the
 // receiver and subject is replaced in place under this kind, or closed
 // Resolved for a receiver whose preferences leave this kind out. A
@@ -165,7 +162,6 @@ type raising struct {
 	facts     map[string]any
 	subject   string
 	route     string
-	filter    string // the filter value, "" for an unfiltered kind
 	receivers []string
 	devices   Devices
 	sync      bool // a Sync raise: it holds for the kind's Hold, and a reopen pushes nothing
@@ -179,7 +175,7 @@ func (s *Service) prepare(k *Kind, subject, route string, in map[string]any, to 
 	}
 	r := &raising{kind: k, subject: subject}
 	var err error
-	if r.facts, r.filter, err = checkFacts(k, in); err != nil {
+	if r.facts, err = checkFacts(k, in); err != nil {
 		return nil, err
 	}
 	if route == "" {
@@ -196,25 +192,17 @@ func (s *Service) prepare(k *Kind, subject, route string, in map[string]any, to 
 }
 
 // checkFacts answers k's declared facts from in, strings clipped at their
-// caps and integers as int64, and the filter value. A fact absent or of the
-// wrong type is fact_missing; a filter fact that is not a string or an
-// integer on the id pattern is filter_value.
-func checkFacts(k *Kind, in map[string]any) (out map[string]any, filter string, err error) {
-	out = make(map[string]any, len(k.Facts))
+// caps and integers as int64. A fact absent or of the wrong type is
+// fact_missing.
+func checkFacts(k *Kind, in map[string]any) (map[string]any, error) {
+	out := make(map[string]any, len(k.Facts))
 	for _, f := range k.Facts {
 		v, ok := in[f.Name]
 		if !ok {
-			return nil, "", &dropError{dropFactMissing}
-		}
-		if f.Name == k.Filter {
-			text, ok := filterText(v)
-			if !ok {
-				return nil, "", &dropError{dropFilterValue}
-			}
-			filter = text
+			return nil, &dropError{dropFactMissing}
 		}
 		if _, isTime := v.(time.Time); isTime != f.Time {
-			return nil, "", &dropError{dropFactMissing}
+			return nil, &dropError{dropFactMissing}
 		}
 		switch v := v.(type) {
 		case time.Time:
@@ -226,21 +214,10 @@ func checkFacts(k *Kind, in map[string]any) (out map[string]any, filter string, 
 		case int64, bool:
 			out[f.Name] = v
 		default:
-			return nil, "", &dropError{dropFactMissing}
+			return nil, &dropError{dropFactMissing}
 		}
 	}
-	return out, filter, nil
-}
-
-func filterText(v any) (string, bool) {
-	var text string
-	switch v := v.(type) {
-	case string, int, int64:
-		text = factText(v)
-	default:
-		return "", false
-	}
-	return text, filterValueID.MatchString(text)
+	return out, nil
 }
 
 // renderRoute fills a route template from facts, each value path-escaped.
@@ -263,7 +240,7 @@ func rootRelative(route string) bool {
 
 // receivers resolves to against k's receiver rule, each account once.
 func (s *Service) receivers(k *Kind, to Receivers) ([]string, error) {
-	if !to.audience && (to.rule == 0 || to.rule != k.Receivers) {
+	if own := k.Locked == LockedBoth && k.Receivers == RuleHolder; to.audience && own || !to.audience && (to.rule == 0 || to.rule != k.Receivers) {
 		return nil, &dropError{dropReceiverRule}
 	}
 	accounts := to.accounts
@@ -317,7 +294,7 @@ func (s *Service) raiseFor(tx Tx, r *raising, receiver string) error {
 	if err != nil {
 		return err
 	}
-	included := s.includes(&p, k, r.filter)
+	included := s.includes(&p, k)
 	open, found, err := tx.OpenToast(receiver, r.subject)
 	if err != nil {
 		return err
@@ -400,7 +377,7 @@ func (s *Service) moveCount(tx Tx, row *ToastRow, oldKind string, p *person) err
 	if err := s.tally(tx, &w, groupOf(gk), row); err != nil {
 		return err
 	}
-	if w.Toast != "" && s.includes(p, gk, "") {
+	if w.Toast != "" && s.includes(p, gk) {
 		if _, err := s.writeGatherer(tx, &w, gk, p, s.clock.Now()); err != nil {
 			return err
 		}
@@ -418,20 +395,20 @@ func inPlace(row, open *ToastRow, sameKind bool) {
 }
 
 // meetOpen applies the precedence rules to the receiver's open toast on
-// the subject before a raise of k: a fold's or digest's drops the raise, a
-// locked one stands against an unlocked raise, a locked raise supersedes an
-// unlocked one, and a receiver whose preferences leave k out has another
+// the subject before a raise of k: a locked raise supersedes any, so a
+// device still owed an earlier notice gets both; a fold's or digest's drops
+// the raise, a locked one stands against an unlocked raise, and a receiver whose preferences leave k out has another
 // kind's closed Resolved. It answers whether the raise replaces open in
 // place, and whether the raise is done.
 func (s *Service) meetOpen(tx Tx, k *Kind, open *ToastRow, included bool) (replace, done bool, err error) {
 	locked := k.Locked == LockedBoth
 	switch {
+	case locked:
+		return false, false, s.endRow(tx, open, Closed, CauseSuperseded)
 	case isGatherer(s.kinds.byName[open.Kind]):
 		return false, true, &dropError{dropSubject}
-	case open.Locked && !locked:
+	case open.Locked:
 		return false, true, nil
-	case locked && !open.Locked:
-		return false, false, s.endRow(tx, open, Closed, CauseSuperseded)
 	case !included && open.Kind == k.Name:
 		return false, true, nil
 	case !included:
@@ -481,11 +458,14 @@ func (*Service) freshPush(tx Tx, r *raising, receiver string, now time.Time) (p 
 	return Push{State: PushHeld, HoldUntil: now.Add(kindHold(r.kind))}, false, nil
 }
 
-// replacePush keeps a replaced row's hold or cap, which a replace never
-// cuts short, and otherwise decides the replacement again.
+// replacePush keeps a replaced row's hold, offer or cap, which a replace
+// neither cuts short nor begins again, and otherwise decides the replacement
+// again.
 func replacePush(old, fresh Push) Push {
-	if old.State == PushHeld || old.State == PushCapped {
+	switch old.State {
+	case PushHeld, PushOffered, PushCapped:
 		return old
+	case PushNew, PushNone, PushSent:
 	}
 	return fresh
 }

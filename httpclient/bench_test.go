@@ -583,10 +583,10 @@ func TestBackoffPrimitivesAllocations(t *testing.T) {
 // and with one whose funcs are both nil: the observation stays on the door's
 // stack and records nothing. Do's one allocation is its loopConfig
 // (newLoopConfig's result escapes), which the Observer field grows by 16
-// bytes; the transport's single try allocates nothing; a retrying GET's three
-// are the request clone (Request, URL and Header). A zero is also checked as
-// the exact malloc count over 200 runs, because AllocsPerRun divides as an
-// integer and rounds a rare allocation down.
+// bytes; the transport's single try over a stub allocates three, the count behind
+// [Unsent] and the request and context that carry it; a retrying GET's other three
+// are the request clone (Request, URL and Header). Over net/http's own transport the
+// witness allocates seven in place of the first three.
 func TestDoorAllocationsWithoutObserver(t *testing.T) {
 	ctx := context.Background()
 	fn := func(context.Context) (int, error) { return 1, nil }
@@ -601,19 +601,14 @@ func TestDoorAllocationsWithoutObserver(t *testing.T) {
 		want float64
 	}{
 		{"Do", func() { _, errSink = Do(ctx, fn) }, 1},
-		{"transport single try", func() { _, errSink = rt.RoundTrip(post) }, 0},                    //nolint:bodyclose // the stub answers http.NoBody
-		{"transport single try, empty Observer", func() { _, errSink = empty.RoundTrip(post) }, 0}, //nolint:bodyclose // the stub answers http.NoBody
-		{"transport GET", func() { _, errSink = rt.RoundTrip(get) }, 3},                            //nolint:bodyclose // the stub answers http.NoBody
-		{"transport GET, empty Observer", func() { _, errSink = empty.RoundTrip(get) }, 3},         //nolint:bodyclose // the stub answers http.NoBody
+		{"transport single try", func() { _, errSink = rt.RoundTrip(post) }, 3},                    //nolint:bodyclose // the stub answers http.NoBody
+		{"transport single try, empty Observer", func() { _, errSink = empty.RoundTrip(post) }, 3}, //nolint:bodyclose // the stub answers http.NoBody
+		{"transport GET", func() { _, errSink = rt.RoundTrip(get) }, 6},                            //nolint:bodyclose // the stub answers http.NoBody
+		{"transport GET, empty Observer", func() { _, errSink = empty.RoundTrip(get) }, 6},         //nolint:bodyclose // the stub answers http.NoBody
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := testing.AllocsPerRun(200, tc.run); got != tc.want {
 				t.Errorf("allocations = %v, want %v", got, tc.want)
-			}
-			if tc.want == 0 {
-				if got := mallocsOver(200, tc.run); got != 0 {
-					t.Errorf("%d allocations over 200 runs, want 0", got)
-				}
 			}
 		})
 	}
@@ -1011,21 +1006,6 @@ func TestLogSafeErrorAllocations(t *testing.T) {
 			})
 		}
 	}
-}
-
-// mallocsOver returns the heap allocations n runs of f make, after one
-// warm-up, with GOMAXPROCS set to 1 for the call. Mallocs is process-wide, so
-// f must not yield to other goroutines that allocate.
-func mallocsOver(n int, f func()) uint64 {
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	f()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for range n {
-		f()
-	}
-	runtime.ReadMemStats(&after)
-	return after.Mallocs - before.Mallocs
 }
 
 // allocBytesPerRun is the bytes twin of [testing.AllocsPerRun]. It exists
