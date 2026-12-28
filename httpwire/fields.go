@@ -853,6 +853,8 @@ func caseMemberProblem(t reflect.Type, side jsonshape.Side, v, tag, name string,
 		return fmt.Sprintf("type %s has case %q with member %q, which it does not carry", t, v, name)
 	case deref(own.t) == rawMessageType && holdsSet(m.t, side):
 		return fmt.Sprintf("type %s has case %q with member %q of type %s, which holds a set, but it holds the member as raw JSON, whose bytes the binder neither sorts nor rids of repeats; hold the member as its type", t, v, name, m.t)
+	case deref(own.t) == rawMessageType && holdsSecret(m.t):
+		return fmt.Sprintf("type %s has case %q with member %q of type %s, which holds a Secret, but it holds the member as raw JSON, which any log shows; hold the member as its type", t, v, name, m.t)
 	case deref(own.t) == rawMessageType:
 		return ""
 	case deref(own.t) != deref(m.t):

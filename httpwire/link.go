@@ -49,7 +49,11 @@ func init() {
 	}
 	wirelink.Unfilled = unfilledBody
 	wirelink.BinderOnly = binderOnly
-	wirelink.Findings = func(v any, each func(string, []string)) {
+	wirelink.NullOf = func(t reflect.Type) reflect.Type {
+		v, _ := nullElem(t, jsonshape.SideRead)
+		return v
+	}
+	wirelink.Findings = func(v any, each func(string, []string)) string {
 		f, _ := v.(*Findings)
 		for _, of := range f.found {
 			each(string(of.code)+" at "+of.at, of.restOn)
@@ -57,6 +61,7 @@ func init() {
 		for _, c := range f.closed {
 			each(string(c.code)+" at "+c.at+", closing "+string(c.value)+",", c.restOn)
 		}
+		return f.wrong
 	}
 	wirelink.Admitted = func(v any) (any, bool) {
 		adm, _ := v.(Admission)

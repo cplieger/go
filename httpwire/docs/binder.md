@@ -280,8 +280,10 @@ return found.Answer() // the check
 - **The check finds the thing as the save does.** It asks whether this caller may change it and returns the same refusal when they may not. What belongs to no field, such as "no more than 20 machines", both handlers return before the rule runs.
 - **The check asks for no step-up.** Call `RequirePerson` in the save alone, after the thing is found.
 - **The rule asks nobody.** It gets what it needs, and a check stays quick. Whether another service answers is a call of its own.
-- `Close` closes one value of a field, or one entry of a list. Where it was sent, the field is refused with the same code. Close only what this caller could choose from, because the answer names it.
+- `Close` closes one value of a field, or one entry of a list. Where it was sent, the field is refused with the same code. Close only what this caller could choose from, because the answer names it. A value that the field cannot have, such as a text for a number, fails the request.
 - `Refuse` refuses what stands in a field, `RefuseRange` does so for a value outside of a limit and says the limit, and `Warn` stops nobody. The codes of `Close` and `Refuse` are codes of the row, those of `Warn` stand in the row's `Warns`.
+- A field is named as a refused save names it: `sites[2].address` for an entry of a list, `volumes[data].size` for one of a map. Put the key in the brackets as it is. A path cannot hold every key, `/config` for example, and such an entry is answered at its map.
+- An adapter brings a check with its row: the adapter's `Bindings` hold the `BindCheck` too.
 
 ### What was wrong before a rule came
 
@@ -289,7 +291,7 @@ A rule that is new after an update must not stop a person from changing somethin
 
 A finding that names nothing always stands. `full_rights_need_a_list` above names nothing on purpose: a machine that may reach everything must not get full rights, whoever chose that before. So a word that is forgotten asks a person to repair something first, and lets nothing dangerous pass. `httpwiretest.Rule` finds a finding that rests on more than it names.
 
-- A list counts as one value. Whoever adds an entry or moves one has changed the list. A list whose order does not count (`Set`) is refused as a whole, because httpwire sorts it.
+- A list or a map counts as one value, and so does a value of any form (`any`). Whoever adds an entry or moves one has changed the list. A list whose order does not count (`Set`) is refused as a whole, because httpwire sorts it.
 - A limit that stored data may break belongs into the rule and not into the type, because the types are held before the rule runs.
 
 ### What a check answers
@@ -302,7 +304,7 @@ A rule that names a field the body does not have, or a code the row does not lis
 
 ## A secret in a request
 
-Give a password or an API key in a `Request` the type `httpwire.Secret`. The handler gets it as a [`masked.Secret`](https://pkg.go.dev/github.com/cplieger/go/masked#Secret), which no log and no printer shows, and reads the text with `Reveal` where it sends or seals it. `Derive` refuses the type in every answer, event and error detail: answer whether one is stored, never what it is.
+Give a password or an API key in a `Request` the type `httpwire.Secret`. The handler gets it as a [`masked.Secret`](https://pkg.go.dev/github.com/cplieger/go/masked#Secret), which no log and no printer shows, and reads the text with `Reveal` where it sends or seals it. `Derive` refuses the type in every answer, event and error detail: answer whether one is stored, never what it is. It refuses it in a path and in a query too, because servers, proxies and browsers keep addresses.
 
 It takes up to 4,096 bytes. For another limit embed it in a type of your own with a `Bytes` method. A form says with an empty secret, or without one, that the stored one stays. In a list of things that each have a secret, find the stored one by an id of the entry, never by its number: once the first entry is removed, the second has its number, and its key would go to the wrong address.
 

@@ -2,6 +2,7 @@ package httpwiretest_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -145,4 +146,118 @@ func TestRuleLooksIntoStructs(t *testing.T) {
 	if r := record(t, func(tb testing.TB) { httpwiretest.Rule(tb, nil, sent, rule(both[:1], nil)) }); !r.failed("hangs on limits.host too") {
 		t.Errorf("a rule that leaves out a field of a struct: %q", r.failures)
 	}
+}
+
+type (
+	hostName string
+	inner    struct {
+		Mode jobID `json:"mode"`
+		Size int32 `json:"size"`
+	}
+	outer struct {
+		Name    hostName             `json:"name,omitempty"`
+		Pointer *inner               `json:"pointer,omitempty"`
+		Null    httpwire.Null[inner] `json:"null,omitzero"`
+		Self    *outer               `json:"-"`
+	}
+)
+
+func (hostName) Refusal() string { return "not_a_host" }
+
+func (n *hostName) UnmarshalText(b []byte) error {
+	if string(b) == "?" {
+		return errNoHost
+	}
+	*n = hostName(b)
+	return nil
+}
+
+var errNoHost = errors.New("no host")
+
+func TestRuleLooksBehindPointersAndNull(t *testing.T) {
+	size := inner{Mode: "wide", Size: 9}
+	sent := outer{Pointer: &size, Null: httpwire.Null[inner]{V: size, Valid: true}}
+	for name, rule := range map[string]func(*httpwire.Findings, outer){
+		"hangs on pointer.size too": func(f *httpwire.Findings, o outer) {
+			if o.Pointer != nil && o.Pointer.Mode == "wide" && o.Pointer.Size > 4 {
+				f.Refuse("pointer.mode", "over_host", "pointer.mode")
+			}
+		},
+		"hangs on null.size too": func(f *httpwire.Findings, o outer) {
+			if o.Null.Valid && o.Null.V.Mode == "wide" && o.Null.V.Size > 4 {
+				f.Refuse("null.mode", "over_host", "null.mode")
+			}
+		},
+		"it names a field the body does not have": func(f *httpwire.Findings, _ outer) { f.Refuse("title", "over_host") },
+	} {
+		if r := record(t, func(tb testing.TB) { httpwiretest.Rule(tb, nil, sent, rule) }); !r.failed(name) {
+			t.Errorf("Rule failed with %q, want %q", r.failures, name)
+		}
+	}
+	whole := func(f *httpwire.Findings, o outer) {
+		if o.Pointer != nil && o.Pointer.Size > 4 {
+			f.Refuse("pointer.mode", "over_host", "pointer")
+		}
+	}
+	if r := record(t, func(tb testing.TB) { httpwiretest.Rule(tb, nil, sent, whole) }); len(r.failures) != 0 || size.Size != 9 {
+		t.Errorf("a rule that names the whole: %q, and the value is now %+v", r.failures, size)
+	}
+}
+
+// A type may refuse with a code of the row, and a rule with one of errcode's:
+// only the first stops a save before its rule.
+func TestCheckTellsATypeFromARule(t *testing.T) {
+	limit := errcode.Range{Min: new(int64(1)), Of: errcode.RangeValue}
+	named := func(also bool) func(*httpwire.Findings, outer) {
+		return func(f *httpwire.Findings, o outer) {
+			if o.Pointer != nil && o.Pointer.Size == 0 {
+				f.RefuseRange("pointer.size", limit)
+			}
+			if also && o.Pointer != nil && o.Pointer.Mode == "" {
+				f.Refuse("pointer.mode", "required")
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		check func(*httpwire.Findings, outer)
+		body  string
+		fails bool
+	}{
+		"a type and the rule":             {named(true), `{"name":"?","pointer":{"mode":"","size":0}}`, false},
+		"a check that says more":          {named(true), `{"pointer":{"mode":"","size":0}}`, true},
+		"a check that says what the save": {named(false), `{"pointer":{"mode":"","size":0}}`, false},
+	} {
+		api := outers(t, named(false), tc.check)
+		save := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/outers/set", strings.NewReader(tc.body))
+		save.Header.Set("Content-Type", "application/json")
+		save.Header.Set("Wire-Version", "1.0")
+		if r := record(t, func(tb testing.TB) { httpwiretest.Check(tb, api, save) }); (len(r.failures) != 0) != tc.fails {
+			t.Errorf("%s: Check failed with %q, want it to fail %v", name, r.failures, tc.fails)
+		}
+	}
+}
+
+func outers(t *testing.T, save, check func(*httpwire.Findings, outer)) *httpwire.API {
+	t.Helper()
+	refusal := httpwire.Spec{Status: http.StatusUnprocessableEntity, Remediation: "Choose another one.", NoEffect: true}
+	tb := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t, map[errcode.Code]httpwire.Spec{"not_a_host": refusal}), Endpoints: []httpwire.Endpoint{{
+		Name: "outers.set", Method: http.MethodPost, Path: "/outers/set", Summary: "Set", Description: "Sets.",
+		Request: reflect.TypeFor[outer](), Access: httpwire.Access{Class: httpwire.Public}, Codes: []errcode.Code{"not_a_host"}, Check: true,
+	}}}
+	d, err := httpwire.Derive(described(tb), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := httpwire.New(tb, []httpwire.Binding{
+		httpwire.Bind("outers.set", func(ctx context.Context, c httpwire.Call[none, none, outer, none]) (httpwire.None, error) {
+			return httpwire.None{}, httpwire.FindingsOf(ctx, nil, c.Body, save).Refusal()
+		}),
+		httpwire.BindCheck("outers.set", func(ctx context.Context, c httpwire.Call[none, none, outer, none]) (httpwire.Checked, error) {
+			return httpwire.FindingsOf(ctx, nil, c.Body, check).Answer()
+		}),
+	}, httpwire.WithSchema(tableDoc(t, d)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api
 }

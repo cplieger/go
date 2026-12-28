@@ -44,7 +44,7 @@ The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitte
 
 ## Rule and Check
 
-`httpwiretest.Rule(t, stored, sent, rule)` holds [a rule of a form](binder.md#what-a-form-learns-before-it-is-sent) to what its findings say they rest on. It runs the rule on `sent`, and again with one field at a time as it is stored. A finding that names fields and goes, or comes, with a field it does not name fails the test: after a change of that field it would pass as a mere warning. The rule also runs with every field empty, as it does in a check.
+`httpwiretest.Rule(t, stored, sent, rule)` holds [a rule of a form](binder.md#what-a-form-learns-before-it-is-sent) to what its findings say they rest on. It runs the rule on `sent`, and again with one field at a time as it is stored. A finding that names fields and goes, or comes, with a field it does not name fails the test: after a change of that field it would pass as a mere warning. The rule also runs with every field empty, as it does in a check, and a rule that names a field the body does not have fails the test.
 
 `httpwiretest.Check(t, api, save)` sends one request to the check and then to the save, and fails when the two do not refuse the same fields with the same codes. Use one request for each finding, and one that lands.
 

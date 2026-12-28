@@ -1,10 +1,10 @@
 package httpwire
 
 import (
-	jsonv2 "encoding/json/v2"
 	"fmt"
 	"reflect"
 
+	"github.com/cplieger/go/httpwire/jsonshape"
 	"github.com/cplieger/go/masked"
 )
 
@@ -50,9 +50,19 @@ func secretProblem(t reflect.Type) string {
 	return fmt.Sprintf("type %s is a Secret, which is read from a request and never answered; answer whether one is stored", t)
 }
 
-// secretsAs writes each Secret as the JSON of say, for comparing what is stored with
-// what is sent: never by its text, or the answer would tell whether a guess
-// was right.
-func secretsAs(say func(secretText) string) jsonv2.Options {
-	return jsonv2.WithMarshalers(jsonv2.MarshalFunc(func(s secretText) ([]byte, error) { return []byte(say(s)), nil }))
+// addressSecretProblems refuses a Secret among fields, which stand in the
+// address of a request.
+func addressSecretProblems(fields []textField) (out []string) {
+	for _, f := range fields {
+		if IsSecret(f.typ) || f.list && IsSecret(deref(f.typ.Elem())) {
+			out = append(out, fmt.Sprintf("field %s is a Secret in an address, which servers, proxies and browsers keep; take it in the body or a header", f.name))
+		}
+	}
+	return out
+}
+
+// holdsSecret reports whether a value of t can hold a Secret that a request
+// carries.
+func holdsSecret(t reflect.Type) bool {
+	return holds(t, jsonshape.SideRead, IsSecret)
 }

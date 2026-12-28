@@ -173,7 +173,7 @@ func TestAMistakeOfARuleFailsTheRequest(t *testing.T) {
 	}
 	for _, at := range []string{"sites[12].port", "labels[x.y]", "extra[X-App]", "sites"} {
 		f := httpwire.FindingsOf(t.Context(), nil, machine{}, func(f *httpwire.Findings, _ machine) { f.Refuse(at, "required") })
-		if got := fields(t, f.Refusal()); at != "extra[a]b].c]" && got[at] != "required" {
+		if got := fields(t, f.Refusal()); got[at] != "required" {
 			t.Errorf("Refuse(%q) gives %v", at, got)
 		}
 	}

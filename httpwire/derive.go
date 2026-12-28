@@ -641,6 +641,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	if ep.Params != nil && ep.Params != noneType {
 		c.pathParams(ep, at)
 		fields, _ := textFields(ep.Params)
+		c.failEach(at+": Params ", addressSecretProblems(fields))
 		c.failEach(at+": ", textPartProblems(ep.Params, fields, parts, text))
 	}
 	if ep.Headers != nil && ep.Headers != noneType {
@@ -649,7 +650,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	}
 	if ep.Query != nil && ep.Query != noneType {
 		fields, problems := textFields(ep.Query)
-		c.failEach(at+": Query ", problems)
+		c.failEach(at+": Query ", append(problems, addressSecretProblems(fields)...))
 		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
 	}
 	if ep.Request != nil {
