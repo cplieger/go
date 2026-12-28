@@ -392,7 +392,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
   );
 
   it(
-    "re-read in flight: a rejected re-read with no frames gives none until a listening frame at the old floor, which gives one",
+    "re-read in flight: a rejected re-read of a quiet list is tried again when its 500 ms wait ends, with no frame",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session, { failedRead: "reject", random: () => 1 });
@@ -401,13 +401,11 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.readFail(1, "unavailable", "queue");
       await session.bump("live", ["queue"]);
       await waitFor("the failed re-read", async () => (await session.state()).reads["queue"] === 2);
-      await sleep(1500);
-      expect(queue.rereads).toBe(1);
-      await session.drop(true);
       await waitFor("the re-read's seed", () => queue.seeds === 1);
-      await sleep(QUIET_MS);
+      await sleep(2 * QUIET_MS);
       expect(queue.rereads).toBe(2);
-      expect(listenings(page)).toBe(2);
+      expect((queue.rereadAt[1] ?? 0) - (queue.rereadAt[0] ?? 0)).toBeGreaterThanOrEqual(490);
+      expect(listenings(page)).toBe(1);
       expect((await session.state()).sources[0]?.floors).toEqual({ queue: 8 });
     },
     CASE_MS,

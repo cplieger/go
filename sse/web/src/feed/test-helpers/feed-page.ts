@@ -62,6 +62,8 @@ export interface FeedPage {
   readonly throws: () => number;
   /** Sends a test-only message to the newest worker this page spawned. */
   send(message: Readonly<Record<string, unknown>>): void;
+  /** While `on`, the page answers no heartbeat of its worker, as one the browser froze. */
+  sleep(on: boolean): void;
   /** Stops every watch, then leaves and ends the stream, so a finished test holds no connection. */
   detach(): void;
 }
@@ -156,6 +158,7 @@ export function feedPage(opts: FeedPageOptions): FeedPage {
   let reconnects = 0;
   let throws = 0;
   let attachment: TabAttachment | null = null;
+  let asleep = false;
   const options: FeedOptions<Rows> = {
     feedVersion: FEED_VERSION,
     kinds: opts.kinds,
@@ -211,6 +214,12 @@ export function feedPage(opts: FeedPageOptions): FeedPage {
         name,
         type: "module",
       });
+      const post = worker.port.postMessage.bind(worker.port);
+      worker.port.postMessage = ((message: { readonly type?: string }) => {
+        if (!asleep || message.type !== "heartbeat_ack") {
+          post(message);
+        }
+      }) as typeof worker.port.postMessage;
       workers.push(worker);
       return worker;
     },
@@ -346,6 +355,9 @@ export function feedPage(opts: FeedPageOptions): FeedPage {
     throws: () => throws,
     send(message) {
       workers[workers.length - 1]?.port.postMessage(message);
+    },
+    sleep(on) {
+      asleep = on;
     },
     detach() {
       for (const s of subscriptions.splice(0)) {

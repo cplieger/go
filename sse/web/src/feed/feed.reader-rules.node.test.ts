@@ -51,7 +51,7 @@ describe("a screen's reads under the feed", () => {
   });
 
   it("a failed re-read keeps the sink's rows and leaves it uncovered", async () => {
-    const h = harness({ random: () => 0 });
+    const h = harness({ random: () => 1 });
     h.feed.onFrame(store({ runs: 100 }));
     const s = sink();
     await watchAt(h.feed, "runs", s, position(["store", E1, 100]));
@@ -61,18 +61,17 @@ describe("a screen's reads under the feed", () => {
     expect(s.log).toEqual(["read", "read"]);
     s.reads[1]?.reject(new Error("read failed"));
     await settle();
-    await advance(1_000);
+    await advance(499);
     expect(s.log).toEqual(["read", "read"]);
 
     // A frame at the old floor leaves a covered subscription alone; this one has no watermark.
     h.feed.onFrame(store({ runs: 100 }));
-    await advance(COALESCE);
     expect(s.log).toEqual(["read", "read", "read"]);
     expect(s.upserted).toEqual([]);
     expect(s.removed).toEqual([]);
   });
 
-  it("a change after a failed first re-read reads again after the wait", async () => {
+  it("a change during a failed re-read's wait does not shorten it", async () => {
     const h = harness({ random: () => 1 });
     h.feed.onFrame(live({ queue: 10 }));
     const s = sink();
@@ -80,11 +79,9 @@ describe("a screen's reads under the feed", () => {
     expect(s.log).toEqual(["read", "read"]);
     s.reads[1]?.reject(new Error("read failed"));
     await settle();
-    await advance(10_000);
-    expect(s.log).toEqual(["read", "read"]);
-
+    await advance(100);
     h.feed.onFrame(changed("live", E1, 11, ["queue"]));
-    await advance(COALESCE - 1);
+    await advance(399);
     expect(s.log).toEqual(["read", "read"]);
     await advance(1);
     expect(s.log).toEqual(["read", "read", "read"]);

@@ -10,6 +10,8 @@ db := storetest.DB(t, appPart) // one file with your tables, closed when the tes
 
 `storetest.Create` does the same for several files. For your app's own opening function, give it a folder below `t.TempDir()`.
 
+A store also works inside a bubble of `testing/synctest`. There your test moves the clock on by days without waiting, for what your app does each night or drops after a month.
+
 ## A save or a read that fails
 
 | Call | What your app sees |
