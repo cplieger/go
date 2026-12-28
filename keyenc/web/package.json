@@ -25,7 +25,8 @@
     "typescript"
   ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sha256": "./src/sha256.ts"
   },
   "files": [
     "src/",

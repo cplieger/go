@@ -2,6 +2,14 @@
 
 This page lists, newest first, the toast changes that need an edit in an app and the edits to make. To see the steps between two pins, run `git diff toast/<old tag>..toast/<new tag> -- toast/docs/migrating.md`, and do them oldest first.
 
+## Pages say what they show, and the filters are gone
+
+1. `Service.Report` is gone, and a page sends no report every 15 seconds. Call `PageOpen(account)` where a session's live stream begins and the function it answers where the stream ends, and `Shown` with the ids and revs a page has shown. See [Tell toast what a page shows](app-toasts.md#tell-toast-what-a-page-shows).
+2. `PushOffered` is a new push state. A page pops a toast in every state but `PushHeld`, unless it is `Quiet`; before, it waited on `PushNew` too. A store answers `PushOffered` rows from `HeldDue` beside the `PushHeld` ones.
+3. A `LockedBoth` toast that its receiver dismisses or marks as seen still goes to the browsers it has not reached. Nothing to do.
+4. The choice by server, account or owner beside a kind is gone: `Table.Filters`, `Kind.Filter`, `Filter`, `Config.FilterValues`, `FilterValue`, `DropFilterValue`, `PreferencesDoc.Filters`, `KindsView.Filters`, `FilterInfo`, `PreferencesRow.Filters` and `Tx.PreferencesClearing`. Remove them from your table, configuration and store. A fact a filter read stays a fact of its kind.
+5. `Kinds` answers a `KindsView` without an error.
+
 ## VerifyProof returns an error in place of a bool
 
 `VerifyProof` now answers `(installation string, err error)`. A header that proves no installation answers `""` and a nil error, as `false` did; a store read that fails answers `""` and its error, where it used to answer `false`.

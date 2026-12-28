@@ -71,7 +71,7 @@ func (s *Service) answered(ctx context.Context, tx Tx, a *attempt, res *webpush.
 	switch res.Outcome {
 	case webpush.Accepted:
 		s.accepting(ctx, a.host)
-		return s.settleDelivery(tx, a, DeliveryAccepted, outcomeAccepted)
+		return s.accept(tx, a)
 	case webpush.Gone:
 		return s.prune(ctx, tx, a, pruneGone)
 	case webpush.TooLarge:
@@ -161,9 +161,9 @@ func (s *Service) spent(ctx context.Context, tx Tx, a *attempt) error {
 	return s.settleDelivery(tx, a, DeliveryFailed, outcomeFailed)
 }
 
-// putPending writes a's delivery back pending, while it still is.
+// putPending writes a's delivery back pending, while it still is a's.
 func (*Service) putPending(tx Tx, a *attempt, outcome string) error {
-	if live, err := stillPending(tx, &a.delivery); err != nil || !live {
+	if _, own, err := standing(tx, a); err != nil || !own {
 		return err
 	}
 	if outcome != "" {
@@ -172,9 +172,9 @@ func (*Service) putPending(tx Tx, a *attempt, outcome string) error {
 	return tx.PutDelivery(a.delivery)
 }
 
-// settleDelivery ends a's delivery in state, while it is still pending.
+// settleDelivery ends a's delivery in state, while it is still a's.
 func (s *Service) settleDelivery(tx Tx, a *attempt, state DeliveryState, outcome string) error {
-	if live, err := stillPending(tx, &a.delivery); err != nil || !live {
+	if _, own, err := standing(tx, a); err != nil || !own {
 		return err
 	}
 	a.delivery.State, a.delivery.SettledAt = state, s.clock.Now()
@@ -182,15 +182,37 @@ func (s *Service) settleDelivery(tx Tx, a *attempt, state DeliveryState, outcome
 	return tx.PutDelivery(a.delivery)
 }
 
-// stillPending reports whether d's stored row is still pending: a close or
-// another write may have settled it while its send ran.
-func stillPending(tx Tx, d *DeliveryRow) (bool, error) {
-	ds, err := tx.DeliveriesOf(d.ToastID)
+// accept records that a's subscription has the toast, whatever became of
+// the delivery while its send ran: newer words then replace it, and a close
+// takes it away.
+func (s *Service) accept(tx Tx, a *attempt) error {
+	d, own, err := standing(tx, a)
 	if err != nil {
-		return false, err
+		return err
 	}
-	cur, ok := deliveryTo(ds, d.SubscriptionID)
-	return ok && cur.State == DeliveryPending, nil
+	now := s.clock.Now()
+	a.outcomes = append(a.outcomes, outcomeAccepted)
+	switch {
+	case d.ToastID == "":
+		return nil
+	case own:
+		d.State, d.SettledAt = DeliveryAccepted, now
+	case d.State == DeliveryPending:
+		d.NextAt = policy.CoalesceAt(now, now)
+	}
+	d.HasAt = now
+	return tx.PutDelivery(d)
+}
+
+// standing answers a's delivery as it stands now, the zero row once it is
+// gone, and whether it is still a's: pending, and for the words a sends.
+func standing(tx Tx, a *attempt) (d DeliveryRow, own bool, err error) {
+	ds, err := tx.DeliveriesOf(a.delivery.ToastID)
+	if err != nil {
+		return d, false, err
+	}
+	d, _ = deliveryTo(ds, a.delivery.SubscriptionID)
+	return d, d.State == DeliveryPending && d.Turn == a.delivery.Turn, nil
 }
 
 // prune deletes a's subscription and this delivery on a definitive answer,
