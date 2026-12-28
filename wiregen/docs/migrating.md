@@ -4,7 +4,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 ## The document names a save's check, and marks a secret
 
-This release builds on httpwire v1.0.0-dev.@@HC and changes nothing for a table that uses neither.
+This release builds on httpwire v1.0.0-dev.115 and changes nothing for a table that uses neither.
 
 - A row with a `Check` carries `x-check` with the name of its check and the codes it warns with, and the client gets the check as a call of its own ([A table's access and headers](http-client.md#a-tables-access-and-headers)).
 - A field of type `httpwire.Secret` is a `string` in the client, with `format: password` and `writeOnly: true` in the document. `apiversion` counts a text that became a secret as no change.
@@ -13,7 +13,7 @@ This release builds on httpwire v1.0.0-dev.@@HC and changes nothing for a table 
 
 ### Source
 
-This release builds on httpwire v1.0.0-dev.@@HW and `@cplieger/reactive` v3.0.0-dev.20. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
+This release builds on httpwire v1.0.0-dev.112 and `@cplieger/reactive` v3.0.0-dev.21. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
 
 This release builds on httpwire v1.0.0-dev.112 and `@cplieger/reactive` v3.0.0-dev.21. Follow [httpwire's steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md#a-client-sends-a-save-again-by-itself-after-a-lost-answer) in the same change.
 
