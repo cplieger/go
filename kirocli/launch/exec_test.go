@@ -83,7 +83,7 @@ func TestPlan_AMeasuredNodeGetsEverything(t *testing.T) {
 	if want := []string{entryNode, testHash}; !slices.Equal(checked, want) {
 		t.Errorf("checked %q, want %q", checked, want)
 	}
-	argv, _ := cutPreload(t, c.argv)
+	argv := cutPreload(t, c.argv)
 	want := []string{
 		entryNode, "--experimental-async-context-frame", "--max-semi-space-size=64", "--max-old-space-size=2048",
 		entryServer, "--transport=stdio",

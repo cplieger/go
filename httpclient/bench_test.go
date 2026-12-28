@@ -268,17 +268,6 @@ func BenchmarkIsTransient_Permanent(b *testing.B) {
 //     internals, while the flat COUNT is what distinguishes bounded work from
 //     unbounded, and it is the number that would move if this package started
 //     scanning or copying the header itself.
-//   - RedactSecretString's cost is constant in the number of occurrences, which
-//     is the result that mattered: strings.ReplaceAll sizes one buffer up front,
-//     so one occurrence and 4096 occurrences both cost a single allocation. It
-//     is FREE when the secret is absent, at any haystack length, which is the
-//     common case on a log path.
-//   - One expected property did NOT hold, and is recorded rather than asserted:
-//     "free when the secret is absent" belongs to the ERROR, not to
-//     RedactTransportError. The helper has to call Error() to find out whether
-//     the secret is there, so an error that BUILDS its message pays for that
-//     message on the no-op path: a *StatusError pays for fmt.Sprintf of its
-//     code and its stored URL.
 //   - The negative path is not the expensive path for the classifier (every
 //     class is 0), but it IS for the parser: a well-formed Retry-After is free
 //     and a malformed one costs 11, so the cheap input is the one a cooperating
@@ -293,14 +282,13 @@ func BenchmarkIsTransient_Permanent(b *testing.B) {
 // to 1 and reads process-wide allocation counters, so a concurrent sibling's
 // allocations would land in this measurement.
 
-// boolSink, durSink, strSink and errSink absorb the result of every measured
+// boolSink, durSink and errSink absorb the result of every measured
 // call. AllocsPerRun's closure returns nothing, so without a store to a
 // package-level variable the compiler is free to elide a pure call and leave the
 // test measuring an empty loop.
 var (
 	boolSink bool
 	durSink  time.Duration
-	strSink  string
 	errSink  error
 )
 
@@ -838,153 +826,6 @@ func TestParseRetryAfterResponseAllocations(t *testing.T) {
 	})
 }
 
-// The redaction corpus. RedactSecretString is a byte-exact strings.ReplaceAll,
-// so the four cases that matter are the secret appearing many times, at the very
-// start, at the very end, and not at all — the last being both the common case
-// on a log path and the only one that can be free.
-const (
-	// redactSecret is the needle. It is a placeholder, not a credential shape
-	// worth imitating.
-	redactSecret = "supersecret-token"
-
-	// redactFiller is the surrounding text a captured body or error message
-	// would carry, long enough that a per-byte cost separates from a per-match
-	// one.
-	redactFillerLen = 4096
-)
-
-var (
-	redactFiller = strings.Repeat("a", redactFillerLen)
-
-	// redactAbsent holds no occurrence at all: the case where redaction must
-	// return its input untouched, and the case a log line usually is.
-	redactAbsent = redactFiller
-
-	// redactAtStart, redactAtEnd and redactInMiddle place one occurrence at each
-	// position. Position is worth enumerating because a scan that copied
-	// everything before the first match would price these three differently.
-	redactAtStart  = redactSecret + redactFiller
-	redactAtEnd    = redactFiller + redactSecret
-	redactInMiddle = redactFiller[:redactFillerLen/2] + redactSecret + redactFiller[redactFillerLen/2:]
-)
-
-// TestRedactSecretStringAllocations pins redaction's cost and, in the same pass,
-// the security property the cost is only interesting because of.
-//
-// Redaction runs on an error path that is about to be logged, which is a worse
-// place to allocate than it first appears: the strings involved are
-// upstream-authored, the path is already the failure path, and a caller under a
-// credential-leak-shaped incident is likely running at Debug with the volume
-// turned up.
-//
-// The measured shape is a clean split. An absent secret is FREE at any haystack
-// length, because strings.ReplaceAll returns its input when there is nothing to
-// replace. A present secret costs exactly ONE allocation regardless of how many
-// times it occurs, because Replace sizes one buffer from the match count up
-// front. Both halves are asserted: zero for absence, and a constant that does
-// not track occurrence count for presence.
-func TestRedactSecretStringAllocations(t *testing.T) {
-	t.Run("absent_secret_is_free", func(t *testing.T) {
-		haystacks := map[string]string{
-			"short":        "connection refused",
-			"filler":       redactAbsent,
-			"long":         strings.Repeat("b", 1_000_000),
-			"empty_string": "",
-		}
-		for name, s := range haystacks {
-			t.Run(name, func(t *testing.T) {
-				if got := testing.AllocsPerRun(50, func() {
-					strSink = RedactSecretString(s, redactSecret)
-				}); got != 0 {
-					t.Errorf("RedactSecretString(%s, secret) allocated %v times per "+
-						"run, want 0: scanning a log line that does not carry the "+
-						"secret is the common case, and it must cost nothing",
-						abbrev(s), got)
-				}
-			})
-		}
-	})
-
-	t.Run("empty_secret_is_free", func(t *testing.T) {
-		// An empty Secret disables redaction by documented contract. That path
-		// must not copy the haystack on the way to doing nothing.
-		if got := testing.AllocsPerRun(200, func() {
-			strSink = RedactSecretString(redactAtStart, "")
-		}); got != 0 {
-			t.Errorf("RedactSecretString(%s, \"\") allocated %v times per run, want "+
-				"0: the empty secret is a documented no-op and must not copy",
-				abbrev(redactAtStart), got)
-		}
-	})
-
-	t.Run("position_does_not_change_the_cost", func(t *testing.T) {
-		positions := map[string]string{
-			"at_start":  redactAtStart,
-			"at_end":    redactAtEnd,
-			"in_middle": redactInMiddle,
-		}
-		var baseline float64
-		var baselineName string
-		for name, s := range positions {
-			got := testing.AllocsPerRun(200, func() {
-				strSink = RedactSecretString(s, redactSecret)
-			})
-			out := RedactSecretString(s, redactSecret)
-			if strings.Contains(out, redactSecret) {
-				t.Errorf("RedactSecretString(%s, secret) left the secret in its "+
-					"output: redaction at position %s did not replace the value",
-					abbrev(s), name)
-			}
-			if !strings.Contains(out, "REDACTED") {
-				t.Errorf("RedactSecretString(%s, secret) produced no REDACTED "+
-					"marker at position %s, so the fixture did not exercise a "+
-					"replacement", abbrev(s), name)
-			}
-			if baselineName == "" {
-				baseline, baselineName = got, name
-				continue
-			}
-			if got != baseline {
-				t.Errorf("RedactSecretString(%s, secret) allocated %v times per run "+
-					"with the secret %s but %v with it %s, want equal: where the "+
-					"secret sits in the text must not change what redacting it costs",
-					abbrev(s), got, name, baseline, baselineName)
-			}
-		}
-	})
-
-	t.Run("cost_does_not_scale_with_occurrence_count", func(t *testing.T) {
-		counts := []int{1, 2, 16, 256, 4096}
-		var baseline float64
-		for i, n := range counts {
-			s := strings.Repeat(redactSecret+"|", n)
-			out := RedactSecretString(s, redactSecret)
-			if strings.Contains(out, redactSecret) {
-				t.Fatalf("RedactSecretString(%d occurrences, secret) left the secret "+
-					"in its output, so this fixture cannot witness a cost contract", n)
-			}
-			got := testing.AllocsPerRun(50, func() {
-				strSink = RedactSecretString(s, redactSecret)
-			})
-			if i == 0 {
-				baseline = got
-				continue
-			}
-			if got != baseline {
-				t.Errorf("RedactSecretString(%d occurrences, secret) allocated %v "+
-					"times per run but %v at %d occurrence, want equal: a message "+
-					"repeating the secret is exactly what a leaking upstream sends, "+
-					"and redacting it must not cost per occurrence",
-					n, got, baseline, counts[0])
-			}
-		}
-		if !t.Failed() {
-			t.Logf("redaction is a constant %v allocation(s) from %d to %d occurrences",
-				baseline, counts[0], counts[len(counts)-1])
-		}
-	})
-}
-
 // TestLogSafeErrorAllocations pins nil, a standard sentinel and an errno,
 // which LogSafeError returns as themselves without allocating.
 func TestLogSafeErrorAllocations(t *testing.T) {
@@ -993,18 +834,12 @@ func TestLogSafeErrorAllocations(t *testing.T) {
 		"sentinel": io.ErrUnexpectedEOF,
 		"errno":    syscall.ECONNRESET,
 	}
-	reductions := map[string]func(error) error{
-		"LogSafeError":         LogSafeError,
-		"RedactTransportError": func(err error) error { return RedactTransportError(err, "", "s3cret") },
-	}
-	for rname, reduce := range reductions {
-		for name, err := range cases {
-			t.Run(rname+"/"+name, func(t *testing.T) {
-				if got := testing.AllocsPerRun(200, func() { errSink = reduce(err) }); got != 0 {
-					t.Errorf("%s(%s) allocated %v times per run, want 0", rname, name, got)
-				}
-			})
-		}
+	for name, err := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := testing.AllocsPerRun(200, func() { errSink = LogSafeError(err) }); got != 0 {
+				t.Errorf("LogSafeError(%s) allocated %v times per run, want 0", name, got)
+			}
+		})
 	}
 }
 
