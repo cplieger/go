@@ -83,7 +83,7 @@ func main() {
 }
 ```
 
-To stream content, use `WriteReader`. To write a file piece by piece, call `NewPendingFile`, write to it, then `Commit` to publish it or `Cleanup` to abort. The 26 runnable examples on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/filesafe#pkg-examples) cover writes, reads, sweeps, probes, private directories, data directories, custody and leases, and `go test` runs them.
+To stream content, use `WriteReader`. To write a file piece by piece, call `NewPendingFile`, write to it, then `Commit` to publish it or `Cleanup` to abort. The 27 runnable examples on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/filesafe#pkg-examples) cover writes, reads, sweeps, probes, private directories, data directories, custody and leases, and `go test` runs them.
 
 ## API
 
@@ -92,6 +92,7 @@ To stream content, use `WriteReader`. To write a file piece by piece, call `NewP
 - Moves that replace nothing: `RenameNoReplace` and `MoveAside` with their `*InRoot` forms, and `ErrNoReplaceUnsupported`.
 - Shared directory trees: `WalkDirInRoot`, `OpenParentInRoot`, `RemoveFileInRoot`.
 - Directory durability: `SyncDir`, `SyncDirInRoot`, for a name this package did not publish.
+- Folders of your own, made or found, judged and handed back open: `OpenPrivateDir`, `OpenDataDir` and their `*InRoot` forms: see [A folder handed back open](docs/file-modes.md#a-folder-handed-back-open).
 - Modes: `EnforceMode`, `EnsurePrivateDir` and `EnsurePrivateDirInRoot`, with `DirOwner` for `WithOwner`.
 - Keys and data: `CheckDataDir`, `EnsureDataDir`, their `*InRoot` forms and `CheckDataFile`, and `ReachOf` for a file or folder another user may own, which return a `*Reach` with its `ReachKind` and `PrincipalClass`. `CheckPrivateDir`, `CheckPrivateDirInRoot` and `CheckPrivateFile` are deprecated: they log a reach and return nil for it.
 - Custody: `Trust` with `CheckCustody` and `CheckCustodyEntry`, refusing with a `*CustodyError` (its `CustodyKind`) that matches `ErrNoCustody`.

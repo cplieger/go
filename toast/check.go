@@ -53,7 +53,6 @@ func CheckTable(t *Table) error {
 	for i := range t.Kinds {
 		c.checkKind(&t.Kinds[i])
 	}
-	c.checkFilters()
 	c.checkLanguages()
 	return errors.Join(c.errs...)
 }
@@ -64,8 +63,6 @@ type checker struct {
 	members    map[string][]*Kind
 	presets    map[string]int
 	categories map[string]bool
-	filters    map[string]bool
-	named      map[string]bool // filters some kind names
 	errs       []error
 }
 
@@ -76,8 +73,6 @@ func newChecker(t *Table) *checker {
 		members:    map[string][]*Kind{},
 		presets:    map[string]int{},
 		categories: map[string]bool{},
-		filters:    map[string]bool{},
-		named:      map[string]bool{},
 	}
 	for i := range t.Kinds {
 		k := &t.Kinds[i]
@@ -104,12 +99,6 @@ func (c *checker) checkTable() {
 			c.add("category %q: empty or duplicate id", g.ID)
 		}
 		c.categories[g.ID] = true
-	}
-	for _, f := range c.t.Filters {
-		if c.filters[f.ID] || !factName.MatchString(f.ID) {
-			c.add("filter %q: malformed or duplicate id", f.ID)
-		}
-		c.filters[f.ID] = true
 	}
 	if len(c.t.Kinds) > maxKinds {
 		c.add("%d kinds, over %d", len(c.t.Kinds), maxKinds)
@@ -140,7 +129,6 @@ func (c *checker) checkKind(k *Kind) {
 	}
 	c.checkFields(k)
 	c.checkFacts(k)
-	c.checkFilter(k)
 	c.checkWords(k)
 	switch {
 	case k.Fold != nil && k.Digest != nil:
@@ -220,33 +208,6 @@ func (c *checker) checkFacts(k *Kind) {
 	}
 }
 
-func (c *checker) checkFilter(k *Kind) {
-	if k.Filter == "" {
-		return
-	}
-	c.named[k.Filter] = true
-	if !c.filters[k.Filter] {
-		c.add("kind %q: filter %q is not declared", k.Name, k.Filter)
-	}
-	if k.Locked == LockedBoth {
-		c.add("kind %q: a Filter on a LockedBoth kind", k.Name)
-	}
-	switch f, ok := fact(k, k.Filter); {
-	case !ok:
-		c.add("kind %q: filter %q is not among its Facts", k.Name, k.Filter)
-	case f.Time:
-		c.add("kind %q: filter %q names a Time fact", k.Name, k.Filter)
-	}
-}
-
-func (c *checker) checkFilters() {
-	for _, f := range c.t.Filters {
-		if !c.named[f.ID] {
-			c.add("filter %q: no kind names it", f.ID)
-		}
-	}
-}
-
 func fact(k *Kind, name string) (Fact, bool) {
 	i := slices.IndexFunc(k.Facts, func(f Fact) bool { return f.Name == name })
 	if i < 0 {
@@ -290,8 +251,8 @@ func (c *checker) usedSlots(k *Kind) map[string]bool {
 }
 
 // checkSlots holds an app-raised kind's slots to its facts: every slot names
-// a declared fact, and every fact is used, other than those toast reads
-// itself (the filter's, and a member's group facts).
+// a declared fact, and every fact is used, other than the group facts toast
+// reads itself.
 func (c *checker) checkSlots(k *Kind) {
 	used := c.usedSlots(k)
 	for _, s := range sortedKeys(used) {
@@ -299,7 +260,7 @@ func (c *checker) checkSlots(k *Kind) {
 			c.add("kind %q: slot {%s} names no declared fact", k.Name, s)
 		}
 	}
-	exempt := map[string]bool{k.Filter: true}
+	exempt := map[string]bool{}
 	if g := c.groupOf(k); g != nil {
 		exempt[g.By], exempt[g.List], exempt[g.Label] = true, true, true
 	}
@@ -424,8 +385,8 @@ func (c *checker) checkGatherer(k *Kind) {
 	if len(members) == 0 {
 		c.add("kind %q: a fold or digest with no member", k.Name)
 	}
-	if len(k.Facts) > 0 || len(k.Material) > 0 || k.Hold != 0 || k.Filter != "" || k.Receivers != 0 || k.RaiseAfterClear {
-		c.add("kind %q: a fold or digest declares Facts, Material, Hold, Filter, Receivers or RaiseAfterClear", k.Name)
+	if len(k.Facts) > 0 || len(k.Material) > 0 || k.Hold != 0 || k.Receivers != 0 || k.RaiseAfterClear {
+		c.add("kind %q: a fold or digest declares Facts, Material, Hold, Receivers or RaiseAfterClear", k.Name)
 	}
 	if k.Into != "" {
 		c.add("kind %q: an Into on a fold or digest", k.Name)
@@ -593,9 +554,8 @@ const (
 )
 
 // subjectWidth answers the most bytes k's subject can render: its own slot
-// at its widest, and {<By>} at the widest value a member's fact can hold, a
-// filter id's Cap ASCII bytes with a cut value's ellipsis, else 4 bytes per
-// rune.
+// at its widest, and {<By>} at the widest value a member's fact can hold, 4
+// bytes per rune.
 func (c *checker) subjectWidth(k *Kind, g *Group, own string) int {
 	slots := map[string]string{own: strings.Repeat("0", windowWidth)}
 	if own == slotDate {
@@ -604,9 +564,7 @@ func (c *checker) subjectWidth(k *Kind, g *Group, own string) int {
 	if g.By != "" {
 		by := intWidth
 		for _, m := range c.members[k.Name] {
-			if f, ok := fact(m, g.By); ok && m.Filter == g.By {
-				by = max(by, f.Cap-1+len(words.Ellipsis))
-			} else if ok {
+			if f, ok := fact(m, g.By); ok {
 				by = max(by, utf8.UTFMax*f.Cap)
 			}
 		}

@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## The warning about the folder of the certificate keys has new words
+
+`OpenCerts` writes `httpserver: others can reach the folder of the certificate keys` where filesafe wrote `filesafe: private directory is not shown owner-only`. The level, the logger and the `reach` attribute are the same.
+
+1. If a log query or an alert looks for the old words, look for the new ones.
+
 ## A request body is read by the rules of encoding/json/v2
 
 `DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.

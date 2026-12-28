@@ -36,9 +36,10 @@ import "strings"
 // treat every write as a cut. A Budget must not be copied after its first
 // write, and it is not safe for concurrent use.
 type Budget struct {
-	unsafe    func(rune) bool
+	policy    func(rune) rune
 	marker    string
 	b         strings.Builder
+	secrets   knownSecrets
 	total     int
 	remaining int
 	cut       bool
@@ -58,8 +59,11 @@ type Budget struct {
 // text, so a marker assembled from untrusted input must be sanitized by the
 // caller first. An empty marker is legal and yields a silent cap with the fact
 // still returned by Result.
-func NewBudget(n int, marker string) *Budget {
-	return &Budget{marker: marker, total: n, remaining: n, unsafe: IsUnsafeMultiLine}
+//
+// Each value is written without the secrets, as Sanitize takes them out. One that is
+// split over two values is not found.
+func NewBudget(n int, marker Marker, secrets ...string) *Budget {
+	return &Budget{marker: string(marker), total: n, remaining: n, policy: mapMultiLine, secrets: newSecrets(secrets)}
 }
 
 // NewSingleLineBudget returns a Budget of n bytes under the strict
@@ -70,15 +74,15 @@ func NewBudget(n int, marker string) *Budget {
 // policy is a second constructor rather than a parameter for the same reason
 // SanitizeSingleLineCapped is a second function, so a call site names its sink
 // instead of passing an opaque boolean.
-func NewSingleLineBudget(n int, marker string) *Budget {
-	return &Budget{marker: marker, total: n, remaining: n, unsafe: IsUnsafeSingleLine}
+func NewSingleLineBudget(n int, marker Marker, secrets ...string) *Budget {
+	return &Budget{marker: string(marker), total: n, remaining: n, policy: mapSingleLine, secrets: newSecrets(secrets)}
 }
 
 // Write appends the sanitized prefix of raw that still fits the remaining
 // budget and reports whether the aggregate is still WHOLE — that is, whether
 // nothing has been dropped yet. It caps raw on a rune boundary at the remaining
-// budget FIRST, so the sanitizer never walks more bytes than the budget allows
-// however long raw is; sanitizing can then grow the chunk (each invalid UTF-8
+// budget FIRST, so the sanitizer never walks more bytes than the budget and twice the
+// longest form of the longest secret however long raw is; sanitizing can then grow the chunk (each invalid UTF-8
 // byte becomes the three-byte U+FFFD), so the result is re-capped on a rune
 // boundary. Either cut latches the fact Result reports.
 //
@@ -107,20 +111,8 @@ func (b *Budget) Write(raw string) bool {
 		b.cut = b.cut || raw != ""
 		return !b.cut
 	}
-	chunk := CapBytes(raw, b.remaining)
-	if len(chunk) < len(raw) {
-		b.cut = true
-	}
-	clean := strings.Map(func(r rune) rune {
-		if b.unsafe(r) {
-			return ' '
-		}
-		return r
-	}, chunk)
-	if len(clean) > b.remaining {
-		clean = CapBytes(clean, b.remaining)
-		b.cut = true
-	}
+	clean, cut := b.secrets.head(raw, b.remaining, b.policy)
+	b.cut = cut
 	b.b.WriteString(clean)
 	b.remaining -= len(clean)
 	return !b.cut
@@ -148,6 +140,10 @@ func (b *Budget) Result() (text string, cut bool) {
 		return text, false
 	}
 	head, mark := markedCut(text, b.total, b.marker)
+	if b.secrets.find(head+mark) != nil {
+		// The marker would complete a secret whose beginning is innocent text.
+		return CapBytes(text, b.total), true
+	}
 	return head + mark, true
 }
 

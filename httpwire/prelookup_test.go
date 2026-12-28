@@ -78,8 +78,7 @@ func TestEveryServerCodeIsClassified(t *testing.T) {
 // httpwire's own codes split as replay-record "No effect" lists them: the
 // chain's checks, the wire stage's readers and the binder's answers that
 // report nothing a read found are flagged; the typed stage, the key-state
-// codes, idempotency_in_flight, store_unavailable (a handler's store could
-// not begin) and the codes answering for a run are not.
+// codes, idempotency_in_flight, the three codes of a handler's store and the codes answering for a run are not.
 func TestLibraryCodesPreLookup(t *testing.T) {
 	want := map[errcode.Code]bool{
 		"upgrade_required": true, "account_mismatch": true, "wire_mismatch": true,
@@ -88,7 +87,7 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		"idempotency_key_invalid": true, "idempotency_key_required": true, "idempotency_key_unsupported": true,
 		"bad_body": true, "body_too_large": true, "internal_not_run": true, "idempotency_store_full": true,
 		"sealing_key_unavailable": true, "http11_required": true,
-		"invalid_body": false, "invalid_path": false, "store_unavailable": false, "bad_query": false, "bad_header": false,
+		"invalid_body": false, "invalid_path": false, "store_unavailable": false, "store_full": false, "store_damaged": false, "bad_query": false, "bad_header": false,
 		"idempotency_key_reused": false, "idempotency_credential_changed": false,
 		"idempotency_in_flight": false, "outcome_unknown": false,
 		"stale_version": false, "upload_over_cap": false, "action_unresolved": false,

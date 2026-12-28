@@ -56,6 +56,16 @@ func TestAnAddressInALogLine(t *testing.T) {
 		{"https://bob:12/a/@nas.example:8080/", withheld, withheld},
 		{"https://bob:12/a/@[::1]/", withheld, withheld},
 
+		// A token with slashes in it, whose first part reads as a host.
+		{"https://secret/a/b@nas.example/x", withheld, withheld},
+		{"https://sec/ret/more@nas.example/a.tgz", withheld, withheld},
+		{"https://secret/@nas.example/x", withheld, withheld},
+		{"https://secret/a/@nas.example/x", withheld, withheld},
+		{"https://secret/a?b@nas.example/x", withheld, withheld},
+		{"http://nas/@scope/name", withheld, withheld}, // reads the same
+		{"http://nas/x", "http://nas", "http://nas/x"},
+		{"http://[2001:db8::1]/a/b@c", "http://[2001:db8::1]", "http://[2001:db8::1]/a/b@c"},
+
 		// More than one host, as a database driver takes them.
 		{"mongodb://bob:secret@a:27017,b:27017/db", "mongodb://a:27017,b:27017", "mongodb://a:27017,b:27017/db"},
 		{"https://nas.example:/x", "https://nas.example", "https://nas.example/x"},
