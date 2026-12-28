@@ -1,8 +1,11 @@
 package httpserver_test
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/errcode"
@@ -322,6 +325,30 @@ func TestCrossOriginWebSocketBehindAProxyThatDropsThePort(t *testing.T) {
 				t.Errorf("served = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// A page learns nothing of a WebSocket that was refused, so the log says what did not fit.
+// A refused write is in the answer.
+func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
+	logs := &captureHandler{}
+	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"app.example"}, httpserver.WithHostAllowlistLogger(slog.New(logs)))
+	cfg := httpserver.CrossOriginConfig{Hosts: hosts, CredentialCookies: []string{"session"}}
+	serveGuarded(t, cfg, requestTo(http.MethodGet, "http://app.example/ws?k=KEY", "Upgrade", "websocket", "Cookie", "session=s", "Origin", "https://app.example"))
+	serveGuarded(t, cfg, requestTo(http.MethodPost, "http://app.example/save", "Cookie", "session=s", "Origin", "https://evil.example"))
+	if got := logs.snapshot(); len(got) != 0 {
+		t.Fatalf("%d lines for a served WebSocket and a refused write, want none", len(got))
+	}
+	long := "https://" + strings.Repeat("a", 5000)
+	serveGuarded(t, cfg, requestTo(http.MethodGet, "http://app.example/ws?k=KEY", "Upgrade", "websocket", "Cookie", "session=s", "Origin", long))
+	got := logs.snapshot()
+	if len(got) != 1 || got[0].Level != slog.LevelWarn || got[0].Message != "httpserver: WebSocket not allowed" {
+		t.Fatalf("lines = %v, want one warning", got)
+	}
+	seen := map[string]string{}
+	got[0].Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
+	if seen["host"] != "app.example" || !strings.HasPrefix(seen["origin"], "https://aaa") || len(seen["origin"]) > 200 || strings.Contains(fmt.Sprint(seen), "KEY") {
+		t.Errorf("the line holds %v, want both addresses, bounded, and no query", seen)
 	}
 }
 

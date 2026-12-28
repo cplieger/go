@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"log/slog"
 	"net"
 	"net/http"
 	"net/textproto"
@@ -56,8 +57,9 @@ const codeCrossOriginRefused errcode.Code = "cross_origin_refused"
 // only with Sec-Fetch-Site: same-origin or, with none, one Origin that cfg.Origins or
 // cfg.Hosts admits by scheme, host and port, or for a WebSocket one with the host and
 // port the request was sent to; where Host has no port and cfg.Origins names that host,
-// cfg.Origins decides. Any other answers cross_origin_refused (403) through errs (nil: WriteError). It panics
-// when cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
+// cfg.Origins decides. Any other answers cross_origin_refused (403) through errs (nil:
+// WriteError), and for a WebSocket a warning names both addresses. It panics when
+// cfg.CredentialCookies is empty without cfg.EveryWrite, or holds a non-token.
 func CrossOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) http.Handler {
 	if len(cfg.CredentialCookies) == 0 && !cfg.EveryWrite {
 		panic("httpserver: CrossOrigin needs a credential cookie name or EveryWrite")
@@ -83,6 +85,9 @@ func checkOrigin(next http.Handler, errs ErrorResponder, cfg CrossOriginConfig) 
 		checked := (socket || !safeMethod(r.Method)) && (everyWrite || carriesCookie(r.Header.Values("Cookie"), names)) ||
 			socket && len(r.Header.Values("Origin")) > 0
 		if checked && !provesOrigin(r, origins, hosts) {
+			if socket {
+				logSocketRefusal(r, hosts)
+			}
 			errs(w, r, http.StatusForbidden, codeCrossOriginRefused, "cross-origin request refused")
 			return
 		}
@@ -148,6 +153,21 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 	}
 	own, err := requestOrigin(r)
 	return err == nil && own == got && hosts.Active() && hosts.listsHost(r.Host, CanonicalHost(r.Host))
+}
+
+// logSocketRefusal says which two addresses did not fit, since a page learns nothing of a
+// WebSocket that was refused. The logger is that of the host policy.
+func logSocketRefusal(r *http.Request, hosts *HostPolicy) {
+	attrs := []slog.Attr{
+		slog.String("origin", boundLoggedPath(r.Header.Get("Origin"), maxLoggedHost)),
+		slog.String("host", boundLoggedPath(r.Host, maxLoggedHost)),
+		slog.String("remote", r.RemoteAddr),
+		slog.String("fix", "when the page is this app's own, let the proxy pass Host on with its port, or list the page's address"),
+	}
+	if id := RequestIDFromContext(r.Context()); id != "" {
+		attrs = append(attrs, slog.String("request_id", id))
+	}
+	orDefault(hosts.log()).LogAttrs(r.Context(), slog.LevelWarn, "httpserver: WebSocket not allowed", attrs...)
 }
 
 // inOrigins reports whether origins lists page, and whether an entry has page's host.
