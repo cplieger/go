@@ -442,6 +442,33 @@ func paths(bad errcode.FieldErrors) string {
 	return strings.Join(all, ", ")
 }
 
+// give returns what an exported file gets: the values as this version reads them, without
+// a field it no longer has, and the names of the secrets there are.
+func (s *Section[T]) give(ctx context.Context, q sqlitestore.Queryer) (body []byte, had []string, err error) {
+	r, err := s.stored(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	have, err := s.states(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range s.Secrets {
+		if have[x.Name] != NotSet {
+			had = append(had, x.Name)
+		}
+	}
+	if r.isNew {
+		return nil, had, nil
+	}
+	v, _, err := s.decode(r.body)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err = json.Marshal(v)
+	return body, had, err
+}
+
 // taken is what an import did with a section.
 type taken struct {
 	unknown        int

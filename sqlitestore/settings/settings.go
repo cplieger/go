@@ -42,6 +42,7 @@ type Definition interface {
 	bind(*sealed.Sealer) error
 	about() about
 	stored(ctx context.Context, q sqlitestore.Queryer) (row, error)
+	give(ctx context.Context, q sqlitestore.Queryer) (body []byte, had []string, err error)
 	take(ctx context.Context, tx *sqlitestore.Tx, who string, body []byte, had []string) (taken, error)
 	same(s Secret, a, b string) (bool, error)
 	offer(ctx context.Context, tx *sqlitestore.Tx, today row, body string, had []string) (again []string, err error)
