@@ -50,9 +50,18 @@ files, err := unpack.Pick(ctx, bytes.NewReader(body), int64(len(body)), limits, 
     }
     return chosen, nil
 })
+if err != nil {
+    return err // not one of them could be read
+}
+for _, f := range files {
+    if f.Err != nil {
+        continue // this one is broken
+    }
+    use(f.Data)
+}
 ```
 
-`err` says that not one file could be read. If you chose one file and `err` is nil, `files[0].Data` is its content. If you chose several, look at the `Err` of each: a broken file does not cost you the others.
+If you choose one file, you need only the first check: without an error `files[0].Data` is its content. If you choose none, there is no file and no error. A broken file does not cost you the others, except those behind it in a solid RAR or a compressed tar.
 
 Decompress a gzip response body, and tell a limit from a corrupt body:
 

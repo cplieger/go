@@ -55,6 +55,7 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 	}
 	w := bufio.NewWriterSize(out, 64<<10)
 	tw := tar.NewWriter(w)
+	broken := false // the file before, and with it those of its solid chain
 	for i := 0; c.What != seal.Chosen || len(c.Files) > 0; i++ {
 		h, err := next(r, i)
 		if err == io.EOF { //nolint:errorlint // source and rardecode answer the sentinel itself for a clean end
@@ -64,9 +65,12 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 		case err != nil:
 		case c.What != seal.Chosen:
 			err = entry(tw, r, h, c.What == seal.List)
-		case i == c.Files[0]:
-			c.Files = c.Files[1:]
-			err = errors.Join(chosen(tw, r, h), w.Flush())
+		default:
+			if broken = broken && h.Solid; i == c.Files[0] {
+				c.Files = c.Files[1:]
+				broken, err = chosen(tw, r, h, broken)
+				err = errors.Join(err, w.Flush())
+			}
 		}
 		if err != nil {
 			return err
@@ -76,19 +80,22 @@ func convert(in io.Reader, out io.Writer, c seal.Call) error {
 }
 
 // chosen writes h with its content, and behind it whether that was whole. A broken file is filled up with zeros, so that
-// another can follow it.
-func chosen(tw *tar.Writer, r *rardecode.Reader, h *rardecode.FileHeader) error {
+// another can follow it. One that builds on a broken file is not read: only its sum, which it may lack, would tell.
+func chosen(tw *tar.Writer, r io.Reader, h *rardecode.FileHeader, lost bool) (broken bool, err error) {
+	if lost {
+		r = io.LimitReader(r, 0)
+	}
 	verdict := &tar.Header{Typeflag: seal.FlagWhole, Format: tar.FormatPAX}
 	if err := entry(tw, r, h, false); err != nil {
 		if exit(err) != 1 {
-			return err
+			return true, err
 		}
-		verdict.Typeflag = seal.FlagBroken
+		verdict.Typeflag, broken = seal.FlagBroken, true
 		if _, err := io.Copy(tw, zeros{}); err != tar.ErrWriteTooLong { //nolint:errorlint // the sentinel itself: the entry is full
-			return err
+			return true, err
 		}
 	}
-	return tw.WriteHeader(verdict)
+	return broken, tw.WriteHeader(verdict)
 }
 
 type zeros struct{}
@@ -107,16 +114,34 @@ func next(r *rardecode.Reader, i int) (*rardecode.FileHeader, error) {
 	return h, err
 }
 
-var errSize = errors.New("rar: a size cannot be")
+var (
+	errSize  = errors.New("rar: a size cannot be")
+	errShort = errors.New("rar: a file is shorter than it says")
+)
 
 // entry writes h, with its content unless the call asks for the list alone.
-func entry(tw *tar.Writer, r *rardecode.Reader, h *rardecode.FileHeader, list bool) error {
+func entry(tw *tar.Writer, r io.Reader, h *rardecode.FileHeader, list bool) error {
+	th, err := header(r, h, list)
+	if err != nil {
+		return err
+	}
+	if err = tw.WriteHeader(th); err != nil || list || th.Typeflag != tar.TypeReg {
+		return err
+	}
+	return fill(tw, r, th.Size)
+}
+
+// header is h as the tar has it. The list has the size in a record, since no content follows it, and no link's target.
+func header(r io.Reader, h *rardecode.FileHeader, list bool) (*tar.Header, error) {
 	if h.PackedSize < 0 || h.UnPackedSize < 0 && !h.UnKnownSize {
-		return errSize
+		return nil, errSize
+	}
+	if list {
+		r = io.LimitReader(r, 0)
 	}
 	flag, link, err := kind(r, h)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	th := &tar.Header{
 		Typeflag: flag, Name: h.Name, Linkname: link, Mode: int64(h.Mode().Perm()), ModTime: h.ModificationTime,
@@ -125,17 +150,25 @@ func entry(tw *tar.Writer, r *rardecode.Reader, h *rardecode.FileHeader, list bo
 	if th.ModTime.IsZero() {
 		th.ModTime = time.Now()
 	}
-	content := flag == tar.TypeReg && !list
-	switch {
-	case content:
-		th.Size = h.UnPackedSize
-	case list && (flag == tar.TypeReg || flag == seal.FlagEncrypted && !h.UnKnownSize):
+	if !list {
+		if flag == tar.TypeReg {
+			th.Size = h.UnPackedSize
+		}
+		return th, nil
+	}
+	th.Linkname = ""
+	if flag == tar.TypeReg || flag == seal.FlagEncrypted && !h.UnKnownSize {
 		th.PAXRecords[seal.RecordSize] = strconv.FormatInt(h.UnPackedSize, 10)
 	}
-	if err = tw.WriteHeader(th); err != nil || !content {
-		return err
+	return th, nil
+}
+
+// fill copies a file of size bytes. rardecode checks its sum at its end, but not that it is as long as it says.
+func fill(tw *tar.Writer, r io.Reader, size int64) error {
+	n, err := io.Copy(tw, r)
+	if err == nil && n < size {
+		err = errShort
 	}
-	_, err = io.Copy(tw, r) // rardecode checks the file's sum at its end
 	return err
 }
 

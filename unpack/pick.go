@@ -36,8 +36,9 @@ type File struct {
 // and reads the entries at the indexes that choose returns, in one way through the archive. The files come back in the
 // order of these indexes. An error of choose is Pick's own answer.
 //
-// An error says that not one file could be read. Else each file has its content or an error of its own, so a broken one
-// costs no other, as far as the format allows: in a solid Rar and in a compressed tar it costs those behind it.
+// An error says that not one chosen file could be read: it is the first one's. Else each file has its content or an
+// error of its own, so a broken one costs no other, as far as the format allows: in a solid Rar and in a compressed tar
+// it costs those behind it. When choose names none, there is no file and no error.
 //
 // The format is known by the first bytes: every tar format, Zip and Rar, these two also behind something else as in a
 // self-extracting archive. Input that is none of them is [ErrNotArchive], also a compressed file that holds no tar, and
@@ -207,7 +208,7 @@ func (p *picker) zipFile(view io.ReaderAt, f *zip.File) File {
 	if err != nil {
 		return File{Err: err}
 	}
-	return read(p.b.content(p.b.stream(r), false))
+	return read(p.b.content(r, false)) // no longer than its size, and all sizes together are under MaxBytes
 }
 
 // read is the file that r holds. What came before an error is no file.
@@ -240,8 +241,11 @@ func (p *picker) tar(ctx context.Context, ds decoders) ([]File, error) {
 		return nil, err
 	}
 	chosen, err := p.chosen(list)
-	if err != nil || len(chosen) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	if len(chosen) == 0 {
+		return p.picked(nil)
 	}
 	p.b.entries = 0 // the second walk counts anew
 	inOrder := slices.Sorted(slices.Values(chosen))

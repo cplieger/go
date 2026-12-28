@@ -432,7 +432,7 @@ func TestPick_BrokenFile(t *testing.T) {
 	}
 	data := bytes.Replace(buf.Bytes(), []byte("damaged"), []byte("DAMAGED"), 1)
 	l := generous
-	l.MaxEntryBytes = 10
+	l.MaxEntryBytes, l.MaxBytes = 10, 5+3+7+7+7 // no room for more than they say
 	files, err := several(t, data, l, 0, 1, 2, 3, 4)
 	if err != nil {
 		t.Fatal(err)
@@ -440,13 +440,15 @@ func TestPick_BrokenFile(t *testing.T) {
 	if string(files[0].Data) != "whole" || files[0].Err != nil || string(files[4].Data) != "as well" || files[4].Err != nil {
 		t.Errorf("the good files = %+v and %+v, want their contents", files[0], files[4])
 	}
-	if !isLimit(files[1].Err, MaxEntryBytes, 10) || files[1].Data != nil {
-		t.Errorf("the one that is longer than it says = %+v, want a *LimitError alone", files[1])
-	}
-	for _, f := range files[2:4] { // not the limit of the one before
+	for k, f := range files[1:4] {
 		if f.Err == nil || f.Err.Error() != "unpack: corrupt zip stream" || f.Data != nil {
-			t.Errorf("a damaged one = %+v, want a corrupt zip alone", f)
+			t.Errorf("bad file %d = %+v, want a corrupt zip alone", k, f)
 		}
+	}
+	l.MaxEntryBytes, l.MaxBytes = 7, 1000
+	lying := zipDeclaring(t, "lies", 7, "longer than it says")
+	if _, err := several(t, lying, l, 0); !isLimit(err, MaxEntryBytes, 7) {
+		t.Errorf("a file over the limit that says it is not = %v, want *LimitError{MaxEntryBytes, 7}", err)
 	}
 	if files, err := several(t, data, l, 2, 1); err == nil || err.Error() != "unpack: corrupt zip stream" || files != nil {
 		t.Errorf("two bad ones = %+v, %v; want the first one's error alone", files, err)

@@ -151,6 +151,48 @@ func TestReader_Several(t *testing.T) {
 	}
 }
 
+// TestReader_SeveralBroken pins which files a broken one costs: in a solid chain those behind it, and else none.
+func TestReader_SeveralBroken(t *testing.T) {
+	t.Parallel()
+	const solid = 1 << 6
+	whole := []file{{name: "a", content: "first"}, {name: "b", content: "second", packed: solid}, {name: "c", content: "third"}, {name: "e", packed: solid}}
+	short := slices.Clone(whole)
+	short[0].size = 9
+	short[1].packed = 0
+	for name, tc := range map[string]struct {
+		data []byte
+		want []string // "" for a broken one
+	}{
+		"whole":                {rar5(0, whole...), []string{"first", "second", "third"}},
+		"broken, then solid":   {bytes.Replace(rar5(0, whole...), []byte("first"), []byte("FIRST"), 1), []string{"", "", "third"}},
+		"shorter than it says": {rar5(0, short...), []string{"", "second", "third"}},
+	} {
+		files, err := unpack.Pick(t.Context(), bytes.NewReader(tc.data), int64(len(tc.data)), limits, func([]unpack.Entry) ([]int, error) { return []int{0, 1, 2}, nil }, Reader())
+		if err != nil {
+			t.Errorf("%s: Pick = %v, want nil", name, err)
+			continue
+		}
+		for k, want := range tc.want {
+			if f := files[k]; string(f.Data) != want || (f.Err == nil) != (want != "") {
+				t.Errorf("%s: file %d = %+v, want %q", name, k, f, want)
+			}
+		}
+	}
+}
+
+// TestReader_LongLink pins that a link's target, which the list has no use for, takes no room in it.
+func TestReader_LongLink(t *testing.T) {
+	t.Parallel()
+	link := file{name: "l", link: 1, target: strings.Repeat("long/", 12_000)}
+	data := rar5(0, link, link, file{name: "a", content: "x"})
+	l := limits
+	l.MaxBytes, l.MaxEntries = 1, 3
+	files, err := unpack.Pick(t.Context(), bytes.NewReader(data), int64(len(data)), l, func([]unpack.Entry) ([]int, error) { return []int{2}, nil }, Reader())
+	if err != nil || string(files[0].Data) != "x" {
+		t.Errorf("Pick = %+v, %v; want x", files, err)
+	}
+}
+
 // TestReader_CutOff pins that an archive cut at any byte is not whole, but for the one place nobody can see: between two
 // files of the older form.
 func TestReader_CutOff(t *testing.T) {
