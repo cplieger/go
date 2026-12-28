@@ -292,7 +292,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	if isWrite(ep.Method) {
 		h = a.wireCheck(ep.Keyed, h)
 	}
-	if (ep.Held || ep.Kind == Socket || checksSocket(ep)) && a.o.hold != nil {
+	if underHold(ep) && a.o.hold != nil {
 		h = a.hold(ep, h)
 	}
 	if admitsKey(ep.Access.Class) {
@@ -479,6 +479,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		}
 	}()
 	err := b.produce(aw, r, d)
+	scopeOf(r.Context()).ended()
 	// Closed before the answer goes out, so a call the producer left
 	// running cannot change the hint it is sent with.
 	aw.report.close()
@@ -530,6 +531,7 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 			defer func() { opened = d.list.close() }()
 			return b.run(r.Context(), d)
 		}()
+		scopeOf(r.Context()).ended()
 		if answerOverCap(aw) {
 			return
 		}
@@ -732,9 +734,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 			a.table.Catalog.writeError(w, r, e, e.Code)
 			return
 		}
-		if release != nil {
-			defer release()
-		}
+		scopeOf(r.Context()).onEnd(release)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -1059,8 +1059,12 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 
 // places refuses a row that is held where nobody counts how many are.
 func (c *newChecker) places(ep *Endpoint) {
-	if (ep.Held || ep.Kind == Socket) && c.o.hold == nil && !counts(c.o.guard, ep) {
-		c.fail("row %q: a %s row needs WithHold, or a guard that counts what it holds (HoldGuard)", ep.Name, heldKind(ep))
+	if underHold(ep) && !checksSocket(ep) && c.t.AdmittedBy(ep) == "" && c.o.hold == nil && !counts(c.o.guard, ep) {
+		or := ", or a guard that counts what it holds (HoldGuard)"
+		if ep.Access.Class == Public {
+			or = ", since no guard knows its caller"
+		}
+		c.fail("row %q: a %s row needs WithHold%s", ep.Name, heldKind(ep), or)
 	}
 }
 

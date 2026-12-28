@@ -2,6 +2,13 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A guard hears the end of a call, and a right stands on any row
+
+1. A `Public` `Stream` row needs `WithHold`, and `New` refuses it without. No guard knows who opens it, so nobody counted how many were open. Give `WithHold` a function that counts them for each address, or in all, and refuses with `held_limit`.
+2. A guard that counts held calls gives the place back through `Admitted(...).OnEnd(f)`. Until now it could only watch the request's context, which ends a moment after the answer, so a client that asked again at once could be refused. The release of `WithHold` runs at that earlier moment too.
+3. `Access.Scope` is taken on a `Session` row. A row that people alone may call, and that asks for a right, was written as `Scoped` with the session's scheme alone: it can say `Session` now. The document then says `session` with the scope.
+4. `Derive` asks the guard's `Codes` for the `Readers` of each event as well. A guard that stops at a scope it does not know then stops at a misspelt one there too.
+
 ## A WebSocket is a row of the table
 
 A row of the new kind `Socket` opens a WebSocket behind every check that other rows have ([Two-way connections](binder.md#two-way-connections)). A connection you open outside your table can move in.

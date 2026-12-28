@@ -171,8 +171,8 @@ type Event struct {
 // Access says who a row admits. Its classes are the guard's.
 type Access struct {
 	// Scope is the name of one of the app's permissions, which the guard
-	// holds the caller to: required on Scoped, optional on Key and on a
-	// PersonOnly Session row, refused on every other class.
+	// holds the caller to: required on Scoped, optional on Session and Key,
+	// refused on Public.
 	Scope string
 	// Schemes are the Table's Schemes this row accepts, any one admitting a
 	// request: none on a Public row, at least one on any other.

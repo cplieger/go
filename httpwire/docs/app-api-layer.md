@@ -262,7 +262,7 @@ A person who sees no answer presses again, and a second send of a write that tak
 
 ### 5.1 Declare each row's route kind
 
-Each row MUST declare who it admits by the standard's route kinds ([security standard rules 4.1 to 4.3][std]). A row is `Public`, `Session`, `Key`, or `Scoped` with a scope, the name of one of the app's permissions. No row admits "a key or a recent sign-in" ([security standard rule 4.1][std]). A host-only act is not a route kind of the product table: it is a row of the socket table (section 6).
+Each row MUST declare who it admits by the standard's route kinds ([security standard rules 4.1 to 4.3][std]). A row is `Public`, `Session`, `Key`, or `Scoped` with a scope, the name of one of the app's permissions. A `Session` or `Key` row may name a scope too, where a right belongs to the person or the key. No row admits "a key or a recent sign-in" ([security standard rule 4.1][std]). A host-only act is not a route kind of the product table: it is a row of the socket table (section 6).
 
 A person action is declared in one of two ways:
 
@@ -474,7 +474,7 @@ A path segment would put two versions of one resource at two URLs, which breaks 
 
 ## 12. Held requests
 
-An app with `Held` rows, such as long polls, or `Socket` rows MUST cap what is held per credential: by a guard that counts (`httpwire.HoldGuard`), or by `httpwire.WithHold`, which can cap it in total as well. An app with `Stream` rows MUST cap open streams per credential in its guard. Past the cap each refuses with `held_limit` (429). httpwire counts none itself. `API.Shutdown` ends the sockets when the app stops. How held requests and streams end then is the app's composition root's, outside this guide.
+An app with `Held` rows, such as long polls, or `Socket` rows MUST cap what is held per credential: by a guard that counts (`httpwire.HoldGuard`), or by `httpwire.WithHold`, which can cap it in total as well. An app with `Stream` rows MUST cap open streams per credential in its guard, and those of a `Public` row, whose caller no guard knows, by `WithHold`. Past the cap each refuses with `held_limit` (429). httpwire counts none itself. `API.Shutdown` ends the sockets when the app stops. How held requests and streams end then is the app's composition root's, outside this guide.
 
 Each held request and each open stream keeps a connection and a goroutine open, so one credential with no cap could take them all.
 

@@ -43,6 +43,7 @@ type (
 		out      atomic.Pointer[context.CancelCauseFunc]
 		held     atomic.Int32
 		released atomic.Int32
+		ended    atomic.Int32
 		full     atomic.Bool
 		ungated  bool
 	}
@@ -58,7 +59,7 @@ func (s *screens) Admit(r *http.Request, row string, a httpwire.Access, holds bo
 	}
 	ctx, end := context.WithCancelCause(r.Context())
 	s.out.Store(&end)
-	return httpwire.Admitted(ctx, httpwire.SessionPrincipal("s:a", hintA, nil), "session")
+	return httpwire.Admitted(ctx, httpwire.SessionPrincipal("s:a", hintA, nil), "session").OnEnd(func() { s.ended.Add(1) })
 }
 
 func (countingScreens) CountsHolds() {}
@@ -405,13 +406,13 @@ func TestHowASocketsFunctionEnds(t *testing.T) {
 				}
 			}
 			for range 1000 { // the connection closes a moment before the place is free
-				if s.released.Load() == 1 {
+				if s.ended.Load() == 1 {
 					break
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
-			if s.held.Load() != 1 || s.released.Load() != 1 {
-				t.Errorf("%d places taken and %d given back, want one of each", s.held.Load(), s.released.Load())
+			if s.held.Load() != 1 || s.released.Load() != 1 || s.ended.Load() != 1 {
+				t.Errorf("%d places taken, %d given back and %d ends for the guard, want one of each", s.held.Load(), s.released.Load(), s.ended.Load())
 			}
 			if tc.log != "" && !strings.Contains(strings.Join(s.log.all(), "\n"), tc.log) {
 				t.Errorf("the log says %s, want %q", strings.Join(s.log.all(), "\n"), tc.log)

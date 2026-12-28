@@ -22,7 +22,9 @@ type Guard interface {
 	// Access of each RecentAuth form, which PersonGuard.Person may ask.
 	// Each code must be PreLookup in the catalog, and neither
 	// internal_error nor one of httpwire's own but person_required and
-	// accounts_unavailable.
+	// accounts_unavailable. Derive also asks it for an event's Readers, with
+	// no Schemes, and drops the answer: a guard that knows the app's scopes
+	// panics on one that is none of them.
 	Codes(a Access) []errcode.Code
 }
 
@@ -35,7 +37,8 @@ type ShapeGuard interface {
 
 // HoldGuard is a Guard whose Admit counts what is held, by session or key, and
 // refuses with held_limit past its cap. A Held or Socket row then needs no
-// WithHold, which stays for a cap over all callers.
+// WithHold, which stays for a cap over all callers and for a Public row, whose
+// caller no guard knows.
 type HoldGuard interface {
 	Guard
 	CountsHolds()
@@ -49,10 +52,14 @@ func counts(g Guard, ep *Endpoint) bool {
 }
 
 func heldKind(ep *Endpoint) string {
-	if ep.Kind == Socket {
+	switch ep.Kind {
+	case Socket:
 		return kindNames[Socket]
+	case Stream:
+		return "Public Stream"
+	default:
+		return "Held"
 	}
-	return "Held"
 }
 
 // PersonGuard is the optional part of a Guard that decides an action a row
@@ -157,6 +164,7 @@ func (p Principal) Ext() any { return p.ext }
 // internal_not_run.
 type Admission struct {
 	ctx       context.Context
+	end       func()
 	refusal   *Error
 	scheme    string
 	challenge string
@@ -172,6 +180,16 @@ type Admission struct {
 // scheme its Access names.
 func Admitted(ctx context.Context, p Principal, scheme string) Admission {
 	return Admission{ctx: ctx, p: p, scheme: scheme}
+}
+
+// OnEnd is a with f to run once when the call it decides has ended, whatever
+// ended it: a refusal after it and a panic too. The row's handler has returned
+// then, a Socket's connection is closed, and an answer of a known length has
+// not gone out whole, so a caller that asks again at once finds free what f
+// frees. A second f takes the first one's place.
+func (a Admission) OnEnd(f func()) Admission {
+	a.end = f
+	return a
 }
 
 // Refuse answers e for p, with challenge as WWW-Authenticate; e's code must
