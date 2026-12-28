@@ -332,6 +332,10 @@ type Restoring struct {
 // ErrOther says that a backup is of another file of the app.
 var ErrOther = errors.New("sqlitestore: this is a backup of another file")
 
+// ErrForeign says that a backup has a table, a trigger or a view that the steps of the
+// app do not make. Somebody has changed it, and nothing of it is taken.
+var ErrForeign = errors.New("sqlitestore: this backup has tables or triggers that the app has not made, so somebody has changed it")
+
 // ErrToday says that nothing of the file of today could be kept: it is damaged,
 // another version of the app wrote it, or only its log is left.
 var ErrToday = errors.New("sqlitestore: this version cannot read the file of today, and what it alone holds would be lost")
@@ -479,6 +483,7 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			return err
 		}
 		return inOrder(
+			func() error { return s.asMade(ctx, c, f, h) },
 			func() error { return sound(ctx, c) },
 			func() error { return raise(ctx, c, before) }, // a step can add rows
 			func() error { return s.run(ctx, c, f, h, false) },

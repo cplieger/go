@@ -246,12 +246,8 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 	if err != nil {
 		return known(err)
 	}
-	for _, p := range f.Parts {
-		for i := h[p.Name].step; i < len(p.Steps); i++ {
-			if err := s.step(ctx, c, p.Steps[i]); err != nil {
-				return fmt.Errorf("sqlitestore: %s, step %d: %w", p.Name, i+1, err)
-			}
-		}
+	if err := s.catchUp(ctx, c, f.Parts, h); err != nil {
+		return err
 	}
 	// A table replaced by a new one of its name goes on counting.
 	return inOrder(
@@ -275,6 +271,18 @@ func measure(ctx context.Context, c *conn, how string) error {
 		return err
 	}
 	return c.do(ctx, "delete from sqlite_stat1 where tbl in (select tbl from sqlite_stat1 group by tbl having max(cast(stat as int)) < 1000); analyze sqlite_schema")
+}
+
+// catchUp runs the steps that a file lacks.
+func (s *Set) catchUp(ctx context.Context, c *conn, parts []Part, h have) error {
+	for _, p := range parts {
+		for i := h[p.Name].step; i < len(p.Steps); i++ {
+			if err := s.step(ctx, c, p.Steps[i]); err != nil {
+				return fmt.Errorf("sqlitestore: %s, step %d: %w", p.Name, i+1, err)
+			}
+		}
+	}
+	return nil
 }
 
 // note writes down where the parts of a file stand and which files belong to it.
