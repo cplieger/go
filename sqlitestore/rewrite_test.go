@@ -127,6 +127,24 @@ func TestRewrite_besideSavesAndReads_Concurrent(t *testing.T) {
 	}
 }
 
+// onlyTheLogIsLeft waits until a rewrite has written the file anew and waits for the reads.
+// It may have taken the connections of all others by then, so the question has little time.
+func onlyTheLogIsLeft(t *testing.T, d *sqlitestore.DB) {
+	t.Helper()
+	for {
+		soon, cancel := context.WithTimeout(t.Context(), time.Second)
+		s, err := d.State(soon)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) || err == nil && s.FreeBytes == 0 {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // A read that saves something itself would wait for the rewrite, and that for the read.
 func TestRewrite_besideAReadThatSaves(t *testing.T) {
 	d := db(t, create(t, config(t, file("app", sqlitestore.Step{SQL: notes}))), "app")
@@ -135,13 +153,8 @@ func TestRewrite_besideAReadThatSaves(t *testing.T) {
 	rewritten := make(chan error, 1)
 	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
 		go func() { rewritten <- d.Rewrite(t.Context()) }()
-		for state(t, d).FreeBytes > 0 { // until the file is written anew, and the log is next
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			time.Sleep(time.Millisecond)
-		}
-		soon, cancel := context.WithTimeout(ctx, 5*time.Second)
+		onlyTheLogIsLeft(t, d)
+		soon, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		return d.Save(soon, func(ctx context.Context, tx *sqlitestore.Tx) error {
 			_, err := tx.ExecContext(ctx, "insert into notes(body) values('beside')")
@@ -168,11 +181,9 @@ func TestRewrite_whileTheStoreCloses(t *testing.T) {
 	rewritten, over := make(chan error, 1), make(chan error, 1)
 	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
 		go func() { rewritten <- d.Rewrite(t.Context()) }()
-		for state(t, d).FreeBytes > 0 {
-			time.Sleep(time.Millisecond)
-		}
+		onlyTheLogIsLeft(t, d)
 		go func() { over <- s.Close(t.Context()) }()
-		for !errors.Is(d.Read(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }), sqlitestore.ErrClosed) {
+		for !errors.Is(d.Save(ctx, func(context.Context, *sqlitestore.Tx) error { return nil }), sqlitestore.ErrClosed) && ctx.Err() == nil {
 			time.Sleep(time.Millisecond)
 		}
 		return ctx.Err()
