@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate/internal/errtree"
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 // The codes a RefusedError carries.

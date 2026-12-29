@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // pathOfLen is a socket path of exactly n bytes in a directory not yet made.

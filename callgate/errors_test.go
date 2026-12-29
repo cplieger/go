@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 // TestRefusedErrorText: the message names what the error holds, the code,

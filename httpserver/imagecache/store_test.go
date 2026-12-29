@@ -327,7 +327,7 @@ func TestKeyPartsInWarningsAreBoundedAndSanitised(t *testing.T) {
 	if !strings.Contains(out, "image larger than MaxBytes not kept") {
 		t.Fatalf("log = %q, want the over-MaxBytes warning", out)
 	}
-	if want := "space=api-key-" + strings.Repeat("A", 56) + "..."; !strings.Contains(out, want) {
+	if want := "space=api-key-" + strings.Repeat("A", 53) + "..."; !strings.Contains(out, want) {
 		t.Errorf("log = %q, want the space bounded to %q", out, want)
 	}
 	if strings.ContainsRune(out, '\x1b') || strings.Contains(out, space) {

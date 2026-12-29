@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // Group runs at most one fn per key for the callers waiting on it; New

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 func TestErrorCopyOwnsItsFieldsRangesAndUpstream(t *testing.T) {

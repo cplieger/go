@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/httpwire/jsonshape"
-	"github.com/cplieger/go/jsonx/v2"
 )
 
 // The bound methods wiregen reads from source, each on the value receiver

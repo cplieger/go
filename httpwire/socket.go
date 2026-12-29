@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/httpwire/internal/field"
-	"github.com/cplieger/go/slogx"
 )
 
 // AccountParam carries in the address of a Socket row what Account-Expect

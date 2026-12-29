@@ -18,9 +18,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/textsafe"
 )
 
 const (

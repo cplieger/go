@@ -9,9 +9,9 @@ import (
 	"reflect"
 	"strconv"
 
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/jsonshape"
-	"github.com/cplieger/go/jsonx/v2"
 )
 
 // bounds are the limits a value's type declares through the rule methods

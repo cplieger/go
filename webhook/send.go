@@ -15,10 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/proxyrule"
 	"github.com/cplieger/go/ssrf/v2"
-	"github.com/cplieger/go/urlform"
 )
 
 // tryTime bounds one send, from the look-up of the name to the answer.

@@ -15,8 +15,8 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/jsonx/v2"
 )
 
 // errOwnDecode is the error a destination's own decode method returns.

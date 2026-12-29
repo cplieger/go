@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 // maxLogAttrs bounds the attributes AddLogAttrs adds to one access line, and

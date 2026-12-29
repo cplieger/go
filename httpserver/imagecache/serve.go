@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/httpserver/v3"
 )
 

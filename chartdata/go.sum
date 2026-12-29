@@ -1,5 +1,5 @@
-github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3 h1:W71ozSWSZijcjswAU49dWrY55FPBIOJNtiYnBPaBdn4=
-github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3/go.mod h1:n1s8YSEI8PI4imucD6C67iizXrGt7F0cVOffUtVTG/Q=
+github.com/cplieger/go/core v1.0.0-dev.3.0.20261229100134-dbf51ecb4665 h1:MDiqquqv6aNCzWGE5LW7IPXg8MjMEhiEX3ikNrq3+/Y=
+github.com/cplieger/go/core v1.0.0-dev.3.0.20261229100134-dbf51ecb4665/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.7 h1:RfMixd4yWEJDNUijVtHdhZvq2yB7PexVWJ21cq3mDiA=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.7/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 pgregory.net/rapid v1.3.0 h1:vBvO0VSqti75J1jjYqpgPNBLKMd1+gxa9fYo7vk/Exc=

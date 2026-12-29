@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // CanonicalHost parses a Host header value or an allowlist entry into the key

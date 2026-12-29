@@ -3,7 +3,7 @@
 package fields
 
 import (
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 	hs "github.com/cplieger/go/httpserver/v3"
 )
 

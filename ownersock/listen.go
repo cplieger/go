@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // errBadPath, errLiveServer and errLockReached are Listen's refusals that need

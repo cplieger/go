@@ -12,7 +12,7 @@ import (
 // parameter.
 const scanHeader = `package callgate
 
-import "github.com/cplieger/go/errcode"
+import "github.com/cplieger/go/core/errcode"
 
 const (
 	CodeHeld   errcode.Code = "upstream_held"

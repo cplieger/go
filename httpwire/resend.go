@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/core/sealed"
 )
 
 // Resend is how a client may repeat a write by itself when no answer to it

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cplieger/go/sealed/v2"
+	"github.com/cplieger/go/core/sealed"
 )
 
 func scanPreferences(r *sql.Rows) (p Preferences, err error) {

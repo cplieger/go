@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // RunProbe is the healthcheck side of WithMarker, run as the service's own

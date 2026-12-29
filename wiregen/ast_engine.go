@@ -19,9 +19,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/jsonshape"
-	"github.com/cplieger/go/jsonx/v2"
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 )

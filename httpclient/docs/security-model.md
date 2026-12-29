@@ -138,7 +138,7 @@ Each call makes a new key, so two CAs never trust each other. That lets a test s
 
 ## URLs in logs and errors
 
-Credentials in logs are [CWE-532](https://cwe.mitre.org/data/definitions/532.html). `GetBytes` and `StatusError.RequestOrigin` render a request URL as its scheme and host alone, with no option to show more. The library cannot tell a path that carries a credential from one that does not, so it keeps none of them. An address whose host may be the first half of a password, such as `http://bob:12/x@nas.example/`, reads `[url withheld]`, by the rule of [urlform](../../urlform/docs/contract.md#a-password-that-hides). An address such as `http://nas:4873/@scope/name` looks the same and is withheld too. Write `%40` for the `@` to see the server's name in the line.
+Credentials in logs are [CWE-532](https://cwe.mitre.org/data/definitions/532.html). `GetBytes` and `StatusError.RequestOrigin` render a request URL as its scheme and host alone, with no option to show more. The library cannot tell a path that carries a credential from one that does not, so it keeps none of them. An address whose host may be the first half of a password, such as `http://bob:12/x@nas.example/`, reads `[url withheld]`, by the rule of [urlform](../../core/urlform/docs/contract.md#a-password-that-hides). An address such as `http://nas:4873/@scope/name` looks the same and is withheld too. Write `%40` for the `@` to see the server's name in the line.
 
 - Every `url` attribute in a `GetBytes` log line is `<scheme>://<host>`. The userinfo, the path, the query and the fragment are dropped. A URL that does not parse is logged as a fixed placeholder.
 - `StatusError.Error()` shows `HTTP <code>` and no host at all. The origin of the URL the call was given is behind `StatusError.RequestOrigin()`, in that same `<scheme>://<host>` form, so no `fmt` verb, `encoding/json`, slog handler or copy of the value reaches it unless you read it.
@@ -196,7 +196,7 @@ The URL reduction strips an envelope httpclient added, so it cannot clean text t
 
 ## A secret in a text of the server's
 
-`LogSafeError` keeps no word that an error's own type wrote, so no key of yours can be in its text. A text you read yourself, such as the body of an error, can quote the key you sent. Hand it to [textsafe](https://github.com/cplieger/go/tree/main/textsafe) version 2 (`github.com/cplieger/go/textsafe/v2`), whose functions clean a text, cap it and take the secrets you name out of it in one step:
+`LogSafeError` keeps no word that an error's own type wrote, so no key of yours can be in its text. A text you read yourself, such as the body of an error, can quote the key you sent. Hand it to [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) (`github.com/cplieger/go/core/textsafe`), whose functions clean a text, cap it and take the secrets you name out of it in one step:
 
 ```go
 reason := textsafe.SanitizeSingleLineBounded(string(body), 300, apiKey)

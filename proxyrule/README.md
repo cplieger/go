@@ -4,7 +4,7 @@
 
 proxyrule tells your Go app whether a forward proxy URL, such as the value of `HTTPS_PROXY`, is one `net/http` can dial. A refusal names the broken rule with a fixed word and never quotes the value, so a password in the URL stays out of your logs. It also tells you which 5xx answer may change on a retry.
 
-It replaces a hand-written check next to the code that reads a proxy setting. It uses only the standard library and [urlform](../urlform/README.md), and is licensed under Apache-2.0.
+It replaces a hand-written check next to the code that reads a proxy setting. It uses only the standard library and [urlform](../core/urlform/README.md), and is licensed under Apache-2.0.
 
 ## Why use it
 

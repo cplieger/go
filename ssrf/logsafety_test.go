@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // hostileRunes carries one rune from each class textsafe treats as unsafe,

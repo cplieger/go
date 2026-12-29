@@ -304,7 +304,7 @@ A rule that names a field the body does not have, or a code the row does not lis
 
 ## A secret in a request
 
-Give a password or an API key in a `Request` the type `httpwire.Secret`. The handler gets it as a [`masked.Secret`](https://pkg.go.dev/github.com/cplieger/go/masked#Secret), which no log and no printer shows, and reads the text with `Reveal` where it sends or seals it. `Derive` refuses the type in every answer, event and error detail: answer whether one is stored, never what it is. It refuses it in a path and in a query too, because servers, proxies and browsers keep addresses.
+Give a password or an API key in a `Request` the type `httpwire.Secret`. The handler gets it as a [`masked.Secret`](https://pkg.go.dev/github.com/cplieger/go/core/masked#Secret), which no log and no printer shows, and reads the text with `Reveal` where it sends or seals it. `Derive` refuses the type in every answer, event and error detail: answer whether one is stored, never what it is. It refuses it in a path and in a query too, because servers, proxies and browsers keep addresses.
 
 It takes up to 4,096 bytes. For another limit embed it in a type of your own with a `Bytes` method. A form says with an empty secret, or without one, that the stored one stays. In a list of things that each have a secret, find the stored one by an id of the entry, never by its number: once the first entry is removed, the second has its number, and its key would go to the wrong address.
 

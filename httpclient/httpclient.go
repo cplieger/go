@@ -24,8 +24,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/proxyrule"
-	"github.com/cplieger/go/urlform"
 )
 
 // Transient is the interface an error implements to report whether it

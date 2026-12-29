@@ -4,7 +4,7 @@
   "pairs": [
     {
       "go": {
-        "package": "github.com/cplieger/go/errcode",
+        "package": "github.com/cplieger/go/core/errcode",
         "name": "RangeBytes"
       },
       "ts": {
@@ -14,7 +14,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/errcode",
+        "package": "github.com/cplieger/go/core/errcode",
         "name": "RangeCharacters"
       },
       "ts": {
@@ -24,7 +24,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/errcode",
+        "package": "github.com/cplieger/go/core/errcode",
         "name": "RangeItems"
       },
       "ts": {
@@ -34,7 +34,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/errcode",
+        "package": "github.com/cplieger/go/core/errcode",
         "name": "RangeUnit"
       },
       "ts": {
@@ -44,7 +44,7 @@
     },
     {
       "go": {
-        "package": "github.com/cplieger/go/errcode",
+        "package": "github.com/cplieger/go/core/errcode",
         "name": "RangeValue"
       },
       "ts": {

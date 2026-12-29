@@ -372,15 +372,14 @@ func TestListenErrorBoundsTheSettingIdentifier(t *testing.T) {
 			setting: strings.Repeat("A", 64),
 			want:    strings.Repeat("A", 64),
 		},
-		"65 bytes keep 64 and are marked": {
+		"65 bytes are cut to 64 with the mark": {
 			setting: strings.Repeat("B", 65),
-			want:    strings.Repeat("B", 64) + "...",
+			want:    strings.Repeat("B", 61) + "...",
 		},
 		"a multi-byte rune on the boundary is dropped whole": {
-			// 63 ASCII bytes then a two-byte rune: 65 bytes, whose cut at 64 would
-			// split that rune, so 63 bytes are kept.
-			setting: strings.Repeat("C", 63) + "é",
-			want:    strings.Repeat("C", 63) + "...",
+			// The cut at 61 would split the two-byte rune, so 60 bytes are kept.
+			setting: strings.Repeat("C", 60) + "é" + strings.Repeat("C", 3),
+			want:    strings.Repeat("C", 60) + "...",
 		},
 		"a multi-byte rune inside the bound is kept": {
 			setting: strings.Repeat("D", 62) + "é",

@@ -230,7 +230,7 @@ Let the warning name the setting and not its value.
 
 ## One static credential
 
-`NewStaticTokenVerifier(configured)` builds a verifier once, at startup, from the single operator-configured secret that guards an endpoint, a [`masked.Secret`](../../masked/README.md). That can be an API key, a bearer token, or a basic-auth user or password. `Verify(presented)` reports a match in constant time and is safe for concurrent use.
+`NewStaticTokenVerifier(configured)` builds a verifier once, at startup, from the single operator-configured secret that guards an endpoint, a [`masked.Secret`](../../core/masked/README.md). That can be an API key, a bearer token, or a basic-auth user or password. `Verify(presented)` reports a match in constant time and is safe for concurrent use.
 
 The configured secret is hashed with SHA-256 once, at construction. `Verify` hashes the presented value and compares the two fixed-length digests with `subtle.ConstantTimeCompare`. So no call's timing varies with the secret's length or content.
 
@@ -246,7 +246,7 @@ Each secret is hashed with SHA-256 once, at construction. `Match` hashes the pre
 
 `NewTokenSet` never fails. A credential list only restricts who gets in, so a bad entry is dropped and refuses only the caller who holds it, and the set keeps every other secret.
 
-It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one [`textsafe.CheckFieldValue`](https://github.com/cplieger/go/tree/main/textsafe#check-a-key-before-you-send-it) refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
+It drops an empty secret, one longer than `MaxTokenBytes`, one with whitespace at either edge, one [`textsafe.CheckFieldValue`](https://github.com/cplieger/go/tree/main/core/textsafe#check-a-key-before-you-send-it) refuses, and a repeat of an earlier secret, which would make the index ambiguous. The first of a repeated pair is kept. A secret with edge whitespace is dropped, never trimmed, because the client must send it byte for byte. A set left with no secret, an empty list included, refuses every value.
 
 The second return, `TokenSetRefusals`, holds each dropped secret's zero-based index in `Positions`, ascending, and the instant the call ran in `Since`, in UTC to the second. It never holds a secret. Report it at start, as a condition naming each position or, in an app with no API, one Warn line naming the setting and the positions, and keep serving.
 

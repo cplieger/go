@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 // Owner is the error-code table of a package whose sentinels and error

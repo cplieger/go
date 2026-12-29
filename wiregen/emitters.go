@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/jsonx/v2"
 )
 
 const (

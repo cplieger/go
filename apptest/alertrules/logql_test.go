@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/apptest/alertrules"
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // render returns the lines write logs through slogx's handler at format.

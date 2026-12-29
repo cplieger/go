@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // The codes an [*Error] from [Dial] or [Client] carries: stable strings a

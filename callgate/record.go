@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // recordTimeout bounds a disable record's write, which outlives a caller

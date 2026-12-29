@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/filesafe/filesafetest"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/filesafe/filesafetest"
 )
 
 // fakeClock is a certClock whose time moves only by advance.

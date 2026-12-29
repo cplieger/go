@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // budget bounds a fetch whose request carries no deadline, as the upstream

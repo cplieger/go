@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // maxBody is over any body webpush sends, so a larger one fails to decrypt.

@@ -3,7 +3,7 @@ package httpserver
 import (
 	"net/http"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // SetChallenge replaces h's WWW-Authenticate field with one line per

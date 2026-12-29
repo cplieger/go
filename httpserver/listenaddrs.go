@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // ListenSetting is one TCP listener's setting and value, such as

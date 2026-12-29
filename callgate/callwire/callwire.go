@@ -8,7 +8,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callgate/internal/errtree"
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 

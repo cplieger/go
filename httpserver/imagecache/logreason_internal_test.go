@@ -86,7 +86,7 @@ func TestFetchFailedNamesClass(t *testing.T) {
 // the store's lines do: a part is the caller's own string.
 func TestFlightLinesSanitiseKeyParts(t *testing.T) {
 	k := Key{Space: "api-key-" + strings.Repeat("A", 80), ID: "1", File: "poster\nforged=1"}
-	wantSpace := "space=api-key-" + strings.Repeat("A", 56) + "..."
+	wantSpace := "space=api-key-" + strings.Repeat("A", 53) + "..."
 	png := "\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 64)
 	cases := []struct {
 		fetch func(context.Context, Key) (Image, bool, error)

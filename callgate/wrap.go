@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/urlform"
 )
 
 // Wrap returns the per-attempt round tripper over next: Admit for an

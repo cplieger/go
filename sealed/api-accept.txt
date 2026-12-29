@@ -1,5 +1,0 @@
-# OpenKeyFileReadOnly takes the KeyFileOption list OpenKeyFile takes, so
-# WithLogger reaches both openers. A call compiles unchanged; a stored
-# function value of the old type does not. The steps are in
-# docs/migrating.md.
-github.com/cplieger/go/sealed/v2: OpenKeyFileReadOnly: changed from func(context.Context, string) (*Opener, error) to func(context.Context, string, ...KeyFileOption) (*Opener, error)

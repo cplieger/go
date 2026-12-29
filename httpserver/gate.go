@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // The gates' own refusals.
