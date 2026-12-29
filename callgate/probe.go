@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // Probe runs fn, the connection test of credential, as a Person call in the

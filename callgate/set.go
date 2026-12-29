@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 )
 
 // Set is the gates a process adds and removes while it runs, one per key:

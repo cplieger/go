@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/masked"
 )
 
 // warnLine is the first WARN line of logs holding want, empty when none.

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/jsonx/v2"
 )
 
 // Type names a registered Go type by package path and name. An

@@ -10,10 +10,10 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callgate/callwire"
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/masked"
 )
 
 // itemsDoc is the OpenAPI document of itemsAPI's one write row, a session

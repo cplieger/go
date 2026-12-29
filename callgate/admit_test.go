@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 // hookFed is a Config mod for a gate a client library's attempt hook feeds:

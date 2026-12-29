@@ -17,11 +17,11 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/callgate/callwire"
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
-	"github.com/cplieger/go/masked"
 )
 
 // TestRefusal: each refusal's wire answer carries the remaining wait rounded
