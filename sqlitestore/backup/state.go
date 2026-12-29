@@ -138,15 +138,15 @@ func (b *Backups) running(r *Running) {
 	b.now = r
 }
 
-// note keeps how a try ended. Without a file it is one of all of them. A person who
-// has stopped it needs no word about a failure.
-func (b *Backups) note(ctx context.Context, file string, made Backup, err error) {
+// note keeps how a try of these files ended. A person who has stopped it needs no word
+// about a failure.
+func (b *Backups) note(ctx context.Context, files []string, made Backup, err error) {
 	defer b.changed()
 	if err != nil && ctx.Err() != nil {
 		return
 	}
 	if err != nil {
-		b.c.log().Error("backup.failed", "file", file, "error", err)
+		b.c.log().Error("backup.failed", "files", files, "error", err)
 	} else {
 		b.c.log().Info("backup.made", "name", made.Name, "why", made.Why, "bytes", made.Bytes, "seconds", made.Took.Seconds())
 	}
@@ -157,11 +157,8 @@ func (b *Backups) note(ctx context.Context, file string, made Backup, err error)
 	if err != nil {
 		b.failed = now
 	}
-	for _, f := range b.c.Store.Files {
-		if file != "" && f.Name != file {
-			continue
-		}
-		s := b.files[f.Name]
+	for _, name := range files {
+		s := b.files[name]
 		if err != nil {
 			s.LastFailed = now
 		} else {
@@ -170,6 +167,6 @@ func (b *Backups) note(ctx context.Context, file string, made Backup, err error)
 		if err == nil && made.Why == Nightly {
 			s.LastNightly = now
 		}
-		b.files[f.Name] = s
+		b.files[name] = s
 	}
 }

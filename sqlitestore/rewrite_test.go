@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -126,10 +127,80 @@ func TestRewrite_besideSavesAndReads_Concurrent(t *testing.T) {
 	}
 }
 
+// A read that saves something itself would wait for the rewrite, and that for the read.
+func TestRewrite_besideAReadThatSaves(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", sqlitestore.Step{SQL: notes}))), "app")
+	saveIn(t, d, "with recursive c(n) as (select 1 union all select n + 1 from c where n < 2000) insert into notes(body) select hex(randomblob(500)) from c")
+	saveIn(t, d, "delete from notes")
+	rewritten := make(chan error, 1)
+	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		go func() { rewritten <- d.Rewrite(t.Context()) }()
+		for state(t, d).FreeBytes > 0 { // until the file is written anew, and the log is next
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			time.Sleep(time.Millisecond)
+		}
+		soon, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return d.Save(soon, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "insert into notes(body) values('beside')")
+			return err
+		})
+	}); err != nil {
+		t.Errorf("a save inside the read error = %v", err)
+	}
+	if err := <-rewritten; err != nil {
+		t.Errorf("Rewrite() error = %v", err)
+	}
+	if got := ask(t, d, "select group_concat(body) from notes"); got != "beside" {
+		t.Errorf("stored = %q, want what was saved beside", got)
+	}
+}
+
+// The store begins to close while a rewrite waits for the last read.
+func TestRewrite_whileTheStoreCloses(t *testing.T) {
+	c := config(t, file("app", sqlitestore.Step{SQL: notes}))
+	s := create(t, c)
+	d := db(t, s, "app")
+	saveIn(t, d, "insert into notes(body) values(hex(randomblob(100000)))")
+	saveIn(t, d, "delete from notes")
+	rewritten, over := make(chan error, 1), make(chan error, 1)
+	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		go func() { rewritten <- d.Rewrite(t.Context()) }()
+		for state(t, d).FreeBytes > 0 {
+			time.Sleep(time.Millisecond)
+		}
+		go func() { over <- s.Close(t.Context()) }()
+		for !errors.Is(d.Read(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }), sqlitestore.ErrClosed) {
+			time.Sleep(time.Millisecond)
+		}
+		return ctx.Err()
+	}); err != nil {
+		t.Errorf("Read() error = %v", err)
+	}
+	if r, o := <-rewritten, <-over; r != nil || o != nil {
+		t.Errorf("Rewrite() error = %v and Close() error = %v, want both to come to their end", r, o)
+	}
+	closed(t, open(t, c))
+}
+
 func TestRewrite_refuses(t *testing.T) {
 	d := db(t, create(t, config(t, file("app", sqlitestore.Step{SQL: notes}))), "app")
 	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { return d.Rewrite(ctx) }); !errors.Is(err, sqlitestore.ErrNested) {
 		t.Errorf("Rewrite() in a read: error = %v, want %v", err, sqlitestore.ErrNested)
+	}
+	// Each of these would wait for a rewrite that waits for this read.
+	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		_, stated := d.State(ctx)
+		for name, err := range map[string]error{"State": stated, "Backup": d.Backup(ctx, filepath.Join(t.TempDir(), "b.db"))} {
+			if !errors.Is(err, sqlitestore.ErrNested) {
+				t.Errorf("%s() in a read: error = %v, want %v", name, err, sqlitestore.ErrNested)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
 	}
 	if err := d.Save(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { return d.Rewrite(ctx) }); !errors.Is(err, sqlitestore.ErrNested) {
 		t.Errorf("Rewrite() in a save: error = %v, want %v", err, sqlitestore.ErrNested)

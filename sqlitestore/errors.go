@@ -63,8 +63,8 @@ var (
 	ErrBusy = errors.New("sqlitestore: the store is busy")
 	// ErrFull: the disk or the file's limit is full. Nothing was saved.
 	ErrFull = errors.New("sqlitestore: no room to save")
-	// ErrNested: a save inside a save, or a read inside a save or a read of the
-	// same file.
+	// ErrNested: a save inside a save, or inside a save or a read of the same file another
+	// read, a backup, a rewrite or a question for its state. They would wait for each other.
 	ErrNested = errors.New("sqlitestore: a save or a read inside another, use its transaction")
 	// ErrUnknown: nobody knows whether the save is on the disk. The store takes
 	// no more work until it is opened again.

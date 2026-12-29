@@ -16,6 +16,10 @@ backups, err := backup.New(backup.Config{
 
 A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
 
+How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
+
+When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run. An error in it makes the run a failed one. It must not call `Run`.
+
 Then start it beside your app. It ends with the context:
 
 ```go
@@ -40,25 +44,50 @@ A night that was missed is due at once after the next start. After a failure the
 
 `List` reads the folder. Each backup says when, why and by whom it was made, by which version of your app, what it does not hold, and how many rows each table has. That stands in the backup itself, so the list is right after the live folder is lost, and after a person has given a file another name. What you hand in as `who` stands there as it is.
 
+`SameDisk` says that the backups lie on the same file system as the live files. One broken disk takes both then, so tell the person to choose another folder.
+
 A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
 
 `Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again.
 
+A store that is open cannot be replaced. So your app writes down what a person wants, starts again, and carries it out before it opens the store:
+
 ```go
-// close the store
-err := backups.Restore(ctx, backup.Choice{Names: names}) // names of the list
-// open the store again
+// in the handler, while the app runs
+err := backups.Ask(ctx, backup.Choice{Names: names, Who: "Alice"}) // names of the list
+// then end the process, or start again inside it
+
+// at every start
+err := backups.CarryOut(ctx) // without a wish it does nothing
+store, err := sqlitestore.Open(ctx, config) // whatever CarryOut has returned
 ```
 
-Backups of one run have the same `Made` and belong together. `Restore` takes one for each file you name, all of them or none.
+`Last` says afterwards what was asked for, by whom, when, and how it went. `Refused` is empty when it was done. Otherwise it has a code, and nothing has changed.
 
-| Error | What it means | What your app does |
-| --- | --- | --- |
-| `backup.ErrOthersCanChange` | the rights of the file or its folder let somebody else change it | asks a person, and sets `Trusted` |
-| `sqlitestore.ErrToday` | what only today's file has would be lost, such as keys | asks a person, and sets `WithoutToday` |
-| `sqlitestore.ErrNewer` | a newer version of your app made it | says which version |
-| `sqlitestore.ErrDamaged` | the backup is damaged | names another one |
-| `sqlitestore.ErrForeign` | somebody has changed the backup: it has tables or triggers your app does not make | says so, and names another one |
+- A wish counts for one hour. A server that was off for days does not replace its data by surprise.
+- When the store is still open, `CarryOut` returns `sqlitestore.ErrLocked`, and the wish waits for the next start.
+- A wish that was begun is never tried again by itself. After a power cut in the middle `Last` looks into the store: either it was done, or `Refused` is `cut_short`, and a person can ask again.
+- `Choice.Back` names a state from before an update or a restore, from `sqlitestore.Earlier`, or is `backup.Newest`.
+- `Change.File` names the file a refusal is about: losing today's notes and losing today's people are two questions.
+- While one wish waits, a second `Ask` is `backup.ErrAsked`.
+
+An app that can close its store and open it again while it runs calls `Restore` between the two. The command `store restore` does the same. `Last` knows of both when they were done. Their refusals are only returned.
+
+Backups of one run have the same `Made` and belong together. Name one for each file. They come back all together or not at all.
+
+`Ask` refuses at once what can be seen before. The other errors come from `CarryOut` and `Restore`, and `Last` has the code:
+
+| Error | Code | What it means | What your app does |
+| --- | --- | --- | --- |
+| `backup.ErrOthersCanChange` | `others_can_change` | the rights of the file, its folder or one above it let somebody else change it | asks a person, and sets `Trusted` |
+| `sqlitestore.ErrToday` | `today_unreadable` | what only today's file has would be lost, such as keys, and with `Back` what was removed since is there again | asks a person, and names the file in `WithoutToday` |
+| `sqlitestore.ErrNewer` | `newer` | a newer version of your app made it | says which version |
+| `sqlitestore.ErrOlder` | `older` | it is the state before an update, and only the version from before goes back to it | does not offer it: `Past.Fits` says so |
+| `sqlitestore.ErrDamaged` | `damaged` | the backup is damaged | names another one |
+| `sqlitestore.ErrForeign` | `foreign` | somebody has changed the backup: it has tables or triggers your app does not make | says so, and names another one |
+| `sqlitestore.ErrNoRoom` | `no_room` | the disk is too full | says so |
+| `backup.ErrNotOurs`, `sqlitestore.ErrNothingBefore` | `unknown` | it is no longer there | shows the list again |
+| any other | `failed` | the log has it | says so |
 
 Look for `ErrToday` first. It can hold one of the last two, and then that is about the file of today.
 

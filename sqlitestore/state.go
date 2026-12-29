@@ -107,17 +107,19 @@ func (d *DB) State(ctx context.Context) (State, error) {
 
 // asStore runs do on a reading connection, for the store itself.
 func (d *DB) asStore(ctx context.Context, do func(*conn) error) error {
+	if ctx.Value(insideR{d}) != nil {
+		return ErrNested
+	}
 	if err := d.enter(); err != nil {
 		return err
 	}
 	defer d.leave()
-	select {
-	case r := <-d.readers:
-		defer func() { d.readers <- r }()
-		return known(do(r))
-	case <-ctx.Done():
-		return ctx.Err()
+	r, err := d.reader(ctx)
+	if err != nil {
+		return err
 	}
+	defer func() { d.readers <- r }()
+	return known(do(r))
 }
 
 // NoLimit lets a file grow as far as the disk does, for [DB.Limit].
@@ -163,6 +165,11 @@ func (d *DB) inTurn(ctx context.Context, do func() error) error {
 	}
 	defer d.say() // after the two below
 	defer d.leave()
+	return d.atTurn(ctx, do)
+}
+
+// atTurn is inTurn for somebody who has entered.
+func (d *DB) atTurn(ctx context.Context, do func() error) error {
 	d.count(func(n *counts) { n.waiting++ })
 	select {
 	case d.turn <- struct{}{}:
