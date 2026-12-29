@@ -1,5 +1,5 @@
-github.com/cplieger/go/core v1.0.0-dev.3.0.20261229100134-dbf51ecb4665 h1:MDiqquqv6aNCzWGE5LW7IPXg8MjMEhiEX3ikNrq3+/Y=
-github.com/cplieger/go/core v1.0.0-dev.3.0.20261229100134-dbf51ecb4665/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
+github.com/cplieger/go/core v1.0.0-dev.4 h1:bSLaeljRZmOgeYPta8bbSnHhf7yT5mnARlAHPYlVjwo=
+github.com/cplieger/go/core v1.0.0-dev.4/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
 github.com/cplieger/go/health/v2 v2.1.0-dev.18.0.20261229100147-febf90da4901 h1:TpUi6Ezw4A9Xl9whB6Sq8zGCfo64oZj3WpUokCTuHcE=
 github.com/cplieger/go/health/v2 v2.1.0-dev.18.0.20261229100147-febf90da4901/go.mod h1:O4nNFaL9CT+fq2gcLpHMwwNl6BVMddkLD28/BFYyY7g=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.88.0.20261229100211-4af3aa8a6419 h1:W9k3Jb/b52dYIDNCD5wSF1P/QFmBkCQyOhBGwyC52wE=
