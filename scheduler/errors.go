@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // cause holds a failed operation's cause behind a pointer. fmt renders an

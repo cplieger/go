@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/textsafe"
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/textsafe"
+	"github.com/cplieger/go/core/urlform"
 )
 
 func TestValidateURL(t *testing.T) {

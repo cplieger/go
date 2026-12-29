@@ -34,7 +34,7 @@ func TestImportRules(t *testing.T) {
 	pureCore := []string{"./internal/align", "./internal/match"}
 	importrules.Check(t, []importrules.Rule{
 		importrules.OnlyFrom("./internal/healthmark", ".").Because("only the root starts and stops the health owner"),
-		importrules.OnlyImports("./internal/store", "github.com/cplieger/bolttable/...", "github.com/cplieger/go/slogx"),
+		importrules.OnlyImports("./internal/store", "github.com/cplieger/bolttable/...", "github.com/cplieger/go/core/slogx"),
 		importrules.OnlyFrom("go.etcd.io/bbolt/...", "github.com/cplieger/bolttable/...").InDependencies(),
 		importrules.NeverReach("./internal/store", pureCore...).Production(),
 		importrules.NeverReach("github.com/cplieger/go/scheduler", "./..."),

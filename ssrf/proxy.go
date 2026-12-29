@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/proxyrule"
-	"github.com/cplieger/go/urlform"
 )
 
 // proxyHandshakeTimeout bounds the proxy's TLS and tunnel handshake when the

@@ -41,7 +41,7 @@
 // [LogSafeError] keeps a URL and every word of an error from outside out of what
 // you log, and [GetBytes] never logs or returns a raw URL. A text of the server's,
 // such as the body of an error, can quote the key you sent: take it out with
-// github.com/cplieger/go/textsafe/v2, whose functions take your secrets.
+// github.com/cplieger/go/core/textsafe, whose functions take your secrets.
 //
 // The README groups the API by task and pkg.go.dev lists every identifier.
 // docs/retries.md, docs/timeouts.md, docs/responses.md and
