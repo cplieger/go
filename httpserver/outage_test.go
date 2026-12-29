@@ -357,7 +357,7 @@ func TestOutagePageCleansTheNotice(t *testing.T) {
 		c := outageConfig(t)
 		c.Notice = "B" + long
 		text := pageText(spaServe(newOutage(t, c), http.MethodGet, "/").Body.String())
-		if want := "B" + long[:511] + "..."; !slices.Contains(text, want) {
+		if want := "B" + long[:508] + "..."; !slices.Contains(text, want) {
 			t.Errorf("page text holds no notice cut at 512 bytes")
 		}
 	})

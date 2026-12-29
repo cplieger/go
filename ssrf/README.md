@@ -4,7 +4,7 @@
 
 ssrf keeps your Go service's outbound requests off private networks and cloud metadata endpoints, by checking URLs before you fetch and every address at connect time. It supports Linux only.
 
-It replaces the URL checks and custom dialer you would otherwise write around `net/http`, and it hands back a plain `*http.Transport` and `CheckRedirect` function. At run time it uses the standard library and three dependencies by the same author. [textsafe](https://github.com/cplieger/go/tree/main/textsafe) cleans untrusted text in its log lines, [urlform](https://github.com/cplieger/go/tree/main/urlform) folds the case of schemes and hosts in ASCII only, and [proxyrule](https://github.com/cplieger/go/tree/main/proxyrule) holds the proxy URL grammar and the `CONNECT` status rule. It is licensed under Apache-2.0.
+It replaces the URL checks and custom dialer you would otherwise write around `net/http`, and it hands back a plain `*http.Transport` and `CheckRedirect` function. At run time it uses the standard library and three dependencies by the same author. [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) cleans untrusted text in its log lines, [urlform](https://github.com/cplieger/go/tree/main/core/urlform) folds the case of schemes and hosts in ASCII only, and [proxyrule](https://github.com/cplieger/go/tree/main/proxyrule) holds the proxy URL grammar and the `CONNECT` status rule. It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -91,7 +91,7 @@ The validation functions log nothing. Each transport or redirect refusal logs on
 
 ## Outbound proxy
 
-`WithProxy` sends the transport's connections through an HTTP, HTTPS or SOCKS5 proxy and keeps the address check on the destination. Build the proxy function from the app's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` settings with [envx](https://github.com/cplieger/go/tree/main/envx) and [httpclient](https://github.com/cplieger/go/tree/main/httpclient):
+`WithProxy` sends the transport's connections through an HTTP, HTTPS or SOCKS5 proxy and keeps the address check on the destination. Build the proxy function from the app's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` settings with [envx](https://github.com/cplieger/go/tree/main/core/envx) and [httpclient](https://github.com/cplieger/go/tree/main/httpclient):
 
 ```go
 proxy, err := envx.Proxy(httpclient.ProxyFunc)

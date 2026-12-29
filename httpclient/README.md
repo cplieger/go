@@ -4,7 +4,7 @@
 
 httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in. It supports Linux only.
 
-It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and this repository's [filesafe](https://github.com/cplieger/go/tree/main/filesafe) and [proxyrule](https://github.com/cplieger/go/tree/main/proxyrule). proxyrule holds the proxy URL grammar and the retryable 5xx rule. It is licensed under Apache-2.0.
+It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and this repository's [filesafe](https://github.com/cplieger/go/tree/main/core/filesafe) and [proxyrule](https://github.com/cplieger/go/tree/main/proxyrule). proxyrule holds the proxy URL grammar and the retryable 5xx rule. It is licensed under Apache-2.0.
 
 ## Why use it
 

@@ -39,7 +39,7 @@ This page lists, newest first, what each breaking change of httpserver changed a
 `DecodeJSONInto` and `DecodeBody` decode with the new `jsonx.Unmarshal`. The reasons keep their names.
 
 1. **A member counts as it is written.** `{"Name":"x"}` is an unknown member for a field tagged `name`, where it filled the field before. Search your page and your scripts for bodies they write by hand. A generated client sends the right names already. In a map and in a part you keep as `json.RawMessage`, `A` and `a` are two names now. If you read such a part again with the old `encoding/json`, which puts both into one field, move that read to `encoding/json/v2`.
-2. Look through the structs you decode into for what is refused now: a `time.Duration`, the option `,string` on a text or a bool, base64 with line breaks in it, and an array of another length. A tag on a field that is not exported, or two fields with one name, refuses every body, an empty object too. [The rules](../../jsonx/docs/limits.md#rules) have the list. Decode one body into each struct in a test.
+2. Look through the structs you decode into for what is refused now: a `time.Duration`, the option `,string` on a text or a bool, base64 with line breaks in it, and an array of another length. A tag on a field that is not exported, or two fields with one name, refuses every body, an empty object too. [The rules](../../core/jsonx/docs/limits.md#rules) have the list. Decode one body into each struct in a test.
 3. If you read a `*json.UnmarshalTypeError` out of a `DecodeValueRefused`, stop. `Unwrap` answers the error of a type's own decode method or what Go says of the value, and nothing where the JSON kind did not fit.
 4. `Offset()` is the first byte of a refused value, of what crossed a bound or of a broken text. It was the byte after the first two, and the opening quote of the last. A value that a decode method refuses has a place now, too.
 5. Take this version together with jsonx `v2.0.0-dev.3`. One does not build with an older version of the other. If your app uses httpwire, take `v1.0.0-dev.107` or later in the same step, and any other library of yours that calls jsonx in a version made for it.
@@ -62,7 +62,7 @@ A proxy that sees its visitor under its own address writes that address into `X-
 
 ## One reading of host names, paths and origins
 
-httpserver now judges them with [urlform](../../urlform/README.md), as the other cplieger libraries do.
+httpserver now judges them with [urlform](../../core/urlform/README.md), as the other cplieger libraries do.
 
 1. A host name whose label starts or ends with a hyphen, such as `sonarr-`, whose last label is a number, such as `web.1`, or that has more than 253 bytes is no host name any more. `CanonicalHost` answers `""` for it, a list entry is refused and named at start, and a request that sends it as `Host` gets 403. A browser reads the second kind as an IPv4 address. Tell your users to rename the service, or to reach it by its address.
 2. An entry of `CrossOriginConfig.Origins` is an `http` or `https` origin. One with another scheme, such as `capacitor://localhost`, matches nothing any more. Write it as a browser sends it: no dot at the end of the host, no empty port and none with a leading zero, a name that step 1 accepts, and a non-ASCII name in punycode. Nothing names a wrong entry, and a page opened as `http://nas.lan.` can no longer save. One closing slash is accepted, so an app can drop its own trimming.

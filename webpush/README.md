@@ -70,7 +70,7 @@ case res.Outcome == webpush.Limited, res.Outcome == webpush.Unavailable:
 }
 ```
 
-To send through an outbound proxy, set `Config.Proxy` to the function [envx](https://github.com/cplieger/go/tree/main/envx)'s `envx.Proxy(httpclient.ProxyFunc)` returns. The tunnel then names the push host, `CONNECT fcm.googleapis.com:443`.
+To send through an outbound proxy, set `Config.Proxy` to the function [envx](https://github.com/cplieger/go/tree/main/core/envx)'s `envx.Proxy(httpclient.ProxyFunc)` returns. The tunnel then names the push host, `CONNECT fcm.googleapis.com:443`.
 
 For tests, `webpush/pushtest` is a push service on loopback: it decrypts each message as the browser would, verifies the VAPID JWT and answers as the test sets. `pushtest.NewSender` builds the one Sender that reaches it.
 

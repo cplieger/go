@@ -144,8 +144,13 @@ func TestSend_nobodyThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := l.Addr().String()
-	_ = l.Close()
+	defer l.Close()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	addr := c.LocalAddr().String() // held by the connection, and nothing listens there
 	x := get(t, "home-assistant")
 	r := sender().Send(t.Context(), x, set(values(x), "address", "http://"+addr+"/x"), nasty(), Reach{Servers: []string{"http://" + addr}})
 	if r.Outcome != Again || r.Reason != ReasonUnreachable || r.Unsure {
