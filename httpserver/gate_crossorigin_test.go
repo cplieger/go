@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 

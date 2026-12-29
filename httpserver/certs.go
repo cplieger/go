@@ -21,7 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // errClosed is every Certs and TrustedProxies mutator's answer once Close

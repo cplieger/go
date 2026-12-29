@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/jsonx/v2"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/jsonx"
 )
 
 // MaxJSONBody is the default maximum JSON request-body size (1 MiB) applied by

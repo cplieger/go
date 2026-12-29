@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 // Where a gate knows that a proxy ended TLS, a page without encryption is another page.

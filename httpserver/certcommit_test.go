@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/filesafe/filesafetest"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/filesafe/filesafetest"
 )
 
 // replayRename swaps writeKeyFile for one that leaves install's bytes at the

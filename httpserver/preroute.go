@@ -1,6 +1,6 @@
 package httpserver
 
-import "github.com/cplieger/go/errcode"
+import "github.com/cplieger/go/core/errcode"
 
 // PreRouteCodes returns the codes httpserver's whole-listener gates write
 // before any handler runs, each at its default: HostPolicy's, LoopbackOnly's,

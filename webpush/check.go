@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/urlform"
+	"github.com/cplieger/go/core/urlform"
 )
 
 const maxEndpoint = 1024

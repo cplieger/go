@@ -22,10 +22,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/slogx"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/keyenc"
-	"github.com/cplieger/go/slogx"
-	"github.com/cplieger/go/textsafe"
 )
 
 // logReason names err for a log line: the operating system's own reason

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 // JSONHeaders sets the standard JSON response headers: an application/json

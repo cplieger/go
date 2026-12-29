@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/textsafe"
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
-	"github.com/cplieger/go/textsafe"
-	"github.com/cplieger/go/urlform"
 )
 
 // CrossOriginConfig names what CrossOrigin checks and the origins a checked

@@ -7,9 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/textsafe"
 )
 
 func ExampleValidRequestID() {

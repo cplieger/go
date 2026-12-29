@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
 )
 
 func secrets(texts ...string) []masked.Secret {

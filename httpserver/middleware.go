@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // Middleware is the standard net/http decorator shape: it wraps an http.Handler

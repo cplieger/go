@@ -3,7 +3,7 @@ package httpserver
 import (
 	"strconv"
 
-	"github.com/cplieger/go/jsonx/v2"
+	"github.com/cplieger/go/core/jsonx"
 )
 
 // DecodeRefusalReason names which refusal a [DecodeRefusalError] is, so an

@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // The key files in CertConfig.Dir, each a PEM key and its certificate. They

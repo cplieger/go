@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/textsafe"
 )
 
 func TestSetChallenge(t *testing.T) {

@@ -3,7 +3,7 @@ package app
 import (
 	"net/http"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 	hs "github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpserver/v3/httpservertest/testdata/codespecs/codes"
 	"github.com/cplieger/go/httpserver/v3/httpservertest/testdata/codespecs/lookalike"

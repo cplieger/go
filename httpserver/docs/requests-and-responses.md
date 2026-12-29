@@ -26,7 +26,7 @@ This page is for a developer writing handlers on httpserver. It covers the JSON 
 
 `WriteError` sets `Content-Type` and keeps every other header the caller set, such as `Allow` or `Retry-After`. Every error body the library writes goes through it, or through an `ErrorResponder` you pass in its place.
 
-`errcode.Code`, from [`errcode`](https://pkg.go.dev/github.com/cplieger/go/errcode), is the type of the `code` field. It is a separate type from the human message, so a typed `errcode.Code` variable and a `string` message cannot be swapped by mistake; two untyped string literals still compile in either order, because Go assigns an untyped constant to both parameters. A code uses only lowercase letters, digits and `_`, as in `host_not_allowed`, and has at least one of them. `errcode` owns that grammar, so every service that answers a code agrees on which tokens are codes.
+`errcode.Code`, from [`errcode`](https://pkg.go.dev/github.com/cplieger/go/core/errcode), is the type of the `code` field. It is a separate type from the human message, so a typed `errcode.Code` variable and a `string` message cannot be swapped by mistake; two untyped string literals still compile in either order, because Go assigns an untyped constant to both parameters. A code uses only lowercase letters, digits and `_`, as in `host_not_allowed`, and has at least one of them. `errcode` owns that grammar, so every service that answers a code agrees on which tokens are codes.
 
 A code that breaks that grammar, the empty code included, is neither sent nor repaired, and it never panics. The encoder sends `InvalidErrorCode`, `invalid_error_code`, in its place and logs the bad code once per process, because this runs on an error path for every request.
 
@@ -108,7 +108,7 @@ httpserver's own test runs it over the package with `CodeSpecs()`, and a library
 | `DecodeBody(w, r, v, errMsg)` | `MaxJSONBody` | writes 400 with `errMsg` and returns false |
 | `DecodeJSONInto(w, r, v, maxBytes)` | `maxBytes` | writes nothing and returns the error |
 
-Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/github.com/cplieger/go/jsonx/v2#Unmarshal). A number decoded into an `any` is a `json.Number`. A body that passes replaces the value you pass a pointer to, so set defaults after the call, not before. A refused body leaves that value untouched. For a body that may be absent, use `DecodeJSONInto`, check for a `*DecodeRefusalError` first (below), then treat `errors.Is(err, io.EOF)` as the absent case, which an empty or whitespace-only body returns, and so does a body of only `null` decoded into a struct or a pointer to one. A `null` inside the body decodes as `encoding/json` decodes it, and a top-level `null` into a map, a slice or an `any` decodes to its zero value.
+Each decodes a single JSON value with [`jsonx.Unmarshal`](https://pkg.go.dev/github.com/cplieger/go/core/jsonx#Unmarshal). A number decoded into an `any` is a `json.Number`. A body that passes replaces the value you pass a pointer to, so set defaults after the call, not before. A refused body leaves that value untouched. For a body that may be absent, use `DecodeJSONInto`, check for a `*DecodeRefusalError` first (below), then treat `errors.Is(err, io.EOF)` as the absent case, which an empty or whitespace-only body returns, and so does a body of only `null` decoded into a struct or a pointer to one. A `null` inside the body decodes as `encoding/json` decodes it, and a top-level `null` into a map, a slice or an `any` decodes to its zero value.
 
 `encoding/json` would replace invalid UTF-8 and lone surrogates with U+FFFD and hand the handler text the client never sent, so these helpers refuse such a body, along with the others in this table. `DecodeJSONInto` returns each refusal as a `*DecodeRefusalError`. Read it with `errors.AsType[*httpserver.DecodeRefusalError](err)` and switch on `Reason()`, whose `String()` is a snake_case name for a log field. `Offset()` is the refusal's byte offset in the body as it was sent, or -1 where it has none.
 
@@ -177,7 +177,7 @@ No text of these errors holds anything the client sent.
 
 An upload that is no form, or whose `Content-Length` is over `MaxBytes`, is refused before its first part. Every other refusal can come after parts you have saved already, so remove them if a part of an upload is of no use to you.
 
-Which file names are allowed is yours to decide. `part.FileName()` returns the last element of the client's path, so `../a.png` reads as `a.png`. To refuse such a name instead, read it from `part.Header`. Write the file with [`filesafe.WriteReaderInRoot`](https://pkg.go.dev/github.com/cplieger/go/filesafe#WriteReaderInRoot), which stays inside one folder.
+Which file names are allowed is yours to decide. `part.FileName()` returns the last element of the client's path, so `../a.png` reads as `a.png`. To refuse such a name instead, read it from `part.Header`. Write the file with [`filesafe.WriteReaderInRoot`](https://pkg.go.dev/github.com/cplieger/go/core/filesafe#WriteReaderInRoot), which stays inside one folder.
 
 ## Methods
 

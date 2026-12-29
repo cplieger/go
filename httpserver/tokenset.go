@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // MaxTokenBytes bounds a token TokenSet holds or matches. A presented value

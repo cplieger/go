@@ -10,7 +10,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 // renameAside is the move of a refused file to its sibling; tests swap it to
