@@ -1,6 +1,6 @@
 # Upgrading
 
-This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff core/<your version>..core/<new version> -- core/jsonx/docs/migrating.md` in a clone of cplieger/go, such as `git diff core/v1.2.0-dev.6..core/v1.2.0-dev.8 -- core/jsonx/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
+This page lists, newest first, each change of jsonx that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff core/<your version>..core/<new version> -- core/jsonx/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
 ## Unmarshal reads by the rules of encoding/json/v2
 
