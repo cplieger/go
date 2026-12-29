@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // Part is the tables of one owner in a file: the app, or a library. Each counts

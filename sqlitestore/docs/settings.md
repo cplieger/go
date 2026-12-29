@@ -21,7 +21,7 @@ mail := &settings.Section[Mail]{
 all, err := settings.New("notes", sealer, mail)
 ```
 
-"notes" is the name of your app. An exported file has it, so no other app takes that file. Put `all.Part()` into the `Parts` of your file, before your own. The sealer comes from [`sealed`](https://pkg.go.dev/github.com/cplieger/go/sealed/v2) and seals the secrets.
+"notes" is the name of your app. An exported file has it, so no other app takes that file. Put `all.Part()` into the `Parts` of your file, before your own. The sealer comes from [`sealed`](https://pkg.go.dev/github.com/cplieger/go/core/sealed) and seals the secrets.
 
 ## Reading and saving
 

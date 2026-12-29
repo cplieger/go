@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // Change is what a save has said it changed.
