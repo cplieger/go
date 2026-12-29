@@ -17,7 +17,7 @@ import (
 // leaves out, since an import in that file would pass unseen.
 func TestBuildsOnStdlibAndJSONX(t *testing.T) {
 	allowed := map[string]bool{
-		"github.com/cplieger/go/jsonx/v2":        true,
+		"github.com/cplieger/go/core/jsonx":      true,
 		"github.com/cplieger/go/sse/v3/feedwire": true,
 	}
 	for _, goos := range []string{"linux", "darwin", "windows"} {
