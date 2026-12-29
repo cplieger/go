@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sealed/v2"
 )
 
 // TestAClosedKeyFileAnswersSealingKeyUnavailable closes the key file under

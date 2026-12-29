@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/jsonx/v2"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/jsonx"
 )
 
 // The envelope's bounds, shared by the writer and both decoders: string

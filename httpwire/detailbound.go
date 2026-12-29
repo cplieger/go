@@ -8,7 +8,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // The typed detail's bounds, shared by the writer and both decoders.

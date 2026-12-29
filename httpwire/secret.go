@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpwire/jsonshape"
-	"github.com/cplieger/go/masked"
 )
 
 // Secret is a text of a request that is a secret, such as a password or an API

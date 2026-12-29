@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
 )
 
 // RequirePerson answers nil when the request ctx belongs to may take

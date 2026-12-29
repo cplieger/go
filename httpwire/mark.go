@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/httpwire/internal/field"
-	"github.com/cplieger/go/slogx"
 )
 
 // markStage is where a request stands against its row's handler, which

@@ -24,9 +24,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/jsonx"
 	"github.com/cplieger/go/httpwire/jsonshape"
-	"github.com/cplieger/go/jsonx/v2"
 )
 
 // parseText sets v, of a type inBinderSet admits, from text in its one

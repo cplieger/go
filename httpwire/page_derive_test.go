@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sealed/v2"
 )
 
 // openKeyFile opens a key file under a new private directory, with opts,

@@ -3,7 +3,7 @@ package httpwire
 import (
 	"reflect"
 
-	"github.com/cplieger/go/jsonx/v2"
+	"github.com/cplieger/go/core/jsonx"
 )
 
 // IntBound is the inclusive range of one wire integer.

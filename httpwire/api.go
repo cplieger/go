@@ -15,12 +15,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire/internal/field"
 	"github.com/cplieger/go/httpwire/jsonshape"
-	"github.com/cplieger/go/sealed/v2"
-	"github.com/cplieger/go/slogx"
 )
 
 // API serves one checked table, each row at its Table.Path: under the
