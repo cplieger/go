@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.10
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.87
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3
-	github.com/cplieger/go/textsafe v1.2.0-dev.4
+	github.com/cplieger/go/textsafe/v2 v2.0.0-dev.2
 	pgregory.net/rapid v1.3.0
 )
 
@@ -17,6 +17,7 @@ require (
 	github.com/cplieger/go/proxyrule v1.0.0-dev.3 // indirect
 	github.com/cplieger/go/slogx v1.2.0-dev.8 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.26 // indirect
+	github.com/cplieger/go/textsafe v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.6 // indirect
 	golang.org/x/net v0.65.0 // indirect
 )

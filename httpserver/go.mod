@@ -11,10 +11,13 @@ require (
 	github.com/cplieger/go/masked v1.1.0-dev.5
 	github.com/cplieger/go/slogx v1.2.0-dev.8
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.26
-	github.com/cplieger/go/textsafe v1.2.0-dev.4
+	github.com/cplieger/go/textsafe/v2 v2.0.0-dev.2
 	github.com/cplieger/go/urlform v1.3.0-dev.6
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 )
 
-require github.com/cplieger/go/proxyrule v1.0.0-dev.3 // indirect
+require (
+	github.com/cplieger/go/proxyrule v1.0.0-dev.3 // indirect
+	github.com/cplieger/go/textsafe v1.2.0-dev.4 // indirect
+)

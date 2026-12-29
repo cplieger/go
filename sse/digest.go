@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // Subject is one application-defined unit of state the digest compares: a
