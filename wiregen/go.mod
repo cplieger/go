@@ -10,7 +10,7 @@ require (
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.22
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.46
-	github.com/cplieger/go/textsafe v1.2.0-dev.4
+	github.com/cplieger/go/textsafe/v2 v2.0.0-dev.2
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/tools v0.54.0
 )
@@ -21,6 +21,7 @@ require (
 	github.com/cplieger/go/proxyrule v1.0.0-dev.3 // indirect
 	github.com/cplieger/go/slogx v1.2.0-dev.8 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.26 // indirect
+	github.com/cplieger/go/textsafe v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.6 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect

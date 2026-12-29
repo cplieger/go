@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // defaultGzipMinBytes is where gzip starts to pay: under about 1 KiB its

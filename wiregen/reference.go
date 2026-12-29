@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // refPage is the reference built from one rendered document. It holds

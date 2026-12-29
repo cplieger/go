@@ -25,7 +25,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/slogx"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // logReason names err for a log line: the operating system's own reason

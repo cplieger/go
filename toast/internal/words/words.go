@@ -7,7 +7,7 @@ package words
 import (
 	"unicode/utf8"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // The runtime caps, in runes.
