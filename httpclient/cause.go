@@ -117,6 +117,7 @@ const (
 	foundCut     // the walk's budget ended before the tree did
 	foundUnsent  // the witness saw nothing leave
 	foundLeft    // a try before the witness's left
+	foundSocket  // a call to a socket file, such as Docker's
 )
 
 // answer is a method's answer, and whether one was given.
@@ -333,8 +334,11 @@ const opRemoteError = "remote error"
 
 // opFacts are a *net.OpError's own facts: a TLS alert the peer sent, and a
 // deadline its cause matches.
-func opFacts(op string, cause facts) facts {
+func opFacts(op, network string, cause facts) facts {
 	var f facts
+	if strings.HasPrefix(network, "unix") {
+		f.found |= foundSocket
+	}
 	if op == opRemoteError {
 		f.found |= foundTLS
 	}
