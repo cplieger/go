@@ -739,8 +739,17 @@ func (b *docBuilder) urlSchema(f *fieldInfo) map[string]any {
 // urlValue is path or query field f as the binder reads it, which the schema
 // and the client's check both take their limits from: the parsed scalar,
 // since a URL value carries no JSON quotes and the binder reads no ,string
-// option there.
-func (f *fieldInfo) urlValue() *fieldInfo { return cmp.Or(f.Quoted, f) }
+// option there, and a required list with one item or more, since an empty one
+// sends nothing.
+func (f *fieldInfo) urlValue() *fieldInfo {
+	if f.Kind != kindSlice || f.optionalIn() || f.Bounds == nil {
+		return cmp.Or(f.Quoted, f)
+	}
+	v, b := *f, *f.Bounds
+	b.minItems = max(b.minItems, 1)
+	v.Bounds = &b
+	return &v
+}
 
 // successResponse renders one of e's 2xx or redirect responses: a JSON body,
 // the primary's raw body or stream, a redirect's Location, or a description

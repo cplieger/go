@@ -767,13 +767,10 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  try {\n    check();\n    return false;\n  } catch {\n    return true;\n  }\n}\n\n")
 	}
 	if st.sentList {
-		// The copy qs sends, each item checked, one or more for a required
-		// list, which the binder refuses with none. Array.from reads an
-		// ordinary array's hole as undefined, which no item's check takes.
-		w.WriteString("function sentList<T>(v: readonly T[] | undefined, required: boolean, check: (e: T) => unknown, path: string): T[] {\n")
-		w.WriteString("  const list = decodeArray(globalThis.Array.from(asArray(v, path)), (e) => (check(e as T), e as T), path);\n")
-		w.WriteString("  if (required && list.length === 0) {\n    throw new globalThis.TypeError(`${path}: expected an item`);\n  }\n")
-		w.WriteString("  return list;\n")
+		// The copy qs sends, each item checked. Array.from reads an ordinary
+		// array's hole as undefined, which no item's check takes.
+		w.WriteString("function sentList<T>(v: readonly T[] | undefined, check: (e: T) => unknown, path: string): T[] {\n")
+		w.WriteString("  return decodeArray(globalThis.Array.from(asArray(v, path)), (e) => (check(e as T), e as T), path);\n")
 		w.WriteString("}\n\n")
 	}
 	w.WriteString(checks.String())
@@ -1396,7 +1393,7 @@ func emitQueryCheck(w *strings.Builder, q *argField, i int, st *clientState) {
 	item := q.checkExpr(q.value.Elem, "e", false, st.used)
 	w.WriteString("    let " + sent + ": readonly " + q.tsType + "[] | undefined;\n")
 	w.WriteString("    if (" + guard + "unsendable(() => {\n")
-	w.WriteString("      const " + copied + " = sentList(" + local + ", " + strconv.FormatBool(!q.optional) + ", (e) => " + item + ", " + q.path() + ");\n")
+	w.WriteString("      const " + copied + " = sentList(" + local + ", (e) => " + item + ", " + q.path() + ");\n")
 	ind := "      "
 	if q.optional {
 		// An empty list sends no value, which the binder reads as absent

@@ -2,6 +2,10 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A required list of a query states that it needs an entry
+
+You have to do nothing but generate again. The document gives a required list of a query a `minItems` of at least 1, also where its `Count` starts at 0. The server has always refused such a list with no entry. If this changes your document, `apiversion` asks for a new first number, since a caller reads a new limit.
+
 ## A page checks what it sends
 
 The client now refuses a value that the server would refuse: a number past its limits, a text past its `Bytes`, a word that its enum does not list, or a value of another type, in the path, the query or a header. It checks the integers of a JSON body too. The call answers `invalid` and nothing is sent, as for a body that breaks a rule.

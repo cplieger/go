@@ -71,6 +71,18 @@ func TestRepeatedQueryParameter(t *testing.T) {
 			`{"name":"path","in":"query","required":true,"style":"form","explode":true,
 			  "schema":{"type":"array","items":{"type":"string","maxLength":512,"x-max-bytes":512},"maxItems":8,"minItems":1}}`,
 		},
+		{
+			// An empty list sends nothing, and the binder refuses a required
+			// one that is not there, whatever its Count.
+			"a required list whose Count starts at none", "get", "/api/tags", "tags",
+			`{"name":"tags","in":"query","required":true,"style":"form","explode":true,
+			  "schema":{"type":"array","items":{"type":"string","maxLength":512,"x-max-bytes":512},"maxItems":4,"minItems":1}}`,
+		},
+		{
+			"an optional list whose Count starts at none", "get", "/api/tags", "more",
+			`{"name":"more","in":"query","required":false,"style":"form","explode":true,
+			  "schema":{"type":"array","items":{"type":"string","maxLength":512,"x-max-bytes":512},"maxItems":4,"minItems":0}}`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

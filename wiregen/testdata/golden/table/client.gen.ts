@@ -48,12 +48,8 @@ function unsendable(check: () => unknown): boolean {
   }
 }
 
-function sentList<T>(v: readonly T[] | undefined, required: boolean, check: (e: T) => unknown, path: string): T[] {
-  const list = decodeArray(globalThis.Array.from(asArray(v, path)), (e) => (check(e as T), e as T), path);
-  if (required && list.length === 0) {
-    throw new globalThis.TypeError(`${path}: expected an item`);
-  }
-  return list;
+function sentList<T>(v: readonly T[] | undefined, check: (e: T) => unknown, path: string): T[] {
+  return decodeArray(globalThis.Array.from(asArray(v, path)), (e) => (check(e as T), e as T), path);
 }
 
 function unsafeSegment(v: unknown): boolean {
@@ -422,7 +418,7 @@ export const listsLiveEndpoint = {
     const qry0 = args.kind;
     let qryList0: readonly string[] | undefined;
     if (unsendable(() => {
-      const qryCopy0 = sentList(qry0, true, (e) => checkBytes(reqStr({ kind: e }, "kind"), 1, 32, "$.kind"), "$.kind");
+      const qryCopy0 = sentList(qry0, (e) => checkBytes(reqStr({ kind: e }, "kind"), 1, 32, "$.kind"), "$.kind");
       checkCount(qryCopy0, 1, 64, "$.kind");
       qryList0 = qryCopy0;
     })) {
@@ -474,7 +470,7 @@ export const listsNowEndpoint = {
     const qry0 = args.kind;
     let qryList0: readonly string[] | undefined;
     if (unsendable(() => {
-      const qryCopy0 = sentList(qry0, true, (e) => checkBytes(reqStr({ kind: e }, "kind"), 1, 32, "$.kind"), "$.kind");
+      const qryCopy0 = sentList(qry0, (e) => checkBytes(reqStr({ kind: e }, "kind"), 1, 32, "$.kind"), "$.kind");
       checkCount(qryCopy0, 1, 64, "$.kind");
       qryList0 = qryCopy0;
     })) {
