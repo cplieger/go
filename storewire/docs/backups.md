@@ -99,6 +99,17 @@ While a backup is made or a wish waits, a second one, a backup and a deletion ar
 
 `RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
 
+## At the first start
+
+Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as the code from the server's log.
+
+Give that as `Setup` in the `Config`, an access of its own. Then the adapter has five more calls, `backups.setup.runs`, `.state`, `.folders`, `.move` and `.restore`, under `/backups/setup/`, which do what those without `setup` do. `New` refuses a `Setup` that is `Public`: a backup holds people and what they have made. Your guard has to refuse these calls once the app is set up.
+
+1. The app makes its new, empty store as always, and shows its setup.
+2. The page asks for the code, then "fresh" or "from a backup".
+3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
+4. The app starts again with the data of the backup. If your setup keeps its code in the store, there is a new one in the log now. Say so before the person presses the button.
+
 ## The folder
 
 A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, and `readers` of the state that others than the app can read the backups.
