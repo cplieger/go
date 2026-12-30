@@ -59,7 +59,7 @@ return ports.Run(ctx, &httpserver.Site{
 
 ### When a person changes the settings
 
-Ask `ports.Check(ctx, r, &settings)` with the request of the person who saves, before you store anything. Refuse the save when an entry is wrong (`Hosts`, `OpsHosts`, `Proxies.Positions`) or the person names a certificate from outside that cannot be used (`Files`, whose `Reason` is in the [table below](#a-certificate-from-outside)). Refuse it too when the person would shut themselves out:
+Ask `ports.Check(ctx, &settings)` with the context of the request that saves them, before you store anything. Refuse the save when an entry is wrong (`Hosts`, `OpsHosts`, `Proxies.Positions`) or the person names a certificate from outside that cannot be used (`Files`, whose `Reason` is in the [table below](#a-certificate-from-outside)). Refuse it too when the person would shut themselves out:
 
 - `LosesName`: they came by a name that is no longer in the list.
 - `LosesProxy`: they came through a proxy that would no longer be trusted.
