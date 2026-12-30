@@ -11,7 +11,7 @@ const redacted = "[redacted]"
 
 // Secret holds a plaintext credential. Every printing route renders
 // "[redacted]", masked bytes or an address, or "" for the zero value. The
-// plaintext is never held in clear, so a printer walking any holder's
+// Secret holds no clear text, so a printer walking any holder's
 // fields by reflection (%p of a struct value, go-cmp, go-spew) finds only
 // masked bytes. == does not compile on a Secret: compare with [Secret.Equal]
 // and key an in-memory map on [Secret.Key].

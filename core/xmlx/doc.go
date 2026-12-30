@@ -9,7 +9,7 @@
 // The package has two halves, matching where the cost is paid:
 //
 //   - [Preflight] is a lexical gate over the raw bytes, run before the decoder
-//     sees them. One allocation-free scan rejects a body whose tokens, element
+//     sees them. One scan, without an allocation when it accepts, rejects a body whose tokens, element
 //     count or nesting are already outside the caller's [Limits].
 //   - [Budget] is the decode-time text accounting a schema decoder charges each
 //     retained value against, with a per-value cap and a document-wide cap.

@@ -96,13 +96,16 @@ func (n *namer) field(t reflect.Type, f *reflect.StructField) {
 		return
 	}
 	name, _, _ := strings.Cut(tag, ",")
-	if f.Anonymous && name == "" && indirect(f.Type).Kind() == reflect.Struct {
+	embedded := f.Anonymous && indirect(f.Type).Kind() == reflect.Struct
+	if embedded && name == "" {
 		// encoding/json promotes an untagged embedded struct's fields,
 		// exported or not, into the outer object.
 		n.walk(f.Type)
 		return
 	}
-	if !f.IsExported() {
+	// encoding/json writes an embedded struct with a name too when its type is
+	// unexported.
+	if !f.IsExported() && !embedded {
 		return
 	}
 	if name == "" {

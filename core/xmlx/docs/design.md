@@ -11,7 +11,7 @@ A byte cap on the response body is not a bound on decoding. `encoding/xml` mater
 - Nesting grows the decoder's element stack. The tokenizer pushes one heap-allocated entry per open element. `Unmarshal` carries a fixed internal ceiling on its own recursion, described below. Every child your schema does not model goes through `Decoder.Skip`, which is iterative and has no depth bound. Measured on go1.27.0, a document 349,525 elements deep decodes clean under a schema that models only the root.
 - Concurrency multiplies all three. Each in-flight request holds its own copy of the worst case.
 
-xmlx closes that gap with two tools, one for each place the cost is paid. `Preflight` gates the raw bytes before the decoder sees them. It makes one sequential pass with no allocation and no copies, and it neither modifies nor retains the body. `Budget` accounts for the decoded text your code keeps.
+xmlx closes that gap with two tools, one for each place the cost is paid. `Preflight` gates the raw bytes before the decoder sees them. It makes one sequential pass with no copies, and with no allocation when it accepts, and it neither modifies nor retains the body. `Budget` accounts for the decoded text your code keeps.
 
 ## Two quantities, two bounds
 

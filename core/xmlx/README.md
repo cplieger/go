@@ -10,7 +10,7 @@ A byte cap on the response body does not bound the decode, because `encoding/xml
 
 xmlx is built for Go code that decodes XML it did not write, such as an RSS or Atom feed or a third-party API reply.
 
-- `Preflight` scans the raw bytes once, with no allocation, and refuses an oversized text run or tag, too many attributes, elements or nesting levels, and any XML directive such as a DOCTYPE.
+- `Preflight` scans the raw bytes once, with no allocation for a document it accepts, and refuses an oversized text run or tag, too many attributes, elements or nesting levels, and any XML directive such as a DOCTYPE.
 - A `Budget` caps each decoded value and the document's total decoded text while the value is still being read.
 - Every rejection wraps one sentinel, `ErrLimit`, and names the bound. A `Preflight` rejection also gives the byte offset. No rejection quotes the document.
 - No setting means unbounded: a bound left at zero takes its default, and a negative one is a configuration error.
@@ -75,7 +75,7 @@ fmt.Println(title, guid, budget.Total())
 
 For a value the decoder has already handed you whole, such as an attribute value, call `budget.Charge(a.Value)` before you store it. In custom `UnmarshalXML` methods, give every element's decoder the same `*Budget`, and use `d.Skip()` for children you do not model. A value from `DecodeText` is already charged, so charge each value once. After any error from `DecodeText`, abandon the document. [How xmlx bounds a document](docs/design.md#how-decodetext-differs-from-decodeelement) has the detail.
 
-To add the gate to a working integration, log the `Preflight` error and decode anyway until your bounds are proven, so a mis-sized bound shows up in your logs instead of breaking the feed.
+To add the gate to a working integration, measure your bounds first. Save some real documents, run `Preflight` over them in a test and raise each bound that refuses one. Never decode a document that `Preflight` refused, because the decoder would then run without a gate. A document in another encoding has to become UTF-8 before the scan. Convert it under a byte limit, scan the result and decode it without a `CharsetReader`.
 
 The package examples on pkg.go.dev show the gate, a rejection, a refused directive, the `Budget` loop and a value split across CDATA sections, and `go test` keeps them true.
 

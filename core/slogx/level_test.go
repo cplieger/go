@@ -34,6 +34,9 @@ func TestParseLevel(t *testing.T) {
 		{name: "bare offset without a level name is rejected", raw: "+4", def: slog.LevelInfo, wantLevel: slog.LevelInfo, wantOK: false},
 		{name: "positive offset", raw: "warn+1", def: slog.LevelInfo, wantLevel: slog.LevelWarn + 1, wantOK: true},
 		{name: "negative offset", raw: "error-2", def: slog.LevelInfo, wantLevel: slog.LevelError - 2, wantOK: true},
+		{name: "an offset that overflows upwards is rejected", raw: "warn+9223372036854775807", def: slog.LevelInfo, wantLevel: slog.LevelInfo, wantOK: false},
+		{name: "an offset that overflows downwards is rejected", raw: "debug-9223372036854775808", def: slog.LevelInfo, wantLevel: slog.LevelInfo, wantOK: false},
+		{name: "the highest offset that fits", raw: "debug+9223372036854775807", def: slog.LevelInfo, wantLevel: slog.LevelDebug + 9223372036854775807, wantOK: true},
 		{name: "unparseable falls back and flags", raw: "banana", def: slog.LevelInfo, wantLevel: slog.LevelInfo, wantOK: false},
 		{name: "unparseable honors the default", raw: "loud", def: slog.LevelError, wantLevel: slog.LevelError, wantOK: false},
 	}

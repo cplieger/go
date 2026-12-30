@@ -3,11 +3,12 @@ package urlform
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
 // fixtureCase is one row of testdata/whatwg-fixtures.json: an input plus the
-// expected urlform facts and the browser truth (wpt) printed on failure. The
+// expected urlform facts and the browser's own result (wpt), which both are held to. The
 // rows' source and note keys are provenance for whoever re-derives a row and
 // are not decoded. Expectations are hand-vetted against the WHATWG reading,
 // never regenerated from the implementation.
@@ -58,6 +59,7 @@ func TestClassifyWHATWGFixtures(t *testing.T) {
 	if len(corpus.Cases) == 0 {
 		t.Fatal("fixture corpus is empty")
 	}
+	browser := 0
 	for _, tc := range corpus.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			wantClass, ok := fixtureClasses[tc.Class]
@@ -70,6 +72,19 @@ func TestClassifyWHATWGFixtures(t *testing.T) {
 			}
 			if f.Host != tc.Host {
 				t.Errorf("Host = %q, want %q (wpt: %s)", f.Host, tc.Host, tc.WPT)
+			}
+			// The browser's result is "hostname=" with the host, empty before a remark in
+			// brackets, or "FAIL". Any other text says that it has none for this input.
+			if want, ok := strings.CutPrefix(tc.WPT, "hostname="); ok {
+				browser++
+				if want, _, _ = strings.Cut(want, " "); f.Host != want {
+					t.Errorf("Host = %q, but a browser opens %q", f.Host, want)
+				}
+			} else if strings.HasPrefix(tc.WPT, "FAIL") {
+				browser++
+				if f.IsHTTPLink() {
+					t.Error("IsHTTPLink = true, but a browser refuses the address")
+				}
 			}
 			if f.Scheme != tc.Scheme {
 				t.Errorf("Scheme = %q, want %q", f.Scheme, tc.Scheme)
@@ -90,5 +105,8 @@ func TestClassifyWHATWGFixtures(t *testing.T) {
 				t.Errorf("HostUnrecoverable = %v, want %v", f.HostUnrecoverable, tc.HostUnrecoverable)
 			}
 		})
+	}
+	if browser < 15 {
+		t.Errorf("only %d fixtures name the browser's result", browser)
 	}
 }
