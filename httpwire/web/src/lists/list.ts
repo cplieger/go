@@ -256,7 +256,13 @@ export function runList<T>(list: LiveList<T>, page: Page): Running {
         heed();
       }
     } else if (!a.ok && a.code !== undefined && REFUSED.has(a.status)) {
+      const at = a.headers && versionsOf(a.headers);
       refuse();
+      if (at !== undefined) {
+        versions = at; // it is not there: another version can bring it
+        kinds = [...at.keys()];
+        page.changed();
+      }
     } else {
       if (a.ok && fails === 0) {
         reportError(new Error("liveLists: a read's answer names no list in List-Version"));
