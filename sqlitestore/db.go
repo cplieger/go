@@ -55,6 +55,13 @@ const (
 	longSave    = time.Second
 )
 
+// MemoryPerFile is what SQLite takes for one open file at most, in bytes. It is not Go's
+// memory, so neither GOMEMLIMIT nor a heap profile knows of it: leave it free in a small
+// container. Four readers and the writer took 4 MB each while they walked through a file of
+// 287 MB, sorted it and changed every row, and a backup, a check or a rewrite 4 MB more. An
+// idle file takes almost none.
+const MemoryPerFile = (readerCount + 2) * 4 << 20
+
 // open opens one file. judge is false for a file that is only made whole.
 func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	p := s.path(f.Name)
