@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A settings file of an older version comes in
+
+`settings.import` takes a file that an older version of your app has written. It has two codes more, `settings_file_newer` and `settings_file_too_old`, where all three cases were `settings_file_foreign`.
+
+1. If your page or your program looks for `settings_file_foreign`, give the two new codes words of their own: update the app first, or bring the file into a version in between and take it from there.
+2. If a table has `Give`, let its `Take` read what your version before has given.
+
 ## A table says what its rows look like in a settings file
 
 `settingsapi.Table` has the new field `Give`. Without it a table goes out as before, so there is nothing to do for it. With it, a file from before still has the table's own columns: let `Take` take both, or refuse a row without the fields it needs. `Importer.Import` gives its function a map of the tables in place of their names, as `Settings.Export` of sqlitestore takes them.

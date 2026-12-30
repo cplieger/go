@@ -138,7 +138,7 @@ One of each group is enough. The names are sections and tables of the set. For s
 
 ## A file of settings
 
-The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
+The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. The version of your app that wrote it takes it, and so does every newer one: the file goes through the steps of your tables that came since, as the store itself does in an update. A file of a newer version is refused with `settings_file_newer`, and the person updates the app first. One from before the oldest step you still have is `settings_file_too_old`, and one of another app `settings_file_foreign`.
 
 An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
 
@@ -155,6 +155,6 @@ An import puts the sections of the file in the place of what is there and asks f
 settingsapi.Table{Name: "connections", Give: app.giveConnections, Take: app.takeConnections}
 ```
 
-`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a `string`, an `int`, an `int64`, a `float64`, a `bool`, `nil`, a `[]byte`, or a `[]string` or `[]any` of these. The name of a column that a backup leaves out is refused. Never give what stands in it under another name: a file has no secret. Say in a field of your own that there was one, such as `"secret": true`. A file from before you had `Give` has the table's own columns, so let `Take` refuse a row without the fields it needs.
+`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a `string`, an `int`, an `int64`, a `float64`, a `bool`, `nil`, a `[]byte`, or a `[]string` or `[]any` of these. The name of a column that a backup leaves out is refused. Never give what stands in it under another name: a file has no secret. Say in a field of your own that there was one, such as `"secret": true`. No step reaches these rows, so `Take` also gets those that your version before has given. A file from before you had `Give` has the table's own columns, so let `Take` refuse a row without the fields it needs.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

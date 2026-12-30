@@ -71,6 +71,8 @@ type app struct {
 	serve  func(testing.TB)
 	// lacks is a right that the caller does not have.
 	lacks string
+	// later are steps that a newer version of the app has.
+	later []sqlitestore.Step
 	// saved are the calls of Saved.
 	saved []string
 }
@@ -219,7 +221,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	if err != nil {
 		t.Fatal(err)
 	}
-	notes := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: "create table hosts(name text primary key) strict"}}}
+	notes := sqlitestore.Step{SQL: "create table hosts(name text primary key) strict"}
 	set := settingsapi.Set{
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
 		Read: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "read"},
@@ -274,7 +276,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 		e(&set)
 	}
 	a.config = func() sqlitestore.Config {
-		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), notes}}}}
+		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), {Name: "app", Steps: append([]sqlitestore.Step{notes}, a.later...)}}}}}
 	}
 	if a.set, err = open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
@@ -569,6 +571,56 @@ func TestAFileGoesOutAndComesIn(t *testing.T) {
 		if got.code != tc.code || tc.field != "" && got.fields[tc.field] == "" {
 			t.Errorf("%s: %d %s, want %s at %q", name, got.status, got.body, tc.code, tc.field)
 		}
+	}
+}
+
+// Somebody saves the settings as a file, and brings them in where the app is newer.
+func TestAFileOfAnOlderVersionComesIn(t *testing.T) {
+	a := newApp(t)
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"headers":{},"host":"one.example.org","user":"ada","port":25},"secrets":{"password":"geheim"}}`))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+
+	other := newApp(t)
+	other.later = []sqlitestore.Step{
+		{SQL: "update settings_sections set body = json_set(body, '$.port', 587) where name = 'mail'; update hosts set name = name || '.today'"},
+		{SQL: "create table short(name text primary key check (length(name) < 40)) strict; insert into short select name from hosts"},
+	}
+	other.again(t)
+	got := other.call(t, http.MethodPost, "import", "", file)
+	var said settingsapi.Imported
+	if err := json.Unmarshal([]byte(got.body), &said); err != nil || got.status != http.StatusOK || !slices.Equal(said.Sections, []string{"mail"}) || !slices.Equal(said.SecretsMissing, []string{"mail.password"}) {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	if v := view[mail](t, other.call(t, http.MethodGet, "mail", "", "")); v.Value.Host != "one.example.org" || v.Value.Port != 587 {
+		t.Errorf("the section is %+v, want its port as the newer version has it", v.Value)
+	}
+	db, err := other.set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return tx.QueryRowContext(ctx, "select count(*) from hosts where name = 'one.example.org.today'").Scan(&rows)
+	}); err != nil || rows != 1 {
+		t.Errorf("the table has %d rows as the newer version has them, %v", rows, err)
+	}
+
+	for name, tc := range map[string]struct{ from, to string }{
+		"a row that the table never took":       {`"name": "one.example.org"`, `"name": null`},
+		"a row that breaks a rule of the newer": {`"name": "one.example.org"`, `"name": "` + strings.Repeat("a", 50) + `"`},
+		"a column that never was":               {`"name": "one.example.org"`, `"nobody": "one.example.org"`},
+	} {
+		if !strings.Contains(file, tc.from) {
+			t.Fatalf("%s: the file has no %s: %s", name, tc.from, file)
+		}
+		if got := other.call(t, http.MethodPost, "import", "", strings.Replace(file, tc.from, tc.to, 1)); got.code != settingsapi.CodeOtherFile {
+			t.Errorf("%s: %d %s, want %s", name, got.status, got.body, settingsapi.CodeOtherFile)
+		}
+	}
+	newer := other.call(t, http.MethodGet, "export", "", "").body
+	if got := a.call(t, http.MethodPost, "import", "", newer); got.code != settingsapi.CodeNewerFile {
+		t.Errorf("a file of a newer version: %d %s", got.status, got.body)
 	}
 }
 

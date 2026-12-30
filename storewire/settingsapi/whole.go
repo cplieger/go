@@ -111,7 +111,7 @@ const history = 1000
 func (s *Set) whole() part {
 	row, path := s.Name+".", "/"+s.Name+"/"
 	owners := []*httpwire.Owner{Owner(), storewire.Owner()}
-	inFile := both([]errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, settings.FieldOpenSecret}, s.Codes)
+	inFile := both([]errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, CodeNewerFile, CodeOldFile, settings.FieldOpenSecret}, s.Codes)
 	fromApp := both(owners, s.Owners)
 	for _, p := range s.sections {
 		inFile, fromApp = both(inFile, p.codes), both(fromApp, p.owners)
@@ -329,9 +329,13 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err e
 // bringIn saves the file b. The app does not go by it before land.
 func (s *Set) bringIn(ctx context.Context, b []byte) (Imported, error) {
 	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
+	b, err := s.ofToday(ctx, b)
+	if err != nil {
+		return out, err
+	}
 	var rep settings.Report
 	mine := s.without(ctx, s.maySave) // May is the app's, and can read the store
-	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	err = s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		rep, err = s.takeFile(ctx, tx, mine, b)
 		return err
 	})
@@ -349,6 +353,24 @@ func (s *Set) bringIn(ctx context.Context, b []byte) (Imported, error) {
 		out.Unknown[name] = Count(n)
 	}
 	return out, nil
+}
+
+// ofToday is the file b as this version of the app writes it.
+func (s *Set) ofToday(ctx context.Context, b []byte) ([]byte, error) {
+	db, err := s.File()
+	if err != nil {
+		return nil, err
+	}
+	b, err = s.Settings.Update(ctx, db, b, s.gives())
+	switch {
+	case !errors.Is(err, settings.ErrOtherForm):
+		return b, err
+	case errors.Is(err, sqlitestore.ErrNewer):
+		return nil, &httpwire.Error{Code: CodeNewerFile, Message: "a newer version of this app has written the file"}
+	case errors.Is(err, sqlitestore.ErrEdited):
+		return nil, &httpwire.Error{Code: CodeOldFile, Message: "the version of this app that has written the file is too old for this one"}
+	}
+	return nil, err
 }
 
 // takeFile brings the file b in, and holds each section it takes to its Rule.

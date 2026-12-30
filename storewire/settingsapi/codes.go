@@ -10,8 +10,13 @@ import (
 
 // The codes of these calls, beside httpwire's own and those of the store.
 const (
-	// CodeOtherFile: the file is from another app or another version of it.
+	// CodeOtherFile: the file is from another app, or is no file of settings.
 	CodeOtherFile errcode.Code = "settings_file_foreign"
+	// CodeNewerFile: a newer version of the app has written the file.
+	CodeNewerFile errcode.Code = "settings_file_newer"
+	// CodeOldFile: the version that has written the file is one whose steps this
+	// one no longer has.
+	CodeOldFile errcode.Code = "settings_file_too_old"
 	// CodeRightMissing: a file of settings holds something for which the caller
 	// lacks a right.
 	CodeRightMissing errcode.Code = "right_missing"
@@ -22,7 +27,15 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 	return map[errcode.Code]httpwire.Spec{
 		CodeOtherFile: {
 			Status: http.StatusUnprocessableEntity, NoEffect: true,
-			Remediation: "Choose a file of settings that this app has written in the version it has now.",
+			Remediation: "Choose a file of settings that this app has written.",
+		},
+		CodeNewerFile: {
+			Status: http.StatusUnprocessableEntity, NoEffect: true,
+			Remediation: "Update this app to the version that has written the file, or to a newer one. Then bring the file in.",
+		},
+		CodeOldFile: {
+			Status: http.StatusUnprocessableEntity, NoEffect: true,
+			Remediation: "Bring the file into a version of the app between the two, and take it away from there as a new file.",
 		},
 		CodeRightMissing: {
 			Status: http.StatusForbidden, NoEffect: true,
