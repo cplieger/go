@@ -1,0 +1,282 @@
+// Package lognames is a test over every log line of a program: its message is a name, and the
+// sentence for a person stands in the field detail.
+//
+//	func TestLogNames(t *testing.T) { lognames.Check(t, "../..") }
+//
+// A line reads store.export.failed error="..." detail="...". The name never changes with the
+// case, so an alert and a search can rely on it.
+package lognames
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// name is <area>.<object>.<event>, lower case, with at least one dot.
+var name = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+
+// at is where the message stands among the arguments of slog's calls.
+var at = map[string]int{
+	"Debug": 0, "Info": 0, "Warn": 0, "Error": 0,
+	"DebugContext": 1, "InfoContext": 1, "WarnContext": 1, "ErrorContext": 1,
+	"Log": 2, "LogAttrs": 2,
+}
+
+// Check reads the Go source below dir, but for tests and testdata, and reports each log line
+// whose message is no name, or whose detail is the text of an error.
+//
+// It knows a log line by its call: Info and its like with a constant as the message, or with a
+// parameter, whose callers it then looks at in the same package. A message that is put together
+// while the program runs is reported too: what changes belongs into a field.
+func Check(t testing.TB, dir string) {
+	t.Helper()
+	found, lines, err := look(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range found {
+		t.Error(f)
+	}
+	if lines == 0 {
+		t.Errorf("lognames: no log line below %s, so nothing was checked", dir)
+	}
+}
+
+// look is Check without a test: what is wrong, and how many lines it saw.
+func look(dir string) (found []string, lines int, err error) {
+	folders := map[string]*folder{}
+	fset := token.NewFileSet()
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && path != dir && (d.Name() == "testdata" || d.Name() == "vendor" || d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")):
+			return filepath.SkipDir
+		case d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go"):
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return fmt.Errorf("lognames: %w", err)
+		}
+		p := folders[filepath.Dir(path)]
+		if p == nil {
+			p = &folder{fset: fset, constants: map[string]string{}, passes: map[passed]bool{}}
+			folders[filepath.Dir(path)] = p
+		}
+		p.files = append(p.files, f)
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, p := range folders {
+		p.check()
+		found, lines = append(found, p.found...), lines+p.lines
+	}
+	slices.Sort(found)
+	return slices.Compact(found), lines, nil
+}
+
+// folder is one package.
+type folder struct {
+	fset      *token.FileSet
+	constants map[string]string
+	// passes are the parameters that a function hands on as the message of a line.
+	passes map[passed]bool
+	found  []string
+	files  []*ast.File
+	lines  int
+}
+
+type passed struct {
+	function string
+	at       int
+}
+
+func (p *folder) check() {
+	for _, f := range p.files {
+		for _, d := range f.Decls {
+			p.collect(d)
+		}
+	}
+	p.each(func(in *ast.FuncDecl, call *ast.CallExpr, called string) {
+		i, logs := at[called]
+		if _, method := call.Fun.(*ast.SelectorExpr); !logs || !method || len(call.Args) <= i || !p.isLine(in, call.Args[i]) {
+			return
+		}
+		p.lines++
+		p.message(in, call.Args[i])
+		p.detail(call)
+	})
+	p.follow()
+}
+
+// follow looks at the callers of a function that hands a parameter on: each is a log call of
+// its own, and can hand on a parameter itself.
+func (p *folder) follow() {
+	for done := map[passed]bool{}; len(done) < len(p.passes); {
+		for one := range p.passes {
+			if done[one] {
+				continue
+			}
+			done[one] = true
+			p.each(func(in *ast.FuncDecl, call *ast.CallExpr, called string) {
+				if called == one.function && len(call.Args) > one.at {
+					p.message(in, call.Args[one.at])
+					p.detail(call)
+				}
+			})
+		}
+	}
+}
+
+// collect keeps the constant strings of a declaration.
+func (p *folder) collect(d ast.Decl) {
+	g, ok := d.(*ast.GenDecl)
+	if !ok || g.Tok != token.CONST {
+		return
+	}
+	for _, s := range g.Specs {
+		v, ok := s.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for i, n := range v.Names {
+			if i < len(v.Values) {
+				if text, ok := literal(v.Values[i]); ok {
+					p.constants[n.Name] = text
+				}
+			}
+		}
+	}
+}
+
+// each calls do for every call of the package, with the function it stands in.
+func (p *folder) each(do func(in *ast.FuncDecl, call *ast.CallExpr, called string)) {
+	for _, f := range p.files {
+		for _, d := range f.Decls {
+			in, _ := d.(*ast.FuncDecl)
+			ast.Inspect(d, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok {
+					switch fun := call.Fun.(type) {
+					case *ast.Ident:
+						do(in, call, fun.Name)
+					case *ast.SelectorExpr:
+						do(in, call, fun.Sel.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+}
+
+// isLine tells a log line from another method called Error or Log by its message.
+func (p *folder) isLine(in *ast.FuncDecl, message ast.Expr) bool {
+	if _, ok := p.text(message); ok {
+		return true
+	}
+	if _, ok := parameter(in, message); ok {
+		return true
+	}
+	switch x := message.(type) {
+	case *ast.BinaryExpr:
+		return x.Op == token.ADD && (p.isLine(in, x.X) || p.isLine(in, x.Y))
+	case *ast.CallExpr:
+		s, ok := x.Fun.(*ast.SelectorExpr)
+		return ok && strings.HasPrefix(s.Sel.Name, "Sprint")
+	}
+	return false
+}
+
+func (p *folder) message(in *ast.FuncDecl, e ast.Expr) {
+	if text, ok := p.text(e); ok {
+		if !name.MatchString(text) {
+			p.say(e, "the message %q is no name like store.export.failed; what it says belongs into the field detail", text)
+		}
+		return
+	}
+	if i, ok := parameter(in, e); ok {
+		p.passes[passed{in.Name.Name, i}] = true
+		return
+	}
+	p.say(e, "the message is put together while the program runs; what changes belongs into a field")
+}
+
+// detail refuses the text of an error as the sentence for a person.
+func (p *folder) detail(call *ast.CallExpr) {
+	for i, a := range call.Args {
+		key, ok := literal(a)
+		if !ok || key != "detail" || i+1 >= len(call.Args) {
+			continue
+		}
+		ast.Inspect(call.Args[i+1], func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.Ident:
+				if x.Name == "err" {
+					p.say(x, "detail is the text of an error, which belongs into the field error")
+				}
+			case *ast.SelectorExpr:
+				if x.Sel.Name == "Error" {
+					p.say(x, "detail is the text of an error, which belongs into the field error")
+				}
+			}
+			return true
+		})
+	}
+}
+
+// text is a constant string.
+func (p *folder) text(e ast.Expr) (string, bool) {
+	if text, ok := literal(e); ok {
+		return text, true
+	}
+	if id, ok := e.(*ast.Ident); ok {
+		text, ok := p.constants[id.Name]
+		return text, ok
+	}
+	return "", false
+}
+
+func literal(e ast.Expr) (string, bool) {
+	if b, ok := e.(*ast.BasicLit); ok && b.Kind == token.STRING {
+		text, err := strconv.Unquote(b.Value)
+		return text, err == nil
+	}
+	return "", false
+}
+
+// parameter is the place of e among the parameters of in, when it is one of type string.
+func parameter(in *ast.FuncDecl, e ast.Expr) (int, bool) {
+	id, ok := e.(*ast.Ident)
+	if !ok || in == nil {
+		return 0, false
+	}
+	i := 0
+	for _, field := range in.Type.Params.List {
+		for _, n := range field.Names {
+			if t, ok := field.Type.(*ast.Ident); ok && t.Name == "string" && n.Name == id.Name {
+				return i, true
+			}
+			i++
+		}
+		if len(field.Names) == 0 {
+			i++
+		}
+	}
+	return 0, false
+}
+
+func (p *folder) say(at ast.Node, format string, args ...any) {
+	p.found = append(p.found, p.fset.Position(at.Pos()).String()+": "+fmt.Sprintf(format, args...))
+}
