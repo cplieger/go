@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## A stop before the ops port is served is logged at Info
+
+The line `httpserver: the ops listener closed before it was served; the run context has ended` was a warning. A requested stop is no fault, so it is at Info now.
+
+1. If an alert or a log query waits for that line at Warn, take the line at Info.
+
 ## A WebSocket has to prove where it comes from
 
 `CrossOrigin`, and with it the gates, look at a request that opens a WebSocket as at a write. A page on another site could open one to your app, the browser sent the cookie along, and the page could read what came back. So a WebSocket that names its page in `Origin` is checked without a cookie too, and by a gate whose `CredentialNames` are empty.
@@ -366,7 +372,7 @@ A panic diagnostic no longer carries the panic value, and its stack no longer ca
 1. Rewrite any log alert, dashboard or test that reads the `panic` field. Read `panic_type` for the type and correlate on `request_id`.
 2. Take the panic value from a `WithPanicHook` callback, which still receives it and the raw `debug.Stack()` unchanged. What a hook writes is the hook's own to redact.
 
-`RunWithOps` returns nil, not an error wrapping the cancellation, when the context you pass it ends after `ListenOps` returned and before serving started. It logs a Warn line naming the setting and the reason instead. One edit:
+`RunWithOps` returns nil, not an error wrapping the cancellation, when the context you pass it ends after `ListenOps` returned and before serving started. It logs a line naming the setting and the reason instead. One edit:
 
 1. Drop any `CausedByCancellation` or `errors.Is` arm on that result, since a nil error answers false to both. Only while the `RunWithOps` context is still live and the `ListenOps` context alone ended does it return an error, `httpserver: OPS_LISTEN_ADDR closed before serving: its context was cancelled` or another reason, and `CausedByCancellation` reads that one when given the `ListenOps` context.
 

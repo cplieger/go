@@ -357,16 +357,22 @@ func TestSecurityHeaders_optionsOverride(t *testing.T) {
 		httpserver.WithReferrerPolicy("no-referrer"),
 		httpserver.WithPermissionsPolicy("geolocation=(), camera=()"),
 		httpserver.WithCOOP("same-origin"),
+		httpserver.WithCOEP("require-corp"),
+		httpserver.WithCORP("same-site"),
+		httpserver.WithCSPReportOnly("script-src 'none'"),
 	)(okHandler())
 	rr := serve(h, http.MethodGet, "/", nil)
 
 	want := map[string]string{
-		"X-Content-Type-Options":     "nosniff", // set by default (a handler could still override it)
-		"Content-Security-Policy":    "default-src 'self'",
-		"X-Frame-Options":            "SAMEORIGIN",
-		"Referrer-Policy":            "no-referrer",
-		"Permissions-Policy":         "geolocation=(), camera=()",
-		"Cross-Origin-Opener-Policy": "same-origin",
+		"X-Content-Type-Options":              "nosniff", // set by default (a handler could still override it)
+		"Content-Security-Policy":             "default-src 'self'",
+		"X-Frame-Options":                     "SAMEORIGIN",
+		"Referrer-Policy":                     "no-referrer",
+		"Permissions-Policy":                  "geolocation=(), camera=()",
+		"Cross-Origin-Opener-Policy":          "same-origin",
+		"Cross-Origin-Embedder-Policy":        "require-corp",
+		"Cross-Origin-Resource-Policy":        "same-site",
+		"Content-Security-Policy-Report-Only": "script-src 'none'",
 	}
 	for k, v := range want {
 		if got := rr.Header().Get(k); got != v {
@@ -402,6 +408,9 @@ func everySecurityOption() []httpserver.SecurityOption {
 		httpserver.WithReferrerPolicy("no-referrer"),
 		httpserver.WithPermissionsPolicy("camera=()"),
 		httpserver.WithCOOP("same-origin"),
+		httpserver.WithCOEP("require-corp"),
+		httpserver.WithCORP("same-site"),
+		httpserver.WithCSPReportOnly("script-src 'none'"),
 	}
 }
 
