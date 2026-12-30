@@ -228,7 +228,6 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		httpwire.WithGuard(fixtureGuard{f.catalog}),
 		httpwire.WithCursorOwner(fixtureOwner),
 		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
-		httpwire.WithFeed(fixtureFeed{}),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store}),
 	)
 	if err != nil {
@@ -301,8 +300,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
 		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
 		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pqueue, pfile, paway, pitem, plist},
-		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
-		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},
+		Lists:     session,
 	}
 }
 
@@ -515,10 +513,6 @@ func hintOf(account string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
-type fixtureFeed struct{}
-
-func (fixtureFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
-
 // request builds a request, with a Principal header unless p is "".
 func request(t testing.TB, method, target, p string) *http.Request {
 	t.Helper()
@@ -635,3 +629,9 @@ func TestFixturePagesBothWays(t *testing.T) {
 		t.Errorf("the prev_cursor answered %+v, want the first page %+v", back, first)
 	}
 }
+
+func (fixtureGuard) MayRead(_ context.Context, _ httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	return slices.Repeat([]bool{true}, len(reads)), nil
+}
+
+func (fixtureGuard) PersonOf(p httpwire.Principal) string { return p.Credential() }

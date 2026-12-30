@@ -3,6 +3,8 @@ package httpwire_test
 import (
 	"context"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -46,7 +48,7 @@ func TestEveryAnswerCarriesWireVersionAndRequestID(t *testing.T) {
 					t.Errorf("envelope request_id %q, header %q", env.RequestID, ids[0])
 				}
 			}
-			for _, h := range []string{"X-Wire-Version", "X-Feed-Position"} {
+			for _, h := range []string{"X-Wire-Version", "X-List-Version", "Feed-Position"} {
 				if v := rec.Header().Values(h); v != nil {
 					t.Errorf("answer carries %s: %q", h, v)
 				}
@@ -159,66 +161,61 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 	})
 }
 
-// orderFeed records, beside the handlers' runs, when its position is read
-// and the kinds it was asked for.
-type orderFeed struct {
-	ran   *[]string
-	kinds *[]string
-}
-
-func (f orderFeed) Position(_ *http.Request, kinds []string) string {
-	*f.ran = append(*f.ran, "position")
-	*f.kinds = kinds
-	return `store=4;epoch="b"`
-}
-
-func newFeedCase(t *testing.T) (*orderCase, *[]string) {
-	t.Helper()
-	o := newOrderCase(t)
-	var kinds []string
-	o.opts["feed"] = httpwire.WithFeed(orderFeed{ran: &o.handled, kinds: &kinds})
-	o.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
-		return job{}, errJobMissing
-	})
-	return o, &kinds
-}
-
-func TestFeedPositionSeedsAFeedRowsSuccess(t *testing.T) {
-	t.Run("a feed row's 2xx, read before its handler", func(t *testing.T) {
-		o, kinds := newFeedCase(t)
-		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", ""))
-		if got := rec.Header().Values("Feed-Position"); rec.Code != http.StatusOK || len(got) != 1 || got[0] != `store=4;epoch="b"` {
-			t.Errorf("answer %d Feed-Position %q", rec.Code, got)
-		}
-		if strings.Join(o.handled, ",") != "position,jobs.list" {
-			t.Errorf("ran %v, want the position read before the handler", o.handled)
-		}
-		if strings.Join(*kinds, ",") != "jobs,status" {
-			t.Errorf("kinds %v, want the row's Changes", *kinds)
+// A read says at which version its lists were before its handler ran, so a
+// change that comes while it runs is another version.
+func TestListVersionOfARead(t *testing.T) {
+	build := func(t *testing.T) *httpwire.API {
+		c := newCase(t)
+		var api *httpwire.API
+		c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobsQuery, noB, noH]) (httpwire.List[job], error) {
+			api.Moved("jobs")
+			return httpwire.List[job]{}, nil
+		})
+		c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+			return job{}, errJobMissing
+		})
+		api = c.mustBuild(t)
+		return api
+	}
+	form := regexp.MustCompile(`^jobs="([0-9A-Z]{12})\.(\d+)", status="([0-9A-Z]{12})\.0"$`)
+	t.Run("a 2xx", func(t *testing.T) {
+		api := build(t)
+		for n := range 3 {
+			rec := answer(api, request(http.MethodGet, "/api/jobs", ""))
+			got := form.FindStringSubmatch(rec.Header().Get("List-Version"))
+			if rec.Code != http.StatusOK || got == nil || got[2] != strconv.Itoa(n) || got[1] != got[3] {
+				t.Errorf("answer %d says List-Version %q, want jobs at %d, before its handler ran", rec.Code, rec.Header().Get("List-Version"), n)
+			}
 		}
 	})
-	t.Run("a HEAD of a feed row", func(t *testing.T) {
-		o, _ := newFeedCase(t)
-		if rec := answer(o.mustBuild(t), request(http.MethodHead, "/api/jobs", "")); rec.Header().Get("Feed-Position") == "" {
-			t.Errorf("answer %d with no Feed-Position", rec.Code)
+	t.Run("another process is at another version", func(t *testing.T) {
+		at := func() string {
+			return answer(build(t), request(http.MethodGet, "/api/jobs", "")).Header().Get("List-Version")
+		}
+		if a, b := at(), at(); a == b {
+			t.Errorf("two processes say the same version %q", a)
+		}
+	})
+	t.Run("a HEAD", func(t *testing.T) {
+		if rec := answer(build(t), request(http.MethodHead, "/api/jobs", "")); rec.Header().Get("List-Version") == "" {
+			t.Errorf("answer %d with no List-Version", rec.Code)
 		}
 	})
 	for name, tc := range map[string]struct {
 		method, path string
 		header       []string
 	}{
-		"a feed row's query refusal":     {http.MethodGet, "/api/jobs?state=" + strings.Repeat("a", 17), nil},
-		"a feed row's guard refusal":     {http.MethodGet, "/api/jobs", []string{"Refuse", "yes"}},
-		"a feed row's handler error":     {http.MethodGet, "/api/jobs/missing", nil},
-		"a feed row's path refusal":      {http.MethodGet, "/api/jobs/" + strings.Repeat("a", 65), nil},
-		"another method on a feed route": {http.MethodDelete, "/api/jobs", nil},
-		"a row with no Changes":          {http.MethodGet, "/api/events/wait", nil},
+		"a query refusal":       {http.MethodGet, "/api/jobs?state=" + strings.Repeat("a", 17), nil},
+		"a guard refusal":       {http.MethodGet, "/api/jobs", []string{"Refuse", "yes"}},
+		"a handler error":       {http.MethodGet, "/api/jobs/missing", nil},
+		"a path refusal":        {http.MethodGet, "/api/jobs/" + strings.Repeat("a", 65), nil},
+		"another method":        {http.MethodDelete, "/api/jobs", nil},
+		"a row with no Changes": {http.MethodGet, "/api/events/wait", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			o, _ := newFeedCase(t)
-			rec := answer(o.mustBuild(t), request(tc.method, tc.path, "", tc.header...))
-			if v := rec.Header().Values("Feed-Position"); v != nil {
-				t.Errorf("answer %d carries Feed-Position %q", rec.Code, v)
+			rec := answer(build(t), request(tc.method, tc.path, "", tc.header...))
+			if v := rec.Header().Values("List-Version"); v != nil {
+				t.Errorf("answer %d carries List-Version %q", rec.Code, v)
 			}
 		})
 	}

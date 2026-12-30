@@ -8,7 +8,7 @@ import (
 )
 
 // Endpoint is one route of an app's JSON API. The binder, the guard, the
-// client generator and the change feed all read it; none adds a field of its
+// client generator and the live lists all read it; none adds a field of its
 // own beside it.
 type Endpoint struct {
 	Params, Query, Request, Response reflect.Type // nil is none
@@ -74,7 +74,10 @@ type Endpoint struct {
 	// table's, unless its first *Error is a refusal the binder issued for
 	// this request or has a code of the row's union.
 	Owners []*Owner
-	// Changes names the feed kinds this read serves; empty on a write.
+	// Changes names the lists this read's rows depend on, each a kind given to
+	// API.Moved, the rights to single rows included. Every 2xx says at which
+	// version they are (List-Version), so the handler reads its rows after it
+	// began. Empty on a write.
 	Changes []string
 	// Events are a Stream row's events.
 	Events []Event
@@ -128,11 +131,9 @@ type Endpoint struct {
 	// Account-Expect even signed out, unless its adapter admits it, and a
 	// HEAD to it answers method_not_allowed.
 	SetsCredential bool
-	// Feed marks the one Stream row serving the table's change feed, on a
-	// table with Sources.
-	Feed bool
-	// Personal marks a read whose rows differ per principal within one shape;
-	// it names a kind only in a OnePerson table.
+	// Personal marks a read whose rows differ per principal within one shape.
+	// The lists it names are each one person's (API.Moved), but in a OnePerson
+	// table.
 	Personal bool
 	// Held marks a JSON row that holds the request open, run under the
 	// app's WithHold.
@@ -163,8 +164,8 @@ type Event struct {
 	Data reflect.Type
 	// Name is the SSE event name, in the code grammar.
 	Name string
-	// Readers, on an app event the feed publishes, says who receives it;
-	// zero on the feed's own events.
+	// Readers says who receives an app's event; zero is everybody the row
+	// admits.
 	Readers Access
 }
 
@@ -235,7 +236,7 @@ const (
 	Socket
 )
 
-// Table is an app's API: its rows, owners and feed kinds.
+// Table is an app's API: its rows, owners and live lists.
 type Table struct {
 	Catalog *Catalog
 	// derivedAs is the table Derive returned, so a copy of it reads as
@@ -256,18 +257,19 @@ type Table struct {
 	// answers only when its code is in that row's union, and adds no code to
 	// any union.
 	Owners []*Owner
-	// Adapters are the adapters whose rows, owners, codes and feed parts
+	// Adapters are the adapters whose rows, owners, codes and events
 	// Derive folds into the table; the Guard stays the table's, but for the
 	// rows of an adapter listed with Admits.
 	Adapters []AdapterUse
-	// Sources are the change feed's sources.
-	Sources []FeedSource
-	// Kinds are every change kind with its source; empty with no feed.
-	Kinds []FeedKind
 	// Schemes are the ways the table's listener authenticates a request.
 	Schemes []Scheme
 	// GuardHeaders are the request headers only the guard reads.
 	GuardHeaders []GuardHeader
+	// Lists says who may be told that a list has changed: set exactly when a read
+	// names Changes. Derive then makes the rows lists.live, a Stream, and
+	// lists.now. Which lists somebody hears of, the reads that name them decide
+	// (ListGuard).
+	Lists Access
 	// Version is the API's version; zero is 1.0. docs/api-version.md says
 	// which change raises which number.
 	Version APIVersion
@@ -277,8 +279,8 @@ type Table struct {
 	// answer: 10 minutes when zero, else 1 minute to 7 days. Derive copies
 	// it onto each such row, so the document publishes every row's window.
 	Window time.Duration
-	// OnePerson says only one person can sign in, so a Personal read may
-	// name kinds.
+	// OnePerson says only one person can sign in, so the lists of a Personal
+	// read are everybody's.
 	OnePerson bool
 	// ClientVersion says the clients the app ships send their version in
 	// Client-Version (HeaderClientVersion), which the client version floor
@@ -339,22 +341,6 @@ const (
 	// nothing of the client.
 	SchemeAmbient
 )
-
-// FeedSource is one source of the change feed: a store with its own epoch
-// and revisions, or an in-memory set of parts.
-type FeedSource struct {
-	// Name is ^[a-z][a-z0-9_]{0,31}$, a key of the Feed-Position dictionary.
-	Name string
-	// Log says a store log is behind it, so a reader can catch up.
-	Log bool
-}
-
-// FeedKind is one change kind and the source it belongs to.
-type FeedKind struct {
-	// Name is in the code grammar, at most 32 bytes, unique across sources.
-	Name   string
-	Source string
-}
 
 // PersonOnlyDescription is the reach of every person-only action, one
 // sentence a generated document writes beside each.

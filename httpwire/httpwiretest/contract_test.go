@@ -443,8 +443,9 @@ func TestSameShapeWithNoGuard(t *testing.T) {
 	tb := f.table(false)
 	tb.Endpoints = slices.DeleteFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return !slices.Contains(probeRows, ep.Name) })
 	tb.Endpoints[0].Changes = []string{"jobs"}
-	tb.Schemes = nil
-	api, err := httpwire.New(described(tb), scripted(tb, probeRows...), httpwire.WithSchema(tableDoc(t, tb)), httpwire.WithFeed(fixtureFeed{}))
+	tb.Schemes, tb.Lists = nil, httpwire.Access{Class: httpwire.Public}
+	api, err := httpwire.New(described(tb), scripted(tb, probeRows...), httpwire.WithSchema(tableDoc(t, tb)),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
