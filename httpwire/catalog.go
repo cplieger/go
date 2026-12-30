@@ -469,11 +469,11 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	takeOver(h)
 	env, status := c.envelope(r, ep, e)
 	if m.unchallenged(status) {
-		logError(r, "httpwire.refusal.unauthorized_late", "detail", "A 401 was written after the caller had been admitted, so it was not sent: only Admit of a guard answers a 401.", "code", env.Code)
+		logError(r, "httpwire.refusal.unauthorized_late", "detail", "A 401 was answered after the caller had been admitted, so it was not sent: only Admit of a guard answers a 401.", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
 	if m.mayHaveRun(c, env.Code, issued && env.Code == e.Code) {
-		logError(r, "httpwire.handler.code_reserved", "detail", "The handler refused with a code that is answered only before a handler runs, so the answer became internal_error: use a code of your own, or list this one in the Codes of the row if it is a code of your guard, invalid_body, bad_query or bad_header.", "code", env.Code)
+		logError(r, "httpwire.handler.code_reserved", "detail", "The handler refused with a code that is answered only before a handler runs, so the answer became internal_error: refuse with a code of your own that the Codes of the row list.", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
 	env.RequestID = requestID(row, h)
@@ -568,7 +568,7 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 // field's code may come from.
 func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelope, status int) {
 	if e == nil {
-		logError(r, "httpwire.refusal.nil", "detail", "A nil *httpwire.Error was written as a refusal, so it was not sent.")
+		logError(r, "httpwire.refusal.nil", "detail", "A nil *httpwire.Error was given as a refusal, so it was not sent.")
 		e = &Error{Code: CodeInternalError}
 	}
 	spec, ok := c.Lookup(e.Code)
@@ -579,7 +579,7 @@ func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelop
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
-		logError(r, "httpwire.refusal.detail_invalid", "detail", "The Detail of a refusal is not of the type its code declares, or breaks a limit, so the refusal was not sent.", "code", e.Code, "problem", problem)
+		logError(r, "httpwire.refusal.detail_invalid", "detail", "The Detail of a refusal cannot be written, is not what its code declares or breaks a limit, so the refusal was not sent: problem gives the cause.", "code", e.Code, "problem", problem)
 		spec, _ = c.Lookup(CodeInternalError)
 		e = &Error{Code: CodeInternalError}
 	}

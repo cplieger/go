@@ -159,7 +159,7 @@ func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
 			ctx, log := w.log()
-			log.ErrorContext(ctx, "httpwire.handler.switch_dropped", "detail", "The handler wrote the status 101, which was not sent: only the function of a Socket row changes the protocol, on the connection it takes.")
+			log.ErrorContext(ctx, "httpwire.handler.switch_dropped", "detail", "The handler tried to write the status 101, which was not sent: only the function of a Socket row changes the protocol, on the connection it takes.")
 		}
 		return
 	}
@@ -170,7 +170,7 @@ func (w *wireWriter) WriteHeader(code int) {
 		w.replace(overCap(w.body.limit))
 	// Before route no row answers, and replace's own answer is never late.
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
-		w.a.failRow(w, "httpwire.refusal.late", "detail", "The handler wrote a refusal that is not the whole answer, since the answer had begun, has another status or holds a second refusal: write one refusal and nothing else.")
+		w.a.failRow(w, "httpwire.refusal.late", "detail", "The handler tried to write a refusal that is not the whole answer, since the answer had begun, has another status or holds a second refusal: write one refusal and nothing else.")
 	case w.status != 0:
 	default:
 		w.refusal, w.answered, w.code = f.owed, f.token, f.code

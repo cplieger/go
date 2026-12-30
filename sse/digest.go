@@ -204,7 +204,7 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 		return
 	}
 	if epoch := h.Position(grant).Epoch; req.Epoch != epoch {
-		h.log().Debug("sse.digest.epoch_mismatched", "detail", "The digest request is of another epoch, so the client was told to fetch everything again.", "epoch", epoch)
+		h.log().Debug("sse.digest.epoch_mismatched", "detail", "The digest request is of another epoch, so the answer tells the client to fetch everything again.", "epoch", epoch)
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
@@ -214,13 +214,13 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 	}
 	states, err := resolve(r.Context(), held)
 	if err != nil {
-		h.log().Warn("sse.digest.resolver_failed", "detail", "The Resolver returned an error, so the client was told to fetch everything again.", "subjects", len(held))
+		h.log().Warn("sse.digest.resolver_failed", "detail", "The Resolver returned an error, so the answer tells the client to fetch everything again.", "subjects", len(held))
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
 	changed, removed, mismatch := matchByKey(held, states)
 	if mismatch != "" {
-		h.log().Error("sse.digest.resolver_mismatched", "detail", "The Resolver did not answer exactly the subjects of the request, each once and with a known status, so the client was told to fetch everything again.",
+		h.log().Error("sse.digest.resolver_mismatched", "detail", "The Resolver did not answer exactly the subjects of the request, each once and with a known status, so the answer tells the client to fetch everything again.",
 			"class", mismatch, "request_subjects", len(held), "resolver_states", len(states))
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return

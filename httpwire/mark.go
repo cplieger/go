@@ -403,7 +403,7 @@ func marked(h http.Header) bool { return len(field.Values(h, refusalMark)) > 0 }
 func (f *owedRefusal) hand() {
 	defer func() {
 		if v := recover(); v != nil {
-			f.api.log().ErrorContext(f.r.Context(), "httpwire.auditor.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The RefusalAuditor of the guard panicked, so this refusal may be missing from its record, while the refusal itself is still sent.", attrRow, f.row)...)
+			f.api.log().ErrorContext(f.r.Context(), "httpwire.auditor.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The RefusalAuditor of the guard panicked, so this refusal may be missing from its record, while the answer is not affected.", attrRow, f.row)...)
 		}
 	}()
 	f.auditor.Refused(f.r, f.row, f.e)

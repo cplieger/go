@@ -319,7 +319,7 @@ func (f *Findings) WarnCount(code errcode.Code, n int) {
 
 func (f *Findings) warn(w CheckedWarning) {
 	if f.ep != nil && !slices.Contains(f.ep.Warns, w.Code) {
-		f.mistake("httpwire.rule.warning_undeclared", "it warns with a code outside the row's Warns", string(w.Code), "detail", "A rule warns with a code that the row does not list, so the rule answers an error in place of its findings: warn with one of the Warns of the row.", "code_bytes", len(w.Code))
+		f.mistake("httpwire.rule.warning_undeclared", "it warns with a code outside the row's Warns", string(w.Code), "detail", "A rule warns with a code that the Warns of the row do not list, so the rule answers an error in place of its findings: declare the warning you mean there.", "code_bytes", len(w.Code))
 		return
 	}
 	f.warns = append(f.warns, w)
@@ -331,7 +331,7 @@ func (f *Findings) warn(w CheckedWarning) {
 // save that is refused.
 func (f *Findings) finding(code errcode.Code, field string, restsOn []string) (of finding, p place, ok bool) {
 	if f.ep != nil && !f.knows(code) {
-		f.mistake("httpwire.rule.code_undeclared", "it refuses with a code that is none of the row's own", string(code), "detail", "A rule refuses with a code that the row does not list, so the rule answers an error in place of its findings: refuse with a code of the row or a field code of errcode.", "code_bytes", len(code))
+		f.mistake("httpwire.rule.code_undeclared", "it refuses with a code that is none of the row's own", string(code), "detail", "A rule refuses with a code that it may not use, so the rule answers an error in place of its findings: use a field code of errcode, or a code from the Codes or the Owners of the row.", "code_bytes", len(code))
 		return of, p, false
 	}
 	of = finding{code: code, restOn: slices.Clone(restsOn)}

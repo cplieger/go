@@ -520,7 +520,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	// Every page but the last seals its next cursor, so a keyless sealer is
 	// refused before the handler runs rather than after it read the page.
 	if a.sealer.KeyIDs().Current == "" {
-		a.log().ErrorContext(r.Context(), "httpwire.sealer.key_missing", "detail", "The sealer holds no key, so the caller got sealing_key_unavailable: give a key to the sealer of WithSealer.", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.sealer.key_missing", "detail", "The sealer holds no key, so the request was refused with sealing_key_unavailable: give a key to the sealer of WithSealer.", "row", ep.Name)
 		return keyless()
 	}
 	if len(p.Cursor) > maxSealed {

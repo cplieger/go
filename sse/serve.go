@@ -80,7 +80,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	if present {
 		c, err := ParseCursor(raw)
 		if err != nil {
-			h.log().Debug("sse.cursor.rejected", "detail", "The Last-Event-ID of a client is no cursor of this package, so no event is replayed to it, and the verdict is cursor_invalid.", "length", len(raw), "error", err)
+			h.log().Debug("sse.cursor.rejected", "detail", "The Last-Event-ID of a client is no cursor of this package, so no event is replayed to it: if the stream opens, its verdict is cursor_invalid.", "length", len(raw), "error", err)
 		}
 		cur = c
 	}
@@ -88,7 +88,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	rc, err := boundStream(w, h.cfg.writeTimeout)
 	if err != nil {
 		h.unsupportedOnce.Do(func() {
-			h.log().Error("sse.writer.unsupported", "detail", "The response writer cannot flush, or takes no write or no read deadline, so streams are refused: a wrapper in front has to pass these on, or show the writer below it through Unwrap.", "writer", fmt.Sprintf("%T", w))
+			h.log().Error("sse.writer.unsupported", "detail", "The response writer is no http.Flusher or does not take a write or a read deadline, so streams are refused: a wrapper has to forward the method that fails, or leave it out and have Unwrap.", "writer", fmt.Sprintf("%T", w))
 		})
 		h.cfg.errs(w, r, http.StatusInternalServerError, "streaming_unsupported", "streaming not supported")
 		return
@@ -100,7 +100,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	sub, err := h.subscribe(req, cur, present)
 	if err != nil {
 		if errors.Is(err, errClientCap) {
-			h.log().Info("sse.client.cap_reached", "detail", "The audience of this client has as many clients as WithMaxClients allows, so the client was refused.", "clients", h.ClientCount(), "max", h.maxClients())
+			h.log().Info("sse.client.cap_reached", "detail", "The audience of this client had reached WithMaxClients, so the client was refused.", "clients", h.ClientCount(), "max", h.maxClients())
 		}
 		h.cfg.errs(w, r, http.StatusServiceUnavailable, "sse_unavailable", "sse unavailable")
 		return
@@ -183,7 +183,7 @@ func (h *Hub) hookDeparture(sw *Writer, sub *subscription, err error) departure 
 	if sw.ended() {
 		return h.closedDeparture(c)
 	}
-	h.log().Warn("sse.connect.hook_failed", "detail", "The function given to WithOnConnect returned an error, so the stream of the client was ended.", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
+	h.log().Warn("sse.connect.hook_failed", "detail", "The function given to WithOnConnect returned an error, so the stream of the client ends.", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
 	if isClosed(c.reset) {
 		return resetDeparture(c, nil)
 	}

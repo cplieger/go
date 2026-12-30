@@ -69,10 +69,10 @@ func (s *scope) decide(ctx context.Context, action string) (e *Error, refused er
 		a.log().ErrorContext(ctx, "httpwire.person.error_unmatched", "detail", "The PersonGuard of the guard answered an error that holds no refusal, or a nil one, so its answer was not used: answer a non-nil *httpwire.Error, or nil where the person may go on.", "row", ep.Name, "error_type", errType(err))
 		return &Error{Code: CodeInternalError}, CodeInternalError, false
 	case !slices.Contains(ep.Errors, e.Code):
-		a.log().ErrorContext(ctx, "httpwire.person.code_undeclared", append([]any{attrDetail, "The PersonGuard of the guard refused with a code that the row does not list, so the refusal was not sent: refuse with one of the codes of the row.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().ErrorContext(ctx, "httpwire.person.code_undeclared", append([]any{attrDetail, "The PersonGuard of the guard refused with a code that the row does not list, so the refusal was not sent: refuse with person_required, or with a code of your own that Codes of the guard lists and that is no 401.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 		return &Error{Code: CodeInternalError}, e.Code, false
 	case e.Code != CodeInternalError && binderOnly(e.Code):
-		a.log().ErrorContext(ctx, "httpwire.person.code_reserved", "detail", "The PersonGuard of the guard refused with a code that only httpwire itself answers, so the refusal was not sent: refuse with person_required or a code of your own.", attrRow, ep.Name, attrCode, e.Code)
+		a.log().ErrorContext(ctx, "httpwire.person.code_reserved", "detail", "The PersonGuard of the guard refused with a code that only httpwire itself answers, so the refusal was not sent: refuse with person_required, or with a code of your own that Codes of the guard lists and that is no 401.", attrRow, ep.Name, attrCode, e.Code)
 		return &Error{Code: CodeInternalError}, e.Code, false
 	}
 	// A guard may reuse its *Error: copy it before setting Reason or

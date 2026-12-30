@@ -4,7 +4,7 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 
 ## The message of a log line is a name
 
-Each message was a sentence that began with `httpwire:`. It is a name now, and what the sentence said beyond the name stands in the new field `detail`, where the name does not say it by itself. The level and the other fields are as before, but `httpwire.rule.field_unknown` says `code_bytes` in place of `code` when the code is none that the row lists and no field code. If a test, an alert or a log query of yours looks for an old message, look for the name. [Log lines](logs.md) says when each one comes.
+Each message was a sentence that began with `httpwire:`. It is a name now, and what the sentence said beyond the name stands in the new field `detail`, where the name does not say it by itself. The level and the other fields are as before, but `httpwire.rule.field_unknown` says `code_bytes` in place of `code` for a code that is no field code, when the findings have no row to hold the code against. If a test, an alert or a log query of yours looks for an old message, look for the name. [Log lines](logs.md) says when each one comes.
 
 | Old message | Name |
 | --- | --- |

@@ -625,7 +625,7 @@ func (*noFlushRecorder) Write(b []byte) (int, error) { return len(b), nil }
 func (r *noFlushRecorder) WriteHeader(code int)      { r.status = code }
 
 func TestServe_noFlusher500LogsOnce(t *testing.T) {
-	logger, logged := captureLog()
+	logger, logged := captureJSON()
 	h1 := mustNew(t, WithLogger(logger))
 	h2 := mustNew(t, WithLogger(logger))
 	for _, h := range []*Hub{h1, h1, h2} {
@@ -635,11 +635,14 @@ func TestServe_noFlusher500LogsOnce(t *testing.T) {
 			t.Errorf("status = %d, want 500", rec.status)
 		}
 	}
-	if got := strings.Count(logged.String(), `level=ERROR msg=sse.writer.unsupported detail="The response writer cannot flush`); got != 2 {
-		t.Errorf("flusher Error logged %d times across two hubs (one served twice), want 2; log = %s", got, logged)
+	got := recordsOf(t, logged, "sse.writer.unsupported")
+	if len(got) != 2 {
+		t.Fatalf("logged %d times across two hubs (one served twice), want 2; log = %s", len(got), logged)
 	}
-	if !strings.Contains(logged.String(), "*sse.noFlushRecorder") {
-		t.Errorf("log = %q, want the writer type named", logged)
+	for _, r := range got {
+		if detail, _ := r["detail"].(string); r["level"] != "ERROR" || r["writer"] != "*sse.noFlushRecorder" || !strings.Contains(detail, "http.Flusher") {
+			t.Errorf("record %v, want an ERROR with the writer's type and a detail that names http.Flusher", r)
+		}
 	}
 }
 

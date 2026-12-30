@@ -174,7 +174,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out lookupResult) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire.idempotency.load_panicked", logArgs(slogx.PanicAttrs(v), "detail", "The idempotency store panicked while it looked up a key, so nothing ran and the caller got internal_not_run.", "row", ep.Name)...)
+			a.log().ErrorContext(r.Context(), "httpwire.idempotency.load_panicked", logArgs(slogx.PanicAttrs(v), "detail", "The idempotency store panicked while it looked up a key, so nothing ran and the request was refused with internal_not_run.", "row", ep.Name)...)
 			out = lookupResult{broke: true}
 		}
 	}()
@@ -187,7 +187,7 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out looku
 	}
 	if err != nil {
 		if r.Context().Err() == nil {
-			a.log().ErrorContext(r.Context(), "httpwire.idempotency.load_failed", "detail", "The idempotency store could not look up a key, so nothing ran and the caller got store_unavailable.", "row", ep.Name, "error_type", errType(err))
+			a.log().ErrorContext(r.Context(), "httpwire.idempotency.load_failed", "detail", "The idempotency store could not look up a key, so nothing ran and the request was refused with store_unavailable.", "row", ep.Name, "error_type", errType(err))
 		}
 		return lookupResult{failed: true}
 	}
@@ -260,7 +260,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	defer func() {
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				a.log().ErrorContext(r.Context(), "httpwire.handler.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The handler of a Keyed row or a type that reads its request panicked, and the caller gets what the store and the settling of the run say: the stack names the place.", "row", buf.run.ep.Name)...)
+				a.log().ErrorContext(r.Context(), "httpwire.handler.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The code that serves this row panicked: the stack names the place.", "row", buf.run.ep.Name)...)
 			}
 			buf.failed = true
 		}
@@ -298,7 +298,7 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	switch {
 	case found:
 	case err == nil && kr.tooLarge.Load():
-		a.log().ErrorContext(r.Context(), "httpwire.idempotency.answer_too_large", "detail", "The answer of a Keyed row is larger than MaxAnswer, so no record was kept and the caller got internal_not_run: roll back when KeepAnswer returns an error, and answer less, such as an id.", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.answer_too_large", "detail", "The handler tried to keep an answer larger than MaxAnswer and no record was found, so the answer became internal_not_run: roll back when KeepAnswer returns an error, and answer less, such as an id.", "row", ep.Name)
 		return settled{err: &Error{Code: CodeInternalNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
 	case captured && !buf.typed && a.keepsNothing(&ans):
 		// The handler's first save did not happen, and a Confirm failing on
@@ -309,11 +309,11 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 		return settled{err: unknownOutcome()}
 	}
 	if got.Credential != kr.cred || got.Fingerprint != kr.call.Fingerprint {
-		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_foreign", "detail", "The record under the key belongs to another credential or request, so the caller got outcome_unknown, and the request may have run.", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_foreign", "detail", "The record under the key belongs to another credential or request, so the answer became outcome_unknown, and the request may have run.", "row", ep.Name)
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
-		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_differs", "detail", "The record that was saved differs from the answer of the handler, and the caller got the record.", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_differs", "detail", "The saved record differs from the answer of the handler, so the record was chosen for the caller.", "row", ep.Name)
 	}
 	return settled{rec: &got}
 }
@@ -354,11 +354,11 @@ func (a *API) logUnsettled(kr *keyedRun, status int, owed bool, err error) {
 	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
 	case err != nil:
-		a.log().ErrorContext(ctx, "httpwire.idempotency.confirm_failed", "detail", "The idempotency store could not say whether the answer was kept, so the caller got outcome_unknown, and the request may have run.", "row", row, "error_type", errType(err))
+		a.log().ErrorContext(ctx, "httpwire.idempotency.confirm_failed", "detail", "The idempotency store could not say whether the answer was kept, so the answer became outcome_unknown, and the request may have run.", "row", row, "error_type", errType(err))
 	case owed && status < http.StatusBadRequest:
-		a.log().ErrorContext(ctx, "httpwire.idempotency.success_unrecorded", "detail", "The handler of a Keyed row answered a success and no record of it was found, so the caller got outcome_unknown: commit the record of KeepAnswer in the transaction of the change.", "row", row)
+		a.log().ErrorContext(ctx, "httpwire.idempotency.success_unrecorded", "detail", "The handler of a Keyed row answered a success and no record of it was found, so the answer became outcome_unknown: commit a record with KeepAnswer, in one transaction with any change.", "row", row)
 	case owed:
-		a.log().ErrorContext(ctx, "httpwire.idempotency.refusal_unrecorded", "detail", "The handler of a Keyed row answered a refusal that may have changed something and no record of it was found, so the caller got outcome_unknown: commit the record of KeepAnswer in the transaction of the change.", "row", row)
+		a.log().ErrorContext(ctx, "httpwire.idempotency.refusal_unrecorded", "detail", "The handler of a Keyed row answered a refusal that may have changed something and no record of it was found, so the answer became outcome_unknown: commit a record with KeepAnswer, in one transaction with any change.", "row", row)
 	}
 }
 

@@ -183,7 +183,7 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 // carries only as the attribute client_request_id, never in its message.
 func (a *API) runID(r *http.Request, ep *Endpoint, inbound string) (out *http.Request, id string) {
 	id = httpserver.NewRequestID()
-	a.log().InfoContext(r.Context(), "httpwire.idempotency.request_id_minted", "detail", "A Keyed request runs under a request id of its own, and client_request_id is the one it had until then.", "row", ep.Name, "request_id", id, "client_request_id", inbound)
+	a.log().InfoContext(r.Context(), "httpwire.idempotency.request_id_minted", "detail", "The API gave this arrival of a Keyed request a request id of its own, and client_request_id is the one it had until then.", "row", ep.Name, "request_id", id, "client_request_id", inbound)
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 
@@ -442,7 +442,7 @@ func (a *API) recoverRow(aw *wireWriter) {
 	default:
 		pa := slogx.PanicAttrs(v)
 		if answerOverCap(aw) {
-			a.log().ErrorContext(aw.r.Context(), "httpwire.handler.panicked_over_cap", logArgs(pa, "detail", "The handler read past the upload limit of the row and then panicked, so the caller got upload_over_cap: return the error of the read.", attrRow, aw.ep.Name, attrCode, CodeUploadOverCap)...)
+			a.log().ErrorContext(aw.r.Context(), "httpwire.handler.panicked_over_cap", logArgs(pa, "detail", "The handler read past the upload limit of the row and then panicked, so the answer became upload_over_cap: return the error of the read.", attrRow, aw.ep.Name, attrCode, CodeUploadOverCap)...)
 			return
 		}
 		a.failRow(aw, "httpwire.handler.panicked", logArgs(pa, "detail", "The code that serves this row panicked: the stack names the place.")...)
@@ -493,10 +493,10 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	case answerOverCap(aw):
 		return
 	case aw.replaced == "" && aw.readOverCap():
-		a.failRow(aw, "httpwire.producer.upload_over_cap", "detail", "The producer read past the upload limit of the row after some of its answer had left, so the answer was cut off: read the upload before you write.")
+		a.failRow(aw, "httpwire.producer.upload_over_cap", "detail", "The producer read past the upload limit of the row after its answer had begun, so the answer was cut off: read the upload before you write.")
 		return
 	case err != nil && !aw.untouched():
-		a.failRow(aw, "httpwire.producer.failed", "detail", "The producer returned an error where its answer could not become a refusal any more, so the answer does not count as whole.", "error_type", errType(err))
+		a.failRow(aw, "httpwire.producer.failed", "detail", "The producer returned an error, so its answer does not count as whole.", "error_type", errType(err))
 		return
 	case err != nil:
 		aw.restore()
@@ -504,7 +504,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	}
 	aw.returned()
 	if !aw.complete() {
-		a.failRow(aw, "httpwire.producer.answer_incomplete", "detail", "The producer wrote less or more than its Content-Length says, or more than httpwire holds back, so the answer does not count as whole.")
+		a.failRow(aw, "httpwire.producer.answer_incomplete", "detail", "The producer wrote less than its Content-Length says, or tried to write more than that or more than httpwire holds back, so the answer does not count as whole.")
 	}
 }
 
@@ -739,7 +739,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 		if e != nil {
 			e, _, _ = markFor(w, r).resolve(e)
 			if !a.holdMayAnswer(ep, e.Code) {
-				a.log().ErrorContext(r.Context(), "httpwire.hold.code_undeclared", append([]any{attrDetail, "The hold refused with a code that a hold may not answer on this row, so the caller got internal_not_run: refuse with a code that the row lists, which is held_limit or one of your own that is PreLookup, NoEffect and no 401.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+				a.log().ErrorContext(r.Context(), "httpwire.hold.code_undeclared", append([]any{attrDetail, "The hold refused with a code that a hold may not answer on this row, so the request was refused with internal_not_run: refuse with a code that the row lists, which is held_limit or one of your own that is PreLookup, NoEffect and no 401.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 				e = &Error{Code: CodeInternalNotRun}
 			}
 			a.table.Catalog.writeError(w, r, e, e.Code)

@@ -31,7 +31,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		}
 		if !eligible(ep.Access, adm.p, adm.scheme) {
 			a.log().ErrorContext(r.Context(), "httpwire.guard.principal_ineligible",
-				append([]any{attrDetail, "The guard admitted a principal that the row does not admit, or one by a scheme that the row does not accept, so the caller got internal_not_run: let the guard refuse it.", attrRow, ep.Name, "kind", adm.p.kind}, a.schemeAttr(adm.scheme)...)...)
+				append([]any{attrDetail, "The guard admitted a principal that the row does not admit, or one by a scheme that the row does not accept, so the request was refused with internal_not_run: let the guard refuse it.", attrRow, ep.Name, "kind", adm.p.kind}, a.schemeAttr(adm.scheme)...)...)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
@@ -39,7 +39,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		if !public {
 			hintOf(r).resolve(adm.p.hint)
 			if s.p.owner = a.o.cursorOwner(adm.p); s.p.owner == "" {
-				a.log().ErrorContext(r.Context(), "httpwire.cursor.owner_missing", "detail", "The function given to WithCursorOwner answered an empty text for an admitted principal, so the caller got internal_not_run: name an owner for each principal.", "row", ep.Name)
+				a.log().ErrorContext(r.Context(), "httpwire.cursor.owner_missing", "detail", "The function given to WithCursorOwner answered an empty text for an admitted principal, so the request was refused with internal_not_run: name an owner for each principal.", "row", ep.Name)
 				a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 				return
 			}
@@ -49,7 +49,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		case adm.ctx != nil:
 			ctx = adm.ctx
 		case holds:
-			a.log().ErrorContext(ctx, "httpwire.guard.context_missing", "detail", "The guard admitted a call with holds set and gave no context to end it by, so the caller got internal_not_run: pass Admitted a context that ends with the credential.", "row", ep.Name)
+			a.log().ErrorContext(ctx, "httpwire.guard.context_missing", "detail", "The guard admitted a call with holds set and gave no context to end it by, so the request was refused with internal_not_run: pass Admitted a context that ends with the credential.", "row", ep.Name)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
@@ -87,7 +87,7 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 	challenge := strings.TrimSpace(adm.challenge)
 	switch {
 	case !slices.Contains(codes, e.Code):
-		a.log().ErrorContext(r.Context(), "httpwire.guard.code_undeclared", append([]any{attrDetail, "The guard refused with a code that its Codes does not list for the Access of the row, so the refusal was not sent: refuse with a code that is listed there.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().ErrorContext(r.Context(), "httpwire.guard.code_undeclared", append([]any{attrDetail, "The guard refused with a code that its Codes does not list for the Access of the row, so the refusal was not sent: refuse with a listed code, or for Unknown() list accounts_unavailable there.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 		e = &Error{Code: CodeInternalError}
 	case spec.Status == http.StatusUnauthorized && challenge == "":
 		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.

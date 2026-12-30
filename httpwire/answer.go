@@ -141,9 +141,9 @@ func (a *API) mapError(r *http.Request, m *handlerMark, ep *Endpoint, err error,
 	case isErr && e == nil:
 		a.log().Log(ctx, level, "httpwire.handler.error_nil", "detail", "The handler returned a nil *httpwire.Error as its error, so the answer became internal_error: return a plain nil for a success.", "row", ep.Name)
 	case isErr:
-		a.log().Log(ctx, level, "httpwire.handler.code_undeclared", append([]any{attrDetail, "The handler refused with a code that the row does not list, so the answer became internal_error: refuse with a code of the row, or add one of your own to its Codes.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().Log(ctx, level, "httpwire.handler.code_undeclared", append([]any{attrDetail, "The handler refused with a code that the row does not list, so the answer became internal_error: refuse with a code of your own that the Codes of the row list.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 	default:
-		args := []any{attrDetail, "The error of the handler matches no code of the row, so the answer became internal_error: name the error in an Owner of the row, or return an *httpwire.Error with a code of the row.", attrRow, ep.Name, attrCode, CodeInternalError, "error_type", errType(err)}
+		args := []any{attrDetail, "The error of the handler matches no code of the row, so the answer became internal_error: name the error in an Owner of the row, or refuse with a code of your own that the Codes of the row list.", attrRow, ep.Name, attrCode, CodeInternalError, "error_type", errType(err)}
 		if tableCode != "" {
 			args = append(args, "table_code", tableCode)
 		}
@@ -217,18 +217,18 @@ func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *
 	}
 	switch {
 	case e == nil:
-		a.log().ErrorContext(ctx, "httpwire.owner.answer_nil", "detail", "The Answer function of an Owner returned nil, so the answer became internal_error: return a refusal with the code of its entry.", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code)
+		a.log().ErrorContext(ctx, "httpwire.owner.answer_nil", "detail", "The Answer function of an Owner returned nil, so internal_error took its place: return a refusal with the code of its entry.", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code)
 		return &Error{Code: CodeInternalError}
 	case e.Code != oc.Code:
 		returned := []any{"returned_bytes", len(e.Code)}
 		if _, ok := a.table.Catalog.Lookup(e.Code); ok {
 			returned = []any{"returned", e.Code}
 		}
-		a.log().ErrorContext(ctx, "httpwire.owner.code_changed", append([]any{attrDetail, "The Answer function of an Owner returned another code than that of its entry, so the answer became internal_error: return the code of the entry.", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code}, returned...)...)
+		a.log().ErrorContext(ctx, "httpwire.owner.code_changed", append([]any{attrDetail, "The Answer function of an Owner returned another code than that of its entry, so internal_error took its place: return the code of the entry.", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code}, returned...)...)
 		return &Error{Code: CodeInternalError}
 	}
 	if spec, _ := a.table.Catalog.Lookup(oc.Code); spec.Status >= http.StatusInternalServerError {
-		a.log().WarnContext(ctx, "httpwire.owner.server_fault", "detail", "The error of the handler is a failure of the server and was mapped to this code: look at the part of the app that the code names.", "row", ep.Name, "code", oc.Code)
+		a.log().WarnContext(ctx, "httpwire.owner.server_fault", "detail", "An Owner mapped an error to this code, which stands for a failure of the server: look at the part of the app that the code names.", "row", ep.Name, "code", oc.Code)
 	}
 	return e
 }

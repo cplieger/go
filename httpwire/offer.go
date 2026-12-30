@@ -238,7 +238,7 @@ func (a *API) offer(ctx context.Context, call string, o offered) (json.RawMessag
 	switch state {
 	case offerOpen:
 		if end := endsOf(v); end.At.IsZero() != (end.Code == "") || end.Code != "" && (!slices.Contains(ep.Errors, end.Code) || !blocks(a.table.Catalog, ep, end.Code)) {
-			a.log().ErrorContext(ctx, "httpwire.offer.end_invalid", "detail", "The end of an offer needs both At and Code, and a code of its call that can block an offer, so the offer was left out of the answer.", attrRow, call)
+			a.log().ErrorContext(ctx, "httpwire.offer.end_invalid", "detail", "The end of an offer has only one of At and Code, or a code that cannot block the offer, so the offer was left out of the answer: OfferCodes gives the codes that can.", attrRow, call)
 			return nil, nil
 		}
 	case offerUnset:
@@ -301,7 +301,7 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 			if wrong == "" || c.serverFault(wrong) {
 				return nil, failed
 			}
-			a.log().ErrorContext(ctx, "httpwire.offer.code_undeclared", append([]any{attrDetail, "The rule of an offer refused with a code that the row does not list, so the offer was left out of the answer: refuse with a code of the row.", attrRow, ep.Name}, c.codeAttr(wrong)...)...)
+			a.log().ErrorContext(ctx, "httpwire.offer.code_undeclared", append([]any{attrDetail, "The rule of an offer refused with a code that the row does not list, so the offer was left out of the answer: refuse with one of the OfferCodes of the row.", attrRow, ep.Name}, c.codeAttr(wrong)...)...)
 			return nil, nil
 		}
 		e = owned
@@ -310,7 +310,7 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 		return nil, failed
 	}
 	if !blocks(c, ep, e.Code) {
-		a.log().ErrorContext(ctx, "httpwire.offer.code_reserved", append([]any{attrDetail, "The rule of an offer refused with a code that cannot block an offer, so the offer was left out of the answer.", attrRow, ep.Name}, c.codeAttr(e.Code)...)...)
+		a.log().ErrorContext(ctx, "httpwire.offer.code_reserved", append([]any{attrDetail, "The rule of an offer refused with a code that cannot block an offer, so the offer was left out of the answer: refuse with one of the OfferCodes of the row.", attrRow, ep.Name}, c.codeAttr(e.Code)...)...)
 		return nil, nil
 	}
 	env, _ := c.envelope((&http.Request{}).WithContext(ctx), ep, e)

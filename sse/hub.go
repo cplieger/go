@@ -199,7 +199,7 @@ func (h *Hub) Publish(ev Event) error {
 	h.mu.Unlock()
 
 	for _, ev := range evicted {
-		h.log().Warn("sse.client.evicted", "detail", "The client did not read its stream fast enough and its buffer was full, so the hub ends the stream, and the client can connect again.", "client_id", ev.c.id, "queued", len(ev.c.ch), "head", ev.head)
+		h.log().Warn("sse.client.evicted", "detail", "The queue of the client was full, so the hub set its stream to end: the client can connect again.", "client_id", ev.c.id, "queued", len(ev.c.ch), "head", ev.head)
 	}
 	return nil
 }
