@@ -239,8 +239,11 @@ func TestSettingsThatDoNotComeBack(t *testing.T) {
 
 	begun, goOn := make(chan struct{}), make(chan struct{})
 	a.rule = func(*settingsapi.Findings, mail) error { close(begun); <-goOn; return errors.New("enough") }
+	heard := a.heard.Load()
 	first := as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, ""))
-	<-begun
+	if <-begun; a.heard.Load() == heard {
+		t.Error("no open page hears that it has begun")
+	}
 	if s := a.state(t); s.Running == nil || !s.Running.Equal(first.Began) {
 		t.Errorf("the state while they come back: %+v", s)
 	}

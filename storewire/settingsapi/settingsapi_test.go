@@ -124,7 +124,7 @@ func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 		}
 		return s.Export(ctx, db, tables...)
 	}
-	if _, err := importer.Import(t.Context(), read); err != nil || left <= 0 || left > 10*time.Minute {
+	if _, err := importer.Import(t.Context(), read); err != nil || left <= 0 || left > 5*time.Minute {
 		t.Errorf("an import: %v, and its save has %v, want an end that no page gives it", err, left)
 	}
 	then = "connections"

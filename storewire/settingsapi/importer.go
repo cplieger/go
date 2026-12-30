@@ -82,11 +82,11 @@ func (i *Importer) Import(ctx context.Context, read func(ctx context.Context, s 
 	if err != nil {
 		return out, err
 	}
-	if e := i.May(ctx); e != nil { // read can have taken minutes
-		return out, refused(e)
-	}
 	saving, end := context.WithTimeout(ctx, importEnds)
 	defer end()
+	if e := i.May(saving); e != nil { // read can have taken minutes
+		return out, refused(e)
+	}
 	in, err := s.bringIn(saving, b)
 	if err != nil {
 		return out, refused(err)

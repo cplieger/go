@@ -96,10 +96,12 @@ func (c *Calls) bringSettings(ctx context.Context, call httpwire.Call[httpwire.N
 	}
 	a := Attempt{Began: time.Now(), Attempt: Name(rand.Text()), Run: p.Run.Run}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e := c.begin(a); e != nil {
-		return Attempt{}, e
+	err = c.begin(a)
+	c.mu.Unlock()
+	if err != nil {
+		return Attempt{}, err
 	}
+	c.Changed()
 	go c.takeSettings(httpwire.Detached(ctx), a, p.all[i].Name) // the end of the store ends it
 	return a, nil
 }

@@ -530,10 +530,11 @@ func (c *Calls) end(a Attempt, also func()) { //nolint:gocritic // it is kept
 }
 
 func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
+	who := c.c.Who(ctx) // before the attempt is written down: it is the app's, and can panic
 	if err := c.free(ctx); err != nil {
 		return Attempt{}, err
 	}
-	why, now, who := backup.ByHand, time.Now(), c.c.Who(ctx) // Who is the app's and can panic
+	why, now := backup.ByHand, time.Now()
 	a := Attempt{Began: now, Attempt: Name(rand.Text())}
 	c.mu.Lock()
 	defer c.mu.Unlock()
