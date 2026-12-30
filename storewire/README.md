@@ -70,6 +70,10 @@ The package [`settingsapi`](docs/settings.md) gives the settings of your app the
 
 The package [`backupapi`](docs/backups.md) gives the backups of your app their calls: see them, make one, delete one, and bring one back. It brings the settings for them too, and no call hands out a file.
 
+## What waits for you
+
+The package [`needsapi`](docs/needs.md) gives your app the list of what waits for a person, such as a key that is refused or a review that somebody asks for. People mute what they know already, until something new happens there, and see what is new since their last look.
+
 ## API
 
 - `Part` is the table of kept answers, for the parts of your file.
