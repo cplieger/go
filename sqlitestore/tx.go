@@ -119,8 +119,10 @@ func (t *Tx) cursor(ctx context.Context) (*cursor, context.Context) {
 	return c, context.WithValue(ctx, cursorKey{}, c)
 }
 
-func (c *cursor) Next(row []driver.Value) error {
-	err := c.driverRows.Next(row)
+// NextRow is what database/sql calls, and never Next, since the driver's rows scan by
+// themselves.
+func (c *cursor) NextRow() error {
+	err := c.driverRows.NextRow()
 	if errors.Is(err, io.EOF) {
 		c.atEnd = true
 		return err

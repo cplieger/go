@@ -22,22 +22,36 @@ type conn struct {
 	app atomic.Bool
 }
 
-// openConn opens a file that exists. The log is told to stay before the first
-// command: a connection that fails while it opens would delete it.
-func openConn(ctx context.Context, path string, as role) (*conn, error) {
+// newConn starts what database/sql needs for a connection, and touches no file.
+func newConn(path string, as role) *conn {
 	c := &conn{}
 	c.pool = sql.OpenDB(connector{c: c, path: path, as: as})
 	c.pool.SetMaxOpenConns(1)
-	var err error
+	return c
+}
+
+// open opens the file, which exists. The log is told to stay before the first
+// command: a connection that fails while it opens would delete it.
+func (c *conn) open(ctx context.Context) (err error) {
 	c.Conn, err = c.pool.Conn(ctx)
-	if err != nil {
-		return nil, errors.Join(known(err), c.pool.Close())
+	return known(err)
+}
+
+func openConn(ctx context.Context, path string, as role) (*conn, error) {
+	c := newConn(path, as)
+	if err := c.open(ctx); err != nil {
+		return nil, errors.Join(err, c.pool.Close())
 	}
 	return c, nil
 }
 
-// close closes the connection and its pool.
-func (c *conn) close() error { return errors.Join(c.Close(), c.pool.Close()) }
+// close closes the connection, if it was opened, and its pool.
+func (c *conn) close() error {
+	if c.Conn == nil {
+		return c.pool.Close()
+	}
+	return errors.Join(c.Close(), c.pool.Close())
+}
 
 // do runs a command of the store itself.
 func (c *conn) do(ctx context.Context, query string, args ...any) error {
