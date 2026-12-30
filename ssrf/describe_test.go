@@ -41,14 +41,14 @@ func TestDescribe_errors(t *testing.T) {
 		return ssrf.NewError(ssrf.KindDNSFailed, "dial: DNS lookup failed", fmt.Errorf("SECRET: %w", &e))
 	}
 	for want, err := range map[string]error{
-		"The name server did not answer in time.":                         dns(net.DNSError{IsTimeout: true, IsTemporary: true}),
-		"The server's name leads to no address.":                          dns(net.DNSError{IsNotFound: true}),
-		"The name server cannot answer at the moment.":                    dns(net.DNSError{IsTemporary: true}),
-		"The server's name could not be looked up.":                       ssrf.NewError(ssrf.KindDNSFailed, "SECRET", nil),
-		"The address leads into a private network, which is not allowed.": ssrf.NewError(ssrf.KindNonPublicIP, "SECRET", &net.DNSError{IsTimeout: true}),
-		"The proxy did not answer in time.":                               &ssrf.ProxyError{Reason: ssrf.ProxyTimeout},
-		"The address is not allowed.":                                     (*ssrf.Error)(nil),
-		"The connection through the proxy failed.":                        (*ssrf.ProxyError)(nil),
+		"The name server did not answer in time.":                      dns(net.DNSError{IsTimeout: true, IsTemporary: true}),
+		"The server's name leads to no address.":                       dns(net.DNSError{IsNotFound: true}),
+		"The server's name could not be looked up at the moment.":      dns(net.DNSError{IsTemporary: true}),
+		"The server's name could not be looked up.":                    ssrf.NewError(ssrf.KindDNSFailed, "SECRET", nil),
+		"The address is not public, and only public ones are allowed.": ssrf.NewError(ssrf.KindNonPublicIP, "SECRET", &net.DNSError{IsTimeout: true}),
+		"The proxy did not answer in time.":                            &ssrf.ProxyError{Reason: ssrf.ProxyTimeout},
+		"The address is not allowed.":                                  (*ssrf.Error)(nil),
+		"The connection through the proxy failed.":                     (*ssrf.ProxyError)(nil),
 	} {
 		d, ok := err.(interface{ Describe() string })
 		if !ok {

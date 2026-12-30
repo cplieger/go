@@ -53,18 +53,18 @@ func TestDescribe(t *testing.T) {
 		return &net.OpError{Op: op, Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(10, 9, 8, 6), Port: 3128}, Err: err}
 	}
 	for want, errs := range map[string][]error{
-		"The name server did not answer in time.":           {dns(net.DNSError{IsTimeout: true, IsTemporary: true})},
-		"The name server cannot answer at the moment.":      {dns(net.DNSError{IsTemporary: true})},
-		"The server's name leads to no address.":            {dns(net.DNSError{IsNotFound: true})},
-		"The server's name could not be looked up.":         {dns(net.DNSError{})},
-		"Nothing answers at the server's address and port.": {dial(os.NewSyscallError("connect", syscall.ECONNREFUSED))},
+		"The name server did not answer in time.":                 {dns(net.DNSError{IsTimeout: true, IsTemporary: true})},
+		"The server's name could not be looked up at the moment.": {dns(net.DNSError{IsTemporary: true})},
+		"The server's name leads to no address.":                  {dns(net.DNSError{IsNotFound: true})},
+		"The server's name could not be looked up.":               {dns(net.DNSError{})},
+		"Nothing answers at the server's address and port.":       {dial(os.NewSyscallError("connect", syscall.ECONNREFUSED))},
 		"The server's machine cannot be reached over the network.": {
 			dial(os.NewSyscallError("connect", syscall.EHOSTUNREACH)), dial(os.NewSyscallError("connect", syscall.ENETUNREACH)),
 		},
 		"The connection ended before the answer was complete.": {
-			dial(os.NewSyscallError("read", syscall.ECONNRESET)), io.ErrUnexpectedEOF, &url.Error{Op: "Get", URL: "https://nas", Err: io.EOF},
+			dial(os.NewSyscallError("read", syscall.ECONNRESET)), io.ErrUnexpectedEOF, dial(net.ErrClosed), io.ErrClosedPipe, io.EOF, &url.Error{Op: "Get", URL: "https://nas", Err: io.EOF},
 		},
-		"The server did not answer in time.": {
+		"No answer came in time.": {
 			dial(os.ErrDeadlineExceeded), context.DeadlineExceeded, httpclient.AttemptTimeout(errors.New("SECRET")),
 		},
 		"The server's certificate comes from an authority that this app does not trust.": {
@@ -89,9 +89,9 @@ func TestDescribe(t *testing.T) {
 		"The server asks for a pause, because too many requests came.":      {httpclient.NewStatusError(429, 0)},
 		"The server refused the request.":                                   {httpclient.NewStatusError(400, 0), httpclient.NewStatusError(499, 0)},
 		"The server is not available at the moment.":                        {httpclient.NewStatusError(502, 0), httpclient.NewStatusError(503, 0), httpclient.NewStatusError(504, 0)},
-		"The server failed. The fault is on its side.":                      {httpclient.NewStatusError(500, 0), httpclient.NewStatusError(501, 0)},
+		"The server reported a fault of its own.":                           {httpclient.NewStatusError(500, 0), httpclient.NewStatusError(501, 0)},
 		"The server points to another address.":                             {httpclient.NewStatusError(302, 0)},
-		"The server gave an answer that was not expected.":                  {httpclient.NewStatusError(0, 0), httpclient.NewStatusError(102, 0)},
+		"The server gave an answer that was not expected.":                  {httpclient.NewStatusError(0, 0), httpclient.NewStatusError(102, 0), httpclient.NewStatusError(304, 0)},
 		"The server points from HTTPS to plain HTTP, which is not allowed.": {&url.Error{Op: "Get", URL: "https://nas", Err: &httpclient.RedirectRefusedError{Origin: "http://nas", Reason: httpclient.RedirectDowngrade}}},
 
 		"The proxy could not be reached.":            {tunnel("proxyconnect", os.NewSyscallError("connect", syscall.ECONNREFUSED))},

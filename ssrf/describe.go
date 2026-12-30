@@ -12,11 +12,11 @@ var kindSentences = [...]string{
 	KindEmptyHost:        "The address names no server.",
 	KindLocalhost:        "The address leads to this machine, which is not allowed.",
 	KindBareHostname:     "The server's name has no dot, which is not allowed.",
-	KindNonPublicIP:      "The address leads into a private network, which is not allowed.",
+	KindNonPublicIP:      "The address is not public, and only public ones are allowed.",
 	KindDNSFailed:        "The server's name could not be looked up.",
 	KindPolicyDenied:     "The address leads to a place that is not allowed.",
 	KindBadPort:          "The address uses a port that is not allowed.",
-	KindTooManyRedirects: "The server points from address to address without an end.",
+	KindTooManyRedirects: "The server points from one address to the next too many times.",
 	KindInvalidHost:      "The server's name is not a valid name.",
 	KindProtocolsRefused: "The connection is set up in a way that is not safe.",
 }
@@ -39,13 +39,13 @@ func (e *Error) Describe() string {
 	if e.Kind == KindDNSFailed {
 		// The sentences httpclient has for the same three.
 		switch d, ok := errors.AsType[*net.DNSError](e); {
-		case !ok:
+		case !ok || d == nil:
 		case d.IsTimeout:
 			return "The name server did not answer in time."
 		case d.IsNotFound:
 			return "The server's name leads to no address."
 		case d.IsTemporary:
-			return "The name server cannot answer at the moment."
+			return "The server's name could not be looked up at the moment."
 		}
 	}
 	return e.Kind.Describe()

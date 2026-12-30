@@ -62,7 +62,7 @@ if err != nil {
 
 - The sentence is fixed text. It never holds an address, a name, a key or a word of the other side. So the name of the server and a status code are yours to add.
 - It says more than a cause. A name that leads nowhere reads differently from a name server that keeps silent, and an unknown certificate authority differently from an expired certificate. An alert keeps the name TLS gives it, such as "certificate required".
-- A failure at the proxy is told as the proxy's.
+- A failure at the proxy is told as the proxy's, for a transport of httpclient or ssrf. An error of net/http's own transport no longer knows where a silence or a break came from.
 - An error of [ssrf](../../ssrf) brings its own sentence, and so can one of yours. Give its type a method `Describe() string`, and `Describe` prefers it to everything below it. Keep names and addresses out of that sentence yourself.
 - A cancelled call reads "The call was stopped before it ended.", whatever failed beside it.
 - The words can get better in any version. Compare `CauseOf` or a reason, never a sentence.

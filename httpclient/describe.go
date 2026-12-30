@@ -3,12 +3,14 @@ package httpclient
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 )
 
-// Describe says why a call failed in one sentence for a person, such as "The
-// server did not answer in time.", and "" for nil. The sentence is fixed: it
+// Describe says why a call failed in one sentence for a person, such as "Nothing
+// answers at the server's address and port.", and "" for nil. The sentence is fixed: it
 // holds no name, no address and no text of the other side, so it can stand on a
 // page and in a log. A status code and the name of the server are yours to add.
 //
@@ -31,11 +33,17 @@ func Describe(err error) string {
 		}
 	}
 	cause := f.cause()
-	if cause == CauseUnknown && f.has(noRouteBits) {
+	switch {
+	case cause == CauseUnknown && f.has(noRouteBits):
 		return "The server's machine cannot be reached over the network."
+	case cause == CauseUnknown && f.has(closedBits):
+		cause = CauseReset
 	}
 	return cause.Describe()
 }
+
+// closedBits are a connection that is closed already, which [CauseOf] gives no name.
+var closedBits = sentinelBits(io.EOF, io.ErrClosedPipe, net.ErrClosed)
 
 // wordsAt is what the value at place at says of the failure by itself, "" for
 // nothing.
@@ -69,7 +77,7 @@ func dnsWords(is [3]bool) string {
 	case is[2]:
 		return "The server's name leads to no address."
 	case is[1]:
-		return "The name server cannot answer at the moment."
+		return "The server's name could not be looked up at the moment."
 	}
 	return CauseDNS.Describe()
 }
@@ -119,7 +127,7 @@ var causeSentences = [...]string{
 	CauseDNS:      "The server's name could not be looked up.",
 	CauseRefused:  "Nothing answers at the server's address and port.",
 	CauseReset:    "The connection ended before the answer was complete.",
-	CauseTimeout:  "The server did not answer in time.",
+	CauseTimeout:  "No answer came in time.",
 	CauseTLS:      "The secure connection to the server failed.",
 	CauseTooLarge: "The answer is larger than allowed.",
 }
@@ -150,12 +158,12 @@ func (e *StatusError) Describe() string {
 		return "The server asks for a pause, because too many requests came."
 	case code == http.StatusBadGateway, code == http.StatusServiceUnavailable, code == http.StatusGatewayTimeout:
 		return "The server is not available at the moment."
-	case code >= 300 && code < 400:
+	case code >= 300 && code < 400 && code != http.StatusNotModified:
 		return "The server points to another address."
 	case code >= 400 && code < 500:
 		return "The server refused the request."
 	case code >= 500:
-		return "The server failed. The fault is on its side."
+		return "The server reported a fault of its own."
 	}
 	return "The server gave an answer that was not expected."
 }
@@ -165,7 +173,7 @@ var redirectSentences = [...]string{
 	RedirectNotAllowed:  "The server points to another address, and this app follows none.",
 	RedirectOtherOrigin: "The server points to another server, which is not allowed.",
 	RedirectDowngrade:   "The server points from HTTPS to plain HTTP, which is not allowed.",
-	RedirectTooMany:     "The server points from address to address without an end.",
+	RedirectTooMany:     "The server points from one address to the next too many times.",
 	RedirectScheme:      "The server points to an address that is not a web address.",
 }
 
