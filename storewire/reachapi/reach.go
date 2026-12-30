@@ -173,7 +173,7 @@ func (s *Section) change(ctx context.Context, do func(*Reach)) error {
 		}
 		var bad refusals
 		if gateways := judge(&bad, o.ports.Check(ctx, all), &st.Value); gateways > 0 && len(st.Changed) > 0 {
-			s.log().Warn("reach.proxy.gateway", "fix", "trust the gateway of this machine only when the proxy runs on it, since whoever comes through it can claim any address")
+			s.log().Warn("reach.proxy.gateway", "detail", "trust the gateway of this machine only when the proxy runs on it, since whoever comes through it can claim any address")
 		}
 		// What was wrong before is no reason to refuse the way back.
 		bad = slices.DeleteFunc(bad, func(x refusal) bool { return !slices.Contains(st.Changed, x.at) })
