@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -487,18 +488,19 @@ func TestWithdraw(t *testing.T) {
 	}
 	made := a.run(t, backup.ByHand)
 	a.save(t, "notes", oneNote)
-	ask := backup.Choice{Names: []string{made[0].Name}, Who: "Alice"}
+	ask := backup.Choice{Names: []string{made[0].Name}, Who: "Alice", Wish: "w-1"}
 	if err := errors.Join(a.b.Ask(t.Context(), ask), a.b.Withdraw(t.Context())); err != nil {
 		t.Fatal(err)
 	}
-	if c := a.last(t); c.Refused != backup.RefusedWithdrawn || c.Ended.IsZero() || c.Who != "Alice" {
+	if c := a.last(t); c.Refused != backup.RefusedWithdrawn || c.Ended.IsZero() || c.Who != "Alice" || c.Wish != "w-1" {
 		t.Errorf("Last() = %+v, want %s", c, backup.RefusedWithdrawn)
 	}
 	if err := a.restart(t); err != nil || a.notes(t) != 1 {
 		t.Errorf("the next start: %d notes, %v, want nothing done", a.notes(t), err)
 	}
-	if err := errors.Join(a.b.Ask(t.Context(), ask), a.restart(t)); err != nil || a.notes(t) != 0 {
-		t.Fatalf("a new wish: %d notes, %v, want it done", a.notes(t), err)
+	ask.Wish = "w-2"
+	if err := errors.Join(a.b.Ask(t.Context(), ask), a.restart(t)); err != nil || a.notes(t) != 0 || a.last(t).Wish != "w-2" {
+		t.Fatalf("a new wish: %d notes, %+v, %v, want it done", a.notes(t), a.last(t), err)
 	}
 	if err := a.b.Withdraw(t.Context()); err != nil || a.last(t).Refused != "" {
 		t.Errorf("Withdraw() of what is done: %v, %+v, want no change", err, a.last(t))
@@ -511,5 +513,40 @@ func TestWithdraw(t *testing.T) {
 	}
 	if _, ok, err := a.b.Last(t.Context()); ok || err != nil {
 		t.Errorf("Last() = %v, %v, want that nobody has asked", ok, err)
+	}
+}
+
+// Somebody brings a backup back on the server while another one waits, and the machine ends
+// before that is noted.
+func TestRestore_inPlaceOfWhatWaits(t *testing.T) {
+	a := newApp(t, nil)
+	made := a.run(t, backup.ByHand)
+	a.save(t, "notes", oneNote)
+	names := []string{made[0].Name}
+	if err := errors.Join(a.b.Ask(t.Context(), backup.Choice{Names: names, Who: "Alice"}), a.set.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{"nothing.db"}}); !errors.Is(err, backup.ErrNotOurs) {
+		t.Fatalf("Restore() error = %v, want %v", err, backup.ErrNotOurs)
+	}
+	if c := a.last(t); !c.Ended.IsZero() || c.Who != "Alice" {
+		t.Errorf("after a refusal Last() = %+v, want that Alice's wish waits", c)
+	}
+	seen := ""
+	a.c.Store.Files[0].Parts[0].Restored = func(context.Context, *sqlitestore.Tx, *sqlitestore.Tx) error {
+		text, err := os.ReadFile(filepath.Join(a.c.Store.Dir, "restore.json"))
+		seen = string(text)
+		return err
+	}
+	a.start(t)
+	if err := a.b.Restore(t.Context(), backup.Choice{Names: names, Who: "Bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(seen, string(backup.RefusedWithdrawn)) {
+		t.Errorf("while the files are replaced the wish is %s, want it withdrawn", seen)
+	}
+	if c := a.last(t); c.Who != "Bob" || c.Refused != "" {
+		t.Errorf("Last() = %+v, want what Bob has done", c)
 	}
 }
