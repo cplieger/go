@@ -80,14 +80,14 @@ func CheckHeaders(t reflect.Type) error {
 	}
 	var errs []error
 	for _, p := range headerProblems(t, map[reflect.Type]bool{}, map[reflect.Type]bool{}) {
-		errs = append(errs, &typedError{error: errors.New(p.text), whole: errors.New(p.whole())})
+		errs = append(errs, errors.New(p))
 	}
 	return errors.Join(distinct(errs)...)
 }
 
-func headerProblems(t reflect.Type, parts, seen map[reflect.Type]bool) []problem {
+func headerProblems(t reflect.Type, parts, seen map[reflect.Type]bool) []string {
 	fields, problems := headerFields(t)
-	return append(problemsOf(nil, problems), textPartProblems(t, fields, parts, seen)...)
+	return append(problems, textPartProblems(t, fields, parts, seen)...)
 }
 
 // headerFields lists struct t's fields, each named by its header tag in

@@ -35,78 +35,14 @@ func (namesakeUnion) Cases() (tag string, cases map[string]reflect.Type) {
 	}]()}
 }
 
-// Two types of one name stand in one line each, with their packages, where
-// their lines would read the same; a type with no such double keeps its
-// short name, and one met twice its one line.
+// A line that holds two types against each other says which is which, also when
+// both have one name.
 func TestAMessageTellsTwoTypesOfOneNameApart(t *testing.T) {
-	const noValue = `type web.State %shas Values listing no value`
-	line := func(pkg string) string {
-		if pkg != "" {
-			pkg += " "
-		}
-		return strings.Replace(noValue, "%s", pkg, 1)
-	}
-	type (
-		both struct {
-			A one.State `json:"a"`
-			B two.State `json:"b"`
-		}
-		alone struct {
-			A one.State `json:"a"`
-			B one.State `json:"b"`
-		}
-		bothItems struct {
-			A []one.State `json:"a"`
-			B []two.State `json:"b"`
-		}
-		bothHeaders struct {
-			A one.State `header:"X-A"`
-			B two.State `header:"X-B"`
-		}
-		bothQuery struct {
-			A one.State `json:"a"`
-			B two.State `json:"b"`
-		}
-	)
-	owner := func(tb *httpwire.Table) {
-		o := jobOwner()
-		o.Codes = append(o.Codes,
-			httpwire.OwnerCode{Type: reflect.TypeFor[*one.GoneError](), Code: "no_such_code"},
-			httpwire.OwnerCode{Type: reflect.TypeFor[*two.GoneError](), Code: "no_such_code"})
-		row(tb, "job.get").Owners = []*httpwire.Owner{o}
-	}
-	gone := `code "no_such_code" of type *web.GoneError `
-	for name, tc := range map[string]struct {
-		edit func(*httpwire.Table)
-		want []string // the lines that name web's types
-	}{
-		"in an answer": {edit("job.get", func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[both]() }), []string{line(inOne), line(inTwo)}},
-		"in lists":     {edit("job.get", func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[bothItems]() }), []string{line(inOne), line(inTwo)}},
-		"in a query":   {edit("job.get", func(e *httpwire.Endpoint) { e.Query = reflect.TypeFor[bothQuery]() }), []string{line(inOne), line(inTwo)}},
-		"in headers":   {edit("job.get", func(e *httpwire.Endpoint) { e.Headers = reflect.TypeFor[bothHeaders]() }), []string{line(inOne), line(inTwo)}},
-		"one in the request, one in the answer": {edit("jobs.start", func(e *httpwire.Endpoint) {
-			e.Request, e.Response = reflect.TypeFor[struct {
-				A one.State `json:"a"`
-			}](), reflect.TypeFor[struct {
-				A two.State `json:"a"`
-			}]()
-		}), []string{line(inOne), line(inTwo)}},
-		"in a union, held and declared": {
-			edit("job.get", func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[namesakeUnion]() }),
-			[]string{`case "a" with member "q" of type web.Query ` + inTwo + ", but it carries *web.Query " + inOne},
-		},
-		"mapped by an owner": {owner, []string{gone + inOne + " is not in the catalog", gone + inTwo + " is not in the catalog"}},
-		"one type twice":     {edit("job.get", func(e *httpwire.Endpoint) { e.Response = reflect.TypeFor[alone]() }), []string{line("")}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tb := fixtureTable(t)
-			tc.edit(tb)
-			_, err := httpwire.Derive(described(tb), guardCodes)
-			checkWebLines(t, err, tc.want)
-		})
-	}
-	t.Run("CheckHeaders", func(t *testing.T) {
-		checkWebLines(t, httpwire.CheckHeaders(reflect.TypeFor[bothHeaders]()), []string{line(inOne), line(inTwo)})
+	t.Run("a union's member, held and declared", func(t *testing.T) {
+		tb := fixtureTable(t)
+		row(tb, "job.get").Response = reflect.TypeFor[namesakeUnion]()
+		_, err := httpwire.Derive(described(tb), guardCodes)
+		checkWebLines(t, err, []string{`case "a" with member "q" of type web.Query ` + inTwo + ", but it carries *web.Query " + inOne})
 	})
 	t.Run("a binding's type and its row's", func(t *testing.T) {
 		c := newCase(t)

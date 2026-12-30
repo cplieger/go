@@ -318,6 +318,14 @@ func typeNames(got, want reflect.Type) (g, w string) {
 	return g, w
 }
 
+// wholeName is t's name with the package that declares it.
+func wholeName(t reflect.Type) string {
+	if at := deref(t); at.PkgPath() != "" {
+		return t.String() + " (" + at.PkgPath() + ")"
+	}
+	return t.String()
+}
+
 // bindingProblems answers why b cannot serve ep, each naming the row.
 func bindingProblems(ep *Endpoint, b *Binding) []string {
 	at := fmt.Sprintf("row %q", ep.Name)
