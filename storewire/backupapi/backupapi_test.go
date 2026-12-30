@@ -3,6 +3,7 @@ package backupapi_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -217,13 +218,24 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 				return a.rule(f, now)
 			},
 		}},
-		Tables: []settingsapi.Table{{Name: "links", Take: func(_ context.Context, _ *sqlitestore.Tx, rows []map[string]any) error {
-			a.links = nil
-			for _, r := range rows {
-				a.links = append(a.links, fmt.Sprint(r["text"]))
-			}
-			return nil
-		}}},
+		Tables: []settingsapi.Table{{
+			Name: "links",
+			Give: func(ctx context.Context, tx *sqlitestore.Tx) (rows []map[string]any, err error) {
+				var text sql.NullString
+				err = tx.QueryRowContext(ctx, "select max(text) from links").Scan(&text)
+				if text.Valid {
+					rows = append(rows, map[string]any{"address": text.String})
+				}
+				return rows, err
+			},
+			Take: func(_ context.Context, _ *sqlitestore.Tx, rows []map[string]any) error {
+				a.links = nil
+				for _, r := range rows {
+					a.links = append(a.links, fmt.Sprint(r["address"]))
+				}
+				return nil
+			},
+		}},
 		Saving: func(context.Context, *sqlitestore.Tx) error { return a.saving },
 		Landed: func(ctx context.Context) error {
 			if a.landed != nil {

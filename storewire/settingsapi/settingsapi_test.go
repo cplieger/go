@@ -182,13 +182,13 @@ func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 	}
 	a.lacks = "nothing"
 	then := "nothing"
-	read := func(ctx context.Context, s *settings.Settings, tables ...string) ([]byte, error) {
+	read := func(ctx context.Context, s *settings.Settings, tables map[string]settings.GiveRows) ([]byte, error) {
 		a.lacks = then
 		db, err := a.set.DB("app")
 		if err != nil {
 			return nil, err
 		}
-		return s.Export(ctx, db, tables...)
+		return s.Export(ctx, db, tables)
 	}
 	if _, err := importer.Import(t.Context(), read); err != nil || left <= 0 || left > 5*time.Minute {
 		t.Errorf("an import: %v, and its save has %v, want an end that no page gives it", err, left)
@@ -735,6 +735,33 @@ func TestWhatTheAppLacks(t *testing.T) {
 		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "Needs") {
 			t.Errorf("%s: %v, want it refused", name, err)
 		}
+	}
+}
+
+// A table says itself what its rows look like in the file, and gets them back like that.
+func TestATableGivesItsRows(t *testing.T) {
+	var took []map[string]any
+	a := newApp(t, func(s *settingsapi.Set) {
+		s.Tables[0].Give = func(ctx context.Context, tx *sqlitestore.Tx) ([]map[string]any, error) {
+			var name string
+			err := tx.QueryRowContext(ctx, "select name from hosts").Scan(&name)
+			return []map[string]any{{"address": "https://" + name, "owners": []string{"ada"}}}, err
+		}
+		s.Tables[0].Take = func(_ context.Context, _ *sqlitestore.Tx, rows []map[string]any) error {
+			took = rows
+			return nil
+		}
+	})
+	view[mail](t, a.call(t, http.MethodPut, "mail", view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"headers":{},"host":"one.example.org","user":"","port":25}}`))
+	file := a.call(t, http.MethodGet, "export", "", "")
+	if !strings.Contains(file.body, "https://one.example.org") {
+		t.Fatalf("the file: %d %s", file.status, file.body)
+	}
+	if got := a.call(t, http.MethodPost, "import", "", file.body); got.status != http.StatusOK {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	if want := []map[string]any{{"address": "https://one.example.org", "owners": []any{"ada"}}}; !reflect.DeepEqual(took, want) {
+		t.Errorf("the table gets %v, want %v", took, want)
 	}
 }
 

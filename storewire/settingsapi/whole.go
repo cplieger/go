@@ -285,7 +285,7 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 	if err != nil {
 		return err
 	}
-	b, err := s.without(ctx, s.mayRead).Export(ctx, db, s.tableNames()...)
+	b, err := s.without(ctx, s.mayRead).Export(ctx, db, s.gives())
 	if err != nil {
 		return err
 	}
@@ -293,6 +293,15 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+s.Name+`.json"`)
 	_, err = w.Write(b) //nolint:gosec,nolintlint // JSON, and sent as such
 	return err
+}
+
+// gives are the tables of a file, as [settings.Settings.Export] takes them.
+func (s *Set) gives() map[string]settings.GiveRows {
+	all := make(map[string]settings.GiveRows, len(s.Tables))
+	for _, t := range s.Tables {
+		all[t.Name] = t.Give
+	}
+	return all
 }
 
 func (s *Set) tableNames() []string {

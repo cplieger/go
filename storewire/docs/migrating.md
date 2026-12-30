@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A table says what its rows look like in a settings file
+
+`settingsapi.Table` has the new field `Give`. Without it a table goes out as before, so there is nothing to do for it. `Importer.Import` gives its function a map of the tables in place of their names, as `Settings.Export` of sqlitestore takes them.
+
+1. If you call `Importer.Import` yourself, change the function you give it: its last argument is `tables map[string]settings.GiveRows`, and you pass it on as it is.
+
 ## The nightly backup is made in the app's time zone
 
 `backupapi.Calls` has `Night` in place of `Hour`. It gives the hour and its time zone, as `Backups.Nights` of sqlitestore takes them.

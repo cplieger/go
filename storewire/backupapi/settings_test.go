@@ -65,6 +65,7 @@ func changedSince(t *testing.T) (a *app, run backupapi.Name) {
 	run = a.made(t).Run
 	a.saveMail(t, `{"value":{"host":"new.example.org","port":587},"secrets":{"password":"made-up two"}}`)
 	a.note1(t, "app", "notes", "two")
+	a.note1(t, "app", "links", "https://www.example.org") // the greater one, which the table would give today
 	return a, run
 }
 

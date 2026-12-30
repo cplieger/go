@@ -80,6 +80,11 @@ const landingEnds = 30 * time.Second
 type Table struct {
 	// Take puts the rows of a file into the table.
 	Take settings.TakeRows
+	// Give says what the rows look like in a file, where the table's own columns would say
+	// nothing on another machine, such as the number of a row in another table. Take gets
+	// them in that form. Without it the table goes out as it is. It reads with tx alone,
+	// since the file can be made of a backup.
+	Give settings.GiveRows
 	Name string
 	// IsSet says for [Set.Needs] whether the table has what the app needs, where that is
 	// not simply a row. It is optional, and reads only.

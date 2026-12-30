@@ -149,4 +149,12 @@ An import puts the sections of the file in the place of what is there and asks f
 - **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. [`backupapi`](backups.md) does this for the settings of a backup.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
 
+**A table that points into another one** says itself what its rows look like in a file. The number of a row means nothing on another machine, so give the thing itself in `Give`, and take it in the same form in `Take`:
+
+```go
+settingsapi.Table{Name: "connections", Give: app.giveConnections, Take: app.takeConnections}
+```
+
+`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a text, a number, true or false, nothing, bytes, or a list of these. A column that a backup leaves out is refused, so no secret gets into the file. Say in a field of your own that there was one, such as `"secret": true`.
+
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

@@ -123,8 +123,8 @@ func (c *Calls) bringSettings(ctx context.Context, call httpwire.Call[httpwire.N
 
 func (c *Calls) takeSettings(ctx context.Context, a Attempt, name string) {
 	var unread error
-	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables ...string) (b []byte, err error) {
-		b, err = c.c.Backups.Settings(ctx, name, s, tables...)
+	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables map[string]settings.GiveRows) (b []byte, err error) {
+		b, err = c.c.Backups.Settings(ctx, name, s, tables)
 		unread = err
 		return b, err
 	})
