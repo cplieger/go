@@ -4,7 +4,7 @@ import { BEAT_MS, WORKER_MS } from "./times.js";
 import type { Said } from "./wire.js";
 
 /** How one page hears: through the shared worker, or by itself. */
-export interface Link {
+interface Link {
   /** Listens for these lists; `wake` when the page has just woken. */
   show(kinds: readonly string[], wake: boolean): void;
   /** Has the line replaced. */

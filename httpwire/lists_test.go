@@ -108,7 +108,7 @@ type line struct {
 
 func (l *line) Header() http.Header    { return l.header }
 func (l *line) WriteHeader(status int) { l.status = status }
-func (l *line) Flush()                 {}
+func (*line) Flush()                   {}
 
 func (l *line) SetWriteDeadline(at time.Time) error {
 	l.mu.Lock()

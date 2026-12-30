@@ -1,7 +1,7 @@
 import { PASSIVE_HEADER } from "../../headers.js";
 
 /** One request the server saw. */
-export interface Call {
+interface Call {
   readonly what: "live" | "now" | "read";
   /** The lists asked for, or the list read. */
   readonly kinds: readonly string[];
@@ -23,7 +23,7 @@ export const NOW = "/api/lists/now";
 const utf8 = new TextEncoder();
 
 /** What a generated client's read answers. */
-export type ClientAnswer =
+type ClientAnswer =
   | { ok: true; status: 200; data: string; headers: Headers }
   | { ok: false; failure: "http"; status: number; headers: Headers }
   | { ok: false; failure: "network"; status: 0 };

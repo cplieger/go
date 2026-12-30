@@ -20,6 +20,7 @@ table := &httpwire.Table{
 ```
 
 - `Derive` makes the rows `lists.live`, the line, and `lists.now`, the same words as one answer. `New` binds them.
+- `Lists` takes the same callers as the reads. On a `Public` line everybody is anonymous, so a signed-in person would hear of `Public` lists alone.
 - Every 2xx of a read with `Changes` carries `List-Version`. It is taken before the handler runs, so it is never above what the answer shows.
 - **Name every list the rows depend on.** When a right to one project decides which tasks somebody sees, `tasks.list` names `projects` as well, or a list of its own for that, such as `task_rights`. Take one of its own where one read is `Personal` and the other is not: `Derive` refuses a list that is one person's in one read and everybody's in another.
 - **Read the rows after the handler began.** A handler that joins a read already under way would send old rows under a new version.
