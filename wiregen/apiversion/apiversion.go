@@ -347,7 +347,7 @@ func shadows(was map[string]any, method, path string) bool {
 
 func (c *check) operation(was, is map[string]any) {
 	c.rest("the call", was, is, "summary", "description", "tags", "x-adapter", "operationId", "parameters", "requestBody", "responses",
-		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-resend", "x-check", "x-changes", "x-max-body-bytes", "x-feed")
+		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-resend", "x-check", "x-changes", "x-max-body-bytes")
 	if o, n := str(was, "operationId"), str(is, "operationId"); o != n {
 		c.first("the call was named %s", o)
 	}
@@ -360,30 +360,10 @@ func (c *check) operation(was, is map[string]any) {
 	c.reasons(was, is)
 	c.limit("the request's body", "x-max-body-bytes", was, is, false, false)
 	each(set(list(was, "x-changes")), set(list(is, "x-changes")),
-		func(k string) { c.first("the live updates no longer tell of its kind %q", k) },
-		func(k string) { c.second("the live updates tell of its kind %q", k) },
+		func(k string) { c.first("it no longer names the list %q, so an open page misses its changes", k) },
+		func(k string) { c.second("it names the list %q", k) },
 		func(string) {})
-	c.feed(members(was, "x-feed"), members(is, "x-feed"))
 	c.responses(members(was, "responses"), members(is, "responses"))
-}
-
-// feed compares the change feed's facts: a page holds the source of each
-// kind, and asks a source that keeps a log for what it missed.
-func (c *check) feed(was, is map[string]any) {
-	c.rest("the change feed", was, is, "kinds", "logged")
-	old, now := members(was, "kinds"), members(is, "kinds")
-	each(old, now,
-		func(k string) { c.first("the change feed no longer has the kind %q", k) },
-		func(k string) { c.second("the change feed has the kind %q", k) },
-		func(k string) {
-			if old[k] != now[k] {
-				c.first("the kind %q of the change feed comes from %v, before from %v", k, now[k], old[k])
-			}
-		})
-	each(set(list(was, "logged")), set(list(is, "logged")),
-		func(k string) { c.first("the source %q of the change feed no longer keeps a log", k) },
-		func(k string) { c.second("the source %q of the change feed keeps a log", k) },
-		func(string) {})
 }
 
 // access compares who may call: another way to sign in, another kind of

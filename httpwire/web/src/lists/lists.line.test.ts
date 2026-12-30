@@ -150,6 +150,21 @@ describe("a line", () => {
     expect(tasks.drawn).toEqual(["a.1", "a.2"]);
   });
 
+  it("to a server that was killed is replaced once a read comes from the next one", async () => {
+    const w = world("tasks");
+    const list = w.show(w.tab(), "tasks");
+    await pass(3000);
+    await Promise.all([list.now(), pass(3000)]);
+    expect(w.server.calls.filter((c) => c.what === "live")).toHaveLength(1);
+
+    w.server.lines.clear(); // open, and never heard of again
+    w.server.versions.set("tasks", "b.1");
+    await Promise.all([list.now(), pass(3000)]);
+    w.server.change("tasks", "b.2");
+    await pass(3000);
+    expect(list.drawn).toEqual(["a.1", "a.1", "b.1", "b.2"]);
+    expect(w.server.calls.filter((c) => c.what === "live")).toHaveLength(2);
+  });
   it("stays right over a day with a cut every seven minutes and a restart every hour", async () => {
     const w = await settled();
     const cuts = 206;

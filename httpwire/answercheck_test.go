@@ -45,6 +45,7 @@ func TestTheAnswerCheckHoldsAnOwnJSONFormToTheGrammar(t *testing.T) {
 	}{
 		"a form its own reader refuses":    {reflect.TypeFor[pickyJSON](), `{"a":1}`, 0},
 		"a body that is no one JSON value": {reflect.TypeFor[pickyJSON](), `{"a":`, 1},
+		"a member it names twice":          {reflect.TypeFor[pickyJSON](), `{"a":1,"a":2}`, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := httpwire.CheckAnswerAs(tc.typ, []byte(tc.body)); len(got) != tc.want {

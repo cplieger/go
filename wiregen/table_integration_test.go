@@ -35,7 +35,7 @@ func TestTableClientAgainstTransport(t *testing.T) {
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": tableMain})
 	want := strings.Join([]string{
 		`rows [["auth.sso","auth.sso",[303]],["covers.get","covers.get",[200]],["events.stream","events.stream",[200]],` +
-			`["files.get","files.get",[200]],["jobs.start","jobs.start",[202]],["notes.get","notes.get",[200]],` +
+			`["files.get","files.get",[200]],["jobs.start","jobs.start",[202]],["lists.live","lists.live",[200]],["lists.now","lists.now",[200]],["notes.get","notes.get",[200]],` +
 			`["notes.list","notes.list",[200]],["notes.recent","notes.recent",[200,204]],["users.register","users.register",[201,200]]]`,
 		`register {"ok":true,"status":201,"data":{"id":"u1","name":"n"},"headers":{}}`,
 		`list {"ok":true,"status":200,"data":{"items":[{"id":"a","text":"t","tag":"0000000000000000.1"}],"offset":0,"total":1},"headers":{}}`,

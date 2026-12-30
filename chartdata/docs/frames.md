@@ -110,6 +110,20 @@ wait := measure.NewHistogram("job_wait_seconds", "Time a job waits to start", me
 	measure.WithBuckets(edges[1:12])) // 1 s to 1 h; measure's buckets are the upper bounds
 ```
 
+## The last days of a calendar
+
+`LastDays(now, zone, n)` returns when each of the last n calendar days of a zone began, today among them, and when tomorrow begins: n+1 instants, each later than the one before. Count what your store holds into the days between them, then draw a `CalendarFrame` from the first one, or a `BinsFrame` of the pairs:
+
+```go
+days := chartdata.LastDays(time.Now(), zone, 30)
+bins := make([]chartdata.Bin, 30)
+for i := range bins {
+	bins[i] = chartdata.Bin{From: float64(days[i].UnixMilli()), To: float64(days[i+1].UnixMilli())}
+}
+```
+
+A day is 23 or 25 hours long where the clocks change. In a zone that changes them at midnight a day can begin at 01:00, or read 00:00 twice, and then the first of them counts. A date a zone left out, such as 30 December 2011 on Samoa, is no day.
+
 ## Quantiles of a stored histogram
 
 `Quantile(edges, counts, q)` estimates the q-quantile of a histogram your store holds, such as the bucket counts of each day's rollup. It gives the same estimate an `AsQuantile` track takes, so a built frame and a sampled one agree to the number. Both obey ±`MaxMagnitude`: an estimate beyond it is a gap on the track, and a frame constructor refuses it.

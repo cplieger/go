@@ -92,6 +92,12 @@ func TestState_savesThatTheDiskRefuses(t *testing.T) {
 			t.Fatalf("Save() into a full file error = %v", err)
 		}
 		time.Sleep(3 * time.Minute)
+		if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error { // it never comes to the disk
+			_, err := tx.ExecContext(ctx, "delete from people where mail='nobody'")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 			if insert(ctx, tx) != nil {
 				return own

@@ -63,6 +63,10 @@ func (g personGuard) Person(ctx context.Context, action string) error {
 		return &httpwire.Error{Code: "not_found", Message: "no"}
 	case "binder code":
 		return &httpwire.Error{Code: "wire_mismatch", Message: "reload"}
+	case "unknown outcome":
+		return &httpwire.Error{Code: "outcome_unknown", Message: "it may have run"}
+	case "bare failure":
+		return &httpwire.Error{Code: "internal_error", Message: "dial db.internal failed"}
 	case "typed nil":
 		return errors.Join((*httpwire.Error)(nil), &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"})
 	case "field stale":
@@ -395,6 +399,45 @@ func TestRequirePersonsInternalErrorAnswersAsIssued(t *testing.T) {
 				t.Errorf("answered %d %s, want 500 internal_error as RequirePerson issued it", rec.Code, rec.Body)
 			}
 			wantLogged(t, sink, tc.log)
+		})
+	}
+}
+
+// Before the handler, a Person answer of the binder's own code says that
+// nothing ran only where no path of that code acted.
+func TestAPersonAnswerThatMayHaveActedNeverSaysNothingRan(t *testing.T) {
+	errUnknown := errors.New("unknown")
+	sink := &logSink{}
+	pc := newPersonCaseOf(t, func(tb *httpwire.Table) {
+		row(tb, "keys.rotate").Owners = []*httpwire.Owner{{
+			Name: "keys", Codes: []httpwire.OwnerCode{{Err: errUnknown, Code: "outcome_unknown"}}, Sentinels: map[string]error{"ErrUnknown": errUnknown},
+		}}
+	}, httpwire.WithLogger(slog.New(sink)))
+	rec := answer(pc.api, request(http.MethodPost, "/api/keys/rotate", "", "Principal", "unknown outcome"))
+	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" || pc.entries != 0 {
+		t.Errorf("answered %d %s after %d runs, want internal_error and no run", rec.Code, rec.Body, pc.entries)
+	}
+	wantLogged(t, sink, "only the binder answers")
+}
+
+// A guard's own internal_error is answered in httpwire's words, so what the
+// guard wrote into it stays inside.
+func TestAPersonsBareInternalErrorSaysHTTPWiresWords(t *testing.T) {
+	for name, want := range map[string]struct {
+		path    string
+		code    errcode.Code
+		message string
+	}{
+		"in the handler":     {"/api/settings/change", "internal_error", "internal error"},
+		"before the handler": {"/api/keys/rotate", "internal_not_run", "the server failed before running the request"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pc := newPersonCase(t)
+			pc.action = "secret_retarget"
+			rec := answer(pc.api, request(http.MethodPost, want.path, "", "Principal", "bare failure"))
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != want.code || env.Message != want.message {
+				t.Errorf("answered %d %s, want %s in the words %q", rec.Code, rec.Body, want.code, want.message)
+			}
 		})
 	}
 }

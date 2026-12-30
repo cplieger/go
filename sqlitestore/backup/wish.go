@@ -38,7 +38,8 @@ const (
 	RefusedChangeable Refusal = "others_can_change" // a person has to say Trusted
 	RefusedToday      Refusal = "today_unreadable"  // a person has to say WithoutToday
 	RefusedRoom       Refusal = "no_room"
-	RefusedOther      Refusal = "failed" // the log has it
+	RefusedWithdrawn  Refusal = "withdrawn" // a person has taken it back, or begun anew
+	RefusedOther      Refusal = "failed"    // the log has it
 )
 
 func refusal(err error) Refusal {
@@ -60,6 +61,8 @@ func refusal(err error) Refusal {
 		{sqlitestore.ErrDamaged, RefusedDamaged},
 		{sqlitestore.ErrNoRoom, RefusedRoom},
 		{sqlitestore.ErrFull, RefusedRoom},
+		{context.Canceled, RefusedCut},
+		{context.DeadlineExceeded, RefusedCut},
 	} {
 		if errors.Is(err, x.is) {
 			return x.why
@@ -83,11 +86,16 @@ type Change struct {
 var ErrAsked = errors.New("backup: something is asked for already, and waits for the next start")
 
 // wish is the file. Begun is set before the store is touched, and Had is when the newest
-// restore before that was.
+// restore before that was. Stopped says that a start was ended in the middle of it, and has
+// put everything back.
 type wish struct {
 	Change
 	Begun, Had time.Time
+	Stopped    bool
 }
+
+// waits says that the next start will carry it out.
+func (w *wish) waits() bool { return w.Ended.IsZero() && w.Begun.IsZero() && !w.late() }
 
 // late says that it does not count any more. Of one from the future nobody can tell.
 func (w *wish) late() bool {
@@ -108,7 +116,7 @@ func (b *Backups) Ask(ctx context.Context, c Choice) error {
 		return err
 	}
 	return b.alone(ctx, func() error {
-		if w, there, err := b.wish(); err == nil && there && w.Ended.IsZero() && w.Begun.IsZero() && !w.late() {
+		if w, there, err := b.wish(); err == nil && there && w.waits() {
 			return ErrAsked
 		}
 		err := b.write(ctx, wish{Choice: c, Asked: time.Now()})
@@ -117,6 +125,35 @@ func (b *Backups) Ask(ctx context.Context, c Choice) error {
 		}
 		return err
 	})
+}
+
+// Withdraw takes back what waits for the next start, if anything does. [Backups.Last] says
+// [RefusedWithdrawn] then.
+func (b *Backups) Withdraw(ctx context.Context) error {
+	if _, there, err := b.wish(); err == nil && !there {
+		return nil
+	}
+	return b.alone(ctx, func() error {
+		_, _, err := b.withdraw(ctx)
+		return err
+	})
+}
+
+// withdraw returns what has waited until now.
+func (b *Backups) withdraw(ctx context.Context) (w wish, waited bool, err error) {
+	w, there, err := b.wish()
+	if err != nil { // no start could read it either
+		return w, false, forget(b.wishFile())
+	}
+	if !there || !w.waits() {
+		return w, false, nil
+	}
+	over := w
+	over.Ended, over.Refused = time.Now(), RefusedWithdrawn
+	if err = b.write(ctx, over); err == nil {
+		b.c.log().Info("backup.withdrawn", "names", w.Names, "back", w.Back, "who", w.Who)
+	}
+	return w, true, err
 }
 
 // earlier says whether there is a state of this name that this version can go back to.
@@ -137,8 +174,10 @@ func (b *Backups) earlier(ctx context.Context, name string) error {
 // CarryOut brings back what a person has asked for, and writes down how it went. An app
 // calls it at every start, before it opens its store, and opens it afterwards whatever
 // this returns: without a wish nothing happens, and after a refusal nothing has changed.
-// A wish counts for an hour, and one that was begun is never tried again by itself: it
-// can have come to its end, and people have saved something since.
+// Where the disk did not even let everything be put back, opening the store does it, or
+// says why it cannot. A wish counts for an hour, and one that was begun is never tried
+// again by itself: it can have come to its end, and people have saved something since.
+// Only when ctx ends in the middle and everything is back, the next start tries once more.
 func (b *Backups) CarryOut(ctx context.Context) error {
 	if w, there, err := b.wish(); err != nil || !there || !w.Begun.IsZero() || !w.Ended.IsZero() {
 		return err
@@ -159,7 +198,9 @@ func (b *Backups) CarryOut(ctx context.Context) error {
 		if err == nil { // without this a later start could do it again
 			err = b.bringBack(ctx, w.Choice)
 		}
-		if errors.Is(err, sqlitestore.ErrLocked) { // the app still runs, and its next start finds the wish
+		stopped := err != nil && ctx.Err() != nil && !asked.Stopped // once, or a start that has too little time tries for an hour
+		if stopped || errors.Is(err, sqlitestore.ErrLocked) {       // the app still runs
+			asked.Stopped = asked.Stopped || stopped
 			return errors.Join(err, b.write(context.WithoutCancel(ctx), asked))
 		}
 		b.end(ctx, &w, time.Now(), refusal(err), err)

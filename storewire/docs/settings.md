@@ -105,13 +105,18 @@ The names at the end say what a finding rests on. When none of them has changed,
 
 `Saved` writes what has to be saved in the same step, and gets the fields that are new. Its error takes the whole save back. What has to happen afterwards, such as starting a source anew, hears of it by `DB.OnSaved` with the name `settings.mail`.
 
+Two functions of the `Set` stand around every write:
+
+- **`Saving` is asked first,** inside the write: for a save, for one that is sent again, and for a file, also one that changes nothing. Use it for what has to be true in the moment of the write, such as that the caller is still an owner. It reads with the write's own `tx` and writes nothing. Its error takes the write back. Name its codes in the set's `Codes`, or map your errors in its `Owners`. A section with `OwnCalls` is saved by your own calls, so ask the same there.
+- **`Landed` runs when a save or a file is on the disk, before the answer goes out.** Read the values there and take them over: the app then goes by them when the page hears that they are saved. When it fails, the page reads `internal_error` and the save stays. The same save sent again, or the next one, runs it again. One runs at a time, so keep it short. A section with `OwnCalls` takes its values over in your own calls, under a lock that your `Landed` holds too. What may come after the answer belongs into `DB.OnSaved`.
+
 ## Who may do what
 
-`Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right.
+`Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. The list of the sections and the history leave out what the caller may not read.
 
-Settings that ask for more than a right, such as a fresh sign-in, belong in a set of their own over a file of their own. `Adapter` takes several sets.
+Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
 
 ## A file of settings
 

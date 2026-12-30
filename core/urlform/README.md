@@ -112,7 +112,7 @@ link := u.String() // what was checked, not the raw text
 ## API
 
 - `Classify` returns a `Form`, which holds the `Class` and the facts a browser sees: `Trimmed`, `Host`, `Scheme`, `Port`, `HasBackslash`, `HasTabOrNewline`, `HasUserInfo`, `HasHiddenUserInfo` and `HostUnrecoverable`.
-- `Class` is one of `ClassEmpty`, `ClassMalformed`, `ClassAbsolute`, `ClassHiddenHost`, `ClassProtocolRelative`, `ClassSchemelessHost` and `ClassRelative`.
+- `Class` is one of `ClassEmpty`, `ClassMalformed`, `ClassAbsolute`, `ClassHiddenHost`, `ClassProtocolRelative`, `ClassSchemelessHost` and `ClassRelative`. Its `String` is a word for a log line, such as `hidden_host`.
 - `Form.NormalizedPath` returns the path a browser resolves, with dot segments removed.
 - `Form.IsHTTPLink` says whether an address can be shown as a link.
 - `LogOrigin` and `LogURL` write an address into a log line.

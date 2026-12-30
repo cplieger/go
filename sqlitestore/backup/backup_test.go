@@ -1191,7 +1191,7 @@ func TestState_oldOnesThatStay(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(a.c.Dir, made[0].Name)); err != nil {
 		t.Fatal(err)
 	}
-	a.run(t, backup.ByHand)
+	a.next(t) // it looks, also when no backup is made any more
 	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
 		t.Errorf("after a person has removed it: %v", got)
 	}
@@ -1287,5 +1287,129 @@ func TestConfig_changed(t *testing.T) {
 	a.run(t, backup.ByHand)
 	if seen[0] != "true false" || seen[len(seen)-1] != "false true" {
 		t.Errorf("seen = %v, want first a run and at the end a good backup", seen)
+	}
+}
+
+func TestState_reach(t *testing.T) {
+	a := newApp(t, nil)
+	a.run(t, backup.ByHand)
+	for _, tt := range []struct {
+		mode   os.FileMode
+		anyone bool
+	}{{0o755, true}, {0o700, false}} {
+		if err := os.Chmod(a.c.Dir, tt.mode); err != nil {
+			t.Fatal(err)
+		}
+		a.next(t) // it looks
+		if got := a.b.State(time.Now()).Reach; got.Anyone() != tt.anyone {
+			t.Errorf("Reach of a folder with %o = %v, want anyone: %v", tt.mode, got, tt.anyone)
+		}
+	}
+}
+
+// The command on the server does not know the key.
+func TestList_noKeyIsNoOtherKey(t *testing.T) {
+	key := ""
+	a := newApp(t, func(c *backup.Config) { c.KeyID = func() string { return key } })
+	a.run(t, backup.ByHand)
+	key = "key-1"
+	for _, x := range a.list(t) {
+		if x.KeyID != "" || x.OtherKey {
+			t.Errorf("a backup without a key: %+v, want no other key", x)
+		}
+	}
+}
+
+// Two servers make theirs in one folder in the same second.
+func TestRun_filesOfOneRun(t *testing.T) {
+	a := newApp(t, nil)
+	first := a.run(t, backup.ByHand)
+	second := a.run(t, backup.ByHand)
+	if len(first) != 2 || first[0].Run == "" || first[0].Run != first[1].Run {
+		t.Errorf("Run of the files of one run = %q and %q, want the same", first[0].Run, first[1].Run)
+	}
+	if second[0].Run == first[0].Run {
+		t.Errorf("two runs have the same Run %q", first[0].Run)
+	}
+	for _, x := range a.list(t) {
+		if x.Run != first[0].Run && x.Run != second[0].Run {
+			t.Errorf("the list has Run %q of %s, want one of the two", x.Run, x.Name)
+		}
+	}
+}
+
+func TestState_runningFromTheBegin(t *testing.T) {
+	var a *app
+	var seen []string
+	look := func() {
+		if r := a.b.State(time.Now()).Running; r == nil {
+			seen = append(seen, "nothing")
+		} else if since := time.Since(r.Since); since < 0 || since > time.Minute {
+			t.Errorf("Running.Since is %v ago", since)
+		} else {
+			seen = append(seen, r.File)
+		}
+	}
+	a = newApp(t, func(c *backup.Config) {
+		c.Before = func(context.Context) error { look(); return nil }
+		c.KeyID = func() string { look(); return "key-1" } // asked while a file is made
+	})
+	a.run(t, backup.ByHand)
+	if len(seen) == 0 || seen[0] != "" || slices.Contains(seen, "nothing") || !slices.Contains(seen, "notes") || !slices.Contains(seen, "accounts") {
+		t.Errorf("Running was %q, want no file first and then both", seen)
+	}
+	if r := a.b.State(time.Now()).Running; r != nil {
+		t.Errorf("Running = %+v after the run", r)
+	}
+}
+
+// The night was good. By day the app starts while the share is away, and then it is back.
+func TestState_shareAwayAfterAGoodNight(t *testing.T) {
+	there := filepath.Join(t.TempDir(), "nas")
+	a := newApp(t, nil)
+	if err := errors.Join(os.Mkdir(there, 0o700), a.b.MoveTo(t.Context(), there)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	a.b.Next(t.Context(), now, now.Hour())
+	a.run(t, backup.Nightly)
+	if err := os.Rename(there, there+"-off"); err != nil {
+		t.Fatal(err)
+	}
+	a.start(t)
+	a.b.Next(t.Context(), now, now.Hour())
+	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
+		t.Fatalf("Run() error = %v, want %v", err, backup.ErrFolderGone)
+	}
+	if err := os.Rename(there+"-off", there); err != nil {
+		t.Fatal(err)
+	}
+	a.b.Next(t.Context(), now, now.Hour())
+	if s := a.b.State(time.Now()); len(s.Conditions) != 0 {
+		t.Errorf("conditions = %v with the share and its backups back, want none", s.Conditions)
+	}
+
+	// A failure by hand stays until one goes well.
+	open := a.set
+	a.set = nil
+	if _, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil {
+		t.Error("Run() without a store has made a backup")
+	}
+	a.set = open
+	a.b.Next(t.Context(), now, now.Hour())
+	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+		t.Errorf("conditions = %v after a failure by hand, want %s", s.Conditions, backup.CondFailed)
+	}
+}
+
+func TestNext_afterARestart(t *testing.T) {
+	a := newApp(t, nil)
+	now := time.Now().UTC()
+	a.b.Next(t.Context(), now, now.Hour())
+	a.run(t, backup.Nightly)
+	a.start(t)
+	want := time.Date(now.Year(), now.Month(), now.Day()+1, now.Hour(), 0, 0, 0, time.UTC)
+	if got := a.b.Next(t.Context(), now, now.Hour()); !got.Equal(want) {
+		t.Errorf("Next() = %v with the backup of this night there, want %v", got, want)
 	}
 }

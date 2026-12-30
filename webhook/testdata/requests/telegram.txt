@@ -1,9 +1,9 @@
 POST https://api.telegram.org/botKEY%2F1+secret/sendMessage
 Content-Type: application/json
 
-{"chat_id":"-1001234567890","text":"Backup \"my_big_job\" is late\nLine one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\nSilent for: 2h\nSeen by: node_1 @here\nhttps://app.example.com/m/7?a=1&b=2"}
+{"chat_id":"-1001234567890","text":"Backup \"my_big_job\" is late\nLine one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`\nSilent for: 2h\nSeen by: node_1 @here\nhttps://app.example.com/m/7?a=1&b=2"}
 ---
 POST https://api.telegram.org/botKEY%2F1+secret/sendMessage
 Content-Type: application/json
 
-{"chat_id":"-1001234567890","text":"Backup \"my_big_job\" is late\nLine one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more"}
+{"chat_id":"-1001234567890","text":"Backup \"my_big_job\" is late\nLine one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`"}

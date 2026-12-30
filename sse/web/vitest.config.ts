@@ -12,8 +12,8 @@ if (!browserAvailable) {
   );
 }
 
-// The engines the change feed's browser suites run in, which CI sets from package.json's
-// cplieger.browsers; Chromium alone when it is unset.
+// The engines the browser suites run in, which CI sets from package.json's cplieger.browsers;
+// Chromium alone when it is unset.
 const ENGINES = (process.env["CPLIEGER_BROWSERS"] ?? "chromium").split(",") as (
   "chromium" | "firefox" | "webkit"
 )[];
@@ -56,18 +56,8 @@ const projects = [
           test: {
             name: "browser",
             include: ["src/**/*.test.ts"],
-            exclude: ["src/**/*.node.test.ts", "src/feed/**", "node_modules/**"],
-            sequence: { groupOrder: 1 },
-            browser: browserMode([{ browser: "chromium" }]),
-          },
-        },
-        {
-          extends: true,
-          test: {
-            name: "engines",
-            include: ["src/feed/**/*.test.ts"],
             exclude: ["src/**/*.node.test.ts", "node_modules/**"],
-            sequence: { groupOrder: 2 },
+            sequence: { groupOrder: 1 },
             browser: browserMode(
               ENGINES.map((browser) =>
                 browser === "chromium"

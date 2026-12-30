@@ -39,6 +39,7 @@ func CertPool(pem []byte) (*x509.CertPool, error) {
 // under the 59-second bound ends untyped: net/http dials apart from the request's context.
 func Transport(opts ...TransportOption) *http.Transport {
 	t := baseTransport()
+	t.DialContext = markOwnTimeout(t.DialContext)
 	for _, o := range opts {
 		if o != nil {
 			o.applyTransport(t)

@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/httpwire/internal/field"
+	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
 // markStage is where a request stands against its row's handler, which
@@ -111,7 +113,12 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 
 // markRan is called immediately before a row's handler, and nowhere a
 // lookup may still run.
-func markRan(r *http.Request) { markOf(r).set(stageRan) }
+func markRan(r *http.Request) {
+	markOf(r).set(stageRan)
+	if n, ok := r.Context().Value(wirelink.Ran{}).(*atomic.Int32); ok {
+		n.Add(1)
+	}
+}
 
 // strip answers a copy of r whose header and trailers hold each field under
 // its canonical key alone, with every Cookie line, Authorization,

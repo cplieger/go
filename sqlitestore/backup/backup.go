@@ -9,6 +9,7 @@ package backup
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -72,10 +73,10 @@ type Config struct {
 	// KeyID names the key that seals the app's secrets, and never is that key. It
 	// is nil when the app seals nothing.
 	KeyID func() string
-	// Before is called before each run, while the store is open, for what the app puts
-	// into the store for it, such as a file that another program writes. An error makes the
-	// run a failed one: such a backup would look like a whole one. It must not call Run,
-	// which would wait for it.
+	// Before is called before each run that has a backup to make, while the store is open,
+	// for what the app puts into the store for it, such as a file that another program
+	// writes. An error makes the run a failed one: such a backup would look like a whole
+	// one. It must not call Run, which would wait for it.
 	Before func(ctx context.Context) error
 	// Changed is called when a run has changed what [Backups.State] says, for a page that
 	// is open. It must not wait for anything. That a backup is late comes with time alone.
@@ -94,15 +95,17 @@ type Backups struct {
 
 	mu     sync.Mutex
 	gone   bool
-	looked bool // once, at who can read the folder
+	reach  *filesafe.Reach // who else can read the folder
+	looked bool            // once, for the log to say it
 	files  map[string]FileState
+	night  map[string]bool // the files whose last failed try was that of a night
 	stay   map[string]bool // the names of those that are too old and could not be removed
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
 	keep   map[string]Keep
 	on     map[string]time.Time // when the nightly ones of a file were switched on again
-	roomed time.Time            // when a night has last looked for room to give back, zero before the first
+	roomed time.Time            // when a night has last looked for room to give back, or the start of the app
 
 	from bool // the folder is c.Dir, whatever a person has chosen
 }
@@ -144,7 +147,7 @@ func New(c Config) (*Backups, error) {
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, on: map[string]time.Time{}, stay: map[string]bool{}}
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, roomed: born, stay: map[string]bool{}}
 }
 
 // SetKeep says from now on how many stay, in place of [Config.Keep]. The app calls it at
@@ -191,8 +194,9 @@ func (b *Backups) keeps(why Reason) map[string]int {
 
 // Next returns when the nightly backup is due: at the hour, in the zone of now. One
 // that was missed is due at once, and after a failed try the next one is due an
-// hour later. Ask again at least once an hour, since a person can change the hour
-// and a clock can be set.
+// hour later. With the nightly backups switched off a run is still due at the hour, for
+// the room of deleted rows. Ask again at least once an hour, since a person can change the
+// hour and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
 	if err := b.refresh(ctx); err != nil {
 		b.c.log().Warn("backup.folder.unreadable", "error", err)
@@ -253,6 +257,7 @@ func (b *Backups) lacks(file string, at time.Time) bool {
 type record struct {
 	App     string           `json:"app"`
 	Run     time.Time        `json:"run"`
+	RunID   string           `json:"run_id"`
 	Since   time.Time        `json:"since"`
 	Why     Reason           `json:"why"`
 	Who     string           `json:"who"`
@@ -290,26 +295,23 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 }
 
 func (b *Backups) all(ctx context.Context, most map[string]int, why Reason, who string) (made []Backup, all error) {
-	var files []string // in the order of the store
-	for _, f := range b.c.Store.Files {
-		if most[f.Name] > 0 {
-			files = append(files, f.Name)
-		}
+	dir, have, files, err := b.toMake(ctx, most, why)
+	if err == nil && len(files) == 0 { // what the app does before a run could only fail a night that was good
+		return nil, nil
 	}
-	dir, have, err := b.ready(ctx)
+	b.running(&Running{Since: time.Now()})
+	defer b.running(nil)
+	if err == nil && b.c.Before != nil {
+		err = b.c.Before(ctx)
+	}
 	if err != nil {
-		b.note(ctx, files, Backup{}, err)
+		b.note(ctx, why, files, Backup{}, err)
 		return nil, err
 	}
-	b.stand(have)
-	b.lookAgain(dir)
-	run := time.Now().UTC().Truncate(time.Second)
+	run, id := time.Now().UTC().Truncate(time.Second), rand.Text()
 	for _, file := range files {
-		if why == Nightly && b.done(file, run) {
-			continue
-		}
-		x, err := b.one(ctx, file, dir, have, record{App: b.c.App, Version: b.c.Store.Version, Run: run, Since: run, Why: why, Who: who})
-		b.note(ctx, []string{file}, x, err)
+		x, err := b.one(ctx, file, dir, have, record{App: b.c.App, Version: b.c.Store.Version, Run: run, RunID: id, Since: run, Why: why, Who: who})
+		b.note(ctx, why, []string{file}, x, err)
 		if err == nil {
 			made = append(made, x)
 			// A folder that takes files and gives none up is no reason to make another
@@ -324,16 +326,26 @@ func (b *Backups) all(ctx context.Context, most map[string]int, why Reason, who 
 	return made, all
 }
 
-// ready finds the folder and what is in it, and has the app put into the store what
-// belongs there.
-func (b *Backups) ready(ctx context.Context) (dir string, have []Backup, err error) {
+// toMake finds the folder, what is in it, and the files that need a backup of this kind, in
+// the order of the store.
+func (b *Backups) toMake(ctx context.Context, most map[string]int, why Reason) (dir string, have []Backup, files []string, err error) {
+	for _, f := range b.c.Store.Files {
+		if most[f.Name] > 0 {
+			files = append(files, f.Name)
+		}
+	}
 	if dir, err = b.folder(true); err == nil {
 		have, err = b.list(ctx, dir)
 	}
-	if err == nil && b.c.Before != nil {
-		err = b.c.Before(ctx)
+	if err != nil {
+		return dir, nil, files, err
 	}
-	return dir, have, err
+	b.stand(have)
+	b.lookAgain(dir)
+	if why == Nightly {
+		files = slices.DeleteFunc(files, func(file string) bool { return b.done(file, time.Now()) })
+	}
+	return dir, have, files, nil
 }
 
 // worth is how much has to be free in a file, and at least half of it, before its
@@ -409,7 +421,6 @@ func (b *Backups) one(ctx context.Context, file, dir string, have []Backup, r re
 		return Backup{}, err
 	}
 	b.running(&Running{File: file, Since: start})
-	defer b.running(nil)
 	b.optimize(ctx, db, file, r.Why)
 	if b.c.KeyID != nil {
 		r.KeyID = b.c.KeyID()
@@ -441,10 +452,11 @@ func (b *Backups) one(ctx context.Context, file, dir string, have []Backup, r re
 }
 
 // finished looks at a backup that was just made. One that cannot be read is none, and
-// must not push out a good one.
+// must not push out a good one. One that a stop kept from being read may be good, so the
+// look does not end with the context.
 func (b *Backups) finished(ctx context.Context, dir, name string) (Backup, error) {
 	p := filepath.Join(dir, name)
-	x, err := b.look(ctx, dir, name)
+	x, err := b.look(context.WithoutCancel(ctx), dir, name)
 	if err == nil && x.Fits != "" {
 		err = fmt.Errorf("backup: what was made cannot be read (%s)", x.Fits)
 	}
@@ -585,14 +597,19 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 	return err
 }
 
-// lookAgain forgets those that could not be removed and are gone now.
+// lookAgain forgets those that could not be removed and are gone now. A share can hang
+// here, and [Backups.State] must not wait for it.
 func (b *Backups) lookAgain(dir string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	maps.DeleteFunc(b.stay, func(name string, _ bool) bool {
-		_, err := os.Lstat(filepath.Join(dir, name))
-		return errors.Is(err, fs.ErrNotExist)
-	})
+	names := slices.Collect(maps.Keys(b.stay))
+	b.mu.Unlock()
+	for _, name := range names {
+		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
+			b.mu.Lock()
+			delete(b.stay, name)
+			b.mu.Unlock()
+		}
+	}
 }
 
 // inOrder puts those from the future last: the clock was wrong when they were made,

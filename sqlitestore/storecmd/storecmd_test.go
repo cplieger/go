@@ -327,3 +327,32 @@ func TestRun_leavesWordForTheApp(t *testing.T) {
 		t.Errorf("after a refusal: %+v", x)
 	}
 }
+
+// Somebody has asked for a backup in the app, and begins anew on the server instead.
+func TestRun_resetTakesAWishBack(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	name, _, _ := strings.Cut(store(t, c, storecmd.Done, "by_hand", "backup"), " ")
+	c.Open = func() *sqlitestore.Set { return nil }
+	b, err := backup.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Ask(t.Context(), backup.Choice{Names: []string{name}}); err != nil {
+		t.Fatal(err)
+	}
+	store(t, c, storecmd.Failed, "", "reset", "nothing")
+	if x, ok, err := b.Last(t.Context()); err != nil || !ok || !x.Ended.IsZero() {
+		t.Errorf("after a refused reset: Last() = %+v, %v, %v, want that it waits", x, ok, err)
+	}
+	store(t, c, storecmd.Done, "new and empty", "reset", "notes", "accounts")
+	if x, _, err := b.Last(t.Context()); err != nil || x.Refused != backup.RefusedWithdrawn {
+		t.Errorf("Last() = %+v, %v, want %s", x, err, backup.RefusedWithdrawn)
+	}
+	if err := b.CarryOut(t.Context()); err != nil {
+		t.Errorf("CarryOut() error = %v", err)
+	}
+	if n := with(t, c, sqlitestore.Open, "b"); n != 1 {
+		t.Errorf("the new store has %d rows, want 1", n)
+	}
+}

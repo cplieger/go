@@ -215,8 +215,7 @@ func Table() *httpwire.Table {
 			{Name: SchemeSession, Kind: httpwire.SchemeAPIKeyCookie, Param: "fixture_session"},
 			{Name: SchemeKey, Kind: httpwire.SchemeBearer},
 		},
-		Sources: []httpwire.FeedSource{{Name: "store", Log: true}},
-		Kinds:   []httpwire.FeedKind{{Name: "notes", Source: "store"}},
+		Lists: session,
 		Areas: []httpwire.Area{
 			{Name: "auth", Description: "Signing in through the identity provider."},
 			{Name: "covers", Description: "The notes' cover images."},
@@ -251,7 +250,7 @@ func Table() *httpwire.Table {
 			},
 			{
 				Name: "events.stream", Method: http.MethodGet, Path: "/events", Summary: "Events", Description: "Streams the note events.",
-				Kind: httpwire.Stream, Access: session, Feed: true,
+				Kind: httpwire.Stream, Access: session,
 				Events: []httpwire.Event{
 					{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: httpwire.Access{Class: httpwire.Session}},
 					{Name: "job_done", Data: reflect.TypeFor[Job](), Readers: httpwire.Access{Class: httpwire.Key, Scope: "read"}},

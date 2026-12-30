@@ -535,7 +535,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 	}
 
 	t.Run("refusal fields", func(t *testing.T) {
-		long := strings.Repeat("a", 300) + ".example"
+		long := strings.Repeat("abcdefg.", 20) + "example"
 		cases := []struct {
 			name, host, requestID string
 			want                  map[string]any
@@ -543,15 +543,11 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 			{"not in allowlist", "bad.example:9848", "rid-1", map[string]any{
 				"reason": "host not in allowlist", "host": "bad.example:9848", "request_id": "rid-1",
 			}},
-			{"malformed", "[::1", "", map[string]any{"reason": "malformed host", "host": "[::1"}},
+			{"malformed", "[::1", "", map[string]any{"reason": "malformed host", "host": ""}},
+			{"a key where the name belongs", "KEY=made up", "", map[string]any{"reason": "malformed host", "host": ""}},
 			{"missing", "", "", map[string]any{"reason": "missing host", "host": ""}},
 			{"long host is cut", long, "", map[string]any{
-				"reason": "malformed host", "host": long[:128] + "...(truncated)",
-			}},
-			// "é" is two bytes, so byte 128 is a continuation byte and the
-			// cut steps back to the rune start at 127.
-			{"cut keeps whole runes", strings.Repeat("a", 127) + "é" + long, "", map[string]any{
-				"reason": "malformed host", "host": strings.Repeat("a", 127) + "...(truncated)",
+				"reason": "host not in allowlist", "host": long[:128] + "...(truncated)",
 			}},
 		}
 		for _, tc := range cases {
@@ -625,10 +621,10 @@ func TestHostPolicy_LogRefusal_isMiddlewaresLine(t *testing.T) {
 	logCap := &captureHandler{}
 	policy, _ := httpserver.ParseHostEntries([]string{"allowed.example"},
 		httpserver.WithHostAllowlistLogger(slog.New(logCap)))
-	for name, tc := range map[string]struct{ host, reason string }{
-		"not listed": {"evil.example", "host not in allowlist"},
-		"malformed":  {"bad host!", "malformed host"},
-		"missing":    {"", "missing host"},
+	for name, tc := range map[string]struct{ host, logged, reason string }{
+		"not listed": {"evil.example", "evil.example", "host not in allowlist"},
+		"malformed":  {"bad host!", "", "malformed host"},
+		"missing":    {"", "", "missing host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := len(logCap.snapshot())
@@ -645,7 +641,7 @@ func TestHostPolicy_LogRefusal_isMiddlewaresLine(t *testing.T) {
 			}
 			want := map[string]any{
 				"reason": tc.reason,
-				"host":   tc.host,
+				"host":   tc.logged,
 				"remote": "203.0.113.9:5000",
 			}
 			if got := attrsOf(recs[0]); !maps.Equal(got, want) {

@@ -17,6 +17,8 @@ sqlite-live/
 
 SQLite puts its temporary files here too, for a large sort or a large change. So your image needs no `/tmp` and can be read-only, and the disk that has to have the room is the one of your data. The setting holds for every SQLite database your program opens.
 
+The folder can be a link, for data on another disk. When somebody else than your app or root can change that link, sqlitestore warns with `sqlitestore.folder.link_not_safe`: your app could open another store then.
+
 Give the folder nothing else to hold. Whoever backs up the machine leaves it out and saves your app's own backups.
 
 While your app runs, the file says so in its header, with the number the file has on the disk, and the log is never empty. After an orderly close the header says that the file is whole. That is how sqlitestore tells a lost log and a copied file from a good one.

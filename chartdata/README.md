@@ -96,6 +96,7 @@ The package examples on pkg.go.dev show more cases, and `go test` keeps them tru
 - Read state: `Count` and `CountOf`, an API row's figure for a count read elsewhere, `Read` and `ReadOf`, a read beside any other figure and a frame's `read`, and `MaxReasonBytes`.
 - Refusals: `RefusalError` and `Rule` with its constants.
 - Limits: `MaxValues`, `MaxRows`, `MaxSubRows`, `MaxMagnitude`, `MaxCalendarDays`, `MinEvery`, `MaxPoints`, `MaxLabelSets` and `MaxBaselines`, and the duration ladder `DurationEdges`.
+- Days: `LastDays`, when each of the last calendar days of a zone began.
 - Quantiles: `Quantile`, the estimate an `AsQuantile` track takes, from a histogram's edges and per-bucket counts.
 - Sampling: `NewSampler` with `Sampling`, `(*Sampler).Run`, `Series` and `Bins`, and `Sampled` with its options `Where`, `By`, `Key`, `AsQuantile` and `AsBins`.
 - Events: `FrameEvent` and `FrameEventKind` with its constants, `AppendColumn`, `AppendBin`, `ReplaceColumn`, `ReplaceBin`, `ResetAt` and `SetFrame`.

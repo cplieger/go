@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
@@ -711,6 +712,52 @@ func TestAGuardlessAPIRefusesA401(t *testing.T) {
 
 // inner is h behind an http.TimeoutHandler whose deadline it meets.
 func inner(h http.HandlerFunc) http.Handler { return http.TimeoutHandler(h, time.Minute, "timed out") }
+
+// A HEAD's refusal reaches the auditor as the GET's does, and its mark stays
+// inside: a HEAD answer has its header alone to carry it out.
+func TestAHeadsRefusalReachesTheAuditor(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		t.Run(method, func(t *testing.T) {
+			c, calls, rec := auditCase(t, session, notOwned)
+			row(c.tb, "job.get").Codes = []errcode.Code{codeNotOwned}
+			c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+				return job{}, &httpwire.Error{Code: codeNotOwned, Message: "not yours"}
+			})
+			c.mustBuild(t).ServeHTTP(rec, request(method, "/api/jobs/one", "", "Cookie", "sid=s1"))
+			want := []refusalCall{{row: "job.get", code: codeNotOwned, message: "not yours", kind: httpwire.ShapeSession}}
+			if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
+				t.Errorf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
+			}
+			if got := rec.Result().Header["Httpwire-Refusal"]; got != nil {
+				t.Errorf("the answer carries the refusal's mark %q", got)
+			}
+		})
+	}
+}
+
+// A refusal that a handler wrote just before http.TimeoutHandler gave up on
+// it was never sent, so the auditor hears nothing of it.
+func TestARefusalATimeoutOvertakesReachesNoAuditor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, calls, rec := auditCase(t, session, notOwned)
+		catalog := c.tb.Catalog
+		late := func(w http.ResponseWriter, r *http.Request) {
+			catalog.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "not yours"})
+			<-r.Context().Done()
+		}
+		c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
+			inner(late).ServeHTTP(w, r)
+			return nil
+		})
+		c.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
+		if rec.Code < http.StatusInternalServerError || len(*calls) != 0 || strings.Contains(rec.Body.String(), string(codeNotOwned)) {
+			t.Errorf("answered %d %s; Refused saw %+v, want the timeout's failure and no call", rec.Code, rec.Body, *calls)
+		}
+		if got := rec.Result().Header["Httpwire-Refusal"]; got != nil {
+			t.Errorf("the answer carries the refusal's mark %q", got)
+		}
+	})
+}
 
 // A hold's refusal reaches the auditor. An auditor that panics is logged
 // by the panic's type only, and the refusal still goes out: the hold runs

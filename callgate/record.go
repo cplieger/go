@@ -82,54 +82,87 @@ func (g *Gate) dropSave(key [32]byte) bool {
 }
 
 // save writes s's record, unless s was dropped or the gate left its Set
-// meanwhile.
+// meanwhile, and logs with no lock held, since a log handler may ask the gate.
 func (g *Gate) save(ctx context.Context, s *disableSave) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if err := g.lockRecords(ctx); err != nil {
+	old, err := g.store(ctx, s)
+	logger := g.logger()
+	for _, r := range old.dropped {
+		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential may be sent again", "gate", g.name, "age", time.Since(r.At))
+	}
+	if old.err != nil {
+		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest could not be dropped; the next refusal drops it", "gate", g.name, "err_class", storeErrClass(old.err))
+	}
+	if err != nil {
+		logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again", "gate", g.name, "err_class", storeErrClass(err))
+	}
+}
+
+// logger is the gate's logger as Reconfigure last set it.
+func (g *Gate) logger() *slog.Logger {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cfg.Logger
+}
+
+// pastCap is what became of the records over maxRecords: those dropped, and the
+// error that kept the rest.
+type pastCap struct {
+	err     error
+	dropped []Record
+}
+
+// store is save under its locks. Its error is that of a write that failed, nil
+// when s no longer counts.
+func (g *Gate) store(ctx context.Context, s *disableSave) (old pastCap, err error) {
+	if err = g.lockRecords(ctx); err != nil {
 		g.mu.Lock()
-		g.saved(ctx, s, err)
-		g.unlock()
-		return
+		defer g.unlock()
+		return old, g.saved(s, err)
 	}
 	defer g.unlockRecords()
 	g.mu.Lock()
-	current, st, logger := g.unstored[s.key] == s && g.left() == nil, g.cfg.Disables, g.cfg.Logger
+	current, st := g.unstored[s.key] == s && g.left() == nil, g.cfg.Disables
 	g.mu.Unlock()
 	if !current {
-		return
+		return old, nil
 	}
-	err := g.put(ctx, liveRecords{s: st, h: st}, logger, s)
+	old, err = g.put(ctx, liveRecords{s: st, h: st}, s)
 	g.mu.Lock()
-	g.saved(ctx, s, err)
-	g.mu.Unlock()
+	defer g.mu.Unlock()
+	return old, g.saved(s, err)
 }
 
-// put adds s's record, first dropping the oldest records while the gate
-// holds maxRecords; the records lock is held.
-func (g *Gate) put(ctx context.Context, st liveRecords, logger *slog.Logger, s *disableSave) error {
+// put adds s's record and then drops the oldest ones past maxRecords, so a write
+// that fails loses none; one that cannot be dropped goes with the next. The
+// records lock is held.
+func (g *Gate) put(ctx context.Context, st liveRecords, s *disableSave) (old pastCap, err error) {
 	fp, err := st.Hash(ctx, s.credential)
 	if err != nil {
-		return err
+		return old, err
 	}
 	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
-		return err
+		return old, err
 	}
-	now := time.Now()
+	if err := st.PutDisable(ctx, g.storeName, Record{At: time.Now(), Fingerprint: fp, Reason: s.cause.reason, Status: s.cause.status}); err != nil {
+		return old, err
+	}
 	byAge := slices.SortedFunc(slices.Values(recs), func(a, b Record) int { return a.At.Compare(b.At) })
 	for _, r := range byAge[:max(0, len(byAge)-maxRecords+1)] {
-		if err := st.DeleteDisable(ctx, g.storeName, r.Fingerprint); err != nil {
-			return err
+		if old.err = st.DeleteDisable(ctx, g.storeName, r.Fingerprint); old.err != nil {
+			break
 		}
-		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential is no longer refused", "gate", g.name, "age", now.Sub(r.At))
+		old.dropped = append(old.dropped, r)
 	}
-	return st.PutDisable(ctx, g.storeName, Record{At: now, Fingerprint: fp, Reason: s.cause.reason, Status: s.cause.status})
+	return old, nil
 }
 
-// saved applies the end of s's write: a stored record is mirrored, a failed
-// one is logged and kept off in memory, never written again; g.mu is held.
-func (g *Gate) saved(ctx context.Context, s *disableSave, err error) {
+// saved applies the end of s's write: a stored record is mirrored, a failed one
+// is kept off in memory, never written again, and its error answered unless s no
+// longer counts; g.mu is held.
+func (g *Gate) saved(s *disableSave, err error) error {
 	if err == nil {
 		if g.unstored[s.key] == s {
 			delete(g.unstored, s.key)
@@ -139,14 +172,14 @@ func (g *Gate) saved(ctx context.Context, s *disableSave, err error) {
 			c.checked = true
 		}
 		g.publish(time.Now())
-		return
+		return nil
 	}
 	if g.unstored[s.key] != s {
-		return
+		return nil
 	}
-	g.cfg.Logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again", "gate", g.name, "err_class", storeErrClass(err))
 	s.failed = true
 	g.publish(time.Now())
+	return err
 }
 
 // msgRecordsUnread is the log line of a record check that could not read
@@ -173,28 +206,41 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	if done {
 		return nil
 	}
-	if err := g.lockRecords(ctx); err != nil {
+	msg, err := b.readRecord(ctx)
+	if msg == "" {
 		return err
+	}
+	g.logger().ErrorContext(ctx, msg, "gate", g.name, "err_class", storeErrClass(err))
+	return errUnchecked
+}
+
+// readRecord is checkRecord under the records lock. A store's failure under a live
+// ctx comes with msg, its log line, for checkRecord to write once the lock is given
+// back.
+func (b *Binding) readRecord(ctx context.Context) (msg string, err error) {
+	g := b.g
+	if ended := g.lockRecords(ctx); ended != nil {
+		return "", ended
 	}
 	defer g.unlockRecords()
 	g.mu.Lock()
-	done, st, logger := b.recall(ctx), liveRecords{s: g.cfg.Disables, h: g.cfg.Disables}, g.cfg.Logger
+	done, st := b.recall(ctx), liveRecords{s: g.cfg.Disables, h: g.cfg.Disables}
 	g.mu.Unlock()
 	if done {
-		return nil
+		return "", nil
 	}
 	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
-		return g.unchecked(ctx, logger, msgRecordsUnread, err)
+		return unread(ctx, msgRecordsUnread, err)
 	}
 	found, err := naming(ctx, st, recs, b.credential)
 	if err != nil {
-		return g.unchecked(ctx, logger, "callgate: the credential could not be checked against its disable records", err)
+		return unread(ctx, "callgate: the credential could not be checked against its disable records", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return "", err
 	}
 	c := g.credential(b.key)
 	if len(found) > 0 {
@@ -202,7 +248,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	}
 	c.checked = true
 	g.publish(time.Now())
-	return nil
+	return "", nil
 }
 
 // recall reports b's record check done: its credential remembered as
@@ -222,14 +268,13 @@ func (b *Binding) recall(ctx context.Context) bool {
 	return cred != nil && cred.checked
 }
 
-// unchecked is a record check's store failure: ctx's error once ctx has
-// ended, which Bind logs, else msg logged and errUnchecked.
-func (g *Gate) unchecked(ctx context.Context, logger *slog.Logger, msg string, err error) error {
+// unread is a record check's store failure: ctx's error alone once ctx has ended,
+// which Bind logs, else msg with err.
+func unread(ctx context.Context, msg string, err error) (string, error) {
 	if cerr := ctx.Err(); cerr != nil {
-		return cerr
+		return "", cerr
 	}
-	logger.ErrorContext(ctx, msg, "gate", g.name, "err_class", storeErrClass(err))
-	return errUnchecked
+	return msg, err
 }
 
 // naming returns the records of recs whose fingerprint is credential's.
@@ -270,7 +315,8 @@ func (g *Gate) busy(ctx context.Context) error {
 
 // clearRecord is a passing Probe of credential: it forgets credential's
 // records, stored or not, reporting whether one went, then applies the
-// success. ended reports an exit on ctx's end, never on the store's own
+// success. The records of a gate that left its Set are the next one's of its
+// key, so it leaves them alone. ended reports an exit on ctx's end, never on the store's own
 // error.
 func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.Secret) (deleted, ended bool, err error) {
 	err = g.lockRecords(ctx)
@@ -278,6 +324,12 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 		return false, true, err
 	}
 	defer g.unlockRecords()
+	g.mu.Lock()
+	gone := g.left() != nil
+	g.mu.Unlock()
+	if gone {
+		return false, false, nil
+	}
 	deleted, err = g.deleteNaming(ctx, liveRecords{s: cfg.Disables, h: cfg.Disables, ended: &ended}, credential)
 	if err != nil {
 		return false, ended, err

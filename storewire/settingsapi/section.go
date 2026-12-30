@@ -42,6 +42,10 @@ type Section[T, S any] struct {
 	// ReadRight and SaveRight are the rights this section asks for in place of
 	// the set's, as [httpwire.Access.Scope] names them. The set then needs May.
 	ReadRight, SaveRight string
+	// SaveAccess says who may save it in place of the set's Save, such as only a
+	// person who has just signed in. It is for a section that is Local, which a file
+	// of settings does not change.
+	SaveAccess httpwire.Access
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
@@ -98,7 +102,14 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
 	read, err1 := set.asks(set.Read, s.ReadRight)
-	save, err2 := set.asks(set.Save, s.SaveRight)
+	saver := set.Save
+	if !reflect.ValueOf(s.SaveAccess).IsZero() { // one without a Class is refused by the table
+		saver = s.SaveAccess
+		if !s.Section.Local || s.SaveRight != "" || saver.Scope != set.Save.Scope && set.May == nil {
+			return part{}, fmt.Errorf("section %q: SaveAccess is for a section that is Local, it names the right in place of SaveRight, and for another right than the set's the set needs May", name)
+		}
+	}
+	save, err2 := set.asks(saver, s.SaveRight)
 	if err := errors.Join(err1, err2); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
@@ -107,8 +118,8 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		title = name
 	}
 	row, path := set.Name+"."+name, "/"+set.Name+"/"+name
-	owners := append([]*httpwire.Owner{Owner(), storewire.Owner()}, s.Owners...)
-	codes := append([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, s.Codes...)
+	owners := both([]*httpwire.Owner{Owner(), storewire.Owner()}, set.Owners, s.Owners)
+	codes := both([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, set.Codes, s.Codes)
 	out := part{
 		endpoints: []httpwire.Endpoint{
 			{
@@ -167,6 +178,18 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		out.endpoints, out.bindings = nil, nil
 	}
 	return out, nil
+}
+
+// both is all of the lists, each entry once.
+func both[E comparable](lists ...[]E) (out []E) {
+	for _, l := range lists {
+		for _, e := range l {
+			if !slices.Contains(out, e) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
 }
 
 func viewed[T any](st settings.Stored[T], err error) (View[T], error) { return ViewOf(st), err } //nolint:gocritic // the store gives it by value

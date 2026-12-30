@@ -90,107 +90,26 @@ headerStatus.connection(connectionOf(attachment.state(), lostAt).state);
 
 `@cplieger/ui`'s header status takes `state` as it is and owns both delays: the grace before a drop shows "Reconnecting…", and `offlineAfter`.
 
-### The change feed (`@cplieger/sse/feed`)
+### A tab that joins a running stream
 
-The `./feed` entry keeps a tab's stores current from the server's `changed` and `listening` frames ([the feed](https://github.com/cplieger/go/blob/main/sse/feedwire/README.md)). Every store is read in full through its sink's `read`, which the feed calls, and the lowest `Feed-Position` among that read's responses is the store's position; from then on each frame either says nothing that store has not seen, or names the kinds to catch up from the store's position. A source whose log the server keeps answers a catch-up with rows; any other kind is read again in full.
-
-```ts
-import { PASSIVE_HEADER } from "@cplieger/httpwire";
-import { createFeed } from "@cplieger/sse/feed";
-
-// The server's feedwire.Version, each kind's source, and the sources that keep a log.
-const FEED_VERSION = 2;
-const KINDS = { budgets: "ledger", accounts: "ledger", health: "status" };
-const LOGGED_SOURCES = ["ledger"];
-
-let lostAt: number | null = null;
-const feed = createFeed({
-  feedVersion: FEED_VERSION,
-  kinds: KINDS,
-  logged: LOGGED_SOURCES,
-  // Every catch-up is a read the feed starts on its own.
-  catchUp: (req, signal) => readChanges(req, { signal, headers: { [PASSIVE_HEADER]: "?1" } }),
-  onWire: noteServerVersion,
-  stream: {
-    path: "/api/events",
-    worker: BUNDLE_URLS.feed_worker,
-    onLifecycle: (ev) => {
-      if (ev.kind === "state" && ev.from === "open") lostAt = Date.now();
-      if (ev.kind === "auth_lost") signIn();
-    },
-  },
-});
-
-const sub = feed.watch("budgets", {
-  read: (seed, signal, { passive }) =>
-    readBudgetPages({
-      signal,
-      headers: passive ? { [PASSIVE_HEADER]: "?1" } : {},
-      onPage: (res) => seed(res.headers),
-    }),
-  clear: () => budgets.clear(),
-  upsert: (rows) => budgets.upsert(rows),
-  remove: (keys) => budgets.remove(keys),
-});
-retryButton.onclick = () => {
-  sub.reread();
-};
-```
-
-- `feedVersion` is the feed format the app was built for, the server's `feedwire.Version`. `createFeed` throws `FeedVersionMismatch`, naming both numbers, when it is not this package's, so a build that pairs a frame encoder and a parser of different formats fails its first test that creates a feed.
-- `catchUp` sends one catch-up request for `{ source, epoch, since, kinds }` and resolves to `{ ok: true, answer }` with the changed rows, or `{ ok: false, failure }`, where `failure` is `"retry"` for a request that may succeed if sent again and `"refused"` otherwise. An answer whose source, epoch, revision or lists are not of their form reaches no sink: the feed reports it with `reportError` and reads those lists in full, on the reconnect curve when it comes again. The feed aborts its signal once every subscription the request still answers has stopped, or the connection's view no longer holds its source. Send it with `Wire-Passive: ?1`: every catch-up is a read the feed starts on its own.
-- `stream` attaches the tab before `createFeed` returns, to the `SharedWorker` at `worker` with `path` in its query, or to the tab's own stream at `path` where there is no `SharedWorker`; `feed.attachment` is that `TabAttachment`, and `null` with `reconnect`. `path` must be root-relative, or `createFeed` throws a `RangeError`. `worker` is the served URL of the `@cplieger/sse/feed/worker` entry, resolved against the document's base URL; `createFeed` throws a `RangeError` for one that is not a URL, has a fragment or already has a `stream` parameter, which webbundle never writes, and `type` (default `"classic"`) is how it loads; a dev server that serves the entry as ESM needs `"module"`. `onLifecycle` receives the tab's lifecycle records, from the shared stream or the tab's own: the `state` records that set `lostAt` for the [connection state](#connection-state), the `tab_attached` record whose `state` is what a tab finds when it joins a running stream, and `auth_lost` when the server no longer takes the credential.
-- Every read is the feed's: `watch` starts the first through `sink.read` before it returns, a frame that calls for one starts a re-read, and a screen's Retry calls `sub.reread()`, which does nothing while a read is in flight. `read(seed, signal, { passive })` reads the kind in full, calls `seed` with each response's headers, every page's for a paged read, before its promise settles, and returns the promise. `passive` is false for `watch`'s first read and for `reread()`, and true for every read the feed starts on its own; send a passive read, and every `catchUp` request, with httpwire's `Wire-Passive: ?1` (`PASSIVE_HEADER`). With a generated client, add it to the endpoint's request spec: `{ ...spec, headers: { ...spec.headers, [PASSIVE_HEADER]: "?1" } }`. The read is positioned at its lowest seed; seeds on two epochs read it again, and a page with no position leaves it with none. A read that rejects, throws or settles with no seed has failed, and the feed reads again by itself on the stream's reconnect curve until one succeeds or the subscription stops (`timing` and `random` take the stream's). A sink that shows a loading skeleton during a read wraps it in `@cplieger/ui/skeleton`'s `skeletonTiming` itself.
-- A paged read pages by keyset (each page starts after the previous page's last key) or over a stable snapshot, or restarts an offset traversal when the collection changes during it: offset pages can skip a key that a deletion shifts. The sink stages pages by key, replaces the rows it shows only after the read succeeded with `signal` not aborted, and passes `signal` to its requests. Its keyed `upsert` and `remove` tolerate a repeat delivery of a row, since a later page may already hold a change a catch-up then delivers.
-- `clear()` drops every row the sink shows. The feed calls it, and aborts the source's reads, when a connection's `listening` frame omits the sink's source: the person's view no longer holds it. The next frame that names the source reads each of its subscriptions in full.
-- `feed.reset(change)` is for an account change: it aborts every read and catch-up, forgets every position, calls each sink's `clear()`, reads each subscription in full and resets the stream with `TabAttachment.reset(change)`, so nothing an earlier account read paints. Each tab calls it from its transport's account-change announcement, which reaches every tab of the origin, with the generation that announcement carries, the same string in every tab. The feed compares `change` only for equality, never orders it, and passes it to no other tab. Tabs resetting for one change share one connection of the shared worker's stream, and a reset for a newer change supersedes one still opening, so a request sent under the earlier account reaches no tab.
-- `feed.onDelivered(listener)` is called after each frame the feed took, on whichever path it arrived, with the frame itself, and returns the unsubscribe. A frame `onFrame` threw on or returned `false` for never reaches it, and a listener that throws is reported with `reportError`.
-- `onWire` gets every `listening` frame's `wire`, in any feed format: the version of the server's API, such as `3.4`, which `@cplieger/httpwire`'s `parseApiVersion` and `apiVersionServes` compare with the client's own. A `listening` frame of another feed format stops the feed applying frames until one of its own format arrives, with no read and no reconnect, so the page shows its reload banner instead of reading in a loop.
-
-`@cplieger/sse/feed/worker` is the `SharedWorker` script `stream` opens, so an app whose stream carries only the feed writes no worker. The app lists it as a `Classic` entry of `go/webbundle` and reads its served URL through `BUNDLE_URLS`:
-
-```go
-webbundle.Entry{Name: "feed_worker", Path: "node_modules/@cplieger/sse/src/feed/worker.ts", Kind: webbundle.Classic}
-```
-
-The entry opens one stream at its URL's `stream` query parameter and throws a `RangeError` naming the parameter when it is missing or names no root-relative path. Its host takes no revalidation, because each connection's `listening` frame carries what a reconnect needs.
-
-An app whose stream also carries its own events, or whose `revalidate` has work outside the feed, gives `reconnect` in place of `stream`, attaches the tab itself and passes each frame to `feed.onFrame`. `onFrame` returns `false` for an app event, so the same handler can pass it on. It throws on a feed frame that does not parse, so the stream reports `frame_rejected`; the feed has already called `reconnect` once for that episode, through the closure, because the link is made after the feed. `reset` passes `feed.reset(change)` on to `link.reset(change)`, which drops the cursor; `reconnect` keeps it. Its worker script passes `retainListening` as the host's `retain`, so a tab attaching to a running stream receives the connection's floors before any later frame:
+A tab that attaches to a running shared stream missed the frames before it. Where the app wants to hand it what they said, it gives `createWorkerHost` a `retain` function, which keeps one frame:
 
 ```ts
-import { type TabAttachment, attachToWorker, createWorkerHost } from "@cplieger/sse";
-import { createFeed, retainListening } from "@cplieger/sse/feed";
-
-// In the tab:
-let link: TabAttachment | null = null;
-const feed = createFeed({
-  ...feedOptions,
-  reconnect: () => link?.reconnect(),
-  reset: (change) => link?.reset(change),
-});
-link = attachToWorker({
-  spawn,
-  fallback,
-  onFrame: (frame) => {
-    if (!feed.onFrame(frame)) onAppEvent(frame);
-  },
-});
-
-// In the worker script:
-const host = createWorkerHost({ url: "/api/events", versions, revalidate, retain: retainListening });
+// Keeps the newest `status` frame for tabs that come later.
+retain: (retained, frame) => (frame.type === "status" ? frame : retained),
 ```
 
-`retain` is folded over every frame the host's stream delivers, and its result is posted to each tab inside the attach, before any later frame. The host clears it when the connection ends, and a throw from `retain` drops it, is reported with `reportError`, and reconnects the stream.
+`retain` is folded over every frame the host's stream delivers, and its result is posted to each tab inside the attach, and to a tab that answers again after a sleep, before any later frame. The host clears it when the connection ends, and a throw from `retain` drops it, is reported with `reportError`, and reconnects the stream.
 
 The tab id the worker host keys each tab by is a version 4 UUID drawn from `crypto.getRandomValues`, so a tab served over plain HTTP from a LAN address, which is not a secure context and has no `crypto.randomUUID`, attaches like any other. The package calls no `[SecureContext]` member, and a test over its published sources fails on one.
 
 ## Browser floor
 
-`Response.body` as a readable stream (Firefox 65, Chrome 43, Safari 10.1), `AbortSignal.reason` (Firefox 97, Chrome 98, Safari 15.4), `visibilitychange` (Chrome 62, Firefox 56, Safari 14.1), `pagehide` and `pageshow`, and `BigInt` (Chrome 67, Firefox 68, Safari 14). The change feed adds `Object.hasOwn` (Chrome 93, Firefox 92, Safari 15.4), and it and the worker host's `retain` add `reportError` (Chrome 95, Firefox 93, Safari 15.4). `AbortSignal.any` is not used; two signals are composed by hand. `SharedWorker` is needed by the worker host only and is not part of the floor: where it is absent (Chrome for Android before 148, Samsung Internet) the tab runs its own stream through the fallback.
+`Response.body` as a readable stream (Firefox 65, Chrome 43, Safari 10.1), `AbortSignal.reason` (Firefox 97, Chrome 98, Safari 15.4), `visibilitychange` (Chrome 62, Firefox 56, Safari 14.1), `pagehide` and `pageshow`, and `BigInt` (Chrome 67, Firefox 68, Safari 14). The worker host and its tabs add `Object.hasOwn` (Chrome 93, Firefox 92, Safari 15.4), and the host's `retain` adds `reportError` (Chrome 95, Firefox 93, Safari 15.4). `AbortSignal.any` is not used; two signals are composed by hand. `SharedWorker` is needed by the worker host only and is not part of the floor: where it is absent (Chrome for Android before 148, Samsung Internet) the tab runs its own stream through the fallback.
 
 ## Full documentation
 
-The Go server API is in the [repository README](https://github.com/cplieger/go/tree/main/sse#readme). The hub options and the presence hook are in [Running the hub](https://github.com/cplieger/go/blob/main/sse/docs/hub.md), the change feed's frames and rules are in [The change feed](https://github.com/cplieger/go/blob/main/sse/docs/feed.md), and the hello's verdicts and the digest are in [The wire contract](https://github.com/cplieger/go/blob/main/sse/docs/wire.md). The shared timing constants both halves pin are in [`timing.json`](https://github.com/cplieger/go/blob/main/sse/timing.json).
+The Go server API is in the [repository README](https://github.com/cplieger/go/tree/main/sse#readme). The hub options and the presence hook are in [Running the hub](https://github.com/cplieger/go/blob/main/sse/docs/hub.md), and the hello's verdicts and the digest are in [The wire contract](https://github.com/cplieger/go/blob/main/sse/docs/wire.md). The shared timing constants both halves pin are in [`timing.json`](https://github.com/cplieger/go/blob/main/sse/timing.json).
 
 ## Disclaimer
 

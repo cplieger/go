@@ -18,7 +18,7 @@ A level whose mode or open is refused is removed again through the same parent h
 
 The package-level path check does not confine anything. `filepath.Clean` normalizes any `..` in an absolute path rather than rejecting it, so `ErrUnsafePath` only guards against a non-absolute or NUL-holding path.
 
-To confine writes to a tree, use `WriteFileInRoot` or `WriteReaderInRoot`. To confine reads, use `ReadBoundedInRoot`. You can also open the file through an `*os.Root` and pass that handle to `ReadBoundedFile`, which applies the same size and context limits.
+To confine writes to a tree, use `WriteFileInRoot` or `WriteReaderInRoot`. To confine reads, use `ReadBoundedInRoot`. You can also open the file through an `*os.Root` and pass that handle to `ReadBoundedFile`, which applies the same size and context limits but does not refuse a file that is not regular.
 
 ## Symlinks and special files on write
 
@@ -42,7 +42,7 @@ Three openers return the open descriptor together with the `FileInfo` of that sa
 
 On Windows every one of these handles, and the one `ReadBounded` opens, shares delete access, so holding one open never blocks a filesafe write of the same file.
 
-One permission limit applies to every `*InRoot` call, not only these three. `os.Root` opens each path component above the last one read-only, so a name whose ancestor grants search but not read is refused with `fs.ErrPermission` before this package sees it. Keep a name's ancestors readable by the process, or open a root at the directory that holds the name. On Linux the rooted directory check `CheckDataDirInRoot` needs only search on the name's own parent, as `CheckDataDir` does. `OpenDataDirInRoot` and `OpenPrivateDirInRoot` read that parent to sync it, and elsewhere all of them open it read-only. The absolute-path functions open the directory they work in the same way: a write or probe its target's parent, `OpenDataDir` and `OpenPrivateDir` the parent of `dir`, a lease the lock file's directory and `CleanupStaleTemps` the swept directory. Each needs read access there.
+One permission limit applies to every `*InRoot` call, not only these three. `os.Root` opens each path component above the last one read-only, so a name whose ancestor grants search but not read is refused with `fs.ErrPermission` before this package sees it. Keep a name's ancestors readable by the process, or open a root at the directory that holds the name. On Linux the rooted directory check `CheckDataDirInRoot` needs only search on the name's own parent, as `CheckDataDir` does. `OpenDataDirInRoot` and `OpenPrivateDirInRoot` read that parent to sync it, and elsewhere all of them open it read-only. The absolute-path functions open the directory they work in the same way: a write or probe its target's parent, `OpenRootNoFollow`, `OpenDataDir` and `OpenPrivateDir` the parent of `dir`, a lease the lock file's directory and `CleanupStaleTemps` the swept directory. Each needs read access there.
 
 You own the returned file and close it. None of the three pins the ancestor directories of the name. `OpenParentInRoot` does that.
 
@@ -54,7 +54,7 @@ Confinement still holds and nothing outside the root is reachable, but the opera
 
 `OpenParentInRoot(root, name)` opens the parent directory of `name` as its own root, pinned. It checks every component with `Lstat`, refuses a symlink rather than following it, and requires a real directory. It opens each as a root and confirms it with `os.SameFile` against the directory it inspected, so a component replaced mid-open is refused too. Naming only the returned base through the returned parent then removes every ancestor from the operation's path.
 
-The returned root is always a fresh handle you close. For a name directly under the root, it is a second handle on the root's own directory. So the close is unconditional and never closes your root. A vanished component matches `fs.ErrNotExist`, which is the harmless case of a racing deletion. A refused component does not.
+The returned root is always a fresh handle you close. For a name directly under the root, it is a second handle on the root's own directory. So the close is unconditional and never closes your root. A vanished component matches `fs.ErrNotExist`, which is the harmless case of a racing deletion. One that vanishes while it is being opened matches `ErrRaced` too. A refused component does not.
 
 `RemoveFileInRoot(root, name)` applies that descent to an unlink. It removes only a regular file. A directory, symlink, device node, socket or FIFO at the name is refused with `ErrNotRegular` and left as found. A missing file is reported as `fs.ErrNotExist` rather than swallowed, because whether an already-gone name counts as success is the caller's call.
 

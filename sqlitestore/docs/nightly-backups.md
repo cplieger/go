@@ -18,7 +18,7 @@ A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what
 
 How many stay is a setting for your users too. Call `SetKeep` at your start and when that setting changes. With `Nightly: backup.None` for every file the nightly backups are off, and nothing is late. Those that are there stay until a person removes them.
 
-When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run. An error in it makes the run a failed one. It must not call `Run`.
+When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
 Then start it beside your app. It ends with the context:
 
@@ -32,7 +32,7 @@ A night that was missed is due at once after the next start. After a failure the
 
 ## What a run does
 
-- It makes one file for each file of the store, `notes-20261227T010000Z.db`. The time is UTC. All files of one run have the same time.
+- It makes one file for each file of the store, `notes-20261227T010000Z.db`. The time is UTC. All files of one run have the same time. When a stop cuts a night short, the files that are missing are made up for after the next start, with the time of then.
 - It writes under a name that begins with `.partial-`. Tell your users to leave such names out of their own backup program.
 - It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that. So after a restore on an empty server the older backups stay until a person removes them.
 - It reads what it has written back and compares it. A backup that does not come back as it was written, or that cannot be read, counts as a failure and removes no other one.
@@ -48,7 +48,7 @@ A night that was missed is due at once after the next start. After a failure the
 
 A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
 
-`Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again.
+`Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again. A backup that names no key does not say it, such as one by the command.
 
 A store that is open cannot be replaced. So your app writes down what a person wants, starts again, and carries it out before it opens the store:
 
@@ -66,14 +66,15 @@ store, err := sqlitestore.Open(ctx, config) // whatever CarryOut has returned
 
 - A wish counts for one hour. A server that was off for days does not replace its data by surprise.
 - When the store is still open, `CarryOut` returns `sqlitestore.ErrLocked`, and the wish waits for the next start.
-- A wish that was begun is never tried again by itself. After a power cut in the middle `Last` looks into the store: either it was done, or `Refused` is `cut_short`, and a person can ask again.
+- When the context ends in the middle, as at a stop, `CarryOut` puts everything back, and the next start tries once more.
+- Otherwise a wish that was begun is never tried again by itself. After a power cut in the middle `Last` looks into the store: either it was done, or `Refused` is `cut_short`, and a person can ask again.
 - `Choice.Back` names a state from before an update or a restore, from `sqlitestore.Earlier`, or is `backup.Newest`.
 - `Change.File` names the file a refusal is about: losing today's notes and losing today's people are two questions.
-- While one wish waits, a second `Ask` is `backup.ErrAsked`.
+- While one wish waits, a second `Ask` is `backup.ErrAsked`. `Withdraw` takes back the one that waits, and `Refused` is `withdrawn` then. `Backups.Reset` and the command `store reset` do that too: who begins anew does not want an old backup an hour later.
 
 An app that can close its store and open it again while it runs calls `Restore` between the two. The command `store restore` does the same. `Last` knows of both when they were done. Their refusals are only returned.
 
-Backups of one run have the same `Made` and belong together. Name one for each file. They come back all together or not at all.
+Backups of one run have the same `Run` and belong together. Show them as one line, and name one for each file. Do not put them together by `Made`: two servers can use one folder, and both begin at the same second. Only a backup by an older version has no `Run`. Those with the same `Made` belong together when no file is there twice. They come back all together or not at all.
 
 `Ask` refuses at once what can be seen before. The other errors come from `CarryOut` and `Restore`, and `Last` has the code:
 
@@ -99,7 +100,7 @@ Before a first start look into the list. An app that has lost its store and stil
 
 ## Another folder
 
-`MoveTo` sends the backups to a folder a person has chosen, such as a network share. Call it when that setting changes. Your own folder keeps a small file, `elsewhere`, with the path. So your app finds its backups after it has lost the store, where the setting was.
+`MoveTo` sends the backups to a folder a person has chosen, such as a network share. Call it when a person changes the folder, and never at a start. Do not keep the folder among your settings too: they are gone with the store, and your app would send its backups back to its own folder. `Folder.Dir` has it for your page. Your own folder keeps a small file, `elsewhere`, with the path. So your app finds its backups after it has lost the store.
 
 `MoveTo` also puts a small file, `.backups-of-notes`, into the chosen folder. When it is missing, or is not the one `elsewhere` knows, the share is not mounted. A run fails with `ErrFolderGone` then and writes nothing elsewhere. `Folder.Dir` names the folder. A person whose share was replaced chooses the folder once more.
 
@@ -109,7 +110,7 @@ Two machines or two apps can have their backups in the same folder. Each counts 
 
 ## How it stands
 
-`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Config.Changed` is called when a run has changed that, so an open page needs no timer. Of several conditions the one that says most comes first:
+`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Running` has no `File` while `Before` runs. `Reach` says who else can read the folder. On a share that is often everybody, so your app decides whether to tell its admin. `Config.Changed` is called when a run has changed that, so an open page needs no timer. Of several conditions the one that says most comes first:
 
 | Code | What it means |
 | --- | --- |

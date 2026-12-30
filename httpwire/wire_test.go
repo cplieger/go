@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -196,6 +197,18 @@ func TestListVersionOfARead(t *testing.T) {
 			t.Errorf("two processes say the same version %q", a)
 		}
 	})
+	t.Run("a thing that is not there, and another refusal of the handler", func(t *testing.T) {
+		if rec := answer(build(t), request(http.MethodGet, "/api/jobs/missing", "")); rec.Code != http.StatusNotFound || !strings.HasPrefix(rec.Header().Get("List-Version"), `jobs="`) {
+			t.Errorf("answer %d says List-Version %q, want what can bring it", rec.Code, rec.Header().Get("List-Version"))
+		}
+		c := newCase(t)
+		c.binds["job.get"] = httpwire.Bind("job.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+			return job{}, errors.New("made-up")
+		})
+		if rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/jobs/missing", "")); rec.Code != http.StatusInternalServerError || rec.Header().Get("List-Version") != "" {
+			t.Errorf("answer %d says List-Version %q, want none", rec.Code, rec.Header().Get("List-Version"))
+		}
+	})
 	t.Run("a HEAD", func(t *testing.T) {
 		if rec := answer(build(t), request(http.MethodHead, "/api/jobs", "")); rec.Header().Get("List-Version") == "" {
 			t.Errorf("answer %d with no List-Version", rec.Code)
@@ -207,7 +220,6 @@ func TestListVersionOfARead(t *testing.T) {
 	}{
 		"a query refusal":       {http.MethodGet, "/api/jobs?state=" + strings.Repeat("a", 17), nil},
 		"a guard refusal":       {http.MethodGet, "/api/jobs", []string{"Refuse", "yes"}},
-		"a handler error":       {http.MethodGet, "/api/jobs/missing", nil},
 		"a path refusal":        {http.MethodGet, "/api/jobs/" + strings.Repeat("a", 65), nil},
 		"another method":        {http.MethodDelete, "/api/jobs", nil},
 		"a row with no Changes": {http.MethodGet, "/api/events/wait", nil},

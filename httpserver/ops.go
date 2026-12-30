@@ -271,7 +271,7 @@ func checkServed(served []Served) {
 // stops only after every product Run has returned, within its own 1 s grace.
 // Either side may be empty; with neither it returns nil. It owns every
 // listener given, and closes those it will not serve: when ListenOps's context
-// ended first (an error only while ctx is live, else nil with a Warn line) and
+// ended first (an error only while ctx is live, else nil with an Info line) and
 // on a second call for an Ops already served. It panics on a Served with a nil
 // Server or Listener. docs/server.md has the rest.
 func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
@@ -557,7 +557,7 @@ func stopError(setting string, cause error) error {
 
 // closedBeforeServing answers an ops listener whose context ended before
 // RunWithOps took it. A stop that ended ctx too is a requested stop, so it
-// warns the listen context's own fixed reason and answers nil: every RunWithOps
+// logs the listen context's own fixed reason and answers nil: every RunWithOps
 // caller that passes one signal context to both calls has that window, so no
 // caller should have to tell a stop from a failure with an errors.Is arm. A
 // live ctx means ListenOps's context alone ended, which is what the error is
@@ -566,7 +566,7 @@ func (o *Ops) closedBeforeServing(ctx context.Context) error {
 	stop := o.listenErr()
 	reason := closedReason(stop)
 	if ctxStop(ctx) != nil {
-		orDefault(o.logger).Warn("httpserver: the ops listener closed before it was served; the run context has ended",
+		orDefault(o.logger).Info("httpserver: the ops listener closed before it was served; the run context has ended",
 			"setting", o.setting, "reason", reason)
 		return nil
 	}

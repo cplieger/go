@@ -15,6 +15,12 @@ Nothing to do. When a later version keeps the answers of `Keyed` rows in another
 5. A `WithHold` that refuses with a code the row may not answer from it answers `internal_error` unless the catalog holds that code with `NoEffect`. Until now it answered `internal_not_run`, which says that nothing ran. The line in the log no longer names the answer. A guard's `Admit` or `Person` that refuses with a code the catalog does not hold answers `internal_error` too.
 6. `New` asks a guard's `Codes` once for each `Access`. A guard whose list can change is held to the list it gave then.
 
+## A test can prove that a refusal does nothing and that no row is forgotten
+
+Nothing changes for a test that does not use it. New in `httpwiretest` are the field `Refused` of a `Case`, `WithSecrets` and `WithEveryRow` for `Contract`, `AccessEnded`, `AccessDocument`, and the credential kind `SessionInvalid` ([Testing an API](testing.md)).
+
+If you own a guard and ship an `Expect` for it, add `SessionInvalid`: name the code your guard refuses an ended session with. An app that gives `AccessMatrix` such a session fails until you do.
+
 ## A page learns by its version that a list changed
 
 [Live lists](live-lists.md) take the place of the change feed of `@cplieger/sse`.

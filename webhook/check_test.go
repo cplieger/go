@@ -209,7 +209,7 @@ func TestGeneric_forms(t *testing.T) {
 	for _, c := range []struct{ format, data, contentType, want string }{
 		{
 			"xml", `<m a="{{title}}"><t>{{text}}</t></m>`, "application/xml; charset=utf-8",
-			`<m a="Backup &#34;my_big_job&#34; is late"><t>Line one` + "\n" + `Line two \ @everyone &lt;!channel&gt; [x](http://evil.example) &amp; more</t></m>`,
+			`<m a="Backup &#34;my_big_job&#34; is late"><t>Line one` + "\n" + `Line two \ @everyone &lt;!channel&gt; [x](http://evil.example) &amp; more` + "\n# *b* ~~s~~ ||p|| `c`</t></m>",
 		},
 		{"form", "t={{title}}\nk={{my.key}}\nt=2\nempty={{link}}", "application/x-www-form-urlencoded", "t=Backup+%22my_big_job%22+is+late&k=KEY%2F1%2Bsecret&t=2"},
 		{"text", "{{title}} ({{app}})\n{{link}}\nend", "text/plain; charset=utf-8", "Backup \"my_big_job\" is late (knell on node_1)\nend"},
@@ -250,7 +250,7 @@ func TestGeneric_getHasNoBody(t *testing.T) {
 	m := nasty()
 	got := written(t, x, v, m)
 	want := "GET https://hooks.example.com/hook/PATHSECRET?msg=Backup+%22my_big_job%22+is+late&k=KEY%2F1%2Bsecret\n" +
-		"X-Title: Line one Line two \\ @everyone <!channel> [x](http://evil.example) & more\n\n\n"
+		"X-Title: Line one Line two \\ @everyone <!channel> [x](http://evil.example) & more # *b* ~~s~~ ||p|| `c`\n\n\n"
 	if got != want {
 		t.Errorf("sent\n%s\nwant\n%s", got, want)
 	}

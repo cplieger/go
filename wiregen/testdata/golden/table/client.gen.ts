@@ -2,8 +2,9 @@
 
 import { clientRequest } from "@cplieger/reactive/fetch";
 import type { ClientFailure, ClientResult, ConditionalSpec, EndpointSpec, NotModified } from "@cplieger/reactive/fetch";
-import { decodeArrFailure, decodeJob, decodeNote, decodeUser } from "./decoders.gen.js";
-import type { ArrFailure, Job, JobStart, Note, Registration, User } from "./types.gen.js";
+import { checkCount } from "./validators.gen.js";
+import { decodeArrFailure, decodeJob, decodeListsWord, decodeNote, decodeUser } from "./decoders.gen.js";
+import type { ArrFailure, Job, JobStart, ListsWord, Note, Registration, User } from "./types.gen.js";
 
 /** Options of every generated client function, which it hands the transport unchanged: expect is the Account-Expect value. */
 export interface ClientOpts {
@@ -16,12 +17,46 @@ export interface ClientOpts {
   readonly onAgain?: (failure: ClientFailure<string>) => void;
 }
 
+function qs(entries: readonly (readonly [string, string | number | boolean | readonly (string | number | boolean)[] | undefined])[]): string {
+  const p = new globalThis.URLSearchParams();
+  for (const [k, v] of entries) {
+    if (v === undefined) {
+      continue;
+    }
+    for (const one of typeof v === "object" ? v : [v]) {
+      p.append(k, globalThis.String(one));
+    }
+  }
+  const s = p.toString();
+  return s === "" ? "" : `?${s}`;
+}
+
 function buildSpec<S>(build: () => S): S | undefined {
   try {
     return build();
   } catch {
     return undefined;
   }
+}
+
+function unsendable(check: () => unknown): boolean {
+  try {
+    check();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function sentList<T>(v: readonly T[], required: boolean): T[] {
+  if (!globalThis.Array.isArray(v as unknown)) {
+    throw new globalThis.TypeError("$: expected array");
+  }
+  const list = globalThis.Array.from(v);
+  if ((required && list.length === 0) || list.some((e) => typeof e !== "string" && typeof e !== "number" && typeof e !== "boolean")) {
+    throw new globalThis.TypeError("$: expected list items");
+  }
+  return list;
 }
 
 function unsafeSegment(v: unknown): boolean {
@@ -358,6 +393,119 @@ export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Pr
   return withDetail(clientRequest<Job, JobsStartError, 202>(buildSpec(() => jobsStartEndpoint.request(args)), jobsStartEndpoint.decode, opts));
 }
 
+export interface ListsLiveArgs {
+  /** Kind is the kinds to tell of, as x-changes and List-Version name them. */
+  readonly kind: readonly string[];
+}
+
+const listsLiveCodes = ["bad_query", "idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required", "accounts_unavailable", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+
+export type ListsLiveError = (typeof listsLiveCodes)[number];
+
+export type ListsLiveFieldCode = ListsLiveError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+
+/**
+ * Hear when a list changes
+ *
+ * Says at which version each of the lists is: when the stream opens, after each change, and at least every 15 seconds. A list shown at another version than the one said is read again. A list that is missing may not be read by the caller.
+ */
+export const listsLiveEndpoint = {
+  name: "lists.live",
+  method: "GET",
+  path: "/api/lists/live",
+  codes: listsLiveCodes,
+  statuses: [200],
+  request(args: ListsLiveArgs): EndpointSpec<200, "GET"> | undefined {
+    const qry0 = args.kind;
+    let qryList0: readonly string[] | undefined;
+    if (unsendable(() => {
+      const qryCopy0 = sentList(qry0, true);
+      checkCount(qryCopy0, 1, 64, "$");
+      qryList0 = qryCopy0;
+    })) {
+      return undefined;
+    }
+    return {
+      method: "GET",
+      path: "/api/lists/live" + qs([["kind", qryList0]]),
+      operation: "lists.live",
+      route: "GET /api/lists/live",
+      wire: WIRE_VERSION,
+      answers: { 200: { body: "bytes", types: ["text/event-stream"] } },
+      codes: listsLiveCodes,
+      noEffect: ["bad_query", "idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required", "accounts_unavailable", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_not_run", "not_found", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required", "accounts_unavailable", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_not_run", "account_mismatch"],
+    };
+  },
+  decode: (_v: unknown, status: number): undefined => {
+    if (status !== 200) {
+      throw new globalThis.TypeError("$: expected status 200");
+    }
+    return undefined;
+  },
+} as const;
+
+export interface ListsNowArgs {
+  /** Kind is the kinds to tell of, as x-changes and List-Version name them. */
+  readonly kind: readonly string[];
+}
+
+const listsNowCodes = ["bad_query", "idempotency_key_unsupported", "upgrade_required", "auth_required", "accounts_unavailable", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+
+export type ListsNowError = (typeof listsNowCodes)[number];
+
+export type ListsNowFieldCode = ListsNowError | "malformed" | "required" | "unknown" | "enum" | "union" | "range" | "pattern" | "duplicate";
+
+/**
+ * Ask at which version lists are
+ *
+ * Answers once what lists.live says, for a client that cannot hold a stream open.
+ */
+export const listsNowEndpoint = {
+  name: "lists.now",
+  method: "GET",
+  path: "/api/lists/now",
+  codes: listsNowCodes,
+  statuses: [200],
+  request(args: ListsNowArgs): EndpointSpec<200, "GET"> | undefined {
+    const qry0 = args.kind;
+    let qryList0: readonly string[] | undefined;
+    if (unsendable(() => {
+      const qryCopy0 = sentList(qry0, true);
+      checkCount(qryCopy0, 1, 64, "$");
+      qryList0 = qryCopy0;
+    })) {
+      return undefined;
+    }
+    return {
+      method: "GET",
+      path: "/api/lists/now" + qs([["kind", qryList0]]),
+      operation: "lists.now",
+      route: "GET /api/lists/now",
+      wire: WIRE_VERSION,
+      answers: { 200: { body: "json" } },
+      codes: listsNowCodes,
+      noEffect: ["bad_query", "idempotency_key_unsupported", "upgrade_required", "auth_required", "accounts_unavailable", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_not_run", "not_found", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "auth_required", "accounts_unavailable", "host_not_allowed", "loopback_only", "non_canonical_path", "auth_https_required", "forwarded_proto_required", "cross_origin_refused", "internal_not_run", "account_mismatch"],
+    };
+  },
+  decode: (v: unknown, status: number): ListsWord => {
+    if (status !== 200) {
+      throw new globalThis.TypeError("$: expected status 200");
+    }
+    return decodeListsWord(v);
+  },
+} as const;
+
+/**
+ * Ask at which version lists are
+ *
+ * Answers once what lists.live says, for a client that cannot hold a stream open.
+ */
+export function listsNow(args: ListsNowArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<ListsWord, ListsNowError, 200>> {
+  return clientRequest<ListsWord, ListsNowError, 200>(buildSpec(() => listsNowEndpoint.request(args)), listsNowEndpoint.decode, opts);
+}
+
 export interface NotesGetArgs {
   readonly id: string;
 }
@@ -477,6 +625,8 @@ export const ENDPOINTS = {
   "events.stream": eventsStreamEndpoint,
   "files.get": filesGetEndpoint,
   "jobs.start": jobsStartEndpoint,
+  "lists.live": listsLiveEndpoint,
+  "lists.now": listsNowEndpoint,
   "notes.get": notesGetEndpoint,
   "users.register": usersRegisterEndpoint,
 } as const;
@@ -517,24 +667,10 @@ export const ERROR_CODES = {
   "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry.", noEffect: true, preLookup: false },
   "outcome_unknown": { status: 502, remediation: "The request may have run. Read its result before you send it again.", noEffect: false, preLookup: false },
   "wire_mismatch": { status: 409, remediation: "Reload the page, or update the program: it was built for a version of the API this server does not have.", noEffect: true, preLookup: true },
+  "bad_query": { status: 400, remediation: "Fix the query parameters as the fields describe, then resend the request.", noEffect: true, preLookup: false },
+  "accounts_unavailable": { status: 503, remediation: "Wait for the server's account store to open, then retry.", noEffect: true, preLookup: true },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone.", noEffect: false, preLookup: false },
-} as const;
-
-/** Each change kind's feed source. */
-export const KINDS = {
-  "notes": "store",
-} as const;
-
-/** The feed sources a store log stands behind, so a reader can catch up. */
-export const LOGGED_SOURCES = ["store"] as const;
-
-/** The change kinds each read row serves, by row name. */
-export const CHANGES = {
-  "notes.get": ["notes"],
 } as const;
 
 /** The version of the API this client was built for, which the transport compares with each answer's Wire-Version. */
 export const WIRE_VERSION = "1.0";
-
-/** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
-export const FEED_VERSION = 2;

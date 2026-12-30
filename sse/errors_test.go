@@ -247,7 +247,7 @@ func TestExportedSurface_namesNoHTTPServerType(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	imp := importer.ForCompiler(fset, "source", nil).(types.ImporterFrom)
-	for _, path := range []string{own, own + "/feedwire", own + "/ssetest"} {
+	for _, path := range []string{own, own + "/ssetest"} {
 		pkg, err := imp.ImportFrom(path, dir, 0)
 		if err != nil {
 			t.Fatal(err)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -26,6 +28,10 @@ type Check struct {
 	// error text: the endpoint answers without authentication. An empty Reason
 	// reads as "the app reports itself unhealthy".
 	Reason string
+	// Name is a short word for the part this check watches, such as "store". While
+	// the check fails, the header Health-Failing names it, and the probe package
+	// prints it into Docker's health log. One that is no [ValidID] is left out.
+	Name string
 }
 
 // body is the JSON a health endpoint writes.
@@ -34,12 +40,27 @@ type body struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
+// maxNames bounds the names in Health-Failing, so the header stays short.
+const maxNames = 5
+
+// failingHeader is the value of Health-Failing: up to maxNames names joined by a
+// comma, and how many more of the failed checks there are, those without a name too.
+func failingHeader(names []string, failed int) string {
+	names = names[:min(len(names), maxNames)]
+	value := strings.Join(names, ", ")
+	if more := failed - len(names); more > 0 {
+		value += " and " + strconv.Itoa(more) + " more"
+	}
+	return value
+}
+
 // CheckHandler returns a handler that answers 200 {"status":"ok"} while every
 // check is healthy, and 503 {"status":"unhealthy","reasons":[...]} listing the
 // Reason of each failing check in order, with Content-Type: application/json,
 // Cache-Control: no-store and X-Content-Type-Options: nosniff. It reads every
 // Signal on each request; a Status and its Fresh answer from one verdict
-// (docs/status.md, "Serving it"). With no checks it answers 200. Register it as
+// (docs/status.md, "Serving it"). The names of the failing checks stand in the
+// header Health-Failing. With no checks it answers 200. Register it as
 // "GET /healthz": an http.ServeMux then also answers HEAD, and 405 to the rest.
 func CheckHandler(checks ...Check) http.Handler {
 	checks = slices.Clone(checks)
@@ -49,10 +70,13 @@ func CheckHandler(checks ...Check) http.Handler {
 			r.load(c.Signal)
 		}
 		r.at = now()
-		var reasons []string
+		var reasons, names []string
 		for _, c := range checks {
 			if !r.healthy(c.Signal) {
 				reasons = append(reasons, cmp.Or(c.Reason, reasonUnhealthy))
+				if ValidID(c.Name) {
+					names = append(names, c.Name)
+				}
 			}
 		}
 		b, code := body{Status: statusOK}, http.StatusOK
@@ -63,6 +87,9 @@ func CheckHandler(checks ...Check) http.Handler {
 		h.Set("Content-Type", "application/json")
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
+		if len(names) > 0 {
+			h.Set("Health-Failing", failingHeader(names, len(reasons)))
+		}
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(b)
 	})

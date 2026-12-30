@@ -395,3 +395,121 @@ func TestConfig_before(t *testing.T) {
 		t.Errorf("conditions = %v after a good run, want none", got)
 	}
 }
+
+// The night was good, and the app starts again by day.
+func TestConfig_beforeOnlyForABackup(t *testing.T) {
+	var full error
+	asked := 0
+	a := newApp(t, func(c *backup.Config) {
+		c.Before = func(context.Context) error {
+			asked++
+			return full
+		}
+	})
+	now := time.Now().UTC()
+	a.b.Next(t.Context(), now, now.Hour())
+	a.run(t, backup.Nightly)
+	full = errors.New("the disk is full")
+	a.start(t)
+	a.b.Next(t.Context(), now, now.Hour())
+	if made, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil || len(made) != 0 || asked != 1 {
+		t.Errorf("Run() = %v, %v, and Before was called %d times, want nothing to do and 1", made, err, asked)
+	}
+	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
+		t.Errorf("conditions = %v after a good night, want none", got)
+	}
+}
+
+// wayBack gives an app that was restored once, has no note and waits for the way back to
+// one. During is called in the middle of that.
+func wayBack(t *testing.T, during func()) *app {
+	t.Helper()
+	a := newApp(t, func(c *backup.Config) {
+		c.Store.Files[0].Parts[0].WentBack = func(context.Context, *sqlitestore.Tx, *sqlitestore.Tx) error {
+			during()
+			return nil
+		}
+	})
+	made := a.run(t, backup.ByHand)
+	a.save(t, "notes", oneNote)
+	if err := a.b.Ask(t.Context(), backup.Choice{Names: []string{made[0].Name}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.restart(t); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(a.b.Ask(t.Context(), backup.Choice{Back: backup.Newest}), a.set.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	return a
+}
+
+func TestCarryOut_stoppedInTheMiddle(t *testing.T) {
+	stop := func() {}
+	a := wayBack(t, func() { stop() })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop = cancel
+	if err := a.b.CarryOut(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CarryOut() error = %v, want %v", err, context.Canceled)
+	}
+	if c := a.last(t); !c.Ended.IsZero() || c.Refused != "" {
+		t.Errorf("Last() = %+v, want that it waits", c)
+	}
+	if err := a.restart(t); err != nil || a.notes(t) != 1 || a.last(t).Ended.IsZero() || a.last(t).Refused != "" {
+		t.Errorf("the next start: %d notes, %+v, %v, want what was asked for", a.notes(t), a.last(t), err)
+	}
+}
+
+// Something ends each start before a restore can come to its end.
+func TestCarryOut_stoppedEachTime(t *testing.T) {
+	stop := func() {}
+	a := wayBack(t, func() { stop() })
+	for range 2 {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stop = cancel
+		if err := a.b.CarryOut(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("CarryOut() error = %v, want %v", err, context.Canceled)
+		}
+	}
+	stop = func() { t.Error("it was tried a third time") }
+	if err := a.restart(t); err != nil || a.notes(t) != 0 || a.last(t).Refused != backup.RefusedCut {
+		t.Errorf("the next start: %d notes, %+v, %v, want nothing done and %s", a.notes(t), a.last(t), err, backup.RefusedCut)
+	}
+}
+
+func TestWithdraw(t *testing.T) {
+	a := newApp(t, nil)
+	if err := a.b.Withdraw(t.Context()); err != nil {
+		t.Errorf("Withdraw() without a wish: error = %v", err)
+	}
+	made := a.run(t, backup.ByHand)
+	a.save(t, "notes", oneNote)
+	ask := backup.Choice{Names: []string{made[0].Name}, Who: "Alice"}
+	if err := errors.Join(a.b.Ask(t.Context(), ask), a.b.Withdraw(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if c := a.last(t); c.Refused != backup.RefusedWithdrawn || c.Ended.IsZero() || c.Who != "Alice" {
+		t.Errorf("Last() = %+v, want %s", c, backup.RefusedWithdrawn)
+	}
+	if err := a.restart(t); err != nil || a.notes(t) != 1 {
+		t.Errorf("the next start: %d notes, %v, want nothing done", a.notes(t), err)
+	}
+	if err := errors.Join(a.b.Ask(t.Context(), ask), a.restart(t)); err != nil || a.notes(t) != 0 {
+		t.Fatalf("a new wish: %d notes, %v, want it done", a.notes(t), err)
+	}
+	if err := a.b.Withdraw(t.Context()); err != nil || a.last(t).Refused != "" {
+		t.Errorf("Withdraw() of what is done: %v, %+v, want no change", err, a.last(t))
+	}
+	if err := os.WriteFile(filepath.Join(a.c.Store.Dir, "restore.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.b.Withdraw(t.Context()); err != nil {
+		t.Errorf("Withdraw() of one that cannot be read: error = %v", err)
+	}
+	if _, ok, err := a.b.Last(t.Context()); ok || err != nil {
+		t.Errorf("Last() = %v, %v, want that nobody has asked", ok, err)
+	}
+}

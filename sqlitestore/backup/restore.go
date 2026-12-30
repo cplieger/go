@@ -108,3 +108,22 @@ func othersCanChange(dir, name string) bool {
 	var nobody filesafe.Trust
 	return nobody.CheckCustody(dir, false) != nil || nobody.CheckCustodyEntry(filepath.Join(dir, name)) != nil
 }
+
+// Reset puts new, empty files in the place of these, as [sqlitestore.Reset] does, and takes
+// back what waits for the next start, as [Backups.Withdraw] does: whoever begins anew does
+// not want an old backup afterwards. The store has to be closed.
+func (b *Backups) Reset(ctx context.Context, files ...string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	return b.alone(ctx, func() error {
+		w, waited, err := b.withdraw(ctx)
+		if err != nil {
+			return err
+		}
+		if err = sqlitestore.Reset(ctx, b.c.Store, files...); err != nil && waited { // nothing has changed
+			return errors.Join(err, b.write(context.WithoutCancel(ctx), w))
+		}
+		return err
+	})
+}

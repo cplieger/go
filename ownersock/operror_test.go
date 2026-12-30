@@ -105,11 +105,11 @@ func TestListenRefusalsRenderNoPath(t *testing.T) {
 		dir, path := secretSock(t)
 		deadSocket(t, dir, path)
 		withProbeDial(t, func(_ context.Context, _, addr string) (net.Conn, error) {
-			return nil, realDialFailure(addr, os.NewSyscallError("connect", syscall.EAGAIN))
+			return nil, realDialFailure(addr, os.NewSyscallError("connect", syscall.EPERM))
 		})
 		_, err := Listen(Config{Path: path})
-		if !errors.Is(err, syscall.EAGAIN) {
-			t.Fatalf("Listen: %v, want the probe's EAGAIN", err)
+		if !errors.Is(err, syscall.EPERM) {
+			t.Fatalf("Listen: %v, want the probe's EPERM", err)
 		}
 		noSecret(t, err, "ownersock: probing the socket")
 	})

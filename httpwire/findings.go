@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"reflect"
 	"slices"
@@ -55,6 +56,8 @@ type ClosedValue struct {
 type CheckedWarning struct {
 	Code  errcode.Code `json:"code"`
 	Field string       `json:"field,omitempty"`
+	// Count is how many things the warning is about, where the rule says it.
+	Count int32 `json:"count,omitzero"`
 }
 
 // BindCheck binds the check of the row save, which sets Check. h finds the
@@ -75,7 +78,7 @@ type Findings struct {
 	faults []errcode.Field // what the types refused of a check's body
 	found  []finding
 	closed []closing
-	warns  []errcode.Code
+	warns  []CheckedWarning
 	wrong  string // the rule's first mistake, as it is logged
 	isNew  bool
 }
@@ -299,12 +302,22 @@ func (f *Findings) Unfinished() bool { return len(f.faults) > 0 }
 
 // Warn warns of something that stops no save. code is one of the row's
 // Warns.
-func (f *Findings) Warn(code errcode.Code) {
-	if f.ep != nil && !slices.Contains(f.ep.Warns, code) {
-		f.mistake("it warns with a code outside the row's Warns", string(code), "code_bytes", len(code))
+func (f *Findings) Warn(code errcode.Code) { f.warn(CheckedWarning{Code: code}) }
+
+// WarnCount is Warn of something that concerns n things, such as the passkeys
+// that stop working. None is no warning.
+func (f *Findings) WarnCount(code errcode.Code, n int) {
+	if n > 0 {
+		f.warn(CheckedWarning{Code: code, Count: int32(min(n, math.MaxInt32))})
+	}
+}
+
+func (f *Findings) warn(w CheckedWarning) {
+	if f.ep != nil && !slices.Contains(f.ep.Warns, w.Code) {
+		f.mistake("it warns with a code outside the row's Warns", string(w.Code), "code_bytes", len(w.Code))
 		return
 	}
-	f.warns = append(f.warns, code)
+	f.warns = append(f.warns, w)
 }
 
 // finding is what a rule says of field, and what stands there. ok is false where
@@ -352,9 +365,7 @@ func (f *Findings) named(path string) (at string, p place, ok bool) {
 // judged is the findings that stand, the first of each field, and those that
 // were there before. What the types refused is not among them.
 func (f *Findings) judged() (stand []finding, warn []CheckedWarning) {
-	for _, code := range f.warns {
-		warn = append(warn, CheckedWarning{Code: code})
-	}
+	warn = slices.Clone(f.warns)
 	for _, of := range f.found {
 		switch {
 		case f.faulty(of):

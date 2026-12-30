@@ -24,16 +24,22 @@ var numberPattern = regexp.MustCompile(`^(0|-?[1-9]\d{0,19})$`)
 
 // Check judges what a person typed. It answers nil, or an [errcode.FieldErrors]
 // whose paths are "values.<id>". It looks up no name, so an address that leads
-// home behind a public name is found by [Sender.Send].
+// home behind a public name is found by [Sender.Check] and [Sender.Send].
 func (t *Template) Check(v Values, r Reach) error {
+	_, err := t.check(v, r)
+	return err
+}
+
+// check is Check, and answers the address.
+func (t *Template) check(v Values, r Reach) (*url.URL, error) {
 	_, u, bad := t.ready(&filler{t: t, v: v, m: sample()})
 	if len(bad) > 0 {
-		return bad
+		return nil, bad
 	}
 	if !r.atHome(u) && (u.Scheme == plain || !ssrf.IsPublicHost(u.Hostname())) {
-		return t.addressRefused(CodeNotAllowed)
+		return nil, t.addressRefused(CodeNotAllowed)
 	}
-	return nil
+	return u, nil
 }
 
 // ready judges every value and answers the request they make. Check, Preview

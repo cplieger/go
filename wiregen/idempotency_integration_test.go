@@ -16,7 +16,7 @@ import (
 // carries the removed idempotencyWindowMs and the spec's replay member,
 // "absent" when it has none.
 const replayMain = `import { ENDPOINTS } from "./client.gen.ts";
-const args = { id: "n1", name: "a.txt", body: {}, ifMatch: "0000000000000000.1" };
+const args = { id: "n1", name: "a.txt", kind: ["notes"], body: {}, ifMatch: "0000000000000000.1" };
 const out: Record<string, unknown> = {};
 for (const [name, row] of Object.entries(ENDPOINTS)) {
   const spec = (row.request as (a: unknown) => object | undefined)(args);

@@ -314,7 +314,11 @@ func (r *run) confirm(ctx context.Context) error {
 }
 
 func (r *run) reset(ctx context.Context) error {
-	if err := sqlitestore.Reset(ctx, r.c.Store, r.names...); err != nil {
+	b, err := r.backups()
+	if err != nil {
+		return err
+	}
+	if err := b.Reset(ctx, r.names...); err != nil {
 		return err
 	}
 	r.say("%s: new and empty. %s", strings.Join(r.names, ", "), r.setAside(ctx))

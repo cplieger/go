@@ -8,26 +8,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v3/feedwire"
-	"github.com/cplieger/go/wiregen/v3"
-	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 )
 
 // clientExports is what a node run reads from a generated table client: the
-// names it exports and the values of the table's constants.
+// values of the table's constants.
 type clientExports struct {
-	Kinds         map[string]string         `json:"KINDS"`
-	Changes       map[string][]string       `json:"CHANGES"`
-	ErrorCodes    map[string]errorCodeEntry `json:"ERROR_CODES"`
-	WireVersion   string                    `json:"WIRE_VERSION"`
-	LoggedSources []string                  `json:"LOGGED_SOURCES"`
-	Names         []string                  `json:"Names"`
-	FeedVersion   int                       `json:"FEED_VERSION"`
+	ErrorCodes  map[string]errorCodeEntry `json:"ERROR_CODES"`
+	WireVersion string                    `json:"WIRE_VERSION"`
 }
 
 // errorCodeEntry is an ERROR_CODES entry, the shape @cplieger/httpwire's
@@ -41,9 +32,7 @@ type errorCodeEntry struct {
 
 const exportsMain = `import * as c from "./client.gen.ts";
 console.log(JSON.stringify({
-  Names: Object.keys(c).sort(),
-  KINDS: c.KINDS, LOGGED_SOURCES: c.LOGGED_SOURCES, CHANGES: c.CHANGES,
-  ERROR_CODES: c.ERROR_CODES, WIRE_VERSION: c.WIRE_VERSION, FEED_VERSION: c.FEED_VERSION,
+  ERROR_CODES: c.ERROR_CODES, WIRE_VERSION: c.WIRE_VERSION,
 }));
 `
 
@@ -61,53 +50,6 @@ func tableExports(t *testing.T, d *httpwire.Table) (clientExports, string) {
 		t.Fatal(err)
 	}
 	return got, string(client)
-}
-
-// withSecondSource adds an unlogged source with its own kind, which
-// notes.get serves beside notes.
-func withSecondSource(tbl *httpwire.Table) {
-	tbl.Sources = append(tbl.Sources, httpwire.FeedSource{Name: "cache"})
-	tbl.Kinds = append(tbl.Kinds, httpwire.FeedKind{Name: "jobs", Source: "cache"})
-	for i := range tbl.Endpoints {
-		if tbl.Endpoints[i].Name == "notes.get" {
-			tbl.Endpoints[i].Changes = []string{"notes", "jobs"}
-		}
-	}
-}
-
-func TestKindsSourcesChanges(t *testing.T) {
-	d := derivedTable(t, withSecondSource)
-	got, _ := tableExports(t, d)
-	wantKinds := map[string]string{}
-	for _, k := range d.Kinds {
-		wantKinds[k.Name] = k.Source
-	}
-	var wantLogged []string
-	for _, s := range d.Sources {
-		if s.Log {
-			wantLogged = append(wantLogged, s.Name)
-		}
-	}
-	wantChanges := map[string][]string{}
-	for _, ep := range tableRows(d) {
-		if len(ep.Changes) > 0 {
-			wantChanges[ep.Name] = ep.Changes
-		}
-	}
-	if !maps.Equal(got.Kinds, wantKinds) {
-		t.Errorf("KINDS = %v, want %v", got.Kinds, wantKinds)
-	}
-	if !slices.Equal(got.LoggedSources, wantLogged) {
-		t.Errorf("LOGGED_SOURCES = %v, want %v", got.LoggedSources, wantLogged)
-	}
-	if !maps.EqualFunc(got.Changes, wantChanges, slices.Equal) {
-		t.Errorf("CHANGES = %v, want %v", got.Changes, wantChanges)
-	}
-	t.Run("a type named KINDS refused", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t))
-		r.Types = append(r.Types, wiregen.TypeRef[clash.KINDS]())
-		requireGenerateError(t, r, "the client module and type "+clashPkg+".KINDS both emit the TS identifier KINDS")
-	})
 }
 
 func TestErrorCodesExport(t *testing.T) {
@@ -143,51 +85,4 @@ func TestWireVersionConstant(t *testing.T) {
 	if got.WireVersion != "1.0" {
 		t.Errorf("WIRE_VERSION = %q, want 1.0, the table's", got.WireVersion)
 	}
-}
-
-func TestFeedVersionConstant(t *testing.T) {
-	got, _ := tableExports(t, derivedTable(t))
-	if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
-		t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
-	}
-	t.Run("a Feed row of another name", func(t *testing.T) {
-		got, _ := tableExports(t, derivedTable(t, renameRow("events.stream", "changes.stream")))
-		if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
-			t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
-		}
-	})
-	t.Run("an unmarked events.stream", func(t *testing.T) {
-		got, _ := tableExports(t, derivedTable(t, unmarkFeed))
-		if slices.Contains(got.Names, "FEED_VERSION") {
-			t.Errorf("a table with no Feed row exports FEED_VERSION %d", got.FeedVersion)
-		}
-		if !slices.Contains(got.Names, "WIRE_VERSION") {
-			t.Error("a table with no Feed row exports no WIRE_VERSION")
-		}
-	})
-}
-
-// CHANGES lists the client's read rows by operationId, whatever order the
-// table declares them in.
-func TestChangesSorted(t *testing.T) {
-	forward := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.list"), withSecondSource)).clientFile)
-	reversed := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.list"), withSecondSource, func(tbl *httpwire.Table) {
-		slices.Reverse(tbl.Endpoints)
-	})).clientFile)
-	if forward != reversed {
-		t.Errorf("reversing the table's rows changed the client:\n%s\nreversed:\n%s", changesBlock(forward), changesBlock(reversed))
-	}
-	if got, want := changesBlock(forward), "  \"notes.get\": [\"notes\", \"jobs\"],\n  \"notes.list\": [\"notes\"],\n"; got != want {
-		t.Errorf("CHANGES =\n%s\nwant\n%s", got, want)
-	}
-}
-
-// changesBlock is the entries of client's CHANGES record.
-func changesBlock(client string) string {
-	_, rest, ok := strings.Cut(client, "export const CHANGES = {\n")
-	if !ok {
-		return ""
-	}
-	block, _, _ := strings.Cut(rest, "} as const;")
-	return block
 }

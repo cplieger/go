@@ -22,9 +22,9 @@ type DB struct {
 
 	turn    chan struct{} // held by the one that saves
 	w       *conn
-	refusal error         // what SQLite has said to the save under way
-	readers chan *conn    // those that are free
-	unmade  chan struct{} // one for each that can still be opened
+	refusal error      // what SQLite has said to the save under way
+	readers chan *conn // those that are free
+	unmade  chan *conn // those that no read has needed yet, and that are not open
 
 	mu      sync.Mutex
 	users   int
@@ -77,7 +77,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan struct{}, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch()}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -151,8 +151,10 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 	if !judge { // it is only made whole
 		return nil
 	}
+	// The goroutine of each belongs to whoever opens the store. That of the first read can
+	// be in a bubble of testing/synctest, which could not end then.
 	for range readerCount {
-		d.unmade <- struct{}{}
+		d.unmade <- newConn(d.path, reading)
 	}
 	return nil
 }
@@ -168,10 +170,9 @@ func (d *DB) reader(ctx context.Context) (*conn, error) {
 	select {
 	case r := <-d.readers:
 		return r, nil
-	case <-d.unmade:
-		r, err := openConn(ctx, d.path, reading)
-		if err != nil {
-			d.unmade <- struct{}{}
+	case r := <-d.unmade:
+		if err := r.open(ctx); err != nil {
+			d.unmade <- r
 			return nil, cmp.Or(ctx.Err(), err)
 		}
 		return r, nil
@@ -256,21 +257,12 @@ type (
 // and the read would not see what this one has done.
 func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) error {
 	return d.inTurn(ctx, func() (err error) {
-		start, saved := time.Now(), false
+		start, saved, before := time.Now(), false, d.written()
 		defer func() { // counted after a panic too
-			took := time.Since(start)
+			took, wrote := time.Since(start), d.written() > before
 			d.count(func(n *counts) {
 				n.took += took
-				if saved {
-					n.saves++
-					n.failingSince = time.Time{}
-				} else {
-					n.notSaved++
-				}
-				if !saved && refused(d.refusal) {
-					n.failed++
-					n.failingSince = cmp.Or(n.failingSince, start)
-				}
+				n.ended(start, saved, wrote, d.refusal)
 				if took > longSave {
 					n.long++
 					d.unsaid = append(d.unsaid, func() { d.log().Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds()) })
@@ -281,6 +273,18 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		saved = err == nil
 		return err
 	})
+}
+
+// written counts the rows that were ever changed, while saves fail. One that changes none
+// never comes to the disk, so it does not show that the disk takes something again.
+func (d *DB) written() (rows int64) {
+	d.mu.Lock()
+	fails := !d.n.failingSince.IsZero()
+	d.mu.Unlock()
+	if fails {
+		_ = d.w.QueryRowContext(context.Background(), "select total_changes()").Scan(&rows) // without an answer nothing is shown
+	}
+	return rows
 }
 
 func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) error {
@@ -416,10 +420,11 @@ func (d *DB) long(ctx context.Context) (_ context.Context, done func(err *error)
 	}
 }
 
-// endLong ends the work of [DB.long]. No other begins.
-func (d *DB) endLong() {
+// lock lets nobody in any more, and ends the work of [DB.long].
+func (d *DB) lock() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.over = true
 	select {
 	case <-d.closing:
 	default:
@@ -429,9 +434,8 @@ func (d *DB) endLong() {
 
 // close waits until nobody uses the file and closes it.
 func (d *DB) close(ctx context.Context) error {
-	d.endLong()
+	d.lock()
 	d.mu.Lock()
-	d.over = true
 	var idle chan struct{}
 	if d.users > 0 {
 		if d.idle == nil {
@@ -460,6 +464,9 @@ func (d *DB) shut(ctx context.Context) error {
 	for {
 		select {
 		case r := <-d.readers:
+			errs = append(errs, r.close())
+			continue
+		case r := <-d.unmade:
 			errs = append(errs, r.close())
 			continue
 		default:

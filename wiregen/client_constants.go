@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/core/errcode"
-	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 // clientConstants are the constants the client exports after ENDPOINTS, in
@@ -13,13 +12,10 @@ import (
 func (g *generator) clientConstants() []string {
 	var names []string
 	if g.Table != nil {
-		names = append(names, "ERROR_CODES", "KINDS", "LOGGED_SOURCES", "CHANGES")
+		names = append(names, "ERROR_CODES")
 	}
 	if len(g.o.openAPIFiles) > 0 {
 		names = append(names, "WIRE_VERSION")
-	}
-	if g.hasFeed() {
-		names = append(names, "FEED_VERSION")
 	}
 	return names
 }
@@ -32,15 +28,10 @@ func (g *generator) emitClientConstants(w *strings.Builder) {
 		w.WriteString("\n/** The version of the API this client was built for, which the transport compares with each answer's Wire-Version. */\n")
 		w.WriteString("export const WIRE_VERSION = \"" + g.apiVersion() + "\";\n")
 	}
-	if g.hasFeed() {
-		w.WriteString("\n/** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */\n")
-		w.WriteString("export const FEED_VERSION = " + strconv.Itoa(feedwire.Version) + ";\n")
-	}
 }
 
 // emitTableMaps writes a table's ERROR_CODES, each code of every client row's
-// union once in first-seen order, the feed's KINDS and LOGGED_SOURCES, and
-// CHANGES of the client rows by name.
+// union once in first-seen order.
 func (g *generator) emitTableMaps(w *strings.Builder) {
 	t := g.Table
 	var codes, entries []string
@@ -67,48 +58,6 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 		}
 	}
 	writeRecord(w, "Each error code a row answers: its status, remediation, noEffect, preLookup and, for a code that declares one, its detail's decoder.", "ERROR_CODES", codes, entries)
-
-	kinds := make([]string, 0, len(t.Kinds))
-	sources := make([]string, 0, len(t.Kinds))
-	for _, k := range t.Kinds {
-		kinds = append(kinds, k.Name)
-		sources = append(sources, tsQuote(k.Source))
-	}
-	writeRecord(w, "Each change kind's feed source.", "KINDS", kinds, sources)
-	var logged []string
-	for _, s := range t.Sources {
-		if s.Log {
-			logged = append(logged, tsQuote(s.Name))
-		}
-	}
-	w.WriteString("\n/** The feed sources a store log stands behind, so a reader can catch up. */\n")
-	w.WriteString("export const LOGGED_SOURCES = [" + strings.Join(logged, ", ") + "] as const;\n")
-
-	g.emitChanges(w)
-}
-
-// emitChanges writes CHANGES: the change kinds each client read row serves,
-// by row name.
-func (g *generator) emitChanges(w *strings.Builder) {
-	served := map[string][]string{}
-	for _, row := range tableRows(g.Table) {
-		served[row.Name] = row.Changes
-	}
-	var rows, changes []string
-	for i := range g.endpoints {
-		e := &g.endpoints[i]
-		kinds := served[e.Name]
-		if len(kinds) == 0 {
-			continue
-		}
-		quoted := make([]string, len(kinds))
-		for i, k := range kinds {
-			quoted[i] = tsQuote(k)
-		}
-		rows = append(rows, e.Name)
-		changes = append(changes, "["+strings.Join(quoted, ", ")+"]")
-	}
-	writeRecord(w, "The change kinds each read row serves, by row name.", "CHANGES", rows, changes)
 }
 
 // writeRecord writes an exported const object of keys to values, each value

@@ -217,6 +217,9 @@ func TestReadBoundedFile_GrowsPastLimitDuringRead(t *testing.T) {
 	defer f.Close()
 	_, err = ReadBoundedFile(t.Context(), f, limit)
 	assertTooLarge(t, err, limit+1, limit)
+	if tl, ok := errors.AsType[*FileTooLargeError](err); !ok || tl.Grew {
+		t.Errorf("err = %v, want Grew unset for a pipe, which tells no size", err)
+	}
 }
 
 // TestReadBounded_RefusesNonRegular pins that ReadBounded reads only regular

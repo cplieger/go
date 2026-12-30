@@ -19,9 +19,12 @@ import (
 // It swaps a package var, so its tests run serially.
 func withPeerUID(t *testing.T, f func(*net.UnixConn) (int, error)) {
 	t.Helper()
-	old := peerUID
-	peerUID = f
-	t.Cleanup(func() { peerUID = old })
+	old := peerCred
+	peerCred = func(c *net.UnixConn) (Cred, error) {
+		uid, err := f(c)
+		return Cred{UID: uid}, err
+	}
+	t.Cleanup(func() { peerCred = old })
 }
 
 // withServerUID makes the Clients the test makes read their server's uid

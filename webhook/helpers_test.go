@@ -42,7 +42,7 @@ func set(v Values, id, s string) Values {
 func nasty() Message {
 	return Message{
 		Title: `Backup "my_big_job" is late`,
-		Text:  "Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more",
+		Text:  "Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`",
 		App:   "knell on node_1", Kind: "backup_late", ID: "k7", Link: "https://app.example.com/m/7?a=1&b=2",
 		Details: []Detail{{"Silent for", "2h"}, {"Seen\nby", "node_1 @here"}},
 		Time:    time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC), Level: Critical,

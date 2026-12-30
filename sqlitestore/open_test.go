@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 )
 
@@ -498,6 +499,70 @@ func TestOpen_panicInAStep(t *testing.T) {
 		t.Errorf("the log has %s, want the type and the place, and never the value", got)
 	}
 	want(t, db(t, open(t, old), "app"))
+}
+
+func TestOpen_folderOfAnotherUser(t *testing.T) {
+	c := config(t, file("app", people...))
+	if os.Geteuid() == 0 {
+		closed(t, create(t, c))
+		if err := os.Chown(c.Dir, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		c.Dir = "/usr" // of root on every Linux
+	}
+	if _, err := sqlitestore.Open(t.Context(), c); !errors.Is(err, filesafe.ErrNotOwned) {
+		t.Errorf("Open() error = %v, want %v", err, filesafe.ErrNotOwned)
+	}
+}
+
+// Whoever can change the link can have the app open another store.
+func TestOpen_saysWhoElseCanChangeTheLink(t *testing.T) {
+	var log bytes.Buffer
+	c := config(t, file("app", people...))
+	c.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	closed(t, create(t, c))
+	at := t.TempDir()
+	link := filepath.Join(at, "live")
+	if err := os.Symlink(c.Dir, link); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Dir(c.Dir)
+	for _, tt := range []struct {
+		dir          string
+		link, target os.FileMode
+		want         bool
+	}{{link, 0o700, 0o700, false}, {link, 0o777, 0o700, true}, {link, 0o700, 0o777, false}, {c.Dir, 0o777, 0o700, false}} {
+		log.Reset()
+		if err := errors.Join(os.Chmod(at, tt.link), os.Chmod(target, tt.target)); err != nil {
+			t.Fatal(err)
+		}
+		c.Dir = tt.dir
+		closed(t, open(t, c))
+		if got := strings.Contains(log.String(), "sqlitestore.folder.link_not_safe"); got != tt.want {
+			t.Errorf("%+v: the log warns: %v", tt, got)
+		}
+	}
+}
+
+func TestOpen_saysWhoElseCanReadTheFolder(t *testing.T) {
+	var log bytes.Buffer
+	c := config(t, file("app", people...))
+	c.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	closed(t, create(t, c))
+	for _, tt := range []struct {
+		mode os.FileMode
+		want bool
+	}{{0o700, false}, {0o755, true}} {
+		log.Reset()
+		if err := os.Chmod(c.Dir, tt.mode); err != nil {
+			t.Fatal(err)
+		}
+		closed(t, open(t, c))
+		if got := strings.Contains(log.String(), "sqlitestore.folder.reach_wide"); got != tt.want {
+			t.Errorf("with %o the log warns: %v, want %v", tt.mode, got, tt.want)
+		}
+	}
 }
 
 func TestOpen_folderBehindALink(t *testing.T) {

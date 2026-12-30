@@ -13,7 +13,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/core/sealed"
@@ -821,5 +824,257 @@ func TestASectionWithCallsOfTheAppsOwn(t *testing.T) {
 	a.lacks = "connections"
 	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
 		t.Errorf("the import without the section's right: %d %s", got.status, got.body)
+	}
+}
+
+// Saving stands in front of every write, also of one that would change nothing,
+// and its refusal is one of the call's own.
+func TestSavingIsAskedInEveryWrite(t *testing.T) {
+	var refuses bool
+	var heard []string
+	var a *app
+	a = newApp(t, func(s *settingsapi.Set) {
+		s.Codes = []errcode.Code{"scan_no_mail"}
+		s.Saving = func(ctx context.Context, tx *sqlitestore.Tx) error {
+			st, err := a.mail.Get(ctx, tx) // it reads the file as it was
+			heard = append(heard, "saving over "+string(st.Value.Host))
+			if refuses {
+				return &httpwire.Error{Code: "scan_no_mail", Message: "no longer an owner"}
+			}
+			return err
+		}
+	})
+	const body = `{"value":{"headers":{},"host":"one","user":"","port":26}}`
+	v := view[mail](t, a.call(t, http.MethodGet, "mail", "", ""))
+	if got := a.call(t, http.MethodPost, "mail/check", "", body); got.status != http.StatusOK || len(heard) != 0 {
+		t.Errorf("a check, which writes nothing: %d %s, and Saving heard %q", got.status, got.body, heard)
+	}
+	view[mail](t, a.call(t, http.MethodPut, "mail", v.Tag, body))
+	view[mail](t, a.call(t, http.MethodPut, "mail", v.Tag, body))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	if want := []string{"saving over ", "saving over one", "saving over one"}; !slices.Equal(heard, want) {
+		t.Errorf("a save, its repeat and a file: Saving heard %q, want %q", heard, want)
+	}
+
+	refuses = true
+	saved := len(a.saved)
+	now := view[mail](t, a.call(t, http.MethodGet, "mail", "", ""))
+	for name, got := range map[string]answer{
+		"a save":                   a.call(t, http.MethodPut, "mail", now.Tag, `{"value":{"headers":{},"host":"two","user":"","port":26}}`),
+		"a repeat":                 a.call(t, http.MethodPut, "mail", v.Tag, body),
+		"a file":                   a.call(t, http.MethodPost, "import", "", file),
+		"a section with no Codes":  a.call(t, http.MethodPut, "site", view[site](t, a.call(t, http.MethodGet, "site", "", "")).Tag, `{"value":{"address":"x"}}`),
+		"a file that changes none": a.call(t, http.MethodPost, "import", "", newApp(t).call(t, http.MethodGet, "export", "", "").body),
+	} {
+		if got.code != "scan_no_mail" {
+			t.Errorf("%s while Saving refuses: %d %s", name, got.status, got.body)
+		}
+	}
+	if after := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")); !reflect.DeepEqual(after, now) || len(a.saved) != saved {
+		t.Errorf("after the refusals: %+v and %d calls of Saved, want %+v and %d", after, len(a.saved), now, saved)
+	}
+	table := a.api.Table()
+	for i := range table.Endpoints {
+		ep := &table.Endpoints[i]
+		writes := strings.HasSuffix(ep.Name, ".save") || strings.HasSuffix(ep.Name, ".import")
+		if ep.Checks == "" && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
+			t.Errorf("%s publishes %v, want Saving's code where the call writes", ep.Name, ep.Errors)
+		}
+	}
+}
+
+// The app hears of what has landed before the page does, and not of what has
+// not.
+func TestLandedRunsBeforeTheAnswer(t *testing.T) {
+	var a *app
+	var heard []string
+	var leave context.CancelFunc
+	var rec *httptest.ResponseRecorder
+	a = newApp(t, func(s *settingsapi.Set) {
+		s.Landed = func(ctx context.Context) error {
+			if rec.Body.Len() > 0 {
+				t.Error("the page has its answer before the app knows")
+			}
+			db, err := s.File()
+			if err != nil {
+				t.Fatal(err)
+			}
+			leave() // the page is gone, and what follows from the save goes on
+			var st settings.Stored[mail]
+			if err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) { st, err = a.mail.Get(ctx, tx); return err }); err != nil {
+				t.Errorf("what has landed cannot be read: %v", err)
+			}
+			heard = append(heard, string(st.Value.Host))
+			return nil
+		}
+	})
+	send := func(method, path, tag, body string) (status int) {
+		r := a.request(t, method, path, tag, body)
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		leave = cancel
+		rec = httptest.NewRecorder()
+		a.api.ServeHTTP(rec, r.WithContext(ctx))
+		return rec.Code
+	}
+	const body = `{"value":{"headers":{},"host":"one","user":"","port":26}}`
+	first := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	for _, step := range []struct {
+		name, method, path, tag, body string
+		status                        int
+		heard                         []string
+	}{
+		{"a save", http.MethodPut, "mail", first, body, http.StatusOK, []string{"one"}},
+		{"its repeat", http.MethodPut, "mail", first, body, http.StatusOK, []string{"one"}},
+		{"another save under the old tag", http.MethodPut, "mail", first, strings.Replace(body, "one", "two", 1), http.StatusPreconditionFailed, nil},
+		{"a refused save", http.MethodPut, "mail", "now", strings.Replace(body, `"user":""`, `"user":"root"`, 1), http.StatusBadRequest, nil},
+		{"a refused file", http.MethodPost, "import", "", "{}", http.StatusUnprocessableEntity, nil},
+	} {
+		heard = nil
+		if step.tag == "now" {
+			step.tag = view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+		}
+		if got := send(step.method, step.path, step.tag, step.body); got != step.status || !slices.Equal(heard, step.heard) {
+			t.Errorf("%s: %d, and Landed heard %q, want %d and %q", step.name, got, heard, step.status, step.heard)
+		}
+	}
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	heard = nil
+	if got := send(http.MethodPost, "import", "", strings.Replace(file, "one", "three", 1)); got != http.StatusOK || !slices.Equal(heard, []string{"three"}) {
+		t.Errorf("a file: %d, and Landed heard %q, want the new value", got, heard)
+	}
+}
+
+// Nobody reads that a save is done while the app does not go by it, and of two
+// saves the newer one is taken over last.
+func TestTheAppTakesASaveOver(t *testing.T) {
+	const body = `{"value":{"headers":{},"host":"one","user":"","port":26}}`
+	var a *app
+	var takeOver func() error
+	a = newApp(t, func(s *settingsapi.Set) { s.Landed = func(context.Context) error { return takeOver() } })
+	host := func() text { return view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Value.Host }
+
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	for name, f := range map[string]func() error{"an error": func() error { return sqlitestore.ErrClosed }, "a panic": func() error { panic("made-up") }} {
+		takeOver = f
+		if got := a.call(t, http.MethodPut, "mail", tag, body); got.status != http.StatusInternalServerError || got.code != httpwire.CodeInternalError {
+			t.Errorf("%s: %d %s, want internal_error, which does not say that nothing was saved", name, got.status, got.body)
+		}
+		if is := host(); is != "one" {
+			t.Errorf("%s: the file has %q, want what was saved", name, is)
+		}
+	}
+	var now text
+	takeOver = func() error { now = host(); return nil }
+	saved := view[mail](t, a.call(t, http.MethodPut, "mail", tag, body))
+	if saved.Value.Host != "one" || now != "one" {
+		t.Errorf("the save sent again: %+v, and the app goes by %q", saved, now)
+	}
+
+	// The first one is slow, and a second save lands meanwhile.
+	var runs atomic.Int32
+	var older sync.WaitGroup
+	begun, second := make(chan struct{}), make(chan struct{})
+	takeOver = func() error {
+		is := host()
+		if runs.Add(1) == 1 {
+			close(begun)
+			for host() != "three" {
+				time.Sleep(time.Millisecond)
+			}
+			select {
+			case <-second: // only without the lock
+			case <-time.After(100 * time.Millisecond):
+			}
+		} else {
+			defer close(second)
+		}
+		now = is
+		return nil
+	}
+	first := a.request(t, http.MethodPut, "mail", saved.Tag, strings.Replace(body, "one", "two", 1))
+	older.Go(func() { a.api.ServeHTTP(httptest.NewRecorder(), first) })
+	<-begun
+	view[mail](t, a.call(t, http.MethodPut, "mail", view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag, strings.Replace(body, "one", "three", 1)))
+	older.Wait()
+	if now != "three" {
+		t.Errorf("after two saves the app goes by %q, want the newer one", now)
+	}
+}
+
+// A form says how many things a save concerns, and a file that is taken in warns
+// of nothing.
+func TestAWarningOfTheSettingsSaysHowMany(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		r, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+		r.Rule = func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, m mail) error {
+			f.WarnCount("mail_in_the_open", int(m.Port)-25)
+			return nil
+		}
+	})
+	for port, want := range map[string]string{"28": `"warnings":[{"code":"mail_in_the_open","count":3}]`, "25": `"warnings":[]`} {
+		got := a.call(t, http.MethodPost, "mail/check", "", `{"value":{"headers":{},"host":"m","user":"","port":`+port+`}}`)
+		if got.status != http.StatusOK || !strings.Contains(got.body, want) {
+			t.Errorf("port %s: %d %s, want %s", port, got.status, got.body, want)
+		}
+	}
+	if got := a.call(t, http.MethodPost, "import", "", a.call(t, http.MethodGet, "export", "", "").body); got.status != http.StatusOK {
+		t.Errorf("a file: %d %s", got.status, got.body)
+	}
+}
+
+// A section of the installation can ask for more than the others: only its own
+// save does, and no file of settings gets past it.
+func TestASectionWithAnAccessOfItsOwn(t *testing.T) {
+	person := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
+	siteRow := func(s *settingsapi.Set) *settingsapi.Section[site, settingsapi.NoSecrets] {
+		i := slices.IndexFunc(s.Rows, func(r settingsapi.Row) bool {
+			_, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets])
+			return is
+		})
+		r, _ := s.Rows[i].(*settingsapi.Section[site, settingsapi.NoSecrets])
+		return r
+	}
+	a := newApp(t, func(s *settingsapi.Set) { siteRow(s).SaveAccess = person })
+	for _, ep := range a.api.Table().Endpoints {
+		if want := ep.Name == "settings.site.save"; (ep.Access.RecentAuth != 0) != want {
+			t.Errorf("%s asks for %+v", ep.Name, ep.Access)
+		}
+	}
+	var set settingsapi.Set
+	newApp(t, func(s *settingsapi.Set) { set = *s })
+	siteRow(&set).SaveAccess = httpwire.Access{PersonOnly: true, Scope: "admin"}
+	adapter, err := settingsapi.Adapter(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range adapter.Endpoints {
+		if ep.Name == "settings.site.save" && ep.Access.Class != 0 {
+			t.Errorf("an access without a class became %+v", ep.Access)
+		}
+	}
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "admin"
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a file without the section's right: %d %s", got.status, got.body)
+	}
+	for name, edit := range map[string]func(*settingsapi.Set){
+		"a section that a file changes": func(s *settingsapi.Set) {
+			r, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+			r.SaveRight, r.SaveAccess = "", person
+		},
+		"two rights":    func(s *settingsapi.Set) { r := siteRow(s); r.SaveAccess, r.SaveRight = person, "other" },
+		"nobody to ask": func(s *settingsapi.Set) { siteRow(s).SaveAccess = person; s.May = nil },
+	} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Rows = slices.Clone(set.Rows)
+		edit(&set)
+		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "SaveAccess") {
+			t.Errorf("%s: %v, want it refused", name, err)
+		}
 	}
 }

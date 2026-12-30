@@ -1332,13 +1332,31 @@ func RefuseAllRedirects(*http.Request, []*http.Request) error {
 // RedirectPolicy) is a CheckRedirect.
 type CheckRedirect = func(req *http.Request, via []*http.Request) error
 
+// dialTimeout is a variable so that a test need not wait for it.
+var dialTimeout = 30 * time.Second
+
+// markOwnTimeout marks the end of dial's own dialTimeout as one failed attempt. The
+// net package tells it with the same value as the end of the caller's time, so it is
+// told apart here: a caller that has less than dialTimeout left ends the dial.
+func markOwnTimeout(dial func(ctx context.Context, network, addr string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		end, bounded := ctx.Deadline()
+		callers := bounded && time.Until(end) <= dialTimeout
+		c, err := dial(ctx, network, addr)
+		if err == nil || !isTimeout(err) || callers || ctx.Err() != nil {
+			return c, err
+		}
+		return c, AttemptTimeout(err)
+	}
+}
+
 // baseTransport is the transport every constructor starts from through
 // [Transport]: net/http's documented DefaultTransport values, with no proxy.
 // It never reads http.DefaultTransport, so another package's replacement,
 // wrapper or change of that global does not reach it.
 func baseTransport() *http.Transport {
 	return &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,
@@ -1419,12 +1437,19 @@ func sameValue(own, target error) (same bool) {
 	return own != nil && reflect.TypeOf(target).Comparable() && own == target
 }
 
+// The classes labelOf gives an answer that net/http cannot read.
+const (
+	labelHeader      = "malformed response header"
+	labelEncoding    = "unsupported transfer encoding"
+	labelHTTP2Header = "http2: malformed response header"
+)
+
 // labelOf names, by its type alone, the class of an error whose own
 // rendering carries an operand.
 func labelOf(err error) string {
 	switch err.(type) {
 	case textproto.ProtocolError:
-		return "malformed response header"
+		return labelHeader
 	case url.EscapeError, url.InvalidHostError:
 		return "bad request url"
 	case x509.HostnameError:
@@ -1442,7 +1467,7 @@ func labelOf(err error) string {
 	}
 	switch {
 	case t.PkgPath() == "net/http" && t.Name() == "unsupportedTEError":
-		return "unsupported transfer encoding"
+		return labelEncoding
 	case t.PkgPath() != http2Pkg:
 		return ""
 	case t.Name() == "GoAwayError":
@@ -1450,7 +1475,7 @@ func labelOf(err error) string {
 	case t.Name() == "StreamError":
 		return "http2: stream error"
 	case slices.Contains(http2HeaderErrors, t.Name()):
-		return "http2: malformed response header"
+		return labelHTTP2Header
 	}
 	return ""
 }
