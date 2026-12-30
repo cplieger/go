@@ -93,7 +93,14 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 // What comes in by an Importer asks for every right that a file asks for.
 func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 	var importer settingsapi.Importer
+	var left time.Duration
 	a := newApp(t, func(s *settingsapi.Set) {
+		s.Saving = func(ctx context.Context, _ *sqlitestore.Tx) error {
+			if until, is := ctx.Deadline(); is {
+				left = time.Until(until)
+			}
+			return nil
+		}
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
 				r.Importer = &importer
@@ -106,6 +113,24 @@ func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 		if refused == may || refused && e.Code != settingsapi.CodeRightMissing {
 			t.Errorf("without the right %q: %v", right, e)
 		}
+	}
+	a.lacks = "nothing"
+	then := "nothing"
+	read := func(ctx context.Context, s *settings.Settings, tables ...string) ([]byte, error) {
+		a.lacks = then
+		db, err := a.set.DB("app")
+		if err != nil {
+			return nil, err
+		}
+		return s.Export(ctx, db, tables...)
+	}
+	if _, err := importer.Import(t.Context(), read); err != nil || left <= 0 || left > 10*time.Minute {
+		t.Errorf("an import: %v, and its save has %v, want an end that no page gives it", err, left)
+	}
+	then = "connections"
+	_, err := importer.Import(t.Context(), read)
+	if _, is := errors.AsType[*settingsapi.RefusedError](err); !is {
+		t.Errorf("a right that went while the file was read: %v", err)
 	}
 }
 
@@ -595,6 +620,20 @@ func TestWhatTheAppLacks(t *testing.T) {
 		t.Errorf("a table with a row that says itself that it is not set: %s", got.body)
 	}
 
+	joined := false
+	hosts := newApp(t, func(s *settingsapi.Set) {
+		s.Needs = [][]string{{"machine", "scan"}, {"machine"}}
+		s.Has = map[string]func(context.Context, *sqlitestore.Tx) (bool, error){"machine": func(context.Context, *sqlitestore.Tx) (bool, error) { return joined, nil }}
+	})
+	for want := `"missing":[["machine","scan"],["machine"]]}`; ; want, joined = `"missing":[]}`, true {
+		if got := hosts.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, want) {
+			t.Errorf("what the app answers for itself, %v: %s", joined, got.body)
+		}
+		if joined {
+			break
+		}
+	}
+
 	// A file has no secret, so the section that comes in with it is not whole. Who may not
 	// read it hears its name all the same.
 	view[mail](t, a.call(t, http.MethodPut, "mail", view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"headers":{},"host":"one.example.org","user":"ada","port":25},"secrets":{"password":"geheim"}}`))
@@ -611,10 +650,22 @@ func TestWhatTheAppLacks(t *testing.T) {
 		t.Errorf("a section whose secret has to be typed again: %s", got.body)
 	}
 
-	for name, needs := range map[string][][]string{"a name of nothing": {{"scan", "sonar"}}, "an empty group": {{}}} {
+	has := func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil }
+	type hasAll = map[string]func(context.Context, *sqlitestore.Tx) (bool, error)
+	for name, tc := range map[string]struct {
+		needs [][]string
+		has   hasAll
+	}{
+		"a name of nothing":                {[][]string{{"scan", "sonar"}}, nil},
+		"an empty group":                   {[][]string{{}}, nil},
+		"a section that Has names too":     {[][]string{{"scan"}}, hasAll{"scan": has}},
+		"a table that Has names too":       {[][]string{{"hosts"}}, hasAll{"hosts": has}},
+		"a name of Has that nobody needs":  {[][]string{{"scan"}}, hasAll{"machine": has}},
+		"a name of Has without a function": {[][]string{{"machine"}}, hasAll{"machine": nil}},
+	} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
-		set.Needs = needs
+		set.Needs, set.Has = tc.needs, tc.has
 		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "Needs") {
 			t.Errorf("%s: %v, want it refused", name, err)
 		}

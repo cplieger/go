@@ -218,13 +218,16 @@ func (c *Calls) foundAt(ctx context.Context, other func(backup.Folder) bool) boo
 		return true
 	}
 	for _, n := range names {
+		if n == "lost+found" {
+			continue // each new disk has it, closed to everybody
+		}
 		dir := filepath.Join(c.c.Place, n)
 		if st, err := os.Stat(dir); err == nil && !st.IsDir() {
 			continue
 		}
 		f, err := c.c.Backups.From(dir).List(ctx)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
-			continue // a share of others can have folders that are closed to the app, or gone by now
+		if errors.Is(err, os.ErrNotExist) {
+			continue // it is gone by now
 		}
 		if err != nil || other(f) {
 			return true
@@ -386,6 +389,8 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	}
 	if s.Running != nil {
 		out.Running = &s.Running.Since
+	} else {
+		out.Running = c.bringing()
 	}
 	var err error
 	if out.Change, err = c.change(ctx); err != nil {
@@ -465,12 +470,25 @@ func (c *Calls) alone() (end func(), err error) {
 	return c.acting.Unlock, nil
 }
 
-// free refuses while an attempt runs, a backup is being made or a wish waits for the restart.
-func (c *Calls) free(ctx context.Context) error {
+// bringing is since when the settings of a backup are on their way back, or nil.
+func (c *Calls) bringing() *time.Time {
 	c.mu.Lock()
-	busy := c.busy()
-	c.mu.Unlock()
-	if busy || c.c.Backups.State(time.Now()).Running != nil {
+	defer c.mu.Unlock()
+	if !c.busy() {
+		return nil
+	}
+	// A backup that is being made has no Run yet.
+	if a := &c.attempts[len(c.attempts)-1]; a.Run != "" {
+		return new(a.Began)
+	}
+	return nil
+}
+
+// free refuses while a backup is being made, the settings of one are on their way back, or a
+// wish waits for the restart. An attempt to make one that hangs on a silent share does not
+// count: the way to another folder stays open.
+func (c *Calls) free(ctx context.Context) error {
+	if c.bringing() != nil || c.c.Backups.State(time.Now()).Running != nil {
 		return backup.ErrRunning
 	}
 	last, ok, err := c.c.Backups.Last(ctx)
@@ -515,7 +533,7 @@ func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
 	if err := c.free(ctx); err != nil {
 		return Attempt{}, err
 	}
-	why, now := backup.ByHand, time.Now()
+	why, now, who := backup.ByHand, time.Now(), c.c.Who(ctx) // Who is the app's and can panic
 	a := Attempt{Began: now, Attempt: Name(rand.Text())}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -529,8 +547,8 @@ func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
 		}
 		c.lastKey = now
 	}
-	_ = c.begin(a)                                         // it is not busy, see above
-	go c.run(httpwire.Detached(ctx), a, why, c.c.Who(ctx)) // the end of the store ends it
+	_ = c.begin(a)                                // it is not busy, see above
+	go c.run(httpwire.Detached(ctx), a, why, who) // the end of the store ends it
 	return a, nil
 }
 

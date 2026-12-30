@@ -105,7 +105,7 @@ func (c *Calls) bringSettings(ctx context.Context, call httpwire.Call[httpwire.N
 }
 
 func (c *Calls) takeSettings(ctx context.Context, a Attempt, name string) {
-	var unread error // the same error of today's file says something else
+	var unread error
 	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables ...string) (b []byte, err error) {
 		b, err = c.c.Backups.Settings(ctx, name, s, tables...)
 		unread = err
@@ -114,19 +114,40 @@ func (c *Calls) takeSettings(ctx context.Context, a Attempt, name string) {
 	if in.Sections != nil {
 		a.Settings = &in
 	}
-	no, refused := errors.AsType[*settingsapi.RefusedError](err)
-	switch {
-	case refused:
-		a.Failed, a.Fields = TroubleRefused, no.Fields
-	case errors.Is(unread, sqlitestore.ErrDamaged), errors.Is(unread, sqlitestore.ErrForeign):
-		a.Failed = TroubleDamaged
-	default:
-		a.Failed = troubleOf(err)
+	a.Failed = settingsTrouble(unread, err)
+	if no, is := errors.AsType[*settingsapi.RefusedError](err); is {
+		a.Fields = no.Fields
 	}
 	if err != nil {
-		c.log().WarnContext(ctx, "backupapi: the settings of a backup did not come back as they should", "run", a.Run, "saved", a.Settings != nil, "error", err)
+		attrs := []slog.Attr{slog.String("run", string(a.Run)), slog.Bool("saved", a.Settings != nil), slog.Any("error", err)}
+		if p, is := errors.AsType[*settingsapi.PanicError](err); is {
+			attrs = append(attrs, p.Attrs...)
+		}
+		c.log().LogAttrs(ctx, slog.LevelWarn, "backup.settings_not_brought_back", attrs...)
 	}
 	c.end(a, func() {})
+}
+
+// settingsTrouble is what err is for a page. unread is the error of the backup: the same one
+// from a function of the app is about something else.
+func settingsTrouble(unread, err error) Trouble {
+	_, refused := errors.AsType[*settingsapi.RefusedError](err)
+	switch {
+	case err == nil:
+		return ""
+	case refused:
+		return TroubleRefused
+	case unread == nil && errors.Is(err, sqlitestore.ErrUnknown):
+		return TroubleUnknown
+	case errors.Is(unread, sqlitestore.ErrDamaged), errors.Is(unread, sqlitestore.ErrForeign):
+		return TroubleDamaged
+	case unread != nil:
+		return troubleOf(unread)
+	case errors.Is(err, sqlitestore.ErrFull), errors.Is(err, sqlitestore.ErrNoRoom):
+		return TroubleNoRoom
+	default:
+		return TroubleFailed
+	}
 }
 
 func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }

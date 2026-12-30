@@ -2,6 +2,7 @@ package backupapi_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/go/storewire/backupapi"
 	"github.com/cplieger/go/storewire/settingsapi"
 )
@@ -67,6 +69,7 @@ func changedSince(t *testing.T) (a *app, run backupapi.Name) {
 	a.saveHour(t, "3")
 	a.saveMail(t, `{"value":{"host":"old.example.org","port":25},"secrets":{"password":"made-up one"}}`)
 	a.note1(t, "app", "notes", "one")
+	a.note1(t, "app", "links", "https://old.example.org")
 	run = a.made(t).Run
 	a.saveMail(t, `{"value":{"host":"new.example.org","port":587},"secrets":{"password":"made-up two"}}`)
 	a.note1(t, "app", "notes", "two")
@@ -91,6 +94,9 @@ func TestTheSettingsOfABackupAlone(t *testing.T) {
 	}
 	if o := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")); o.Value.Hour != 4 || o.Offered == nil || o.Offered.Hour != 3 {
 		t.Errorf("what belongs to this installation: %+v", o)
+	}
+	if !slices.Equal(a.links, []string{"https://old.example.org"}) {
+		t.Errorf("the table of the settings: %v", a.links)
 	}
 	if n := a.state(t).Counts["notes"]; n != 2 || a.restart.Load() != 0 || landed != 1 {
 		t.Errorf("%d notes, %d restarts, the app took the settings over %d times; want 2, 0 and 1", n, a.restart.Load(), landed)
@@ -200,6 +206,13 @@ func TestSettingsThatDoNotComeBack(t *testing.T) {
 		return nil
 	}
 	fails("a value this version does not take", backupapi.TroubleRefused, []string{"mail.port range"}, false)
+	a.rule = func(f *settingsapi.Findings, m mail) error {
+		if m.Host == "old.example.org" {
+			f.Refuse("host", "mail_unknown_host")
+		}
+		return nil
+	}
+	fails("a refusal with a code of the app's own", backupapi.TroubleRefused, []string{"mail.host mail_unknown_host"}, false)
 	a.rule = func(*settingsapi.Findings, mail) error { return &httpwire.Error{Code: httpwire.CodeInvalidBody} }
 	fails("a refusal of no field", backupapi.TroubleRefused, nil, false)
 	a.rule = func(*settingsapi.Findings, mail) error {
@@ -212,15 +225,25 @@ func TestSettingsThatDoNotComeBack(t *testing.T) {
 	fails("a rule that panics", backupapi.TroubleFailed, nil, false)
 	a.rule = func(*settingsapi.Findings, mail) error { return sqlitestore.ErrDamaged } // of today's file
 	fails("a rule that cannot read", backupapi.TroubleFailed, nil, false)
+	a.rule = func(*settingsapi.Findings, mail) error { return sqlitestore.ErrSilent } // of a share of the app's own
+	fails("a rule whose share is silent", backupapi.TroubleFailed, nil, false)
+	a.rule = func(*settingsapi.Findings, mail) error { return sqlitestore.ErrFull }
+	fails("a disk that is full", backupapi.TroubleNoRoom, nil, false)
 	a.rule = nil
-	if !strings.Contains(a.log.String(), "sonarr does not answer") || !strings.Contains(a.log.String(), "a mistake") {
-		t.Errorf("the log has not why: %s", a.log.String())
+	a.saving = errors.New("not an owner any more")
+	fails("somebody who is no owner in the moment of the save", backupapi.TroubleFailed, nil, false)
+	a.saving = nil
+	if log := a.log.String(); !strings.Contains(log, "sonarr does not answer") || !strings.Contains(log, "panic_type=string") || strings.Contains(log, "a mistake") {
+		t.Errorf("the log has not why, or the value of a panic: %s", log)
 	}
 
 	begun, goOn := make(chan struct{}), make(chan struct{})
 	a.rule = func(*settingsapi.Findings, mail) error { close(begun); <-goOn; return errors.New("enough") }
 	first := as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, ""))
 	<-begun
+	if s := a.state(t); s.Running == nil || !s.Running.Equal(first.Began) {
+		t.Errorf("the state while they come back: %+v", s)
+	}
 	for name, got := range map[string]answer{
 		"the settings again": a.settingsOf(t, run, ""),
 		"a backup":           a.call(t, http.MethodPost, "backups/make", ""),
@@ -239,6 +262,17 @@ func TestSettingsThatDoNotComeBack(t *testing.T) {
 	a.saveMail2(t)
 	a.landed = func() error { panic("a mistake") }
 	fails("saved, and a panic", backupapi.TroubleFailed, nil, true)
+	a.saveMail2(t)
+
+	db, err := a.set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.LoseTrack(t, db, storetest.Stored)
+	v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, "")).Attempt)
+	if a.again(t); v.Failed != backupapi.TroubleUnknown || v.Settings != nil || a.mail(t).Value.Host != "old.example.org" {
+		t.Errorf("a save that nobody knows the end of: %+v, and then %+v", v, a.mail(t))
+	}
 }
 
 // saveMail2 is saveMail with the values of today.
@@ -254,6 +288,13 @@ func TestTheSettingsOfABackupThatIsBroken(t *testing.T) {
 	a, run := changedSince(t)
 	files := a.runs(t)[0].Files
 	p := filepath.Join(a.root, "backups", files[slices.IndexFunc(files, func(f backupapi.File) bool { return f.File == "app" })].Name)
+	refused := func(name string) {
+		t.Helper()
+		v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, "")).Attempt)
+		if v.Failed != backupapi.TroubleDamaged || v.Settings != nil || a.mail(t).Value.Host != "new.example.org" {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
 	whole, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -272,10 +313,20 @@ func TestTheSettingsOfABackupThatIsBroken(t *testing.T) {
 			break
 		}
 	}
-	v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, "")).Attempt)
-	if v.Failed != backupapi.TroubleDamaged || v.Settings != nil || a.mail(t).Value.Host != "new.example.org" {
-		t.Errorf("the attempt: %+v", v)
+	refused("a broken page")
+
+	if err := os.WriteFile(p, whole, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	db, err := sql.Open("sqlite", p)
+	if err == nil {
+		_, err = db.ExecContext(t.Context(), "create trigger more after insert on notes begin delete from notes; end")
+		err = errors.Join(err, db.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("a trigger that somebody has added")
 }
 
 // An Importer that no set knows says so, and does not end the app.

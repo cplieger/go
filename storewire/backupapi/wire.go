@@ -80,12 +80,13 @@ const (
 	TroubleNoRoom     Trouble = "no_room"
 	TroubleDamaged    Trouble = "damaged" // the backup cannot be read, or somebody has changed it
 	TroubleRefused    Trouble = "refused" // the app does not take these settings
+	TroubleUnknown    Trouble = "unknown" // nobody knows whether these settings are saved
 	TroubleFailed     Trouble = "failed"  // the log has it
 )
 
 // Values are the troubles.
 func (Trouble) Values() []string {
-	return []string{string(TroubleRunning), string(TroubleNotKept), string(TroubleFolderGone), string(TroubleNoRoom), string(TroubleDamaged), string(TroubleRefused), string(TroubleFailed)}
+	return []string{string(TroubleRunning), string(TroubleNotKept), string(TroubleFolderGone), string(TroubleNoRoom), string(TroubleDamaged), string(TroubleRefused), string(TroubleUnknown), string(TroubleFailed)}
 }
 
 // Runs are the backups, the newest first.
@@ -155,7 +156,8 @@ type State struct {
 	// has failed. Each is left out when there was none.
 	LastGood   *time.Time `json:"last_good,omitempty"`
 	LastFailed *time.Time `json:"last_failed,omitempty"`
-	// Running is when the backup began that is being made now.
+	// Running is when the backup began that is being made now, or the attempt that brings
+	// the settings of one back.
 	Running *time.Time `json:"running,omitempty"`
 	// Change is what a person wanted back last, and how it went.
 	Change *Change `json:"change,omitempty"`
@@ -195,8 +197,8 @@ type Attempt struct {
 	// they come from.
 	Run    Name    `json:"run,omitempty"`
 	Failed Trouble `json:"failed,omitempty"`
-	// Settings is what came back. Beside Failed they are saved, and the app does not go by
-	// them before it starts again or somebody saves a setting.
+	// Settings is what came back. Beside Failed they are saved, but the app has not taken
+	// over all of them. It does at its next start, or when somebody saves a setting.
 	Settings *settingsapi.Imported `json:"settings,omitempty"`
 	// Fields are what the app does not take of the settings, by section, such as mail.port.
 	// Failed is then refused, and nothing is saved.

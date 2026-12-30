@@ -191,10 +191,12 @@ func (s *Set) missing(ctx context.Context, tx *sqlitestore.Tx, sections map[stri
 }
 
 // oneIsSet reports whether one of group is set: a section by sections, a table by its
-// IsSet or with its first row.
+// IsSet or with its first row, and another name by Has.
 func (s *Set) oneIsSet(ctx context.Context, tx *sqlitestore.Tx, group []string, sections map[string]bool) (is bool, err error) {
 	for _, n := range group {
-		switch t := s.table(n); {
+		switch t, has := s.table(n), s.Has[n]; {
+		case has != nil:
+			is, err = has(ctx, tx)
 		case t == nil:
 			is = sections[n]
 		case t.IsSet != nil:

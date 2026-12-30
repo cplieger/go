@@ -132,14 +132,15 @@ Somebody has changed many settings and wants those of last night back, but not l
 | `settings` and no `failed` | It is done. `settings` says what `settings.import` says: what changed, what belongs to this installation and is only offered, and in `secrets_missing` what a person has to type, since no backup has a secret |
 | `failed` with `refused` | Nothing has changed. `fields` names what this version does not take, such as `mail.port`. It is left out when the reason is none of a field, and the log has it |
 | `failed` with `damaged` | Nothing has changed. The backup cannot be read, or somebody has changed it, so choose another one |
+| `failed` with `unknown` | The disk has failed in the moment of the save, so nobody knows whether they are saved. Read the settings once the app has opened its store again |
 | `failed` with another word, and no `settings` | Nothing has changed. The log says why |
-| `failed` and `settings` | They are saved, but your `Landed` has failed. The app goes by them after its next start, or when somebody saves a setting |
+| `failed` and `settings` | They are saved, but your `Landed` has failed, so the app may not go by all of them yet. It does after its next start, or when somebody saves a setting |
 
 It asks for the access of `Restore` and for the rights that bringing in a file of settings asks for. Your `Saving`, the rules of the sections and `Landed` run as for such a file, after the answer of the call: their `ctx` still says who made it.
 
 There is no such call during the setup. The settings bring no account, so the person makes theirs first and is signed in then.
 
-`calls.Row()` among the rows of your settings is all it needs. A second attempt, a backup and a restore beside it are refused with `backup_running`.
+`calls.Row()` among the rows of your settings is all it needs. A second attempt, a backup and a restore beside it are refused with `backup_running`, and `running` in the state says since when. The save has five minutes, so a rule of yours that asks another service ends by its `ctx`. After a restart of the app the attempt is gone, and the history of the settings says what was changed.
 
 ## At the first start
 
