@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The nightly backup is made in the app's time zone
+
+`backupapi.Calls` has `Night` in place of `Hour`. It gives the hour and its time zone, as `Backups.Nights` of sqlitestore takes them.
+
+1. Start the nights with `go backups.Nights(ctx, calls.Night)`.
+2. Set `Zone` in the `backupapi.Config` to a function that gives your setting `general.time_zone` as a `*time.Location`. Without it the hour stays one of the container's clock.
+3. Show `time_zone` of the state beside the hour.
+
 ## Who may choose the folder for the backups
 
 `backupapi.Config` has the new field `Settings`, and `backupapi.New` refuses a `Config` without it. An API key with the right for your settings can set the backups up now, but for keeping fewer of them ([Who may do what](backups.md#who-may-do-what)).

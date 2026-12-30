@@ -29,6 +29,7 @@ calls, err = backupapi.New(backupapi.Config{
 	Restore: adminAccess,
 	Who:     func(ctx context.Context) string { return account.Name(ctx) },
 	Restart: app.Restart,
+	Zone:    app.TimeZone,                            // the setting general.time_zone, as a *time.Location
 	Counts:  map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}},
 	Changes: "backups",
 })
@@ -47,7 +48,7 @@ if errors.Is(err, sqlitestore.ErrMissing) {
 }
 // app.store() has to return the store from here on
 err = calls.Apply(ctx)                                // takes the saved settings over
-go backups.Nights(ctx, calls.Hour)
+go backups.Nights(ctx, calls.Night)
 ```
 
 An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So ask `calls.Found` before `Create`.
@@ -102,6 +103,8 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
 
 A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". `without` names what no backup holds, and `missing` a file of your app that this one does not have.
+
+The hour of the nightly backup is one in your app's own time zone, which `Zone` gives. Without it the hour follows the clock of the container, and that is UTC unless somebody has set `TZ`. The state names the zone in `time_zone`, such as `Europe/Paris`, so show it beside the hour. Embed `time/tzdata` in your app when its image has no time zones.
 
 `last_good` is since when every file of your app has a good backup. It is left out while one has none.
 

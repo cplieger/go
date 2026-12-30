@@ -18,7 +18,7 @@ import (
 )
 
 type (
-	// Hour is an hour of the day in the time zone of the container.
+	// Hour is an hour of the day in the time zone that the state names.
 	Hour int
 	// Kept is how many backups of a kind stay, 0 for none.
 	Kept int
@@ -204,5 +204,14 @@ func (c *Calls) Apply(ctx context.Context) error {
 	return c.c.Backups.SetKeep(keep)
 }
 
-// Hour is the hour of the nightly backup, for [backup.Backups.Nights].
-func (c *Calls) Hour() int { return int(c.hour.Load()) }
+// Night is the hour of the nightly backup and the time zone it is in, for
+// [backup.Backups.Nights].
+func (c *Calls) Night() (hour int, zone *time.Location) { return int(c.hour.Load()), c.zone() }
+
+// zone is never nil.
+func (c *Calls) zone() *time.Location {
+	if c.c.Zone == nil {
+		return time.Local //nolint:gosmopolitan // that of the container
+	}
+	return cmp.Or(c.c.Zone(), time.Local) //nolint:gosmopolitan // see above
+}

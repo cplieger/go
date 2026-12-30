@@ -50,6 +50,10 @@ type Config struct {
 	// nothing of the old backups that go by the settings. A restore and a way back
 	// replace a log that lies in the store, too.
 	Before func(ctx context.Context, a Act) error
+	// Zone is the app's own time zone, from its setting general.time_zone. The hour of the
+	// nightly backup is one in it. It is asked each time, so a change holds at once. Without
+	// it, and where it is nil, the hour is in the time zone of the container.
+	Zone func() *time.Location
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
 	Counts map[string]Table
@@ -290,7 +294,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 	add(true, httpwire.Endpoint{
 		Name: "state", Method: http.MethodGet, Path: "/backups/state", Access: c.c.Read, Response: reflect.TypeFor[State](),
 		Summary:     "Read how the backups stand",
-		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, and how the last way back went.",
+		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, in which time zone the hour of the nightly one is, and how the last way back went.",
 	}, func(name string) httpwire.Binding {
 		return httpwire.Bind(name, func(ctx context.Context, _ httpwire.NoParts) (State, error) {
 			return c.state(ctx, name == area+".state")
@@ -393,6 +397,9 @@ func when(t time.Time) *time.Time {
 func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
 	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions))}
+	if zone := c.zone().String(); zone != "Local" { // the container has a file without a name
+		out.TimeZone = zone
+	}
 	out.LastGood, out.LastFailed = c.ends(s)
 	for i, code := range s.Conditions {
 		out.Conditions[i] = Condition(code)

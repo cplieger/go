@@ -269,6 +269,11 @@ func (a *app) again(t *testing.T) {
 	a.start(t, sqlitestore.Open)
 }
 
+func (a *app) hour() int {
+	hour, _ := a.calls.Night()
+	return hour
+}
+
 func names(a *httpwire.Adapter) (all []string) {
 	for i := range a.Endpoints {
 		all = append(all, a.Endpoints[i].Name)
@@ -770,8 +775,8 @@ func TestAKeyTakesAFileOfSettings(t *testing.T) {
 func TestTheSettings(t *testing.T) {
 	a := newApp(t)
 	tag := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")).Tag
-	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":4,"nightly":0,"by_hand":1,"by_key":0}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK || a.calls.Hour() != 4 {
-		t.Fatalf("%d %s, and the hour is %d", got.status, got.body, a.calls.Hour())
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":4,"nightly":0,"by_hand":1,"by_key":0}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK || a.hour() != 4 {
+		t.Fatalf("%d %s, and the hour is %d", got.status, got.body, a.hour())
 	}
 	a.made(t)
 	time.Sleep(1100 * time.Millisecond) // the name of a file has its second
@@ -786,8 +791,8 @@ func TestTheSettings(t *testing.T) {
 		}
 	}
 	a.again(t)
-	if a.calls.Hour() != 4 {
-		t.Errorf("after a restart the hour is %d", a.calls.Hour())
+	if a.hour() != 4 {
+		t.Errorf("after a restart the hour is %d", a.hour())
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -453,5 +454,34 @@ func TestAnImporterWithoutASet(t *testing.T) {
 	}
 	if _, err := i.Import(context.Background(), nil); err == nil {
 		t.Error("it is done")
+	}
+}
+
+// The hour is one in the app's own time zone, also after somebody has changed it.
+func TestTheNightIsInTheAppsTimeZone(t *testing.T) {
+	paris, tokyo := time.FixedZone("Europe/Paris", 3600), time.FixedZone("Asia/Tokyo", 9*3600)
+	zone := paris
+	a := newApp(t, func(c *backupapi.Config) { c.Zone = func() *time.Location { return zone } })
+	for _, zone = range []*time.Location{paris, tokyo} {
+		if hour, in := a.calls.Night(); hour != 2 || in != zone || a.state(t).TimeZone != zone.String() {
+			t.Errorf("the night is at %d in %v, and the state says %q; want 2 in %v", hour, in, a.state(t).TimeZone, zone)
+		}
+	}
+	was := time.Local
+	t.Cleanup(func() { time.Local = was })
+	none := newApp(t)
+	for name, tc := range map[string]struct {
+		c    *app
+		here *time.Location
+		want string
+	}{
+		"no setting yet":               {a, paris, "Europe/Paris"},
+		"an app without Zone":          {none, tokyo, "Asia/Tokyo"},
+		"a container without its name": {none, time.FixedZone("Local", 0), ""},
+	} {
+		zone, time.Local = nil, tc.here
+		if _, in := tc.c.calls.Night(); in != tc.here || tc.c.state(t).TimeZone != tc.want {
+			t.Errorf("%s: %v, and the state says %q, want %q", name, in, tc.c.state(t).TimeZone, tc.want)
+		}
 	}
 }
