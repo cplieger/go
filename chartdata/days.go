@@ -14,7 +14,7 @@ import (
 // left out is no day of it.
 //
 // The first instant is a start [NewCalendarFrame] takes, and each pair is a
-// bin for [NewBinsFrame].
+// bin for [NewBinsFrame]. A caller bounds an n that comes from outside.
 func LastDays(now time.Time, zone *time.Location, n int) []time.Time {
 	y, m, d := now.In(zone).Date()
 	days := make([]time.Time, 0, max(n, 0)+1)
