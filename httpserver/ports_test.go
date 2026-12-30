@@ -5,7 +5,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,27 +24,28 @@ import (
 )
 
 // portsOf is an app's configuration on three free ports, its data in a folder of its own.
-func portsOf(t *testing.T) *httpserver.PortsConfig {
+func portsOf(t *testing.T) *app {
 	t.Helper()
-	return &httpserver.PortsConfig{
+	return &app{
+		Metrics: okHandler(), Healthz: okHandler(), Readyz: okHandler(), Logger: discardLogger(),
+		Addrs: httpserver.PortAddrs{HTTPS: freeAddr(t), Plain: freeAddr(t), Ops: freeAddr(t)}, Name: "app", DataDir: t.TempDir(),
 		Handler:         http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") }),
-		Metrics:         okHandler(),
-		Healthz:         okHandler(),
-		Readyz:          okHandler(),
 		CredentialNames: func() httpserver.CredentialNames { return httpserver.CredentialNames{Cookies: []string{"sid"}} },
-		Logger:          discardLogger(),
-		Addrs:           httpserver.PortAddrs{HTTPS: freeAddr(t), Plain: freeAddr(t), Ops: freeAddr(t)},
-		Name:            "app",
-		DataDir:         t.TempDir(),
 	}
+}
+
+// app is what a test opens and serves.
+type app struct {
+	httpserver.Site
+	httpserver.PortsConfig
 }
 
 // openPorts opens c and serves it until the test ends, or until stop is called. first is
 // done between the two.
-func openPorts(t *testing.T, c *httpserver.PortsConfig, first ...func(*httpserver.Ports)) (p *httpserver.Ports, client *running, stop func() error) {
+func openPorts(t *testing.T, c *app, first ...func(*httpserver.Ports)) (p *httpserver.Ports, client *running, stop func() error) {
 	t.Helper()
 	before := libraryGoroutines()
-	p, err := httpserver.OpenPorts(t.Context(), c)
+	p, err := httpserver.OpenPorts(t.Context(), &c.PortsConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +54,7 @@ func openPorts(t *testing.T, c *httpserver.PortsConfig, first ...func(*httpserve
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- p.Run(ctx) }()
+	go func() { served <- p.Run(ctx, &c.Site) }()
 	stop = func() error {
 		cancel()
 		err, open := <-served
@@ -65,7 +68,10 @@ func openPorts(t *testing.T, c *httpserver.PortsConfig, first ...func(*httpserve
 			t.Errorf("Run = %v", err)
 		}
 		wantNoLibraryGoroutine(t, before)
-		wantReleased(t, c.Addrs.HTTPS, c.Addrs.Plain, c.Addrs.Ops)
+		wantReleased(t, c.Addrs.HTTPS, c.Addrs.Plain)
+		if strings.TrimSpace(c.Addrs.Ops) != "" {
+			wantReleased(t, c.Addrs.Ops)
+		}
 	})
 	b, err := os.ReadFile(filepath.Join(c.DataDir, "tls-public", "bundle.pem"))
 	if err != nil {
@@ -137,29 +143,19 @@ func TestPorts_thePagePolicyOfAnApp(t *testing.T) {
 func TestOpenPorts_aStepThatFailsLeavesNothing(t *testing.T) {
 	ended, end := context.WithCancel(context.Background())
 	end()
-	for name, edit := range map[string]func(*testing.T, *httpserver.PortsConfig) context.Context{
-		"no handler":                 func(_ *testing.T, c *httpserver.PortsConfig) context.Context { c.Handler = nil; return t.Context() },
-		"a data folder without root": func(_ *testing.T, c *httpserver.PortsConfig) context.Context { c.DataDir = "data"; return t.Context() },
-		"two ports on one address": func(_ *testing.T, c *httpserver.PortsConfig) context.Context {
-			c.Addrs.Plain = c.Addrs.HTTPS
-			return t.Context()
-		},
-		"a name no certificate has": func(_ *testing.T, c *httpserver.PortsConfig) context.Context {
-			c.Name = "not a name"
-			return t.Context()
-		},
-		"an operations port in use": func(t *testing.T, c *httpserver.PortsConfig) context.Context {
-			c.Addrs.Ops = heldAddr(t)
-			return t.Context()
-		},
-		"a start that was given up": func(*testing.T, *httpserver.PortsConfig) context.Context { return ended },
+	for name, edit := range map[string]func(*testing.T, *app) context.Context{
+		"a data folder without root": func(_ *testing.T, c *app) context.Context { c.DataDir = "data"; return t.Context() },
+		"two ports on one address":   func(_ *testing.T, c *app) context.Context { c.Addrs.Plain = c.Addrs.HTTPS; return t.Context() },
+		"a name no certificate has":  func(_ *testing.T, c *app) context.Context { c.Name = "not a name"; return t.Context() },
+		"an operations port in use":  func(t *testing.T, c *app) context.Context { c.Addrs.Ops = heldAddr(t); return t.Context() },
+		"a start that was given up":  func(*testing.T, *app) context.Context { return ended },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := portsOf(t)
 			ops := c.Addrs.Ops
 			ctx := edit(t, c)
 			before := libraryGoroutines()
-			p, err := httpserver.OpenPorts(ctx, c)
+			p, err := httpserver.OpenPorts(ctx, &c.PortsConfig)
 			if err == nil || p != nil || errors.Is(err, httpserver.ErrPortsCertificates) != (name == "a name no certificate has") {
 				t.Fatalf("OpenPorts = %v, %v", p, err)
 			}
@@ -175,7 +171,7 @@ func TestPorts_closeWithoutRun(t *testing.T) {
 	c := portsOf(t)
 	before := libraryGoroutines()
 	ctx, end := context.WithCancel(t.Context())
-	p, err := httpserver.OpenPorts(ctx, c)
+	p, err := httpserver.OpenPorts(ctx, &c.PortsConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,16 +189,16 @@ func TestPorts_closeWithoutRun(t *testing.T) {
 			t.Errorf("Close = %v", err)
 		}
 	}
-	if err := p.Run(t.Context()); err == nil {
+	if err := p.Run(t.Context(), &c.Site); err == nil {
 		t.Error("Run after Close = nil")
 	}
 	// An app that says why its store does not open takes the same ports again afterwards.
-	again, err := httpserver.OpenPorts(t.Context(), c)
+	again, err := httpserver.OpenPorts(t.Context(), &c.PortsConfig)
 	if err != nil {
 		t.Fatalf("the same ports a second time: %v", err)
 	}
-	if err := again.Close(); err != nil {
-		t.Error(err)
+	if err := again.Run(t.Context(), &httpserver.Site{Handler: c.Handler}); err == nil {
+		t.Error("Run without CredentialNames = nil")
 	}
 	wantNoLibraryGoroutine(t, before)
 	wantReleased(t, c.Addrs.HTTPS, c.Addrs.Plain, c.Addrs.Ops)
@@ -274,7 +270,8 @@ func TestPorts_aHandlerThatOutlivesTheStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+	// The server reads no body the handler leaves alone, so it cannot see that the connection is gone.
+	if _, err := io.WriteString(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 9\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	<-begun
@@ -298,7 +295,7 @@ func TestPorts_theLimits(t *testing.T) {
 	if got := app.send(t, http.MethodGet, app.https("/"), "", "X-Long", strings.Repeat("a", 80<<10)).StatusCode; got != http.StatusRequestHeaderFieldsTooLarge {
 		t.Errorf("80 KiB of header: %d, want 431", got)
 	}
-	for _, s := range httpserver.PortServers(p) {
+	for _, s := range []*http.Server{httpserver.PortServer(p, &c.Site)} {
 		if s.ReadHeaderTimeout != 10*time.Second || s.ReadTimeout != 30*time.Second || s.WriteTimeout != time.Minute || s.ErrorLog == nil {
 			t.Errorf("header %v, body %v, answer %v, a log for net/http: %v", s.ReadHeaderTimeout, s.ReadTimeout, s.WriteTimeout, s.ErrorLog != nil)
 		}
@@ -387,8 +384,8 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 	if err := os.Remove(next.Files.Key); err != nil {
 		t.Fatal(err)
 	}
-	if p.Check(t.Context(), by("app.example"), &next).LosesCertificate {
-		t.Error("Check blames a save that leaves the files as they are for a file that is gone")
+	if got := p.Check(t.Context(), by("app.example"), &next); got.LosesCertificate || got.Files != nil {
+		t.Errorf("Check blames a save that leaves the files as they are for a file that is gone: %+v", got)
 	}
 }
 
@@ -424,8 +421,9 @@ func TestPortsCheck(t *testing.T) {
 
 func TestPortsConditions(t *testing.T) {
 	c := portsOf(t)
+	c.Addrs.Ops = " " // blank, as an empty line in a file of settings
 	c.Settings = httpserver.PortSettings{
-		PublicURLs: []string{"http://app.example"}, Aliases: []string{"nothing"}, OpsHosts: []string{"a b"}, TrustedProxies: []string{"192.0.2.9", "proxy"},
+		PublicURLs: []string{"http://app.example"}, Aliases: []string{"nothing", ""}, OpsHosts: []string{"a b"}, TrustedProxies: []string{"192.0.2.9", "proxy"},
 		Files: httpserver.CertFiles{Certificate: "/nowhere/fullchain.pem", Key: "/nowhere/privkey.pem"},
 	}
 	log, rec := capture.New()
@@ -457,6 +455,9 @@ func TestPortsConditions(t *testing.T) {
 		t.Errorf("Conditions = %q, want %q", got, want)
 	}
 
+	if got := p.Addrs().Ops; got != "" {
+		t.Errorf("Addrs().Ops = %q", got)
+	}
 	if err := p.Apply(t.Context(), &httpserver.PortSettings{}); err != nil {
 		t.Fatal(err)
 	}
@@ -475,31 +476,48 @@ func TestPortsConditions_theirLevels(t *testing.T) {
 	}
 }
 
+// What net/http itself complains about goes to the app's own log.
+func TestPorts_theComplaintsOfTheServer(t *testing.T) {
+	c := portsOf(t)
+	log, rec := capture.New()
+	c.Logger = log
+	_, _, stop := openPorts(t, c)
+	conn, err := net.Dial("tcp", c.Addrs.HTTPS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\n\r\n")
+	_, _ = io.Copy(io.Discard, conn)
+	_ = conn.Close()
+	if err := stop(); err != nil {
+		t.Error(err)
+	}
+	if rec.CountLevel(slog.LevelWarn, "http: TLS handshake error from ") != 1 {
+		t.Errorf("the app's log has %q, want the failed handshake as WARN", rec.Messages())
+	}
+}
+
 func ExampleOpenPorts() {
 	dir, _ := os.MkdirTemp("", "ports")
 	defer func() { _ = os.RemoveAll(dir) }()
 	ok := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}) // health.CheckHandler and a metrics registry in an app
 	ports, err := httpserver.OpenPorts(context.Background(), &httpserver.PortsConfig{
-		Name:            "app",
-		DataDir:         dir,
-		Addrs:           httpserver.PortAddrs{HTTPS: "127.0.0.1:0", Plain: "127.0.0.1:0", Ops: "127.0.0.1:0"},
-		Handler:         httptest.NewUnstartedServer(ok).Config.Handler,
-		CredentialNames: func() httpserver.CredentialNames { return httpserver.CredentialNames{Cookies: []string{"sid"}} },
-		Metrics:         ok, Healthz: ok, Readyz: ok,
-		Logger: discardLogger(),
+		Name:    "app",
+		DataDir: dir,
+		Addrs:   httpserver.PortAddrs{HTTPS: "127.0.0.1:0", Plain: "127.0.0.1:0", Ops: "127.0.0.1:0"},
+		Metrics: ok, Healthz: ok, Readyz: ok,
+		Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
-		panic(err)
+		fmt.Println("the ports do not open:", err)
+		return
 	}
-	ctx, stop := context.WithTimeout(context.Background(), 10*time.Millisecond) // the end of the app
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Millisecond) // signal.NotifyContext in an app
 	defer stop()
-	_, _ = os.Stdout.WriteString(errText(ports.Run(ctx)))
-	// Output: stopped
-}
-
-func errText(err error) string {
-	if err != nil {
-		return err.Error()
-	}
-	return "stopped"
+	err = ports.Run(ctx, &httpserver.Site{
+		Handler:         ok,
+		CredentialNames: func() httpserver.CredentialNames { return httpserver.CredentialNames{Cookies: []string{"sid"}} },
+	})
+	fmt.Println("stopped:", err)
+	// Output: stopped: <nil>
 }

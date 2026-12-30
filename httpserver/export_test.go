@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -74,8 +75,10 @@ func SetListenRetry(t interface{ Cleanup(func()) }, interval, window time.Durati
 	t.Cleanup(func() { listenRetry = prev })
 }
 
-// PortServers are both product servers of p.
-func PortServers(p *Ports) []*http.Server { return []*http.Server{p.https.Server, p.plain.Server} }
+// PortServer is a product server of p.
+func PortServer(p *Ports, s *Site) *http.Server {
+	return p.server(context.Background(), s, func(next http.Handler) http.Handler { return next })
+}
 
 // PEMPair is a certificate and its key, as another program would write them.
 var PEMPair = pemPair
@@ -84,7 +87,4 @@ var PEMPair = pemPair
 var FromOutside = outside
 
 // SetPortsGrace shortens what a stop gives the open requests.
-func SetPortsGrace(p *Ports, d time.Duration) {
-	p.https.Options = []RunOption{WithShutdownGrace(d)}
-	p.plain.Options = p.https.Options
-}
+func SetPortsGrace(p *Ports, d time.Duration) { p.grace = d }

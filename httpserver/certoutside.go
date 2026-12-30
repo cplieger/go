@@ -286,7 +286,6 @@ func (c *Certs) UseFiles(ctx context.Context, f CertFiles, persist func() error)
 // setFiles puts f in force whatever is wrong with it, which is told at once: at the start,
 // and for settings that are saved already. The last good pair stays in use meanwhile.
 func (c *Certs) setFiles(ctx context.Context, f CertFiles) {
-	ctx = context.WithoutCancel(ctx) // f is saved, so the end of the request changes nothing
 	c.mu.Lock()
 	c.outside = outsideCert{files: f, version: c.outside.version + 1, again: true}
 	if f == (CertFiles{}) {
@@ -317,7 +316,10 @@ func (c *Certs) judgeFiles(ctx context.Context, f CertFiles) (*tls.Certificate, 
 // loses reports whether browsers get the certificate from outside for name now, and would
 // not with next in its place.
 func (c *Certs) loses(name string, next *tls.Certificate) bool {
-	has := func(pair *tls.Certificate) bool { return pair != nil && pair.Leaf.VerifyHostname(name) == nil }
+	now := c.clock.now()
+	has := func(pair *tls.Certificate) bool {
+		return pair != nil && now.Before(pair.Leaf.NotAfter) && pair.Leaf.VerifyHostname(name) == nil
+	}
 	return has(c.files.Load()) && !has(next)
 }
 
