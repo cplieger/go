@@ -1,5 +1,5 @@
 import { backoff, DOUBT_MS, GAP_MS, HIDDEN_GAP_MS, mono, READ_MS } from "./times.js";
-import { accountOf, type At, versionsOf } from "./wire.js";
+import { accountOf, type At, runOf, versionsOf } from "./wire.js";
 
 /** What `read` hands to the call it makes. */
 export interface ReadOptions {
@@ -62,7 +62,10 @@ export interface Page {
   isMine(account: string | null): boolean;
   /** The list has other kinds than before. */
   changed(): void;
-  /** The caller may read what they could not, which the line under way learns only with its next beat. */
+  /**
+   * The line under way will not do: the caller may read what they could not, which it learns only
+   * with its next beat, or it leads to a server that is gone.
+   */
   renew(): void;
 }
 
@@ -223,7 +226,12 @@ export function runList<T>(list: LiveList<T>, page: Page): Running {
       kinds = [...got.keys()];
       asOf = began;
       fails = 0;
-      if (refused !== undefined) {
+      // Not every browser ends the line to a server that was killed.
+      const gone = [...got].some(([k, v]) => {
+        const w = before.get(k);
+        return typeof w === "string" && runOf(w) !== runOf(v);
+      });
+      if (refused !== undefined || (gone && !said)) {
         page.renew();
       }
       doubt = refused = undefined;
