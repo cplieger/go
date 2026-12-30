@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -431,16 +430,12 @@ var (
 // tcp_write_err), and CauseRefused is read as a request that never left.
 var noRouteErrnos = []error{syscall.EHOSTUNREACH, syscall.ENETUNREACH}
 
-// LogCause is the attribute cause=refused for a log line beside its error, by
-// [CauseOf]'s name, so that a sentence for a person keeps the short word that a search
-// or an alert looks for. Without a known cause it is the empty attribute, which slog
-// leaves out:
-//
-//	slog.Warn("library not read", "error", err, httpclient.LogCause(err))
-func LogCause(err error) slog.Attr {
-	cause := CauseOf(err)
-	if cause == CauseUnknown {
-		return slog.Attr{}
+// CauseWord is the name of [CauseOf]'s answer, such as "refused", and "" where no cause is
+// known. It is the short word for a log line beside a sentence for a person, and has the
+// form that slogx.Options.Cause takes, so that an app sets it once.
+func CauseWord(err error) string {
+	if cause := CauseOf(err); cause != CauseUnknown {
+		return cause.String()
 	}
-	return slog.String("cause", cause.String())
+	return ""
 }

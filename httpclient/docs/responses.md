@@ -66,7 +66,7 @@ if err != nil {
 - An error of [ssrf](../../ssrf) brings its own sentence, and so can one of yours. Give its type a method `Describe() string`, and `Describe` prefers it to everything below it. Keep names and addresses out of that sentence yourself.
 - A call that you cancel reads "The call was stopped before it ended." net/http can hand back the reason you gave for the cancelling in its place, so look at `ctx.Err()` first.
 - The words can get better in any version. Compare `CauseOf` or a reason, never a sentence.
-- In a log line, put `LogCause(err)` beside the error. It adds `cause=refused` for a search or an alert, and nothing when no cause is known: `slog.Warn("library not read", "error", err, httpclient.LogCause(err))`.
+- A log line keeps the short word for a search or an alert. `CauseWord(err)` is `refused`, `timeout` and so on, and empty when no cause is known. With [slogx](../../core/slogx) an app sets it once, and every line with an `error` gets its `cause`: `slogx.Setup(slogx.Options{Cause: httpclient.CauseWord})`.
 
 `Cause`, `StatusError`, `RedirectReason` and `ProxyConnectReason` have the method too, for code that holds only the reason.
 
