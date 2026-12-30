@@ -215,7 +215,7 @@ type driverRows interface {
 func (o connector) prepare(ctx context.Context, d rawConn) error {
 	switch o.as {
 	case looking:
-		return set(ctx, d, "query_only=1")
+		return errors.Join(set(ctx, d, "query_only=1"), d.RegisterAuthorizer(o.c.allow))
 	case scratch:
 		return set(ctx, d, "journal_mode=memory", "synchronous=off", "foreign_keys=0")
 	}

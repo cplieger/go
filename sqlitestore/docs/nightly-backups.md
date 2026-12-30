@@ -102,6 +102,18 @@ A restore replaces everything since the backup. Let only an admin start it, say 
 
 Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
 
+## The settings of a backup alone
+
+A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:
+
+```go
+text, err := backups.Settings(ctx, name, settings, "connections") // as for Export
+```
+
+`name` is the backup of the file that has your settings. `Settings` copies that file to the disk of your app, takes the copy through the steps it lacks, and removes it again. With some gigabytes that takes minutes, and no backup is made meanwhile. What cannot be brought back is refused with the same errors as a restore. A backup has no secrets, so `Import` says which ones a person has to give again.
+
+To read something else out of a backup, use `Set.InBackup`.
+
 ## Another folder
 
 `MoveTo` sends the backups to a folder a person has chosen, such as a network share. Call it when a person changes the folder, and never at a start. Do not keep the folder among your settings too: they are gone with the store, and your app would send its backups back to its own folder. `Folder.Dir` has it for your page. Your own folder keeps a small file, `elsewhere`, with the path. So your app finds its backups after it has lost the store.
