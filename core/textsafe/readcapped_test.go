@@ -87,6 +87,9 @@ func FuzzReadCapped(f *testing.F) {
 	f.Add(`\u0041\u0042\u0043`, 3, "ABC")
 	f.Add("\xc3\xa9\xc3\xa9\xe2", 3, "")
 	f.Add("a%2Bb c+d", 4, "+b c")
+	f.Add("abcd", 3, "")
+	// The mark for the first key makes room up to the second, which ends twice as far.
+	f.Add(`\ud83d\ude00\ud83d\ude01-\ud83d\ude00\ud83d\ude01`, 14, "\U0001F600\U0001F601")
 	f.Fuzz(func(t *testing.T, all string, n int, secret string) {
 		if len(secret) > 1<<10 || n > 1<<20 {
 			t.Skip()
