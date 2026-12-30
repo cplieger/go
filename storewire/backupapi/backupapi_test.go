@@ -1,0 +1,803 @@
+package backupapi_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire/backupapi"
+	"github.com/cplieger/go/storewire/settingsapi"
+)
+
+const hint = "AAAAAAAAAAAAAAAAAAAAAA"
+
+// app is an app with two files, notes and people, that starts anew when a backup
+// is to come back.
+type app struct {
+	root    string // live, own and place lie below it
+	set     *sqlitestore.Set
+	api     *httpwire.API
+	b       *backup.Backups
+	calls   *backupapi.Calls
+	carried error // what CarryOut said at the last start
+	before  func() error
+	log     bytes.Buffer
+	version string
+	note    string
+	lacks   string // a right that the caller does not have
+	heard   atomic.Int32
+	restart atomic.Int32
+}
+
+func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) httpwire.Admission {
+	p := httpwire.SessionPrincipal("s:1", hint, nil)
+	if r.Header.Get("Authorization") != "" {
+		p = httpwire.KeyPrincipal("k:1", nil)
+	}
+	if access.Scope == a.lacks {
+		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
+	}
+	if p.Kind() == httpwire.ShapeKey {
+		return httpwire.Admitted(r.Context(), p, "key")
+	}
+	return httpwire.Admitted(r.Context(), p, "session")
+}
+
+func (*app) MayRead(_ context.Context, _ httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	return slices.Repeat([]bool{true}, len(reads)), nil
+}
+
+func (*app) PersonOf(httpwire.Principal) string { return "ada" }
+
+func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
+
+var (
+	mayRead = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
+	mayMake = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "backups"}
+	admin   = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
+)
+
+func newApp(t *testing.T, edit ...func(*backupapi.Config)) *app {
+	t.Helper()
+	a := &app{root: t.TempDir(), version: "2.4.0", lacks: "nothing"}
+	for _, d := range []string{"own", "place/nas", "place/.hidden"} {
+		if err := os.MkdirAll(filepath.Join(a.root, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.start(t, sqlitestore.Create, edit...)
+	t.Cleanup(func() { _ = a.set.Close(context.Background()) })
+	return a
+}
+
+// start is the start of the app's program: it carries out what a person wants
+// back, opens the store and serves.
+func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), edit ...func(*backupapi.Config)) {
+	t.Helper()
+	ctx, section := t.Context(), backupapi.Section()
+	seal := sealed.New([32]byte{1})
+	sections, err := settings.New("test", seal, section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := func(name string) sqlitestore.Part {
+		return sqlitestore.Part{Name: name, Steps: []sqlitestore.Step{{SQL: "create table " + name + "(text text primary key) strict"}}}
+	}
+	store := sqlitestore.Config{Dir: filepath.Join(a.root, "live"), Version: a.version, Files: []sqlitestore.File{
+		{Name: "app", Parts: []sqlitestore.Part{sections.Part(), table("notes")}},
+		{Name: "people", Parts: []sqlitestore.Part{table("people")}},
+	}}
+	a.b, err = backup.New(backup.Config{
+		Store: store, App: "test", Dir: filepath.Join(a.root, "own"), Logger: slog.New(slog.NewTextHandler(&a.log, nil)),
+		Open: func() *sqlitestore.Set { return a.set },
+		Before: func(context.Context) error {
+			if a.before == nil {
+				return nil
+			}
+			return a.before()
+		},
+		Changed: func() { a.calls.Changed() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.carried = a.b.CarryOut(ctx)
+	if a.set, err = open(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	config := backupapi.Config{
+		Backups: a.b, Store: store, Open: func() *sqlitestore.Set { return a.set }, Section: section, SettingsFile: "app",
+		Dir: filepath.Join(a.root, "own"), Place: filepath.Join(a.root, "place"), Changes: "backups", Read: mayRead, Make: mayMake, Restore: admin,
+		Who:         func(context.Context) string { return "ada" },
+		Restart:     func() { a.restart.Add(1) },
+		RestartNote: func(context.Context) (string, error) { return a.note, nil },
+		Counts:      map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}, "people": {File: "people", Table: "people"}},
+	}
+	for _, e := range edit {
+		e(&config)
+	}
+	if a.calls, err = backupapi.New(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.calls.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	set, err := settingsapi.Adapter(settingsapi.Set{
+		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
+		Read: mayRead, Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"},
+		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
+		Rows: []settingsapi.Row{a.calls.Row()}, Landed: a.calls.Apply,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Ask.", NoEffect: true, PreLookup: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := a.calls.Adapter()
+	watch := adapter.Watch
+	adapter.Watch = func(moved func(string, ...string)) func() {
+		return watch(func(kind string, persons ...string) { a.heard.Add(1); moved(kind, persons...) })
+	}
+	a.api, err = httpwire.New(&httpwire.Table{
+		Prefix: "/api", Catalog: catalog, Lists: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}},
+		Schemes:  []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}},
+		Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: names(adapter)}, {Adapter: set, Mount: names(set)}},
+	}, nil, httpwire.WithKeyRate(keys), httpwire.WithLogger(slog.New(slog.NewTextHandler(&a.log, nil))), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(a),
+		httpwire.WithSealer(seal), httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return func() {}, nil }), httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:1" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// again ends the app and starts it, as it does after Restart.
+func (a *app) again(t *testing.T) {
+	t.Helper()
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	a.start(t, sqlitestore.Open)
+}
+
+func names(a *httpwire.Adapter) (all []string) {
+	for i := range a.Endpoints {
+		all = append(all, a.Endpoints[i].Name)
+	}
+	return all
+}
+
+func (a *app) note1(t *testing.T, file, table, text string) {
+	t.Helper()
+	db, err := a.set.DB(file)
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "insert into "+table+" values(?)", text)
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+type answer struct {
+	body   string
+	code   errcode.Code
+	reason string
+	retry  int64
+	fields []string
+	status int
+}
+
+func (a *app) call(t *testing.T, method, path, body string, header ...string) answer {
+	t.Helper()
+	ctx := httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true})
+	r := httptest.NewRequestWithContext(ctx, method, "/api/"+path, strings.NewReader(body))
+	if method != http.MethodGet {
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		r.Header.Set("Wire-Version", "1.0")
+		r.Header.Set("Account-Expect", `"`+hint+`"`)
+	}
+	for i := 0; i < len(header); i += 2 {
+		if r.Header.Del(header[i]); header[i+1] != "" {
+			r.Header.Set(header[i], header[i+1])
+		}
+	}
+	rec := httptest.NewRecorder()
+	a.api.ServeHTTP(rec, r)
+	out := answer{status: rec.Code, body: strings.TrimSpace(rec.Body.String())}
+	if strings.Contains(out.body, a.root) {
+		t.Errorf("%s %s answers a path of the server: %s", method, path, out.body)
+	}
+	var env struct {
+		Code    errcode.Code `json:"code"`
+		Reason  string       `json:"reason"`
+		RetryMS int64        `json:"retry_after_ms"`
+		Fields  []struct {
+			Path string       `json:"path"`
+			Code errcode.Code `json:"code"`
+		} `json:"fields"`
+	}
+	if rec.Code >= http.StatusBadRequest && json.Unmarshal(rec.Body.Bytes(), &env) == nil {
+		out.code, out.reason, out.retry = env.Code, env.Reason, env.RetryMS
+		for _, f := range env.Fields {
+			out.fields = append(out.fields, f.Path+" "+string(f.Code))
+		}
+	}
+	return out
+}
+
+func as[T any](t *testing.T, want int, a answer) (v T) {
+	t.Helper()
+	if a.status != want || json.Unmarshal([]byte(a.body), &v) != nil {
+		t.Fatalf("%d %s, want %d", a.status, a.body, want)
+	}
+	return v
+}
+
+func (a *app) runs(t *testing.T) []backupapi.Run {
+	t.Helper()
+	return as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/runs", "")).Runs
+}
+
+func (a *app) state(t *testing.T) backupapi.State {
+	t.Helper()
+	return as[backupapi.State](t, http.StatusOK, a.call(t, http.MethodGet, "backups/state", ""))
+}
+
+// ended waits until an attempt is over.
+func (a *app) ended(t *testing.T, name backupapi.Name) backupapi.Attempt {
+	t.Helper()
+	for range 2000 {
+		if v := as[backupapi.Attempt](t, http.StatusOK, a.call(t, http.MethodGet, "backups/attempts/"+string(name), "")); v.Ended != nil {
+			return v
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the attempt does not end")
+	return backupapi.Attempt{}
+}
+
+func (a *app) made(t *testing.T) backupapi.Attempt {
+	t.Helper()
+	v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "")).Attempt)
+	if v.Failed != "" {
+		t.Fatalf("the attempt: %+v", v)
+	}
+	return v
+}
+
+func TestABackupIsMadeAndListed(t *testing.T) {
+	a := newApp(t)
+	if s := a.state(t); s.LastGood != nil || s.Running != nil || s.Change != nil || s.Counts["notes"] != 0 {
+		t.Errorf("before the first one: %+v", s)
+	}
+	a.note1(t, "app", "notes", "one")
+	a.note1(t, "people", "people", "ada")
+	heard := a.heard.Load()
+	v := a.made(t)
+	a.note1(t, "app", "notes", "two")
+
+	runs := a.runs(t)
+	if len(runs) != 1 {
+		t.Fatalf("%d runs, want one for both files: %+v", len(runs), runs)
+	}
+	r := runs[0]
+	if r.Run != v.Run || r.Why != "by_hand" || r.By != "ada" || r.Version != "2.4.0" || r.Refused != "" || len(r.Files) != 2 || len(r.Missing) != 0 || len(r.Asks) != 0 {
+		t.Errorf("the run: %+v, want %s", r, v.Run)
+	}
+	if r.Counts["notes"] != 1 || r.Counts["people"] != 1 {
+		t.Errorf("it holds %v, want what was there then", r.Counts)
+	}
+	if s := a.state(t); s.LastGood == nil || s.Counts["notes"] != 2 || len(s.Conditions) != 0 {
+		t.Errorf("after it: %+v", s)
+	}
+	if a.heard.Load() == heard {
+		t.Error("no open page hears of it")
+	}
+	if got := a.call(t, http.MethodGet, "backups/attempts/other", ""); got.code != backupapi.CodeUnknown {
+		t.Errorf("an attempt nobody made: %d %s", got.status, got.body)
+	}
+}
+
+func TestOneBackupAtATime(t *testing.T) {
+	a := newApp(t)
+	begun, goOn := make(chan struct{}, 1), make(chan struct{})
+	a.before = func() error { begun <- struct{}{}; <-goOn; return nil }
+	first := as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", ""))
+	if got := a.call(t, http.MethodPost, "backups/make", ""); got.code != backupapi.CodeRunning {
+		t.Errorf("a second one at once: %d %s, want backup_running", got.status, got.body)
+	}
+	<-begun
+	if v := as[backupapi.Attempt](t, http.StatusOK, a.call(t, http.MethodGet, "backups/attempts/"+string(first.Attempt), "")); v.Ended != nil {
+		t.Errorf("while it is made: %+v", v)
+	}
+	close(goOn)
+	made := a.ended(t, first.Attempt)
+	a.before = nil
+
+	begun, goOn = make(chan struct{}, 1), make(chan struct{})
+	a.before = func() error { begun <- struct{}{}; <-goOn; return nil }
+	var all sync.WaitGroup
+	all.Go(func() { _, _ = a.b.Run(context.Background(), backup.Nightly, "") })
+	<-begun
+	for name, got := range map[string]answer{
+		"another backup": a.call(t, http.MethodPost, "backups/make", ""),
+		"a restore":      a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(made.Run)+`"}`),
+		"a deletion":     a.call(t, http.MethodDelete, "backups/runs/"+string(made.Run), ""),
+	} {
+		if got.code != backupapi.CodeRunning {
+			t.Errorf("%s beside the nightly one: %d %s", name, got.status, got.body)
+		}
+	}
+	close(goOn)
+	all.Wait()
+	if a.restart.Load() != 0 {
+		t.Error("the app was told to start again")
+	}
+}
+
+func TestAKeyMakesOneInFiveMinutes(t *testing.T) {
+	a := newApp(t)
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "", key...)).Attempt)
+	if r := a.runs(t); v.Failed != "" || len(r) != 1 || r[0].Why != "by_key" {
+		t.Errorf("a key's backup: %+v, %+v", v, r)
+	}
+	got := a.call(t, http.MethodPost, "backups/make", "", key...)
+	if got.code != backupapi.CodeRecent || got.retry <= 0 || got.retry > (5*time.Minute).Milliseconds() {
+		t.Errorf("its second one: %d %s, want the time that is left", got.status, got.body)
+	}
+	a.made(t) // a person is not held back
+}
+
+func TestAnAttemptThatFails(t *testing.T) {
+	a := newApp(t)
+	a.before = func() error { return os.ErrPermission }
+	v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "")).Attempt)
+	if v.Failed != backupapi.TroubleFailed || v.Run != "" {
+		t.Errorf("the attempt: %+v", v)
+	}
+	if s := a.state(t); s.LastFailed == nil || !slices.Contains(s.Conditions, backup.CondFailed) {
+		t.Errorf("the state: %+v", s)
+	}
+}
+
+func TestABackupComesBack(t *testing.T) {
+	a := newApp(t)
+	a.note1(t, "app", "notes", "one")
+	a.note1(t, "people", "people", "ada")
+	run := a.made(t).Run
+	a.note1(t, "app", "notes", "two")
+	a.note1(t, "people", "people", "bob")
+	a.note = "2 jobs end"
+	if s := a.state(t); s.RestartNote != "2 jobs end" {
+		t.Errorf("before the button: %+v", s)
+	}
+
+	asked := as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"]}`))
+	if a.restart.Load() != 1 {
+		t.Errorf("the app was told %d times to start again, want once", a.restart.Load())
+	}
+	if s := a.state(t); s.Change == nil || !s.Change.Asked.Equal(asked.Asked) || s.Change.Ended != nil || s.Change.Run != run || s.Change.By != "ada" {
+		t.Errorf("while it waits: %+v", s.Change)
+	}
+	for name, got := range map[string]answer{
+		"a second wish": a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"}`),
+		"a backup":      a.call(t, http.MethodPost, "backups/make", ""),
+		"a deletion":    a.call(t, http.MethodDelete, "backups/runs/"+string(run), ""),
+	} {
+		if got.code != backupapi.CodeRunning {
+			t.Errorf("%s while a wish waits: %d %s", name, got.status, got.body)
+		}
+	}
+	if got := a.call(t, http.MethodPost, "backups/withdraw", ""); got.status != http.StatusNoContent {
+		t.Fatalf("the wish back: %d %s", got.status, got.body)
+	}
+	if s := a.state(t); s.Change == nil || s.Change.Refused != "withdrawn" {
+		t.Errorf("after that: %+v", s.Change)
+	}
+	asked = as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"]}`))
+	a.again(t)
+	s := a.state(t)
+	if s.Change == nil || !s.Change.Asked.Equal(asked.Asked) || s.Change.Ended == nil || s.Change.Refused != "" {
+		t.Errorf("after it: %+v, and the start said %v", s.Change, a.carried)
+	}
+	if s.Counts["notes"] != 1 || s.Counts["people"] != 2 {
+		t.Errorf("the app has %v, want the notes of then and the people of today", s.Counts)
+	}
+
+	past := as[backupapi.Replaced](t, http.StatusOK, a.call(t, http.MethodGet, "backups/replaced", ""))
+	if len(past.States) != 1 || past.Unread || past.States[0].By != "restore" || past.States[0].Refused != "" || !slices.Equal(past.States[0].Files, []string{"app"}) {
+		t.Fatalf("what it has replaced: %+v", past)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/back", `{"state":"`+string(past.States[0].State)+`"}`))
+	a.again(t)
+	if s := a.state(t); s.Change == nil || s.Change.State != past.States[0].State || s.Change.Refused != "" || s.Counts["notes"] != 2 {
+		t.Errorf("after the way back: %+v, %+v", s.Change, s.Counts)
+	}
+}
+
+func TestWhatCannotComeBack(t *testing.T) {
+	a := newApp(t)
+	run := string(a.made(t).Run)
+	files := a.runs(t)[0].Files
+	for name, tc := range map[string]struct {
+		path, body string
+		code       errcode.Code
+		fields     []string
+	}{
+		"a run nobody made":   {"restore", `{"run":"20200101T000000Z-00000000"}`, backupapi.CodeUnknown, nil},
+		"a file it lacks":     {"restore", `{"run":"` + run + `","files":["app","music"]}`, httpwire.CodeInvalidBody, []string{"files[1] unknown"}},
+		"no file at all":      {"restore", `{"run":"` + run + `","files":[]}`, httpwire.CodeInvalidBody, []string{"files range"}},
+		"a state nobody left": {"back", `{"state":"nothing"}`, backupapi.CodeUnknown, nil},
+	} {
+		if got := a.call(t, http.MethodPost, "backups/"+tc.path, tc.body); got.code != tc.code || !slices.Equal(got.fields, tc.fields) {
+			t.Errorf("%s: %d %s, want %s", name, got.status, got.body, tc.code)
+		}
+	}
+
+	// Somebody else could have changed it: a person has to agree.
+	if err := os.Chmod(filepath.Join(a.root, "own", files[0].Name), 0o666); err != nil { //nolint:gosec // that is the case
+		t.Fatal(err)
+	}
+	if r := a.runs(t)[0]; !slices.Equal(r.Asks, []backupapi.Agreement{"others_can_change"}) {
+		t.Errorf("the list asks for %v", r.Asks)
+	}
+	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`); got.code != backupapi.CodeNotAgreed || got.reason != "others_can_change" {
+		t.Errorf("without a yes: %d %s", got.status, got.body)
+	}
+	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`","agreed":["today_unreadable:app"]}`); got.code != backupapi.CodeNotAgreed {
+		t.Errorf("a yes to something else: %d %s", got.status, got.body)
+	}
+	if a.restart.Load() != 0 {
+		t.Error("a refused wish starts the app again")
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`","agreed":["others_can_change"]}`))
+	a.again(t)
+
+	if err := os.WriteFile(filepath.Join(a.root, "own", files[0].Name), []byte("SQLite format 3\x00 and nothing more"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var refused backupapi.Run
+	for _, r := range a.runs(t) {
+		if r.Refused != "" {
+			refused = r
+		} else if !slices.Equal(r.Missing, []string{files[0].File}) {
+			t.Errorf("the other file of the run: %+v, want the damaged one as missing", r)
+		}
+	}
+	if refused.Refused != "backup_damaged" || refused.Why != "unknown" {
+		t.Errorf("a file that is none: %+v", refused)
+	}
+	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(refused.Run)+`"}`); got.code != backupapi.CodeDamaged {
+		t.Errorf("it back: %d %s", got.status, got.body)
+	}
+}
+
+// Two servers with one share make theirs in the same second, and a person has
+// copied a file: nothing of one stands in the line of the other.
+func TestARunHoldsItsOwnFiles(t *testing.T) {
+	one, two := newApp(t), newApp(t)
+	one.note1(t, "app", "notes", "one")
+	var both sync.WaitGroup
+	both.Go(func() { _, _ = one.b.Run(context.Background(), backup.Nightly, "") })
+	both.Go(func() { _, _ = two.b.Run(context.Background(), backup.Nightly, "") })
+	both.Wait()
+	put := func(from *app, f backupapi.File) {
+		b, err := os.ReadFile(filepath.Join(from.root, "own", f.Name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(one.root, "own", "copy-"+filepath.Base(from.root)+f.Name), b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range two.runs(t)[0].Files {
+		put(two, f)
+	}
+	put(one, one.runs(t)[0].Files[0])
+	runs := one.runs(t)
+	if len(runs) != 3 {
+		t.Fatalf("%d lines, want one's, two's and the copy: %+v", len(runs), runs)
+	}
+	seen := map[backupapi.Name]bool{}
+	for _, r := range runs {
+		if seen[r.Run] {
+			t.Errorf("two lines have the name %s", r.Run)
+		}
+		seen[r.Run] = true
+		if whole := len(r.Files) == 2; whole != (len(r.Missing) == 0) || !whole && len(r.Files) != 1 {
+			t.Errorf("a line: %+v", r)
+		}
+	}
+}
+
+func TestABackupIsDeleted(t *testing.T) {
+	a := newApp(t)
+	run := string(a.made(t).Run)
+	if got := a.call(t, http.MethodDelete, "backups/runs/"+run, ""); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	if r := a.runs(t); len(r) != 0 {
+		t.Errorf("there is still %+v", r)
+	}
+	if got := a.call(t, http.MethodDelete, "backups/runs/"+run, ""); got.code != backupapi.CodeUnknown {
+		t.Errorf("once more: %d %s", got.status, got.body)
+	}
+}
+
+func TestTheSettings(t *testing.T) {
+	a := newApp(t)
+	tag := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")).Tag
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":4,"nightly":0,"by_hand":1,"by_key":0}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK || a.calls.Hour() != 4 {
+		t.Fatalf("%d %s, and the hour is %d", got.status, got.body, a.calls.Hour())
+	}
+	a.made(t)
+	time.Sleep(1100 * time.Millisecond) // the name of a file has its second
+	a.made(t)
+	if left := a.files(t, "own"); left != 2 {
+		t.Errorf("%d files are there, want the two of the newest run", left)
+	}
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	for range 2 { // a try that made nothing holds the next one back no longer
+		if v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "", key...)).Attempt); v.Failed != backupapi.TroubleNotKept {
+			t.Errorf("a kind that is switched off: %+v", v)
+		}
+	}
+	a.again(t)
+	if a.calls.Hour() != 4 {
+		t.Errorf("after a restart the hour is %d", a.calls.Hour())
+	}
+}
+
+func (a *app) files(t *testing.T, dir string) int {
+	t.Helper()
+	all, err := filepath.Glob(filepath.Join(a.root, dir, "test-*.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(all)
+}
+
+func (a *app) folders(t *testing.T) backupapi.Folders {
+	t.Helper()
+	return as[backupapi.Folders](t, http.StatusOK, a.call(t, http.MethodGet, "backups/folders", ""))
+}
+
+func (a *app) chosen(t *testing.T) string {
+	t.Helper()
+	if c := a.folders(t).Chosen; c != nil {
+		return string(*c)
+	}
+	return "none"
+}
+
+func TestTheFolder(t *testing.T) {
+	a := newApp(t)
+	f := a.folders(t)
+	if want := []backupapi.Folder{{Folder: ".", SameDisk: true}, {Folder: "nas", SameDisk: true}}; !slices.Equal(f.Folders, want) || f.Gone || a.chosen(t) != "" {
+		t.Errorf("the folders: %+v, want %+v and the app's own", f, want)
+	}
+	for _, folder := range []string{"gone", "..", "../own", "/", "nas/../nas", ".hidden/../../own"} {
+		if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"`+folder+`"}`); got.code != backupapi.CodeFolderGone {
+			t.Errorf("the folder %q: %d %s", folder, got.status, got.body)
+		}
+	}
+	move := func(folder string) {
+		t.Helper()
+		if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"`+folder+`"}`); got.status != http.StatusNoContent || a.chosen(t) != folder {
+			t.Fatalf("to %q: %d %s, and %q is chosen", folder, got.status, got.body, a.chosen(t))
+		}
+	}
+	move("nas")
+	a.made(t)
+	if own, nas := a.files(t, "own"), a.files(t, "place/nas"); own != 0 || nas != 2 {
+		t.Errorf("%d files in the app's own folder and %d in the chosen one", own, nas)
+	}
+
+	// The share is gone: the app starts all the same, and no backup goes into the empty
+	// folder below it.
+	share, away := filepath.Join(a.root, "place/nas"), filepath.Join(a.root, "away")
+	if err := os.Rename(share, away); err != nil {
+		t.Fatal(err)
+	}
+	for _, empty := range []bool{false, true} {
+		if empty {
+			if err := os.Mkdir(share, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.again(t)
+		if f := a.folders(t); !f.Gone || a.chosen(t) != "nas" {
+			t.Errorf("without the share (an empty folder: %v): %+v", empty, f)
+		}
+		if got := a.call(t, http.MethodGet, "backups/runs", ""); got.code != backupapi.CodeFolderGone {
+			t.Errorf("the list without the share: %d %s", got.status, got.body)
+		}
+		if v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "")).Attempt); v.Failed != backupapi.TroubleFolderGone {
+			t.Errorf("a backup into it: %+v", v)
+		}
+		if s := a.state(t); !slices.Contains(s.Conditions, backup.CondFolderGone) {
+			t.Errorf("the state: %v", s.Conditions)
+		}
+	}
+	if err := os.Remove(share); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(away, share); err != nil {
+		t.Fatal(err)
+	}
+	a.made(t)
+	if s := a.state(t); len(s.Conditions) != 0 || a.folders(t).Gone {
+		t.Errorf("with the share again: %v", s.Conditions)
+	}
+	move(".")
+	move("")
+}
+
+// The app starts and answers with a folder it cannot write to, and a new one goes on.
+func TestAFolderThatIsClosed(t *testing.T) {
+	a := newApp(t, func(c *backupapi.Config) { c.Place = "/proc" }) // where root makes no file either
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"sys"}`); got.code != backupapi.CodeFolderClosed || a.chosen(t) != "" {
+		t.Errorf("%d %s, and %q is chosen", got.status, got.body, a.chosen(t))
+	}
+	a.made(t)
+}
+
+// A share that never answers holds nobody after the first one.
+func TestADeadShare(t *testing.T) {
+	a := newApp(t)
+	a.made(t)
+	answer := backupapi.Hang(a.calls)
+	began := time.Now()
+	if got := a.call(t, http.MethodGet, "backups/runs", ""); got.code != backupapi.CodeFolderGone {
+		t.Errorf("the list: %d %s", got.status, got.body)
+	}
+	if !a.folders(t).Gone {
+		t.Error("the folders do not say that the chosen one is gone")
+	}
+	a.state(t)
+	a.note1(t, "app", "notes", "one")
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":""}`); got.status != http.StatusNoContent {
+		t.Errorf("the way home: %d %s", got.status, got.body)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("the calls took %v", took)
+	}
+	answer()
+	for range 1000 {
+		if a.call(t, http.MethodGet, "backups/runs", "").status == http.StatusOK {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Error("the share answers again, and nobody asks it")
+}
+
+// The store is lost, and the app begins with a new one: it still knows its share,
+// and the old backups say that they are of another store.
+func TestAStoreIsLost(t *testing.T) {
+	a := newApp(t)
+	a.note1(t, "app", "notes", "one")
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	a.made(t)
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(a.root, "live")); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	a.start(t, sqlitestore.Create)
+	r := a.runs(t)
+	if a.chosen(t) != "nas" || len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"other_store"}) {
+		t.Fatalf("%q is chosen, with %+v", a.chosen(t), r)
+	}
+	body := `{"run":"` + string(r[0].Run) + `"`
+	if got := a.call(t, http.MethodPost, "backups/restore", body+"}"); got.code != backupapi.CodeNotAgreed || got.reason != "other_store" {
+		t.Errorf("without a yes: %d %s", got.status, got.body)
+	}
+	if s := a.state(t); s.LastGood != nil {
+		t.Errorf("the new store has no backup, and the state says %v", s.LastGood)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", body+`,"agreed":["other_store","today_unreadable:app","today_unreadable:people"]}`))
+	a.again(t)
+	if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["notes"] != 1 {
+		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
+// Of two people who act at once the second one hears it, and nothing of theirs
+// falls between the look and the act of the first.
+func TestOneActsAtATime(t *testing.T) {
+	a := newApp(t)
+	run := string(a.made(t).Run)
+	end := backupapi.Act(a.calls)
+	for name, got := range map[string]answer{
+		"a restore":   a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`),
+		"a way back":  a.call(t, http.MethodPost, "backups/back", `{"state":"x"}`),
+		"a deletion":  a.call(t, http.MethodDelete, "backups/runs/"+run, ""),
+		"a folder":    a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`),
+		"a wish back": a.call(t, http.MethodPost, "backups/withdraw", ""),
+	} {
+		if got.code != backupapi.CodeRunning {
+			t.Errorf("%s: %d %s", name, got.status, got.body)
+		}
+	}
+	end()
+	if got := a.call(t, http.MethodDelete, "backups/runs/"+run, ""); got.status != http.StatusNoContent {
+		t.Errorf("after it: %d %s", got.status, got.body)
+	}
+}
+
+// What a restore will take is chosen from the folder of now.
+func TestNoMoveWhileARestoreWaits(t *testing.T) {
+	a := newApp(t)
+	run := string(a.made(t).Run)
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`))
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`); got.code != backupapi.CodeRunning {
+		t.Errorf("%d %s", got.status, got.body)
+	}
+}
+
+// Only a person who has just signed in brings a backup back, deletes one or says
+// where they go.
+func TestWhoMayDoWhat(t *testing.T) {
+	a := newApp(t)
+	run := string(a.made(t).Run)
+	for _, ep := range a.api.Table().Endpoints {
+		danger := ep.Method != http.MethodGet && ep.Name != "backups.make" && ep.Name != "settings.import" && ep.Checks == "" || ep.Name == "backups.folders"
+		if is := ep.Access.PersonOnly && ep.Access.RecentAuth == httpwire.RecentFullSignIn && ep.Access.Scope == "admin"; is != danger {
+			t.Errorf("%s admits %+v", ep.Name, ep.Access)
+		}
+	}
+	a.lacks = "admin"
+	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`); got.code != "auth_forbidden" {
+		t.Errorf("a restore without the right: %d %s", got.status, got.body)
+	}
+	for name, edit := range map[string]func(*httpwire.Access){
+		"a key":                func(r *httpwire.Access) { r.PersonOnly = false },
+		"an old sign-in":       func(r *httpwire.Access) { r.RecentAuth = 0 },
+		"a code alone":         func(r *httpwire.Access) { r.RecentAuth = httpwire.RecentStepUp },
+		"everybody signed in":  func(r *httpwire.Access) { r.Scope = "" },
+		"a class for keys too": func(r *httpwire.Access) { r.Class = httpwire.Scoped },
+	} {
+		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Restore: admin}
+		if _, err := backupapi.New(c); err != nil {
+			t.Fatal(err)
+		}
+		edit(&c.Restore)
+		if _, err := backupapi.New(c); err == nil {
+			t.Errorf("New lets %s bring a backup back", name)
+		}
+	}
+}
