@@ -147,12 +147,17 @@ func Run(ctx context.Context, c Config) error {
 	if len(late) > 0 {
 		return errors.Join(append(errs, &LateError{Parts: late.names()})...)
 	}
+	return errors.Join(append(errs, c.closeAll(stop)...)...)
+}
+
+// closeAll calls the functions of Close, the last one first, and gives up when ctx ends.
+func (c *Config) closeAll(ctx context.Context) (errs []error) {
 	closed := make(chan error, len(c.Close))
 	go func() {
 		defer close(closed)
 		for _, f := range slices.Backward(c.Close) {
 			if f != nil {
-				closed <- f(stop)
+				closed <- f(ctx)
 			}
 		}
 	}()
@@ -160,11 +165,11 @@ func Run(ctx context.Context, c Config) error {
 		select {
 		case err, more := <-closed:
 			if !more {
-				return errors.Join(errs...)
+				return errs
 			}
 			errs = append(errs, err)
-		case <-stop.Done():
-			return errors.Join(append(errs, &LateError{Parts: []string{"close"}})...)
+		case <-ctx.Done():
+			return append(errs, &LateError{Parts: []string{"close"}})
 		}
 	}
 }
