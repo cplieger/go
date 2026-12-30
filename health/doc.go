@@ -21,6 +21,8 @@
 // Separately from the verdict, Condition is the problem or warning an app's
 // API serves, Codes is the app's closed list of condition codes, and
 // Codes.Series gives the seeded series of its <prefix>_condition metric family.
+// ConditionLog writes the conditions into the app's log as they begin, change
+// and end.
 //
 // The package starts no goroutine. Loops.Run is the one call that takes a
 // context: it blocks in the caller's goroutine until the context ends.

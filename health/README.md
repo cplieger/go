@@ -163,7 +163,7 @@ health leaves these out on purpose. The [non-goals](docs/non-goals.md) page give
 - [The health verdict](docs/status.md) covers recording the verdict, serving it, shutdown, a work loop that stops, several work loops with `Loops`, and the log lines.
 - [The marker file](docs/file-marker.md) covers a service with no port: where the marker lives, a shared `/dev/shm`, one writer, degraded mode and write failures.
 - [Freshness deadline](docs/freshness.md) covers arming one lease for `Fresh` and `WithMaxAge`, building it with `Lease`, and when to leave it off.
-- [Conditions](docs/conditions.md) covers the condition wire shape, the code list and its tests, the `<prefix>_condition` metric family and the API row that publishes the codes.
+- [Conditions](docs/conditions.md) covers the condition wire shape, the code list and its tests, the `<prefix>_condition` metric family, the lines a condition has in the log and the API row that publishes the codes.
 - [HTTP probe](docs/http-probe.md) covers your own service's `health` subcommand and the `probe` binary for a server you did not write.
 - [Non-goals](docs/non-goals.md) lists what the library leaves out and why.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.
