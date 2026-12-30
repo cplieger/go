@@ -210,7 +210,12 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
 		Rows: []settingsapi.Row{a.calls.Row(), &settingsapi.Section[mail, mailSecrets]{
 			Section: post, Codes: []errcode.Code{"mail_unknown_host"},
-			Removes: func(was, now mail) bool { return now.Port < was.Port }, RemoveRight: "mail.delete",
+			Removes: func(was, now mail) (fields []string) {
+				if now.Port < was.Port {
+					fields = []string{"port"}
+				}
+				return fields
+			}, RemoveRight: "mail.delete",
 			Rule: func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, now mail) error {
 				if a.rule == nil {
 					return nil

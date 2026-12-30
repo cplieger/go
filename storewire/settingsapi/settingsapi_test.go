@@ -71,16 +71,30 @@ type app struct {
 	serve  func(testing.TB)
 	// lacks is a right that the caller does not have.
 	lacks string
+	// key says that an API key makes the call, and old that the person has signed in long ago.
+	key, old bool
+	// last is the context of the last call in which a right was asked for.
+	last context.Context //nolint:containedctx // a test goes on with it after the call
 	// saved are the calls of Saved.
 	saved []string
 }
 
 func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) httpwire.Admission {
-	p := httpwire.SessionPrincipal("s:"+cmp.Or(r.Header.Get("Sid"), "1"), hint, nil)
+	p, scheme := httpwire.SessionPrincipal("s:"+cmp.Or(r.Header.Get("Sid"), "1"), hint, nil), "session"
+	if a.key {
+		p, scheme = httpwire.KeyPrincipal("k:1", nil), "key"
+	}
 	if access.Scope == a.lacks {
 		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
 	}
-	return httpwire.Admitted(r.Context(), p, "session")
+	return httpwire.Admitted(r.Context(), p, scheme)
+}
+
+func (a *app) Person(context.Context, string) error {
+	if a.old {
+		return &httpwire.Error{Code: "auth_forbidden", Message: "sign in again"}
+	}
+	return nil
 }
 
 func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
@@ -91,12 +105,11 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 }
 
 func TestWhatRemovesAsksFor(t *testing.T) {
-	yes := func(_, _ site) bool { return true }
+	yes := func(_, _ site) []string { return []string{"address"} }
 	local := func() *settings.Section[site] { return &settings.Section[site]{Name: "site", Local: true} }
 	for name, row := range map[string]settingsapi.Row{
-		"nothing to ask for":               &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
-		"a right and nobody who asks":      &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
-		"a person for what a file changes": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site"}, Removes: yes, RemoveAction: "move_house"},
+		"nothing to ask for":          &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
+		"a right and nobody who asks": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
 	} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
@@ -124,16 +137,15 @@ func TestWhatRemovesAsksFor(t *testing.T) {
 }
 
 // A shorter time for a history deletes some of it, so it asks for the right to delete, in a
-// save as in a file.
+// save. The test after it has the file.
 func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Removes, r.RemoveRight = func(was, now scan) bool { return now.Hours < was.Hours }, "history.delete"
+				r.Removes, r.RemoveRight = fewerHours, "history.delete"
 			}
 		}
 	})
-	file := a.call(t, http.MethodGet, "export", "", "").body
 	a.lacks = "history.delete"
 	save := func(hours string) (tag string, status int, code errcode.Code) {
 		tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
@@ -147,12 +159,85 @@ func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	if tag, status, _ := save("30"); status != http.StatusOK || tag != was {
 		t.Errorf("a longer time: %d, and the refused save has left another tag: %v", status, tag != was)
 	}
-	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
-		t.Errorf("a file without the right: %d %s", got.status, got.body)
-	}
 	a.lacks = "nothing"
 	if _, status, _ := save("5"); status != http.StatusOK {
 		t.Errorf("a shorter time with the right: %d", status)
+	}
+}
+
+func fewerHours(was, now scan) (fields []string) {
+	if now.Hours < was.Hours {
+		fields = []string{"hours"}
+	}
+	return fields
+}
+
+// A file that keeps a history for a shorter time deletes as a save does, so it is asked the
+// same. One that does not asks for nothing more.
+func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
+	var importer settingsapi.Importer
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.RemoveAction, r.Importer = fewerHours, "history.delete", "shorten_history", &importer
+			}
+		}
+	})
+	hours := func() int {
+		t.Helper()
+		return int(view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Value.Hours)
+	}
+	save := func(h string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+h+`,"report":false}}`)
+	}
+	view[scan](t, save("40"))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	shorter, longer := strings.Replace(file, `"hours": 40`, `"hours": 30`, 1), strings.Replace(file, `"hours": 40`, `"hours": 50`, 1)
+	if shorter == file || longer == file {
+		t.Fatalf("the file: %s", file)
+	}
+	for name, tc := range map[string]struct {
+		key, old bool
+		lacks    string
+		code     errcode.Code
+	}{
+		"a key":                             {key: true, code: httpwire.CodePersonRequired},
+		"a key that may delete nothing":     {key: true, lacks: "history.delete", code: httpwire.CodePersonRequired},
+		"a person who may delete nothing":   {lacks: "history.delete", code: settingsapi.CodeRightMissing},
+		"a person who has signed in before": {old: true, code: "auth_forbidden"},
+	} {
+		a.key, a.old, a.lacks = tc.key, tc.old, tc.lacks
+		if got := a.call(t, http.MethodPost, "import", "", shorter); got.code != tc.code || !reflect.DeepEqual(got.fields, map[string]errcode.Code{"scan.hours": tc.code}) {
+			t.Errorf("%s brings a shorter time in: %d %s", name, got.status, got.body)
+		}
+		if got := save("30"); got.code != tc.code || !reflect.DeepEqual(got.fields, map[string]errcode.Code{"value.hours": tc.code}) {
+			t.Errorf("%s saves a shorter time: %d %s", name, got.status, got.body)
+		}
+		if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK || hours() != 40 {
+			t.Errorf("%s brings the same time in: %d %s, and there are %d hours", name, got.status, got.body, hours())
+		}
+	}
+
+	a.key, a.old, a.lacks = true, false, "nothing"
+	if got := a.call(t, http.MethodPost, "import", "", longer); got.status != http.StatusOK || hours() != 50 {
+		t.Errorf("a key brings a longer time in: %d %s", got.status, got.body)
+	}
+	key := httpwire.Detached(a.last)
+	read := func(context.Context, *settings.Settings, map[string]settings.GiveRows) ([]byte, error) {
+		return []byte(shorter), nil
+	}
+	_, err := importer.Import(key, read)
+	if e, is := errors.AsType[*settingsapi.RefusedError](err); !is || len(e.Fields) != 1 || e.Fields[0].Path != "scan.hours" || e.Fields[0].Code != httpwire.CodePersonRequired || hours() != 50 {
+		t.Errorf("a key by an Importer: %v", err)
+	}
+	a.key = false
+	if got := a.call(t, http.MethodPost, "import", "", shorter); got.status != http.StatusOK || hours() != 30 {
+		t.Errorf("a person who has just signed in: %d %s", got.status, got.body)
+	}
+	view[scan](t, save("40"))
+	if _, err := importer.Import(httpwire.Detached(a.last), read); err != nil || hours() != 30 {
+		t.Errorf("a person by an Importer: %v", err)
 	}
 }
 
@@ -222,10 +307,10 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	notes := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: "create table hosts(name text primary key) strict"}}}
 	set := settingsapi.Set{
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
-		Read: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "read"},
-		Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "settings"},
+		Read: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"},
+		Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"},
 		Who:  func(context.Context) string { return "ada" },
-		May:  func(_ context.Context, right string) bool { return right != a.lacks },
+		May:  func(ctx context.Context, right string) bool { a.last = ctx; return right != a.lacks },
 		Tables: []settingsapi.Table{{Name: "hosts", Take: func(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]any) error {
 			for _, r := range rows {
 				if _, err := tx.ExecContext(ctx, "insert into hosts values(?) on conflict do nothing", r["name"]); err != nil {
@@ -293,7 +378,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 		t.Fatal(err)
 	}
 	table := &httpwire.Table{
-		Prefix: "/api", Catalog: catalog, Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
+		Prefix: "/api", Catalog: catalog, Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}},
 		Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: rowNames(adapter)}},
 	}
 	a.serve = func(t testing.TB) {
@@ -347,14 +432,16 @@ type answer struct {
 	status int
 }
 
-func (*app) request(t testing.TB, method, path, tag, body string) *http.Request {
+func (a *app) request(t testing.TB, method, path, tag, body string) *http.Request {
 	t.Helper()
 	ctx := httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true})
 	r := httptest.NewRequestWithContext(ctx, method, "/api/settings/"+path, strings.NewReader(body))
 	if method != http.MethodGet {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Wire-Version", "1.0")
-		r.Header.Set("Account-Expect", `"`+hint+`"`)
+		if !a.key {
+			r.Header.Set("Account-Expect", `"`+hint+`"`)
+		}
 	}
 	if tag != "" {
 		r.Header.Set("If-Match", `"`+tag+`"`)
@@ -894,7 +981,7 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 		Token string `json:"token"`
 	}
 	for want, edit := range map[string]func(*settingsapi.Set){
-		"it needs a Name, Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
+		"it needs Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
 		"the section \"extra\" has no row":        func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
 		"the row \"mail\" has no section":         func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
 		"cannot be named \"import\"": func(s *settingsapi.Set) {

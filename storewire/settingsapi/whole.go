@@ -113,7 +113,11 @@ func (s *Set) whole() part {
 	owners := []*httpwire.Owner{Owner(), storewire.Owner()}
 	inFile := both([]errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, settings.FieldOpenSecret}, s.Codes)
 	fromApp := both(owners, s.Owners)
+	var actions []string
 	for _, p := range s.sections {
+		if !p.local && p.action != "" {
+			actions = both(actions, []string{p.action})
+		}
 		inFile, fromApp = both(inFile, p.codes), both(fromApp, p.owners)
 	}
 	return part{
@@ -139,8 +143,8 @@ func (s *Set) whole() part {
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section.",
-				Response:    reflect.TypeFor[Imported](), Codes: inFile,
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something.",
+				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions,
 			},
 		},
 		bindings: []httpwire.Binding{
@@ -320,19 +324,26 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err e
 	if err != nil {
 		return out, err
 	}
-	if out, err = s.bringIn(ctx, b); err == nil {
+	if out, err = s.bringIn(ctx, b, httpwire.RequirePerson); err == nil {
 		err = s.land(ctx)
 	}
 	return out, err
 }
 
-// bringIn saves the file b. The app does not go by it before land.
-func (s *Set) bringIn(ctx context.Context, b []byte) (Imported, error) {
+// bringIn saves the file b. The app does not go by it before land. ask is for what a file
+// deletes.
+func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, error) {
 	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
 	var rep settings.Report
 	mine := s.without(ctx, s.maySave) // May is the app's, and can read the store
+	lacks := make([]error, len(s.sections))
+	for i, p := range s.sections {
+		if !p.local {
+			lacks[i] = p.lacks(ctx, ask) // the guard is the app's too
+		}
+	}
 	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		rep, err = s.takeFile(ctx, tx, mine, b)
+		rep, err = s.takeFile(ctx, tx, mine, b, lacks)
 		return err
 	})
 	if err != nil {
@@ -352,7 +363,7 @@ func (s *Set) bringIn(ctx context.Context, b []byte) (Imported, error) {
 }
 
 // takeFile brings the file b in, and holds each section it takes to its Rule.
-func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte) (rep settings.Report, err error) {
+func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte, lacks []error) (rep settings.Report, err error) {
 	rows := map[string]settings.TakeRows{}
 	for _, t := range s.Tables {
 		rows[t.Name] = t.Take
@@ -370,7 +381,7 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.S
 	taken := func(p *sectionPart) bool { return err == nil && slices.Contains(rep.Sections, p.name) }
 	for i, p := range s.sections {
 		if taken(p) {
-			err = p.imported(ctx, tx, before[i], rep.Changed[p.name])
+			err = p.imported(ctx, tx, before[i], rep.Changed[p.name], lacks[i])
 		}
 	}
 	for _, p := range s.sections {
