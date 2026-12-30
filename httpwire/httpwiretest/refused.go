@@ -86,7 +86,7 @@ func (c *checker) refusedFirst(ep *httpwire.Endpoint, r *http.Request, got serve
 		c.t.Error(at + "the row's handler ran, so refuse the request before it, in the guard or in the row's types")
 	case got.Code < http.StatusBadRequest:
 		c.t.Error(at + "want a refusal")
-	case got.Code == http.StatusInternalServerError:
+	case got.Code >= http.StatusInternalServerError:
 		c.t.Error(at + "the server failed, so the test does not show what refuses the request")
 	}
 }

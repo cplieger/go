@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
@@ -16,9 +15,8 @@ import (
 // AccessDocument proves that the sign-in the API's document states for each
 // row, its x-access and security, is what the guard asks for. creds are those
 // of AccessMatrix, best one of each kind and a key without a scope that a row
-// names. What both refuse it sends to the API, where the row's handler must
-// not run; what both admit it does not send, since that would act. It leaves
-// out the rows that an adapter admits itself.
+// names. It asks the guard alone, so no handler runs. It leaves out the rows
+// that an adapter admits itself.
 func AccessDocument(t testing.TB, api *httpwire.API, creds []Credential) {
 	t.Helper()
 	if api == nil || len(creds) == 0 {
@@ -94,15 +92,11 @@ func (c *checker) agrees(ep *httpwire.Endpoint, op *operation, cr Credential, r 
 		c.t.Errorf("%sthe guard admits it, and the document says that %s", at, why)
 	case !ok && why == "":
 		c.t.Errorf("%sthe guard refuses it, and the document lets it in", at)
-	case ok:
-		if op.Access.Class != "public" && !c.untyped(scheme) && !slices.ContainsFunc(op.Security, func(s map[string][]string) bool { _, has := s[scheme]; return has }) {
-			c.t.Errorf("%sthe guard admits it by the scheme %q, which the document's security does not name", at, scheme)
-		}
-	default:
-		got := c.ask(r)
-		if code := answerCode(got.ResponseRecorder); got.ran || !c.guardRefuses(ep, code) {
-			c.t.Errorf("%sthe API answered %d %s, and the handler ran: %t; want a refusal of the guard before it", at, got.Code, code, got.ran)
-		}
+	case ok && op.Access.Class != "public" && !c.untyped(scheme) && !slices.ContainsFunc(op.Security, func(s map[string][]string) bool {
+		_, has := s[scheme]
+		return has && len(s) == 1 // two in one object are asked for together
+	}):
+		c.t.Errorf("%sthe guard admits it by the scheme %q, which the document's security does not name as enough", at, scheme)
 	}
 }
 
@@ -112,8 +106,4 @@ func (c *checker) untyped(name string) bool {
 	return slices.ContainsFunc(c.table.Schemes, func(s httpwire.Scheme) bool {
 		return s.Name == name && (s.Kind == httpwire.SchemeNone || s.Kind == httpwire.SchemeAmbient)
 	})
-}
-
-func (c *checker) guardRefuses(ep *httpwire.Endpoint, code errcode.Code) bool {
-	return c.guard != nil && slices.Contains(c.guard.Codes(ep.Access), code)
 }

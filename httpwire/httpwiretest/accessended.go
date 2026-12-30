@@ -2,6 +2,7 @@ package httpwiretest
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -79,7 +80,8 @@ func (c *checker) closed(a later) {
 	got := c.ask(a.r)
 	code := answerCode(got.ResponseRecorder)
 	own := c.table.AdmittedBy(a.ep) != ""
-	if got.Code >= http.StatusBadRequest && got.Code < http.StatusInternalServerError && (own || !got.ran && c.guardRefuses(a.ep, code)) {
+	guards := c.guard != nil && slices.Contains(c.guard.Codes(a.ep.Access), code)
+	if got.Code >= http.StatusBadRequest && got.Code < http.StatusInternalServerError && (own || !got.ran && guards) {
 		return
 	}
 	how := "without the handler"

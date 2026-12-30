@@ -89,10 +89,9 @@ A program chooses its credential by your API's document. `httpwiretest.AccessDoc
 
 - where the document lets a credential in that the guard refuses, or the other way round;
 - where the guard admits by a scheme that the row's `security` does not name;
-- where the document states no `x-access` for a row, so it was not generated from this table;
-- where both refuse, and the API answers something else than a refusal of the guard, or the row's handler runs.
+- where the document states no `x-access` for a row, so it was not generated from this table.
 
-It sends only requests that both refuse, so no handler of your app acts. Use `AccessEnded` and the `Refused` cases of `Contract` for the rest. The rows of an adapter that admits them itself are left out.
+It asks your guard alone, so no handler of your app runs. `AccessMatrix`, `AccessEnded` and the `Refused` cases of `Contract` prove what the API answers. The rows of an adapter that admits them itself are left out.
 
 ## Sentinels
 

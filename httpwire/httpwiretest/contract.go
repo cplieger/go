@@ -230,12 +230,16 @@ type served struct {
 // serveCase serves cs, and under WithSecrets a Keyed row's once more, which
 // reads its kept answer.
 func (c *checker) serveCase(ep *httpwire.Endpoint, cs Case, body []byte) served {
-	first := c.serve(ep, withBody(cs.Request, body))
-	if cs.Refused {
-		c.refusedFirst(ep, cs.Request, first)
+	serve := func() served {
+		got := c.serve(ep, withBody(cs.Request, body))
+		if cs.Refused {
+			c.refusedFirst(ep, cs.Request, got)
+		}
+		return got
 	}
+	first := serve()
 	if ep.Keyed && len(c.secrets) > 0 {
-		c.serve(ep, withBody(cs.Request, body))
+		serve()
 	}
 	return first
 }
