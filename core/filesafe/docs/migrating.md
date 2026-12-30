@@ -18,7 +18,7 @@ When the look after a failed open fails too, the error says so, and holds both c
 
 1. If you keep `ReadBoundedFile` in a variable or a field, change the type of its second parameter from `*os.File` to `fs.File`.
 2. If you write a `FileTooLargeError` without field names, add the third value.
-3. If you tell the two cases apart by the text of the error, read `Grew` instead. The text stays the same.
+3. If you tell the two cases apart by the text of the error, read `Grew` instead. The text stays the same, but for a file that tells no size, such as a pipe: it no longer says that such a file grew.
 
 ## Private and data folders are opened, not only checked
 

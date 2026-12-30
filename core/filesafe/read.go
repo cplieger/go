@@ -66,11 +66,11 @@ func ReadBoundedFile(ctx context.Context, f fs.File, maxBytes int64) ([]byte, er
 	if osFile, ok := f.(*os.File); f == nil || ok && osFile == nil {
 		return nil, fmt.Errorf("%w: nil file", ErrUnsafePath)
 	}
-	name := ""
-	if named, ok := f.(interface{ Name() string }); ok {
-		name = filepath.Clean(named.Name())
+	named, ok := f.(interface{ Name() string })
+	if !ok {
+		return readBoundedFile(ctx, f, maxBytes, "", derivedErr) // its error can hold a path the caller never saw
 	}
-	return readBoundedFile(ctx, f, maxBytes, name, nameOSErr)
+	return readBoundedFile(ctx, f, maxBytes, filepath.Clean(named.Name()), nameOSErr)
 }
 
 // readBoundedFile is ReadBoundedFile's steps on f, naming a failure name: wrap
@@ -98,7 +98,8 @@ func readBoundedFile(ctx context.Context, f fs.File, maxBytes int64, name string
 		return nil, wrap(name, "read the open file", err)
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, &FileTooLargeError{Size: int64(len(data)), Limit: maxBytes, Grew: true}
+		now, statErr := f.Stat() // a file of /proc or a pipe tells no size, and did not grow
+		return nil, &FileTooLargeError{Size: int64(len(data)), Limit: maxBytes, Grew: statErr == nil && now.Size() > maxBytes}
 	}
 	return data, nil
 }

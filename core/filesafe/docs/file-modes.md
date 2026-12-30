@@ -69,7 +69,7 @@ After an error no folder comes back, and one the call made can stay on the disk:
 | Belongs to your program, such as its data folder | `OpenDataDir`, or `OpenPrivateDir` for keys | it is made | has to be the effective user | is reported |
 | Is provided by somebody else, such as an export folder or a media library | `OpenRootNoFollow` | an error matches `fs.ErrNotExist` | can be anybody | is not looked at |
 
-Your process has to be able to read the folder above `dir`, because the call opens that one first. Permission to pass through it is not enough, and the error then matches `fs.ErrPermission`. When something else takes the name of the folder during the call, the error is `ErrRaced`, and a retry can succeed.
+Your process has to be able to read the folder above `dir`, because the call opens that one first. Permission to pass through it is not enough, and the error then matches `fs.ErrPermission`. When something else takes the name of the folder during the call, it looks once more and judges what is there now. That also covers a folder that is mounted by the first access to it. When the name changes again, the error is `ErrRaced`, and a retry can succeed.
 
 To report who can reach the folder, give `ReachOf` the file that `root.Open(".")` returns. The `Name` of the root is not the path you gave, so use your own path in a message.
 

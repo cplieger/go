@@ -668,9 +668,10 @@ type FileTooLargeError struct {
 	Size int64
 	// Limit is the cap: ReadBounded's maxBytes or WithMaxBytes.
 	Limit int64
-	// Grew says that a read found more bytes than the size the file had right
-	// before it, which was within Limit: somebody was still writing, so a later
-	// read can find a whole file, even one within Limit.
+	// Grew says that the file was within Limit right before the read and over it
+	// after: somebody was still writing, so a later read can find a whole file,
+	// even one within Limit. It is false for a file that tells no size, such as
+	// a pipe or one of /proc.
 	Grew bool
 }
 

@@ -5,7 +5,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -113,37 +115,73 @@ func TestOpenRootNoFollow_Refuses(t *testing.T) {
 	}
 }
 
-// What takes the name during the call is never handed out, not even a link that leads
-// back to the very folder that was looked at.
+// What takes the name during the call is judged by a second look, and a link is never
+// followed, not even one that leads back to the very folder that was looked at.
 func TestOpenRootNoFollow_TheNameChangesDuringTheCall(t *testing.T) {
 	other := t.TempDir()
 	for moment, install := range map[string]func(*testing.T, func(string)){
 		"before the open":      withPinOpenHook,
 		"after the first open": withPinConfirmedHook,
 	} {
-		for what, put := range map[string]func(dir string) error{
-			"another folder":              func(dir string) error { return os.Mkdir(dir, 0o700) },
-			"a link to another folder":    func(dir string) error { return os.Symlink(other, dir) },
-			"a link to the folder it was": func(dir string) error { return os.Symlink("moved", dir) },
-			"a FIFO":                      func(dir string) error { return syscall.Mkfifo(dir, 0o600) },
+		for what, tc := range map[string]struct {
+			put  func(dir string) error
+			want error
+		}{
+			"another folder":              {func(dir string) error { return os.Mkdir(dir, 0o700) }, nil},
+			"a link to another folder":    {func(dir string) error { return os.Symlink(other, dir) }, ErrSymlinkTarget},
+			"a link to the folder it was": {func(dir string) error { return os.Symlink("moved", dir) }, ErrSymlinkTarget},
+			"a FIFO":                      {func(dir string) error { return syscall.Mkfifo(dir, 0o600) }, ErrNotDirectory},
+			"nothing":                     {func(string) error { return nil }, fs.ErrNotExist},
 		} {
 			t.Run(moment+", "+what, func(t *testing.T) {
 				parent := t.TempDir()
 				dir := filepath.Join(parent, "export")
 				mkdirExact(t, dir, 0o700)
+				var once sync.Once
 				install(t, func(string) {
-					if err := errors.Join(os.Rename(dir, filepath.Join(parent, "moved")), put(dir)); err != nil {
-						t.Error(err)
-					}
+					once.Do(func() {
+						if err := errors.Join(os.Rename(dir, filepath.Join(parent, "moved")), tc.put(dir)); err != nil {
+							t.Error(err)
+						}
+					})
 				})
 				held, err := OpenRootNoFollow(dir)
-				if !errors.Is(err, ErrRaced) || held != nil {
-					t.Errorf("OpenRootNoFollow = %v, %v; want ErrRaced and no folder", held, err)
+				if tc.want == nil {
+					if err != nil {
+						t.Fatalf("OpenRootNoFollow = %v, want the folder that is there now", err)
+					}
+					defer held.Close()
+					now, nowErr := os.Lstat(dir)
+					opened, openedErr := held.Stat(".")
+					if errors.Join(nowErr, openedErr) != nil || !os.SameFile(now, opened) {
+						t.Errorf("the folder handed out is not the one at the name (%v, %v)", nowErr, openedErr)
+					}
+					return
+				}
+				if !errors.Is(err, tc.want) || held != nil {
+					t.Errorf("OpenRootNoFollow = %v, %v; want %v and no folder", held, err, tc.want)
 				}
 				if name, _ := FailedName(err); name != dir {
 					t.Errorf("FailedName = %q, want %q", name, dir)
 				}
 			})
 		}
+	}
+}
+
+// A name that changes under the second look too is a race that the caller hears of.
+func TestOpenRootNoFollow_TheNameKeepsChanging(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "export")
+	mkdirExact(t, dir, 0o700)
+	swaps := 0
+	withPinOpenHook(t, func(string) {
+		swaps++
+		if err := errors.Join(os.Rename(dir, filepath.Join(parent, strconv.Itoa(swaps))), os.Mkdir(dir, 0o700)); err != nil {
+			t.Error(err)
+		}
+	})
+	if held, err := OpenRootNoFollow(dir); !errors.Is(err, ErrRaced) || held != nil || swaps != 2 {
+		t.Errorf("OpenRootNoFollow = %v, %v after %d looks; want ErrRaced and no folder after two", held, err, swaps)
 	}
 }

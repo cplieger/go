@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
@@ -41,8 +42,8 @@ func OpenDataDirInRoot(root *os.Root, name string) (*os.Root, *Reach, error) {
 // [ErrSymlinkTarget] and anything else that is no folder [ErrNotDirectory]; links above
 // dir are followed. It makes nothing and judges neither owner nor reach, so it is for a
 // folder that somebody else provides: one of your own is [OpenDataDir]'s. The folder
-// above dir has to be readable. After [ErrRaced], when dir changed during the call, a
-// retry can succeed. The caller closes the root, whose Name is not dir: use dir in a
+// above dir has to be readable. When dir changes during the call it looks once
+// more, and after [ErrRaced] a retry can succeed. The caller closes the root, whose Name is not dir: use dir in a
 // message.
 func OpenRootNoFollow(dir string) (*os.Root, error) {
 	clean, err := validateAbsClean(dir)
@@ -55,6 +56,10 @@ func OpenRootNoFollow(dir string) (*os.Root, error) {
 	}
 	defer parent.Close()
 	held, err := pinDirInRoot(parent, rel)
+	if errors.Is(err, ErrRaced) {
+		// The first look at an automount point sees the point, and the open the folder it mounts.
+		held, err = pinDirInRoot(parent, rel)
+	}
 	return held, pinnedAs(clean, err)
 }
 

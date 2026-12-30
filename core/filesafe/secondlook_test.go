@@ -17,7 +17,6 @@ func TestOpens_ANameThatVanishesDuringTheCallIsErrRaced(t *testing.T) {
 		"OpenRegularInRootNoFollow": func(root *os.Root, _ string) error { _, _, err := OpenRegularInRootNoFollow(root, "gone"); return err },
 		"OpenParentInRoot":          func(root *os.Root, _ string) error { _, _, err := OpenParentInRoot(root, "gone/x"); return err },
 		"RemoveFileInRoot":          func(root *os.Root, _ string) error { return RemoveFileInRoot(root, "gone/x") },
-		"OpenRootNoFollow":          func(_ *os.Root, dir string) error { _, err := OpenRootNoFollow(filepath.Join(dir, "gone")); return err },
 	} {
 		t.Run(form, func(t *testing.T) {
 			root, dir := openTestRoot(t)
