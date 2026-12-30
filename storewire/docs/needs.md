@@ -34,7 +34,7 @@ Each condition needs a `Since`: the moment your app found it. Keep it over a res
 Then put `needs.Adapter()` into your table, and call `needs.Changed()` when a condition begins or ends, so that open pages read the list again. An app that has only conditions is done.
 
 | Call | What it does |
-|---|---|
+| --- | --- |
 | `GET /needs` | Lists what waits: `broken` first, then `decide`, then `stale`, the oldest first in each. |
 | `POST /needs/mute` | Takes up to 500 entries out of the list for everybody. |
 | `POST /needs/unmute` | Puts them back. |
