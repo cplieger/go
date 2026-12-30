@@ -113,14 +113,28 @@ Two functions of the `Set` stand around every write:
 ## Who may do what
 
 `Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
-**A save that deletes something asks for what the deletion asks for.** A shorter time for a history is such a save. Say which ones they are in `Removes`, and what they need in `RemoveRight`, in `RemoveAction`, or in both:
+**A save that deletes something asks for what the deletion asks for.** A shorter time for a history is such a save. `Removes` names the fields that delete something, and none when nothing is deleted. The words beside it say what that takes:
 
 ```go
-Removes:     func(was, now History) bool { return now.Days < was.Days },
-RemoveRight: "history.delete",
+Removes: func(was, now History) (fields []string) {
+	if now.Days < was.Days {
+		fields = append(fields, "days")
+	}
+	return fields
+},
+RemoveRight:  "history.delete",
+RemoveAction: "shorten_history",
 ```
 
-With a `RemoveAction` the save takes a person, and your guard's `Person` says whether their sign-in is recent enough. All other saves need the section's own right alone. Every file of settings asks for the `RemoveRight` of each section it could change, as it asks for the other rights.
+| Who may delete it | `RemoveRight` | `RemoveAction` | `RemoveByKey` |
+| --- | --- | --- | --- |
+| Whoever has a right, a key among them | the right | | |
+| A person, and no key | the right, if it takes one | the action | |
+| A key with the right, or a person with the right and a recent sign-in | the right | the action | `true` |
+
+With a `RemoveAction` your guard's `Person` says whether the sign-in is recent enough. All other saves need the section's own right alone. The refusal has the code `right_missing`, `person_required` or the one of your guard, and it stands at each field that would delete something, such as `value.days`. Nothing of the save is taken, so whoever sends it leaves these fields as they were and sends it again.
+
+A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
@@ -150,6 +164,19 @@ The file has every section that somebody has saved, less those of the installati
 A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
 
 An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
+
+## The time zone of your app
+
+The time zone stands in every app at `general.time_zone`, so one page and one program can set it anywhere. An app that has nothing else to say there takes the section as it is:
+
+```go
+general := settingsapi.General()
+settingsapi.Section[settingsapi.GeneralSettings, settingsapi.NoSecrets]{Section: general, Title: "General"}
+```
+
+One with more fields writes a section `general` of its own with a `settingsapi.TimeZone` in the field `time_zone`, and calls its `Check` in that of the section. A name that is no time zone is refused with `malformed`. An empty one is the clock of the container.
+
+`Location` gives the zone, for the nightly backup and for the days of a chart. Import `time/tzdata` in your app when its image has no time zones, or every name is refused.
 
 ## Calls of your own
 

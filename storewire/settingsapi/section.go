@@ -47,16 +47,19 @@ type Section[T, S any] struct {
 	// person who has just signed in. It is for a section that is Local, which a file
 	// of settings does not change.
 	SaveAccess httpwire.Access
-	// Removes says of a save that something is deleted by it, such as a history that is kept
-	// for a shorter time. Such a save asks for what the deletion itself asks for: for
-	// RemoveRight, and with a RemoveAction for a person, as [httpwire.RequirePerson] does.
-	// At least one of the two is set. was has the defaults while nobody has saved the
-	// section. A check asks for none of it. Every file of settings asks for RemoveRight. A
-	// section with a RemoveAction is Local, since a file asks nobody, and where its saves are
-	// PersonOnly, each of them asks for the action.
-	Removes      func(was, now T) bool
+	// Removes names the fields of a save by which something is deleted, such as "days" where
+	// a history is kept for a shorter time, and none when nothing is. Such a save asks for
+	// what the deletion itself asks for: for RemoveRight, and with a RemoveAction for a
+	// person, as [httpwire.RequirePerson] does. At least one of the two is set. The refusal
+	// names the fields, and nothing is saved. A file of settings that deletes something asks
+	// for the same. was has the defaults while nobody has saved the section. A check asks for
+	// none of it. Where the saves are PersonOnly, each of them asks for the action.
+	Removes      func(was, now T) []string
 	RemoveRight  string
 	RemoveAction string
+	// RemoveByKey lets an API key with RemoveRight do it as well. A person is still asked for
+	// the RemoveAction, so a page that somebody has left open deletes nothing.
+	RemoveByKey bool
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
@@ -87,10 +90,13 @@ type part struct {
 
 // sectionPart is a section for the calls over all of them.
 type sectionPart struct {
-	state     func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error)
-	view      func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
-	before    func(ctx context.Context, q sqlitestore.Queryer) (any, error)
-	imported  func(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string) error
+	state    func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error)
+	view     func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
+	before   func(ctx context.Context, q sqlitestore.Queryer) (any, error)
+	imported func(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string, lacks error) error
+	// lacks is why the caller may delete nothing by a file, nil when they may. ask says
+	// whether they are a person who may take an action.
+	lacks     func(ctx context.Context, ask askPerson) error
 	landed    func(ctx context.Context, tx *sqlitestore.Tx, changed []string) error
 	viewType  reflect.Type
 	name      string
@@ -99,10 +105,12 @@ type sectionPart struct {
 	codes     []errcode.Code
 	owners    []*httpwire.Owner
 	local     bool
-	person    bool // no key makes an offer for it
-	// removeRight is asked for when a file changes the section: it can delete something.
-	removeRight string
+	person    bool   // no key makes an offer for it
+	action    string // what a file asks a person for when it deletes something
 }
+
+// askPerson is [httpwire.RequirePerson], or what stands in for it.
+type askPerson func(ctx context.Context, action string) error
 
 // reserved are the names of the calls over all sections, which no section takes.
 var reserved = []string{"sections", "changes", "export", "import", "all"}
@@ -178,7 +186,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "", removeRight: s.RemoveRight, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Get(ctx, q)
 				return stateOf(name, title, st), err
@@ -189,6 +197,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			},
 			before:   func(ctx context.Context, q sqlitestore.Queryer) (any, error) { return s.Section.Get(ctx, q) },
 			imported: s.imported,
+			lacks:    func(ctx context.Context, ask askPerson) error { return s.lacks(ctx, set, ask) },
 			landed:   s.landed,
 		},
 	}
@@ -209,15 +218,20 @@ func (s *Section[T, S]) saveCodes(set *Set) []errcode.Code {
 	return codes
 }
 
+// takesPerson says that a save of the section, or a part of it, is never a key's.
+func (s *Section[T, S]) takesPerson(save httpwire.Access) bool {
+	return save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "" && !s.RemoveByKey
+}
+
 // removing is the actions of the save's row, once what Removes asks for makes sense.
 func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, error) {
 	switch {
-	case s.Removes == nil && s.RemoveRight == "" && s.RemoveAction == "":
+	case s.Removes == nil && s.RemoveRight == "" && s.RemoveAction == "" && !s.RemoveByKey:
 		return nil, nil
 	case s.Removes == nil || s.RemoveRight == "" && s.RemoveAction == "":
 		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these need Removes")
-	case s.RemoveAction != "" && !s.Section.Local:
-		return nil, errors.New("a RemoveAction is for a section that is Local, since a file asks nobody")
+	case s.RemoveByKey && (s.RemoveRight == "" || s.RemoveAction == ""):
+		return nil, errors.New("its RemoveByKey is for a RemoveAction that a key with the RemoveRight need not take")
 	}
 	if _, err := set.asks(saver, s.RemoveRight); err != nil {
 		return nil, fmt.Errorf("its RemoveRight: %w", err)
@@ -240,18 +254,36 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 		was, err = s.Section.Get(ctx, tx)
 		return err
 	})
-	if err != nil || was.Tag != tag || !s.Removes(was.Value, now) {
+	if err != nil || was.Tag != tag {
 		return err
 	}
-	// To a key it says first that this takes a person, whatever its rights are.
-	person := s.RemoveAction != "" && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey
-	if !person && s.RemoveRight != "" && !set.may(ctx, s.RemoveRight) {
-		return &httpwire.Error{Code: CodeRightMissing, Message: "this save deletes something, for which you need the right " + strconv.Quote(s.RemoveRight)}
+	if fields := s.Removes(was.Value, now); len(fields) > 0 {
+		return httpwire.AtFields(ctx, s.lacks(ctx, set, httpwire.RequirePerson), below("value", fields)...)
 	}
-	if s.RemoveAction == "" {
+	return nil
+}
+
+func below(at string, fields []string) []string {
+	all := make([]string, len(fields))
+	for i, f := range fields {
+		all[i] = at + "." + f
+	}
+	return all
+}
+
+// lacks is why the caller may delete nothing by this section, nil when they may.
+func (s *Section[T, S]) lacks(ctx context.Context, set *Set, ask askPerson) error {
+	person, key := s.RemoveAction != "", isKey(ctx)
+	if person && key && !s.RemoveByKey { // whatever its rights are
+		return ask(ctx, s.RemoveAction)
+	}
+	if s.RemoveRight != "" && !set.may(ctx, s.RemoveRight) {
+		return &httpwire.Error{Code: CodeRightMissing, Message: "this deletes something, for which you need the right " + strconv.Quote(s.RemoveRight)}
+	}
+	if !person || key {
 		return nil
 	}
-	return httpwire.RequirePerson(ctx, s.RemoveAction)
+	return ask(ctx, s.RemoveAction)
 }
 
 // both is all of the lists, each entry once.
@@ -326,12 +358,18 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 	return f.Answer()
 }
 
-// imported judges the section after an import, with before as it was.
-func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string) error {
+// imported judges the section after an import, with before as it was. lacks is why the
+// caller may delete nothing by it.
+func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string, lacks error) error {
 	old, _ := before.(settings.Stored[T])
 	st, err := s.Section.Get(ctx, tx)
 	if err != nil {
 		return err
+	}
+	if lacks != nil {
+		if fields := s.Removes(old.Value, st.Value); len(fields) > 0 {
+			return httpwire.AtFields(ctx, lacks, below(s.Section.Name, fields)...)
+		}
 	}
 	refused, err := httpwire.FieldsRefused(st.Value)
 	if err != nil {

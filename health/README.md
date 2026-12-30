@@ -47,7 +47,7 @@ const listenAddr = ":8080"
 func main() {
     if len(os.Args) > 1 && os.Args[1] == "health" {
         log.SetOutput(io.Discard)
-        os.Exit(probe.CheckSetting(os.Stderr, probe.DefaultTimeout, "LISTEN_ADDR", listenAddr, "/healthz"))
+        os.Exit(probe.CheckSetting(os.Stderr, probe.Budget, "LISTEN_ADDR", listenAddr, "/healthz"))
     }
 
     st := health.NewStatus()
@@ -72,7 +72,7 @@ Point the image's healthcheck at the same binary by its absolute path:
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD ["/app", "health"]
 ```
 
-The probe asks the listener itself, so a listener that stopped answering fails it, whatever the verdict says. Keep the probe's budget, `probe.DefaultTimeout` here, below Docker's `--timeout`, so the probe can write its failure line before Docker stops the check.
+The probe asks the listener itself, so a listener that stopped answering fails it, whatever the verdict says. Keep the probe's budget, `probe.Budget` here, below Docker's `--timeout`, so the probe can write its failure line before Docker stops the check.
 
 ### A service with no port
 
@@ -134,7 +134,7 @@ Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write i
 - The marker side: `MarkerPath`, `RunProbe` and its `WithMaxAge` option (`ProbeOption`), with `Lease` to build the deadline.
 - Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `AddAll` (taking `LoopSpec`), `Run` and `Lease` methods, and `Loop` with `C`, `Beat` and `Healthy`.
 - Conditions: `Condition` with `Level` and `Facts` (`SetNumber`, `SetText` taking a `Text`, `SetInstant`, `Number`, `Text`, `Instant`). The code list `Codes` of `Code` and `FactSpec` with `FactKind`, and its `Names`, `Validate`, `Check` and `Series` methods. `ValidID`, the one grammar of a condition id. `DataReachWide`, the shared code for a data path that reaches beyond its owner, or whose reach cannot be proven. `Level` and `FactKind` each with `Values` for registering it as a wiregen enum. `Series`, one sample of the `<prefix>_condition{code, id}` family.
-- The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason. The reason never holds the address or the route.
+- The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.Budget`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason. The reason never holds the address or the route.
 
   The answering server picks two values of the reason: a validated status code from 300 to 599, and the names in its header `Health-Failing`. Those are at most 700 characters of `a-z`, `0-9`, `.`, `_`, `:`, `-`, commas and spaces. By design, a native build of the probe refuses any informational (`1xx`) response and any redirect to another scheme, host or port. It speaks HTTP/1.1 only and makes one attempt per URL, leaving retries to the orchestrator. The [HTTP probe](docs/http-probe.md) page lists the reasons and the rule for your own setting label.
 

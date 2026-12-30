@@ -357,7 +357,7 @@ func TestAKeySetsTheBackups(t *testing.T) {
 		"fewer by a key":                 `{"hour":5,"nightly":9,"by_hand":7,"by_key":3}`,
 		"none by a key":                  `{"hour":5,"nightly":9,"by_hand":7,"by_key":0}`,
 	} {
-		if got := save(is.Tag, value, key...); got.code != httpwire.CodePersonRequired || got.reason != "keep_fewer_backups" {
+		if got := save(is.Tag, value, key...); got.code != httpwire.CodePersonRequired || got.reason != "keep_fewer_backups" || !strings.Contains(got.body, `"path":"value.`) || strings.Contains(got.body, "value.hour") {
 			t.Errorf("%s by a key: %d %s", name, got.status, got.body)
 		}
 		if got := save("0123456789ABCDEFGHIJKLMNOP", value, key...); got.code != "stale_version" {
