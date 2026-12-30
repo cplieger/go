@@ -33,30 +33,33 @@ ports, err := httpserver.OpenPorts(ctx, &httpserver.PortsConfig{
 		PublicURLs: saved.PublicURLs, Aliases: saved.Aliases, TrustedProxies: saved.TrustedProxies,
 		OpsHosts: saved.MonitoringNames, Files: saved.Certificate,
 	},
-	Handler:         mux,    // your page and your calls
-	PagePolicy:      policy, // from SPAPolicy, empty for an app without a page
-	Errors:          catalog.Responder(),
-	CredentialNames: func() httpserver.CredentialNames { return names },
-	Metrics:         metrics, Healthz: healthz, Readyz: readyz,
-	Drain:           func(ctx context.Context) { hub.Close(ctx) },
-	Outer:           []httpserver.Middleware{resolveClient},
-	Inner:           []httpserver.Middleware{httpserver.Gzip()},
+	Metrics: metrics, Healthz: healthz, Readyz: readyz,
+	Logger:  logger,
 })
 if err != nil {
 	return err
 }
-return ports.Run(ctx)
+// Build your calls here: those for the settings use ports.Check and ports.Apply.
+return ports.Run(ctx, &httpserver.Site{
+	Handler:         mux,    // your page and your calls
+	PagePolicy:      policy, // from SPAPolicy, empty for an app without a page
+	Errors:          catalog.Responder(),
+	CredentialNames: func() httpserver.CredentialNames { return names },
+	Drain:           func(ctx context.Context) { hub.Close(ctx) },
+	Outer:           []httpserver.Middleware{resolveClient(ports.TrustedProxies())},
+	Inner:           []httpserver.Middleware{httpserver.Gzip()},
+})
 ```
 
 - **What fails a start:** two addresses that would share a socket, a port that is taken, and certificates that do not open. `errors.Is(err, httpserver.ErrPortsCertificates)` tells the last one, for an app that goes on without its ports. A wrong entry in the settings never does: it counts for nothing, one Warn line names its place, and it is a condition.
 - **The limits** are the same in every app: 10 seconds for the header of a request and 64 KiB for its size, 30 seconds for the body, 60 for the answer. A handler that needs longer, for an upload or an open line, moves its own deadline with `http.NewResponseController(w)`.
 - **`Outer`** runs before the access log. A middleware that only adds a value to the context, such as one that resolves the client's address, belongs there. **`Inner`** runs between the gate and `Handler`. Nothing in it may replace the request, or the access log loses the route.
-- **A stop** calls `Drain` once, for the requests and lines that would hold it up. Then the open requests have five seconds, and their connections are cut. `Run` returns when no handler runs any more, so nothing you close after it is still in use.
-- **An app that answers `/healthz` before its store is open** opens the ops port itself with `ListenOps`, leaves `Addrs.Ops` empty, and passes `ports.OpsHosts` as `HostPolicy` once the ports are there.
+- **A stop** calls `Drain` once, for what would hold it up: held requests, open lines and every WebSocket. The open requests have five seconds. Then their connections are cut and their contexts end. `Run` returns when no handler runs any more, so nothing you close after it is still in use. A handler that listens neither to its context nor to `Drain` holds `Run` up.
+- **An app that answers `/healthz` before its store is open** opens the ops port itself with `ListenOps` and leaves `Addrs.Ops` empty. Its `HostPolicy` asks `ports.OpsHosts` once the ports are there. Or it opens all ports, serves a page that says why, and opens them again when the store is there.
 
 ### When a person changes the settings
 
-Ask `ports.Check(ctx, r, &settings)` with the request of the person who saves, before you store anything. Refuse the save when an entry is wrong (`Hosts`, `OpsHosts`, `Proxies.Positions`) or the certificate from outside cannot be used (`Files`, whose `Reason` is in the [table below](#a-certificate-from-outside)). Refuse it too when the person would shut themselves out:
+Ask `ports.Check(ctx, r, &settings)` with the request of the person who saves, before you store anything. Refuse the save when an entry is wrong (`Hosts`, `OpsHosts`, `Proxies.Positions`) or the person names a certificate from outside that cannot be used (`Files`, whose `Reason` is in the [table below](#a-certificate-from-outside)). Refuse it too when the person would shut themselves out:
 
 - `LosesName`: they came by a name that is no longer in the list.
 - `LosesProxy`: they came through a proxy that would no longer be trusted.
