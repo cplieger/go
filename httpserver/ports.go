@@ -300,7 +300,8 @@ func (p *Ports) Run(ctx context.Context, s *Site) error {
 	defer cut()
 	drain := sync.OnceFunc(func() {
 		if s.Drain != nil {
-			within, cancel := context.WithTimeout(requests, p.grace)
+			// Its own time: with no connection open the server has stopped at once.
+			within, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.grace)
 			defer cancel()
 			s.Drain(within)
 		}
@@ -318,10 +319,10 @@ func (p *Ports) Run(ctx context.Context, s *Site) error {
 	for _, one := range served {
 		_ = one.Server.Close() // the connection of a request that outlived the stop
 	}
+	drain() // waits for the one that runs, since it says goodbye to what cut ends
 	// A WebSocket's request has no connection that Close knows, and one whose body nobody
 	// reads does not see its connection go.
 	cut()
-	drain()
 	p.handlers.end()
 	return errors.Join(err, p.release())
 }

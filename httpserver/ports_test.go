@@ -236,20 +236,68 @@ func TestPorts_theStop(t *testing.T) {
 	}
 }
 
-// Run waits for Drain, also when no request is open and one port is broken.
+// Run waits for Drain, which keeps its time when no connection is open and the server
+// stops at once.
 func TestPorts_theStopWaitsForDrain(t *testing.T) {
 	c := portsOf(t)
 	over := false
 	c.Drain = func(ctx context.Context) {
-		if at, ok := ctx.Deadline(); !ok || time.Until(at) > 5*time.Second {
+		if at, ok := ctx.Deadline(); !ok || time.Until(at) < 4*time.Second || time.Until(at) > 5*time.Second {
 			t.Errorf("Drain has until %v", at)
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Errorf("Drain lost its time: %v", ctx.Err())
+		case <-time.After(200 * time.Millisecond):
+		}
 		over = true
 	}
 	_, _, stop := openPorts(t, c)
 	if err := stop(); err != nil || !over {
 		t.Errorf("Run = %v before the end of Drain", err)
+	}
+}
+
+// Drain says goodbye to a WebSocket while its request still lives, and the request ends
+// after it. The server knows nothing of such a connection any more.
+func TestPorts_aWebSocketLivesUntilDrainIsOver(t *testing.T) {
+	c := portsOf(t)
+	begun, ended := make(chan struct{}), make(chan struct{})
+	c.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("Hijack: %v", err)
+			return
+		}
+		defer conn.Close()
+		close(begun)
+		<-r.Context().Done()
+		close(ended)
+	})
+	c.Drain = func(context.Context) {
+		select {
+		case <-ended:
+			t.Error("the request ended before Drain could say goodbye")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	_, app, stop := openPorts(t, c)
+	conn, err := tls.Dial("tcp", c.Addrs.HTTPS, &tls.Config{RootCAs: app.pool, ServerName: "localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-begun
+	if err := stop(); err != nil {
+		t.Errorf("Run = %v", err)
+	}
+	select {
+	case <-ended:
+	default:
+		t.Error("Run returned under the WebSocket's handler")
 	}
 }
 
