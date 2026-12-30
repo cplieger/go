@@ -23,10 +23,6 @@ const (
 
 // Adapter answers the calls, for the Adapters of a table.
 func (n *Needs) Adapter() *httpwire.Adapter {
-	// A key may do whatever its person can, but not this: an agent that reads the list would
-	// take the "new" away from the person.
-	see := n.c.Read
-	see.Class, see.PersonOnly = httpwire.Session, true
 	a := &httpwire.Adapter{
 		Name: adapterName, Areas: []httpwire.Area{{Name: area, Description: "What waits for a person: what is wrong, and what somebody has to decide."}},
 		Endpoints: []httpwire.Endpoint{
@@ -34,7 +30,7 @@ func (n *Needs) Adapter() *httpwire.Adapter {
 				Name: area + ".mute", Method: http.MethodPost, Path: "/needs/mute", Access: n.c.Mute, Adapter: adapterName, MaxBody: maxBody,
 				Request: reflect.TypeFor[muteRequest](), Response: reflect.TypeFor[Muted](), Codes: []errcode.Code{httpwire.CodeInvalidBody},
 				Summary:     "Mute what waits",
-				Description: "Takes entries out of the list, for everybody, until something new happens there or until a time. Send the mark as the list had it: where something new has happened by now, nothing is muted, and the answer names the entry. A mute changes no metric and no alert.",
+				Description: "Takes entries out of the list, for everybody, until something new happens there or until a time. Send each with the mark that the list had. Each entry is judged by itself: refused names those that were not muted, because they are gone or something new has happened there, and the others are muted. A mute changes no metric and no alert.",
 			},
 			{
 				Name: area + ".unmute", Method: http.MethodPost, Path: "/needs/unmute", Access: n.c.Mute, Adapter: adapterName, MaxBody: maxBody,
@@ -42,7 +38,7 @@ func (n *Needs) Adapter() *httpwire.Adapter {
 				Summary: "End a mute", Description: "Puts entries back into the list, for everybody. One that nobody has muted stays as it is.",
 			},
 			{
-				Name: area + ".seen", Method: http.MethodPost, Path: "/needs/seen", Access: see, Adapter: adapterName,
+				Name: area + ".seen", Method: http.MethodPost, Path: "/needs/seen", Access: n.c.See, Adapter: adapterName,
 				Request: reflect.TypeFor[seenRequest](),
 				Summary: "Say that you have seen the list", Description: "Keeps when you have last seen what waits: only what comes up later is new for you then. The time never goes back, and one that has not come yet counts as now. A key cannot do this, so that an agent does not take the new away from a person.",
 			},
@@ -90,7 +86,7 @@ func (n *Needs) list(ctx context.Context, c httpwire.Call[none, query, none, non
 	}
 	all := make([]Entry, len(found))
 	for i := range found {
-		all[i] = ofCondition(&found[i])
+		all[i] = OfCondition(&found[i])
 	}
 	person, _ := n.c.Caller(ctx)
 	told, err := n.Judge(ctx, person, all)

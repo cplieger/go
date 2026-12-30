@@ -50,12 +50,16 @@ type Entry struct {
 	Level Level
 }
 
-// ofCondition makes an entry of a condition. It has no other mark than when it began.
-func ofCondition(c *health.Condition) Entry {
-	e := Entry{Since: c.Since, Up: c.Since, Code: c.Code, ID: c.ID, Mark: strconv.FormatInt(c.Since.Unix(), 10), Level: Stale}
+// OfCondition makes an entry of a condition, for an app with a list of its own that has them
+// in it. It is another one when it begins anew, and when a warning becomes a problem.
+func OfCondition(c *health.Condition) Entry {
+	e := Entry{Since: c.Since, Code: c.Code, ID: c.ID, Level: Stale}
 	if c.Level == health.LevelProblem {
 		e.Level = Broken
 	}
+	e.Mark = string(e.Level) + " " + strconv.FormatInt(c.Since.Unix(), 10)
+	// It has whole seconds, and may have come up at the end of this one.
+	e.Up = c.Since.Truncate(time.Second).Add(time.Second - time.Millisecond)
 	return e
 }
 
@@ -80,22 +84,29 @@ type Config struct {
 	// Changes is the name of the list that a page shows, for the live lists. It is
 	// optional.
 	Changes string
-	// Read says who may see the list, and Mute who may mute for everybody.
-	Read, Mute httpwire.Access
+	// Read says who may see the list, and Mute who may mute for everybody. See is for a person
+	// who has seen it: a Session with PersonOnly, since an agent with a key would take the
+	// "new" away from its person.
+	Read, Mute, See httpwire.Access
 }
 
 // Needs is what people did with what waits.
 type Needs struct {
 	tell    map[int]func(kind string, persons ...string)
+	timer   *time.Timer
+	ends    time.Time // when timer tells the open pages that a mute is over
 	c       Config
 	telling int
-	mu      sync.Mutex
+	mu      sync.Mutex // but for c
 }
 
 // New refuses a Config that cannot work.
 func New(c Config) (*Needs, error) { //nolint:gocritic // once, at the start
 	if c.Open == nil || c.File == "" || c.Conditions == nil || c.Caller == nil {
 		return nil, errors.New("needsapi: Config needs Open, File, Conditions and Caller")
+	}
+	if c.See.Class != httpwire.Session || !c.See.PersonOnly {
+		return nil, errors.New("needsapi: See is a Session with PersonOnly, or a key could say what its person has seen")
 	}
 	return &Needs{c: c, tell: map[int]func(string, ...string){}}, nil
 }
@@ -108,9 +119,8 @@ type mute struct {
 	mark, by        string
 }
 
-func (m *mute) holds(e *Entry, now time.Time) bool {
-	return m.mark == e.Mark && (m.until.IsZero() || now.Before(m.until))
-}
+// over reports a mute whose time has come.
+func (m *mute) over(now time.Time) bool { return !m.until.IsZero() && !now.Before(m.until) }
 
 func mutes(ctx context.Context, tx *sqlitestore.Tx) ([]mute, error) {
 	return sqlitestore.All(ctx, tx, func(r *sql.Rows) (m mute, err error) {
@@ -128,7 +138,7 @@ func (n *Needs) Judge(ctx context.Context, person string, all []Entry) ([]Need, 
 	if err != nil {
 		return nil, err
 	}
-	muted, seen := map[key]mute{}, int64(0)
+	muted, last := map[key]mute{}, int64(0)
 	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		rows, e := mutes(ctx, tx)
 		for _, m := range rows {
@@ -137,19 +147,33 @@ func (n *Needs) Judge(ctx context.Context, person string, all []Entry) ([]Need, 
 		if e != nil {
 			return e
 		}
-		return tx.QueryRowContext(ctx, "select coalesce(max(seen_at), 0) from needs_seen where person = ?", person).Scan(&seen)
+		return tx.QueryRowContext(ctx, "select coalesce(max(seen_at), 0) from needs_seen where person = ?", person).Scan(&last)
 	})
 	if err != nil {
 		return nil, err
 	}
 	now, out := time.Now(), make([]Need, len(all))
+	last = min(last, now.UnixMilli()) // the clock can have been ahead
+	var back []key
 	for i := range all {
 		e := &all[i]
-		out[i] = Need{Since: when(e.Since), Code: Code(e.Code), ID: ID(e.ID), Mark: Mark(e.Mark), Level: e.Level, New: e.Up.UnixMilli() > seen}
-		if m, is := muted[key{e.Code, e.ID}]; is && m.holds(e, now) {
-			out[i].MutedAt, out[i].MutedUntil, out[i].MutedBy = &m.at, when(m.until), m.by
+		up, x := e.Up, &out[i]
+		*x = Need{Since: when(e.Since), Code: Code(e.Code), ID: ID(e.ID), Mark: Mark(e.Mark), Level: e.Level}
+		m, is := muted[key{e.Code, e.ID}]
+		switch {
+		case !is || m.mark != e.Mark:
+		case m.over(now): // whoever has looked meanwhile has not seen it
+			up = later(up, m.until)
+		default:
+			x.MutedAt, x.MutedUntil, x.MutedBy = &m.at, when(m.until), m.by
+			n.tellAt(m.until)
 		}
+		if is && !m.gone.IsZero() {
+			back = append(back, m.key)
+		}
+		x.New = !up.IsZero() && up.UnixMilli() >= last
 	}
+	_ = n.areBack(ctx, back) // where the disk takes nothing, the next reading does it
 	return out, nil
 }
 
@@ -197,8 +221,10 @@ func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, by str
 				refused = append(refused, Which{Code: w.Code, ID: w.ID})
 				continue
 			}
+			// The same mute sent once more changes nothing.
 			_, e := tx.ExecContext(ctx, `insert into needs_mutes(code, id, mark, muted_at, muted_by, until_at) values(?, ?, ?, ?, ?, ?)
-				on conflict do update set mark = excluded.mark, muted_at = excluded.muted_at, muted_by = excluded.muted_by, until_at = excluded.until_at, gone_at = null`,
+				on conflict do update set mark = excluded.mark, muted_at = excluded.muted_at, muted_by = excluded.muted_by, until_at = excluded.until_at
+				where mark <> excluded.mark or until_at is not excluded.until_at`,
 				w.Code, w.ID, w.Mark, now.UnixMilli(), by, sql.NullInt64{Int64: until.UnixMilli(), Valid: !until.IsZero()})
 			if e != nil {
 				return e
@@ -222,13 +248,14 @@ func (n *Needs) waits(ctx context.Context, tx *sqlitestore.Tx, found []health.Co
 		}
 	}
 	for i := range found {
-		there[key{found[i].Code, found[i].ID}] = ofCondition(&found[i])
+		there[key{found[i].Code, found[i].ID}] = OfCondition(&found[i])
 	}
 	return nil
 }
 
 // settle removes the mutes that hold for nothing any more. It runs when somebody mutes, so
-// the table grows by nothing else and no job is needed.
+// the table grows by nothing else and no job is needed. One whose time is over stays with its
+// entry: it says that this one is new to whoever has looked meanwhile.
 func settle(ctx context.Context, tx *sqlitestore.Tx, there map[key]Entry, now time.Time) error {
 	all, err := mutes(ctx, tx)
 	if err != nil {
@@ -237,7 +264,7 @@ func settle(ctx context.Context, tx *sqlitestore.Tx, there map[key]Entry, now ti
 	for i := range all {
 		m := &all[i]
 		switch e, is := there[m.key]; {
-		case is && !m.holds(&e, now), !is && !m.gone.IsZero() && now.Sub(m.gone) > muteLife:
+		case is && m.mark != e.Mark, !is && !m.gone.IsZero() && now.Sub(m.gone) > muteLife:
 			err = Forget(ctx, tx, m.key.code, m.key.id)
 		case is != m.gone.IsZero():
 			_, err = tx.ExecContext(ctx, "update needs_mutes set gone_at = iif(gone_at is null, ?, null) where code = ? and id = ?", now.UnixMilli(), m.key.code, m.key.id)
@@ -260,17 +287,34 @@ func (n *Needs) unmute(ctx context.Context, which []Which) error {
 	})
 }
 
-// seen keeps that a person saw at at what waited. The time never goes back, and one that
-// has not come yet is now.
+// areBack writes down that entries which were gone are there again, or a short absence weeks
+// later would count from the first one.
+func (n *Needs) areBack(ctx context.Context, all []key) error {
+	if len(all) == 0 {
+		return nil
+	}
+	return n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		for _, k := range all {
+			if _, err := tx.ExecContext(ctx, "update needs_mutes set gone_at = null where code = ? and id = ?", k.code, k.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// seen keeps that a person saw at at what waited. The time never goes back, but for one from
+// a clock that was ahead, and one that has not come yet is now.
 func (n *Needs) seen(ctx context.Context, person string, at time.Time) error {
 	if person == "" {
 		return errors.New("needsapi: the app does not say who makes this call")
 	}
-	if now := time.Now(); at.After(now) {
+	now := time.Now()
+	if at.After(now) {
 		at = now
 	}
 	return n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, "insert into needs_seen(person, seen_at) values(?1, ?2) on conflict do update set seen_at = max(seen_at, ?2)", person, at.UnixMilli())
+		_, err := tx.ExecContext(ctx, "insert into needs_seen(person, seen_at) values(?1, ?2) on conflict do update set seen_at = iif(seen_at > ?3, ?2, max(seen_at, ?2))", person, at.UnixMilli(), now.UnixMilli())
 		return err
 	})
 }
@@ -295,6 +339,32 @@ func (n *Needs) moved(persons ...string) {
 	for _, f := range all {
 		f(n.c.Changes, persons...)
 	}
+}
+
+// tellAt sees to it that the open pages read the list again when a mute is over.
+func (n *Needs) tellAt(until time.Time) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if until.IsZero() || !n.ends.IsZero() && !until.Before(n.ends) {
+		return
+	}
+	if n.timer != nil {
+		n.timer.Stop()
+	}
+	n.ends = until
+	n.timer = time.AfterFunc(time.Until(until), func() {
+		n.mu.Lock()
+		n.ends = time.Time{} // whoever reads now names the next one
+		n.mu.Unlock()
+		n.moved()
+	})
+}
+
+func later(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return b
+	}
+	return a
 }
 
 func timeOf(ms sql.NullInt64) (t time.Time) {

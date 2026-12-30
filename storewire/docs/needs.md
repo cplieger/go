@@ -23,8 +23,13 @@ needs, err := needsapi.New(needsapi.Config{
     Changes:    "needs",    // the list for the live lists
     Read:       mayRead,
     Mute:       mayOperate,
+    See:        person,     // a Session with PersonOnly
 })
 ```
+
+`Caller` answers the person as your guard names them for the live lists. An app that knows only one person answers the same one each time. Otherwise everything stays new for ever.
+
+Each condition needs a `Since`: the moment your app found it. Keep it over a restart, since it says whether a condition is still the same.
 
 Then put `needs.Adapter()` into your table, and call `needs.Changed()` when a condition begins or ends, so that open pages read the list again. An app that has only conditions is done.
 
@@ -33,7 +38,7 @@ Then put `needs.Adapter()` into your table, and call `needs.Changed()` when a co
 | `GET /needs` | Lists what waits: `broken` first, then `decide`, then `stale`, the oldest first in each. |
 | `POST /needs/mute` | Takes up to 500 entries out of the list for everybody. |
 | `POST /needs/unmute` | Puts them back. |
-| `POST /needs/seen` | Keeps when a person has last seen the list. An API key cannot call it, so that an agent does not take the "new" away from a person. |
+| `POST /needs/seen` | Keeps when a person has last seen the list. An API key cannot call it, so that an agent does not take the "new" away from its person. |
 
 A condition that is a problem is `broken`, and one that is a warning is `stale`. Each row has the condition's `facts`, and your page has the words for each `code`.
 
@@ -41,8 +46,8 @@ For the number in a menu, read the list with `limit=1&counts=true`. `counts` has
 
 ## When a mute ends
 
-- When something new happens. Each entry has a `mark`, such as the newest commit of a pull request, and a mute holds as long as the mark is the same. The mark of a condition is its `since`, so keep that over a restart of your app.
-- At the time in `until`, when the person has given one.
+- When something new happens. Each entry has a `mark`, such as the newest commit of a pull request, and a mute holds as long as the mark is the same. A condition has another mark when it begins anew, and when a warning becomes a problem.
+- At the time in `until`, when the person has given one. Open pages then read the list again, and the entry is new to everybody who has looked meanwhile.
 - Some time after the entry has gone, 30 days at the least. An entry that is away for a day, as when a site does not answer, comes back muted.
 
 `POST /needs/mute` takes each entry with the `mark` that the person saw. When the entry is gone or has another mark by then, it stays unmuted and `refused` names it.
@@ -51,31 +56,71 @@ A mute changes nothing but this list. Your metrics and alerts go on as before.
 
 ## What is new
 
-An entry is new to a person when it came up after they have last seen the list. Send the `at` of the list's answer to `POST /needs/seen` when the page opens, and not the time of the browser. What comes up in between is then new the next time.
+An entry is new to a person when it came up after they have last seen the list. Send the `at` of the list's answer to `POST /needs/seen`, and not the time of the browser. What comes up in between is then new the next time.
+
+Call it once each time somebody opens the whole list. Do not call it for a count, a filter or a second page. The page keeps the marks of its first answer until it is closed, because the call makes the person's own windows read the list again, and nothing is new there any more.
 
 ## A list of your own
 
 Some apps have hundreds of entries with a title, an author and filters of their own. Give `Entries` for that, and serve `GET /needs` yourself:
 
 ```go
-Entries: func(ctx context.Context, tx *sqlitestore.Tx) ([]needsapi.Entry, error) { return app.reviews(ctx, tx) },
+needs, err := needsapi.New(needsapi.Config{
+    Entries: func(ctx context.Context, tx *sqlitestore.Tx) ([]needsapi.Entry, error) { return app.reviews(ctx, tx) },
+    /* the others as above */
+})
 ```
 
-Ask `Judge` in your handler what is muted and new, and embed its answer in your rows. A page then reads every app in the same way:
+`Entries` runs in the save of a mute, so read your file through `tx`. It also answers what your settings leave out of the list. Otherwise the mutes of those end some time.
+
+Your row embeds `needsapi.Need`, so a page reads every app in the same way:
 
 ```go
 type Review struct {
     needsapi.Need
     Title string `json:"title"`
 }
+
+type Reviews struct {
+    At time.Time `json:"at"`
+    httpwire.List[Review]
+}
 ```
 
-`Entries` runs in the save of a mute, so read your file through `tx`. It also answers what your settings leave out of the list. Otherwise the mutes of those end some time.
+`needs.Adapter()` leaves `needs.list` out then. Put your own beside it in the table, personal and with the same `Changes`:
 
-When your app learns that something has ended for certain, call `Forget` in the save that writes this down. When the same comes up once more, it is news, even if its mark is the same:
+```go
+adapter := needs.Adapter()
+table := httpwire.Table{
+    Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: []string{"needs.mute", "needs.unmute", "needs.seen"}}},
+    Endpoints: []httpwire.Endpoint{{
+        Name: "needs.list", Method: http.MethodGet, Path: "/needs", Access: mayRead,
+        List: true, Personal: true, Changes: []string{"needs"},
+        Query: reflect.TypeFor[query](), Response: reflect.TypeFor[Reviews](),
+        Owners: []*httpwire.Owner{storewire.Owner()}, /* ... */
+    }},
+}
+```
+
+In its handler, take the time first, then work out what waits, and ask `Judge` what is muted and new. The conditions of your app belong into the list too, and `OfCondition` makes entries of them:
+
+```go
+at := time.Now()
+entries := app.waiting(ctx)
+for i := range conditions {
+    entries = append(entries, needsapi.OfCondition(&conditions[i]))
+}
+judged, err := needs.Judge(ctx, person, entries) // in the order of entries
+```
+
+`needsapi.Compare` puts them into the order of the list.
+
+When your app learns that something has ended for certain, call `Forget` in the save that writes this down:
 
 ```go
 err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
     return errors.Join(removeReview(ctx, tx, id), needsapi.Forget(ctx, tx, "review_requested", id))
 })
 ```
+
+When the same comes up once more, it is news. Give it another mark then, such as the moment it came up. A page that is still open could mute it with the old one.

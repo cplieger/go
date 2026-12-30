@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -34,7 +35,17 @@ type app struct {
 	api    *httpwire.API
 	needs  *needsapi.Needs
 	person string
-	heard  []string
+	mu     sync.Mutex // a mute that is over tells from a timer
+	told   []string
+}
+
+// heard is what the open pages were told since the last time.
+func (a *app) heard() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	all := a.told
+	a.told = nil
+	return all
 }
 
 func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) httpwire.Admission {
@@ -42,7 +53,7 @@ func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) h
 		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:"+a.person, hint, nil), "session")
 	}
 	p := httpwire.KeyPrincipal("k:1", nil)
-	if access.PersonOnly {
+	if access.Scope != "read" { // what this key may do
 		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
 	}
 	return httpwire.Admitted(r.Context(), p, "key")
@@ -71,6 +82,7 @@ func newApp(t *testing.T, edit ...func(*needsapi.Config)) *app {
 		Conditions: func(context.Context) ([]health.Condition, error) { return a.wrong, nil },
 		Caller:     func(context.Context) (person, name string) { return a.person, strings.ToUpper(a.person) },
 		Read:       httpwire.Access{Class: httpwire.Scoped, Schemes: both, Scope: "read"}, Mute: httpwire.Access{Class: httpwire.Scoped, Schemes: both, Scope: "mute"},
+		See: httpwire.Access{Class: httpwire.Session, Schemes: both[:1], PersonOnly: true},
 	}
 	for _, e := range edit {
 		e(&c)
@@ -92,7 +104,9 @@ func newApp(t *testing.T, edit ...func(*needsapi.Config)) *app {
 		lists = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
 		adapter.Watch = func(moved func(string, ...string)) func() {
 			return watch(func(kind string, persons ...string) {
-				a.heard = append(a.heard, strings.Join(append([]string{kind}, persons...), " "))
+				a.mu.Lock()
+				a.told = append(a.told, strings.Join(append([]string{kind}, persons...), " "))
+				a.mu.Unlock()
 				moved(kind, persons...)
 			})
 		}
@@ -161,7 +175,7 @@ func (a *app) names(t *testing.T, query string) string {
 	return strings.Join(all, " ")
 }
 
-func (a *app) mute(t *testing.T, until *time.Time, rows ...needsapi.Row) (refused int) {
+func (a *app) mute(t *testing.T, until *time.Time, rows ...needsapi.Row) (refused []needsapi.Which) {
 	t.Helper()
 	var all []needsapi.Marked
 	for _, r := range rows {
@@ -175,7 +189,7 @@ func (a *app) mute(t *testing.T, until *time.Time, rows ...needsapi.Row) (refuse
 	if err := json.Unmarshal([]byte(a.call(t, http.StatusOK, http.MethodPost, "needs/mute", body)), &m); err != nil || m.Refused == nil {
 		t.Fatalf("needs.mute = %+v, %v", m, err)
 	}
-	return len(m.Refused)
+	return m.Refused
 }
 
 var monday = time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
@@ -222,8 +236,8 @@ func TestMute_untilSomethingNew(t *testing.T) {
 	a := newApp(t)
 	a.wrong = []health.Condition{condition("key_refused", "sonarr", health.LevelProblem, monday), condition("disk_low", "", health.LevelWarning, monday)}
 	seen := a.list(t, "").Items
-	if n := a.mute(t, nil, seen...); n != 0 || a.names(t, "") != "" {
-		t.Fatalf("%d refused, still there: %s", n, a.names(t, ""))
+	if n := a.mute(t, nil, seen...); len(n) != 0 || a.names(t, "") != "" {
+		t.Fatalf("%v refused, still there: %s", n, a.names(t, ""))
 	}
 	a.person = "bob"
 	muted := a.list(t, "?muted=true").Items
@@ -235,18 +249,31 @@ func TestMute_untilSomethingNew(t *testing.T) {
 		t.Errorf("when it is refused anew: %s", got)
 	}
 	// Bob has not seen that it is another one.
-	if n := a.mute(t, nil, seen[0], needsapi.Row{Code: "gone", Mark: "1"}); n != 2 || a.names(t, "") != "key_refused/sonarr" {
-		t.Errorf("%d refused of an old mark and one that is gone, want 2", n)
+	want := []needsapi.Which{{Code: "key_refused", ID: "sonarr"}, {Code: "gone"}}
+	if n := a.mute(t, nil, seen[0], needsapi.Row{Code: "gone", Mark: "1"}); !slices.Equal(n, want) || a.names(t, "") != "key_refused/sonarr" {
+		t.Errorf("refused = %v, want the one with an old mark and the one that is gone", n)
 	}
+	// Bob sends what Ada has muted already.
+	a.wrong[1].Level = health.LevelWarning
+	a.mute(t, nil, muted[1])
+	if again := a.list(t, "?muted=true").Items; len(again) != 1 || again[0].MutedBy != "ADA" {
+		t.Errorf("after the same mute once more: %+v, want it muted by ADA", again)
+	}
+	a.wrong[1].Level = health.LevelProblem
+	if got := a.names(t, ""); got != "disk_low key_refused/sonarr" {
+		t.Errorf("when the warning has become a problem: %s", got)
+	}
+	a.wrong[1].Level = health.LevelWarning
 	a.call(t, http.StatusNoContent, http.MethodPost, "needs/unmute", map[string]any{"needs": []needsapi.Which{{Code: "disk_low"}, {Code: "never_muted"}}})
 	if got := a.names(t, ""); got != "key_refused/sonarr disk_low" {
 		t.Errorf("after the end of the mute: %s", got)
 	}
-	if want := []string{"needs", "needs"}; !slices.Equal(a.heard, want) {
-		t.Errorf("the open pages heard %q, want %q: a refused mute changes nothing", a.heard, want)
+	if got, want := a.heard(), []string{"needs", "needs", "needs"}; !slices.Equal(got, want) {
+		t.Errorf("the open pages heard %q, want %q: a refused mute changes nothing", got, want)
 	}
-	if a.needs.Changed(); len(a.heard) != 3 {
-		t.Errorf("the open pages heard %q after Changed()", a.heard)
+	a.needs.Changed()
+	if got := a.heard(); len(got) != 1 {
+		t.Errorf("the open pages heard %q after Changed()", got)
 	}
 }
 
@@ -259,9 +286,17 @@ func TestMute_untilATime(t *testing.T) {
 		if m := a.list(t, "?muted=true").Items; len(m) != 1 || !m[0].MutedUntil.Equal(friday) {
 			t.Errorf("muted = %+v, want until %v", m, friday)
 		}
-		time.Sleep(72 * time.Hour)
-		if got := a.names(t, ""); got != "disk_low" {
-			t.Errorf("on Friday: %q", got)
+		time.Sleep(time.Hour)
+		a.person = "bob" // looks, and cannot see it
+		a.call(t, http.StatusNoContent, http.MethodPost, "needs/seen", map[string]any{"at": a.list(t, "").At})
+		a.heard()
+		time.Sleep(71 * time.Hour)
+		synctest.Wait()
+		if got, want := a.heard(), []string{"needs"}; !slices.Equal(got, want) {
+			t.Errorf("on Friday the open pages heard %q, want %q", got, want)
+		}
+		if got := a.names(t, "?new=true"); got != "disk_low" {
+			t.Errorf("on Friday: %q, want it, and new for Bob", got)
 		}
 		row := a.list(t, "").Items[0]
 		body := map[string]any{"until": friday, "needs": []needsapi.Marked{{Code: row.Code, Mark: row.Mark}}}
@@ -286,12 +321,12 @@ func TestMute_ofAnEntryThatIsAway(t *testing.T) {
 			away time.Duration
 			want string
 		}{{24 * time.Hour, ""}, {29 * 24 * time.Hour, ""}, {31 * 24 * time.Hour, "disk_low"}} {
-			time.Sleep(60 * 24 * time.Hour) // it is there, and nobody mutes anything
-			for j, wait := range []time.Duration{0, 0, tt.away} {
+			// It is there, and nobody mutes anything.
+			a.wrong = []health.Condition{waits}
+			a.names(t, "")
+			time.Sleep(60 * 24 * time.Hour)
+			for j, wait := range []time.Duration{0, tt.away} {
 				a.wrong = []health.Condition{other(10*i + j)}
-				if j == 0 {
-					a.wrong = append(a.wrong, waits)
-				}
 				time.Sleep(wait)
 				a.mute(t, nil, a.list(t, "?code=other").Items...) // whoever mutes clears away
 			}
@@ -319,8 +354,8 @@ func TestSeen(t *testing.T) {
 		if got := a.names(t, "?new=true"); got != "key_refused" {
 			t.Errorf("new for Ada = %q, want what came up while she read", got)
 		}
-		if want := []string{"needs ada"}; !slices.Equal(a.heard, want) {
-			t.Errorf("the open pages heard %q, want %q", a.heard, want)
+		if got, want := a.heard(), []string{"needs ada"}; !slices.Equal(got, want) {
+			t.Errorf("the open pages heard %q, want %q", got, want)
 		}
 		a.call(t, http.StatusNoContent, http.MethodPost, "needs/seen", map[string]any{"at": time.Now().Add(time.Hour)})
 		a.call(t, http.StatusNoContent, http.MethodPost, "needs/seen", map[string]any{"at": l.At})
@@ -339,6 +374,34 @@ func TestSeen(t *testing.T) {
 	})
 }
 
+func TestSeen_aClockThatWasAhead(t *testing.T) {
+	a := newApp(t)
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "insert into needs_seen values('ada', ?)", time.Now().AddDate(1, 0, 0).UnixMilli())
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.call(t, http.StatusNoContent, http.MethodPost, "needs/seen", map[string]any{"at": a.list(t, "").At})
+	time.Sleep(2 * time.Millisecond)
+	a.wrong = []health.Condition{condition("disk_low", "", health.LevelWarning, time.Now())}
+	if got := a.names(t, "?new=true"); got != "disk_low" {
+		t.Errorf("new = %q, want what has come up", got)
+	}
+}
+
+func TestMute_anotherRight(t *testing.T) {
+	a := newApp(t)
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	for _, call := range []string{"needs/mute", "needs/unmute"} {
+		a.call(t, http.StatusForbidden, http.MethodPost, call, map[string]any{"needs": []needsapi.Marked{{Code: "disk_low"}}}, key...)
+	}
+}
+
 func TestSeen_noKey(t *testing.T) {
 	a := newApp(t)
 	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
@@ -354,9 +417,16 @@ func TestJudge_aListOfItsOwn(t *testing.T) {
 		{Code: "review_requested", ID: "acme/app#17", Level: needsapi.Decide, Up: monday},
 		{Code: "review_requested", ID: "acme/app#18", Level: needsapi.Decide, Up: monday, Mark: "c1"},
 	}
-	a := newApp(t, func(c *needsapi.Config) {
+	var a *app
+	a = newApp(t, func(c *needsapi.Config) {
 		c.Changes = ""
-		c.Entries = func(context.Context, *sqlitestore.Tx) ([]needsapi.Entry, error) { return entries, nil }
+		c.Entries = func(ctx context.Context, tx *sqlitestore.Tx) ([]needsapi.Entry, error) {
+			db, err := a.set.DB("app")
+			if err == nil && !errors.Is(db.Save(ctx, func(context.Context, *sqlitestore.Tx) error { return nil }), sqlitestore.ErrNested) || tx == nil {
+				t.Error("Entries does not run in the save of the mute")
+			}
+			return entries, err
+		}
 	})
 	for _, ep := range a.needs.Adapter().Endpoints {
 		if ep.Name == "needs.list" {
@@ -378,8 +448,13 @@ func TestJudge_aListOfItsOwn(t *testing.T) {
 		e := &entries[i]
 		return needsapi.Row{Code: needsapi.Code(e.Code), ID: needsapi.ID(e.ID), Mark: needsapi.Mark(e.Mark)}
 	}
-	if n := a.mute(t, nil, row(0), row(1)); n != 0 {
-		t.Errorf("%d refused", n)
+	if n := a.mute(t, nil, row(0), row(1)); len(n) != 0 {
+		t.Errorf("%v refused", n)
+	}
+	a.wrong = []health.Condition{condition("disk_low", "", health.LevelProblem, monday)}
+	e := needsapi.OfCondition(&a.wrong[0])
+	if n := a.mute(t, nil, needsapi.Row{Code: needsapi.Code(e.Code), ID: needsapi.ID(e.ID), Mark: needsapi.Mark(e.Mark)}); len(n) != 0 {
+		t.Errorf("%v refused of a condition in the app's own list", n)
 	}
 	entries[1].Mark = "c2"
 	if got, want := judge(), []string{"acme/app#17 muted=true new=true", "acme/app#18 muted=false new=true"}; !slices.Equal(got, want) {
@@ -406,5 +481,12 @@ func TestJudge_aListOfItsOwn(t *testing.T) {
 func TestNew_refuses(t *testing.T) {
 	if _, err := needsapi.New(needsapi.Config{}); err == nil {
 		t.Error("New() takes a Config with nothing in it")
+	}
+	c := needsapi.Config{
+		File: "app", Open: func() *sqlitestore.Set { return nil }, Caller: func(context.Context) (person, name string) { return "", "" },
+		Conditions: func(context.Context) ([]health.Condition, error) { return nil, nil }, See: httpwire.Access{Class: httpwire.Session},
+	}
+	if _, err := needsapi.New(c); err == nil {
+		t.Error("New() lets a key say what its person has seen")
 	}
 }
