@@ -133,6 +133,19 @@ func TestAnUnchangedReadIsServedFromTheHeldAnswer(t *testing.T) {
 	}
 }
 
+func TestClearForgetsTheHeldAnswer(t *testing.T) {
+	s, url := newCacheServer(t, `{"n":1}`)
+	tr := newCacheTransport(t, nil, httpcache.Config{})
+	cacheGet(t, tr, http.MethodGet, url, nil)
+	tr.Clear()
+	if got := tr.State(); got.Bytes != 0 || got.Misses != 1 {
+		t.Errorf("State = %+v after Clear, want nothing held and the count kept", got)
+	}
+	if _, _, body := cacheGet(t, tr, http.MethodGet, url, nil); body != `{"n":1}` || s.lastValidator() != "" {
+		t.Errorf("the next read = %q with If-None-Match %q, want the server's body, asked for anew", body, s.lastValidator())
+	}
+}
+
 // A body can be sent once, so a GET that has one goes out once, whatever the
 // answer.
 func TestAGetWithABodyIsSentOnce(t *testing.T) {

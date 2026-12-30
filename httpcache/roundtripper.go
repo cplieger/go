@@ -171,6 +171,10 @@ func served(notModified *http.Response, header http.Header, body []byte) *http.R
 // State is what the cache has done since it was built, and what it holds now.
 func (t *RoundTripper) State() State { return t.cache.State() }
 
+// Clear empties the cache, as [Cache.Clear] does: for a key that was changed, or
+// when a person asks for everything anew.
+func (t *RoundTripper) Clear() { t.cache.Clear() }
+
 // CloseIdleConnections closes next's idle connections where next can, so
 // [http.Client.CloseIdleConnections] reaches them.
 func (t *RoundTripper) CloseIdleConnections() { closeIdle(t.next) }

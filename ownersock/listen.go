@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -18,14 +19,22 @@ import (
 	"github.com/cplieger/go/core/slogx"
 )
 
-// errBadPath, errLiveServer and errLockReached are Listen's refusals that need
-// no detail; none names c.Path, which the caller passed.
+// Listen's refusals of a path. Ask with [errors.Is]; a refusal of the directory or
+// of the lock file matches filesafe's errors. None names the path, which the caller
+// passed.
 var (
-	errBadPath     = errors.New("ownersock: the socket path is not an absolute, clean file path")
-	errLiveServer  = errors.New("ownersock: a server is already listening on the socket path")
-	errLockReached = fmt.Errorf("the lock file grants another user access in a directory they can reach, so they could hold it and no start would succeed: %w",
-		filesafe.ErrNoCustody)
+	// ErrBadPath means a path that is not absolute and clean, or holds a zero byte.
+	ErrBadPath = errors.New("ownersock: the socket path is not an absolute, clean file path")
+	// ErrPathTooLong means a path over the 107 bytes a unix socket path holds.
+	ErrPathTooLong = errors.New("ownersock: the socket path is too long")
+	// ErrServerRunning means that another server listens on the socket.
+	ErrServerRunning = errors.New("ownersock: a server is already listening on the socket path")
+	// ErrNotSocket means that something else stands at the path. It is left there.
+	ErrNotSocket = errors.New("ownersock: the socket path holds something that is not a socket")
 )
+
+var errLockReached = fmt.Errorf("the lock file grants another user access in a directory they can reach, so they could hold it and no start would succeed: %w",
+	filesafe.ErrNoCustody)
 
 // errOverflowPeer refuses a peer whose uid is the kernel's overflow uid, the
 // number user_namespaces(7) gives every uid with no mapping in this user
@@ -67,7 +76,7 @@ type Config struct {
 
 // Test seams, read by each Listen, Dial or Client.
 var (
-	peerUID       = socketPeerUID
+	peerCred      = socketPeerCred
 	serverPeerUID = socketPeerUID
 	now           = time.Now
 	probeDial     = (&net.Dialer{}).DialContext
@@ -88,12 +97,12 @@ var (
 // on c.Path+".lock"; directory and lock refusals match filesafe's sentinels.
 func Listen(c Config) (net.Listener, error) {
 	path := c.Path
-	if err := checkPathLen(path); err != nil {
+	if err := checkPath(path); err != nil {
 		return nil, err
 	}
 	dir := filepath.Dir(path)
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || dir == path {
-		return nil, errBadPath
+		return nil, ErrBadPath
 	}
 	logger := c.Logger
 	if logger == nil {
@@ -128,14 +137,14 @@ func Listen(c Config) (net.Listener, error) {
 	warns := slogx.NewLimited(warnEvery, warnUIDs)
 	warns.Now = now
 	return &listener{
-		ul:      ul,
-		uid:     os.Geteuid(),
-		peerUID: peerUID,
-		log:     logger,
-		warns:   warns,
-		root:    root,
-		name:    name,
-		own:     own,
+		ul:       ul,
+		uid:      os.Geteuid(),
+		peerCred: peerCred,
+		log:      logger,
+		warns:    warns,
+		root:     root,
+		name:     name,
+		own:      own,
 	}, nil
 }
 
@@ -196,12 +205,16 @@ func lockSocket(root *os.Root, name string, dirReached bool) (*filesafe.Lease, e
 	return lease, nil
 }
 
-func checkPathLen(path string) error {
-	if len(path) <= maxPathLen {
+// checkPath refuses what the kernel would cut short: it reads a path up to a zero
+// byte or to its limit, and so another one than the caller named.
+func checkPath(path string) error {
+	switch {
+	case strings.ContainsRune(path, 0):
+		return ErrBadPath
+	case len(path) <= maxPathLen:
 		return nil
 	}
-	return fmt.Errorf("ownersock: the socket path is %d bytes, over the %d a unix socket path holds",
-		len(path), maxPathLen)
+	return fmt.Errorf("%w: it has %d bytes, and a unix socket path holds %d", ErrPathTooLong, len(path), maxPathLen)
 }
 
 // bind binds first, so nothing is removed while the path is free.
@@ -219,7 +232,7 @@ func bind(path string) (*net.UnixListener, error) {
 	}
 	ul, err = listenUnix(path)
 	if errors.Is(err, syscall.EADDRINUSE) {
-		return nil, errLiveServer
+		return nil, ErrServerRunning
 	}
 	return ul, err
 }
@@ -245,7 +258,7 @@ func removeDeadSocket(path string) error {
 		return newOpError("reading the socket path", err)
 	}
 	if fi.Mode().Type() != fs.ModeSocket {
-		return fmt.Errorf("ownersock: the socket path is a %s, not a socket; refusing to replace it", fileKind(fi.Mode()))
+		return fmt.Errorf("%w but a %s, which is not replaced", ErrNotSocket, fileKind(fi.Mode()))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
@@ -253,7 +266,9 @@ func removeDeadSocket(path string) error {
 	switch {
 	case err == nil:
 		_ = conn.Close()
-		return errLiveServer
+		return ErrServerRunning
+	case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.EPROTOTYPE): // its queue is full, or it serves another kind of socket
+		return ErrServerRunning
 	case errors.Is(err, syscall.ENOENT):
 		return nil
 	case !errors.Is(err, syscall.ECONNREFUSED):
@@ -373,15 +388,15 @@ func fileKind(m fs.FileMode) string {
 // listener holds the *net.UnixListener unexported so no caller reaches its
 // AcceptUnix, which would skip the peer check.
 type listener struct {
-	ul      *net.UnixListener
-	peerUID func(*net.UnixConn) (int, error)
-	log     *slog.Logger
-	warns   *slogx.Limited
-	root    *os.Root    // the socket's directory
-	own     os.FileInfo // the socket Listen bound
-	name    string
-	uid     int
-	closed  sync.Once
+	ul       *net.UnixListener
+	peerCred func(*net.UnixConn) (Cred, error)
+	log      *slog.Logger
+	warns    *slogx.Limited
+	root     *os.Root    // the socket's directory
+	own      os.FileInfo // the socket Listen bound
+	name     string
+	uid      int
+	closed   sync.Once
 }
 
 // Accept returns the next connection whose peer is the server's uid. A
@@ -392,9 +407,10 @@ func (l *listener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, withoutAddr(err)
 		}
-		uid, err := l.peerUID(c)
+		cred, err := l.peerCred(c)
+		uid := cred.UID
 		if err == nil && uid == l.uid {
-			return &conn{c: c, uid: uid}, nil
+			return &conn{unixConn: unixConn{c}, cred: cred}, nil
 		}
 		if err != nil {
 			uid = -1
@@ -479,17 +495,17 @@ func (c unixConn) RemoteAddr() net.Addr               { return c.c.RemoteAddr() 
 // connection [Dial] returns is not one.
 type conn struct {
 	unixConn
-	uid int
+	cred Cred
 }
 
 type peerKey struct{}
 
 // ConnContext is an http.Server ConnContext: it marks a connection this
-// package's listener accepted and peer-checked, so [Peer] reports it on
-// each request. Any other connection leaves ctx unmarked.
+// package's listener accepted and peer-checked, so [Peer] and [PeerCred] report
+// it on each request. Any other connection leaves ctx unmarked.
 func ConnContext(ctx context.Context, c net.Conn) context.Context {
 	if pc, ok := c.(*conn); ok {
-		return context.WithValue(ctx, peerKey{}, pc.uid)
+		return context.WithValue(ctx, peerKey{}, pc.cred)
 	}
 	return ctx
 }
@@ -497,9 +513,23 @@ func ConnContext(ctx context.Context, c net.Conn) context.Context {
 // Peer returns the peer's uid and true when ctx carries [ConnContext]'s
 // mark, and -1 and false otherwise.
 func Peer(ctx context.Context) (uid int, ok bool) {
-	uid, ok = ctx.Value(peerKey{}).(int)
+	cred, ok := PeerCred(ctx)
 	if !ok {
 		return -1, false
 	}
-	return uid, true
+	return cred.UID, true
+}
+
+// Cred is what the kernel says of the program at the other end: its numbers of
+// process, user and group, as they were when it connected.
+type Cred struct{ PID, UID, GID int }
+
+// PeerCred returns the peer's numbers and true when ctx carries [ConnContext]'s
+// mark. Use them to say in a log or on a page which program called, and give no
+// rights by PID: the kernel gives a number again once its program has ended, and a
+// program outside this container's processes has the number 0. GID is the effective
+// group, and one that is unknown here reads as the kernel's overflow number.
+func PeerCred(ctx context.Context) (Cred, bool) {
+	cred, ok := ctx.Value(peerKey{}).(Cred)
+	return cred, ok
 }
