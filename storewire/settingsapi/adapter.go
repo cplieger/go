@@ -51,6 +51,10 @@ type Set struct {
 	// Tables are tables of the app that go out and come in with the file.
 	Tables []Table
 	Rows   []Row
+	// Needs is what the app cannot work without, as groups of sections and tables:
+	// one of each group is enough, such as {"sonarr", "radarr"}. The list of the
+	// sections says which groups nobody has set yet, for a first start.
+	Needs [][]string
 	// Codes and Owners are what Saving refuses with: codes of its own, and how the
 	// app's errors become codes. Every call that writes publishes them, and a
 	// check does with its save's, though it never answers them.
@@ -117,7 +121,7 @@ func (s *Set) add(a *httpwire.Adapter) error {
 			s.sections = append(s.sections, p.section)
 		}
 	}
-	errs = append(errs, s.rights(), s.complete())
+	errs = append(errs, s.rights(), s.complete(), s.needs())
 	for _, p := range parts {
 		if p.fits != nil {
 			errs = append(errs, p.fits())
@@ -144,6 +148,21 @@ func (s *Set) complete() error {
 	for _, p := range s.sections {
 		if !slices.Contains(names, p.name) {
 			errs = append(errs, fmt.Errorf("the row %q has no section in Settings", p.name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Set) needs() error {
+	var errs []error
+	for _, group := range s.Needs {
+		if len(group) == 0 {
+			errs = append(errs, errors.New("one group of Needs is empty"))
+		}
+		for _, n := range group {
+			if s.section(n) == nil && !slices.ContainsFunc(s.Tables, func(t Table) bool { return t.Name == n }) {
+				errs = append(errs, fmt.Errorf("there is no section and no table %q, which Needs names", n))
+			}
 		}
 	}
 	return errors.Join(errs...)

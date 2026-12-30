@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
@@ -23,6 +24,9 @@ import (
 // Sections is what the list of the sections answers.
 type Sections struct {
 	Sections []SectionState `json:"sections"`
+	// Missing is what the app cannot work without and nobody has set yet: groups of
+	// sections and tables, of which one each is enough. It is empty once the app can work.
+	Missing [][]string `json:"missing"`
 }
 
 // SectionState is a section without its values.
@@ -114,7 +118,7 @@ func (s *Set) whole() part {
 			{
 				Name: row + "sections", Method: http.MethodGet, Path: path + "sections", Access: s.Read, Adapter: adapterName, Owners: owners,
 				Summary:     "List the sections of the settings",
-				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again.",
+				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and nobody has set yet.",
 				Response:    reflect.TypeFor[Sections](),
 			},
 			{
@@ -147,20 +151,53 @@ func (s *Set) whole() part {
 
 func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 	out := Sections{Sections: []SectionState{}}
-	err := s.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	err := s.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		set := map[string]bool{}
 		for _, p := range s.sections {
-			if !s.mayRead(ctx, p) {
-				continue
+			state, e := p.state(ctx, tx)
+			if e != nil {
+				return e
 			}
-			state, err := p.state(ctx, tx)
-			if err != nil {
-				return err
+			set[p.name] = state.Saved != nil && !state.Invalid && !state.SecretMissing
+			if s.mayRead(ctx, p) {
+				out.Sections = append(out.Sections, state)
 			}
-			out.Sections = append(out.Sections, state)
 		}
-		return nil
+		out.Missing, err = s.missing(ctx, tx, set)
+		return err
 	})
 	return out, err
+}
+
+// missing are the groups of Needs of which nothing is set.
+func (s *Set) missing(ctx context.Context, tx *sqlitestore.Tx, sections map[string]bool) ([][]string, error) {
+	groups := [][]string{}
+	for _, group := range s.Needs {
+		is, err := s.oneIsSet(ctx, tx, group, sections)
+		if err != nil {
+			return groups, err
+		}
+		if !is {
+			groups = append(groups, group)
+		}
+	}
+	return groups, nil
+}
+
+// oneIsSet reports whether one of group is set: a section by sections, a table with its
+// first row.
+func (s *Set) oneIsSet(ctx context.Context, tx *sqlitestore.Tx, group []string, sections map[string]bool) (is bool, err error) {
+	for _, n := range group {
+		if s.section(n) != nil {
+			is = sections[n]
+		} else {
+			err = tx.QueryRowContext(ctx, `select exists(select 1 from "`+strings.ReplaceAll(n, `"`, `""`)+`")`).Scan(&is)
+		}
+		if is || err != nil {
+			return is, err
+		}
+	}
+	return false, nil
 }
 
 // changes pages through the history in memory: the store keeps a thousand lines

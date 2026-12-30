@@ -531,6 +531,45 @@ func TestAFileWithoutWhatBelongsToTheInstallation(t *testing.T) {
 	}
 }
 
+// The list says what the app cannot work without and nobody has set: one of a group is
+// enough, a table counts with its first row, and a section only while it is whole.
+func TestWhatTheAppLacks(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) { s.Needs = [][]string{{"scan", "site"}, {"hosts"}, {"mail"}} })
+	lacks := func(when, want string) {
+		t.Helper()
+		if got := a.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":`+want+`}`) {
+			t.Errorf("%s: %s, want %s missing", when, got.body, want)
+		}
+	}
+	save := func(section, value string) {
+		t.Helper()
+		got := a.call(t, http.MethodGet, section, "", "")
+		var v struct {
+			Tag string `json:"tag"`
+		}
+		if err := json.Unmarshal([]byte(got.body), &v); err != nil {
+			t.Fatal(err)
+		}
+		if got = a.call(t, http.MethodPut, section, v.Tag, value); got.status != http.StatusOK {
+			t.Fatalf("%s: %d %s", section, got.status, got.body)
+		}
+	}
+	lacks("a new app", `[["scan","site"],["hosts"],["mail"]]`)
+	save("site", `{"value":{"address":"one.example.org"}}`)
+	lacks("one of two is enough", `[["hosts"],["mail"]]`)
+	save("mail", `{"value":{"headers":{},"host":"one.example.org","user":"","port":25}}`)
+	lacks("the save has put a host into the table", `[]`)
+
+	for name, needs := range map[string][][]string{"a name of nothing": {{"scan", "sonar"}}, "an empty group": {{}}} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Needs = needs
+		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "Needs") {
+			t.Errorf("%s: %v, want it refused", name, err)
+		}
+	}
+}
+
 // A table of the app asks for its rights in both directions.
 func TestAFileAsksForTheRightsOfATable(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) { s.Tables[0].ReadRight, s.Tables[0].SaveRight = "see_hosts", "edit_hosts" })
