@@ -52,13 +52,12 @@ func Fold(s string) string {
 			}
 		default:
 			base = unicode.ToLower(unicode.ToUpper(r)) // by way of the capital, which "ς" and "σ" share
-			typed := typedAs[base]
-			plain = typed != "" || unicode.In(base, unicode.Latin, unicode.Greek)
-			if typed != "" {
-				b.WriteString(typed)
-			} else {
-				b.WriteRune(base)
+			typed, rare := typedAs[base]
+			if !rare {
+				typed = string(base)
 			}
+			b.WriteString(typed)
+			plain = rare || unicode.In(base, unicode.Latin, unicode.Greek)
 		}
 	}
 	return norm.NFC.String(b.String())
