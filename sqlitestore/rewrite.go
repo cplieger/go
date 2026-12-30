@@ -16,14 +16,16 @@ import (
 // twice more, else the error is [ErrNoRoom]. After an error the file is as good as before,
 // but what was deleted can still be in it. The files that a change has replaced keep
 // theirs, for as long as [Earlier] lists them.
-func (d *DB) Rewrite(ctx context.Context) error {
+func (d *DB) Rewrite(ctx context.Context) (err error) {
 	if ctx.Value(insideR{d}) != nil {
 		return ErrNested
 	}
-	if err := d.enter(); err != nil { // until the end: a close waits for both turns
-		return err
+	if e := d.enter(); e != nil { // until the end: a close waits for both turns
+		return e
 	}
 	defer d.leave()
+	ctx, ended := d.long(ctx)
+	defer ended(&err)
 	done, err := d.noBackup(ctx) // one reads the log
 	if err != nil {
 		return err

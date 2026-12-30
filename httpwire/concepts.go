@@ -48,7 +48,7 @@ var concepts = []struct {
 	{id: "conditional", title: "Conditional reads", when: func(t *Table) bool {
 		return anyRow(t, func(ep *Endpoint) bool { return ep.Conditional })
 	}},
-	{id: "streams", title: "Streams and the change feed", when: func(t *Table) bool {
+	{id: "streams", title: "Streams and live lists", when: func(t *Table) bool {
 		return anyRow(t, func(ep *Endpoint) bool { return ep.Kind == Stream || len(ep.Changes) > 0 })
 	}},
 	{id: "transport", title: "Caching, waits and HTTP versions"},

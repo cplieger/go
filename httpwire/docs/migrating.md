@@ -2,6 +2,28 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A page learns by its version that a list changed
+
+[Live lists](live-lists.md) take the place of the change feed of `@cplieger/sse`.
+
+### Source
+
+1. Remove `Table.Sources`, `Table.Kinds`, `Endpoint.Feed` and `WithFeed`, and the row that served the feed. An adapter's `Sources` and `Kinds` go too.
+2. Set `Table.Lists` to the `Access` your feed's row had. `Changes` stays on each read. Name every list its rows depend on, the rights to single rows included.
+3. A read whose rows are one person's can name a list now: set `Personal`, and call `Moved` with the persons.
+4. Call `API.Moved` where your app bumped a kind. With sqlitestore, one `OnSaved` listener does it for the whole store ([When a list changes](live-lists.md#when-a-list-changes)). Give it a change's `Keys` only where they are persons.
+5. Your guard says who may hear of a list: implement `ListGuard`, which is `MayRead` for all reads at once and `PersonOf` for the name you give `Moved`.
+6. Call `API.Shutdown` beside the server's `Shutdown`.
+7. What counted a page as open where its stream began, such as toast's `PageOpen`, goes into the `PageOpen` of an adapter. An app without an adapter for it lists one that holds nothing else: `&httpwire.Adapter{Name: "toasts", PageOpen: toasts.PageOpen}`.
+8. An adapter's `Events` go into the table's one other `Stream` row. A table with several is refused.
+9. The store's log of changes, and the call that read it, have no reader any more. A page and a script no longer learn which entry changed, only that the list did.
+
+### Wire
+
+1. A read says `List-Version` in place of `Feed-Position`.
+2. `lists.live` and `lists.now` are new rows. `x-feed` is gone from the document. Regenerate it and the client.
+3. The page uses `liveLists` of `@cplieger/httpwire/lists` in place of `createFeed`. It needs no log and no call to catch up: give it the read, and how to draw the answer.
+
 ## A guard hears the end of a call, and a right stands on any row
 
 1. A `Stream` row needs somebody who counts how many are open, as a `Held` and a `Socket` row do, and `New` refuses it without. A guard that counts them says so with `CountsHolds()` (`HoldGuard`) and refuses with `held_limit`. A `Public` row, whose caller no guard knows, needs `WithHold`: give it a function that counts for each address, or in all. If your app has a `WithHold` for its `Held` rows, it is asked for each stream too.

@@ -267,12 +267,6 @@ func TestDeriveRefusesARuleTheBinderNeverReads(t *testing.T) {
 			a.Events[0].Data = nRange
 			mountToasts(tb, a)
 		}, []string{`row "live.stream": event "toast" (adapter "toasthttp"): ` + onPointer("ptrRange", "Range")}},
-		"an adapter's event data on the Feed row": {func(tb *httpwire.Table) {
-			row(tb, "live.stream").Feed = true
-			a := toastAdapter()
-			a.Events[0].Data = nRange
-			mountToasts(tb, a)
-		}, []string{`row "live.stream": event "toast" (adapter "toasthttp"): ` + onPointer("ptrRange", "Range")}},
 		"an adapter's detail type": {func(tb *httpwire.Table) {
 			a := toastAdapter()
 			s := a.Specs["toast_gone"]

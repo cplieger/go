@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/sqlitestore"
 )
 
 // The codes of [State.Conditions].
@@ -68,7 +69,7 @@ func (b *Backups) State(now time.Time) State {
 	add(failed && !b.gone, CondFailed)           // the folder is where to look, not the app
 	if b.plan != nil && now.Sub(b.born) > late { // before its start the app could make none
 		last, _ := b.plan(now.Add(-late))
-		add(b.missing(last), CondLate)
+		add(slices.ContainsFunc(b.c.Store.Files, func(f sqlitestore.File) bool { return b.lacks(f.Name, last) && now.Sub(b.on[f.Name]) > late }), CondLate)
 	}
 	add(len(b.stay) > 0, CondOldStay)
 	return s
@@ -146,9 +147,12 @@ func (b *Backups) note(ctx context.Context, files []string, made Backup, err err
 	if err != nil && ctx.Err() != nil {
 		return
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, sqlitestore.ErrClosed): // the next try comes within the hour, or at the next start
+		b.c.log().Warn("backup.ended_by_close", "file", strings.Join(files, ", "), "error", err)
+	case err != nil:
 		b.c.log().Error("backup.failed", "file", strings.Join(files, ", "), "error", err)
-	} else {
+	default:
 		b.c.log().Info("backup.made", "name", made.Name, "why", made.Why, "bytes", made.Bytes, "seconds", made.Took.Seconds())
 	}
 	b.mu.Lock()

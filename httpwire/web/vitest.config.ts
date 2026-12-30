@@ -1,5 +1,6 @@
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
+import { listsDevServer } from "./src/lists/test-helpers/dev-server.js";
 
 // CI sets the engines from package.json's cplieger.browsers; Chromium alone when it is unset.
 const ENGINES = (process.env["CPLIEGER_BROWSERS"] ?? "chromium").split(",") as (
@@ -45,6 +46,7 @@ const projects = [
 ];
 
 export default defineConfig({
+  plugins: [listsDevServer()],
   test: {
     projects,
     isolate: true,

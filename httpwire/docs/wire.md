@@ -4,7 +4,7 @@ This page describes what an httpwire API sends and accepts, for anyone writing a
 
 ## Headers
 
-Each header's rules are in the concept that owns it: [`Wire-Version`](concepts/wire-version.md), [`Account-Expect` and `Account-Hint`](concepts/accounts.md), [`X-Request-Id`](concepts/request-id.md), [`Idempotency-Key`](concepts/idempotency.md), [`If-Match`](concepts/if-match.md), [`If-None-Match`](concepts/conditional.md), [`Feed-Position`](concepts/streams.md), and [`Cache-Control`, `Retry-After`, a row's own headers and HTTP versions](concepts/transport.md). wiregen writes each concept a table's rows use into its document, as `x-concepts`, and into its reference.
+Each header's rules are in the concept that owns it: [`Wire-Version`](concepts/wire-version.md), [`Account-Expect` and `Account-Hint`](concepts/accounts.md), [`X-Request-Id`](concepts/request-id.md), [`Idempotency-Key`](concepts/idempotency.md), [`If-Match`](concepts/if-match.md), [`If-None-Match`](concepts/conditional.md), [`List-Version`](concepts/streams.md), and [`Cache-Control`, `Retry-After`, a row's own headers and HTTP versions](concepts/transport.md). wiregen writes each concept a table's rows use into its document, as `x-concepts`, and into its reference.
 
 ## The error envelope
 

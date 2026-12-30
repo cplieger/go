@@ -246,6 +246,8 @@ func (r *run) list(ctx context.Context) error {
 		switch {
 		case errors.Is(x.Fits, sqlitestore.ErrOlder):
 			until += "  only the version from before that update goes back to it"
+		case errors.Is(x.Fits, sqlitestore.ErrDamaged):
+			until += "  its file " + sqlitestore.FileOf(x.Fits) + " is damaged, and comes back as it is"
 		case x.Fits != nil:
 			until += "  this version cannot go back to it"
 		}
