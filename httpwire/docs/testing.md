@@ -19,6 +19,18 @@ Contract never compares a refusal's `request_id` with its `X-Request-Id`, becaus
 
 Each case's request carries its own principal, built by the test. On a table whose `Table.CredentialNames` names a credential, a write case whose request carries no gate mark covering the table's credential names fails before it is served, since the binder would answer it `internal_not_run` with no handler run: build it under `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, a gate whose check covers the table's credential names. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
 
+### Every call is tried
+
+Without this option, a row that has no case passes unseen. `WithEveryRow(leftOut)` fails for each row of the table whose handler no case ran, the rows that a library brings with it included. A row whose cases are all refused counts as not tried. Name a row that another test tries, with the reason:
+
+```go
+httpwiretest.Contract(t, api, cases, httpwiretest.WithEveryRow(map[string]string{
+	"events.live": "a stream, in TestEvents",
+}))
+```
+
+`Contract` takes no case for a `Stream` or a `Socket` row, so those are always named. A name that the table does not have, a name with no reason, and a name that a case ran fail as well. With nothing to leave out, pass `nil`.
+
 ### A refused request does nothing
 
 Set `Refused` on a `Case` whose request must be refused before your handler runs. Examples are a request with no sign-in, one with a key that lacks the right, and one with a name that is too long. The case fails when the row's handler ran, when the request passed, and when the server failed instead. Give each row that writes one such case for each way it refuses:

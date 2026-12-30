@@ -50,6 +50,7 @@ type SameShape struct {
 type Option func(*options)
 
 type options struct {
+	leftOut map[string]string // nil without WithEveryRow
 	logs    func() string
 	secrets []string
 	pairs   []SameShape
@@ -89,13 +90,13 @@ func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	if !c.plainSecrets() {
 		return
 	}
-	covered := map[string]bool{}
+	covered, ran := map[string]bool{}, map[string]bool{}
 	for _, cs := range cases {
 		ep, body, ok := c.admit(cs)
 		if !ok {
 			continue
 		}
-		c.serveCase(ep, cs, body)
+		ran[ep.Name] = c.serveCase(ep, cs, body).ran || ran[ep.Name]
 		if len(o.pairs) == 0 || !sameShapeRow(ep) {
 			continue
 		}
@@ -107,6 +108,7 @@ func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	if len(o.pairs) > 0 {
 		c.uncovered(covered)
 	}
+	c.everyRow(o.leftOut, ran)
 }
 
 // sameShapeRow reports whether WithSameShape covers ep.
