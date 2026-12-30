@@ -61,7 +61,7 @@ if err != nil {
 ```
 
 - The sentence is fixed text. It never holds an address, a name, a key or a word of the other side. So the name of the server and a status code are yours to add.
-- It says more than a cause. A name that leads nowhere reads differently from a name server that keeps silent, and an unknown certificate authority differently from an expired certificate. An alert keeps the name TLS gives it, such as "certificate required".
+- It says more than a cause. A name that leads nowhere reads differently from a name server that keeps silent, and an unknown certificate authority differently from an expired certificate. An alert keeps the name TLS gives it, such as "certificate required". An answer that breaks the rules of HTTP reads "The server's answer is not valid HTTP."
 - A failure at the proxy is told as the proxy's, for a transport of httpclient or ssrf. An error of net/http's own transport no longer knows where a silence or a break came from.
 - An error of [ssrf](../../ssrf) brings its own sentence, and so can one of yours. Give its type a method `Describe() string`, and `Describe` prefers it to everything below it. Keep names and addresses out of that sentence yourself.
 - A call that you cancel reads "The call was stopped before it ended." net/http can hand back the reason you gave for the cancelling in its place, so look at `ctx.Err()` first.

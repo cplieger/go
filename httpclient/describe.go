@@ -69,6 +69,10 @@ func (r *record) wordsAt(at int, s *sample) string {
 		return tlsWords(s.v)
 	case s.kind == kForeign && brokeOff(s.v):
 		return CauseReset.Describe()
+	case s.kind == kForeign && notHTTP(s.v):
+		return "The server's answer is not valid HTTP."
+	case s.kind == kForeign && strings.HasPrefix(textOf(s.v), headersTooLarge):
+		return CauseTooLarge.Describe()
 	}
 	var words string
 	if d, ok := s.v.(interface{ Describe() string }); ok {
@@ -89,9 +93,35 @@ func brokeOff(err error) bool {
 	if t.PkgPath() == http2Pkg && (t.Name() == "StreamError" || t.Name() == "GoAwayError") {
 		return true
 	}
+	return slices.Contains(brokeOffTexts, textOf(err))
+}
+
+// headersTooLarge begins net/http's error for an answer whose header is over the
+// transport's limit.
+const headersTooLarge = "net/http: server response headers exceeded "
+
+// notHTTPTexts begin the errors of net/http and its chunk reader for an answer they
+// cannot read. Neither exports a value or a type for them.
+var notHTTPTexts = []string{
+	"malformed HTTP response ", "malformed HTTP status code ", "malformed HTTP version ",
+	"bad Content-Length ", "invalid empty Content-Length ", "invalid Trailer key ", "bad trailer key ",
+	"malformed chunked encoding", "invalid byte in chunk length", "http chunk length too large",
+}
+
+func notHTTP(err error) bool {
+	switch labelOf(err) {
+	case labelHeader, labelEncoding, labelHTTP2Header:
+		return true
+	}
+	text := textOf(err)
+	return slices.ContainsFunc(notHTTPTexts, func(start string) bool { return strings.HasPrefix(text, start) })
+}
+
+// textOf is err's own text, "" when its method panics.
+func textOf(err error) string {
 	var text string
 	_, _ = asked(func() bool { text = err.Error(); return true })
-	return slices.Contains(brokeOffTexts, text)
+	return text
 }
 
 // dnsWords tells the name that is wrong from the name server that is away. The
@@ -141,8 +171,7 @@ func alertWords(alert error) string {
 	if alert == nil {
 		return ""
 	}
-	var text string
-	_, _ = asked(func() bool { text = alert.Error(); return true })
+	text := textOf(alert)
 	for n := range 256 {
 		if text == tls.AlertError(n).Error() {
 			return "The server ended the secure connection: " + strings.TrimPrefix(text, "tls: ") + "."
