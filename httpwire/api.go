@@ -118,8 +118,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
 	r = withMark(r)
-	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r}
-	cw.log = func(msg string, args ...any) { a.log().ErrorContext(r.Context(), msg, args...) }
+	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r, log: a.log}
 	defer cw.free()
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
@@ -183,7 +182,7 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 // carries only as the attribute client_request_id, never in its message.
 func (a *API) runID(r *http.Request, ep *Endpoint, inbound string) (out *http.Request, id string) {
 	id = httpserver.NewRequestID()
-	a.log().InfoContext(r.Context(), "httpwire: a Keyed request runs under its own request id", "row", ep.Name, "request_id", id, "client_request_id", inbound)
+	a.log().InfoContext(r.Context(), "httpwire.idempotency.request_id_minted", "detail", "A Keyed request runs under a request id of its own, and client_request_id is the one it came with.", "row", ep.Name, "request_id", id, "client_request_id", inbound)
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 
@@ -255,11 +254,11 @@ func (a *API) gated(ep *Endpoint, next http.Handler) http.Handler {
 		}
 		if _, ok := httpserver.MatchedAuthority(r.Context()); !ok {
 			ungated.Do(func() {
-				a.log().ErrorContext(r.Context(), "httpwire: a write or a WebSocket reached the API with no HTTPSGate or HTTPGate in front", attrRow, ep.Name, attrCode, CodeInternalNotRun)
+				a.log().ErrorContext(r.Context(), "httpwire.gate.missing", "detail", "A write or a WebSocket reached the API with no gate in front, so it was refused with internal_not_run: put an httpserver HTTPSGate or HTTPGate in front of the API.", attrRow, ep.Name, attrCode, CodeInternalNotRun)
 			})
 		} else {
 			uncovered.Do(func() {
-				a.log().ErrorContext(r.Context(), "httpwire: the gate of a write or a WebSocket does not check it for cross-origin over every credential the table names; build GateConfig.CredentialNames from Table.CredentialNames",
+				a.log().ErrorContext(r.Context(), "httpwire.gate.credential_uncovered", "detail", "The gate does not check a write or a WebSocket for another origin over every credential the table names, so it was refused with internal_not_run: build GateConfig.CredentialNames from Table.CredentialNames.",
 					attrRow, ep.Name, attrCode, CodeInternalNotRun, "credential", uncoveredCredential(r, names))
 			})
 		}
@@ -442,26 +441,26 @@ func (a *API) recoverRow(aw *wireWriter) {
 	default:
 		pa := slogx.PanicAttrs(v)
 		if answerOverCap(aw) {
-			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", logArgs(pa, attrRow, aw.ep.Name, attrCode, CodeUploadOverCap)...)
+			a.log().ErrorContext(aw.r.Context(), "httpwire.handler.panicked_over_cap", logArgs(pa, "detail", "The handler read past the upload limit of the row and then panicked, so the caller got upload_over_cap: return the error of the read.", attrRow, aw.ep.Name, attrCode, CodeUploadOverCap)...)
 			return
 		}
-		a.failRow(aw, "httpwire: a row's handler panicked", logArgs(pa)...)
+		a.failRow(aw, "httpwire.handler.panicked", logArgs(pa, "detail", "The handler panicked, so the caller got internal_error, or a cut connection where some of the answer had left: the stack names the place.")...)
 	}
 }
 
 // failRow answers a row whose handler failed: internal_error while nothing
 // of the answer went out, else an abort, so a client never reads a cut
 // answer as whole. An answer already replaced stands.
-func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
+func (a *API) failRow(aw *wireWriter, name string, args ...any) {
 	ctx := aw.r.Context()
 	switch {
 	case aw.replaced != "":
-		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name}, args...)...)
+		a.log().ErrorContext(ctx, name, append([]any{attrRow, aw.ep.Name}, args...)...)
 	case aw.sent:
-		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name, "aborted", true}, args...)...)
+		a.log().ErrorContext(ctx, name, append([]any{attrRow, aw.ep.Name, "aborted", true}, args...)...)
 		panic(http.ErrAbortHandler)
 	default:
-		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name, attrCode, CodeInternalError}, args...)...)
+		a.log().ErrorContext(ctx, name, append([]any{attrRow, aw.ep.Name, attrCode, CodeInternalError}, args...)...)
 		aw.replace(&Error{Code: CodeInternalError})
 	}
 }
@@ -493,10 +492,10 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	case answerOverCap(aw):
 		return
 	case aw.replaced == "" && aw.readOverCap():
-		a.failRow(aw, "httpwire: a row's producer read past its upload cap after its answer started")
+		a.failRow(aw, "httpwire.producer.upload_over_cap", "detail", "The producer read past the upload limit of the row after its answer had left, so the connection was cut: read the upload before you write.")
 		return
 	case err != nil && !aw.untouched():
-		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
+		a.failRow(aw, "httpwire.producer.failed", "detail", "The producer returned an error, so the caller got internal_error, or a cut connection where some of the answer had left.", "error_type", errType(err))
 		return
 	case err != nil:
 		aw.restore()
@@ -504,7 +503,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	}
 	aw.returned()
 	if !aw.complete() {
-		a.failRow(aw, "httpwire: a row's producer wrote short of or past its Content-Length, or past the held-answer bound")
+		a.failRow(aw, "httpwire.producer.answer_incomplete", "detail", "The producer wrote less or more than its Content-Length says, or more than an answer that is held back may have, so the caller got internal_error or a cut connection.")
 	}
 }
 
@@ -544,7 +543,7 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 		case err != nil:
 			a.writeError(w, r, ep, err)
 		case d.list != nil && d.list.sent != "" && !opened:
-			a.log().ErrorContext(r.Context(), "httpwire: a List row's handler answered without opening the cursor its request sent", "row", ep.Name)
+			a.log().ErrorContext(r.Context(), "httpwire.cursor.unopened", "detail", "The handler of a List row answered without opening the cursor of the request, so the caller got internal_error in place of a wrong page: call OpenCursor and return its error.", "row", ep.Name)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		default:
 			a.writeAnswer(w, r, ep, d, rep)
@@ -739,7 +738,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 		if e != nil {
 			e, _, _ = markFor(w, r).resolve(e)
 			if !a.holdMayAnswer(ep, e.Code) {
-				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+				a.log().ErrorContext(r.Context(), "httpwire.hold.code_undeclared", append([]any{attrDetail, "The hold refused with a code that the row may not answer from it, so the caller got internal_not_run: refuse with a code of the row that is PreLookup and NoEffect.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 				e = &Error{Code: CodeInternalNotRun}
 			}
 			a.table.Catalog.writeError(w, r, e, e.Code)
@@ -817,10 +816,11 @@ func (a *API) log() *slog.Logger {
 	return slog.Default()
 }
 
-// The log attribute names failRow and codeAttr build into their lines.
+// The names of log attributes that stand in lists.
 const (
-	attrRow  = "row"
-	attrCode = "code"
+	attrRow    = "row"
+	attrCode   = "code"
+	attrDetail = "detail"
 )
 
 // errType names an error or a panic's value in a log line by its Go type:

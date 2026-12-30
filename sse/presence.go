@@ -1,6 +1,12 @@
 package sse
 
-import "time"
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/cplieger/go/core/slogx"
+)
 
 // PresenceCause says why a client left, on a disconnected PresenceEvent.
 type PresenceCause string
@@ -86,9 +92,12 @@ func (h *Hub) presence(ev *PresenceEvent) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			h.log().Error("sse: presence hook panicked",
-				"kind", ev.Kind, "cause", ev.Cause, "write", ev.Write, "verdict", ev.Verdict,
-				"epoch", ev.Epoch, "client_id", ev.ClientID)
+			attrs := []slog.Attr{
+				slog.String("detail", "The presence hook panicked, so what it does for this event may be missing, and the stream is not affected: the stack names the place."),
+				slog.Any("kind", ev.Kind), slog.Any("cause", ev.Cause), slog.Any("write", ev.Write), slog.Any("verdict", ev.Verdict),
+				slog.Any("epoch", ev.Epoch), slog.Any("client_id", ev.ClientID),
+			}
+			h.log().LogAttrs(context.Background(), slog.LevelError, "sse.presence.panicked", append(attrs, slogx.PanicAttrs(r)...)...)
 		}
 	}()
 	fn(*ev)

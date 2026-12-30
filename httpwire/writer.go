@@ -2,8 +2,10 @@ package httpwire
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -72,7 +74,7 @@ type wireWriter struct {
 	r        *http.Request
 	ep       *Endpoint
 	body     *cappedBody
-	log      func(msg string, args ...any)
+	log      func() *slog.Logger
 	ends     []func() // what a guard and a hold wait to do (onEnd)
 	version  string
 	link     string // added at the final status, never set
@@ -156,7 +158,7 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
-			w.log("httpwire: a handler wrote 101 Switching Protocols, which only a Socket row's function does; not sent")
+			w.log().ErrorContext(cmp.Or(w.r, w.in).Context(), "httpwire.handler.switch_dropped", "detail", "The handler wrote the status 101, which was not sent, because only a Socket row changes the protocol: make the row a Socket.")
 		}
 		return
 	}
@@ -167,7 +169,7 @@ func (w *wireWriter) WriteHeader(code int) {
 		w.replace(overCap(w.body.limit))
 	// Before route no row answers, and replace's own answer is never late.
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
-		w.a.failRow(w, msgLateRefusal)
+		w.a.failRow(w, "httpwire.refusal.late", "detail", "The handler wrote a refusal into an answer that had begun or has another status, so the caller got internal_error or a cut connection.")
 	case w.status != 0:
 	default:
 		w.refusal, w.answered, w.code = f.owed, f.token, f.code
@@ -385,7 +387,7 @@ func (w *wireWriter) free() {
 		func() {
 			defer func() {
 				if v := recover(); v != nil {
-					w.log("httpwire: what a guard or a hold does at the end of a call panicked", logArgs(slogx.PanicAttrs(v))...)
+					w.log().ErrorContext(cmp.Or(w.r, w.in).Context(), "httpwire.release.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The function that a guard or a hold runs at the end of a call panicked, and the answer stands: what it was to give back may still be held.")...)
 				}
 			}()
 			f()
@@ -548,11 +550,11 @@ func (w *wireWriter) untouched() bool {
 func (w *wireWriter) checkStatus(code int) {
 	ctx := w.r.Context()
 	if p := w.conditionalProblem(code); p != "" {
-		w.a.log().ErrorContext(ctx, "httpwire: a handler's answer breaks its row's conditional rule", "row", w.ep.Name, "status", code, "problem", p)
+		w.a.log().ErrorContext(ctx, "httpwire.answer.condition_broken", "detail", "The producer broke the rule for a 304 or an ETag that the problem names, and the answer was sent as it wrote it.", "row", w.ep.Name, "status", code, "problem", p)
 		return
 	}
 	if w.undeclared(code) {
-		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a success status its row does not declare", "row", w.ep.Name, "status", code)
+		w.a.log().ErrorContext(ctx, "httpwire.producer.status_undeclared", "detail", "The producer wrote a status that the row does not declare, and it was sent as it stands: add the status to the Successes of the row.", "row", w.ep.Name, "status", code)
 	}
 }
 

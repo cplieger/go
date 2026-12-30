@@ -176,7 +176,7 @@ func TestAHoldNamesNoHint(t *testing.T) {
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 	rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/events/wait", ""))
-	if rec.Code != http.StatusOK || rec.Header().Get("Account-Hint") != fixtureExpect || !sink.has("ERROR", "SetAccountHint") {
+	if rec.Code != http.StatusOK || rec.Header().Get("Account-Hint") != fixtureExpect || !sink.has("ERROR", "httpwire.hint.misplaced") {
 		t.Errorf("answered %d Account-Hint %q, logged %v; want 200, the admitted hint and an ERROR", rec.Code, rec.Header().Get("Account-Hint"), sink.all())
 	}
 }
@@ -286,7 +286,7 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 				if tc.status == http.StatusUnauthorized && string(body) != "wrong password" {
 					t.Errorf("the 401 answered %q, want it as written", body)
 				}
-				if got := sink.has("ERROR", "SetAccountHint"); got != tc.logged {
+				if got := sink.has("ERROR", "httpwire.hint."); got != tc.logged {
 					t.Errorf("logged SetAccountHint at ERROR: %v, want %v; log %v", got, tc.logged, sink.all())
 				}
 			})

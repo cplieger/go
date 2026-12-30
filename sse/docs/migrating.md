@@ -2,6 +2,37 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
+## The message of a log line is a name
+
+Each message was a sentence that began with `sse:`. It is a name now, and what the sentence said beyond the name stands in the new field `detail`. The level and the other fields are as before. If a test, an alert or a log query of yours looks for an old message, look for the name. [Log lines](logs.md) says when each one comes.
+
+| Old message | Name |
+| --- | --- |
+| `sse: client cap reached` | `sse.client.cap_reached` |
+| `sse: client connected` | `sse.client.connected` |
+| `sse: client disconnected` | `sse.client.disconnected` |
+| `sse: evicting slow client` | `sse.client.evicted` |
+| `sse: client reset` | `sse.client.reset` |
+| `sse: client tag rejected` | `sse.client.tag_rejected` |
+| `sse: connect hook failed` | `sse.connect.hook_failed` |
+| `sse: connect scope refused` | `sse.connect.scope_refused` |
+| `sse: Last-Event-ID rejected` | `sse.cursor.rejected` |
+| `sse: digest body malformed` | `sse.digest.body_malformed` |
+| `sse: digest body over cap` | `sse.digest.body_too_large` |
+| `sse: digest content type refused` | `sse.digest.content_type_refused` |
+| `sse: digest epoch mismatch` | `sse.digest.epoch_mismatched` |
+| `sse: digest method refused` | `sse.digest.method_refused` |
+| `sse: digest request invalid` | `sse.digest.request_invalid` |
+| `sse: digest resolver failed` | `sse.digest.resolver_failed` |
+| `sse: digest resolver output does not match request` | `sse.digest.resolver_mismatched` |
+| `sse: peer disconnected` | `sse.peer.disconnected` |
+| `sse: presence hook panicked` | `sse.presence.panicked` |
+| `sse: scope caller refused` | `sse.scope.caller_refused` |
+| `sse: scope refused` | `sse.scope.refused` |
+| `sse: shutdown deadline expired` | `sse.shutdown.deadline_expired` |
+| `sse: stream write failed` | `sse.stream.write_failed` |
+| `sse: response writer cannot flush or bound its writes; streaming refused` | `sse.writer.unsupported` |
+
 ## The change feed is gone
 
 An app that uses no change feed changes nothing: the hub, `createStream`, `createWorkerHost` and `attachToWorker` stay as they are. An app with the change feed uses httpwire's [live lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md) in its place. The steps further down this page that name the feed are for the versions before this one.

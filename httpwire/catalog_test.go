@@ -517,7 +517,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 				t.Errorf("message = %q", env.Message)
 			}
 		}},
-		{"nil_error", nil, "internal_error", "nil", func(t *testing.T, env httpwire.Envelope) {
+		{"nil_error", nil, "internal_error", "httpwire.refusal.nil", func(t *testing.T, env httpwire.Envelope) {
 			if env.Message != "internal error" {
 				t.Errorf("message = %q", env.Message)
 			}
@@ -527,12 +527,12 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 				t.Errorf("reason = %q; want it dropped", env.Reason)
 			}
 		}},
-		{"reason_over_cap", &httpwire.Error{Code: "stale_version", Message: "x", Reason: strings.Repeat("a", 65)}, "stale_version", "reason", func(t *testing.T, env httpwire.Envelope) {
+		{"reason_over_cap", &httpwire.Error{Code: "stale_version", Message: "x", Reason: strings.Repeat("a", 65)}, "stale_version", "httpwire.refusal.reason_dropped", func(t *testing.T, env httpwire.Envelope) {
 			if env.Reason != "" {
 				t.Errorf("reason = %q; want it dropped", env.Reason)
 			}
 		}},
-		{"negative_retry_after", &httpwire.Error{Code: "store_unavailable", Message: "x", RetryAfter: -time.Second}, "store_unavailable", "RetryAfter is negative", func(t *testing.T, env httpwire.Envelope) {
+		{"negative_retry_after", &httpwire.Error{Code: "store_unavailable", Message: "x", RetryAfter: -time.Second}, "store_unavailable", "httpwire.refusal.wait_negative", func(t *testing.T, env httpwire.Envelope) {
 			if env.RetryAfterMS != 5000 {
 				t.Errorf("retry_after_ms = %d; want store_unavailable's 5000", env.RetryAfterMS)
 			}

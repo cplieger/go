@@ -155,7 +155,7 @@ func TestServe_afterShutdown503(t *testing.T) {
 		if sc.Scan(); !strings.Contains(sc.Text(), "sse_unavailable") {
 			t.Errorf("body = %q, want the sse_unavailable envelope", sc.Text())
 		}
-		if strings.Contains(logged.String(), "client cap") {
+		if strings.Contains(logged.String(), "sse.client.cap_reached") {
 			t.Errorf("log = %q, want no cap line for a refusal after Shutdown", logged)
 		}
 	})
@@ -185,7 +185,7 @@ func TestShutdown_ctxExpiryReturnsErr(t *testing.T) {
 		if got := time.Since(start); got != 100*time.Millisecond {
 			t.Errorf("Shutdown returned after %v, want exactly the ctx deadline", got)
 		}
-		if !strings.Contains(logged.String(), "sse: shutdown deadline expired") || !strings.Contains(logged.String(), "remaining=1") {
+		if !strings.Contains(logged.String(), "sse.shutdown.deadline_expired") || !strings.Contains(logged.String(), "remaining=1") {
 			t.Errorf("log = %q, want the Warn with remaining=1", logged)
 		}
 		close(release)

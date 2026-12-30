@@ -127,19 +127,19 @@ func TestOwnerCodeType(t *testing.T) {
 				return &httpwire.Error{Code: "job_missing"}
 			}}}),
 			err: &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "another code", "row=job.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "httpwire.owner.code_changed", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer with another detail type": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error {
 				return &httpwire.Error{Code: "setup_incomplete", Detail: otherDetail{Queue: "q"}}
 			}}}),
 			err: &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "detail type", "code=setup_incomplete"},
+			log: []string{"ERROR", "httpwire.refusal.detail_invalid", "code=setup_incomplete"},
 		},
 		"an Answer returning nil": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: incompleteType, Code: "setup_incomplete", Answer: func(error, time.Time) *httpwire.Error { return nil }}}),
 			err:   &incompleteError{}, status: http.StatusInternalServerError, code: "internal_error",
-			log: []string{"ERROR", "nil", "row=job.get", "owner=setup", "code=setup_incomplete"},
+			log: []string{"ERROR", "httpwire.owner.answer_nil", "row=job.get", "owner=setup", "code=setup_incomplete"},
 		},
 		"an Answer turning an Until fact into a retry delay": {
 			owner: typedOwner([]httpwire.OwnerCode{{Type: untilType, Code: "call_paused", Answer: func(err error, now time.Time) *httpwire.Error {
@@ -273,7 +273,7 @@ func TestAnOwnerMapsAGuardCodeOnAWrite(t *testing.T) {
 			if rec.Code != tc.status || env.Code != tc.code || rec.Header().Get("Retry-After") != tc.retry || env.RetryAfterMS != tc.ms {
 				t.Errorf("answered %d %s, Retry-After %q, retry_after_ms %d; want %d %s, %q, %d", rec.Code, env.Code, rec.Header().Get("Retry-After"), env.RetryAfterMS, tc.status, tc.code, tc.retry, tc.ms)
 			}
-			if logged := sink.has("ERROR", "a code its row answers only before the handler"); logged == tc.mapped {
+			if logged := sink.has("ERROR", "httpwire.handler.code_reserved"); logged == tc.mapped {
 				t.Errorf("the post-entry line logged = %v, want %v: %v", logged, !tc.mapped, sink.all())
 			}
 		})

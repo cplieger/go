@@ -368,7 +368,7 @@ func TestPresence_panicIsRecoveredAndLogged(t *testing.T) {
 		}
 		awaitClients(t, h, 0)
 		log := logged.String()
-		if got := strings.Count(log, "level=ERROR msg=\"sse: presence hook panicked\""); got != 2 {
+		if got := strings.Count(log, "level=ERROR msg=sse.presence.panicked "); got != 2 {
 			t.Errorf("Error lines for the panicking hook = %d, want 2 (connected and disconnected); log = %s", got, log)
 		}
 		if !strings.Contains(log, "kind=connected") || !strings.Contains(log, "kind=disconnected") || !strings.Contains(log, "cause=shutdown") {
@@ -400,7 +400,7 @@ func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
 		if strings.Contains(log, secret) || strings.Contains(log, "panic=") {
 			t.Errorf("log = %q, carries the panic value", log)
 		}
-		for _, want := range []string{`msg="sse: presence hook panicked"`, "kind=disconnected", "cause=shutdown", "client_id="} {
+		for _, want := range []string{"msg=sse.presence.panicked ", "kind=disconnected", "cause=shutdown", "client_id=", "panic_type=", "stack="} {
 			if !strings.Contains(log, want) {
 				t.Errorf("log = %q, want %q", log, want)
 			}
@@ -481,7 +481,7 @@ func TestPresence_tagIsCarried(t *testing.T) {
 				t.Errorf("%s event Tag with an invalid header = %q, want empty", ev.Kind, ev.Tag)
 			}
 		}
-		if !strings.Contains(logged.String(), "sse: client tag rejected") || !strings.Contains(logged.String(), "class=char") || strings.Contains(logged.String(), "not valid!") {
+		if !strings.Contains(logged.String(), "sse.client.tag_rejected") || !strings.Contains(logged.String(), "class=char") || strings.Contains(logged.String(), "not valid!") {
 			t.Errorf("log = %q, want the tag Warn naming class=char and never the bytes", logged)
 		}
 	})

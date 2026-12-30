@@ -25,17 +25,17 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 	}
 	declared, hasBody := declaredStatus(ep, code)
 	if !declared {
-		a.log().ErrorContext(r.Context(), "httpwire: a handler answered a status its row does not declare", "row", ep.Name, "status", code)
+		a.log().ErrorContext(r.Context(), "httpwire.answer.status_undeclared", "detail", "The handler answered a status that the row does not declare, so the caller got internal_error: add the status to the Successes of the row.", "row", ep.Name, "status", code)
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		return
 	}
 	if verbOf(ep.Name) == verbCreate && rep.location == "" {
-		a.log().ErrorContext(r.Context(), "httpwire: a create row answered no Location", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.answer.location_missing", "detail", "The handler of a create row named no Location for the new thing, so the caller got internal_error, although the thing may exist now.", "row", ep.Name)
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		return
 	}
 	if p := rep.headerProblem(); p != "" {
-		a.log().ErrorContext(r.Context(), "httpwire: a handler answered a header that breaks its rule", "row", ep.Name, "problem", p)
+		a.log().ErrorContext(r.Context(), "httpwire.answer.header_invalid", "detail", "The handler answered a Location or an ETag that breaks its rule, so the caller got internal_error.", "row", ep.Name, "problem", p)
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		return
 	}
@@ -47,17 +47,17 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 	if ep.List {
 		var problem string
 		if body, problem = checkedPage(body, d.limit); problem != "" {
-			a.log().ErrorContext(r.Context(), "httpwire: a List row answered an inconsistent page", "row", ep.Name, "problem", problem)
+			a.log().ErrorContext(r.Context(), "httpwire.page.inconsistent", "detail", "The handler of a List row answered a page that breaks the rule the problem names, so the caller got internal_error.", "row", ep.Name, "problem", problem)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 			return
 		}
 	}
 	if t := forgotten(reflect.ValueOf(body)); t != nil {
-		a.log().ErrorContext(r.Context(), "httpwire: an answer leaves out Offers that OffersOf never filled", "row", ep.Name, "type", t.String())
+		a.log().ErrorContext(r.Context(), "httpwire.answer.offers_unfilled", "detail", "The answer leaves out its offers, since nobody filled them: call OffersOf before you return it.", "row", ep.Name, "type", t.String())
 	}
 	buf, err := encodeAnswer(body)
 	if err != nil {
-		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "code", CodeInternalError, "error_type", errType(err))
+		a.log().ErrorContext(r.Context(), "httpwire.answer.encode_failed", "detail", "The answer of the handler cannot be written as JSON, so the caller got internal_error.", "row", ep.Name, "code", CodeInternalError, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalError})
 		return
 	}
@@ -139,15 +139,15 @@ func (a *API) mapError(r *http.Request, m *handlerMark, ep *Endpoint, err error,
 	}
 	switch {
 	case isErr && e == nil:
-		a.log().Log(ctx, level, "httpwire: a handler returned a nil *Error as its error", "row", ep.Name)
+		a.log().Log(ctx, level, "httpwire.handler.error_nil", "detail", "The handler returned a nil *httpwire.Error as its error, so the caller got internal_error: return a plain nil for a success.", "row", ep.Name)
 	case isErr:
-		a.log().Log(ctx, level, "httpwire: a handler answered a code outside its row's union", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().Log(ctx, level, "httpwire.handler.code_undeclared", append([]any{attrDetail, "The handler refused with a code that the row does not list, so the caller got internal_error: add the code to the Codes or the Owners of the row.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 	default:
-		args := []any{attrRow, ep.Name, attrCode, CodeInternalError, "error_type", errType(err)}
+		args := []any{attrDetail, "The error of the handler matches no code of the row, so the caller got internal_error: name the error in an Owner of the row, or return an *httpwire.Error.", attrRow, ep.Name, attrCode, CodeInternalError, "error_type", errType(err)}
 		if tableCode != "" {
 			args = append(args, "table_code", tableCode)
 		}
-		a.log().Log(ctx, level, "httpwire: a handler's error matches no code of its row", args...)
+		a.log().Log(ctx, level, "httpwire.handler.error_unmatched", args...)
 	}
 	return &Error{Code: CodeInternalError}
 }
@@ -217,18 +217,18 @@ func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *
 	}
 	switch {
 	case e == nil:
-		a.log().ErrorContext(ctx, "httpwire: an owner's Answer returned nil, answered internal_error", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code)
+		a.log().ErrorContext(ctx, "httpwire.owner.answer_nil", "detail", "The Answer function of an Owner returned nil, so the caller got internal_error: return a refusal with the code of its entry.", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code)
 		return &Error{Code: CodeInternalError}
 	case e.Code != oc.Code:
 		returned := []any{"returned_bytes", len(e.Code)}
 		if _, ok := a.table.Catalog.Lookup(e.Code); ok {
 			returned = []any{"returned", e.Code}
 		}
-		a.log().ErrorContext(ctx, "httpwire: an owner's Answer returned another code, answered internal_error", append([]any{attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code}, returned...)...)
+		a.log().ErrorContext(ctx, "httpwire.owner.code_changed", append([]any{attrDetail, "The Answer function of an Owner returned another code than that of its entry, so the caller got internal_error: return the code of the entry.", attrRow, ep.Name, "owner", o.Name, attrCode, oc.Code}, returned...)...)
 		return &Error{Code: CodeInternalError}
 	}
 	if spec, _ := a.table.Catalog.Lookup(oc.Code); spec.Status >= http.StatusInternalServerError {
-		a.log().WarnContext(ctx, "httpwire: a handler answered a server-side owner code", "row", ep.Name, "code", oc.Code)
+		a.log().WarnContext(ctx, "httpwire.owner.server_fault", "detail", "The handler met a failure of the server, and the caller got this code: look at the part of the app that the code names.", "row", ep.Name, "code", oc.Code)
 	}
 	return e
 }

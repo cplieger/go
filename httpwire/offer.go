@@ -238,11 +238,11 @@ func (a *API) offer(ctx context.Context, call string, o offered) (json.RawMessag
 	switch state {
 	case offerOpen:
 		if end := endsOf(v); end.At.IsZero() != (end.Code == "") || end.Code != "" && (!slices.Contains(ep.Errors, end.Code) || !blocks(a.table.Catalog, ep, end.Code)) {
-			a.log().ErrorContext(ctx, "httpwire: an offer is left out: it ends with no time, no code or a code its call does not answer", attrRow, call)
+			a.log().ErrorContext(ctx, "httpwire.offer.end_invalid", "detail", "An offer has an end with no time, no code, or a code that its call does not answer, so it was left out of the answer.", attrRow, call)
 			return nil, nil
 		}
 	case offerUnset:
-		a.log().ErrorContext(ctx, "httpwire: an offer is left out: no OfferOf made it; a call that is not offered has a rule answering ErrNotOffered", attrRow, call)
+		a.log().ErrorContext(ctx, "httpwire.offer.unset", "detail", "An offer was made by no OfferOf, so it was left out of the answer: give a call that is not offered a rule that answers ErrNotOffered.", attrRow, call)
 		return nil, nil
 	case offerRefused:
 		b, failed := a.blocked(ctx, ep, err)
@@ -286,10 +286,6 @@ func offerJSON(call string, v any) (json.RawMessage, error) {
 func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOffer, error) {
 	failed := fmt.Errorf("httpwire: the offer of %s: %w", ep.Name, err)
 	c := a.table.Catalog
-	leftOut := func(msg string, code errcode.Code) (*BlockedOffer, error) {
-		a.log().ErrorContext(ctx, "httpwire: an offer is left out: "+msg, append([]any{attrRow, ep.Name}, c.codeAttr(code)...)...)
-		return nil, nil
-	}
 	e, isErr := errors.AsType[*Error](err)
 	if isErr && e == nil {
 		return nil, fmt.Errorf("httpwire: the offer of %s: its rule refused with a nil *Error; declare the rule to return error", ep.Name)
@@ -305,7 +301,8 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 			if wrong == "" || c.serverFault(wrong) {
 				return nil, failed
 			}
-			return leftOut("its rule refused with a code outside its row's union", wrong)
+			a.log().ErrorContext(ctx, "httpwire.offer.code_undeclared", append([]any{attrDetail, "The rule of an offer refused with a code that the row does not list, so the offer was left out of the answer: add the code to the row.", attrRow, ep.Name}, c.codeAttr(wrong)...)...)
+			return nil, nil
 		}
 		e = owned
 	}
@@ -313,11 +310,13 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 		return nil, failed
 	}
 	if !blocks(c, ep, e.Code) {
-		return leftOut("its rule refused with a code that is not its handler's to answer", e.Code)
+		a.log().ErrorContext(ctx, "httpwire.offer.code_reserved", append([]any{attrDetail, "The rule of an offer refused with a code that is answered before the handler runs, so the offer was left out of the answer.", attrRow, ep.Name}, c.codeAttr(e.Code)...)...)
+		return nil, nil
 	}
 	env, _ := c.envelope((&http.Request{}).WithContext(ctx), ep, e)
 	if env.Code != e.Code {
-		return leftOut("its rule's refusal cannot be written, as logged before this", e.Code)
+		a.log().ErrorContext(ctx, "httpwire.offer.refusal_invalid", append([]any{attrDetail, "The refusal of the rule of an offer cannot be written, so the offer was left out of the answer: the line before this one says why.", attrRow, ep.Name}, c.codeAttr(e.Code)...)...)
+		return nil, nil
 	}
 	return &BlockedOffer{Code: env.Code, Reason: env.Reason, Detail: env.Detail}, nil
 }

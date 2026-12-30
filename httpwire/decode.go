@@ -437,7 +437,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 	v, w, err := walkAs(ep.Request, b, jsonshape.SideRead)
 	if len(w.out) > 0 {
 		if err != nil {
-			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error_type", errType(err))
+			a.log().DebugContext(ctx, "httpwire.body.decode_failed", "row", ep.Name, "error_type", errType(err))
 		}
 		return nil, &Error{Code: CodeInvalidBody, Message: "the body does not match this request" + w.takes, Fields: writable(w.out)}
 	}

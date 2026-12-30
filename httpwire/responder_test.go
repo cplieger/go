@@ -314,7 +314,7 @@ func TestAListenerResponderLogsToTheClaimingAPIsLogger(t *testing.T) {
 				return nil
 			}
 			answer(outer.api, request(http.MethodPost, "/api/settings/change", "", "Principal", "fresh session"))
-			line := "error code with no catalog row"
+			line := "httpwire.refusal.code_unknown"
 			if outerSink.has("ERROR", line) || innerSink.has("ERROR", line) != tc.inner || defaultSink.has("ERROR", line) == tc.inner {
 				t.Errorf("outer %q, claiming API %q, default %q: want the line only in the claiming API's logger, else slog.Default()", outerSink.all(), innerSink.all(), defaultSink.all())
 			}

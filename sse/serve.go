@@ -80,7 +80,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	if present {
 		c, err := ParseCursor(raw)
 		if err != nil {
-			h.log().Debug("sse: Last-Event-ID rejected", "length", len(raw), "error", err)
+			h.log().Debug("sse.cursor.rejected", "detail", "The Last-Event-ID of a client is no cursor of this package, so the client is served as one that has none.", "length", len(raw), "error", err)
 		}
 		cur = c
 	}
@@ -88,7 +88,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	rc, err := boundStream(w, h.cfg.writeTimeout)
 	if err != nil {
 		h.unsupportedOnce.Do(func() {
-			h.log().Error("sse: response writer cannot flush or bound its writes; streaming refused", "writer", fmt.Sprintf("%T", w))
+			h.log().Error("sse.writer.unsupported", "detail", "The response writer cannot flush or take a write deadline, so streams are refused with streaming_unsupported: a middleware in front must have an Unwrap method.", "writer", fmt.Sprintf("%T", w))
 		})
 		h.cfg.errs(w, r, http.StatusInternalServerError, "streaming_unsupported", "streaming not supported")
 		return
@@ -100,7 +100,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	sub, err := h.subscribe(req, cur, present)
 	if err != nil {
 		if errors.Is(err, errClientCap) {
-			h.log().Info("sse: client cap reached", "clients", h.ClientCount(), "max", h.maxClients())
+			h.log().Info("sse.client.cap_reached", "detail", "The hub has as many clients as WithMaxClients allows, so this one was refused with sse_unavailable.", "clients", h.ClientCount(), "max", h.maxClients())
 		}
 		h.cfg.errs(w, r, http.StatusServiceUnavailable, "sse_unavailable", "sse unavailable")
 		return
@@ -147,7 +147,7 @@ func (h *Hub) connectRequest(w http.ResponseWriter, r *http.Request, grant Scope
 	}
 	s, err := requestScope(r)
 	if err != nil {
-		h.log().Debug("sse: connect scope refused", "error", err)
+		h.log().Debug("sse.connect.scope_refused", "error", err)
 		h.cfg.errs(w, r, http.StatusBadRequest, "sse_scope", "scope outside the topic grammar or bound")
 		return req, false
 	}
@@ -183,7 +183,7 @@ func (h *Hub) hookDeparture(sw *Writer, sub *subscription, err error) departure 
 	if sw.ended() {
 		return h.closedDeparture(c)
 	}
-	h.log().Warn("sse: connect hook failed", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
+	h.log().Warn("sse.connect.hook_failed", "detail", "The function given to WithOnConnect returned an error, so the stream of the client was ended.", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
 	if isClosed(c.reset) {
 		return resetDeparture(c, nil)
 	}
@@ -199,7 +199,7 @@ func (h *Hub) clientTag(sc *serveConfig) string {
 	if len(sc.tag) > 64 {
 		class = "too_long"
 	}
-	h.log().Warn("sse: client tag rejected", "length", len(sc.tag), "class", class)
+	h.log().Warn("sse.client.tag_rejected", "detail", "The tag of a client has a wrong form, so the client is served without a tag.", "length", len(sc.tag), "class", class)
 	return ""
 }
 
@@ -366,7 +366,7 @@ func (h *Hub) writeReset(sw *Writer, c *client) departure {
 	if sw.refused(err) {
 		return h.closedDeparture(c)
 	}
-	h.log().Debug("sse: client reset", "reason", c.reason, "reset_unwritten", err != nil, "client_id", c.id)
+	h.log().Debug("sse.client.reset", "reason", c.reason, "reset_unwritten", err != nil, "client_id", c.id)
 	return resetDeparture(c, err)
 }
 
@@ -394,13 +394,13 @@ func (h *Hub) endOnWriteError(sw *Writer, c *client, write PresenceWrite, err er
 		attrs = append(attrs, "reason", c.reason, "reset_unwritten", resetErr != nil)
 		dep = resetDeparture(c, resetErr)
 	}
-	h.log().Debug("sse: stream write failed", attrs...)
+	h.log().Debug("sse.stream.write_failed", attrs...)
 	return dep
 }
 
 // closedDeparture is a departure the request context's end caused.
 func (h *Hub) closedDeparture(c *client) departure {
-	h.log().Debug("sse: peer disconnected", "client_id", c.id)
+	h.log().Debug("sse.peer.disconnected", "client_id", c.id)
 	return departure{cause: PresenceClosed}
 }
 

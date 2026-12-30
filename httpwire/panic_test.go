@@ -65,12 +65,12 @@ func TestPanicAnswersInternalError(t *testing.T) {
 			if rec.Header().Get("Wire-Version") == "" || rec.Header().Get("X-Request-Id") == "" {
 				t.Errorf("headers = %v, want Wire-Version and X-Request-Id", rec.Header())
 			}
-			if !sink.has("ERROR", "panicked", "row="+tc.row, "code=internal_error", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the handler failed") {
+			if !sink.has("ERROR", "httpwire.handler.panicked ", "row="+tc.row, "code=internal_error", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the handler failed") {
 				t.Errorf("log = %q, want the panic logged at ERROR with its row, code and type, never its value", sink.all())
 			}
 			// The stack reaches the panicking handler and carries no
 			// argument words, which debug.Stack prints as 0x values.
-			if !sink.has("ERROR", "panicked", "stack=", "httpwire_test.panicking") || strings.Contains(strings.Join(sink.all(), "\n"), "0x") {
+			if !sink.has("ERROR", "httpwire.handler.panicked ", "stack=", "httpwire_test.panicking") || strings.Contains(strings.Join(sink.all(), "\n"), "0x") {
 				t.Errorf("log = %q, want a stack naming the handler's frame and no argument words", sink.all())
 			}
 		})
@@ -99,7 +99,7 @@ func TestPanicAfterTheAnswerStartedAbortsIt(t *testing.T) {
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "internal_error") {
 		t.Errorf("answer = %d %q, want the stream as written and nothing after it", rec.Code, rec.Body)
 	}
-	if !sink.has("ERROR", "panicked", "row=live.stream", "aborted=true", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the stream failed") {
+	if !sink.has("ERROR", "httpwire.handler.panicked ", "row=live.stream", "aborted=true", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the stream failed") {
 		t.Errorf("log = %q, want the panic logged at ERROR with its row and type, never its value", sink.all())
 	}
 }

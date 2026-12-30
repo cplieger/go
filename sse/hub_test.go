@@ -116,7 +116,7 @@ func TestPublish_slowClientClosesResetOnce(t *testing.T) {
 	if got := len(sub.c.ch); got != 1 {
 		t.Errorf("channel holds %d frames, want the 1 that fit", got)
 	}
-	if got := strings.Count(logged.String(), "sse: evicting slow client"); got != 1 {
+	if got := strings.Count(logged.String(), "sse.client.evicted"); got != 1 {
 		t.Errorf("eviction logged %d times, want once (the record is gone after the first); log = %s", got, logged)
 	}
 	if !strings.Contains(logged.String(), "client_id=") || !strings.Contains(logged.String(), "queued=1") || !strings.Contains(logged.String(), "head=2") {

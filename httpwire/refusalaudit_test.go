@@ -537,7 +537,7 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 			req: func(*apiCase, http.Handler) *http.Request {
 				return request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "If-Match", fixtureIfMatch)
 			},
-			status: http.StatusInternalServerError, code: "internal_not_run", log: "a 401 was written after admission",
+			status: http.StatusInternalServerError, code: "internal_not_run", log: "httpwire.refusal.unauthorized_late",
 		},
 		"a PersonOnly row's PersonGuard 401 that may have acted": {
 			row:    "settings.save",
@@ -545,7 +545,7 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 			req: func(*apiCase, http.Handler) *http.Request {
 				return request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "If-Match", fixtureIfMatch)
 			},
-			status: http.StatusInternalServerError, code: "internal_error", log: "a 401 was written after admission",
+			status: http.StatusInternalServerError, code: "internal_error", log: "httpwire.refusal.unauthorized_late",
 		},
 		"a GET row returning the guard's 401": {
 			row: "job.get",
@@ -557,7 +557,7 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 			req: func(*apiCase, http.Handler) *http.Request {
 				return request(http.MethodGet, "/api/jobs/one", "", "Cookie", "sid=s1")
 			},
-			status: http.StatusInternalServerError, code: "internal_error", log: "a 401 was written after admission",
+			status: http.StatusInternalServerError, code: "internal_error", log: "httpwire.refusal.unauthorized_late",
 		},
 		"a Keyed row returning the guard's 401": {
 			row: "jobs.start",
@@ -567,7 +567,7 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 				})
 			},
 			req:    func(_ *apiCase, api http.Handler) *http.Request { return startJob(api, "f") },
-			status: http.StatusBadGateway, code: "outcome_unknown", log: "a 401 was written after admission",
+			status: http.StatusBadGateway, code: "outcome_unknown", log: "httpwire.refusal.unauthorized_late",
 		},
 		"a producer writing a catalog 401 its row does not list": {
 			row: "archive.export",
@@ -581,7 +581,7 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 			req: func(*apiCase, http.Handler) *http.Request {
 				return request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1")
 			},
-			status: http.StatusInternalServerError, code: "internal_error", log: "a 401 was written after admission",
+			status: http.StatusInternalServerError, code: "internal_error", log: "httpwire.refusal.unauthorized_late",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -627,7 +627,7 @@ func TestAGuardlessAPIRefusesA401(t *testing.T) {
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
 	rec := httptest.NewRecorder()
 	c.mustBuild(t).ServeHTTP(rec, request(http.MethodGet, "/api/sso", ""))
-	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" || !sink.has("ERROR", "a 401 was written after admission") {
+	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" || !sink.has("ERROR", "httpwire.refusal.unauthorized_late") {
 		t.Errorf("answered %d %s, logged %q; want internal_error and the 401 named", rec.Code, rec.Body, sink.all())
 	}
 }
@@ -705,7 +705,7 @@ func TestAHoldsRefusalReachesTheAuditor(t *testing.T) {
 				t.Fatalf("answered %d %s; Refused saw %+v, want %+v", rec.Code, rec.Body, *calls, want)
 			}
 			logged := strings.Join(sink.all(), "\n")
-			if panicked := sink.has("ERROR", "RefusalAuditor panicked", "row=events.wait"); panicked != panics || strings.Contains(logged, "secret-in-panic") {
+			if panicked := sink.has("ERROR", "httpwire.auditor.panicked", "row=events.wait"); panicked != panics || strings.Contains(logged, "secret-in-panic") {
 				t.Errorf("panics %v; logged %q", panics, logged)
 			}
 		})

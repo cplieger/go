@@ -1,0 +1,32 @@
+# Log lines
+
+This page lists every line sse writes, for whoever reads an app's log or builds an alert on it. The lines go to the logger you pass with `WithLogger`, and to `slog.Default()` without one.
+
+The message of a line is a name that never changes with the case. The field `detail` says in one sentence what the line means for you, where the name does not say it. `client_id` names one connection, and is a number the hub gives. No line holds a topic, a client's tag or the value of a panic.
+
+| Line | Level | When | Fields |
+| --- | --- | --- | --- |
+| `sse.client.connected` | Debug | A client connected | `epoch`, `verdict`, `head`, `floor`, `replayed`, `client_id`, `scoped`, `topic_count`, `clients` |
+| `sse.client.disconnected` | Debug | The hub let go of a client, for whatever reason | `client_id`, `clients` |
+| `sse.client.evicted` | Warn | A client did not read fast enough and its buffer was full | `client_id`, `queued`, `head`, `detail` |
+| `sse.client.reset` | Debug | A stream ended with `sse:reset` | `reason`, `reset_unwritten`, `client_id` |
+| `sse.client.cap_reached` | Info | A client was refused because of `WithMaxClients` | `clients`, `max`, `detail` |
+| `sse.client.tag_rejected` | Warn | A client's tag has a wrong form, and the client is served without one | `length`, `class`, `detail` |
+| `sse.peer.disconnected` | Debug | A stream ended because the context of its request did, such as when the client goes away | `client_id` |
+| `sse.connect.scope_refused` | Debug | A client asked for topics that are out of the grammar or too many, and got `sse_scope` | `error` |
+| `sse.connect.hook_failed` | Warn | The function given to `WithOnConnect` returned an error of its own | `epoch`, `verdict`, `client_id`, `detail` |
+| `sse.cursor.rejected` | Debug | A client sent a `Last-Event-ID` that is no cursor | `length`, `error`, `detail` |
+| `sse.writer.unsupported` | Error | The response writer cannot flush or take a deadline, once for each hub | `writer`, `detail` |
+| `sse.stream.write_failed` | Debug | A write to a client failed or took too long, and its stream ended | `write`, `write_timeout`, `client_id`, `reason`, `reset_unwritten` |
+| `sse.scope.caller_refused` | Debug | The function given to `ScopeHandler` refused the caller | none |
+| `sse.scope.refused` | Debug | A caller of `ScopeHandler` asked for topics that are out of the grammar or too many | `error` |
+| `sse.presence.panicked` | Error | The presence hook panicked | `kind`, `cause`, `write`, `verdict`, `epoch`, `client_id`, `panic_type`, `stack`, `detail` |
+| `sse.shutdown.deadline_expired` | Warn | The context of `Shutdown` ended before all streams did | `remaining`, `detail` |
+| `sse.digest.method_refused` | Debug | A digest request was no `POST` | none |
+| `sse.digest.content_type_refused` | Debug | A digest request had another `Content-Type` than `application/json` | `length` |
+| `sse.digest.body_too_large` | Debug | A digest request's body was over the limit | `max_body` |
+| `sse.digest.body_malformed` | Debug | A digest request's body was no JSON of the right form | none |
+| `sse.digest.request_invalid` | Debug | A digest request broke a rule | `rule` |
+| `sse.digest.epoch_mismatched` | Debug | A digest request is of another epoch, and the client fetches everything again | `epoch`, `detail` |
+| `sse.digest.resolver_failed` | Warn | The `Resolver` returned an error, and the client fetches everything again | `subjects`, `detail` |
+| `sse.digest.resolver_mismatched` | Error | The `Resolver` did not answer each subject once and with a known status, and the client fetches everything again | `class`, `request_subjects`, `resolver_states`, `detail` |
