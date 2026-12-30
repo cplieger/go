@@ -8,12 +8,13 @@ It replaces `strings.ToLower` in a search, and the recipe that drops every accen
 
 ## Why use it
 
-- Case goes, with "ß" as "ss" and both forms of the small Greek sigma as one.
+- Case goes, with both forms of the small Greek sigma as one.
 - Accents go from Latin and Greek letters: "Čapek" is "capek", and "Việt Nam" is "viet nam".
-- In every other script a mark makes another letter, so it stays. "が" is not "か", and "й" is not "и".
+- Letters that few keyboards have become what people type for them. "coeur" finds "Cœur", "wolyn" finds "Wołyń", and "strasse" finds "Straße".
+- In every other script a mark makes another letter, so it stays. "が" is not "か", and "й" is not "и". Only the Russian "ё" is "е", as people type it.
 - Wide, narrow and joined forms become the usual ones: "Ｆａｔｅ" is "fate", and "ﬁlm" is "film".
 - The apostrophe goes, since nobody types it in a search. "oceans" finds "Ocean's Eleven".
-- One text has one fold, however its accents were typed. A fold can be stored: for characters that Unicode has today it stays the same in later versions.
+- One text has one fold, however its accents were typed. A fold can be stored: the rules stay the same for a major version.
 
 Use `strings.EqualFold` if you compare two names and an accent has to count.
 
@@ -39,15 +40,17 @@ Keep the fold beside the text when a database does the search, and fold what is 
 SELECT title FROM films WHERE instr(title_folded, ?) > 0
 ```
 
+Unicode's tables come with the Go version you build with. A new version of them brings new characters, and in rare cases it corrects an old one. A stored fold of such a text can then differ from a new one, and a search misses it until the text is folded anew.
+
 ## API
 
-- `Fold(s)` gives the text as a search compares it. It never fails: what is no UTF-8 becomes U+FFFD. A text with nothing to change comes back as it is, without a copy.
+- `Fold(s)` gives the text as a search compares it. It never fails: what is no UTF-8 becomes U+FFFD. A plain ASCII text with nothing to change comes back as it is, without a copy.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/textfold).
 
 ## Unsupported by design
 
-- A letter with a form of its own, such as "ø", "ł" or "đ", has no accent to take away. "o" does not find "ø".
+- "ä" is "a" and not "ae", as in every language but German.
 - textfold does not write one script in another: "tokyo" does not find "東京".
 - It does not split words, rank hits or forgive a typing mistake.
 - It has no rules for one language alone. In Turkish "ı" and "i" are two letters, and here they are one.

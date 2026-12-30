@@ -26,10 +26,17 @@ func TestFold(t *testing.T) {
 		"İstanbul DIŞ dış":                "istanbul dis dis",
 		"ὈΔΥΣΣΕΎΣ Ὀδυσσεύς":               "οδυσσευσ οδυσσευσ",
 		"ᾳ ΐ":                             "α ι",
-		"Ø ø Ł ł Đ đ Æ":                   "ø ø ł ł đ đ æ",
+		"Æon Flux":                        "aeon flux",
+		"Le Cœur des hommes":              "le coeur des hommes",
+		"Wołyń":                           "wolyn",
+		"Đất phương Nam":                  "dat phuong nam",
+		"Ǿǽ Þór Guðrún ħŧ":                "oae thor gudrun ht",
+		"Ї ї Ў е\u0306\u0308":             "ї ї ў \u04d7",
+		"a\u20dd a\u302e'\u0334":          "a a",
+		"Ø ø Ł ł Đ đ Æ":                   "o o l l d d ae",
 		"が か パン ハン ガ":                     "が か パン ハン ガ",
 		"か\u3099 ｶﾞ":                      "が ガ",
-		"Йод иод ёлка Ё":                  "йод иод ёлка ё",
+		"Йод иод ёлка Ё":                  "йод иод елка е",
 		"한국 \u1112\u1161\u11ab":           "한국 한",
 		"ไม่ है":                          "ไม่ है",
 		"שָׁלוֹם":                         norm.NFC.String("שָׁלוֹם"),
@@ -43,6 +50,16 @@ func TestFold(t *testing.T) {
 		if got := textfold.Fold(in); got != want {
 			t.Errorf("Fold(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The tables of Unicode decide what a fold is, and apps store folds. When this fails, a
+// new version of them has come: hold the fold of every character the old one had against
+// the last release, and keep each that differs, before you write the new number here.
+func TestUnicodeVersion(t *testing.T) {
+	t.Parallel()
+	if unicode.Version != "17.0.0" || norm.Version != "17.0.0" {
+		t.Errorf("Unicode %s in Go and %s in x/text, want 17.0.0, for which every fold was looked at", unicode.Version, norm.Version)
 	}
 }
 
@@ -72,7 +89,7 @@ func TestFoldGivesAPlainTextBack(t *testing.T) {
 // FuzzFold holds that a fold is its own, and that neither case nor the way an accent is
 // written changes it.
 func FuzzFold(f *testing.F) {
-	for _, s := range []string{"Pokémon", "Straße", "ὈΔΥΣΣΕΎΣ", "ｶﾞ", "İı", "\u0345", "ŉǰ", "ﷺ", "a\xff\u0301", "\u1e9e\u0301", "'\u0301", "A'\u0651", "\xf0\u0155", "\u0f73\u0f71"} {
+	for _, s := range []string{"Pokémon", "Straße", "ὈΔΥΣΣΕΎΣ", "ｶﾞ", "İı", "\u0345", "ŉǰ", "ﷺ", "a\xff\u0301", "\u1e9e\u0301", "'\u0301", "A'\u0651", "\xf0\u0155", "\u0f73\u0f71", "a\u302e'\u0334", "か\u302e'\u0334", "е\u0306\u0308"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
