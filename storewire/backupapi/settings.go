@@ -18,7 +18,7 @@ import (
 )
 
 type (
-	// Hour is an hour of the day in the time zone of the container.
+	// Hour is an hour of the day in the time zone that the state names.
 	Hour int
 	// Kept is how many backups of a kind stay, 0 for none.
 	Kept int
@@ -49,12 +49,27 @@ func Section() *settings.Section[Settings] {
 	}
 }
 
-// Row is the calls of the section, for the Rows of the set that holds it. Who may
-// bring a backup back may change it, in the same way. By it backups.settings knows the set
-// as well.
+// keepFewer is the action that a save of fewer kept backups takes a person for.
+const keepFewer = "keep_fewer_backups"
+
+// removes says that a run removes old backups of a kind after this change. While none is
+// made the old ones stay, however many there are, and the first run after that leaves only
+// as many as it is told.
+func removes(was, now Kept) bool { return now < was || was == 0 && now > 0 }
+
+// Row is the calls of the section, for the Rows of the set that holds it. Who may save
+// the app's settings may save it, an API key among them. A save after which the next run
+// removes old backups asks for the right of Restore and for a person who has just signed in,
+// as their deletion does: a stolen key could have spoilt data push out every good backup.
+// These are fewer kept ones, and a kind that is switched off or on again. By the row
+// backups.settings knows the set as well.
 func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
-		Section: c.c.Section, Title: "Backups", ReadRight: c.c.Restore.Scope, SaveAccess: c.c.Restore, Importer: &c.settings,
+		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
+		RemoveRight: c.c.Restore.Scope, RemoveAction: keepFewer,
+		Removes: func(was, now Settings) bool {
+			return removes(was.Nightly, now.Nightly) || removes(was.ByHand, now.ByHand) || removes(was.ByKey, now.ByKey)
+		},
 	}
 }
 
@@ -108,8 +123,8 @@ func (c *Calls) bringSettings(ctx context.Context, call httpwire.Call[httpwire.N
 
 func (c *Calls) takeSettings(ctx context.Context, a Attempt, name string) {
 	var unread error
-	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables ...string) (b []byte, err error) {
-		b, err = c.c.Backups.Settings(ctx, name, s, tables...)
+	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables map[string]settings.GiveRows) (b []byte, err error) {
+		b, err = c.c.Backups.Settings(ctx, name, s, tables)
 		unread = err
 		return b, err
 	})
@@ -186,8 +201,20 @@ func (c *Calls) Apply(ctx context.Context) error {
 		keep[f.Name] = backup.Keep{Nightly: number(now.Nightly), ByHand: number(now.ByHand), ByKey: number(now.ByKey)}
 	}
 	c.hour.Store(int64(now.Hour))
-	return c.c.Backups.SetKeep(keep)
+	if err = c.c.Backups.SetKeep(keep); err == nil {
+		c.Changed() // the state names the time zone, which can be another one now
+	}
+	return err
 }
 
-// Hour is the hour of the nightly backup, for [backup.Backups.Nights].
-func (c *Calls) Hour() int { return int(c.hour.Load()) }
+// Night is the hour of the nightly backup and the time zone it is in, for
+// [backup.Backups.Nights].
+func (c *Calls) Night() (hour int, zone *time.Location) { return int(c.hour.Load()), c.zone() }
+
+// zone is never nil.
+func (c *Calls) zone() *time.Location {
+	if c.c.Zone == nil {
+		return time.Local //nolint:gosmopolitan // that of the container
+	}
+	return cmp.Or(c.c.Zone(), time.Local) //nolint:gosmopolitan // see above
+}

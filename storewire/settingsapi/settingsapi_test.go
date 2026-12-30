@@ -90,6 +90,72 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 	return appIn(t, filepath.Join(t.TempDir(), "live"), sqlitestore.Create, edit...)
 }
 
+func TestWhatRemovesAsksFor(t *testing.T) {
+	yes := func(_, _ site) bool { return true }
+	local := func() *settings.Section[site] { return &settings.Section[site]{Name: "site", Local: true} }
+	for name, row := range map[string]settingsapi.Row{
+		"nothing to ask for":               &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
+		"a right and nobody who asks":      &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
+		"a person for what a file changes": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site"}, Removes: yes, RemoveAction: "move_house"},
+	} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Rows = []settingsapi.Row{row}
+		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "Remove") {
+			t.Errorf("%s: %v, want it refused", name, err)
+		}
+	}
+
+	// Without May nobody can say who has another right than the one of the set.
+	one := settings.Section[site]{Name: "site", Local: true}
+	sections, err := settings.New("test", sealed.New([32]byte{1}), &one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for right, want := range map[string]bool{"settings": true, "history.delete": false} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Settings, set.Tables, set.May, set.Read.Scope = sections, nil, nil, "settings"
+		set.Rows = []settingsapi.Row{&settingsapi.Section[site, settingsapi.NoSecrets]{Section: &one, Removes: yes, RemoveRight: right}}
+		if _, err := settingsapi.Adapter(set); (err == nil) != want {
+			t.Errorf("the right %q in a set without May: %v", right, err)
+		}
+	}
+}
+
+// A shorter time for a history deletes some of it, so it asks for the right to delete, in a
+// save as in a file.
+func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight = func(was, now scan) bool { return now.Hours < was.Hours }, "history.delete"
+			}
+		}
+	})
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "history.delete"
+	save := func(hours string) (tag string, status int, code errcode.Code) {
+		tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+		got := a.call(t, http.MethodPut, "scan", tag, `{"value":{"hours":`+hours+`,"report":false}}`)
+		return tag, got.status, got.code
+	}
+	was, status, code := save("23") // the default is 24
+	if status == http.StatusOK || code != settingsapi.CodeRightMissing {
+		t.Errorf("a shorter time without the right: %d %s", status, code)
+	}
+	if tag, status, _ := save("30"); status != http.StatusOK || tag != was {
+		t.Errorf("a longer time: %d, and the refused save has left another tag: %v", status, tag != was)
+	}
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a file without the right: %d %s", got.status, got.body)
+	}
+	a.lacks = "nothing"
+	if _, status, _ := save("5"); status != http.StatusOK {
+		t.Errorf("a shorter time with the right: %d", status)
+	}
+}
+
 // What comes in by an Importer asks for every right that a file asks for.
 func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 	var importer settingsapi.Importer
@@ -116,13 +182,13 @@ func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 	}
 	a.lacks = "nothing"
 	then := "nothing"
-	read := func(ctx context.Context, s *settings.Settings, tables ...string) ([]byte, error) {
+	read := func(ctx context.Context, s *settings.Settings, tables map[string]settings.GiveRows) ([]byte, error) {
 		a.lacks = then
 		db, err := a.set.DB("app")
 		if err != nil {
 			return nil, err
 		}
-		return s.Export(ctx, db, tables...)
+		return s.Export(ctx, db, tables)
 	}
 	if _, err := importer.Import(t.Context(), read); err != nil || left <= 0 || left > 5*time.Minute {
 		t.Errorf("an import: %v, and its save has %v, want an end that no page gives it", err, left)
@@ -669,6 +735,33 @@ func TestWhatTheAppLacks(t *testing.T) {
 		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "Needs") {
 			t.Errorf("%s: %v, want it refused", name, err)
 		}
+	}
+}
+
+// A table says itself what its rows look like in the file, and gets them back like that.
+func TestATableGivesItsRows(t *testing.T) {
+	var took []map[string]any
+	a := newApp(t, func(s *settingsapi.Set) {
+		s.Tables[0].Give = func(ctx context.Context, tx *sqlitestore.Tx) ([]map[string]any, error) {
+			var name string
+			err := tx.QueryRowContext(ctx, "select name from hosts").Scan(&name)
+			return []map[string]any{{"address": "https://" + name, "owners": []string{"ada"}}}, err
+		}
+		s.Tables[0].Take = func(_ context.Context, _ *sqlitestore.Tx, rows []map[string]any) error {
+			took = rows
+			return nil
+		}
+	})
+	view[mail](t, a.call(t, http.MethodPut, "mail", view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"headers":{},"host":"one.example.org","user":"","port":25}}`))
+	file := a.call(t, http.MethodGet, "export", "", "")
+	if !strings.Contains(file.body, "https://one.example.org") {
+		t.Fatalf("the file: %d %s", file.status, file.body)
+	}
+	if got := a.call(t, http.MethodPost, "import", "", file.body); got.status != http.StatusOK {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	if want := []map[string]any{{"address": "https://one.example.org", "owners": []any{"ada"}}}; !reflect.DeepEqual(took, want) {
+		t.Errorf("the table gets %v, want %v", took, want)
 	}
 }
 

@@ -113,8 +113,16 @@ Two functions of the `Set` stand around every write:
 ## Who may do what
 
 `Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
+**A save that deletes something asks for what the deletion asks for.** A shorter time for a history is such a save. Say which ones they are in `Removes`, and what they need in `RemoveRight`, in `RemoveAction`, or in both:
 
-The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where only a person saves it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
+```go
+Removes:     func(was, now History) bool { return now.Days < was.Days },
+RemoveRight: "history.delete",
+```
+
+With a `RemoveAction` the save takes a person, and your guard's `Person` says whether their sign-in is recent enough. All other saves need the section's own right alone. Every file of settings asks for the `RemoveRight` of each section it could change, as it asks for the other rights.
+
+The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
 Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
 
@@ -140,5 +148,13 @@ An import puts the sections of the file in the place of what is there and asks f
 - **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing. Its error can be an `errcode.FieldErrors`, whose paths stand inside the section: answer `invalid_body` with `value.` in front of each.
 - **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. [`backupapi`](backups.md) does this for the settings of a backup.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
+
+**A table that points into another one** says itself what its rows look like in a file. The number of a row means nothing on another machine, so give the thing itself in `Give`, and take it in the same form in `Take`:
+
+```go
+settingsapi.Table{Name: "connections", Give: app.giveConnections, Take: app.takeConnections}
+```
+
+`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a `string`, an `int`, an `int64`, a `float64`, a `bool`, `nil`, a `[]byte`, or a `[]string` or `[]any` of these. The name of a column that a backup leaves out is refused. Never give what stands in it under another name: a file has no secret. Say in a field of your own that there was one, such as `"secret": true`. A file from before you had `Give` has the table's own columns, so let `Take` refuse a row without the fields it needs.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

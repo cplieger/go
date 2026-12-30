@@ -68,7 +68,7 @@ const importEnds = 5 * time.Minute
 // of the app has panicked. Beside an error the answer has Sections when they are saved all
 // the same, and only Landed has failed. With [sqlitestore.ErrUnknown] nobody knows whether
 // they are.
-func (i *Importer) Import(ctx context.Context, read func(ctx context.Context, s *settings.Settings, tables ...string) ([]byte, error)) (out Imported, err error) {
+func (i *Importer) Import(ctx context.Context, read func(ctx context.Context, s *settings.Settings, tables map[string]settings.GiveRows) ([]byte, error)) (out Imported, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = &PanicError{Attrs: slogx.PanicAttrs(p)}
@@ -78,7 +78,7 @@ func (i *Importer) Import(ctx context.Context, read func(ctx context.Context, s 
 	if s == nil {
 		return out, errNoSet
 	}
-	b, err := read(ctx, s.Settings, s.tableNames()...)
+	b, err := read(ctx, s.Settings, s.gives())
 	if err != nil {
 		return out, err
 	}

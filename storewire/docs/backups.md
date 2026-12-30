@@ -24,9 +24,12 @@ calls, err = backupapi.New(backupapi.Config{
 	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
 	Section: section, SettingsFile: "app",
 	Place:   "/backups",                              // people choose a folder below Place
-	Read:    readAccess, Make: makeAccess, Restore: adminAccess,
+	Read:    readAccess, Make: makeAccess,
+	Settings: settingsAccess,                         // the Save of your settings
+	Restore: adminAccess,
 	Who:     func(ctx context.Context) string { return account.Name(ctx) },
 	Restart: app.Restart,
+	Zone:    app.TimeZone,                            // the setting general.time_zone, as a *time.Location
 	Counts:  map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}},
 	Changes: "backups",
 })
@@ -45,7 +48,7 @@ if errors.Is(err, sqlitestore.ErrMissing) {
 }
 // app.store() has to return the store from here on
 err = calls.Apply(ctx)                                // takes the saved settings over
-go backups.Nights(ctx, calls.Hour)
+go backups.Nights(ctx, calls.Night)
 ```
 
 An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So ask `calls.Found` before `Create`.
@@ -62,7 +65,13 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 `Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back.
 
-`Restore` brings a backup back, deletes one, chooses their folder and changes the settings. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
+`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** The next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run after that removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups`, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
+
+Another folder can have backups of this app from before, more than the numbers of now allow. The next run there keeps the newest ones and removes the rest, as in every folder.
+
+Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
+
+`Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
 
 **Write down who did it.** `Before` in the `Config` runs before somebody brings a backup, its settings or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
 
@@ -94,6 +103,8 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
 
 A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". `without` names what no backup holds, and `missing` a file of your app that this one does not have.
+
+The hour of the nightly backup is one in your app's own time zone, which `Zone` gives. Without it the hour follows the clock of the container, which is UTC in most images. Take a new zone over before you call `calls.Apply`, which tells the open pages, and call it too where the zone is saved by another set or by a call of your own. A change of the zone or the hour holds within an hour, and on the days when the clocks change one backup is made as on every other day. The state names the zone in `time_zone`, such as `Europe/Paris`, so show it beside the hour. Embed `time/tzdata` in your app when its image has no time zones.
 
 `last_good` is since when every file of your app has a good backup. It is left out while one has none.
 
@@ -154,7 +165,7 @@ Setup: httpwire.Access{Class: httpwire.Key, Schemes: []string{"setup"}},
 
 The scheme stands among the `Schemes` of your table, with the header that carries the code. Two things are up to you, because `backupapi` cannot check them:
 
-- **Only the setup has this scheme.** `New` refuses one that `Read`, `Make` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
+- **Only the setup has this scheme.** `New` refuses one that `Read`, `Make`, `Settings` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
 - **Your guard refuses this scheme as soon as the app has an owner.**
 
 1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.

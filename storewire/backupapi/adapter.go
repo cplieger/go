@@ -50,6 +50,10 @@ type Config struct {
 	// nothing of the old backups that go by the settings. A restore and a way back
 	// replace a log that lies in the store, too.
 	Before func(ctx context.Context, a Act) error
+	// Zone is the app's own time zone, from its setting general.time_zone. The hour of the
+	// nightly backup is one in it. It is asked each time, so a change holds at once. Without
+	// it, and where it is nil, the hour is in the time zone of the container.
+	Zone func() *time.Location
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
 	Counts map[string]Table
@@ -62,14 +66,15 @@ type Config struct {
 	// optional.
 	Changes string
 	// Read and Make say who may see the backups and who may make one, an API key among
-	// them if you like. Restore says who may bring one back, delete one and change the
-	// settings: a person with a right of its own who has just signed in.
-	Read, Make, Restore httpwire.Access
+	// them if you like. Settings says who may choose their folder: the Save of the app's
+	// settings. Restore says who may bring one back and delete one: a person with a right of
+	// its own who has just signed in.
+	Read, Make, Settings, Restore httpwire.Access
 	// Setup lets whoever sets the app up bring a backup back before there is anybody
 	// with a right, such as by a code that a command on the server prints. Its calls are the
 	// backups.setup ones, and without it there are none. It is a Key with a scheme that
-	// only the setup of the app has: New can compare it with Read, Make and Restore
-	// alone. The guard has to refuse that scheme as soon as the app has an owner.
+	// only the setup of the app has: New can compare it with Read, Make, Settings
+	// and Restore alone. The guard has to refuse that scheme as soon as the app has an owner.
 	Setup httpwire.Access
 	// Store is what the app opens its store with.
 	Store sqlitestore.Config
@@ -150,13 +155,22 @@ func (c *Config) check() error {
 		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Who and Restart")
 	case r.Class != httpwire.Session || !r.PersonOnly || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
 		return errors.New("backupapi: Restore replaces all data, so it is a Session with PersonOnly, RecentFullSignIn and a Scope")
-	case c.Setup.Class != 0 && (c.Setup.Class != httpwire.Key || slices.ContainsFunc(c.Setup.Schemes, func(s string) bool {
-		return slices.Contains(slices.Concat(c.Read.Schemes, c.Make.Schemes, r.Schemes), s)
-	})):
-		return errors.New("backupapi: Setup brings a backup back without a sign-in, so it is a Key with a scheme of its own, such as the code of the setup")
-	default:
+	}
+	if s := c.Settings.Class; s == 0 || s == httpwire.Public {
+		return errors.New("backupapi: Settings says who may choose the folder for the backups, as the Save of the app's settings does")
+	}
+	return c.checkSetup()
+}
+
+func (c *Config) checkSetup() error {
+	if c.Setup.Class == 0 {
 		return nil
 	}
+	others := slices.Concat(c.Read.Schemes, c.Make.Schemes, c.Settings.Schemes, c.Restore.Schemes)
+	if c.Setup.Class != httpwire.Key || slices.ContainsFunc(c.Setup.Schemes, func(s string) bool { return slices.Contains(others, s) }) {
+		return errors.New("backupapi: Setup brings a backup back without a sign-in, so it is a Key with a scheme of its own, such as the code of the setup")
+	}
+	return nil
 }
 
 func (c *Calls) before(ctx context.Context, a Act) error {
@@ -280,7 +294,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 	add(true, httpwire.Endpoint{
 		Name: "state", Method: http.MethodGet, Path: "/backups/state", Access: c.c.Read, Response: reflect.TypeFor[State](),
 		Summary:     "Read how the backups stand",
-		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, and how the last way back went.",
+		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, in which time zone the hour of the nightly one is, and how the last way back went.",
 	}, func(name string) httpwire.Binding {
 		return httpwire.Bind(name, func(ctx context.Context, _ httpwire.NoParts) (State, error) {
 			return c.state(ctx, name == area+".state")
@@ -340,12 +354,12 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Codes:       []errcode.Code{CodeUnknown},
 	}, bound(c.withdraw))
 	add(true, httpwire.Endpoint{
-		Name: "folders", Method: http.MethodGet, Path: "/backups/folders", Access: c.c.Restore, Response: reflect.TypeFor[Folders](),
+		Name: "folders", Method: http.MethodGet, Path: "/backups/folders", Access: c.c.Settings, Response: reflect.TypeFor[Folders](),
 		Summary:     "Read the folders to choose from",
 		Description: "Answers the folders that can hold the backups, by name, whether each lies on the disk of the data, and which one is chosen.",
 	}, bound(c.folders))
 	add(true, httpwire.Endpoint{
-		Name: "move", Method: http.MethodPost, Path: "/backups/move", Access: c.c.Restore, Request: reflect.TypeFor[Move](),
+		Name: "move", Method: http.MethodPost, Path: "/backups/move", Access: c.c.Settings, Request: reflect.TypeFor[Move](),
 		Summary:     "Choose the folder for the backups",
 		Description: "Sends the backups to another folder from now on. Those that are there already stay where they are.",
 		Codes:       []errcode.Code{CodeRunning, CodeFolderGone, CodeFolderClosed},
@@ -383,6 +397,9 @@ func when(t time.Time) *time.Time {
 func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
 	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions))}
+	if zone := c.zone().String(); zone != "Local" { // the container has a file without a name
+		out.TimeZone = zone
+	}
 	out.LastGood, out.LastFailed = c.ends(s)
 	for i, code := range s.Conditions {
 		out.Conditions[i] = Condition(code)
