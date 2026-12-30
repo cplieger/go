@@ -32,6 +32,9 @@ func TestError_theWordForTheLog(t *testing.T) {
 	if !errors.Is(r.Err, syscall.ECONNREFUSED) {
 		t.Errorf("%v is not ECONNREFUSED", r.Err)
 	}
+	if why := errors.Unwrap(r.Err); why == nil || strings.Contains(why.Error(), strings.TrimPrefix(srv.URL, "http://")) {
+		t.Errorf("the cause is %v, want one without the server's address", why)
+	}
 	for err := r.Err; err != nil; err = errors.Unwrap(err) {
 		if s := fmt.Sprintf("%v %+v %#v", err, err, err); strings.Contains(s, key) {
 			t.Errorf("%T shows the key: %s", err, s)
