@@ -150,10 +150,12 @@ func rangeOf(t reflect.Type) (lo, hi int64) {
 	if r, ok := methodOf[ranged](t); ok {
 		return r.Range()
 	}
-	least, most := kindBounds(t)
-	lo, hi = max(least.Int64(), -jsonx.MaxSafeInteger), jsonx.MaxSafeInteger
-	if most.IsInt64() {
-		hi = min(hi, most.Int64())
+	lo, hi = -jsonx.MaxSafeInteger, jsonx.MaxSafeInteger
+	switch bits := t.Bits(); {
+	case isUnsignedKind(t):
+		lo, hi = 0, min(hi, 1<<min(bits, 62)-1)
+	case bits < 64:
+		lo, hi = -1<<(bits-1), 1<<(bits-1)-1
 	}
 	return lo, hi
 }
