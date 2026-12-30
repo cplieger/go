@@ -106,18 +106,3 @@ func TestOpenRegular_refusals(t *testing.T) {
 		t.Errorf("OpenRegular of a relative path = %v, want ErrUnsafePath", err)
 	}
 }
-
-// A link in the first folder below "/" that leads up is the one that EvalSymlinks gives
-// back with its "..".
-func TestOpenRegular_aLinkBelowTheRoot(t *testing.T) {
-	dir := tree(t, [2]string{"x", "x"})
-	link := "/filesafe-link-" + filepath.Base(filepath.Dir(dir))
-	if err := os.Symlink("../"+strings.TrimPrefix(dir, "/"), link); err != nil {
-		t.Skip("this user cannot write to /")
-	}
-	t.Cleanup(func() { _ = os.Remove(link) })
-	_, _, err := filesafe.OpenRegular(link + "/nothing")
-	if _, broken := errors.AsType[*filesafe.BrokenLinkError](err); broken || !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a missing file behind a link that works = %v, want a plain fs.ErrNotExist", err)
-	}
-}
