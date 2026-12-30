@@ -33,9 +33,6 @@ var (
 	ErrNotSocket = errors.New("ownersock: the socket path holds something that is not a socket")
 )
 
-var errLockReached = fmt.Errorf("the lock file grants another user access in a directory they can reach, so they could hold it and no start would succeed: %w",
-	filesafe.ErrNoCustody)
-
 // errOverflowPeer refuses a peer whose uid is the kernel's overflow uid, the
 // number user_namespaces(7) gives every uid with no mapping in this user
 // namespace, so a peer of that uid cannot be told from an unmapped one.
@@ -64,13 +61,12 @@ const warnUIDs = 16
 
 // Config describes the admin socket [Listen] binds.
 type Config struct {
-	// Logger receives the refusal warnings and the socket directory's reach
-	// warning; nil is slog.Default().
+	// Logger receives the refusal warnings and the warning about a socket directory
+	// others can change or read; nil is slog.Default().
 	Logger *slog.Logger
 	// Path is the socket's absolute, clean path, at most 107 bytes, in a
-	// directory of its own that only root and the server's user can modify.
-	// A missing directory is created at 0700, so its parent must be writable
-	// by the server's user.
+	// directory of its own. A missing directory is created at 0700, so its
+	// parent must be writable by the server's user.
 	Path string
 }
 
@@ -88,9 +84,9 @@ var (
 )
 
 // Listen binds c.Path's socket at 0600 behind a peer-checking Accept; Close
-// removes it unless another server has taken its place. filesafe.OpenPrivateDir creates the directory at 0700 or
-// judges it, and filesafe.Trust{}.CheckCustody refuses it if anyone but root
-// and the server's user can modify it or a directory above. On a path over
+// removes it unless another server has taken its place. A missing directory is
+// created at 0700. One that others can change is served with a warning: they can take
+// the socket away, but Client sends nothing to a server of theirs. On a path over
 // 107 bytes, not absolute or not clean, it fails before touching the
 // directory. A live socket refuses start,
 // a dead one is replaced, any other file stays. Starts take turns on a lease
@@ -108,28 +104,20 @@ func Listen(c Config) (net.Listener, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// Judged before OpenPrivateDir makes anything: whoever can modify the
-	// path above the directory could redirect where it is made.
-	if err := (filesafe.Trust{}).CheckCustody(filepath.Dir(dir), false); err != nil {
-		return nil, newFileError("socket directory", err)
-	}
-	// The chmod below goes through this root, so a swap of the directory's name
-	// after the bind cannot redirect it.
+	// What happens to the socket's name goes through this root, so a swap of the
+	// directory's name cannot redirect it.
 	root, reach, err := filesafe.OpenPrivateDir(dir)
 	if err != nil {
 		return nil, newFileError("socket directory", err)
 	}
-	if reach != nil {
+	if cerr := (filesafe.Trust{}).CheckCustody(dir, true); cerr != nil {
+		logger.Warn("ownersock: others can change the socket's directory, so they can take the socket away; no command goes to a server of theirs",
+			"error", newFileError("socket directory", cerr))
+	} else if reach != nil {
 		logger.Warn("ownersock: others can reach the socket's directory", "reach", reach.String())
 	}
-	// A principal that can modify the directory can unlink the socket and bind
-	// its own; one that can only read it cannot connect to the 0600 socket.
-	if err = (filesafe.Trust{}).CheckCustody(dir, true); err != nil {
-		_ = root.Close()
-		return nil, newFileError("socket directory", err)
-	}
 	name := filepath.Base(path)
-	ul, own, err := bindOwn(root, path, name, reach != nil)
+	ul, own, err := bindOwn(root, path, name)
 	if err != nil {
 		_ = root.Close()
 		return nil, err
@@ -150,15 +138,15 @@ func Listen(c Config) (net.Listener, error) {
 
 // bindOwn binds the socket, sets its mode and notes which file it is, all under the
 // socket's lease.
-func bindOwn(root *os.Root, path, name string, dirReached bool) (*net.UnixListener, os.FileInfo, error) {
-	lease, err := lockSocket(root, name+".lock", dirReached)
+func bindOwn(root *os.Root, path, name string) (*net.UnixListener, os.FileInfo, error) {
+	lease, err := lockSocket(root, name+".lock")
 	if err != nil {
 		return nil, nil, err
 	}
 	// The lock file holds no data, and closing the descriptor drops the flock
 	// whatever Close reports.
 	defer lease.Close()
-	ul, err := bind(path)
+	ul, err := bind(root, path, name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -181,25 +169,12 @@ func bindOwn(root *os.Root, path, name string, dirReached bool) (*net.UnixListen
 }
 
 // lockSocket takes the socket's lease within leaseWait, so a holder that never
-// lets go fails the start instead of hanging it. In a directory others can
-// reach, a lock file they can open is refused: flock(2) needs only a read
-// descriptor, so any of them could hold the lease and no start would succeed.
-func lockSocket(root *os.Root, name string, dirReached bool) (*filesafe.Lease, error) {
+// lets go fails the start instead of hanging it.
+func lockSocket(root *os.Root, name string) (*filesafe.Lease, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), leaseWait)
 	defer cancel()
 	lease, err := filesafe.AcquireLeaseInRoot(ctx, root, name)
 	if err != nil {
-		return nil, newFileError("socket lock", err)
-	}
-	if !dirReached {
-		return lease, nil
-	}
-	reach, err := lease.Reach()
-	if err == nil && reach != nil {
-		err = errLockReached
-	}
-	if err != nil {
-		_ = lease.Close()
 		return nil, newFileError("socket lock", err)
 	}
 	return lease, nil
@@ -222,12 +197,12 @@ func checkPath(path string) error {
 // followed by one more bind, never a loop. The caller holds the socket's
 // lease, so no other start removes or binds between the probe and the second
 // bind.
-func bind(path string) (*net.UnixListener, error) {
+func bind(root *os.Root, path, name string) (*net.UnixListener, error) {
 	ul, err := listenUnix(path)
 	if !errors.Is(err, syscall.EADDRINUSE) {
 		return ul, err
 	}
-	if rmErr := removeDeadSocket(path); rmErr != nil {
+	if rmErr := removeDeadSocket(root, path, name); rmErr != nil {
 		return nil, rmErr
 	}
 	ul, err = listenUnix(path)
@@ -249,8 +224,8 @@ func listenUnix(path string) (*net.UnixListener, error) {
 // behind it, and reports a path emptied since the bind (a server closing) as
 // free. A live socket, a file that is not a socket (a symlink included) and
 // a probe that fails any other way are refused and nothing is removed.
-func removeDeadSocket(path string) error {
-	fi, err := os.Lstat(path)
+func removeDeadSocket(root *os.Root, path, name string) error {
+	fi, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -274,7 +249,7 @@ func removeDeadSocket(path string) error {
 	case !errors.Is(err, syscall.ECONNREFUSED):
 		return newOpError("probing the socket", err)
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return newOpError("removing a dead socket", err)
 	}
 	return nil
