@@ -40,6 +40,7 @@ var concepts = []struct {
 		return anyRow(t, func(ep *Endpoint) bool { return ep.Request != nil || len(ep.RequestTypes) > 0 })
 	}},
 	{id: "paging", title: "Pages", when: func(t *Table) bool { return anyRow(t, func(ep *Endpoint) bool { return ep.List }) }},
+	{id: "searching", title: "Searching, sorting and counting a list", when: func(t *Table) bool { return anyRow(t, inOneForm) }},
 	{id: "idempotency", title: "Idempotency keys", when: func(t *Table) bool { return anyRow(t, func(ep *Endpoint) bool { return ep.Keyed }) }},
 	{id: "if-match", title: "Tags and If-Match", when: func(t *Table) bool { return anyRow(t, func(ep *Endpoint) bool { return ep.IfMatch }) }},
 	{id: "resend", title: "Sending a write again", when: func(t *Table) bool {
