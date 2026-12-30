@@ -8,7 +8,7 @@ if len(os.Args) > 1 && os.Args[1] == "store" {
 }
 ```
 
-`backupConfig` is the `backup.Config` your app makes its [nightly backups](nightly-backups.md) with. Leave `Open` empty: the command opens the store itself.
+`backupConfig` is the `backup.Config` your app makes its [nightly backups](nightly-backups.md) with. Leave `Open` empty: the command opens the store itself. If your program on the server has another name than your app, put it into `Program`, so that the command names the right one in what it says.
 
 It needs no shell in your image. With `docker compose run` it has the folders and the user of your app:
 

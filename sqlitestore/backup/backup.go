@@ -65,6 +65,9 @@ type Config struct {
 	Open func() *sqlitestore.Set
 	// App is how the names of the files begin, "notes".
 	App string
+	// Program is what a person types before "store" where that is not App, "notesd". The
+	// command names it in what it says.
+	Program string
 	// Dir is the app's own folder for backups, "backups" beside the live one when it is
 	// empty. It is made when it is missing.
 	Dir string
@@ -375,16 +378,22 @@ func (b *Backups) giveRoom(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	all := true
 	defer func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if ctx.Err() == nil {
+		switch {
+		case ctx.Err() != nil:
+		case all:
 			b.roomed = time.Now()
+		default: // or nobody would try before the next night
+			b.failed = time.Now()
 		}
 	}()
 	for _, f := range b.c.Store.Files {
 		db, err := b.db(f.Name)
 		if err != nil { // its backup has said so
+			all = false
 			continue
 		}
 		s, err := db.State(ctx)
@@ -397,13 +406,14 @@ func (b *Backups) giveRoom(ctx context.Context) {
 		if err != nil {
 			b.c.log().Warn("backup.room_not_given_back", "file", f.Name, "error", err)
 		}
-		b.check(ctx, db, f.Name)
+		all = b.check(ctx, db, f.Name) && all
 	}
 }
 
 // check reads a live file once a night. A backup of a damaged one fails, but that can have
-// other causes, and what a backup leaves out it does not check.
-func (b *Backups) check(ctx context.Context, db *sqlitestore.DB, file string) {
+// other causes, and what a backup leaves out it does not check. done is false when nobody
+// knows yet how the file is.
+func (b *Backups) check(ctx context.Context, db *sqlitestore.DB, file string) (done bool) {
 	b.mu.Lock()
 	var night time.Time
 	if b.plan != nil {
@@ -412,17 +422,18 @@ func (b *Backups) check(ctx context.Context, db *sqlitestore.DB, file string) {
 	had := !b.checks[file].Before(night) && !night.IsZero() // the run comes again and again when a backup has failed
 	b.mu.Unlock()
 	if had {
-		return
+		return true
 	}
 	if _, err := db.Check(ctx); err != nil && !errors.Is(err, sqlitestore.ErrDamaged) { // the store has logged that one
 		if ctx.Err() == nil && !errors.Is(err, sqlitestore.ErrClosed) {
 			b.c.log().Warn("backup.live_file_not_checked", "file", file, "error", err)
 		}
-		return
+		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.checks[file] = time.Now()
+	return true
 }
 
 func (b *Backups) take(ctx context.Context, why Reason) error {
@@ -620,7 +631,7 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 		if o.Fits == StoreDamaged || o.File != x.File || o.Store != x.Store || o.Why != x.Why {
 			continue
 		}
-		same := x.Why == Nightly && o.digest == x.digest && o.KeyID == x.KeyID && !o.ahead()
+		same := x.Why == Nightly && !o.ahead() && (oneNight(o.Made, x.Made) || o.digest == x.digest && o.KeyID == x.KeyID)
 		if !same && kept < most {
 			kept++
 			continue
@@ -636,6 +647,14 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 		b.c.log().Info("backup.removed", "name", o.Name)
 	}
 	return err
+}
+
+// oneNight says that two nightly backups have the same date in their names. The later one
+// takes the place of the other: else whoever may set the hour could move it on and on, and
+// push out in a morning what a week has kept. The date is that of UTC, since a time zone is
+// a setting too, and in one of them a new day begins every hour.
+func oneNight(x, y time.Time) bool {
+	return x.UTC().Format(time.DateOnly) == y.UTC().Format(time.DateOnly)
 }
 
 // lookAgain forgets those that could not be removed and are gone now. A share can hang

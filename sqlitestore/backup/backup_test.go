@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -260,7 +261,7 @@ func TestRun_oldOnesGo(t *testing.T) {
 		for _, why := range []backup.Reason{backup.Nightly, backup.ByHand, backup.ByKey} {
 			a.save(t, "notes", fmt.Sprintf("insert into notes(body) values('%d')", i))
 			a.run(t, why)
-			a.older(t, time.Hour)
+			a.older(t, 9*time.Hour) // each night on a day of its own
 		}
 	}
 	var got []string
@@ -447,16 +448,20 @@ func TestNights_threeDays(t *testing.T) {
 		change()
 		hour.Store(5)
 		until(3, 2, 30)
-		made("02 05:00", "02 02:00", "01 12:00")
+		made("02 05:00", "01 12:00") // a day has one night, whatever its hour
 		until(3, 5, 30)
-		made("03 05:00", "02 02:00", "01 12:00") // nothing has changed since the night before
+		made("03 05:00", "01 12:00") // nothing has changed since the night before
 		change()
 		_, off := time.Date(2000, 2, 3, 0, 0, 0, 0, time.Local).Zone()
 		zone.Store(time.FixedZone("nine hours ahead", off+9*60*60))
 		until(3, 19, 30)
-		made("03 05:00", "02 02:00", "01 12:00")
+		made("03 05:00", "01 12:00")
 		until(3, 20, 30) // five in the morning there
-		made("03 20:00", "03 05:00", "02 02:00", "01 12:00")
+		want := []string{"03 20:00", "03 05:00", "01 12:00"}
+		if at := func(h int) time.Time { return time.Date(2000, 2, 3, h, 0, 0, 0, time.Local).UTC() }; at(5).Day() == at(20).Day() {
+			want = slices.Delete(want, 1, 2)
+		}
+		made(want...)
 		stop()
 		<-done
 	})
@@ -506,6 +511,78 @@ func TestRun_theNightChecksTheLiveFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The nightly backups are off, and the store is away for a moment in the night.
+func TestNext_whatCouldNotBeChecked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": none, "accounts": none} })
+		until := func(h, m int) { time.Sleep(time.Until(time.Date(2000, 3, 1, h, m, 0, 0, time.Local))) }
+		until(2, 0)
+		set := a.set
+		a.set = nil
+		a.next(t)
+		if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+			t.Fatal(err)
+		}
+		a.set = set
+		if at := a.b.Next(t.Context(), time.Now(), 2).In(time.Local); at.Format("02 15:04") != "01 02:15" {
+			t.Errorf("the check is due again at %v, want a quarter of an hour later", at)
+		}
+		until(2, 15)
+		if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+			t.Fatal(err)
+		}
+		if at := a.b.Next(t.Context(), time.Now(), 2).In(time.Local); at.Format("02 15:04") != "02 02:00" {
+			t.Errorf("after the check the next one is due at %v, want the next night", at)
+		}
+	})
+}
+
+// Somebody who may set the hour spoils the data, and moves the hour on and on.
+func TestNights_theHourPushesOutNoOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
+		until := func(day, h int) { time.Sleep(time.Until(time.Date(2000, 3, day, h, 0, 0, 0, time.Local))) }
+		night := func(day, hour int) {
+			t.Helper()
+			until(day, hour)
+			a.save(t, "notes", "insert into notes(body) values('more')")
+			if at := a.b.Next(t.Context(), time.Now(), hour); at.After(time.Now()) {
+				t.Fatalf("on day %d at %d the backup is due at %v", day, hour, at)
+			}
+			if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for day := 1; day <= 7; day++ {
+			night(day, 2)
+		}
+		for hour := 3; hour <= 12; hour++ {
+			night(7, hour)
+		}
+		for n := range 10 { // each hour in a time zone where a day has just begun
+			time.Sleep(time.Hour)
+			a.save(t, "notes", "insert into notes(body) values('more')")
+			now := time.Now().UTC()
+			there := now.In(time.FixedZone("", -now.Hour()*60*60))
+			if at := a.b.Next(t.Context(), there, 0); at.After(there) {
+				t.Fatalf("in time zone %d the backup is due at %v", n, at)
+			}
+			if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := map[string]bool{}
+		for _, x := range a.list(t) {
+			got[x.Made.In(time.Local).Format("02 15:04")] = true
+		}
+		for _, want := range []string{"06 02:00", "05 02:00", "04 02:00", "03 02:00"} { // two more dates have begun at most
+			if !got[want] {
+				t.Errorf("the backup of %s is gone, there are %v", want, slices.Sorted(maps.Keys(got)))
+			}
+		}
+	})
 }
 
 // The app ends while the share is silent: at the look for what is due, or in a run.
