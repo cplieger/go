@@ -91,6 +91,9 @@ type Runs struct {
 	// SameDisk says that they lie on the disk of the data, so one broken disk takes
 	// both.
 	SameDisk bool `json:"same_disk"`
+	// OthersCanChange says that somebody else than the app can change one of them, or
+	// that this cannot be told. It stops nothing: who may do that is the owner's choice.
+	OthersCanChange bool `json:"others_can_change"`
 }
 
 // Run is one backup of the app: the files that were made together.
@@ -128,8 +131,7 @@ type File struct {
 	Bytes Number `json:"bytes"`
 }
 
-// Agreement is something a person has agreed to: others_can_change, that somebody
-// else than the app could have changed the backup; other_store, that it is of
+// Agreement is something a person has agreed to: other_store, that the backup is of
 // another server with the same folder, or of a store that is gone; or
 // today_unreadable:<file>, that what only the file of today has is lost.
 type Agreement string
@@ -138,7 +140,6 @@ type Agreement string
 func (Agreement) Bytes() (lo, hi int) { return 1, 300 }
 
 const (
-	othersCanChange = Agreement("others_can_change")
 	otherStore      = Agreement("other_store")
 	todayUnreadable = "today_unreadable:"
 )

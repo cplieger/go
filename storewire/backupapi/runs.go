@@ -103,9 +103,6 @@ func (c *Calls) add(p *part, b *backup.Backup) {
 			p.Counts[word] = Number(n)
 		}
 	}
-	if b.OthersCanChange && !slices.Contains(p.Asks, othersCanChange) {
-		p.Asks = append(p.Asks, othersCanChange)
-	}
 	if p.Refused == "" {
 		p.Refused = refusedOf(b.Fits)
 	}

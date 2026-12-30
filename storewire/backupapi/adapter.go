@@ -41,6 +41,10 @@ type Config struct {
 	// RestartNote is the app's own sentence on what a restart cuts now, such as jobs
 	// that run, or empty. It is optional, and nobody asks for it during the setup.
 	RestartNote func(ctx context.Context) (string, error)
+	// Before runs before somebody brings a backup or an earlier state back, takes that
+	// back, deletes a backup or chooses another folder, for a line in the app's security
+	// log. An error in it stops the call, and nothing is done. It is optional.
+	Before func(ctx context.Context, a Act) error
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
 	Counts map[string]Table
@@ -57,7 +61,7 @@ type Config struct {
 	// settings: a person with a right of its own who has just signed in.
 	Read, Make, Restore httpwire.Access
 	// Setup lets whoever sets the app up bring a backup back before there is anybody
-	// with a right, such as by the code from the server's log. Its calls are the
+	// with a right, such as by a code that a command on the server prints. Its calls are the
 	// backups.setup ones, and without it there are none. It is a Key with a scheme that
 	// only the setup of the app has: New can compare it with Read, Make and Restore
 	// alone. The guard has to refuse that scheme as soon as the app has an owner.
@@ -65,6 +69,28 @@ type Config struct {
 	// Store is what the app opens its store with.
 	Store sqlitestore.Config
 }
+
+// Act is what somebody is about to do. It can still be refused, by a damaged backup.
+type Act struct {
+	Does Deed
+	// Run is the backup of a restore or a deletion, and State the earlier state of a
+	// way back.
+	Run, State Name
+	// Folder is where the backups go after a move, empty for the app's own folder.
+	Folder FolderName
+}
+
+// Deed is one word for an [Act].
+type Deed string
+
+// The deeds. A withdraw takes back what waits for the restart.
+const (
+	DeedRestore  Deed = "restore"
+	DeedBack     Deed = "back"
+	DeedWithdraw Deed = "withdraw"
+	DeedDelete   Deed = "delete"
+	DeedMove     Deed = "move"
+)
 
 // Table is a table of a file of the store.
 type Table struct{ File, Table string }
@@ -117,6 +143,16 @@ func (c *Config) check() error {
 	}
 }
 
+func (c *Calls) before(ctx context.Context, a Act) error {
+	if c.c.Before == nil {
+		return nil
+	}
+	if err := c.c.Before(ctx, a); err != nil {
+		return fmt.Errorf("backupapi: before a %s: %w", a.Does, err)
+	}
+	return nil
+}
+
 // Changed tells the open pages, for the Changed of the [backup.Config].
 func (c *Calls) Changed() {
 	c.mu.Lock()
@@ -167,6 +203,9 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		out := Runs{Runs: make([]Run, len(all)), SameDisk: same}
 		for i, p := range all {
 			out.Runs[i] = p.Run
+			for j := range p.all {
+				out.OthersCanChange = out.OthersCanChange || p.all[j].OthersCanChange
+			}
 		}
 		return out, err
 	}))
@@ -462,6 +501,9 @@ func (c *Calls) remove(ctx context.Context, call httpwire.Call[runRef, httpwire.
 	if err != nil {
 		return httpwire.None{}, err
 	}
+	if err := c.before(ctx, Act{Does: DeedDelete, Run: p.Run.Run}); err != nil {
+		return httpwire.None{}, err
+	}
 	defer c.Changed()
 	for _, f := range p.Files {
 		if err := c.c.Backups.Remove(ctx, f.Name); err != nil && !errors.Is(err, backup.ErrNotOurs) {
@@ -504,7 +546,7 @@ func (c *Calls) restore(ctx context.Context, call httpwire.Call[httpwire.None, h
 		return Asked{}, &httpwire.Error{Code: CodeNotAgreed, Reason: string(otherStore), Message: "this backup is of another server, or of a store that is gone"}
 	}
 	choice.Wish = string(call.Body.Wish)
-	return c.ask(ctx, choice, call.Body.Agreed)
+	return c.ask(ctx, choice, call.Body.Agreed, Act{Does: DeedRestore, Run: p.Run.Run})
 }
 
 // asked answers what the first request with this wish did, where the last one had it.
@@ -525,7 +567,10 @@ func (c *Calls) withdraw(ctx context.Context, call httpwire.Call[httpwire.None, 
 	defer end()
 	last, _, err := c.c.Backups.Last(ctx)
 	if err == nil && last.Asked.Equal(call.Body.Asked) && last.Ended.IsZero() {
-		if err = c.c.Backups.Withdraw(ctx); err == nil {
+		if err = c.before(ctx, Act{Does: DeedWithdraw}); err == nil {
+			err = c.c.Backups.Withdraw(ctx)
+		}
+		if err == nil {
 			last, _, err = c.c.Backups.Last(ctx) // its hour can have ended just now
 		}
 	}
@@ -544,11 +589,11 @@ func (c *Calls) back(ctx context.Context, call httpwire.Call[httpwire.None, http
 	if first, is, e := c.asked(ctx, call.Body.Wish); is || e != nil {
 		return first, e
 	}
-	return c.ask(ctx, backup.Choice{Back: string(call.Body.State), Wish: string(call.Body.Wish)}, call.Body.Agreed)
+	return c.ask(ctx, backup.Choice{Back: string(call.Body.State), Wish: string(call.Body.Wish)}, call.Body.Agreed, Act{Does: DeedBack, State: call.Body.State})
 }
 
 // ask writes the wish down for the next start, and begins it.
-func (c *Calls) ask(ctx context.Context, choice backup.Choice, agreed []Agreement) (Asked, error) {
+func (c *Calls) ask(ctx context.Context, choice backup.Choice, agreed []Agreement, act Act) (Asked, error) {
 	if err := c.free(ctx); err != nil {
 		return Asked{}, err
 	}
@@ -557,11 +602,11 @@ func (c *Calls) ask(ctx context.Context, choice backup.Choice, agreed []Agreemen
 		if file, is := strings.CutPrefix(string(a), todayUnreadable); is {
 			choice.WithoutToday = append(choice.WithoutToday, file)
 		}
-		choice.Trusted = choice.Trusted || a == othersCanChange
 	}
-	err := c.c.Backups.Ask(ctx, choice)
-	if errors.Is(err, backup.ErrOthersCanChange) {
-		return Asked{}, &httpwire.Error{Code: CodeNotAgreed, Reason: string(othersCanChange), Message: "somebody else than the app could have changed this backup"}
+	choice.Trusted = true // who may write into the folder is the owner's choice, and the list says it
+	err := c.before(ctx, act)
+	if err == nil {
+		err = c.c.Backups.Ask(ctx, choice)
 	}
 	if err != nil {
 		return Asked{}, err

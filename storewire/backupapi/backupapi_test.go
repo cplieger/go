@@ -42,6 +42,8 @@ type app struct {
 	calls   *backupapi.Calls
 	carried error // what CarryOut said at the last start
 	before  func() error
+	acts    []backupapi.Act
+	stops   error // what Before answers
 	log     bytes.Buffer
 	version string
 	note    string
@@ -144,6 +146,10 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 			return "ada"
 		},
 		Restart: func() { a.restart.Add(1) },
+		Before: func(_ context.Context, act backupapi.Act) error {
+			a.acts = append(a.acts, act)
+			return a.stops
+		},
 		RestartNote: func(ctx context.Context) (string, error) {
 			if httpwire.PrincipalOf(ctx).Credential() == "setup" {
 				return "", errors.New("nobody is signed in")
@@ -486,6 +492,58 @@ func TestABackupComesBack(t *testing.T) {
 	}
 }
 
+// The app writes down who does what before it is done, and can stop it.
+func TestBeforeEachAct(t *testing.T) {
+	a := newApp(t)
+	first := a.made(t).Run
+	restore := `{"run":"` + string(first) + `"}`
+	asked := as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", restore))
+	done := func(method, path, body string) {
+		t.Helper()
+		if got := a.call(t, method, path, body); got.status != http.StatusNoContent {
+			t.Fatalf("%s: %d %s", path, got.status, got.body)
+		}
+	}
+	done(http.MethodPost, "backups/withdraw", `{"asked":"`+asked.Asked.Format(time.RFC3339Nano)+`"}`)
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", restore))
+	a.again(t)
+	past := as[backupapi.Replaced](t, http.StatusOK, a.call(t, http.MethodGet, "backups/replaced", "")).States[0].State
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/back", `{"state":"`+string(past)+`"}`))
+	a.again(t)
+	done(http.MethodPost, "backups/move", `{"folder":"nas"}`)
+	done(http.MethodPost, "backups/move", `{"folder":""}`)
+	done(http.MethodDelete, "backups/runs/"+string(first), "")
+	want := []backupapi.Act{
+		{Does: backupapi.DeedRestore, Run: first},
+		{Does: backupapi.DeedWithdraw},
+		{Does: backupapi.DeedRestore, Run: first},
+		{Does: backupapi.DeedBack, State: past},
+		{Does: backupapi.DeedMove, Folder: "nas"},
+		{Does: backupapi.DeedMove},
+		{Does: backupapi.DeedDelete, Run: first},
+	}
+	if !slices.Equal(a.acts, want) {
+		t.Errorf("the app heard of %+v, want %+v", a.acts, want)
+	}
+
+	second := string(a.made(t).Run)
+	a.stops = errors.New("the log is full")
+	restarts, last := a.restart.Load(), a.state(t).Change.Asked
+	for name, got := range map[string]answer{
+		"a restore":      a.call(t, http.MethodPost, "backups/restore", `{"run":"`+second+`"}`),
+		"a way back":     a.call(t, http.MethodPost, "backups/back", `{"state":"`+string(past)+`"}`),
+		"a deletion":     a.call(t, http.MethodDelete, "backups/runs/"+second, ""),
+		"another folder": a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`),
+	} {
+		if got.status != http.StatusInternalServerError {
+			t.Errorf("%s that the app stops: %d %s", name, got.status, got.body)
+		}
+	}
+	if len(a.runs(t)) != 1 || a.chosen(t) != "" || a.restart.Load() != restarts || !a.state(t).Change.Asked.Equal(last) {
+		t.Errorf("after it: %+v, %q is chosen, %+v", a.runs(t), a.chosen(t), a.state(t).Change)
+	}
+}
+
 func TestWhatCannotComeBack(t *testing.T) {
 	a := newApp(t)
 	run := string(a.made(t).Run)
@@ -505,23 +563,20 @@ func TestWhatCannotComeBack(t *testing.T) {
 		}
 	}
 
-	// Somebody else could have changed it: a person has to agree.
+	if r := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/runs", "")); r.OthersCanChange {
+		t.Error("nobody else can change a backup here, and the list says so")
+	}
+	// Somebody else could have changed it: the list says it, and nobody has to agree.
 	if err := os.Chmod(filepath.Join(a.root, "own", files[0].Name), 0o666); err != nil { //nolint:gosec // that is the case
 		t.Fatal(err)
 	}
-	if r := a.runs(t)[0]; !slices.Equal(r.Asks, []backupapi.Agreement{"others_can_change"}) {
-		t.Errorf("the list asks for %v", r.Asks)
-	}
-	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`); got.code != backupapi.CodeNotAgreed || got.reason != "others_can_change" {
-		t.Errorf("without a yes: %d %s", got.status, got.body)
-	}
-	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`","agreed":["today_unreadable:app"]}`); got.code != backupapi.CodeNotAgreed {
-		t.Errorf("a yes to something else: %d %s", got.status, got.body)
+	if r := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/runs", "")); !r.OthersCanChange || len(r.Runs[0].Asks) != 0 {
+		t.Errorf("the list: %+v", r)
 	}
 	if a.restart.Load() != 0 {
 		t.Error("a refused wish starts the app again")
 	}
-	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`","agreed":["others_can_change"]}`))
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`))
 	a.again(t)
 
 	if err := os.WriteFile(filepath.Join(a.root, "own", files[0].Name), []byte("SQLite format 3\x00 and nothing more"), 0o600); err != nil {
@@ -786,7 +841,7 @@ func TestAStoreIsLost(t *testing.T) {
 func TestOneActsAtATime(t *testing.T) {
 	a := newApp(t)
 	run := string(a.made(t).Run)
-	end := backupapi.Act(a.calls)
+	end := backupapi.ActAlone(a.calls)
 	for name, got := range map[string]answer{
 		"a restore":   a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`),
 		"a way back":  a.call(t, http.MethodPost, "backups/back", `{"state":"x"}`),

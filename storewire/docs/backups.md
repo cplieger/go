@@ -65,6 +65,16 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 `Restore` brings a backup back, deletes one, chooses their folder and changes the settings. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
 
+**Write down who did it.** `Before` in the `Config` runs before somebody brings a backup or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
+
+```go
+Before: func(ctx context.Context, a backupapi.Act) error {
+	return securityLog.Add(ctx, string(a.Does), string(a.Run)) // "restore", and which backup
+},
+```
+
+It runs during the setup too, where nobody is signed in. What it hears of can still be refused, such as a damaged backup.
+
 ## The calls
 
 | Call | Address | What it does |
@@ -109,7 +119,7 @@ While a backup is made or a wish waits, a second one, a backup and a deletion ar
 
 ## At the first start
 
-Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as the code from the server's log.
+Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as a code that a command on the server prints.
 
 Give that as `Setup` in the `Config`. Then the adapter has five more calls, `backups.setup.runs`, `.state`, `.folders`, `.move` and `.restore`, under `/backups/setup/`. They do what those without `setup` do, and their state has no `restart_note`:
 
@@ -125,7 +135,7 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, look into `backups.List` at every start, and let the setup say first that backups are there. An error of `List` means that the folder does not answer, and not that there are none.
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
-4. The app starts again with the data of the backup. If your setup keeps its code in the store, there is a new one in the log now. Say so before the person presses the button.
+4. The app starts again with the data of the backup. If your setup keeps its code in the store, the old one is gone and the command prints a new one. Say so before the person presses the button.
 5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
 6. If that `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
@@ -133,7 +143,7 @@ An app that asks for no code at home as long as it is empty asks for one as soon
 
 ## The folder
 
-A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, and `readers` of the state that others than the app can read the backups.
+A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, and `readers` of the state that others than the app can read the backups. `others_can_change` beside the list says that somebody else can change one of them, or that this cannot be told. Show both as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
 
 The folder is not among the settings, because the store remembers it itself, beside `Dir`. So your app still knows its share after it has lost its data. A folder that the app cannot write into is refused with `backup_folder_closed`, and the backups go on where they were.
 
