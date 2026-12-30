@@ -1,4 +1,4 @@
-import { backoff, DOUBT_MS, GAP_MS, HIDDEN_GAP_MS, mono, READ_MS } from "./times.js";
+import { backoff, DOUBT_MS, GAP_MS, HIDDEN_GAP_MS, mono, READ_MS, SLOW_GAP_MS } from "./times.js";
 import { accountOf, type At, runOf, versionsOf } from "./wire.js";
 
 /** What `read` hands to the call it makes. */
@@ -12,7 +12,16 @@ export interface ReadOptions {
 /** What a read answers, which a generated client's result fits. */
 export type ReadAnswer<T> =
   | { readonly ok: true; readonly data: T; readonly headers: Headers }
-  | { readonly ok: false; readonly status?: number; readonly headers?: Headers };
+  | {
+      readonly ok: false;
+      readonly status?: number;
+      /**
+       * The code of the app's refusal. An answer without one is not from the app but from what
+       * stands before it, such as a proxy while the app is away, and refuses nothing.
+       */
+      readonly code?: string;
+      readonly headers?: Headers;
+    };
 
 /** Whether a list is right, and since when. */
 export interface ListState {
@@ -111,6 +120,7 @@ export function runList<T>(list: LiveList<T>, page: Page): Running {
   let fails = 0;
   let again = 0; // no read before this; below 0 while nobody has asked since the last one began
   let started = -Infinity;
+  let gap = GAP_MS; // grows while each read is followed at once by the next one
   let asOf = Date.now();
   let doubt: number | undefined = mono();
   let refused: number | undefined;
@@ -139,8 +149,8 @@ export function runList<T>(list: LiveList<T>, page: Page): Running {
     if (over || way !== undefined || !(due || asked.length > 0)) {
       return;
     }
-    const gap = document.visibilityState === "hidden" ? HIDDEN_GAP_MS : GAP_MS;
-    const wait = Math.max(started + gap, again) - mono();
+    const least = document.visibilityState === "hidden" ? Math.max(HIDDEN_GAP_MS, gap) : gap;
+    const wait = Math.max(started + (asked.length > 0 ? GAP_MS : least), again) - mono();
     if (wait > 0) {
       next = setTimeout(go, wait);
     } else {
@@ -199,6 +209,8 @@ export function runList<T>(list: LiveList<T>, page: Page): Running {
     asking.push(...asked.splice(0));
     first = due = false;
     again = -1;
+    const close = mono() - started < 2 * gap;
+    gap = close && !used ? Math.min(2 * gap, SLOW_GAP_MS) : GAP_MS;
     started = mono();
     const limit = setTimeout(() => {
       mine.abort();
@@ -243,8 +255,14 @@ export function runList<T>(list: LiveList<T>, page: Page): Running {
       if (said) {
         heed();
       }
-    } else if (!a.ok && REFUSED.has(a.status)) {
+    } else if (!a.ok && a.code !== undefined && REFUSED.has(a.status)) {
+      const at = a.headers && versionsOf(a.headers);
       refuse();
+      if (at !== undefined) {
+        versions = at; // it is not there: another version can bring it
+        kinds = [...at.keys()];
+        page.changed();
+      }
     } else {
       if (a.ok && fails === 0) {
         reportError(new Error("liveLists: a read's answer names no list in List-Version"));

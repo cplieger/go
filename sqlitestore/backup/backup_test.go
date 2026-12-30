@@ -1191,7 +1191,7 @@ func TestState_oldOnesThatStay(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(a.c.Dir, made[0].Name)); err != nil {
 		t.Fatal(err)
 	}
-	a.run(t, backup.ByHand)
+	a.next(t) // it looks, also when no backup is made any more
 	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
 		t.Errorf("after a person has removed it: %v", got)
 	}
@@ -1304,6 +1304,20 @@ func TestState_reach(t *testing.T) {
 		if got := a.b.State(time.Now()).Reach; got.Anyone() != tt.anyone {
 			t.Errorf("Reach of a folder with %o = %v, want anyone: %v", tt.mode, got, tt.anyone)
 		}
+	}
+
+	// Docker makes a folder as root, and somebody helps themselves with its rights.
+	if os.Geteuid() == 0 {
+		if err := os.Chown(a.c.Dir, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		a.c.Dir = "/usr"
+	}
+	a.start(t)
+	a.next(t)
+	if got := a.b.State(time.Now()).Reach; !got.Anyone() {
+		t.Errorf("Reach of a folder of another user = %v, want that nobody can say it", got)
 	}
 }
 

@@ -20,7 +20,7 @@ import (
 )
 
 // elsewhere is the file in the app's own folder that names the one a person has
-// chosen. The setting itself lies in the store, which may be lost.
+// chosen. It outlives the store.
 const elsewhere = "elsewhere"
 
 // marker is a small file in the folder a person has chosen. A share that is not
@@ -107,7 +107,8 @@ func resolved(p string) string {
 
 // MoveTo sends the backups from now on to a folder a person has chosen, which has
 // to be there, or with an empty one back to the app's own. The old ones stay where
-// they are. The app calls it when the setting changes.
+// they are. The app calls it when a person changes the folder, and at no other time: it
+// is remembered beside the app's own backups, so that it outlives the store.
 func (b *Backups) MoveTo(ctx context.Context, dir string) error {
 	if err := os.MkdirAll(b.c.Dir, 0o700); err != nil {
 		return filesafe.ReduceOSError(err)

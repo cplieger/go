@@ -9,12 +9,19 @@ import (
 	"syscall"
 )
 
-// socketPeerUID reads the uid SO_PEERCRED (unix(7)) recorded for the peer
-// when it called connect(2) or listen(2).
+// socketPeerUID is the uid of [socketPeerCred].
 func socketPeerUID(c *net.UnixConn) (int, error) {
+	cred, err := socketPeerCred(c)
+	return cred.UID, err
+}
+
+// socketPeerCred reads what SO_PEERCRED (unix(7)) recorded for the peer when it
+// called connect(2) or listen(2). With an error the UID is -1.
+func socketPeerCred(c *net.UnixConn) (Cred, error) {
+	none := Cred{UID: -1}
 	rc, err := c.SyscallConn()
 	if err != nil {
-		return -1, err
+		return none, err
 	}
 	var (
 		cred    *syscall.Ucred
@@ -23,19 +30,19 @@ func socketPeerUID(c *net.UnixConn) (int, error) {
 	if err := rc.Control(func(fd uintptr) {
 		cred, credErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 	}); err != nil {
-		return -1, err
+		return none, err
 	}
 	if credErr != nil {
-		return -1, fmt.Errorf("SO_PEERCRED: %w", credErr)
+		return none, fmt.Errorf("SO_PEERCRED: %w", credErr)
 	}
 	overflow, unknown := overflowUID()
 	switch {
 	case unknown != nil:
-		return -1, errOverflowUnknown
+		return none, errOverflowUnknown
 	case int64(cred.Uid) == overflow:
-		return -1, errOverflowPeer
+		return none, errOverflowPeer
 	}
-	return int(cred.Uid), nil
+	return Cred{PID: int(cred.Pid), UID: int(cred.Uid), GID: int(cred.Gid)}, nil
 }
 
 // overflowUID reads the kernel's overflow uid at each check, so a change of the

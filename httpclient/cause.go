@@ -323,12 +323,15 @@ func unwrapped(err error) (many []error, one error) {
 	return nil, nil
 }
 
-// opFacts are a *net.OpError's own facts: a TLS alert the peer sent, the Op
-// "remote error" because crypto/tls keeps its alert type unexported, and a
+// opRemoteError is the Op of a TLS alert the peer sent, the one sign of it, because
+// crypto/tls keeps its alert type unexported.
+const opRemoteError = "remote error"
+
+// opFacts are a *net.OpError's own facts: a TLS alert the peer sent, and a
 // deadline its cause matches.
 func opFacts(op string, cause facts) facts {
 	var f facts
-	if op == "remote error" {
+	if op == opRemoteError {
 		f.found |= foundTLS
 	}
 	f.found |= deadlineOf(cause)

@@ -2,7 +2,9 @@ package urlform
 
 import (
 	"iter"
+	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,6 +59,23 @@ const (
 	// ClassRelative is a rooted, host-free relative path ("/x").
 	ClassRelative
 )
+
+var classNames = [...]string{
+	ClassEmpty: "empty", ClassMalformed: "malformed", ClassAbsolute: "absolute", ClassHiddenHost: "hidden_host",
+	ClassProtocolRelative: "protocol_relative", ClassSchemelessHost: "schemeless_host", ClassRelative: "relative",
+}
+
+// String returns the class as a log line shows it, such as "hidden_host", and
+// Class(n) for any other number.
+func (c Class) String() string {
+	if c >= 0 && int(c) < len(classNames) {
+		return classNames[c]
+	}
+	return "Class(" + strconv.Itoa(int(c)) + ")"
+}
+
+// LogValue is String, so that a JSON log line has the word too.
+func (c Class) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
 // Form is the structural classification of one raw, untrusted URL string
 // (an upstream API field, a scraped link, operator input). It names the
@@ -464,15 +483,9 @@ func FoldHostASCII(host string) string {
 // an untrusted URL is doing that comparison, and calling a host fold on a path
 // would misname the operation.
 //
-// The ASCII-only restriction is the whole point, and the reason not to reach
-// for strings.EqualFold: full Unicode simple folding has ASCII-PRODUCING
-// mappings, so it reads U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE as 'i',
-// U+212A KELVIN SIGN as 'k' and U+017F LATIN SMALL LETTER LONG S as 's'. Under
-// that fold a homograph spelling of a protocol token compares EQUAL to the
-// ASCII token - "torrent\u0130d" passes a strings.EqualFold check for
-// "torrentid" - which hands an evidence gate a match on bytes no server ever
-// routes and no operator ever reads as that token. This fold cannot: a string
-// that is not ASCII can never equal an ASCII token here.
+// It is no strings.EqualFold, which reads U+212A KELVIN SIGN as 'k' and U+017F
+// LATIN SMALL LETTER LONG S as 's': "torrent\u017f.php" equals "torrents.php" there.
+// Here a string that is not ASCII never equals an ASCII one.
 //
 // It folds case and nothing else: no trimming, no percent-decoding (see
 // RawQueryNames for that reading), no Unicode normalization. Length is compared
@@ -497,7 +510,8 @@ func EqualASCIIFold(a, b string) bool {
 // domains gates on it first, so a homograph host (Cyrillic lookalikes, a
 // fold-laundering U+0130 or U+212A) never string-matches a canonical
 // domain. Callers that must ACCEPT international hosts convert punycode
-// explicitly instead of relaxing this predicate.
+// explicitly instead of relaxing this predicate. The empty host is ASCII too, so ask
+// for an empty one apart.
 func IsASCIIHost(host string) bool {
 	for i := range len(host) {
 		if host[i] >= utf8.RuneSelf {

@@ -1437,12 +1437,19 @@ func sameValue(own, target error) (same bool) {
 	return own != nil && reflect.TypeOf(target).Comparable() && own == target
 }
 
+// The classes labelOf gives an answer that net/http cannot read.
+const (
+	labelHeader      = "malformed response header"
+	labelEncoding    = "unsupported transfer encoding"
+	labelHTTP2Header = "http2: malformed response header"
+)
+
 // labelOf names, by its type alone, the class of an error whose own
 // rendering carries an operand.
 func labelOf(err error) string {
 	switch err.(type) {
 	case textproto.ProtocolError:
-		return "malformed response header"
+		return labelHeader
 	case url.EscapeError, url.InvalidHostError:
 		return "bad request url"
 	case x509.HostnameError:
@@ -1460,7 +1467,7 @@ func labelOf(err error) string {
 	}
 	switch {
 	case t.PkgPath() == "net/http" && t.Name() == "unsupportedTEError":
-		return "unsupported transfer encoding"
+		return labelEncoding
 	case t.PkgPath() != http2Pkg:
 		return ""
 	case t.Name() == "GoAwayError":
@@ -1468,7 +1475,7 @@ func labelOf(err error) string {
 	case t.Name() == "StreamError":
 		return "http2: stream error"
 	case slices.Contains(http2HeaderErrors, t.Name()):
-		return "http2: malformed response header"
+		return labelHTTP2Header
 	}
 	return ""
 }

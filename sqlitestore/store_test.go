@@ -651,3 +651,112 @@ func TestStore_filesArePrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A connection keeps the statements of an app prepared.
+func TestTx_sameStatementAgain(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", people...))), "app")
+	for _, mail := range []string{"a", "b", "c"} {
+		if err := add(d, mail); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := add(d, "a"); err == nil {
+		t.Fatal("a mail address is there twice")
+	}
+	if err := add(d, "d"); err != nil {
+		t.Errorf("the same statement after a failure: %v", err)
+	}
+	t.Run("while its rows are read", func(t *testing.T) {
+		var pairs []string
+		each := func(ctx context.Context, tx *sqlitestore.Tx, do func(string) error) error {
+			return sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
+				var mail string
+				return errors.Join(r.Scan(&mail), do(mail))
+			}, "select mail from people where mail < ? order by mail", "c")
+		}
+		if err := d.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			return each(ctx, tx, func(one string) error {
+				return each(ctx, tx, func(other string) error { pairs = append(pairs, one+other); return nil })
+			})
+		}); err != nil || fmt.Sprint(pairs) != "[aa ab ba bb]" {
+			t.Errorf("pairs = %v, %v", pairs, err)
+		}
+	})
+	t.Run("after it was broken off", func(t *testing.T) {
+		const all = "select mail from people order by mail"
+		for range 2 {
+			ctx, cancel := context.WithCancel(t.Context())
+			err := d.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+				return sqlitestore.Each(ctx, tx, func(*sql.Rows) error { cancel(); return ctx.Err() }, all)
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Read() that was given up error = %v, want %v", err, context.Canceled)
+			}
+			var mails []string
+			if err := d.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+				return sqlitestore.Each(ctx, tx, func(r *sql.Rows) error {
+					var mail string
+					err := r.Scan(&mail)
+					mails = append(mails, mail)
+					return err
+				}, all)
+			}); err != nil || fmt.Sprint(mails) != "[a b c d]" {
+				t.Errorf("the next one has %v, %v, want all four", mails, err)
+			}
+		}
+	})
+	t.Run("after the file was written anew", func(t *testing.T) {
+		if err := d.Rewrite(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := add(d, "e"); err != nil {
+			t.Errorf("Save() with a kept statement error = %v", err)
+		}
+	})
+	t.Run("after its table is another one", func(t *testing.T) {
+		for _, columns := range []string{"x", "x, y"} {
+			if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+				_, err := tx.ExecContext(ctx, "create temp table own("+columns+")")
+				if err != nil {
+					return err
+				}
+				rows, err := tx.QueryContext(ctx, "select * from own")
+				if err != nil {
+					return err
+				}
+				if got, err := rows.Columns(); err != nil || strings.Join(got, ", ") != columns {
+					t.Errorf("columns = %v, %v, want %s", got, err, columns)
+				}
+				if err := rows.Close(); err != nil {
+					return err
+				}
+				_, err = tx.ExecContext(ctx, "drop table temp.own")
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	t.Run("more of them than it keeps", func(t *testing.T) {
+		if err := d.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			for i := range 150 { // all of them open at once
+				rows, err := tx.QueryContext(ctx, fmt.Sprintf("select %d + ?", 1000+i), 1)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+			}
+			for range 2 {
+				for i := range 250 {
+					var got int
+					if err := tx.QueryRowContext(ctx, fmt.Sprintf("select %d + ?", i), 1).Scan(&got); err != nil || got != i+1 {
+						return fmt.Errorf("%d + 1 = %d: %w", i, got, err)
+					}
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+}

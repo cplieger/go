@@ -46,5 +46,5 @@ func ExampleSender_Send() {
 	r := webhook.NewSender(webhook.Config{UserAgent: "mytool"}).Send(context.Background(), &gotify, values,
 		webhook.Message{Title: "Job is late", Text: "No sign for two hours."}, webhook.Reach{Home: true})
 	fmt.Println(r.Outcome, r.Err)
-	// Output: never webhook: not_allowed at 169.254.169.254
+	// Output: never webhook: not_allowed at 169.254.169.254: The address leads to a place that is not allowed.
 }

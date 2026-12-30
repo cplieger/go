@@ -190,6 +190,40 @@ A `List` handler reads its page and seals its cursors in one read of what it wal
 
 A bind derived in another read can name another state than the page read. After a concurrent write, the next page can then skip or repeat items. A handler that answers a success without opening the cursor its request sent answers `internal_error`, logged naming the row. [Pages](concepts/paging.md) gives what the client reads for each of a cursor's refusals.
 
+### A list that is searched, sorted and counted
+
+All lists take these in one form, and `Derive` refuses another one for `q` and `sort`. [Searching, sorting and counting a list](concepts/searching.md) is what a client reads about it.
+
+```go
+type noteSort string
+
+func (noteSort) Values() []string    { return httpwire.Orders("-updated", "title") }
+func (noteSort) Bytes() (lo, hi int) { return 1, 16 }
+
+type noteQuery struct {
+	httpwire.Page
+	httpwire.AskCounts
+	Q     httpwire.Search `json:"q,omitempty"`
+	Sort  noteSort        `json:"sort,omitempty"`
+	State noteStates      `json:"state,omitempty"`
+}
+
+type noteList struct {
+	httpwire.List[note]
+	httpwire.Counted
+}
+
+{Name: "notes.list", List: true, Searches: []string{"title", "text"}, /* ... */}
+```
+
+- `c.Query.Q.Pieces()` are what has to be found. Keep a second column with [`textfold.Fold`](https://pkg.go.dev/github.com/cplieger/go/textfold) of the text, and ask for `(instr(title_folded, ?1) or instr(text_folded, ?1))` for each piece, joined by `and`: each piece may stand in another field. There can be no piece although a `q` was sent, and then every row is found. Never use `LIKE`, where a typed `%` or `_` finds everything. Where the texts are long, keep the fold only where it differs from SQLite's own `lower()`, and search in `coalesce(folded, lower(text))`. A list in memory asks `c.Query.Q.Finds(title, text)`.
+- `httpwire.OrderOf(c.Query.Sort, c.Query.Q)` is the order to answer in, and whether it goes down. Take the column from a table of your own, never from the text, and sort a text by its fold, or "Zoo" stands before "apple". Add a unique column behind it, or a row is lost or shown twice between two pages.
+- `httpwire.BestMatch` among the orders is the best hit first, for a list that can tell. `OrderOf` answers it only while there is something to look for.
+- Register the type of your `sort` with `wiregen.StringEnum`, so that the document names its orders.
+- An order's name need not be a field, such as `-need` for what needs somebody first. The row's description says what it means. A list with one order takes no `sort`.
+- Count only when `c.Query.Counts` is true, and hand each filter's numbers to `out.Count("state", rows)`. For each filter, leave out that filter and keep the others.
+- A row that is no `List`, such as one that answers its ten best hits, can take a `Search` too.
+
 ## What can be done with a thing now
 
 A page shows "Merge" on a pull request, or why it cannot be merged. An answer says both in `offers`, and the reason is the code that the call itself would answer, since one function of the app decides both:

@@ -11,12 +11,17 @@ import (
 	"github.com/cplieger/go/core/errcode"
 )
 
-// Built is what New was given: the guard (httpwire.Guard, nil when none)
-// and the wire version.
+// Built is what New was given: the guard (httpwire.Guard, nil when none),
+// the wire version and the document.
 type Built struct {
 	Guard   any
 	Version string
+	Schema  []byte
 }
+
+// Ran is the context key under which a request carries an *atomic.Int32 that
+// counts how often a row's handler was entered for it.
+type Ran struct{}
 
 var (
 	// Inspect answers what an *httpwire.API was built with.
@@ -44,6 +49,8 @@ var (
 	// Admitted answers the principal an httpwire.Admission admits, and ok
 	// false for a refusal.
 	Admitted func(adm any) (principal any, ok bool)
+	// SchemeOf answers the name of the scheme an httpwire.Admission admits by.
+	SchemeOf func(adm any) string
 	// End runs what an httpwire.Admission has to run at the end of its call,
 	// for one that no binder gets.
 	End func(adm any)

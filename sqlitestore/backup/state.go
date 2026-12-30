@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -51,8 +52,9 @@ type State struct {
 	Files   map[string]FileState
 	Running *Running // nil when none is
 	// Reach is who else can read the folder of the backups, as at the last look, and nil
-	// when only the app can or nobody has looked. On a share it is often everybody, so
-	// the app decides whether to say it.
+	// when only the app can or nobody has looked. Of a folder that belongs to another user
+	// nobody can say it. On a share it is often everybody, so the app decides whether to
+	// say it.
 	Reach *filesafe.Reach
 	// Conditions are what is wrong, the one that says most first.
 	Conditions []string
@@ -89,7 +91,11 @@ func (b *Backups) refresh(ctx context.Context) error {
 	var reach *filesafe.Reach
 	if err == nil {
 		b.stand(f.Backups)
-		reach, _ = filesafe.CheckDataDir(f.Dir) // of a folder it refuses, the next backup says more
+		b.lookAgain(f.Dir)
+		var e error
+		if reach, e = filesafe.CheckDataDir(f.Dir); e != nil && !errors.Is(e, fs.ErrNotExist) {
+			reach = &filesafe.Reach{Kind: filesafe.ReachUnproven}
+		}
 	}
 	b.mu.Lock()
 	b.gone, b.reach = errors.Is(err, ErrFolderGone), reach

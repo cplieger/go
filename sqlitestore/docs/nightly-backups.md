@@ -62,7 +62,7 @@ err := backups.CarryOut(ctx) // without a wish it does nothing
 store, err := sqlitestore.Open(ctx, config) // whatever CarryOut has returned
 ```
 
-`Last` says afterwards what was asked for, by whom, when, and how it went. `Refused` is empty when it was done. Otherwise it has a code, and nothing has changed.
+`Last` says afterwards what was asked for, by whom, when, and how it went. Your app often ends before its page has heard the answer to `Ask`: give each wish a name of its own in `Choice.Wish`, and the page finds it in `Last`. `Refused` is empty when it was done. Otherwise it has a code, and nothing has changed.
 
 - A wish counts for one hour. A server that was off for days does not replace its data by surprise.
 - When the store is still open, `CarryOut` returns `sqlitestore.ErrLocked`, and the wish waits for the next start.
@@ -100,7 +100,7 @@ Before a first start look into the list. An app that has lost its store and stil
 
 ## Another folder
 
-`MoveTo` sends the backups to a folder a person has chosen, such as a network share. Call it when that setting changes. Your own folder keeps a small file, `elsewhere`, with the path. So your app finds its backups after it has lost the store, where the setting was.
+`MoveTo` sends the backups to a folder a person has chosen, such as a network share. Call it when a person changes the folder, and never at a start. Do not keep the folder among your settings too: they are gone with the store, and your app would send its backups back to its own folder. `Folder.Dir` has it for your page. Your own folder keeps a small file, `elsewhere`, with the path. So your app finds its backups after it has lost the store.
 
 `MoveTo` also puts a small file, `.backups-of-notes`, into the chosen folder. When it is missing, or is not the one `elsewhere` knows, the share is not mounted. A run fails with `ErrFolderGone` then and writes nothing elsewhere. `Folder.Dir` names the folder. A person whose share was replaced chooses the folder once more.
 

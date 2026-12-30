@@ -100,6 +100,28 @@ func TestStateSetLabeledSetsAppearAndLeave(t *testing.T) {
 	}
 }
 
+func TestStateSetReset(t *testing.T) {
+	r := NewRegistry("")
+	health := NewStateSet("health", "h", []string{"provider", "health"}, []string{"ok", "down"}, WithSeed([]string{"start"}))
+	mode := NewStateSet("mode", "h", []string{"mode"}, []string{"day", "night"})
+	r.MustRegister(health, mode)
+	health.Set("down", "a")
+	health.Reset()
+	mode.Reset()
+	if page := body(t, r); strings.Contains(page, "health{") || strings.Contains(page, "mode{") {
+		t.Errorf("Reset left states on the page:\n%s", page)
+	}
+	health.Set("ok", "b")
+	mode.Set("night")
+	page := body(t, r)
+	for _, line := range []string{`health{health="ok",provider="b"} 1`, `mode{mode="night"} 1`, `mode{mode="day"} 0`} {
+		if !strings.Contains(page, line+"\n") {
+			t.Errorf("after Reset and Set the page has no line %q:\n%s", line, page)
+		}
+	}
+	NewStateSet("", "h", nil, nil).Reset() // one with an error at its construction has nothing
+}
+
 func TestStateSetPanicsOnAMisuse(t *testing.T) {
 	health := NewStateSet("health", "h", []string{"provider", "health"}, []string{"ok"})
 	mustPanicContaining(t, "does not declare", func() { health.Set("degraded", "a") })
