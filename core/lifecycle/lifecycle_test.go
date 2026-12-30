@@ -164,6 +164,42 @@ func TestRun_aStopThatTakesTooLong(t *testing.T) {
 	})
 }
 
+// A Drain that hangs is named, and the parts are told all the same.
+func TestRun_aDrainThatHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var d diary
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		began, over := time.Now(), make(chan struct{})
+		err := lifecycle.Run(ctx, lifecycle.Config{
+			Logger: quiet(), Drain: func() { <-over }, Parts: []lifecycle.Part{d.until("ports", time.Second), last(d.until("history", time.Second))},
+			Close: []func(context.Context) error{func(context.Context) error { d.write("store closed"); return nil }},
+		})
+		if late, ok := errors.AsType[*lifecycle.LateError](err); !ok || !reflect.DeepEqual(late.Parts, []string{"drain"}) || time.Since(began) != lifecycle.DefaultWithin {
+			t.Errorf("Run = %v after %v, want drain to be late after %v", err, time.Since(began), lifecycle.DefaultWithin)
+		}
+		got := d.read()
+		slices.Sort(got)
+		if want := []string{"history ended", "ports ended"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("the stop went %q, want %q", got, want)
+		}
+		close(over)
+	})
+}
+
+func TestRun_aDrainThatPanics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var d diary
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		log, rec := capture.New()
+		err := lifecycle.Run(ctx, lifecycle.Config{Logger: log, Drain: func() { panic("SECRET") }, Parts: []lifecycle.Part{d.until("ports", 0)}})
+		if err == nil || strings.Contains(err.Error(), "SECRET") || !rec.HasAttr("lifecycle.part.panicked", "stage", "drain") || !reflect.DeepEqual(d.read(), []string{"ports ended"}) {
+			t.Errorf("Run = %v, the log %q, the stop %q", err, rec.Messages(), d.read())
+		}
+	})
+}
+
 func TestRun_aCloseThatHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())

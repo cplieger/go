@@ -43,7 +43,8 @@ type Config struct {
 	// each.
 	Logger *slog.Logger
 	// Drain is called once as the stop begins, before a part hears of it: the place to
-	// have /healthz and /readyz say so. It returns at once. nil for nothing.
+	// have /healthz and /readyz say so. It returns at once: the parts wait for it, three
+	// quarters of the time at most. nil for nothing.
 	Drain func()
 	// Parts run side by side.
 	Parts []Part
@@ -72,8 +73,8 @@ func (e *EndedError) Error() string {
 // Unwrap returns Err.
 func (e *EndedError) Unwrap() error { return e.Err }
 
-// LateError tells which parts still ran when the time for the stop was over, or "close" for a
-// function of Close. Nothing was closed under them, so the app has to end now.
+// LateError tells which parts still ran when the time for the stop was over, "drain" for Drain
+// and "close" for a function of Close. Nothing was closed under them, so the app has to end now.
 type LateError struct {
 	Parts []string
 }
@@ -130,13 +131,13 @@ func Run(ctx context.Context, c Config) error {
 	within := cmp.Or(c.Within, DefaultWithin)
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
 	defer cancel()
-	if c.Drain != nil {
-		c.Drain()
-	}
-	stopFirst()
 	// The last ones keep a quarter of the time, for the work that was handed to them.
 	early, cancelEarly := context.WithTimeout(stop, within-within/4)
 	defer cancelEarly()
+	drain := r.drain(early)
+	_ = drain.wait(early)
+	stopFirst()
+	first = append(drain, first...)
 	late := first.wait(early)
 	stopLast()
 	late = append(late, last...).wait(stop)
@@ -169,6 +170,9 @@ func (c *Config) closeAll(ctx context.Context) (errs []error) {
 			}
 			errs = append(errs, err)
 		case <-ctx.Done():
+			for len(closed) > 0 {
+				errs = append(errs, <-closed)
+			}
 			return append(errs, &LateError{Parts: []string{"close"}})
 		}
 	}
@@ -237,6 +241,20 @@ func (g group) failed() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// drain starts Drain as a part of its own, so that one that hangs holds nothing up and is
+// named.
+func (r *runner) drain(ctx context.Context) group {
+	if r.Drain == nil {
+		return nil
+	}
+	run := &running{name: "drain", done: make(chan struct{})}
+	go func() {
+		defer close(run.done)
+		run.err = r.guarded(ctx, Part{Name: run.name, Run: func(context.Context) error { r.Drain(); return nil }})
+	}()
+	return group{run}
 }
 
 // start starts the parts whose Last is last, on a context that only the stop ends. A part

@@ -55,7 +55,7 @@ An app that ends on purpose, for example to bring a backup back at the next star
 3. When they have ended, the parts with `Last` are told. They get at least a quarter of the time, however late the others are.
 4. When all parts have ended, the functions in `Close` are called, the last one first.
 
-`Within` changes the eight seconds. Set `stop_grace_period` in your compose file to at least two seconds more. When the time is over, `Run` returns a `*LateError` with the names of the parts that still run, and calls nothing in `Close`. The name is `close` when a function in `Close` was late. End the process then.
+`Within` changes the eight seconds. Set `stop_grace_period` in your compose file to at least two seconds more. When the time is over, `Run` returns a `*LateError` with the names of the parts that still run, and calls nothing in `Close`. The name is `drain` or `close` when one of these functions was late. End the process then.
 
 ## Log events
 
