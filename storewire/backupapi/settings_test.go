@@ -19,18 +19,9 @@ import (
 	"github.com/cplieger/go/storewire/settingsapi"
 )
 
-type (
-	word string
-	port int
-)
-
-func (word) Bytes() (lo, hi int) { return 0, 100 }
-
-func (port) Range() (lo, hi int64) { return 0, 65535 }
-
 type mail struct {
-	Host word `json:"host"`
-	Port port `json:"port"`
+	Host string `json:"host"`
+	Port int    `json:"port"`
 }
 
 type mailSecrets struct {
