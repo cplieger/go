@@ -579,3 +579,6 @@ func (a listenSpot) clash(b listenSpot) error {
 }
 
 func clean(v string) string { return textsafe.SanitizeSingleLineBounded(v, maxErrorValue) }
+
+// maxErrorValue bounds a configured value quoted in an error.
+const maxErrorValue = 64

@@ -12,9 +12,9 @@ import (
 // Page is one page of a single-page app: the path pattern it answers and the
 // shell it answers with.
 type Page struct {
-	Name    string // the route's name in the TS router, an ASCII identifier
-	Pattern string // a ServeMux path pattern with no method and no host: "/library/{id}"
-	Shell   string // the shell file at the bundle's root; "" is "index.html"
+	Name    string `json:"name"`            // the route's name in the TS router, an ASCII identifier
+	Pattern string `json:"pattern"`         // a ServeMux path pattern with no method and no host: "/library/{id}"
+	Shell   string `json:"shell,omitempty"` // the shell file at the bundle's root; "" is "index.html"
 }
 
 // DefaultShell is the shell a Page with no Shell answers, and the shell SPA

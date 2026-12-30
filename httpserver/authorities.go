@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -148,6 +149,21 @@ func (a *Authorities) sanInputs() (names []string, ips []netip.Addr) {
 		}
 	}
 	return names, ips
+}
+
+// Admits reports whether the gates would let r's Host through with a as the
+// authority list. Ask it before Certs.Save, so a save never shuts out the
+// person who makes it.
+func (a *Authorities) Admits(r *http.Request) bool {
+	_, ok := a.admit(r)
+	return ok
+}
+
+// admit is the gates' Host check: the entry r's Host matched, and whether the
+// gates let it through.
+func (a *Authorities) admit(r *http.Request) (string, bool) {
+	entry, ok := a.match(r.Host)
+	return entry, ok && a.policy.admits(r)
 }
 
 // match is the entry a request's Host matched, its host with its port when it

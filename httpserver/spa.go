@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -22,7 +23,7 @@ type SPAConfig struct {
 	Errors    ErrorResponder      // answers every refusal; nil is WriteError
 	Logger    *slog.Logger        // nil is slog.Default()
 	APIPrefix string              // required: the API's path prefix ("/api"); SPA answers nothing at or under it
-	Pages     []Page              // the page patterns, each answering its shell
+	Pages     []Page              // the page patterns, each answering its shell; leave it out when the bundle holds them
 }
 
 const immutableCache = "public, max-age=31536000, immutable"
@@ -33,26 +34,35 @@ const immutableCache = "public, max-age=31536000, immutable"
 // answers its shell, any other the default shell with 404. With Range ignored
 // and no Last-Modified, If-Match is the one precondition (precondition_failed).
 // A path at or under APIPrefix, an unmatched dot segment, another method and,
-// unbuilt, a page (ui_unbuilt) answer a refusal through Errors. Every answer
+// unbuilt, a page (ui_unbuilt) answer a refusal through Errors. The page table
+// is Pages or the bundle's own, and both at once are an error. Every answer
 // carries SPAPolicy's policy; docs/spa.md has the favicon and cache headers.
 func SPA(c SPAConfig) (http.Handler, error) {
 	policy, err := SPAPolicy(c.CSPAdd)
 	if err != nil {
 		return nil, err
 	}
-	pages, err := NewPageMatcher(c.Pages, c.APIPrefix)
-	if err != nil {
-		return nil, err
-	}
-	s := &spaServer{policy: policy, pages: pages, apiPrefix: c.APIPrefix, errs: c.Errors}
-	if s.errs == nil {
-		s.errs = WriteError
-	}
 	b, found, err := ReadBundle(c.Assets)
 	if err != nil {
 		return nil, err
 	}
+	pages := c.Pages
+	if len(b.Pages) > 0 {
+		if len(pages) > 0 {
+			return nil, errors.New("httpserver: SPAConfig.Pages and " + BundlePath + " each hold a page table; keep one of them")
+		}
+		pages = b.Pages
+	}
+	matcher, err := NewPageMatcher(pages, c.APIPrefix)
+	if err != nil {
+		return nil, err
+	}
+	s := &spaServer{policy: policy, pages: matcher, apiPrefix: c.APIPrefix, errs: c.Errors}
+	if s.errs == nil {
+		s.errs = WriteError
+	}
 	if !found {
+		s.pagesUnknown = len(pages) == 0
 		logger := c.Logger
 		if logger == nil {
 			logger = slog.Default()
@@ -60,7 +70,7 @@ func SPA(c SPAConfig) (http.Handler, error) {
 		logger.Warn("httpserver: the web UI is not built, so every page answers ui_unbuilt; build it with go generate ./...", "manifest", BundlePath)
 		return s, nil
 	}
-	if err := s.load(c.Assets, b, c.Pages); err != nil {
+	if err := s.load(c.Assets, b, pages); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -77,6 +87,8 @@ type spaServer struct {
 	policy    string
 	apiPrefix string
 	built     bool
+	// Unbuilt with no table: the missing bundle may hold one, so any path may be a page.
+	pagesUnknown bool
 }
 
 // spaFile is a file SPA and OutagePage write from memory: a shell, a notice,
@@ -264,6 +276,10 @@ func (s *spaServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			s.shells[m.Name].serve(w, r, http.StatusOK, s.errs)
 		}
+		return
+	}
+	if s.pagesUnknown {
+		refuse(s.errs, w, r, http.StatusServiceUnavailable, "ui_unbuilt", "the web UI is not built")
 		return
 	}
 	if !s.built || hasDotSegment(strings.TrimPrefix(p, "/")) {

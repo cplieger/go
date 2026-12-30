@@ -190,3 +190,21 @@ func TestAuthoritiesMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthoritiesAdmits(t *testing.T) {
+	a, _ := NewAuthorities([]string{"https://app.example"}, nil)
+	for host, want := range map[string]bool{
+		"app.example:8443": true,
+		"192.0.2.7":        true,
+		"localhost":        true,
+		"old.example":      false,
+		"[fe80::1%eth0]":   false,
+		"":                 false,
+	} {
+		r := httptest.NewRequest(http.MethodPut, "/", http.NoBody)
+		r.Host = host
+		if got := a.Admits(r); got != want {
+			t.Errorf("Host %q: Admits = %v, want %v", host, got, want)
+		}
+	}
+}

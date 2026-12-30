@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"os"
 	"slices"
@@ -51,11 +52,14 @@ type TrustedProxies struct {
 	sockDead   bool
 }
 
-// ProxyRefusals is what a TrustedProxies refuses, for the app's conditions.
+// ProxyRefusals is what a TrustedProxies refuses, for the app's conditions. An
+// entry in Relays is trusted all the same: through it, whoever reaches a
+// published port may name any client, so a settings page refuses to save it.
 type ProxyRefusals struct {
 	RefusedSince     time.Time // when the current refusal began; zero when Positions is empty
 	UnreadableSince  time.Time // when RoutesUnreadable began; zero when it is false
 	Positions        []int     // the refused entries' zero-based positions, ascending
+	Relays           []int     // the positions of trusted entries that are a relay address of the host, ascending
 	RoutesUnreadable bool      // the relay addresses unreadable, or the route watch lost
 }
 
@@ -65,7 +69,6 @@ type trustSnapshot struct {
 	relays   []netip.Addr
 	wide     []netip.Prefix // the networks as entered
 	networks []int          // their positions
-	opened   []int          // the positions of the relays entered by themselves
 	refusals ProxyRefusals
 	readable bool
 }
@@ -166,8 +169,24 @@ func (t *TrustedProxies) Live() []netip.Prefix { return slices.Clone(t.live.Load
 // seconds.
 func (t *TrustedProxies) Refused() ProxyRefusals {
 	r := t.live.Load().refusals
-	r.Positions = slices.Clone(r.Positions)
+	r.Positions, r.Relays = slices.Clone(r.Positions), slices.Clone(r.Relays)
 	return r
+}
+
+// Check judges entries as Replace would, against freshly read routes, and
+// changes nothing. admits is false when r counts as HTTPS or as a peer's own
+// request today and would be refused with entries as the set, so a save never
+// shuts out the person who makes it. A nil r asks for the refusals alone.
+func (t *TrustedProxies) Check(r *http.Request, entries []string) (refused ProxyRefusals, admits bool) {
+	t.mu.Lock()
+	s, _ := t.judgeLocked(entries, nil)
+	t.mu.Unlock()
+	if r == nil {
+		return s.refusals, true
+	}
+	_, _, now := t.live.Load().transport(r)
+	_, forwarded, https := s.transport(r)
+	return s.refusals, https || !forwarded && !now
 }
 
 // relays is the relay addresses the last check read, and whether it could read
@@ -182,6 +201,16 @@ func (t *TrustedProxies) relays() ([]netip.Addr, bool) {
 // else. Another machine in a trusted network calls for itself.
 func (s *trustSnapshot) forwarded(res *ClientResolution) bool {
 	return res.PeerTrusted && (res.ForwardingSeen || slices.Contains(s.alone, res.Peer))
+}
+
+// transport is how the gates count r under s: whose request it is, whether a
+// proxy handed it on, and whether it came over HTTPS.
+func (s *trustSnapshot) transport(r *http.Request) (res ClientResolution, forwarded, https bool) {
+	res = ResolveClient(r, s.live...)
+	if s.forwarded(&res) {
+		return res, true, res.ForwardedHTTPS
+	}
+	return res, false, r.TLS != nil
 }
 
 // Close stops the route watch and returns once it has, with its socket
@@ -210,20 +239,33 @@ func (t *TrustedProxies) Close() error {
 // checkLocked rechecks every stored entry against freshly read relays, publishes
 // the result, and logs what the entries open when that is new.
 func (t *TrustedProxies) checkLocked() []int {
+	prev := t.live.Load()
+	s, err := t.judgeLocked(t.entries, prev)
+	t.live.Store(s)
+	if prev == nil || prev.readable != s.readable || !slices.Equal(prev.networks, s.networks) || !slices.Equal(prev.wide, s.wide) || !slices.Equal(prev.refusals.Relays, s.refusals.Relays) {
+		t.tell(s, err)
+	}
+	return s.refusals.Positions
+}
+
+// judgeLocked judges entries against freshly read relays, keeping the start of
+// each refusal prev holds already. Its error is why the relays do not read.
+func (t *TrustedProxies) judgeLocked(entries []string, prev *trustSnapshot) (*trustSnapshot, error) {
 	relays, err := t.src()
 	if err != nil {
 		relays = nil
 	}
 	s := &trustSnapshot{relays: relays, readable: err == nil && !t.sockDead}
-	_, refused := parseProxies(t.entries)
-	for i, e := range t.entries {
+	_, refused := parseProxies(entries)
+	var opened []int
+	for i, e := range entries {
 		p, ok := parseTrustedPrefix(strings.TrimSpace(e))
 		switch {
 		case !ok:
 		case p.IsSingleIP():
 			s.live, s.alone = append(s.live, p), append(s.alone, p.Addr())
 			if slices.Contains(relays, p.Addr()) {
-				s.opened = append(s.opened, i)
+				opened = append(opened, i)
 			}
 		default:
 			s.wide, s.networks = append(s.wide, p), append(s.networks, i)
@@ -232,13 +274,9 @@ func (t *TrustedProxies) checkLocked() []int {
 			}
 		}
 	}
-	prev := t.live.Load()
 	s.refusals = nextRefusals(prev, refused, s.readable, utcSecond(time.Now()))
-	t.live.Store(s)
-	if prev == nil || prev.readable != s.readable || !slices.Equal(prev.networks, s.networks) || !slices.Equal(prev.wide, s.wide) || !slices.Equal(prev.opened, s.opened) {
-		t.tell(s, err)
-	}
-	return refused
+	s.refusals.Relays = opened
+	return s, err
 }
 
 func (t *TrustedProxies) tell(s *trustSnapshot, err error) {
@@ -249,8 +287,8 @@ func (t *TrustedProxies) tell(s *trustSnapshot, err error) {
 	case s.readable && len(s.networks) > 0:
 		log.Info("httpserver: a whole network is trusted as a proxy, so every machine in it can name any client", "positions", loggedPositions(s.networks))
 	}
-	if len(s.opened) > 0 {
-		log.Warn("httpserver: the default gateway or an address of this host is trusted as a proxy, so whoever reaches the app through a published port may be able to name any client", "positions", loggedPositions(s.opened))
+	if len(s.refusals.Relays) > 0 {
+		log.Warn("httpserver: the default gateway or an address of this host is trusted as a proxy, so whoever reaches the app through a published port may be able to name any client", "positions", loggedPositions(s.refusals.Relays))
 	}
 }
 
