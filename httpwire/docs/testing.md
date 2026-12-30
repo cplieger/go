@@ -13,11 +13,32 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 - on a `List` row, a page that breaks a rule of [Pages](concepts/paging.md);
 - on a `Conditional` row, a 200 with no `ETag`, more than one value, or one that is no entity-tag, a 200 to a case whose own `If-None-Match` matches that `ETag`, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304, and a 304 whose request's `If-None-Match` does not match, by weak comparison, the `ETag` the request answers without it, and a 304 missing or changing the `ETag`, `Cache-Control`, `Vary` or `Expires` that 200 sends; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
 - an error that is not an envelope of a code in the row's union, at the catalog's status, or whose detail does not decode strictly into its code's `Detail` type or breaks its bounds;
-- a refusal whose `request_id` is missing or not a valid request id;
+- a refusal whose `request_id` is missing or not a valid request id.
 
 Contract never compares a refusal's `request_id` with its `X-Request-Id`, because a replayed answer keeps the first request's `request_id` ([wire.md](wire.md)). Which answers replay, and for whom, is the server's rule ([binder.md](binder.md)).
 
 Each case's request carries its own principal, built by the test. On a table whose `Table.CredentialNames` names a credential, a write case whose request carries no gate mark covering the table's credential names fails before it is served, since the binder would answer it `internal_not_run` with no handler run: build it under `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, a gate whose check covers the table's credential names. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
+
+### A refused request does nothing
+
+Set `Refused` on a `Case` whose request must be refused before your handler runs. Examples are a request with no sign-in, one with a key that lacks the right, and one with a name that is too long. The case fails when the row's handler ran, when the request passed, and when the server failed instead. Give each row that writes one such case for each way it refuses:
+
+```go
+httpwiretest.Contract(t, api, []httpwiretest.Case{
+	{Row: "notes.add", Request: addNote("a reader's key"), Refused: true},
+	{Row: "notes.add", Request: addNote("the writer's key")},
+}, httpwiretest.WithSecrets(log.String, password))
+```
+
+A refusal that your handler decides, as for a note that is not there, is a case without `Refused`. A row that an adapter admits itself takes no `Refused` case, since the adapter's handler decides and always runs.
+
+### A secret shows nowhere
+
+`WithSecrets(logs, secrets...)` proves that no refusal and no log line shows a secret. Put made-up secrets into the requests of your cases and into your test's store, for example a password and the key of another service. `logs` answers all that the app has logged so far. Give the app a logger that writes to a buffer, and pass the buffer's `String`.
+
+A case fails where a secret stands in a refusal, its fields and detail included, in a success of a row that is neither `ShownOnce` nor `Raw`, or in a line logged while the case ran. The case of a `Keyed` row is served twice, so the answer that was kept for a repeat is read too. A secret is at least eight letters, digits, `-` or `_`, because an answer writes any other character in several ways.
+
+### Two people, one shape
 
 `WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard, which must implement `httpwire.ShapeGuard`, gives the two principals two shapes, refuses either of them, or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
 

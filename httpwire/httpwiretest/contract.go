@@ -5,6 +5,7 @@ package httpwiretest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -30,6 +32,11 @@ type Case struct {
 	Request *http.Request
 	// Row is a row name of the API's table.
 	Row string
+	// Refused says that the request must be refused before the row's handler
+	// runs: a caller with no right to the row, or a request its types refuse.
+	// The case then fails when the handler was entered, the request passed or
+	// the server failed.
+	Refused bool
 }
 
 // SameShape names two principals of one shape (two users of one role, two
@@ -43,7 +50,9 @@ type SameShape struct {
 type Option func(*options)
 
 type options struct {
-	pairs []SameShape
+	logs    func() string
+	secrets []string
+	pairs   []SameShape
 }
 
 // WithSameShape serves every case of a read row with Changes and no Personal
@@ -76,13 +85,17 @@ func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 		}
 	}
 	c := newChecker(t, api)
+	c.logs, c.secrets = o.logs, o.secrets
+	if !c.plainSecrets() {
+		return
+	}
 	covered := map[string]bool{}
 	for _, cs := range cases {
 		ep, body, ok := c.admit(cs)
 		if !ok {
 			continue
 		}
-		c.serve(ep, withBody(cs.Request, body))
+		c.serveCase(ep, cs, body)
 		if len(o.pairs) == 0 || !sameShapeRow(ep) {
 			continue
 		}
@@ -110,6 +123,8 @@ type checker struct {
 	mux     *http.ServeMux
 	table   *httpwire.Table
 	order   []*httpwire.Endpoint
+	logs    func() string
+	secrets []string
 	// gateChecked is whether the binder refuses a write no gate covering
 	// the table's credential names passed.
 	gateChecked bool
@@ -152,6 +167,9 @@ func (c *checker) admit(cs Case) (ep *httpwire.Endpoint, body []byte, ok bool) {
 		return nil, nil, false
 	case cs.Request == nil:
 		c.t.Errorf("httpwiretest: row %q: the case has no Request", cs.Row)
+		return nil, nil, false
+	case cs.Refused && c.table.AdmittedBy(ep) != "":
+		c.t.Errorf("httpwiretest: row %q: the case is Refused, and adapter %q decides in the row's handler who may call it, so the handler always runs", cs.Row, ep.Adapter)
 		return nil, nil, false
 	case ep.Kind == httpwire.Stream:
 		c.t.Errorf("httpwiretest: row %q is a Stream row, whose answer Contract cannot read", cs.Row)
@@ -200,19 +218,48 @@ func withBody(r *http.Request, body []byte) *http.Request {
 	return c
 }
 
+// served is an answer, and whether the row's handler was entered for it.
+type served struct {
+	*httptest.ResponseRecorder
+
+	ran bool
+}
+
+// serveCase serves cs, and under WithSecrets a Keyed row's once more, which
+// reads its kept answer.
+func (c *checker) serveCase(ep *httpwire.Endpoint, cs Case, body []byte) served {
+	first := c.serve(ep, withBody(cs.Request, body))
+	if cs.Refused {
+		c.refusedFirst(ep, cs.Request, first)
+	}
+	if ep.Keyed && len(c.secrets) > 0 {
+		c.serve(ep, withBody(cs.Request, body))
+	}
+	return first
+}
+
 type answer struct {
 	rec  *httptest.ResponseRecorder
 	fail func(format string, args ...any)
 }
 
-func (c *checker) serve(ep *httpwire.Endpoint, r *http.Request) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	c.api.ServeHTTP(rec, r)
+func (c *checker) serve(ep *httpwire.Endpoint, r *http.Request) served {
+	before := c.logged()
+	out := c.ask(r)
+	rec := out.ResponseRecorder
 	a := answer{rec: rec, fail: func(format string, args ...any) {
 		c.t.Errorf("httpwiretest: row %q, %s %s answered %d: %s", ep.Name, r.Method, r.URL.RequestURI(), rec.Code, fmt.Sprintf(format, args...))
 	}}
 	c.check(ep, r, a)
-	return rec
+	c.keepsSecrets(ep, a, before)
+	return out
+}
+
+// ask serves r and counts the entries into its row's handler.
+func (c *checker) ask(r *http.Request) served {
+	rec, ran := httptest.NewRecorder(), &atomic.Int32{}
+	c.api.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), wirelink.Ran{}, ran)))
+	return served{rec, ran.Load() > 0}
 }
 
 func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {

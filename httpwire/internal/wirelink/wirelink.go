@@ -18,6 +18,10 @@ type Built struct {
 	Version string
 }
 
+// Ran is the context key under which a request carries an *atomic.Int32 that
+// counts how often a row's handler was entered for it.
+type Ran struct{}
+
 var (
 	// Inspect answers what an *httpwire.API was built with.
 	Inspect func(api any) Built
