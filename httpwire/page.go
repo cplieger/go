@@ -23,7 +23,7 @@ import (
 
 // Cursor is a page cursor as the query carries it: opaque, at most 1,416
 // bytes, absent on the first page. A cursor that does not open for this
-// row, its path values, its query parameters but cursor and limit, the
+// row, its path values, its query parameters but cursor, limit and counts, the
 // headers the row declares and its owner answers cursor_invalid, and so may
 // one read before the list changed. On cursor_invalid, read the list again
 // from its first page, without a cursor; on sealing_key_unavailable, wait
@@ -525,9 +525,18 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if len(p.Cursor) > maxSealed {
 		return &Error{Code: CodeCursorInvalid, Message: "the cursor does not open for this list"}
 	}
-	query := maps.Clone(d.sent.query)
+	query := map[string][]string{}
+	maps.Copy(query, d.sent.query)
 	for _, name := range pageNames {
 		delete(query, name)
+	}
+	if _, asks := embedIndex(ep.Query, askCountsType); asks { // a page asks for them once
+		delete(query, "counts")
+	}
+	if query[sortName] == nil { // the first order can be another one after an update
+		if orders := ordersOf(ep); orders != nil {
+			query[sortName] = orders
+		}
 	}
 	d.list = &listCursor{sealer: a.sealer, mark: markOf(r), sent: string(p.Cursor), at: cursorBindings{
 		row: ep.Name, route: pattern(a.table, ep), query: formHash(query), headers: formHash(d.sent.headers),

@@ -288,6 +288,7 @@ func cloneRows(rows []Endpoint, owners map[*Owner]*Owner) []Endpoint {
 		ep.Warns = slices.Clone(ep.Warns)
 		ep.Owners = cloneOwners(ep.Owners, owners)
 		ep.Changes = slices.Clone(ep.Changes)
+		ep.Searches = slices.Clone(ep.Searches)
 		ep.Events = slices.Clone(ep.Events)
 		ep.PersonActions = slices.Clone(ep.PersonActions)
 		ep.Errors = slices.Clone(ep.Errors)
@@ -435,7 +436,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.events(ep, at)
 	c.offers(ep, at)
 	c.personActions(ep, at)
-	for _, p := range listProblems(ep) {
+	for _, p := range slices.Concat(listProblems(ep), queryProblems(ep)) {
 		c.fail("%s: %s", at, p)
 	}
 	c.rowOwners(ep, at)

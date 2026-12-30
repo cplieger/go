@@ -2,6 +2,15 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A list is searched, sorted and counted in one form
+
+`Search`, `Orders`, `OrderOf`, `AskCounts`, `Counted` and `Endpoint.Searches` are new ([A list that is searched, sorted and counted](binder.md#a-list-that-is-searched-sorted-and-counted)). `Derive` holds two names to them, so a table that has these changes:
+
+1. A query parameter `q` is an `httpwire.Search`. It finds every word that is typed, without case and accents, where an app of yours may have looked for the text as it stands. No other parameter is a `Search`.
+2. A query parameter `sort` has a type whose `Values` are those of `httpwire.Orders`. Each order but `match` has both directions, so sort by it both ways.
+3. Name the numbers behind your filters `counts` by embedding `AskCounts` and `Counted`, and count only when they are asked for.
+4. Name the ends of a span `<field>_from` and `<field>_to`, both included.
+
 ## A page learns by its version that a list changed
 
 [Live lists](live-lists.md) take the place of the change feed of `@cplieger/sse`.
