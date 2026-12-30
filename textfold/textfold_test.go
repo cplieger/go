@@ -14,40 +14,51 @@ import (
 func TestFold(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"":                                "",
-		"already plain 123 - _ %":         "already plain 123 - _ %",
-		"Pokémon":                         "pokemon",
-		"POKE\u0301MON":                   "pokemon",
-		"Ocean's Eleven":                  "oceans eleven",
-		"Ocean’s ‘Eleven’ rock ʼn":        "oceans eleven rock n",
-		"Straße STRASSE ẞ":                "strasse strasse ss",
-		"Ångström naïve façade Čapek":     "angstrom naive facade capek",
-		"Việt Nam":                        "viet nam",
-		"İstanbul DIŞ dış":                "istanbul dis dis",
-		"ὈΔΥΣΣΕΎΣ Ὀδυσσεύς":               "οδυσσευσ οδυσσευσ",
-		"ᾳ ΐ":                             "α ι",
-		"SPY×FAMILY ×\u0308":              "spyxfamily x",
-		"Kış Uykusu":                      "kis uykusu",
-		"Æon Flux":                        "aeon flux",
-		"Le Cœur des hommes":              "le coeur des hommes",
-		"Wołyń":                           "wolyn",
-		"Đất phương Nam":                  "dat phuong nam",
-		"Ǿǽ Þór Guðrún ħŧ":                "oae thor gudrun ht",
-		"Ї ї Ў е\u0306\u0308":             "ї ї ў \u04d7",
-		"a\u20dd a\u302e'\u0334":          "a a",
-		"Ø ø Ł ł Đ đ Æ":                   "o o l l d d ae",
-		"が か パン ハン ガ":                     "が か パン ハン ガ",
-		"か\u3099 ｶﾞ":                      "が ガ",
-		"Йод иод ёлка Ё":                  "йод иод елка е",
-		"한국 \u1112\u1161\u11ab":           "한국 한",
-		"ไม่ है":                          "ไม่ है",
-		"שָׁלוֹם":                         norm.NFC.String("שָׁלוֹם"),
-		"Ｆａｔｅ／ｓｔａｙ":                       "fate/stay",
-		"ﬁlm №5 x² ½ …":                   "film no5 x2 1⁄2 ...",
-		"≠ =\u0338":                       "≠ ≠",
-		"Spider-Man: No. 1 (2021) Wall·E": "spider-man: no. 1 (2021) wall·e",
-		"a\xffb":                          "a\ufffdb",
-		"\u0301e":                         "\u0301e",
+		"":                            "",
+		"already plain 123 - _ %":     "already plain 123 - _ %",
+		"Pokémon":                     "pokemon",
+		"POKE\u0301MON":               "pokemon",
+		"Ocean's Eleven":              "oceans eleven",
+		"Ocean’s ‘Eleven’ rock ʼn":    "oceans eleven rock n",
+		"Straße STRASSE ẞ":            "strasse strasse ss",
+		"Ångström naïve façade Čapek": "angstrom naive facade capek",
+		"Việt Nam":                    "viet nam",
+		"İstanbul DIŞ dış":            "istanbul dis dis",
+		"ὈΔΥΣΣΕΎΣ Ὀδυσσεύς":           "οδυσσευσ οδυσσευσ",
+		"ᾳ ΐ":                         "α ι",
+		"SPY×FAMILY ×\u0308":          "spyxfamily x",
+		"Kış Uykusu":                  "kis uykusu",
+		"Æon Flux":                    "aeon flux",
+		"Le Cœur des hommes":          "le coeur des hommes",
+		"Wołyń":                       "wolyn",
+		"Đất phương Nam":              "dat phuong nam",
+		"Ǿǽ Þór Guðrún ħŧ":            "oae thor gudrun ht",
+		"Ї ї Ў е\u0306\u0308":         "ї ї ў \u04d7",
+		"a\u20dd a\u302e'\u0334":      "a a",
+		"Ø ø Ł ł Đ đ Æ":               "o o l l d d ae",
+		"が か パン ハン ガ":                 "が か パン ハン ガ",
+		"か\u3099 ｶﾞ":                  "が ガ",
+		"Йод иод ёлка Ё":              "йод иод елка е",
+		"한국 \u1112\u1161\u11ab":       "한국 한",
+		"ไม่ है":                      "ไม่ है",
+		"\u05e9\u05c1\u05b8\u05dc\u05d5\u05b9\u05dd \u05e9\u05c2":                                "\u05e9\u05dc\u05d5\u05dd \u05e9",
+		"\u0627\u0644\u0631\u0651\u0650\u0633\u0627\u0644\u0629 \u0623\u062d\u0645\u062f \u0622": "\u0627\u0644\u0631\u0633\u0627\u0644\u0629 \u0623\u062d\u0645\u062f \u0622",
+		"замо\u0301к ѓ ќ е\u0301 ѐ":                                                              "замок ѓ ќ е ѐ",
+		"I ❤\ufe0f NY ❤":                                                                         "i ❤ ny ❤",
+		"a\u200bb \u200fא\u200e co\u00adop":                                                      "ab א coop",
+		"〜 \uff5e ~":                                                                             "~ ~ ~",
+		"〜\u0301":                                                                                "~\u0301",
+		"Hawai\u02bbi Hawai'i Ocean\u00b4s Ocean`s":                                              "hawaii hawaii oceans oceans",
+		"ג\u05f3ורג\u05f3 ג'ורג'":                                                                "גורג גורג",
+		"Spider\u2010Man Spider\u2011Man":                                                        "spider-man spider-man",
+		"Impossible \u2013 Fallout \u2014 \u22121":                                               "impossible - fallout - -1",
+		"\u201cSo\u201d \u201eso\u201f 5\u2033":                                                  "\"so\" \"so\" 5",
+		"Ｆａｔｅ／ｓｔａｙ":                                                                              "fate/stay",
+		"ﬁlm №5 x² ½ …":                                                                          "film no5 x2 1/2 ...",
+		"≠ =\u0338":                                                                              "≠ ≠",
+		"Spider-Man: No. 1 (2021) Wall·E":                                                        "spider-man: no. 1 (2021) wall·e",
+		"a\xffb":                                                                                 "a\ufffdb",
+		"\u0301e":                                                                                "\u0301e",
 	} {
 		if got := textfold.Fold(in); got != want {
 			t.Errorf("Fold(%q) = %q, want %q", in, got, want)
@@ -91,7 +102,7 @@ func TestFoldGivesAPlainTextBack(t *testing.T) {
 // FuzzFold holds that a fold is its own, and that neither case nor the way an accent is
 // written changes it.
 func FuzzFold(f *testing.F) {
-	for _, s := range []string{"Pokémon", "Straße", "ὈΔΥΣΣΕΎΣ", "ｶﾞ", "İı", "\u0345", "ŉǰ", "ﷺ", "a\xff\u0301", "\u1e9e\u0301", "'\u0301", "A'\u0651", "\xf0\u0155", "\u0f73\u0f71", "a\u302e'\u0334", "か\u302e'\u0334", "е\u0306\u0308", "×\u0308"} {
+	for _, s := range []string{"Pokémon", "Straße", "ὈΔΥΣΣΕΎΣ", "ｶﾞ", "İı", "\u0345", "ŉǰ", "ﷺ", "a\xff\u0301", "\u1e9e\u0301", "'\u0301", "A'\u0651", "\xf0\u0155", "\u0f73\u0f71", "a\u302e'\u0334", "か\u302e'\u0334", "е\u0306\u0308", "×\u0308", "〜\u0301", "❤\ufe0f", "a\u00ad\u0301", "か\u200b\u3099", "\u00b4\u0301", "\u0634\u064e\u0654", "\u05e9\u05c1", "\u034f\u0301", "\u1ffd", "к\u0301\u00b4\u0301"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
@@ -99,7 +110,7 @@ func FuzzFold(f *testing.F) {
 		if !utf8.ValidString(got) || !norm.NFC.IsNormalString(got) {
 			t.Fatalf("Fold(%q) = %q, not UTF-8 in one form", s, got)
 		}
-		if strings.ContainsAny(got, "'‘’ʼ") {
+		if strings.ContainsAny(got, "'‘’‛ʼʻ′׳`\u00b4\u00ad\u200d\ufe0f") {
 			t.Fatalf("Fold(%q) = %q, with an apostrophe", s, got)
 		}
 		if again := textfold.Fold(got); again != got {

@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/textfold.svg)](https://pkg.go.dev/github.com/cplieger/go/textfold) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=textfold%2Fgo.mod)](https://github.com/cplieger/go/blob/main/textfold/go.mod)
 
-textfold writes a text without case and accents, so that a search in your Go app finds "Pokémon" when somebody types "pokemon". It leaves alone what would make another word in Japanese, Russian, Hebrew or Thai.
+textfold writes a text without case and accents, so that a search in your Go app finds "Pokémon" when somebody types "pokemon". It leaves alone what would make another word in Japanese, Russian or Thai.
 
 It replaces `strings.ToLower` in a search, and the recipe that drops every accent mark, which turns "パン" (bread) into "ハン". It uses `golang.org/x/text` for Unicode's tables and nothing else, and is licensed under Apache-2.0.
 
@@ -10,8 +10,9 @@ It replaces `strings.ToLower` in a search, and the recipe that drops every accen
 
 - Case goes, with both forms of the small Greek sigma as one.
 - Accents go from Latin and Greek letters: "Čapek" is "capek", and "Việt Nam" is "viet nam".
-- Letters that few keyboards have become what people type for them. "coeur" finds "Cœur", "wolyn" finds "Wołyń", and "strasse" finds "Straße".
-- In every other script a mark makes another letter, so it stays. "が" is not "か", and "й" is not "и". Only the Russian "ё" is "е", as people type it.
+- Characters that few keyboards have become what people type for them. "coeur" finds "Cœur", "wolyn" finds "Wołyń", "strasse" finds "Straße", and every kind of dash is "-".
+- Marks that people leave out go in other scripts too: the vowel signs of Hebrew and Arabic, and the dots of the Russian "ё". A mark that makes another letter stays. "が" is not "か", and "й" is not "и".
+- Characters that nobody sees go, such as a soft hyphen, a sign of direction or the one that makes a "❤" red.
 - Wide, narrow and joined forms become the usual ones: "Ｆａｔｅ" is "fate", and "ﬁlm" is "film".
 - The apostrophe goes, since nobody types it in a search. "oceans" finds "Ocean's Eleven".
 - One text has one fold, however its accents were typed. A fold can be stored: the rules stay the same for a major version.
@@ -29,10 +30,13 @@ go get github.com/cplieger/go/textfold@latest
 Fold both sides and look for one in the other:
 
 ```go
-if strings.Contains(textfold.Fold(title), textfold.Fold(typed)) {
+q := textfold.Fold(typed)
+if q != "" && strings.Contains(textfold.Fold(title), q) {
 	// typed "pokemon", title "Pokémon: The First Movie"
 }
 ```
+
+Look for an empty fold first. An apostrophe alone folds to nothing, and nothing stands in every text, also for SQLite's `instr`.
 
 Keep the fold beside the text when a database does the search, and fold what is typed before the query. In SQLite, compare with `instr` and not with `LIKE`, where a typed `%` or `_` finds everything:
 
@@ -40,7 +44,7 @@ Keep the fold beside the text when a database does the search, and fold what is 
 SELECT title FROM films WHERE instr(title_folded, ?) > 0
 ```
 
-Unicode's tables come with the Go version you build with. A new version of them brings new characters, and in rare cases it corrects an old one. A stored fold of such a text can then differ from a new one, and a search misses it until the text is folded anew.
+Unicode's tables come with the Go version and the `golang.org/x/text` you build with. A new version of them brings new characters, and in rare cases it corrects an old one. A stored fold of such a text can then differ from a new one, and a search misses it until the text is folded anew.
 
 ## API
 
