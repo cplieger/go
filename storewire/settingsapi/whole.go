@@ -369,6 +369,8 @@ func (s *Set) ofToday(ctx context.Context, b []byte) ([]byte, error) {
 		return nil, &httpwire.Error{Code: CodeNewerFile, Message: "a newer version of this app has written the file"}
 	case errors.Is(err, sqlitestore.ErrEdited):
 		return nil, &httpwire.Error{Code: CodeOldFile, Message: "the version of this app that has written the file is too old for this one"}
+	case errors.Is(err, sqlitestore.ErrRule):
+		return nil, &httpwire.Error{Code: CodeOtherFile, Message: "something in the file breaks a rule of this app's tables"}
 	}
 	return nil, err
 }
