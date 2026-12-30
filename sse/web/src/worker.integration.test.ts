@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LifecycleEvent } from "./lifecycle.js";
 import type { Frame } from "./stream.js";
 import { createStream } from "./stream.js";
@@ -56,6 +56,8 @@ interface Page {
   ofKind<K extends LifecycleEvent["kind"]>(kind: K): Extract<LifecycleEvent, { kind: K }>[];
   /** Sends a test-only message to the worker over this page's current port. */
   send(message: Record<string, unknown>): void;
+  /** While `on`, the page answers no heartbeat, as one the browser froze. */
+  sleep(on: boolean): void;
 }
 
 interface PageOptions {
@@ -64,6 +66,13 @@ interface PageOptions {
   readonly url?: string;
   readonly supported?: boolean;
   readonly heartbeatMs?: number;
+  /** The event type whose last frame the worker retains. */
+  readonly retain?: string;
+  /**
+   * Query options of every respawned worker, each under a name of its own: a silent worker is
+   * alive, so a spawn under its name would reach it again.
+   */
+  readonly respawn?: Readonly<Record<string, string>>;
   readonly fixtureUrl: string;
 }
 
@@ -73,21 +82,36 @@ function page(opts: PageOptions): Page {
   const runs: TabRevalidateContext[] = [];
   const workers: SharedWorker[] = [];
   let fallbackVersions: VersionMap | null = null;
+  let asleep = false;
   const heartbeatMs = opts.heartbeatMs ?? HB;
   const query = new URLSearchParams({
     fixture: opts.fixtureUrl,
     heartbeat: String(heartbeatMs),
     hidden: String(HIDDEN),
     bundle: opts.bundle ?? "1",
+    ...(opts.retain === undefined ? {} : { retain: opts.retain }),
   });
   // Vite serves the entry as a module worker in dev; the classic form is the production bundle's.
   const url = opts.url ?? `${workerUrl}${workerUrl.includes("?") ? "&" : "?"}${query.toString()}`;
+  const name = `sse-${opts.bundle ?? "1"}`;
   const attachment = attachToWorker({
     heartbeatMs,
     tag: opts.tag ?? "",
     ...(opts.supported === undefined ? {} : { supported: opts.supported }),
     spawn() {
-      const worker = new SharedWorker(url, { name: `sse-${opts.bundle ?? "1"}`, type: "module" });
+      const worker =
+        opts.respawn === undefined || workers.length === 0
+          ? new SharedWorker(url, { name, type: "module" })
+          : new SharedWorker(`${url}&${new URLSearchParams(opts.respawn).toString()}`, {
+              name: `${name}-respawn-${String(workers.length)}`,
+              type: "module",
+            });
+      const post = worker.port.postMessage.bind(worker.port);
+      worker.port.postMessage = ((message: { readonly type?: string }) => {
+        if (!asleep || message.type !== "heartbeat_ack") {
+          post(message);
+        }
+      }) as typeof worker.port.postMessage;
       workers.push(worker);
       return worker;
     },
@@ -141,7 +165,32 @@ function page(opts: PageOptions): Page {
     send(message) {
       workers[workers.length - 1]?.port.postMessage(message);
     },
+    sleep(on) {
+      asleep = on;
+    },
   };
+}
+
+/** The frame the fixture's connect hook writes on every connection. */
+const GREETING = '{"type":"connected"}';
+
+/** Each published frame the page was given, as its event type and data. */
+function given(p: Page): [string, string][] {
+  return p.frames.filter((f) => f.data !== GREETING).map((f) => [f.type, f.data]);
+}
+
+/** Until the test ends, the page is one served over plain HTTP: no secure context, no randomUUID. */
+function plainHttp(): void {
+  const uuid = Object.getOwnPropertyDescriptor(Crypto.prototype, "randomUUID");
+  if (uuid === undefined) {
+    throw new Error("this engine has no crypto.randomUUID to take away");
+  }
+  onTestFinished(() => {
+    Object.defineProperty(Crypto.prototype, "randomUUID", uuid);
+  });
+  Reflect.deleteProperty(Crypto.prototype, "randomUUID");
+  vi.stubGlobal("isSecureContext", false);
+  expect([typeof crypto.randomUUID, globalThis.isSecureContext]).toEqual(["undefined", false]);
 }
 
 function setHidden(hidden: boolean): void {
@@ -301,6 +350,91 @@ describe.skipIf(!sharedWorkerAvailable)("worker host and tabs against the sse fi
     await waitFor("per-tab open", () => a.attachment.state()?.kind === "open");
   });
 
+  it("a live worker that goes silent is replaced, and the page gets the next event from the new one", async () => {
+    const a = open({ respawn: {} });
+    await waitFor("hello", () => a.ofKind("hello").length === 1);
+    a.send({ type: "test:silence" });
+    // The second hello can only come from the new worker, since the silent one posts nothing.
+    await waitFor("the new worker's hello", () => a.ofKind("hello").length === 2);
+    await client.publish({ name: "note", data: "next" });
+    await waitFor("the next event", () => given(a).length > 0);
+    expect(given(a)).toEqual([["note", "next"]]);
+    expect(a.ofKind("worker_dead")).toHaveLength(1);
+    expect(a.workers).toHaveLength(2);
+    expect(a.attachment.mode()).toBe("worker");
+    expect(a.ofKind("worker_unavailable")).toEqual([]);
+  }, 20_000);
+
+  it("a page whose every new worker is silent too goes on without one, and gets the next event", async () => {
+    const a = open({ respawn: { silent: "1" } });
+    await waitFor("open", () => a.attachment.state()?.kind === "open");
+    // The first worker's heartbeats reach the page before it goes silent, so only the respawns
+    // count as spawns that never sent one.
+    await sleep(2 * HB);
+    a.send({ type: "test:silence" });
+    await waitFor("fallback", () => a.attachment.mode() === "fallback");
+    await waitFor("per-tab open", () => a.attachment.state()?.kind === "open");
+    await client.publish({ name: "note", data: "next" });
+    await waitFor("the next event", () => given(a).length > 0);
+    expect(given(a)).toEqual([["note", "next"]]);
+    expect(a.workers).toHaveLength(3);
+    expect(a.ofKind("worker_unavailable")).toEqual([
+      { kind: "worker_unavailable", cause: "silent" },
+    ]);
+  }, 20_000);
+
+  it("a page that joins later gets the retained frame before the next live one, on the same connection", async () => {
+    // No page may expire here: a repaired one is given the retained frame again.
+    const a = open({ retain: "status", heartbeatMs: 5000 });
+    await waitFor("open", () => a.attachment.state()?.kind === "open");
+    const { v3_connects: connects } = await client.state();
+    await client.publish({ name: "status", data: "one" });
+    await client.publish({ name: "status", data: "two" });
+    await client.publish({ name: "note", data: "three" });
+    await waitFor("the first page's frames", () => given(a).length === 3);
+
+    const b = open({ retain: "status", heartbeatMs: 5000 });
+    await waitFor("the second page attached", () => b.ofKind("tab_attached").length === 1);
+    await client.publish({ name: "note", data: "four" });
+    await waitFor("the live frame", () => b.frames.some((f) => f.data === "four"));
+    expect(given(b)).toEqual([
+      ["status", "two"],
+      ["note", "four"],
+    ]);
+    expect((await client.state()).v3_connects).toBe(connects);
+  }, 20_000);
+
+  it("a page that slept until its port expired gets the retained frame it missed before the next live one, on the same connection", async () => {
+    const awake = open({ retain: "status" });
+    const slept = open({ retain: "status" });
+    await waitFor("both attached", () =>
+      [awake, slept].every((p) => p.attachment.state()?.kind === "open"),
+    );
+    await client.publish({ name: "status", data: "one" });
+    await waitFor("the first frame on both", () =>
+      [awake, slept].every((p) => given(p).length === 1),
+    );
+    const { v3_connects: connects } = await client.state();
+
+    slept.sleep(true);
+    await waitFor("the port's expiry", () => awake.ofKind("port_expired").length >= 1);
+    await client.publish({ name: "status", data: "two" });
+    await client.publish({ name: "note", data: "three" });
+    await waitFor("the frames on the other page", () => given(awake).length === 3);
+    expect(given(slept)).toEqual([["status", "one"]]);
+
+    slept.sleep(false);
+    await waitFor("the repair", () => slept.ofKind("port_repaired").length === 1);
+    await client.publish({ name: "note", data: "four" });
+    await waitFor("the live frame", () => slept.frames.some((f) => f.data === "four"));
+    expect(given(slept)).toEqual([
+      ["status", "one"],
+      ["status", "two"],
+      ["note", "four"],
+    ]);
+    expect((await client.state()).v3_connects).toBe(connects);
+  }, 20_000);
+
   it("the post-deploy branch, server-served: a worker URL answering no script fires error and the page takes the per-tab path at once", async () => {
     const a = open({ url: `${location.origin}/no-such-worker-${String(Date.now())}.js` });
     await waitFor("fallback", () => a.attachment.mode() === "fallback");
@@ -366,9 +500,10 @@ describe.skipIf(!sharedWorkerAvailable)("worker host and tabs against the sse fi
     );
   });
 
-  it("per-tab fallback with SharedWorker deleted: two pages hold two connections", async () => {
-    const a = open({ supported: false });
-    const b = open({ supported: false });
+  it("where the browser has no SharedWorker, two pages hold two connections and both get the event", async () => {
+    vi.stubGlobal("SharedWorker", undefined);
+    const a = open();
+    const b = open();
     await waitFor(
       "both open",
       () => a.attachment.state()?.kind === "open" && b.attachment.state()?.kind === "open",
@@ -380,6 +515,29 @@ describe.skipIf(!sharedWorkerAvailable)("worker host and tabs against the sse fi
       "both received",
       () => a.frames.some((f) => f.data === "each") && b.frames.some((f) => f.data === "each"),
     );
+    // No attempt at a worker was made, so none is reported as failed.
+    expect([a, b].map((p) => p.ofKind("worker_unavailable"))).toEqual([[], []]);
+  });
+
+  it.each([
+    { way: "the shared worker", mode: "worker", taken: {} },
+    {
+      way: "a stream of its own where SharedWorker is gone too",
+      mode: "fallback",
+      taken: { SharedWorker: undefined },
+    },
+  ])("a page over plain HTTP gets its events by $way", async ({ mode, taken }) => {
+    plainHttp();
+    for (const [name, value] of Object.entries(taken)) {
+      vi.stubGlobal(name, value);
+    }
+    const a = open();
+    await waitFor("open", () => a.attachment.state()?.kind === "open");
+    await client.publish({ name: "note", data: "plain" });
+    await waitFor("the event", () => given(a).length > 0);
+    expect(given(a)).toEqual([["note", "plain"]]);
+    expect(a.attachment.mode()).toBe(mode);
+    expect(a.ofKind("worker_unavailable")).toEqual([]);
   });
 
   it("in fallback mode the tab presents its tag from the first connect, setTag() moves the presence row with one reconnect, and observe() records into the fallback's version map", async () => {

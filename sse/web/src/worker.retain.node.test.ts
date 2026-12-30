@@ -133,7 +133,7 @@ describe("createWorkerHost: retain", () => {
     await push(sf, "note", "b", `${A}:1`);
     const second = tab(host, "t2");
     await settle();
-    await push(sf, "note", "c", `${A}:2`);
+    await push(sf, "status", "c", `${A}:2`);
 
     const generation = host.stream().state().generation;
     expect(second.got.map((m) => m.type)).toEqual(["frame", "state", "lifecycle", "frame"]);
@@ -142,8 +142,13 @@ describe("createWorkerHost: retain", () => {
       frame: { type: "seen", data: "a,b", id: null },
       generation,
     });
-    expect(frames(second.got)[1]?.data).toBe("c");
-    expect(frames(first.got).map((f) => f.data)).toEqual(["a", "b", "c"]);
+    const live: Frame = { type: "status", data: "c", id: { epoch: A, offset: "2" } };
+    expect(frames(second.got)[1]).toEqual(live);
+    expect(frames(first.got)).toEqual([
+      { type: "note", data: "a", id: null },
+      { type: "note", data: "b", id: { epoch: A, offset: "1" } },
+      live,
+    ]);
   });
 
   it("a host without retain posts no frame at the attach", async () => {
@@ -213,9 +218,12 @@ describe("createWorkerHost: a tab that slept", () => {
 
     second.asleep = false;
     await beats(1, sf);
-    await push(sf, "note", "c", `${A}:2`);
+    await push(sf, "status", "c", `${A}:2`);
 
-    expect(frames(second.got).map((f) => f.data)).toEqual(["a,b", "c"]);
+    expect(frames(second.got)).toEqual([
+      { type: "seen", data: "a,b", id: null },
+      { type: "status", data: "c", id: { epoch: A, offset: "2" } },
+    ]);
     const repaired = second.got.findIndex(
       (m) => m.type === "lifecycle" && m.event.kind === "port_repaired",
     );

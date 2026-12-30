@@ -5,6 +5,8 @@ interface ScriptedAnswer {
   readonly contentType?: string | null;
   /** Hold the headers until the test calls respond(). */
   readonly holdHeaders?: boolean;
+  /** The abort reaches the request too late to stop it: held headers and pushed bytes still arrive. */
+  readonly outrunsAbort?: boolean;
   /** The server redirects: a request that refuses that fails as fetch fails it, any other gets a page. */
   readonly redirects?: boolean;
   /** Answer with no body at all. */
@@ -144,6 +146,9 @@ export function scriptedFetch(): ScriptedFetch {
       () => {
         request.aborted = true;
         request.abortReason = request.signal?.reason;
+        if (answer.outrunsAbort === true) {
+          return;
+        }
         if (!released) {
           released = true;
           reject?.(abortError(request.signal?.reason));

@@ -4,13 +4,15 @@ This page lists, newest first, what each release of sse asks you to change. A re
 
 ## The change feed is gone
 
-An app with a stream of its own changes nothing: the hub, `createStream`, `createWorkerHost` and `attachToWorker` stay as they are. An app with the change feed uses httpwire's [live lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md) in its place.
+An app that uses no change feed changes nothing: the hub, `createStream`, `createWorkerHost` and `attachToWorker` stay as they are. An app with the change feed uses httpwire's [live lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md) in its place. The steps further down this page that name the feed are for the versions before this one.
 
 1. Take the steps in [httpwire's upgrade page](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md) for each list a page showed through `createFeed`.
 2. Remove every import of `github.com/cplieger/go/sse/v3/feedwire`, `@cplieger/sse/feed` and `@cplieger/sse/feed/worker`. The package and both entries no longer exist.
 3. Remove the `@cplieger/sse/feed/worker` script from your bundle's entries.
 4. If the same stream carries events of your own, take `feed.onFrame` out of your `onFrame` and `retainListening` out of your worker script. `createWorkerHost` still takes a `retain` function of your own.
-5. If nothing else in your app uses sse, remove the Go module and the npm package.
+5. On that stream, call `reset(change)` on what `attachToWorker` returned wherever your page called `feed.reset(change)` for an account change, with the same `change`. The feed passed that call on. Without it, the page keeps the connection of the account it has left.
+6. On the server of that stream, take the `listening` frame out of your `WithOnConnect` hook, and stop publishing `changed` and `listening` events. If the hook writes nothing else, remove it. Your own events and the rest of the hub stay as they are.
+7. If nothing else in your app uses sse, remove the Go module and the npm package.
 
 ## The hub and the client close their small gaps
 

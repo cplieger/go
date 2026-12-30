@@ -134,18 +134,24 @@ describe("TabAttachment.reset over the shared worker", () => {
     }).toEqual({ connects: 3, aborted: true });
   });
 
-  it("the previous account's request answering after the next account's reset reaches no tab", async () => {
+  it("the previous account's request answering after the next account's reset reaches no tab, and the new connection does", async () => {
     const a = tab(quiet());
     await openLatest();
-    sf.expect({ holdHeaders: true });
+    sf.expect({ holdHeaders: true, outrunsAbort: true });
     await reset(a, "A");
     await reset(a, "B");
     const old = sf.connections[1];
     old?.respond();
     old?.push(helloFrame());
     old?.push(frame("note", "of the previous account", null));
+    await openLatest();
+    sf.connections[2]?.push(frame("note", "of the next account", null));
     await settle();
-    expect({ aborted: old?.request.aborted, got: a.got }).toEqual({ aborted: true, got: [] });
+    expect({ aborted: old?.request.aborted, got: a.got }).toEqual({
+      aborted: true,
+      got: ["of the next account"],
+    });
+    expect(sf.connections).toHaveLength(3);
   });
 
   it("two tabs hearing two changes in crossed order both take frames again, from one surviving connection", async () => {
@@ -176,7 +182,7 @@ describe("TabAttachment.reset over the shared worker", () => {
     const h = quiet();
     const a = tab(h);
     await openLatest();
-    sf.expect({ status: 401, noBody: true, holdHeaders: true });
+    sf.expect({ status: 401, noBody: true, holdHeaders: true, outrunsAbort: true });
     await reset(a, "A");
     await reset(a, "B");
     sf.connections[1]?.respond();
@@ -185,6 +191,10 @@ describe("TabAttachment.reset over the shared worker", () => {
       state: "connecting",
       connects: 3,
     });
+    await openLatest();
+    sf.connections[2]?.push(frame("note", "of the next account", null));
+    await settle();
+    expect(a.got).toEqual(["of the next account"]);
   });
 
   it("a reset starts a stream a 401 stopped", async () => {
