@@ -175,17 +175,75 @@ func TestACloseThatClosesNothing(t *testing.T) {
 	}
 }
 
-// No key that a person sent reaches the log.
-func TestALogOfAMistakeHoldsNoKey(t *testing.T) {
-	var log bytes.Buffer
+func defaultLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	log := &bytes.Buffer{}
 	old := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(old) })
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(log, nil)))
+	return log
+}
+
+// No key that a person sent reaches the log, and no code that a rule outside of
+// a row took from one.
+func TestALogOfAMistakeHoldsNoKey(t *testing.T) {
+	log := defaultLog(t)
 	for _, at := range []string{"nothing[hunter2]", "volumes.hunter2", "mirrors[0].nothing[hunter2", "mirrors[1].street"} {
 		_ = httpwire.FindingsOf(t.Context(), nil, server{}, func(f *httpwire.Findings, _ server) { f.Refuse(at, "over_host") })
 	}
-	if s := log.String(); strings.Contains(s, "hunter2") || !strings.Contains(s, "code=over_host below=mirrors[1]") || strings.Count(s, "\n") != 4 {
+	if s := log.String(); strings.Contains(s, "hunter2") || !strings.Contains(s, "code_bytes=9 below=mirrors[1]") || strings.Count(s, "msg=httpwire.rule.field_unknown ") != 4 || strings.Count(s, "\n") != 4 {
 		t.Errorf("the log holds %s", s)
+	}
+	log.Reset()
+	for _, code := range []errcode.Code{"hunter2", errcode.FieldRequired} {
+		_ = httpwire.FindingsOf(t.Context(), nil, server{}, func(f *httpwire.Findings, _ server) { f.Refuse("street", code) })
+	}
+	if s := log.String(); strings.Contains(s, "hunter2") || !strings.Contains(s, "code_bytes=7 ") || !strings.Contains(s, "code=required ") {
+		t.Errorf("the log holds %s", s)
+	}
+}
+
+func TestEachMistakeOfARuleHasItsName(t *testing.T) {
+	alone := func(sent server, rule func(*httpwire.Findings)) func(*testing.T) {
+		return func(t *testing.T) {
+			_ = httpwire.FindingsOf(t.Context(), nil, sent, func(f *httpwire.Findings, _ server) { rule(f) })
+		}
+	}
+	inARow := func(rule func(*httpwire.Findings)) func(*testing.T) {
+		return func(t *testing.T) {
+			api := machinesUnder(t, func(f *httpwire.Findings, _ machine) { rule(f) }, nil, new([]string))
+			api.ServeHTTP(httptest.NewRecorder(), request(http.MethodPost, "/api/machines/a/set", `{"name":"a","host":"big","memory":4}`))
+		}
+	}
+	for name, mistake := range map[string]func(*testing.T){
+		"value_unwritable":   alone(server{Config: func() {}}, func(*httpwire.Findings) {}),
+		"limit_invalid":      alone(server{}, func(f *httpwire.Findings) { f.RefuseRange("name", errcode.Range{}) }),
+		"closed_unwritable":  alone(server{}, func(f *httpwire.Findings) { f.Close("config", func() {}, "over_host") }),
+		"closed_unnameable":  alone(server{}, func(f *httpwire.Findings) { f.Close("volumes[a]", volume{}, "over_host") }),
+		"closed_impossible":  alone(server{}, func(f *httpwire.Findings) { f.Close("mirrors", "a", "over_host") }),
+		"warning_undeclared": inARow(func(f *httpwire.Findings) { f.Warn("over_host") }),
+		"code_undeclared":    inARow(func(f *httpwire.Findings) { f.Refuse("name", "job_running") }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := defaultLog(t)
+			mistake(t)
+			if s := log.String(); strings.Count(s, "msg=httpwire.rule.") != 1 || !strings.Contains(s, "level=ERROR msg=httpwire.rule."+name+" ") {
+				t.Errorf("the log holds %s, want one line httpwire.rule.%s", s, name)
+			}
+		})
+	}
+}
+
+// The line goes to the logger that is the default as it is written.
+func TestAMistakeGoesToTheLoggerOfTheMoment(t *testing.T) {
+	before := defaultLog(t)
+	var log bytes.Buffer
+	_ = httpwire.FindingsOf(t.Context(), nil, server{}, func(f *httpwire.Findings, _ server) {
+		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+		f.Refuse("street", "over_host")
+	})
+	if before.Len() != 0 || !strings.Contains(log.String(), "httpwire.rule.field_unknown") {
+		t.Errorf("the earlier logger holds %q and the later one %q, want the line in the later one", before, &log)
 	}
 }
 

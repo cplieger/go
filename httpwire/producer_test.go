@@ -220,7 +220,7 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 			if got1xx.Load() != 0 || resp.StatusCode != http.StatusOK {
 				t.Errorf("the client read %d informational answers and a %d, want none and the 200", got1xx.Load(), resp.StatusCode)
 			}
-			if logged := sink.has("ERROR", "httpwire.handler.switch_dropped"); logged != (code == http.StatusSwitchingProtocols) {
+			if logged := sink.has("ERROR", "httpwire.handler.switch_dropped", "wrote the status 101"); logged != (code == http.StatusSwitchingProtocols) {
 				t.Errorf("logged a 101 at ERROR: %v; log %q", logged, sink.all())
 			}
 		})

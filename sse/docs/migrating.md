@@ -4,7 +4,7 @@ This page lists, newest first, what each release of sse asks you to change. A re
 
 ## The message of a log line is a name
 
-Each message was a sentence that began with `sse:`. It is a name now, and what the sentence said beyond the name stands in the new field `detail`. The level and the other fields are as before. If a test, an alert or a log query of yours looks for an old message, look for the name. [Log lines](logs.md) says when each one comes.
+Each message was a sentence that began with `sse:`. It is a name now, and what the sentence said beyond the name stands in the new field `detail`, where the name does not say it by itself. The level and the other fields are as before, but for two new fields of `sse.presence.panicked`: `panic_type` and `stack`. If a test, an alert or a log query of yours looks for an old message, look for the name. [Log lines](logs.md) says when each one comes.
 
 | Old message | Name |
 | --- | --- |
@@ -29,7 +29,7 @@ Each message was a sentence that began with `sse:`. It is a name now, and what t
 | `sse: presence hook panicked` | `sse.presence.panicked` |
 | `sse: scope caller refused` | `sse.scope.caller_refused` |
 | `sse: scope refused` | `sse.scope.refused` |
-| `sse: shutdown deadline expired` | `sse.shutdown.deadline_expired` |
+| `sse: shutdown deadline expired` | `sse.shutdown.unfinished` |
 | `sse: stream write failed` | `sse.stream.write_failed` |
 | `sse: response writer cannot flush or bound its writes; streaming refused` | `sse.writer.unsupported` |
 

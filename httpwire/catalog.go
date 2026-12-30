@@ -469,11 +469,11 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	takeOver(h)
 	env, status := c.envelope(r, ep, e)
 	if m.unchallenged(status) {
-		logError(r, "httpwire.refusal.unauthorized_late", "detail", "A 401 was written after the guard had admitted the caller, so the caller got an internal error: only Admit of the guard answers a 401.", "code", env.Code)
+		logError(r, "httpwire.refusal.unauthorized_late", "detail", "A 401 was written after the caller had been admitted, so it was not sent: only Admit of a guard answers a 401.", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
 	if m.mayHaveRun(c, env.Code, issued && env.Code == e.Code) {
-		logError(r, "httpwire.handler.code_reserved", "detail", "The handler refused with a code that is answered only before a handler runs, so the caller got an internal error: use another code, or list this one in the Codes of the row.", "code", env.Code)
+		logError(r, "httpwire.handler.code_reserved", "detail", "The handler refused with a code that is answered only before a handler runs, so the answer became internal_error: use a code of your own, or list this one in the Codes of the row if it is a code of your guard, invalid_body, bad_query or bad_header.", "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
 	env.RequestID = requestID(row, h)
@@ -549,13 +549,13 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 		switch {
 		case err == nil && len(b) < MaxEnvelopeBytes:
 			if len(env.Fields) < had {
-				logError(r, "httpwire.envelope.fields_cut", "detail", "A refusal was over MaxEnvelopeBytes, so it was sent with the first of its fields only.", "code", env.Code, "fields", had, "kept", len(env.Fields))
+				logError(r, "httpwire.envelope.fields_cut", "detail", "A refusal was over MaxEnvelopeBytes, so fields were left out from the end: kept says how many are left.", "code", env.Code, "fields", had, "kept", len(env.Fields))
 			}
 			return status
 		case len(env.Fields) > 0:
 			env.Fields = env.Fields[:len(env.Fields)/2]
 		default:
-			logError(r, "httpwire.envelope.too_large", "detail", "A refusal is over MaxEnvelopeBytes also without its fields, so the caller got an internal error: make its Detail smaller.", "code", env.Code, "fields", had)
+			logError(r, "httpwire.envelope.too_large", "detail", "A refusal is over MaxEnvelopeBytes also without its fields, so it was not sent: make its Detail smaller.", "code", env.Code, "fields", had)
 			id := env.RequestID
 			*env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 			env.RequestID = id
@@ -568,18 +568,18 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 // field's code may come from.
 func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelope, status int) {
 	if e == nil {
-		logError(r, "httpwire.refusal.nil", "detail", "A nil *httpwire.Error was written as a refusal, so the caller got an internal error.")
+		logError(r, "httpwire.refusal.nil", "detail", "A nil *httpwire.Error was written as a refusal, so it was not sent.")
 		e = &Error{Code: CodeInternalError}
 	}
 	spec, ok := c.Lookup(e.Code)
 	if !ok {
-		logError(r, "httpwire.refusal.code_unknown", append([]any{attrDetail, "A refusal has a code that the catalog does not hold, so the caller got an internal error: add the code to a map you give to NewCatalog."}, c.codeAttr(e.Code)...)...)
+		logError(r, "httpwire.refusal.code_unknown", append([]any{attrDetail, "A refusal has a code that the catalog does not hold, so it was not sent: refuse with a code that you gave to NewCatalog or that httpwire brings."}, c.codeAttr(e.Code)...)...)
 		spec, _ = c.Lookup(CodeInternalError)
 		e = &Error{Code: CodeInternalError}
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
-		logError(r, "httpwire.refusal.detail_invalid", "detail", "The Detail of a refusal has not the type its code declares, or breaks a limit, so the caller got an internal error.", "code", e.Code, "problem", problem)
+		logError(r, "httpwire.refusal.detail_invalid", "detail", "The Detail of a refusal is not of the type its code declares, or breaks a limit, so the refusal was not sent.", "code", e.Code, "problem", problem)
 		spec, _ = c.Lookup(CodeInternalError)
 		e = &Error{Code: CodeInternalError}
 	}
@@ -608,7 +608,7 @@ func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelop
 // code's default (Spec.RetryAfter), which may be none.
 func (c *Catalog) waitOf(r *http.Request, e *Error) time.Duration {
 	if e.RetryAfter < 0 {
-		logError(r, "httpwire.refusal.wait_negative", "detail", "The RetryAfter of a refusal is negative, so the default of its code was sent, if it has one.", "code", e.Code)
+		logError(r, "httpwire.refusal.wait_negative", "detail", "The RetryAfter of a refusal is negative, so the default of its code counts, if it has one.", "code", e.Code)
 		return c.specs[e.Code].RetryAfter
 	}
 	return cmp.Or(e.RetryAfter, c.specs[e.Code].RetryAfter)
@@ -641,7 +641,7 @@ func reasonOf(r *http.Request, e *Error) string {
 	if e.Reason == "" || isCode(e.Reason) && len(e.Reason) <= maxReason {
 		return e.Reason
 	}
-	logError(r, "httpwire.refusal.reason_dropped", "detail", "The Reason of a refusal is no word like disk_full or is over 64 bytes, so the refusal was sent without it.", "code", e.Code, "reason_bytes", len(e.Reason))
+	logError(r, "httpwire.refusal.reason_dropped", "detail", "The Reason of a refusal is no word like disk_full or is over 64 bytes, so it was left out.", "code", e.Code, "reason_bytes", len(e.Reason))
 	return ""
 }
 
@@ -658,10 +658,10 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 		}
 		switch {
 		case !f.Valid():
-			logError(r, "httpwire.refusal.field_invalid", append(args, "detail", "A field of a refusal breaks the rules of errcode, so the caller got an internal error: the field says which one, counted from 0.", "problem", "invalid")...)
+			logError(r, "httpwire.refusal.field_invalid", append(args, "detail", "A field of a refusal breaks the rules of errcode, so the refusal was not sent: field says which one, counted from 0.", "problem", "invalid")...)
 			return nil, false
 		case len(f.Path) > maxEnvelopeString:
-			logError(r, "httpwire.refusal.field_path_too_long", append(args, "detail", "The path of a field in a refusal is over 4096 bytes, so the caller got an internal error: the field says which one, counted from 0.", "problem", "path over 4096 bytes")...)
+			logError(r, "httpwire.refusal.field_path_too_long", append(args, "detail", "The path of a field in a refusal is over 4096 bytes, so the refusal was not sent: field says which one, counted from 0.", "problem", "path over 4096 bytes")...)
 			return nil, false
 		}
 		message, ok := fixedMessage(f.Code)
@@ -673,7 +673,7 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 			if _, listed := c.Lookup(f.Code); listed {
 				fieldCode = []any{"field_code", f.Code}
 			}
-			logError(r, "httpwire.refusal.field_code_undeclared", append(append(args, "detail", "A field of a refusal has a code that is none of errcode and that the row does not list, so the caller got an internal error: add the code to the row."), fieldCode...)...)
+			logError(r, "httpwire.refusal.field_code_undeclared", append(append(args, "detail", "A field of a refusal has a code that may not stand there, so the refusal was not sent: use a field code of errcode, or a code that the catalog holds and the row lists."), fieldCode...)...)
 			return nil, false
 		}
 		if len(out) < maxFields {
@@ -693,7 +693,7 @@ func envelopeRange(r *errcode.Range) *EnvelopeRange {
 func upstreamOf(r *http.Request, e *Error) *Upstream {
 	out, ok := boundUpstream(e.Upstream)
 	if !ok {
-		logError(r, "httpwire.refusal.upstream_dropped", "detail", "The service named in Upstream is no word like tmdb_api or is over 4096 bytes, so the refusal was sent without Upstream.", "code", e.Code, "service_bytes", len(e.Upstream.Service))
+		logError(r, "httpwire.refusal.upstream_dropped", "detail", "The service named in Upstream is no word like tmdb_api or is over 4096 bytes, so Upstream was left out.", "code", e.Code, "service_bytes", len(e.Upstream.Service))
 	}
 	return out
 }

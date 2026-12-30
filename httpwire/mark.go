@@ -403,7 +403,7 @@ func marked(h http.Header) bool { return len(field.Values(h, refusalMark)) > 0 }
 func (f *owedRefusal) hand() {
 	defer func() {
 		if v := recover(); v != nil {
-			f.api.log().ErrorContext(f.r.Context(), "httpwire.auditor.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The RefusalAuditor of the guard panicked, so this refusal may be missing from its record, and the caller still got the refusal.", attrRow, f.row)...)
+			f.api.log().ErrorContext(f.r.Context(), "httpwire.auditor.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The RefusalAuditor of the guard panicked, so this refusal may be missing from its record, while the refusal itself is still sent.", attrRow, f.row)...)
 		}
 	}()
 	f.auditor.Refused(f.r, f.row, f.e)
@@ -429,7 +429,7 @@ func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused errcode.Co
 		return ""
 	case code == CodeInternalError:
 	case stage != stageSlot && !c.PreLookup(code):
-		logError(r, "httpwire.refusal.code_unflagged", "detail", "A refusal before the handler has a code that is not flagged PreLookup, so the caller got an internal error: set PreLookup on the code if it says that nothing ran.", "code", code)
+		logError(r, "httpwire.refusal.code_unflagged", "detail", "A refusal before the handler has a code that is not flagged PreLookup, so it was not sent: refuse with a code that is PreLookup.", "code", code)
 	default:
 		return ""
 	}

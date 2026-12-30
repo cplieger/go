@@ -49,7 +49,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		case adm.ctx != nil:
 			ctx = adm.ctx
 		case holds:
-			a.log().ErrorContext(ctx, "httpwire.guard.context_missing", "detail", "The guard admitted a call that stays open and gave no context to end it by, so the caller got internal_not_run: pass Admitted a context that ends with the credential.", "row", ep.Name)
+			a.log().ErrorContext(ctx, "httpwire.guard.context_missing", "detail", "The guard admitted a call with holds set and gave no context to end it by, so the caller got internal_not_run: pass Admitted a context that ends with the credential.", "row", ep.Name)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
@@ -87,11 +87,11 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 	challenge := strings.TrimSpace(adm.challenge)
 	switch {
 	case !slices.Contains(codes, e.Code):
-		a.log().ErrorContext(r.Context(), "httpwire.guard.code_undeclared", append([]any{attrDetail, "The guard refused with a code that its Codes does not list for the Access of the row, so the caller got an internal error: add the code to Codes.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().ErrorContext(r.Context(), "httpwire.guard.code_undeclared", append([]any{attrDetail, "The guard refused with a code that its Codes does not list for the Access of the row, so the refusal was not sent: refuse with a code that is listed there.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 		e = &Error{Code: CodeInternalError}
 	case spec.Status == http.StatusUnauthorized && challenge == "":
 		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.
-		a.log().ErrorContext(r.Context(), "httpwire.guard.challenge_missing", "detail", "The guard refused with a 401 and gave no challenge for WWW-Authenticate, so the caller got an internal error: pass a challenge to Refuse.", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.guard.challenge_missing", "detail", "The guard refused with a 401 and gave no challenge for WWW-Authenticate, so the refusal was not sent: pass a challenge to Refuse.", "row", ep.Name)
 		e = &Error{Code: CodeInternalError}
 	case challenge != "":
 		put(w.Header(), fieldValue{headerChallenge, challenge})

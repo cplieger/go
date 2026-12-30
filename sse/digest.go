@@ -220,7 +220,7 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 	}
 	changed, removed, mismatch := matchByKey(held, states)
 	if mismatch != "" {
-		h.log().Error("sse.digest.resolver_mismatched", "detail", "The Resolver did not answer each subject of the request once and with a known status, so the client was told to fetch everything again: this is a fault of the Resolver.",
+		h.log().Error("sse.digest.resolver_mismatched", "detail", "The Resolver did not answer exactly the subjects of the request, each once and with a known status, so the client was told to fetch everything again.",
 			"class", mismatch, "request_subjects", len(held), "resolver_states", len(states))
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return

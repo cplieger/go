@@ -260,7 +260,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	defer func() {
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				a.log().ErrorContext(r.Context(), "httpwire.handler.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The handler of a Keyed row panicked, so the caller got outcome_unknown, unless the store holds its answer: the stack names the place.", "row", buf.run.ep.Name)...)
+				a.log().ErrorContext(r.Context(), "httpwire.handler.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The handler of a Keyed row or a type that reads its request panicked, and the caller gets what the store and the settling of the run say: the stack names the place.", "row", buf.run.ep.Name)...)
 			}
 			buf.failed = true
 		}
@@ -298,7 +298,7 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	switch {
 	case found:
 	case err == nil && kr.tooLarge.Load():
-		a.log().ErrorContext(r.Context(), "httpwire.idempotency.answer_too_large", "detail", "The answer of a Keyed row is larger than its MaxAnswer, so nothing was saved and the caller got internal_not_run: raise MaxAnswer or answer less.", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.answer_too_large", "detail", "The answer of a Keyed row is larger than MaxAnswer, so no record was kept and the caller got internal_not_run: roll back when KeepAnswer returns an error, and answer less, such as an id.", "row", ep.Name)
 		return settled{err: &Error{Code: CodeInternalNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
 	case captured && !buf.typed && a.keepsNothing(&ans):
 		// The handler's first save did not happen, and a Confirm failing on
@@ -313,7 +313,7 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
-		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_differs", "detail", "The record that was saved differs from the answer of the handler, and the caller got the record: return what you gave to KeepAnswer.", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_differs", "detail", "The record that was saved differs from the answer of the handler, and the caller got the record.", "row", ep.Name)
 	}
 	return settled{rec: &got}
 }
@@ -356,9 +356,9 @@ func (a *API) logUnsettled(kr *keyedRun, status int, owed bool, err error) {
 	case err != nil:
 		a.log().ErrorContext(ctx, "httpwire.idempotency.confirm_failed", "detail", "The idempotency store could not say whether the answer was kept, so the caller got outcome_unknown, and the request may have run.", "row", row, "error_type", errType(err))
 	case owed && status < http.StatusBadRequest:
-		a.log().ErrorContext(ctx, "httpwire.idempotency.success_unrecorded", "detail", "The handler of a Keyed row answered a success and saved no record of it, so the caller got outcome_unknown: call KeepAnswer in the transaction of the change.", "row", row)
+		a.log().ErrorContext(ctx, "httpwire.idempotency.success_unrecorded", "detail", "The handler of a Keyed row answered a success and no record of it was found, so the caller got outcome_unknown: commit the record of KeepAnswer in the transaction of the change.", "row", row)
 	case owed:
-		a.log().ErrorContext(ctx, "httpwire.idempotency.refusal_unrecorded", "detail", "The handler of a Keyed row answered a refusal that may have changed something and saved no record of it, so the caller got outcome_unknown: call KeepAnswer in the transaction of the change.", "row", row)
+		a.log().ErrorContext(ctx, "httpwire.idempotency.refusal_unrecorded", "detail", "The handler of a Keyed row answered a refusal that may have changed something and no record of it was found, so the caller got outcome_unknown: commit the record of KeepAnswer in the transaction of the change.", "row", row)
 	}
 }
 

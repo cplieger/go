@@ -231,7 +231,7 @@ func (a *API) logCannotSay(ctx context.Context, err error) {
 	if ctx.Err() != nil {
 		return // the caller has gone, or the server stops
 	}
-	a.log().ErrorContext(ctx, "httpwire.lists.guard_failed", "detail", "The guard could not say who may read the live lists, so this caller hears of no change until it can.", "error_type", errType(err))
+	a.log().ErrorContext(ctx, "httpwire.lists.guard_failed", "detail", "The guard could not say who may read the live lists: a new request is refused with accounts_unavailable, and a line that is open waits until the guard can say.", "error_type", errType(err))
 }
 
 // pageOpens tells the adapters that the caller has a page open, until end is

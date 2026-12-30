@@ -400,10 +400,13 @@ func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
 		if strings.Contains(log, secret) || strings.Contains(log, "panic=") {
 			t.Errorf("log = %q, carries the panic value", log)
 		}
-		for _, want := range []string{"msg=sse.presence.panicked ", "kind=disconnected", "cause=shutdown", "client_id=", "panic_type=", "stack="} {
+		for _, want := range []string{"msg=sse.presence.panicked ", "kind=disconnected", "cause=shutdown", "client_id=", "panic_type=string ", ".TestPresence_panicValueNeverReachesTheLog.", " presence_test.go:"} {
 			if !strings.Contains(log, want) {
 				t.Errorf("log = %q, want %q", log, want)
 			}
+		}
+		if strings.Contains(log, "/presence_test.go") {
+			t.Errorf("log = %q, carries the path of the hook's file", log)
 		}
 		for _, leak := range []string{"topic=", "t1", "tag="} {
 			if strings.Contains(log, leak) {

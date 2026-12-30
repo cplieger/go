@@ -48,7 +48,7 @@ func run() error {
 		httpserver.WithShutdownGrace(shutdownGrace),
 		httpserver.WithPreDrain(func(ctx context.Context) {
 			if err := fx.Shutdown(ctx); err != nil {
-				logger.Warn("ssefixture.shutdown.unfinished", "error", err)
+				fmt.Fprintln(os.Stderr, "ssefixture: the fixture did not shut down:", err)
 			}
 		}),
 	)

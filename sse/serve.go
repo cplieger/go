@@ -80,7 +80,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	if present {
 		c, err := ParseCursor(raw)
 		if err != nil {
-			h.log().Debug("sse.cursor.rejected", "detail", "The Last-Event-ID of a client is no cursor of this package, so the client is served as one that has none.", "length", len(raw), "error", err)
+			h.log().Debug("sse.cursor.rejected", "detail", "The Last-Event-ID of a client is no cursor of this package, so no event is replayed to it, and the verdict is cursor_invalid.", "length", len(raw), "error", err)
 		}
 		cur = c
 	}
@@ -88,7 +88,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	rc, err := boundStream(w, h.cfg.writeTimeout)
 	if err != nil {
 		h.unsupportedOnce.Do(func() {
-			h.log().Error("sse.writer.unsupported", "detail", "The response writer cannot flush or take a write deadline, so streams are refused with streaming_unsupported: a middleware in front must have an Unwrap method.", "writer", fmt.Sprintf("%T", w))
+			h.log().Error("sse.writer.unsupported", "detail", "The response writer cannot flush, or takes no write or no read deadline, so streams are refused: a wrapper in front has to pass these on, or show the writer below it through Unwrap.", "writer", fmt.Sprintf("%T", w))
 		})
 		h.cfg.errs(w, r, http.StatusInternalServerError, "streaming_unsupported", "streaming not supported")
 		return
@@ -100,7 +100,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	sub, err := h.subscribe(req, cur, present)
 	if err != nil {
 		if errors.Is(err, errClientCap) {
-			h.log().Info("sse.client.cap_reached", "detail", "The hub has as many clients as WithMaxClients allows, so this one was refused with sse_unavailable.", "clients", h.ClientCount(), "max", h.maxClients())
+			h.log().Info("sse.client.cap_reached", "detail", "The audience of this client has as many clients as WithMaxClients allows, so the client was refused.", "clients", h.ClientCount(), "max", h.maxClients())
 		}
 		h.cfg.errs(w, r, http.StatusServiceUnavailable, "sse_unavailable", "sse unavailable")
 		return
@@ -199,7 +199,7 @@ func (h *Hub) clientTag(sc *serveConfig) string {
 	if len(sc.tag) > 64 {
 		class = "too_long"
 	}
-	h.log().Warn("sse.client.tag_rejected", "detail", "The tag of a client has a wrong form, so the client is served without a tag.", "length", len(sc.tag), "class", class)
+	h.log().Warn("sse.client.tag_rejected", "detail", "The tag of a client has a wrong form, so it was left out.", "length", len(sc.tag), "class", class)
 	return ""
 }
 

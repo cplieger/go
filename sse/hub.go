@@ -199,7 +199,7 @@ func (h *Hub) Publish(ev Event) error {
 	h.mu.Unlock()
 
 	for _, ev := range evicted {
-		h.log().Warn("sse.client.evicted", "detail", "The client did not read its stream fast enough and its buffer was full, so the hub ended the stream, and the client has to connect again.", "client_id", ev.c.id, "queued", len(ev.c.ch), "head", ev.head)
+		h.log().Warn("sse.client.evicted", "detail", "The client did not read its stream fast enough and its buffer was full, so the hub ends the stream, and the client can connect again.", "client_id", ev.c.id, "queued", len(ev.c.ch), "head", ev.head)
 	}
 	return nil
 }
@@ -364,7 +364,7 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 		h.mu.Lock()
 		remaining := h.streams
 		h.mu.Unlock()
-		h.log().Warn("sse.shutdown.deadline_expired", "detail", "The context of Shutdown ended before all streams did, and remaining says how many are left.", "remaining", remaining)
+		h.log().Warn("sse.shutdown.unfinished", "detail", "The context of Shutdown ended before all streams did, and remaining says how many are left.", "remaining", remaining)
 		return ctx.Err()
 	}
 }

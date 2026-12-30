@@ -635,7 +635,7 @@ func TestServe_noFlusher500LogsOnce(t *testing.T) {
 			t.Errorf("status = %d, want 500", rec.status)
 		}
 	}
-	if got := strings.Count(logged.String(), "sse.writer.unsupported"); got != 2 {
+	if got := strings.Count(logged.String(), `level=ERROR msg=sse.writer.unsupported detail="The response writer cannot flush`); got != 2 {
 		t.Errorf("flusher Error logged %d times across two hubs (one served twice), want 2; log = %s", got, logged)
 	}
 	if !strings.Contains(logged.String(), "*sse.noFlushRecorder") {

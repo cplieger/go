@@ -117,6 +117,6 @@ func SetAccountHint(ctx context.Context, hint string) {
 		return
 	}
 	if !reportIn(ctx).name(hint) {
-		logErrorContext(ctx, "httpwire.hint.misplaced", "detail", "SetAccountHint was called outside the run of a SetsCredential row and changed nothing: call it in the producer, with the context it got.")
+		logErrorContext(ctx, "httpwire.hint.misplaced", "detail", "SetAccountHint was called outside the run of the producer of a SetsCredential row and changed nothing: call it in the producer, with the context it got.")
 	}
 }

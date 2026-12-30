@@ -70,9 +70,8 @@ func BindCheck[P, Q, B, H any](save string, h Handler[P, Q, B, H, Checked]) Bind
 // Findings is what a rule of the app has against a request. FindingsOf hands
 // one to the rule, and the save and its check each read it in their own way.
 type Findings struct {
-	log    *slog.Logger
+	in     *scope          // of the row, nil outside one
 	ctx    context.Context // of the request, for its log lines
-	row    []any           // the attribute that names the row, none outside one
 	stored any             // as whole leaves it, nil for something new
 	sent   any
 	ep     *Endpoint // the row of the request, nil outside one
@@ -109,9 +108,9 @@ var comparedAs = jsonv2.JoinOptions(answerOptions, jsonv2.FormatNilSliceAsNull(f
 // On a check rule also runs while fields are still missing or wrong. It gets
 // such a field as if it were empty, and what it says of it is dropped.
 func FindingsOf[T any](ctx context.Context, stored *T, sent T, rule func(*Findings, T)) *Findings {
-	f := &Findings{log: slog.Default(), ctx: ctx, types: []reflect.Type{reflect.TypeFor[T]()}, isNew: stored == nil}
+	f := &Findings{ctx: context.Background(), types: []reflect.Type{reflect.TypeFor[T]()}, isNew: stored == nil}
 	if s := scopeOf(ctx); s != nil {
-		f.log, f.row = s.api.log(), []any{attrRow, s.ep.Name}
+		f.in, f.ctx = s, ctx
 		if !s.detached {
 			f.ep, f.faults = s.ep, s.faults
 		}
@@ -125,7 +124,7 @@ func FindingsOf[T any](ctx context.Context, stored *T, sent T, rule func(*Findin
 	}
 	f.sent, f.stored = whole(f.sent, f.types[0], false), whole(f.stored, f.types[0], true)
 	if err != nil {
-		f.mistake("httpwire.rule.value_unwritable", "a value of a rule cannot be written as JSON", "", "detail", "The value that a rule is to judge cannot be written as JSON, so the request fails with an internal error.", "error_type", errType(err))
+		f.mistake("httpwire.rule.value_unwritable", "a value of a rule cannot be written as JSON", "", "detail", "A value that a rule is to judge cannot be written as JSON, so the rule answers an error in place of its findings.", "error_type", errType(err))
 		return f
 	}
 	rule(f, sent)
@@ -234,7 +233,11 @@ func plainJSON(b []byte) (v any, err error) {
 // test alone, since a path can hold the text of the sender.
 func (f *Findings) mistake(name, wrong, path string, args ...any) {
 	f.wrong = cmp.Or(f.wrong, strings.TrimSpace(wrong+" "+path))
-	f.log.ErrorContext(f.ctx, name, append(args, f.row...)...)
+	log := slog.Default()
+	if f.in != nil {
+		log, args = f.in.api.log(), append(args, attrRow, f.in.ep.Name)
+	}
+	log.ErrorContext(f.ctx, name, args...)
 }
 
 // Refuse refuses what stands in field, a path of the body as a refused save
@@ -261,7 +264,7 @@ func (f *Findings) RefuseRange(field string, limit errcode.Range, restsOn ...str
 	switch {
 	case !ok:
 	case !limit.Valid():
-		f.mistake("httpwire.rule.limit_invalid", "it refuses with a limit that no answer can carry", field, "detail", "A rule refuses with a limit that no answer can carry, so the request fails with an internal error: give RefuseRange a valid errcode.Range.", "field", of.at)
+		f.mistake("httpwire.rule.limit_invalid", "it refuses with a limit that no answer can carry", field, "detail", "A rule refuses with a limit that no answer can carry, so the rule answers an error in place of its findings: give RefuseRange a valid errcode.Range.", "field", of.at)
 	default:
 		of.limit = &limit
 		f.found = append(f.found, of)
@@ -280,13 +283,13 @@ func (f *Findings) Close(field string, value any, code errcode.Code, restsOn ...
 	b, shut, err := at.asSent(value)
 	switch {
 	case err != nil:
-		f.mistake("httpwire.rule.closed_unwritable", "a closed value cannot be written as JSON", field, "detail", "A rule closes a value that cannot be written as JSON, so the request fails with an internal error.", "field", of.at, "error_type", errType(err))
+		f.mistake("httpwire.rule.closed_unwritable", "a closed value cannot be written as JSON", field, "detail", "A rule closes a value that cannot be written as JSON, so the rule answers an error in place of its findings.", "field", of.at, "error_type", errType(err))
 		return
 	case of.at != field:
-		f.mistake("httpwire.rule.closed_unnameable", "it closes a value where no answer can name it, which Refuse can refuse", field, "detail", "A rule closes a value in a place that no answer can name, so the request fails with an internal error: use Refuse there.", "field", of.at)
+		f.mistake("httpwire.rule.closed_unnameable", "it closes a value where no answer can name it, which Refuse can refuse", field, "detail", "A rule closes a value in a place that no answer can name, so the rule answers an error in place of its findings: use Refuse there.", "field", of.at)
 		return
 	case !at.takes(value):
-		f.mistake("httpwire.rule.closed_impossible", "it closes a value that the field cannot have", field, "detail", "A rule closes a value that the field cannot have, so the request fails with an internal error.", "field", of.at)
+		f.mistake("httpwire.rule.closed_impossible", "it closes a value that the field cannot have", field, "detail", "A rule closes a value that the field cannot have, so the rule answers an error in place of its findings.", "field", of.at)
 		return
 	}
 	f.closed = append(f.closed, closing{b, of})
@@ -316,7 +319,7 @@ func (f *Findings) WarnCount(code errcode.Code, n int) {
 
 func (f *Findings) warn(w CheckedWarning) {
 	if f.ep != nil && !slices.Contains(f.ep.Warns, w.Code) {
-		f.mistake("httpwire.rule.warning_undeclared", "it warns with a code outside the row's Warns", string(w.Code), "detail", "A rule warns with a code that the row does not list, so the request fails with an internal error: add the code to the Warns of the row.", "code_bytes", len(w.Code))
+		f.mistake("httpwire.rule.warning_undeclared", "it warns with a code outside the row's Warns", string(w.Code), "detail", "A rule warns with a code that the row does not list, so the rule answers an error in place of its findings: warn with one of the Warns of the row.", "code_bytes", len(w.Code))
 		return
 	}
 	f.warns = append(f.warns, w)
@@ -327,8 +330,8 @@ func (f *Findings) warn(w CheckedWarning) {
 // field is none of the body. A finding left out would show an open form for a
 // save that is refused.
 func (f *Findings) finding(code errcode.Code, field string, restsOn []string) (of finding, p place, ok bool) {
-	if f.ep != nil && !slices.Contains(FieldCodes(), code) && !slices.Contains(ownCodes(f.ep), code) {
-		f.mistake("httpwire.rule.code_undeclared", "it refuses with a code that is none of the row's own", string(code), "detail", "A rule refuses with a code that the row does not list, so the request fails with an internal error: add the code to the row.", "code_bytes", len(code))
+	if f.ep != nil && !f.knows(code) {
+		f.mistake("httpwire.rule.code_undeclared", "it refuses with a code that is none of the row's own", string(code), "detail", "A rule refuses with a code that the row does not list, so the rule answers an error in place of its findings: refuse with a code of the row or a field code of errcode.", "code_bytes", len(code))
 		return of, p, false
 	}
 	of = finding{code: code, restOn: slices.Clone(restsOn)}
@@ -336,13 +339,23 @@ func (f *Findings) finding(code errcode.Code, field string, restsOn []string) (o
 		at, to, ok := f.named(path)
 		switch {
 		case !ok:
-			f.mistake("httpwire.rule.field_unknown", "it names a field the body does not have", path, "detail", "A rule names a field that the body does not have, so the request fails with an internal error: below says how far its path is right.", "code", code, "below", at)
+			attr, value := attrCode, any(code)
+			if !f.knows(code) {
+				attr, value = "code_bytes", len(code)
+			}
+			f.mistake("httpwire.rule.field_unknown", "it names a field the body does not have", path, "detail", "A rule names a field that the body does not have, so the rule answers an error in place of its findings: below is how far its path is known.", attr, value, "below", at)
 			return of, p, false
 		case i == 0:
 			of.at, p = at, to
 		}
 	}
 	return of, p, true
+}
+
+// knows reports whether code is a field code or one of the row's own. Any other
+// can be free text.
+func (f *Findings) knows(code errcode.Code) bool {
+	return slices.Contains(FieldCodes(), code) || f.ep != nil && slices.Contains(ownCodes(f.ep), code)
 }
 
 // named is path as far as the types of the body know it, and what stands there.
