@@ -123,8 +123,8 @@ type hostPolicyConfig struct {
 // it.
 const maxLoggedHost = 128
 
-// The refusal is the same on every listener of every app, so a probe or an
-// alert rule reads one answer.
+// The code and the first words are the same on every listener of every app, so
+// a probe or an alert rule reads one answer.
 const (
 	hostRefusalCode errcode.Code = "host_not_allowed"
 	hostRefusalMsg  string       = "host not allowed"
@@ -358,11 +358,23 @@ func directHost(hostport, canon string) bool {
 	return canon == localhostName || ipLiteralHost(hostport, canon)
 }
 
+// hostRefusal is the refusal's message. It names the host r asked for, so a
+// program called under a name nobody listed can say which one. wireAuthority
+// lets a host name or an IP address through and nothing else, so no other text
+// of a stranger comes back in an answer.
+func hostRefusal(r *http.Request) string {
+	if host := wireAuthority(r.Host); host != "" {
+		return hostRefusalMsg + ": " + host
+	}
+	return hostRefusalMsg
+}
+
 // Middleware returns the allowlist as httpserver middleware. A nil policy
 // returns the next handler unwrapped, the "off" contract RateLimiter and
 // RouteTimeout share. Any other answers a disallowed Host with 403
-// host_not_allowed through errs, which gets "host not allowed" and can take its
-// sentence from HostRefusalSpecs, or for a nil errs with WriteError's envelope and
+// host_not_allowed through errs, which gets "host not allowed: " with the host
+// asked for, without it for a malformed one, and can take its sentence from
+// HostRefusalSpecs, or for a nil errs with WriteError's envelope and
 // the policy's remediation, and logs LogRefusal's line. Put it
 // outermost among request-authorization middleware: a DNS-rebinding request
 // makes Origin and Host agree, so only the exact-Host check breaks it
@@ -387,10 +399,10 @@ func (p *HostPolicy) Middleware(errs ErrorResponder) Middleware {
 // WriteError's envelope carrying p's remediation.
 func (p *HostPolicy) refuse(w http.ResponseWriter, r *http.Request, errs ErrorResponder) {
 	if errs != nil {
-		errs(w, r, http.StatusForbidden, hostRefusalCode, hostRefusalMsg)
+		errs(w, r, http.StatusForbidden, hostRefusalCode, hostRefusal(r))
 		return
 	}
-	body := NewErrorResponse(r, hostRefusalCode, hostRefusalMsg)
+	body := NewErrorResponse(r, hostRefusalCode, hostRefusal(r))
 	body.Remediation = cmp.Or(p.remediation, body.Remediation)
 	WriteErrorBody(w, http.StatusForbidden, body)
 }

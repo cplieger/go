@@ -1314,3 +1314,72 @@ func TestSPAServesListedIndexUnderAssets(t *testing.T) {
 		t.Errorf("status %d body %q, want 200 and the file", rec.Code, rec.Body.String())
 	}
 }
+
+// withPages writes pages into tree's manifest.
+func withPages(t *testing.T, tree fs.FS, pages any) fstest.MapFS {
+	t.Helper()
+	m, ok := tree.(fstest.MapFS)
+	if !ok {
+		t.Fatalf("the tree is a %T", tree)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(m[httpserver.BundlePath].Data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["pages"] = pages
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m[httpserver.BundlePath] = &fstest.MapFile{Data: raw}
+	return m
+}
+
+func TestSPATakesThePagesOfTheBundle(t *testing.T) {
+	c := spaConfig(t, nil)
+	c.Pages = nil
+	c.Assets = withPages(t, c.Assets, []map[string]string{
+		{"name": "library", "pattern": "/library"},
+		{"name": "login", "pattern": "/login", "shell": "login.html"},
+	})
+	h := newSPA(t, c)
+	wantShell(t, spaServe(h, http.MethodGet, "/library"), http.StatusOK, spaFiles()["index.html"])
+	wantShell(t, spaServe(h, http.MethodGet, "/login"), http.StatusOK, spaFiles()["login.html"])
+	wantShell(t, spaServe(h, http.MethodGet, "/nope"), http.StatusNotFound, spaFiles()["index.html"])
+}
+
+func TestSPARefusesTheBundlesPages(t *testing.T) {
+	page := func(name, pattern string) map[string]string {
+		return map[string]string{"name": name, "pattern": pattern}
+	}
+	for name, tc := range map[string]struct {
+		table []httpserver.Page
+		pages any
+		want  string
+	}{
+		"beside a table in the program": {testPages, []any{page("library", "/library")}, "keep one of them"},
+		"a pattern twice":               {nil, []any{page("a", "/a"), page("b", "/a")}, "page 2's pattern conflicts with page 1's"},
+		"a page under the API":          {nil, []any{page("a", "/api/a")}, "page 1"},
+		"an unknown member":             {nil, []any{map[string]string{"name": "a", "pattern": "/a", "title": "x"}}, "does not decode as a manifest"},
+		"a shell nobody wrote":          {nil, []any{map[string]string{"name": "a", "pattern": "/a", "shell": "other.html"}}, "does not list page 1's shell"},
+	} {
+		c := spaConfig(t, nil)
+		c.Pages, c.Assets = tc.table, withPages(t, c.Assets, tc.pages)
+		if _, err := httpserver.SPA(c); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// Without a table the missing bundle may hold one, so no path is known to be no
+// page.
+func TestSPAUnbuiltWithoutATableAnswersUIUnbuilt(t *testing.T) {
+	c := spaConfig(t, nil)
+	c.Pages, c.Assets = nil, nil
+	h := newSPA(t, c)
+	for _, target := range []string{"/", "/library"} {
+		wantRefusal(t, spaServe(h, http.MethodGet, target), http.StatusServiceUnavailable, "ui_unbuilt")
+	}
+	wantRefusal(t, spaServe(h, http.MethodGet, "/api/x"), http.StatusNotFound, "not_found")
+	wantRefusal(t, spaServe(h, http.MethodPost, "/"), http.StatusMethodNotAllowed, "method_not_allowed")
+}

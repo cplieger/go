@@ -26,9 +26,6 @@ const (
 	opsShutdownGrace = time.Second
 )
 
-// maxErrorValue bounds a configured value quoted in an error.
-const maxErrorValue = 64
-
 // OpsConfig configures ListenOps.
 type OpsConfig struct {
 	// Metrics answers GET /metrics; required.
