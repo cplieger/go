@@ -121,6 +121,8 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 5. The page asks `backups.setup.state` with the code it has until `change` has an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
 6. If `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
+Somebody who has moved stops the old app first, or gives it another folder. A store keeps its identity through a restore, so in one folder each of the two takes the backups of the other for its own and removes them by its own numbers.
+
 ## The folder
 
 A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, and `readers` of the state that others than the app can read the backups.
