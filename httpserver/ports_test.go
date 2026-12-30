@@ -196,6 +196,14 @@ func TestPorts_closeWithoutRun(t *testing.T) {
 	if err := p.Run(t.Context()); err == nil {
 		t.Error("Run after Close = nil")
 	}
+	// An app that says why its store does not open takes the same ports again afterwards.
+	again, err := httpserver.OpenPorts(t.Context(), c)
+	if err != nil {
+		t.Fatalf("the same ports a second time: %v", err)
+	}
+	if err := again.Close(); err != nil {
+		t.Error(err)
+	}
 	wantNoLibraryGoroutine(t, before)
 	wantReleased(t, c.Addrs.HTTPS, c.Addrs.Plain, c.Addrs.Ops)
 }
