@@ -145,7 +145,7 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		default:
 			o = lessSure(o, w.outcome)
 		}
-	case tr.last.ok, tr.stopped: // no write was let through
+	case tr.last.ok, tr.heldBack(): // no write was let through
 		o = OutcomeRefused
 	default:
 		o = OutcomeOf(own.err, own.answer)

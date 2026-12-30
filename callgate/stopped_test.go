@@ -97,6 +97,28 @@ func TestCall_anAttemptThatNeverLeftTeachesNothing(t *testing.T) {
 	}
 }
 
+// An attempt whose hook tells nothing may have been sent, so its silence counts.
+func TestCall_anAdmittedAttemptThatTellsNothing(t *testing.T) {
+	inBubble(t, "five times", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(t.Context(), secret("key-a"))
+		for range 5 {
+			_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, time.Second)
+				defer cancel()
+				if _, err := g.Admit(ctx, callgate.Attempt{Known: true}); err != nil {
+					t.Error(err)
+				}
+				<-ctx.Done()
+				_, err := g.Admit(ctx, callgate.Attempt{Known: true})
+				return err
+			})
+		}
+		_, err := ran(t, b, callgate.Background)
+		refusal(t, err, callgate.CodeCooling)
+	})
+}
+
 // A read whose answer broke off in time is a failure of the service, also when another
 // attempt beside it never left.
 func TestCall_aBrokenAnswerBesideAnAttemptThatNeverLeft(t *testing.T) {

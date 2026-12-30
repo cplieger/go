@@ -53,15 +53,18 @@ func (n *attempts) released() bool {
 
 // trail is the attempts of a call: the last one sent, the last write let through,
 // whether another attempt came to g after that write or was still under way beside it,
-// the least sure outcome of the writes another attempt followed, and whether the last
-// attempt that came was not let through while no other was under way.
+// the least sure outcome of the writes another attempt followed, and whether any
+// attempt came and any was let through.
 type trail struct {
 	last, write sent
 	followed    Outcome
 	afterWrite  bool
 	beside      bool
-	stopped     bool
+	came, let   bool
 }
+
+// heldBack reports that attempts came and none was let through, so nothing was sent.
+func (t *trail) heldBack() bool { return t.came && !t.let }
 
 // sent is one attempt the gate sent: as a write, whether it ran; answered tells
 // a response, at its arrival, and what its status teaches, from no answer,
@@ -90,7 +93,7 @@ func (n *attempts) arrive(rewritten bool) {
 		n.tr.write.outcome = OutcomeUnknown
 	}
 	n.tr.follow()
-	n.tr.stopped = n.open == 0
+	n.tr.came = true
 }
 
 // follow keeps what is known of the last write when another attempt comes after it.
@@ -119,7 +122,7 @@ func (n *attempts) begin(write bool) error {
 		n.tr.write, n.tr.afterWrite, n.tr.beside = sent{ok: true, outcome: OutcomeUnknown}, false, n.open > 0
 	}
 	n.open++
-	n.tr.stopped = false
+	n.tr.let = true
 	return nil
 }
 
@@ -462,13 +465,12 @@ func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 
 // lesson is the answer a call learns from fn's error, false for nothing. A
 // refusal from the gate teaches nothing itself: the call learns what the
-// latest recorded attempt met, and one with no answer may have run. Nothing is
-// learned either when an attempt's own time ended before the gate let it through
-// and the call had sent none.
+// latest recorded attempt met, and one with no answer may have run. The end of an
+// attempt's own time teaches nothing either while the gate has let none through.
 func (c *Config) lesson(err error, tr *trail) (Answer, bool) {
 	if _, refused := refusalIn(err); !refused {
 		a := c.answer(err)
-		if sentNone := tr.stopped && !tr.last.ok; sentNone && ctxEnded(err) && a.Kind == Transient {
+		if tr.heldBack() && ctxEnded(err) && a.Kind == Transient {
 			return Answer{}, false
 		}
 		return a, true
