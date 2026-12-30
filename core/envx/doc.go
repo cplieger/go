@@ -10,7 +10,8 @@
 //
 // Require errors on a missing variable. Secret also reads a KEY_FILE secret
 // file and returns a masked.Secret, and OptionalSecret one that may be
-// absent. Secret errors name the variable and the fix, never the path.
+// absent. Secret errors name the variable and the fix, never the path, but for
+// what is missing on the way of a broken link.
 // FileOnly reads KEY_FILE alone and OwnerOnlyFile no file others can reach.
 // BoolStrict, IntStrict and DurationStrict return (value, ok, error) and
 // never log; their errors name the variable and the accepted form, never the
