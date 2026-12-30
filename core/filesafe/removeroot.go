@@ -67,6 +67,9 @@ const componentChanged = "a path component of the name changed while it was bein
 // a component the Lstat had already proved.
 const confirmComponent = "confirm a path component of the name"
 
+// openComponent is the detail of a component that could not be opened.
+const openComponent = "open a path component of the name"
+
 // pinOpenHook, when set by a test, runs between an Lstat and the open it
 // guards, the window a racing writer swaps the name in.
 var pinOpenHook func(name string)
@@ -108,6 +111,10 @@ func rootOwnRefusal(err error) bool {
 	return !isErrno && !errors.Is(err, os.ErrClosed)
 }
 
+// secondLookFailed is the detail of an open that failed and could not be explained,
+// because the look at the name after it failed too.
+const secondLookFailed = "the open failed, and so did a second look at the name"
+
 func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error {
 	return racedLookup(func() (os.FileInfo, error) { return root.Lstat(name) }, name, before, err)
 }
@@ -116,17 +123,24 @@ func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error 
 // directory or a regular file and no symlink, looking name up again by lookup.
 // ENOTDIR (a directory is opened through name/.), ELOOP, ENXIO and os.Root's
 // own errors mean the name changed. Any other failure is a race when name is
-// now not the file the Lstat saw, or is present after an open that found
+// now gone or not the file the Lstat saw, or is present after an open that found
 // nothing: EOPNOTSUPP is a socket's answer off Linux and a FUSE filesystem's
-// for an unchanged file. A race is ErrRaced, which a retry can cure; a closed
-// root, a name now gone and every other failure come back as they are.
+// for an unchanged file. A race is ErrRaced, holding fs.ErrNotExist for a name
+// now gone, and a retry gives a clear answer. A second look that fails says
+// nothing about the name: its error is named beside the open's. Every other
+// failure comes back as it is.
 func racedLookup(lookup func() (os.FileInfo, error), name string, before os.FileInfo, err error) error {
 	changed := nameChangedUnderOpen(err) || rootOwnRefusal(err)
 	if !changed {
 		now, lErr := lookup()
+		if lErr != nil {
+			err = errors.Join(err, ReduceOSError(lErr))
+		}
 		switch {
+		case lErr != nil && !nameStoppedResolving(lErr):
+			return &NameError{name: new(name), Detail: secondLookFailed, cause: holdCause(err)}
 		case lErr != nil:
-			// Gone or unstatable now: the open's own error is the answer.
+			changed = true
 		case errors.Is(err, fs.ErrNotExist):
 			changed = true // present before and after, absent at the open
 		default:
@@ -201,11 +215,7 @@ func pinChildInRoot(parent *os.Root, name string) (*os.Root, error) {
 	}
 	next, err := parent.OpenRoot(childDirOpenName(name))
 	if err != nil {
-		return nil, &NameError{
-			name:   new(name),
-			Detail: "open a path component of the name",
-			cause:  holdCause(racedOpen(parent, name, fi, ReduceOSError(err))),
-		}
+		return nil, nameOSErr(name, openComponent, racedOpen(parent, name, fi, ReduceOSError(err)))
 	}
 	opened, err := next.Stat(".")
 	if err != nil {
@@ -309,9 +319,5 @@ func childNoFollowRefusal(parent *os.Root, name string, fi os.FileInfo, err erro
 			cause: holdCause(fmt.Errorf("%w: %w", ErrRaced, ReduceOSError(err))),
 		}
 	}
-	return &NameError{
-		name:   new(name),
-		Detail: "open a path component of the name",
-		cause:  holdCause(racedOpen(parent, name, fi, ReduceOSError(err))),
-	}
+	return nameOSErr(name, openComponent, racedOpen(parent, name, fi, ReduceOSError(err)))
 }

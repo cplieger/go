@@ -54,7 +54,7 @@ Confinement still holds and nothing outside the root is reachable, but the opera
 
 `OpenParentInRoot(root, name)` opens the parent directory of `name` as its own root, pinned. It checks every component with `Lstat`, refuses a symlink rather than following it, and requires a real directory. It opens each as a root and confirms it with `os.SameFile` against the directory it inspected, so a component replaced mid-open is refused too. Naming only the returned base through the returned parent then removes every ancestor from the operation's path.
 
-The returned root is always a fresh handle you close. For a name directly under the root, it is a second handle on the root's own directory. So the close is unconditional and never closes your root. A vanished component matches `fs.ErrNotExist`, which is the harmless case of a racing deletion. A refused component does not.
+The returned root is always a fresh handle you close. For a name directly under the root, it is a second handle on the root's own directory. So the close is unconditional and never closes your root. A vanished component matches `fs.ErrNotExist`, which is the harmless case of a racing deletion. One that vanishes while it is being opened matches `ErrRaced` too. A refused component does not.
 
 `RemoveFileInRoot(root, name)` applies that descent to an unlink. It removes only a regular file. A directory, symlink, device node, socket or FIFO at the name is refused with `ErrNotRegular` and left as found. A missing file is reported as `fs.ErrNotExist` rather than swallowed, because whether an already-gone name counts as success is the caller's call.
 
