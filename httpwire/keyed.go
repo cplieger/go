@@ -385,9 +385,10 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ans *KeptAnswer) {
 
 // markKept marks rec, a kept answer about to be written to w, as a
 // refusal when it is one, so the API's writer names its code on the access
-// line and hands f, its auditor record (nil for none), as it sends it.
+// line and hands f, its auditor record (nil for none), as it sends it. The
+// catalog held the code when the record was kept, and need not any more.
 func (a *API) markKept(w http.ResponseWriter, r *http.Request, rec *KeptAnswer, f *owedRefusal) {
-	if _, ok := a.table.Catalog.Lookup(rec.Code); f != nil || ok && rec.Status >= http.StatusBadRequest {
+	if f != nil || isCode(string(rec.Code)) && rec.Status >= http.StatusBadRequest {
 		markOf(r).mark(w.Header(), markedRefusal{owed: f, code: rec.Code, status: rec.Status})
 	}
 }

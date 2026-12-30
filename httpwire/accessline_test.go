@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/go/core/errcode"
@@ -102,5 +103,33 @@ func TestReplayedRefusalCodeOnTheAccessLine(t *testing.T) {
 	}
 	if kf.runsOf("jobs.quick") != 1 {
 		t.Errorf("%d runs, want one run and a replay", kf.runsOf("jobs.quick"))
+	}
+}
+
+// A kept refusal replays after its code has left the catalog, and its
+// access line still says why the request was refused.
+func TestAReplayNamesACodeThatLeftTheCatalog(t *testing.T) {
+	s := newMemStore()
+	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full"}
+	}
+	later := newKeyed(t, httpwire.IdempotencyOptions{Store: s.again()}, func(tb *httpwire.Table) {
+		tb.Catalog = fixtureCatalog(t)
+		for i := range tb.Endpoints {
+			tb.Endpoints[i].Codes = slices.DeleteFunc(slices.Clone(tb.Endpoints[i].Codes), func(c errcode.Code) bool { return c == "queue_full" })
+		}
+	})
+	for _, run := range []struct {
+		name string
+		api  http.Handler
+	}{{"the first run", kf.api}, {"the replay", later.api}} {
+		status, line := accessLine(t, run.api, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("r")))
+		if got, _ := line["code"].(string); status != http.StatusServiceUnavailable || got != "queue_full" {
+			t.Errorf("%s: answered %d, access line code %q, want 503 and queue_full: %v", run.name, status, got, line)
+		}
+	}
+	if later.runsOf("jobs.quick") != 0 {
+		t.Errorf("the second app ran the handler %d times, want a replay alone", later.runsOf("jobs.quick"))
 	}
 }

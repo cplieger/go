@@ -399,6 +399,20 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			},
 			row: "auth.sso", status: http.StatusInternalServerError,
 		},
+		"a 403 whose detail cannot be written": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "not yours", Detail: job{ID: "a"}})
+				return nil
+			},
+			row: "archive.export", body: `"code":"internal_error"`, status: http.StatusInternalServerError,
+		},
+		"a 403 whose field cannot be written": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "not yours", Fields: []errcode.Field{{Path: "id", Code: "no_such_code"}}})
+				return nil
+			},
+			row: "archive.export", body: `"code":"internal_error"`, status: http.StatusInternalServerError,
+		},
 		"a refusal an inner http.TimeoutHandler forwards in time": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
 				inner(func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, refusal()) }).ServeHTTP(w, r)
@@ -771,6 +785,19 @@ func TestAKeyedRunHandsTheRefusalItSends(t *testing.T) {
 		api.ServeHTTP(rec, startJob(api, "e"))
 		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "first", kind: httpwire.ShapeSession}}
 		if rec.Code != http.StatusForbidden || envelopeOf(t, rec.ResponseRecorder).Message != "first" || !slices.EqualFunc(*calls, want, equalCall) {
+			t.Errorf("answered %d %s; Refused saw %+v, want the committed refusal %+v", rec.Code, rec.Body, *calls, want)
+		}
+	})
+	t.Run("a refusal committed, then one returned that reads the same", func(t *testing.T) {
+		// The writer sends the byte that is no UTF-8 as U+FFFD.
+		c, calls, rec := keyedAudit(t, func(ctx context.Context, store committer) error {
+			_ = keepRefusal(ctx, store, &httpwire.Error{Code: codeNotOwned, Message: "kept \xff"})
+			return &httpwire.Error{Code: codeNotOwned, Message: "kept \uFFFD"}
+		})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "g"))
+		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "kept \xff", kind: httpwire.ShapeSession}}
+		if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
 			t.Errorf("answered %d %s; Refused saw %+v, want the committed refusal %+v", rec.Code, rec.Body, *calls, want)
 		}
 	})
