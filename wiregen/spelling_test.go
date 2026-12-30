@@ -60,3 +60,13 @@ func TestATablesNamesAreSnakeCase(t *testing.T) {
 		t.Errorf("reasons:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }
+
+// A union answers for the names of its cases, also where a test value is drawn
+// from a case.
+func TestAUnionsForeignNamesHoldForItsCases(t *testing.T) {
+	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "items.made", Method: "POST", Path: "/api/items/made", Request: typ[spelling.Answer]()})
+	r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[spelling.Answer](), Tag: "kind", Cases: map[string][]string{"made": {"rawId"}}}}
+	if got := mustGen(t, r.arbitrariesFile); !strings.Contains(got, "rawId") {
+		t.Errorf("the test values have no rawId:\n%s", got)
+	}
+}

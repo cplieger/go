@@ -6,7 +6,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 `Generate` refuses a table with a JSON member, a query parameter or a path parameter that is not snake_case. The error lists all of them, each with its Go field and the right spelling.
 
-1. Change the `json` tag of each field the error names. For a path parameter, change the `{name}` in the row's `Path` too. Give a field that has no tag one.
+1. Change the `json` tag of each field the error names. For a path parameter, change the `{name}` in the row's `Path` too. For a union, change the tag in its `Cases` and the names in the registry's `Unions` too. Give a field that has no tag one.
 2. A new name is another name for every caller, so raise the first number of the table's `Version`.
 3. If you store JSON that is written from the same type, rename the key in the stored data too.
 

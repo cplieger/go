@@ -2,7 +2,10 @@
 // a table takes, beside names that keep it.
 package spelling
 
-import "reflect"
+import (
+	"encoding/json"
+	"reflect"
+)
 
 // Key is an item's path value.
 type Key string
@@ -98,4 +101,26 @@ type PasskeyResponse struct {
 type SignIn struct {
 	Passkey
 	KeepMe bool `json:"keepMe"`
+}
+
+// Answer is a union with the names of a standard.
+type Answer struct {
+	Kind  string          `json:"kind"`
+	RawID json.RawMessage `json:"rawId,omitempty"`
+}
+
+// ForeignNames names the standard.
+func (Answer) ForeignNames() string { return "WebAuthn Level 3, section 5.1.8" }
+
+// Made is Answer's one case, whose field comes from a type it embeds.
+type Made struct{ MadeBody }
+
+// MadeBody says nothing of its names, since the union has them.
+type MadeBody struct {
+	RawID Key `json:"rawId"`
+}
+
+// Cases are Answer's.
+func (Answer) Cases() (tag string, cases map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{"made": reflect.TypeFor[Made]()}
 }
