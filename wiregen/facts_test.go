@@ -1,46 +1,31 @@
 package wiregen_test
 
 import (
-	"slices"
+	"strings"
 	"testing"
-
-	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
-// The expected values here come from httpwire's Feed mark and its owned
-// request headers (headers.go, the list Derive and CheckHeaders refuse),
-// never from wiregen's output.
-
-// renameRow gives the row named from the name to.
-func renameRow(from, to string) func(*httpwire.Table) {
-	return func(tbl *httpwire.Table) {
-		tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == from })].Name = to
+// The rows of the live lists reach the document and the client like any row: a
+// page takes their paths from the client.
+func TestTheRowsOfTheLiveLists(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	if got := operationOf(doc, rowNamed(t, d, "notes.get"))["x-changes"]; jsonOf(t, got) != `["notes"]` {
+		t.Errorf("notes.get's x-changes = %v, want its list", got)
 	}
-}
-
-// unmarkFeed clears every row's Feed mark.
-func unmarkFeed(tbl *httpwire.Table) {
-	for i := range tbl.Endpoints {
-		tbl.Endpoints[i].Feed = false
+	live := operationOf(doc, rowNamed(t, d, "lists.live"))
+	if got := jsonOf(t, live["responses"]); !strings.Contains(got, `"lists":{"$ref":"#/components/schemas/ListsWord"}`) {
+		t.Errorf("lists.live answers %s, want the lists event with its word", got)
 	}
-}
-
-func TestReadsHTTPWireFacts(t *testing.T) {
-	t.Run("x-feed on a Feed row of another name", func(t *testing.T) {
-		d := derivedTable(t, renameRow("events.stream", "changes.stream"))
-		feed := operationOf(tableDoc(t, d), rowNamed(t, d, "changes.stream"))["x-feed"]
-		if want := jsonOf(t, map[string]any{"version": feedwire.Version, "kinds": map[string]string{"notes": "store"}, "logged": []string{"store"}}); jsonOf(t, feed) != want {
-			t.Errorf("changes.stream's x-feed = %v, want %s", feed, want)
+	client := mustGen(t, tableRegistry(t, d).clientFile)
+	for _, want := range []string{"/api/lists/live", "/api/lists/now", "listsNow("} {
+		if !strings.Contains(client, want) {
+			t.Errorf("the client holds no %s", want)
 		}
-	})
-	t.Run("no x-feed on an unmarked events.stream", func(t *testing.T) {
-		for path, item := range obj(tableDoc(t, derivedTable(t, unmarkFeed))["paths"]) {
-			for method, op := range obj(item) {
-				if _, has := obj(op)["x-feed"]; has {
-					t.Errorf("%s %s writes x-feed on a table with no Feed row", method, path)
-				}
-			}
+	}
+	for _, gone := range []string{"KINDS", "LOGGED_SOURCES", "FEED_VERSION", "CHANGES"} {
+		if strings.Contains(client, "export const "+gone) {
+			t.Errorf("the client still exports %s", gone)
 		}
-	})
+	}
 }

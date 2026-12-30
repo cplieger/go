@@ -2,6 +2,14 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A client no longer speaks of a change feed
+
+This release goes with httpwire's [live lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md), whose [own steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md) come first.
+
+1. A generated client has no `KINDS`, `LOGGED_SOURCES`, `CHANGES` and `FEED_VERSION` any more, and a document no `x-feed`. `x-changes` stays on each read that names lists.
+2. The rows `lists.live` and `lists.now` are in the client like any other. Hand `listsLiveEndpoint.path` and `listsNowEndpoint.path` to `liveLists` of `@cplieger/httpwire/lists`.
+3. `apiversion` counts a list that a read no longer names as a change of the first number, since an open page would miss its changes.
+
 ## A WebSocket is in the document, and the client gives its address
 
 This release builds on httpwire v1.0.0-dev.116 and changes nothing for a table with no `Socket` row. Such a row is a `GET` that answers 101, with `x-check` naming the call that says why it did not open. The client gets both: `terminalsOpenAddress` for `new WebSocket()`, and `terminalsOpenCheck` ([Endpoints](http-client.md#transport-module)).

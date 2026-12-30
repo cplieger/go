@@ -77,12 +77,6 @@ func TestTwoListeners(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a stream with no sources writes no feed", func(t *testing.T) {
-		ep := httpwire.Endpoint{Name: "events.stream", Method: http.MethodGet}
-		if got, ok := operationOf(decodeDoc(t, string(hostDoc)), &ep)["x-feed"]; ok {
-			t.Errorf("events.stream x-feed = %v, want none", got)
-		}
-	})
 	ops := startAPI(t, hosttable.Ops(), opsBindings(), opsDoc)
 	host := startAPI(t, hosttable.Table(), hostBindings(), hostDoc)
 	for _, path := range []string{"/healthz", "/metrics", "/openapi.json", "/version"} {

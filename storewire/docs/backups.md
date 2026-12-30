@@ -1,0 +1,124 @@
+# Backups over the API
+
+The package `backupapi` gives the backups of your app its calls: see them, make one, delete one, bring one back, and go back to what an update has replaced. It also brings the settings for them: the hour of the nightly one, and how many of each kind stay. The backups are those of [sqlitestore/backup](../../sqlitestore/docs/nightly-backups.md), and the calls are rows of your [httpwire](../../httpwire) table.
+
+## What a person does
+
+Somebody opens "Backups" and sees one line for each night: when it was made, by which version, how much is in it, and what is not. "Make a backup now" makes one. "Bring back" says what will be gone, asks for the sign-in once more, and starts the app again with the old data. What was there before stays for 30 days, and they can go back to it in the same way.
+
+No call hands out a file. A backup leaves the server only through the folder it lies in.
+
+## Set it up
+
+```go
+section := backupapi.Section()                        // the hour, and how many stay
+sections, err := settings.New("notes", sealer, section, mail)
+
+var calls *backupapi.Calls
+backups, err := backup.New(backup.Config{
+	Store: config, App: "notes", Dir: "/data/backups",
+	Open:    func() *sqlitestore.Set { return app.store() },
+	Changed: func() { calls.Changed() },              // tells the open pages
+})
+calls, err = backupapi.New(backupapi.Config{
+	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
+	Section: section, SettingsFile: "app",
+	Dir:     "/data/backups", Place: "/backups",      // people choose a folder below Place
+	Read:    readAccess, Make: makeAccess, Restore: adminAccess,
+	Who:     func(ctx context.Context) string { return account.Name(ctx) },
+	Restart: app.Restart,
+	Counts:  map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}},
+	Changes: "backups",
+})
+```
+
+Then the start, each time in this order:
+
+```go
+_ = backups.CarryOut(ctx)                             // what a person wants back; the state says how it went
+store, err := sqlitestore.Open(ctx, config)
+if errors.Is(err, sqlitestore.ErrMissing) {
+	found, e := backups.List(ctx)
+	if e != nil || len(found.Backups) > 0 {
+		return errors.New("the data is gone and backups are there: use the command store restore") // or offer them in your setup
+	}
+	store, err = sqlitestore.Create(ctx, config)      // a new app
+}
+// app.store() has to return the store from here on
+err = calls.Apply(ctx)                                // takes the saved settings over
+go backups.Nights(ctx, calls.Hour)
+```
+
+An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So look into the list before `Create`.
+
+List `calls.Adapter()` in the `Adapters` of your table and mount its rows. Put `calls.Row()` among the rows of your settings and `calls.Apply` into the `Landed` of that set, so that a saved setting takes effect at once:
+
+```go
+settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.Apply, /* ... */}
+```
+
+`Changes` is the name of the list for [live lists](../../httpwire/docs/live-lists.md). Leave it out if your app has none.
+
+## Who may do what
+
+`Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back.
+
+`Restore` brings a backup back, deletes one, chooses their folder and changes the settings. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
+
+## The calls
+
+| Call | Address | What it does |
+| --- | --- | --- |
+| `backups.runs` | `GET /backups/runs` | Every backup, the newest first |
+| `backups.state` | `GET /backups/state` | The last good one, what runs now, what is wrong, how the last way back went |
+| `backups.make` | `POST /backups/make` | Begins a backup and answers the name of the attempt |
+| `backups.attempts.get` | `GET /backups/attempts/{attempt}` | Whether that backup is made, or why not |
+| `backups.runs.delete` | `DELETE /backups/runs/{run}` | Deletes a backup with all its files |
+| `backups.restore` | `POST /backups/restore` | Brings a backup back, or some of its files |
+| `backups.replaced` | `GET /backups/replaced` | What an update, a restore or a reset has replaced |
+| `backups.back` | `POST /backups/back` | Goes back to such a state |
+| `backups.withdraw` | `POST /backups/withdraw` | Takes back a wish that waits because the app has not started again |
+| `backups.folders` | `GET /backups/folders` | The folders to choose from, and the chosen one |
+| `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
+
+A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". `without` names what no backup holds, and `missing` a file of your app that this one does not have.
+
+`last_good` is since when every file of your app has a good backup. It is left out while one has none.
+
+## Bringing one back
+
+1. The page shows what will be gone, and sends `backups.restore` with the run.
+2. Where the list has something in `asks`, or the call answers `backup_not_agreed`, the page asks the person and sends what they agreed to in `agreed`.
+3. The call writes the wish down, calls your `Restart` and answers 202 with the time of the wish. `Restart` begins to end the app and returns at once. An app that ends its process needs somebody to start it again, such as `restart: unless-stopped` in its compose file.
+4. At its start the app carries the wish out before it opens the store.
+5. The page asks `backups.state` until `change` has the time of step 3 and an `ended`. Without `refused` it was done. With it nothing has changed, and the word says why. A later time means that somebody else has asked for another one since.
+
+The refusal `today_unreadable` is a question: today's file cannot be read, so what only it has would be lost. `file` names it. Ask the person, and send the call again with `today_unreadable:<file>` in `agreed`.
+
+While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again.
+
+`RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
+
+## The folder
+
+A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, and `readers` of the state that others than the app can read the backups.
+
+The folder is not among the settings, because the store remembers it itself, beside `Dir`. So your app still knows its share after it has lost its data. A folder that the app cannot write into is refused with `backup_folder_closed`, and the backups go on where they were.
+
+When the share is gone or does not answer, the app starts all the same. `backups.folders` says `gone`, the list and each backup are refused with `backup_folder_gone`, and the state has that word after the next try. The store knows its share by a small file in it, so an empty folder in its place is not taken for it. After you have replaced a share by a new one, choose the folder once more.
+
+**Two servers can use one folder.** Each counts and removes only its own backups, and the list shows both. One of the other server, or of a store that is gone, has `other_store` in `asks`: say so beside it, before somebody deletes it or brings it back.
+
+## The codes
+
+| Code | Status | When |
+| --- | --- | --- |
+| `backup_running` | 409 | one is being made, or one is about to come back |
+| `backup_recent` | 429 | an API key made one less than five minutes ago |
+| `backup_unknown` | 404 | there is no such backup, attempt or earlier state |
+| `backup_folder_gone` | 409 | the folder is not there, or does not answer |
+| `backup_folder_closed` | 409 | the app cannot write into the folder |
+| `backup_newer`, `backup_older`, `backup_damaged`, `backup_other_app` | 409 | this version cannot take it, as the list says already |
+| `backup_not_agreed` | 409 | a person has to agree first, to what `reason` names |
+
+Each of them says that nothing was done.

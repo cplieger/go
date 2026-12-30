@@ -143,7 +143,7 @@ var (
 	}
 	operationMembers = []string{
 		kwDescription, "operationId", kwParameters, "requestBody", "responses", "security", "summary", "tags",
-		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-check", "x-feed", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-resend", "x-shown-once",
+		"x-access", "x-adapter", "x-admitted-by", "x-changes", "x-check", "x-idempotency", "x-max-body-bytes", "x-person-only", "x-reasons", "x-resend", "x-shown-once",
 	}
 	httpMethods = []string{"delete", "get", "head", "options", "patch", "post", "put", "trace"}
 )
@@ -613,7 +613,7 @@ func (*refBuilder) personOnly(op *refOp, m map[string]any, at string) error {
 	return nil
 }
 
-func (*refBuilder) rowFlags(op *refOp, m map[string]any, at string) error {
+func (*refBuilder) rowFlags(op *refOp, m map[string]any, _ string) error {
 	if m["x-shown-once"] == true {
 		op.Facts = append(op.Facts, refFact{"Shown once", []refInline{text("the answer carries a secret shown once, which no later call answers again")}})
 	}
@@ -622,13 +622,6 @@ func (*refBuilder) rowFlags(op *refOp, m map[string]any, at string) error {
 	}
 	if by := str(m, "x-admitted-by"); by != "" {
 		op.Facts = append(op.Facts, refFact{"Admitted by", []refInline{code(by), text(", which decides itself who may call this")}})
-	}
-	if v, ok := m["x-feed"]; ok {
-		f, err := object(v, at+"/x-feed", "version", "kinds", "logged")
-		if err != nil {
-			return err
-		}
-		op.Facts = append(op.Facts, refFact{"Change feed", []refInline{text("version "), code(literal(f["version"]))}})
 	}
 	return nil
 }

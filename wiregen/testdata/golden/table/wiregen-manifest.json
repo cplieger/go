@@ -115,6 +115,26 @@
     {
       "go": {
         "package": "github.com/cplieger/go/httpwire",
+        "name": "ListsWord"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeListsWord"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/httpwire",
+        "name": "ListsWord"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "ListsWord"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/httpwire",
         "name": "Upstream"
       },
       "ts": {
@@ -130,6 +150,26 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "Upstream"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/httpwire",
+        "name": "listsQuery"
+      },
+      "ts": {
+        "file": "client.gen.ts",
+        "export": "listsLiveEndpoint"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/go/httpwire",
+        "name": "listsQuery"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "listsQuery"
       }
     },
     {

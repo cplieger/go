@@ -46,7 +46,7 @@ final, err := trigger.Submit(ctx, "/run/myapp/trigger.sock", payload{Repos: repo
 
 ## Guarantees
 
-- The queue rejects a request at once when it is full or closing, with `ErrFull` or `ErrClosed`. Their messages travel the wire as the rejection reason.
+- The queue rejects a request at once when it is full or closing, with `ErrFull` or `ErrClosed`. The last event the client gets then has a `Refusal`, `queue_full` or `shutting_down`, and says the same in words as its `Reason`. A request that cannot be read gets `undecodable_request`. Compare the `Refusal`, never the words. It is empty for a run that was accepted. A daemon from before this field leaves it empty for a refusal too. A request far over the limit can end in `ErrSend` instead, because the daemon stops reading it.
 - An accepted job gets exactly one result. `Execute` finishes jobs received after shutdown with `CancelledReason` instead of dropping them. It also delivers a panicking run's failure result, `PanickedReason`, before it panics with a `*PanicError`, so a waiting client is never stranded. The `*PanicError` message is fixed, so crash output renders no part of a payload. A caller that recovers reads the run's own panic value with `PanicError.Value()`.
 - `Execute` is optional. A daemon whose executor policy differs writes its own loop of about 7 lines. Examples are running jobs outside the shutdown context, halting admission on an app state, or using its own cancellation wording.
 - The server never logs payload contents, because a forwarded environment can carry secrets. The `OnAccepted` and `OnRejected` hooks let your app log acceptance and rejection in its own words.

@@ -20,6 +20,8 @@ sse is built for a Go backend that streams live state to browser tabs, where a m
 
 Consider [Centrifugo](https://github.com/centrifugal/centrifugo) if you want a separate real-time server that any backend publishes to. It speaks WebSocket, SSE and gRPC, recovers channel history on reconnect, and scales across nodes with Redis, PostgreSQL or Nats.
 
+If your pages show lists that change on the server, use the [live lists of httpwire](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md), which need no sse. sse is for what is sent piece by piece, such as the text of an answer or the points of a chart.
+
 ## Install
 
 ```sh
@@ -29,12 +31,7 @@ npx jsr add @cplieger/sse  # or: npm i @cplieger/sse
 
 The Go module and the npm package share one version number. npm gets a version only when the browser client changed, so take the newest npm version that is not above your Go version. JSR has the stable versions only.
 
-| Version | [Feed format](docs/feed.md) (`FEED_VERSION`) | [Wire](docs/wire.md) (`Wire`) |
-| --- | --- | --- |
-| from v3.0.0-dev.46 | 2 | 1 |
-| v3.0.0-dev.1 to v3.0.0-dev.45 | 1 | 1 |
-
-Both sides of the feed need the same format, and `createFeed` refuses another one.
+Every v3 version speaks version 1 of [the wire](docs/wire.md) (`Wire`).
 
 ## Usage
 
@@ -96,9 +93,8 @@ Three compiled examples in `example_test.go` cover the next steps, and `go test`
 - `DigestHandler`, which takes the caller's grant function, a `Resolver` and two `WithDigest*` options and returns an error wrapping `ErrConfig` for a refused one, answers a client that reconciles. A resolver receives `Held` subjects and answers one `State` each, with a `Subject`, a `Version` and a `Status` (`StatusCurrent`, `StatusGone` or `StatusForbidden`).
 - `Position` and `Snapshot`, each for one grant, and `ClientCount`, `QueuedFrames` and `Shutdown` inspect and stop the hub.
 - `Hello`, `Verdict`, `Cursor`, `ParseCursor`, `Wire`, `MaxOffset` and `MaxFrameBytes` describe the wire. `PresenceEvent`, with its `PresenceKind`, `PresenceCause` and `PresenceWrite` values, is what the presence hook receives.
-- `feedwire` encodes and decodes the change feed's `changed` and `listening` frames and its `Feed-Position` header, with `Version`, `MaxRev` and the name checks.
 - `ssetest` holds `Serve`, `ReadFrames`, `FrameReader`, `Recorder` and `RetryEvent` for your tests.
-- The TypeScript package exports `createStream`, `createVersionMap`, `createDigestClient`, `createWorkerHost`, `attachToWorker`, `createVisibilityManager` and `createOnlineManager`, the wire helpers, `connectionOf`, and the types they take and return. Its parser, reducer and tab fold are internal. The `./feed` entry exports `createFeed`, `retainListening`, `FEED_VERSION`, `FeedVersionMismatch` and their types, and `./feed/worker` is a ready `SharedWorker` script that shares one feed stream between tabs.
+- The TypeScript package exports `createStream`, `createVersionMap`, `createDigestClient`, `createWorkerHost`, `attachToWorker`, `createVisibilityManager` and `createOnlineManager`, the wire helpers, `connectionOf`, and the types they take and return. Its parser, reducer and tab fold are internal.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sse/v3) and [JSR](https://jsr.io/@cplieger/sse/doc). [Running the hub](docs/hub.md) covers every option and method.
 
@@ -116,10 +112,6 @@ The TypeScript client treats a stream without a valid hello as a failed connecti
 
 [The wire contract](docs/wire.md) lists the hello's fields, every verdict, the digest JSON and its refusals.
 
-## A change feed for stores
-
-For a server whose state lives in stores with a change log, the [feedwire](feedwire) package and the `@cplieger/sse/feed` entry add a change feed on the same stream. A commit announces only its kinds in a `changed` frame, each connection opens with a `listening` frame giving the revision from which it hears every kind, and every read carries its position in a `Feed-Position` header. The tab compares each read's position with those revisions, so after any reconnect, worker restart or file restore only the stores that missed a commit read again: through a catch-up from their own position when the source keeps a log, in full otherwise. [The change feed](docs/feed.md) describes the frames, the header and every rule the client applies.
-
 ## The browser client follows the tab
 
 `createStream` owns the connection over `fetch` and `ReadableStream`, so it can send headers and see the response status. It presents the cursor it holds and treats the stream as dead after `max(3 × keepalive, 15s)` with no bytes, 45 seconds at the default keepalive. It closes a hidden tab's stream after 60 seconds and reopens it when the tab is shown. It reconnects with full-jitter backoff, after a stream that ended early no sooner than the server's `retry` says, unless the page is shown again or the network comes back. While your `revalidate` callback runs, it holds incoming frames and then delivers them in order.
@@ -130,8 +122,6 @@ The client needs Chrome 98, Firefox 97 or Safari 15.4 or later. `SharedWorker` i
 
 - [Running the hub](docs/hub.md) covers every option, serving, a stream without a hub, publishing, presence and the test helpers, for anyone wiring the hub into a server.
 - [The wire contract](docs/wire.md) describes the cursor, the stream, the hello and the digest, for anyone writing a client or reading a stream by hand.
-- [The change feed](docs/feed.md) describes the `changed` and `listening` frames, the `Feed-Position` header and how the client applies them, for anyone emitting or reading the feed.
-- [feedwire](feedwire/README.md) lists the feed's bounds, its frozen members and the lockstep rule.
 - [web/README.md](web/README.md) documents the TypeScript client.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.
 

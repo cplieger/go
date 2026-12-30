@@ -1,6 +1,8 @@
 package wiregen_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -24,7 +26,7 @@ func TestFixtureOneRowPerKind(t *testing.T) {
 		"auth.sso":       {httpwire.Redirect, httpwire.Public},
 		"events.stream":  {httpwire.Stream, httpwire.Session},
 	}
-	rows := derivedTable(t).Endpoints
+	rows := slices.DeleteFunc(derivedTable(t).Endpoints, func(ep httpwire.Endpoint) bool { return strings.HasPrefix(ep.Name, "lists.") }) // Derive's own
 	seen := map[pair]string{}
 	for _, ep := range rows {
 		got := pair{ep.Kind, ep.Access.Class}

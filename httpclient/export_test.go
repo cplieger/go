@@ -44,3 +44,13 @@ func SOCKSTextKnown(err error) bool {
 	_, ok = socksReasons[socksText(cause)]
 	return ok
 }
+
+// MarkOwnTimeout is what every dialer of this package goes through.
+var MarkOwnTimeout = markOwnTimeout
+
+// SetDialTimeout sets the dialer's time of the transports built until t ends.
+func SetDialTimeout(t interface{ Cleanup(func()) }, d time.Duration) {
+	old := dialTimeout
+	dialTimeout = d
+	t.Cleanup(func() { dialTimeout = old })
+}

@@ -9,9 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const PACKAGE_ROOT = resolve(import.meta.dirname, "..");
 
 // An app imports these for their exports, so an effect-only import of one bundles to nothing.
-const PURE = ["", "/feed"];
-// The SharedWorker script an app lists as a bundle entry: its import installs `onconnect`.
-const EFFECTFUL = ["/feed/worker"];
+const PURE = [""];
 
 type Bundle = (entry: string) => Promise<string>;
 
@@ -63,18 +61,11 @@ it("covers every exported subpath", async () => {
     exports: Record<string, unknown>;
   };
   const exported = Object.keys(pkg.exports).map((key) => key.slice(1));
-  expect(exported.toSorted()).toEqual([...PURE, ...EFFECTFUL].toSorted());
+  expect(exported.toSorted()).toEqual(PURE.toSorted());
 });
 
 describe.each(Object.entries(bundlers))("sideEffects under %s", (_name, bundle) => {
   it.each(PURE)("an effect-only import of @cplieger/sse%s bundles to no code", async (subpath) => {
     expect(await bundleEffectOnly(bundle, subpath)).toBe("");
   });
-
-  it.each(EFFECTFUL)(
-    "an effect-only import of @cplieger/sse%s keeps the code installing onconnect",
-    async (subpath) => {
-      expect(await bundleEffectOnly(bundle, subpath)).toMatch(/\.onconnect\s*=/);
-    },
-  );
 });

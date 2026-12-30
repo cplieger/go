@@ -140,10 +140,25 @@ func TestServer_FailedRunReportsNotOK(t *testing.T) {
 		if ev.OK {
 			t.Error("done ok=true for a failing run, want false")
 		}
-		if ev.Reason != "job exploded" {
-			t.Errorf("reason = %q, want the outcome's reason on the wire", ev.Reason)
+		if ev.Reason != "job exploded" || ev.Refusal != "" {
+			t.Errorf("reason = %q, refusal %q, want the outcome's reason on the wire and no refusal", ev.Reason, ev.Refusal)
 		}
 		return
+	}
+}
+
+// A daemon that is stopping says so by name, with nothing of the queue's error but
+// its fixed words.
+func TestServer_RejectsWhenStopping(t *testing.T) {
+	ln, sock := listenTestSocket(t)
+	q := NewQueue[testPayload](1)
+	q.Close()
+	srv := &Server[testPayload]{Queue: q, Logger: slog.New(slog.DiscardHandler)}
+	serveDone := serveBackground(srv, ln)
+	t.Cleanup(func() { _ = ln.Close(); <-serveDone })
+	want := Event{Kind: EventDone, Refusal: RefusalShuttingDown, Reason: ErrClosed.Error()}
+	if ev := nextEvent(t, rawRequest(t, sock, testPayload{})); ev != want {
+		t.Errorf("event = %+v, want %+v", ev, want)
 	}
 }
 
@@ -174,8 +189,8 @@ func TestServer_RejectsWhenQueueFull(t *testing.T) {
 	if ev.Kind != EventDone || ev.OK {
 		t.Fatalf("event = %+v, want immediate done ok=false", ev)
 	}
-	if !strings.Contains(ev.Reason, "full") {
-		t.Errorf("reason = %q, want a queue-full explanation", ev.Reason)
+	if ev.Refusal != RefusalQueueFull || ev.Reason != ErrFull.Error() {
+		t.Errorf("refusal %q, reason %q, want the full queue in both", ev.Refusal, ev.Reason)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -283,7 +298,7 @@ func TestServerHandlesADecoderPanic(t *testing.T) {
 	}
 
 	dec := json.NewDecoder(conn)
-	if ev := nextEvent(t, dec); ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request" {
+	if ev := nextEvent(t, dec); ev.Kind != EventDone || ev.OK || ev.Refusal != RefusalUndecodable || ev.Reason != "undecodable request" {
 		t.Errorf("event = %+v, want done ok=false with reason %q", ev, "undecodable request")
 	}
 	var extra Event
@@ -1069,7 +1084,7 @@ func TestServer_RefusesAnUndecodableLine(t *testing.T) {
 			if _, err := conn.Write([]byte(tc.send)); err != nil {
 				t.Fatalf("write request: %v", err)
 			}
-			if ev := nextEvent(t, json.NewDecoder(conn)); ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request" {
+			if ev := nextEvent(t, json.NewDecoder(conn)); ev.Kind != EventDone || ev.OK || ev.Refusal != RefusalUndecodable || ev.Reason != "undecodable request" {
 				t.Errorf("first event = %+v, want done ok=false with reason %q", ev, "undecodable request")
 			}
 		})
@@ -1132,7 +1147,7 @@ func TestServer_CapsTheRequestLineWithItsNewline(t *testing.T) {
 			switch {
 			case tc.queued && ev.Kind != EventQueued:
 				t.Errorf("first event = %+v, want queued", ev)
-			case !tc.queued && (ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request"):
+			case !tc.queued && (ev.Kind != EventDone || ev.OK || ev.Refusal != RefusalUndecodable || ev.Reason != "undecodable request"):
 				t.Errorf("first event = %+v, want done ok=false with reason %q", ev, "undecodable request")
 			}
 		})
@@ -1157,7 +1172,7 @@ func TestServer_RefusesADecoderEOF(t *testing.T) {
 		<-served
 	})
 	dec := rawRequest(t, sock, struct{}{})
-	if ev := nextEvent(t, dec); ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request" {
+	if ev := nextEvent(t, dec); ev.Kind != EventDone || ev.OK || ev.Refusal != RefusalUndecodable || ev.Reason != "undecodable request" {
 		t.Errorf("first event = %+v, want done ok=false with reason %q", ev, "undecodable request")
 	}
 }

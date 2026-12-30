@@ -25,8 +25,7 @@ var (
 )
 
 // TestOpenerMethods checks that an Opener's methods are exactly the open
-// half of a Sealer, Open and OpenAtRest (valueOpener holds their
-// signatures), so no Seal, SealAtRest, Derive or MAC reaches a process
+// half of a Sealer, Open, OpenExpiring and OpenAtRest, so no Seal, SealAtRest, Derive or MAC reaches a process
 // that only reads the key file.
 func TestOpenerMethods(t *testing.T) {
 	typ := reflect.TypeFor[*Opener]()
@@ -34,7 +33,7 @@ func TestOpenerMethods(t *testing.T) {
 	for m := range typ.Methods() {
 		names = append(names, m.Name)
 	}
-	if want := []string{"Open", "OpenAtRest"}; !slices.Equal(names, want) {
+	if want := []string{"Open", "OpenAtRest", "OpenExpiring"}; !slices.Equal(names, want) {
 		t.Errorf("Opener's methods = %v, want %v", names, want)
 	}
 }
