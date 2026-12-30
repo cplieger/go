@@ -1,8 +1,8 @@
 // Package ownersock is the listener and client of an admin socket: HTTP over
 // a unix socket that only processes of the server's own user can reach.
 //
-// [Listen] binds the socket at 0600 in a directory only root and the server's
-// user can modify, and its Accept closes every connection whose peer uid, read
+// [Listen] binds the socket at 0600 in a directory of its own, and its Accept
+// closes every connection whose peer uid, read
 // with SO_PEERCRED, is not the server's, before any byte. Set [ConnContext] as
 // the http.Server's ConnContext, and [Peer] reports whether a request arrived
 // on such a connection; no header or cookie can set that mark. [Client] dials
