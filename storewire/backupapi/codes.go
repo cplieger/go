@@ -41,7 +41,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 	return map[errcode.Code]httpwire.Spec{
 		CodeRunning:      conflict("Wait until it is done. The state of the backups says when."),
 		CodeRecent:       {Status: http.StatusTooManyRequests, NoEffect: true, RetryAfter: keyWaits, Remediation: "Use the backup that was made a moment ago, or wait for the time that is given."},
-		CodeUnknown:      {Status: http.StatusNotFound, NoEffect: true, Remediation: "Read the list of the backups again."},
+		CodeUnknown:      {Status: http.StatusNotFound, NoEffect: true, Remediation: "Read the list and the state of the backups again."},
 		CodeFolderGone:   conflict("Mount the folder for the backups again, or choose another one."),
 		CodeFolderClosed: conflict("Let the app write into this folder, or choose another one."),
 		CodeNewer:        conflict("Update the app to the version that made this backup, or choose another one."),

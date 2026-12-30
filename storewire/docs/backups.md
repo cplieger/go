@@ -69,9 +69,11 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 ```go
 Before: func(ctx context.Context, a backupapi.Act) error {
-	return securityLog.Add(ctx, string(a.Does), fmt.Sprintf("%+v", a)) // "restore", and what it is about
+	return securityLog.Add(ctx, string(a.Does), fmt.Sprintf("%+q", a)) // "restore", and what it is about
 },
 ```
+
+**A restore and a way back replace the log too when it lies in the store.** Keep it outside, carry it over, or write the line again at the start after it, from `change` in the state.
 
 Write it as something that was asked for: a damaged backup, for example, is refused only afterwards, and the state says how a restore went. It runs during the setup too, where nobody is signed in. Old backups that go by the numbers in the settings are no act of a person, and it hears nothing of them.
 
@@ -157,7 +159,7 @@ When the share is gone or does not answer, the app starts all the same. `backups
 | --- | --- | --- |
 | `backup_running` | 409 | one is being made, or one is about to come back |
 | `backup_recent` | 429 | an API key made one less than five minutes ago |
-| `backup_unknown` | 404 | there is no such backup, attempt or earlier state |
+| `backup_unknown` | 404 | there is no such backup, attempt or earlier state, or the wish does not wait any more |
 | `backup_folder_gone` | 409 | the folder is not there, or does not answer |
 | `backup_folder_closed` | 409 | the app cannot write into the folder |
 | `backup_newer`, `backup_older`, `backup_damaged`, `backup_other_app` | 409 | this version cannot take it, as the list says already |

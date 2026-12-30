@@ -44,7 +44,8 @@ type Config struct {
 	// Before runs before somebody brings a backup or an earlier state back, takes that
 	// back, deletes a backup or chooses another folder, for a line in the app's security
 	// log. An error in it stops the call, and nothing is done. It is optional, and hears
-	// nothing of the old backups that go by the settings.
+	// nothing of the old backups that go by the settings. A restore and a way back
+	// replace a log that lies in the store, too.
 	Before func(ctx context.Context, a Act) error
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
@@ -71,7 +72,8 @@ type Config struct {
 	Store sqlitestore.Config
 }
 
-// Act is what somebody is about to do. It can still be refused, by a damaged backup.
+// Act is what somebody is about to do. It can still be refused, because the backup is
+// damaged or there is no such earlier state, so State is the text of the caller.
 type Act struct {
 	Does Deed
 	// Run is the backup of a restore or a deletion, and State the earlier state of a
@@ -151,7 +153,7 @@ func (c *Calls) before(ctx context.Context, a Act) error {
 		return nil
 	}
 	if err := c.c.Before(ctx, a); err != nil {
-		return fmt.Errorf("backupapi: before a %s: %w", a.Does, err)
+		return fmt.Errorf("backupapi: before a %s: %v", a.Does, err) //nolint:errorlint // the store's errors would be answered as those of the backup
 	}
 	return nil
 }
@@ -568,8 +570,8 @@ func (c *Calls) withdraw(ctx context.Context, call httpwire.Call[httpwire.None, 
 		return httpwire.None{}, err
 	}
 	defer end()
-	last, _, err := c.c.Backups.Last(ctx)
-	if err == nil && last.Asked.Equal(call.Body.Asked) && last.Ended.IsZero() {
+	last, ok, err := c.c.Backups.Last(ctx)
+	if err == nil && ok && last.Asked.Equal(call.Body.Asked) && last.Ended.IsZero() {
 		if err = c.before(ctx, Act{Does: DeedWithdraw, Asked: last.Asked}); err == nil {
 			err = c.c.Backups.Withdraw(ctx)
 		}

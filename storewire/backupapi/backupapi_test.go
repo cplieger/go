@@ -485,8 +485,15 @@ func TestABackupComesBack(t *testing.T) {
 	if len(past.States) != 1 || past.Unread || past.States[0].By != "restore" || past.States[0].Refused != "" || !slices.Equal(past.States[0].Files, []string{"app"}) {
 		t.Fatalf("what it has replaced: %+v", past)
 	}
-	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/back", `{"state":"`+string(past.States[0].State)+`"}`))
+	goBack := func() backupapi.Asked {
+		return as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/back", `{"state":"`+string(past.States[0].State)+`","wish":"another-by-a-page"}`))
+	}
+	first, restarts := goBack(), a.restart.Load()
+	second := goBack()
 	a.again(t)
+	if third := goBack(); !second.Asked.Equal(first.Asked) || !third.Asked.Equal(first.Asked) || a.restart.Load() != restarts || a.state(t).Change.Wish != "another-by-a-page" {
+		t.Errorf("the same way back sent three times: %v, %v, %v; %+v", first, second, third, a.state(t).Change)
+	}
 	if s := a.state(t); s.Change == nil || s.Change.State != past.States[0].State || s.Change.Refused != "" || s.Counts["notes"] != 2 {
 		t.Errorf("after the way back: %+v, %+v", s.Change, s.Counts)
 	}
@@ -522,6 +529,12 @@ func TestBeforeEachAct(t *testing.T) {
 		{Does: backupapi.DeedMove},
 		{Does: backupapi.DeedDelete, Run: first},
 	}
+	// Nothing waits for these two, so nothing is about to happen.
+	for _, at := range []time.Time{asked.Asked, {}} {
+		if got := a.call(t, http.MethodPost, "backups/withdraw", `{"asked":"`+at.Format(time.RFC3339Nano)+`"}`); got.code != backupapi.CodeUnknown {
+			t.Errorf("a wish of %v taken back: %d %s", at, got.status, got.body)
+		}
+	}
 	if !slices.Equal(a.acts, want) || !a.acts[1].Asked.Equal(asked.Asked) {
 		t.Errorf("the app heard of %+v, want %+v", a.acts, want)
 	}
@@ -533,8 +546,11 @@ func TestBeforeEachAct(t *testing.T) {
 		t.Errorf("a wish taken back that the app stops: %d %s, %+v", got.status, got.body, a.state(t).Change)
 	}
 	a.stops = nil
+	if got := newApp(t).call(t, http.MethodPost, "backups/withdraw", `{"asked":"0001-01-01T00:00:00Z"}`); got.code != backupapi.CodeUnknown {
+		t.Errorf("a wish that nobody ever had taken back: %d %s", got.status, got.body)
+	}
 	done(http.MethodPost, "backups/withdraw", `{"asked":"`+waits.Format(time.RFC3339Nano)+`"}`)
-	a.stops = errors.New("the log is full")
+	a.stops = fmt.Errorf("the log: %w", sqlitestore.ErrDamaged) // which is not the backup
 	restarts, last := a.restart.Load(), a.state(t).Change.Asked
 	for name, got := range map[string]answer{
 		"a restore":      a.call(t, http.MethodPost, "backups/restore", `{"run":"`+second+`"}`),
