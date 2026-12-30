@@ -31,14 +31,14 @@ var (
 	ErrFileTooLarge = errors.New("filesafe: file too large")
 	// ErrSymlinkTarget is returned when the target path is a symlink, which
 	// every write entry point, OpenRegularNoFollow, OpenRegularInRootNoFollow,
-	// the private and data directory forms and the lease functions refuse, and
-	// by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
+	// OpenRootNoFollow, the private and data directory forms and the lease
+	// functions refuse, and by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
 	// ErrRaced is returned when a name changed between a check and the act
 	// after it: by OpenRegularInRootNoFollow, the directory opens and rooted
 	// checks, SyncDirInRoot, the lease functions (also for a lock file no
-	// longer at the name, instead of ErrLeaseHeld for one), OpenParentInRoot
-	// (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
+	// longer at the name, instead of ErrLeaseHeld for one), OpenRootNoFollow,
+	// OpenParentInRoot (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
 	// then gone, not a directory, another one or, under WithMkdirMode, not
 	// empty. A retry is the sane response, unlike ErrSymlinkTarget, a permanent
 	// verdict about what is at the name. Match with errors.Is.
@@ -49,8 +49,8 @@ var (
 	// the lease functions refuse. Match with errors.Is; for the mode,
 	// errors.As a *NotRegularError.
 	ErrNotRegular = errors.New("filesafe: not a regular file")
-	// ErrNotDirectory is returned by the private and data directory forms when
-	// the name is occupied by something other than a directory, and by
+	// ErrNotDirectory is returned by OpenRootNoFollow and the private and data
+	// directory forms when the name is occupied by something other than a directory, and by
 	// OpenParentInRoot for an ancestor of the name that is neither a directory
 	// nor a symlink. Match with errors.Is; for the mode, errors.As a
 	// *NotDirectoryError.

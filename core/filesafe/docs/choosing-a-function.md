@@ -22,6 +22,7 @@ This page maps each job to the filesafe call that does it and lists every option
 | Act twice on one name and know it is the same file both times | `OpenParentInRoot` |
 | Set a mode and prove the filesystem stored it (not on Windows) | `EnforceMode` |
 | Make or find a folder for keys or data, judge it and work in that very folder | `OpenPrivateDir`, `OpenDataDir`, or their `*InRoot` forms inside a tree ([A folder handed back open](file-modes.md#a-folder-handed-back-open)) |
+| Open a folder that somebody else provides, such as an export folder, and refuse a link at its name | `OpenRootNoFollow` ([A folder you were given](file-modes.md#a-folder-you-were-given)) |
 | Check a key or data file you opened and report who else can reach it, by mode and access-control list, never refusing for that (not on Windows) | `CheckDataFile` |
 | Check a key or data directory the same way, creating nothing (not on Windows) | `CheckDataDir`, or `CheckDataDirInRoot` inside a tree |
 | Report who besides its owner can reach a file or folder you hold open, whoever owns it, refusing for neither (not on Windows) | `ReachOf` |
