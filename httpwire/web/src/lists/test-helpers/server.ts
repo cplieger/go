@@ -118,6 +118,10 @@ export class Server {
       return aborted(signal);
     }
     if (typeof does === "number") {
+      if (what === "read" && !this.bare && (does === 404 || does === 410)) {
+        const kind = kinds[0] ?? "";
+        headers.set("List-Version", `${kind}="${this.versions.get(kind) ?? ""}"`);
+      }
       return reply(null, { status: does, headers });
     }
     if (what === "live") {
