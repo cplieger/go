@@ -66,6 +66,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`storewire`](storewire) | Joins your Go app's SQLite files to its HTTP API, so that a request sent twice takes effect once, also when the app was killed in between. |
 | [`filesafe`](core/filesafe) | Writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file. |
 | [`keylock`](core/keylock) | Gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs. |
+| [`memlimit`](core/memlimit) | Tells Go how much memory your app's container has, so that Go cleans up before the kernel stops the app, and says in the log when the container needs more. |
 | [`kirocli`](kirocli) | Lets your Go app read kiro-cli's session store, find kiro-cli's data and runtime directories, and start kiro-cli's engine with faster Node.js flags. |
 | [`systembin`](core/systembin) | Runs the binaries baked into your Go app's container image from `/usr/bin` or `/bin`, never from a writable directory earlier on `PATH`. |
 

@@ -1,0 +1,157 @@
+// Package memlimit tells Go how much memory the app's container has.
+//
+// Go counts the processors of its container by itself, and not the memory. It collects
+// garbage once the heap has doubled, so an app with 150 MiB in use grows to 300, and in a
+// container of 256 MiB the kernel kills it although half of that is garbage. With the limit
+// known, Go collects sooner instead.
+package memlimit
+
+import (
+	"errors"
+	"io/fs"
+	"log/slog"
+	"math"
+	"os"
+	"path"
+	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Config says what [Set] has to know. The zero value is right for most apps.
+type Config struct {
+	// Logger gets the lines; nil means slog.Default at the time of each.
+	Logger *slog.Logger
+	// Beside is what the app needs beside Go's memory, in bytes, such as for programs it
+	// starts in the same container.
+	Beside int64
+}
+
+// variable is Go's own setting, which stands above the container's limit.
+const variable = "GOMEMLIMIT"
+
+// Set gives Go nine tenths of the memory of the app's container, less c.Beside, as its soft
+// limit, and returns it in bytes. It returns 0 and changes nothing when the container has no
+// limit, or when GOMEMLIMIT is set. Call it once, first thing in main.
+//
+// A soft limit never stops the app. When what it has in use comes close to the limit, Go
+// collects all the time and the app gets slow, so one line in the log says then that the
+// container needs more.
+func Set(c Config) int64 {
+	if os.Getenv(variable) != "" {
+		return 0
+	}
+	limit := goal(ofContainer(os.DirFS("/")), c.Beside)
+	if limit == 0 {
+		return 0
+	}
+	debug.SetMemoryLimit(limit)
+	watch(c.Logger, limit)
+	return limit
+}
+
+// goal is Go's part of a container's memory, 0 for a container without a limit or one that
+// Beside fills.
+func goal(memory, beside int64) int64 {
+	if memory == 0 {
+		return 0
+	}
+	return max(memory-memory/10-beside, 0)
+}
+
+// noLimit is where version 1 of the control groups begins to mean none: the largest number
+// of whole pages.
+const noLimit = math.MaxInt64 &^ (1<<16 - 1)
+
+// ofContainer is the smallest memory limit that binds this process, 0 for none.
+func ofContainer(root fs.FS) int64 {
+	groups, err := fs.ReadFile(root, "proc/self/cgroup")
+	if err != nil {
+		return 0
+	}
+	least := int64(0)
+	for line := range strings.Lines(string(groups)) {
+		parts := strings.SplitN(strings.TrimSpace(line), ":", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		switch {
+		case parts[1] == "": // version 2
+			least = smaller(least, ofGroup(root, "sys/fs/cgroup", parts[2], "memory.max"))
+		case slices.Contains(strings.Split(parts[1], ","), "memory"):
+			least = smaller(least, ofGroup(root, "sys/fs/cgroup/memory", parts[2], "memory.limit_in_bytes"))
+		}
+	}
+	return least
+}
+
+// ofGroup is the smallest limit of a group and of those it lies in. A container sees its own
+// group as the root, so the path of the host is not there.
+func ofGroup(root fs.FS, base, group, file string) int64 {
+	at, least := path.Clean("/"+group), int64(0)
+	for {
+		least = smaller(least, read(root, base+at+"/"+file))
+		if at == "/" {
+			return least
+		}
+		at = path.Dir(at)
+	}
+}
+
+// smaller is the smaller of two limits, where 0 is none.
+func smaller(a, b int64) int64 {
+	if a == 0 || b != 0 && b < a {
+		return b
+	}
+	return a
+}
+
+// read is a limit in bytes, 0 for a file without one.
+func read(root fs.FS, name string) int64 {
+	text, err := fs.ReadFile(root, path.Clean(name))
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64) // "max" is no number
+	if n >= noLimit || err != nil && !errors.Is(err, strconv.ErrRange) || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// watch says once that what is in use has come close to the limit. It looks after each
+// collection, which a value that nobody holds tells of.
+func watch(logger *slog.Logger, limit int64) {
+	var once sync.Once
+	var arm func()
+	arm = func() {
+		runtime.AddCleanup(new([16]byte), func(struct{}) {
+			if used := inUse(); used > limit/5*4 {
+				once.Do(func() { tell(logger, used, limit) })
+				return
+			}
+			arm()
+		}, struct{}{})
+	}
+	arm()
+}
+
+func inUse() int64 {
+	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(live)
+	if live[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return int64(min(live[0].Value.Uint64(), math.MaxInt64)) //nolint:gosec // bounded in the same line
+}
+
+func tell(logger *slog.Logger, used, limit int64) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("memlimit: the app uses almost all the memory of its container and gets slow, so give the container more", "used_bytes", used, "limit_bytes", limit)
+}
