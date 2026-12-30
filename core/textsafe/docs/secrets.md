@@ -19,11 +19,21 @@ The other forms of an `Untrusted` take none, since an interface fixes how they a
 - **A secret that crosses the cap.** The capped functions look past the cap for the end of a secret that begins before it. They read no more than the cap and twice the length of the longest secret in its longest form, so the mark of a long key does not push the reason behind it out of the text. Where a text quotes several keys, it can end before the cap. Where `...` would complete a secret, the text ends without it.
 - **What `[redacted]` and the letters beside it spell.** For a secret that is part of the word `[redacted]` itself, `***` stands in its place.
 
+## A text you have yet to read
+
+The body of an answer is read up to a limit, since nobody knows how long it is. `ReadCapped` does that and gives back what `SanitizeCapped` gives for the whole text:
+
+```go
+reason, cut, err := textsafe.ReadCapped(resp.Body, maxReasonBytes, "...", apiKey)
+```
+
+It reads as far past the cap as a secret that begins before it can reach, twice, and no further. A read that fails gives no text with its error, because half a secret could be the last thing that came. For a log line or a title, take the text to one line with `SanitizeSingleLine`.
+
 ## What is not found
 
 - **Another encoding**, such as Base64, hexadecimal or HTML. Pass that form as a secret of its own.
 - **A secret that was escaped twice**, such as JSON inside a JSON string. It matters for a key with a line break, a quotation mark or a character that a URL escapes. Pass that form as a secret of its own.
-- **Half a secret.** If you cut a text yourself before you pass it, its last bytes can be the beginning of a secret. Let the capped functions cut.
+- **Half a secret.** If you cut a text yourself before you pass it, its last bytes can be the beginning of a secret. An `io.LimitReader` cuts like that. Let the capped functions cut, and read with [`ReadCapped`](#a-text-you-have-yet-to-read).
 - **A secret split over two values of a `Budget`.** Each value is searched by itself.
 
 An empty secret is passed over. A short one is taken out wherever its letters stand, so a password of two letters leaves holes in many words.
