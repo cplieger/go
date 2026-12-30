@@ -705,6 +705,43 @@ func TestValuesAreHeldToTheSideTheyCross(t *testing.T) {
 	}
 }
 
+type (
+	brokenWord string // one of its words is not UTF-8
+	longWord   string // one of its words is over its length
+)
+
+func (brokenWord) Values() []string  { return []string{"on", "\xff"} }
+func (longWord) Values() []string    { return []string{"on", "off"} }
+func (longWord) Bytes() (lo, hi int) { return 1, 2 }
+
+// A word that an answer's own type refuses can never be answered, so Values
+// that list one are refused, as a value and as a map key.
+func TestAnAnswersValuesAreWordsItsTypeTakes(t *testing.T) {
+	type (
+		values struct {
+			Broken brokenWord `json:"broken"`
+			Long   longWord   `json:"long"`
+		}
+		keys struct {
+			Broken map[brokenWord]int `json:"broken"`
+			Long   map[longWord]int   `json:"long"`
+		}
+	)
+	for name, typ := range map[string]reflect.Type{"values": reflect.TypeFor[values](), "keys": reflect.TypeFor[keys]()} {
+		t.Run(name, func(t *testing.T) {
+			ps := httpwire.AnswerTypeProblems(typ)
+			for _, want := range []string{
+				`type httpwire_test.brokenWord has Values listing "\xff", which its type refuses`,
+				`type httpwire_test.longWord has Values listing "off", which its type refuses`,
+			} {
+				if !slices.ContainsFunc(ps, func(p string) bool { return strings.Contains(p, want) }) {
+					t.Errorf("answer problems %q, want one holding %q", ps, want)
+				}
+			}
+		})
+	}
+}
+
 // textUnion writes itself as text, so an answer carries none of its
 // members, while a request reads them.
 type textUnion struct {

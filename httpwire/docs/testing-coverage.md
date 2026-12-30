@@ -71,4 +71,4 @@ The wiring these cases rely on, the socket API built before the listener and ser
 
 ## Where Contract fits
 
-`Contract` and `Sentinels` run in process, in the package tests, and catch a row whose answers leave its shapes before the binary is built (section 13.3 of [app-api-layer.md](app-api-layer.md)). The coverage cases above run against the built binary and catch what the process boundary adds: start-up, listeners, the credential's scope and the app's wiring, including a producer row, a stream or middleware that changes an answer.
+`Contract` and `Sentinels` run in process, in the package tests, and catch a row whose answers leave its shapes before the binary is built (section 13.3 of [app-api-layer.md](app-api-layer.md)). With `WithEveryRow`, `Contract` also names each row that none of its cases ran ([testing.md](testing.md#every-call-is-tried)). The coverage cases above run against the built binary and catch what the process boundary adds: start-up, listeners, the credential's scope and the app's wiring, including a producer row, a stream or middleware that changes an answer.

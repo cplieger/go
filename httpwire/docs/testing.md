@@ -13,26 +13,85 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 - on a `List` row, a page that breaks a rule of [Pages](concepts/paging.md);
 - on a `Conditional` row, a 200 with no `ETag`, more than one value, or one that is no entity-tag, a 200 to a case whose own `If-None-Match` matches that `ETag`, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304, and a 304 whose request's `If-None-Match` does not match, by weak comparison, the `ETag` the request answers without it, and a 304 missing or changing the `ETag`, `Cache-Control`, `Vary` or `Expires` that 200 sends; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
 - an error that is not an envelope of a code in the row's union, at the catalog's status, or whose detail does not decode strictly into its code's `Detail` type or breaks its bounds;
-- a refusal whose `request_id` is missing or not a valid request id;
+- a refusal whose `request_id` is missing or not a valid request id.
 
 Contract never compares a refusal's `request_id` with its `X-Request-Id`, because a replayed answer keeps the first request's `request_id` ([wire.md](wire.md)). Which answers replay, and for whom, is the server's rule ([binder.md](binder.md)).
 
 Each case's request carries its own principal, built by the test. On a table whose `Table.CredentialNames` names a credential, a write case whose request carries no gate mark covering the table's credential names fails before it is served, since the binder would answer it `internal_not_run` with no handler run: build it under `httpserver.WithTestAuthorityCovering(ctx, host, table.CredentialNames())`, a gate whose check covers the table's credential names. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
 
+### Every call is tried
+
+Without this option, a row that has no case passes unseen. `WithEveryRow(leftOut)` fails for each row of the table whose handler no case ran, the rows that a library brings with it included. A row whose cases are all refused counts as not tried. Name a row that another test tries, with the reason:
+
+```go
+httpwiretest.Contract(t, api, cases, httpwiretest.WithEveryRow(map[string]string{
+	"events.live": "a stream, in TestEvents",
+}))
+```
+
+`Contract` takes no case for a `Stream` or a `Socket` row, so those are always named. A name that the table does not have, a name with no reason, and a name that a case ran fail as well. With nothing to leave out, pass `nil`.
+
+### A refused request does nothing
+
+Set `Refused` on a `Case` whose request must be refused before your handler runs. Examples are a request with no sign-in, one with a key that lacks the right, and one with a name that is too long. The case fails when the row's handler ran, when the request passed, and when the server failed instead. Give each row that writes one such case for each way it refuses:
+
+```go
+httpwiretest.Contract(t, api, []httpwiretest.Case{
+	{Row: "notes.add", Request: addNote("a reader's key"), Refused: true},
+	{Row: "notes.add", Request: addNote("the writer's key")},
+}, httpwiretest.WithSecrets(log.String, password))
+```
+
+A refusal that your handler decides, as for a note that is not there, is a case without `Refused`. A row that an adapter admits itself takes no `Refused` case, since the adapter's handler decides and always runs.
+
+### A secret shows nowhere
+
+`WithSecrets(logs, secrets...)` proves that no refusal and no log line shows a secret. Put made-up secrets into the requests of your cases and into your test's store, for example a password and the key of another service. `logs` answers all that the app has logged so far. Give the app a logger that writes to a buffer, and pass the buffer's `String`.
+
+A case fails where a secret stands in a refusal, its fields and detail included, in a success of a row that is neither `ShownOnce` nor `Raw`, or in a line logged while the case ran. The case of a `Keyed` row is served twice, so the answer that was kept for a repeat is read too. A secret is at least eight letters, digits, `-` or `_`, because an answer writes any other character in several ways.
+
+### Two people, one shape
+
 `WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard, which must implement `httpwire.ShapeGuard`, gives the two principals two shapes, refuses either of them, or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
 
 ## AccessMatrix
 
-`httpwiretest.AccessMatrix(t, table, guard, creds, expect, options...)` holds an app's guard to its own policy on every row. It builds an API of the table with the guard and options, every row bound to a stub, and serves each row once per `Credential` over HTTPS, with each path wildcard filled. Each request is marked as passed by httpserver's gate checking the table's credential names, with `httpserver.WithTestAuthorityCovering`, so a write of a table whose `Table.CredentialNames` names a credential reaches the guard. A matrix over many key rows spends the key rate limiter's burst, so pass `AccessMatrix` a `WithKeyRate` sized for the run. Each credential is a `Kind` and an `Apply` that adds it to a request: `None`, `Session` (a session past its recent-authentication window, with the `Scopes` its role grants), `SessionStepUp` (a session that stepped up recently by a code only, with its role's `Scopes`), `SessionRecent` (a session that signed in in full recently, with its role's `Scopes`), `Key` (with the `Scopes` it passes) or `KeyInvalid` (a revoked or expired key). A credential's `Scopes` list every scope it passes, those its scopes imply included.
+`httpwiretest.AccessMatrix(t, table, guard, creds, expect, options...)` holds an app's guard to its own policy on every row. It builds an API of the table with the guard and options, every row bound to a stub, and serves each row once per `Credential` over HTTPS, with each path wildcard filled. Each request is marked as passed by httpserver's gate checking the table's credential names, with `httpserver.WithTestAuthorityCovering`, so a write of a table whose `Table.CredentialNames` names a credential reaches the guard. A matrix over many key rows spends the key rate limiter's burst, so pass `AccessMatrix` a `WithKeyRate` sized for the run. Each credential is a `Kind` and an `Apply` that adds it to a request: `None`, `Session` (a session past its recent-authentication window, with the `Scopes` its role grants), `SessionStepUp` (a session that stepped up recently by a code only, with its role's `Scopes`), `SessionRecent` (a session that signed in in full recently, with its role's `Scopes`), `Key` (with the `Scopes` it passes), `KeyInvalid` (a revoked or expired key) or `SessionInvalid` (a revoked or expired session). Give one credential for the expired session and one for the revoked one, and the same for keys. A credential's `Scopes` list every scope it passes, those its scopes imply included.
 
-`expect` is an `httpwiretest.Expect`, `func(row *httpwire.Endpoint, c Credential) errcode.Code`: the code the guard refuses `c` with on `row`, the derived row with its `Access` and `PersonActions`, or `""` where it admits `c`. The guard's owner writes it from the guard's own policy and ships it beside the guard, so the matrix copies no guard's codes. It refuses `None` and `KeyInvalid` on every row that is not `Public`, since the matrix has no principal to hold such an admission to. The matrix fails the test, naming the row and the credential:
+`expect` is an `httpwiretest.Expect`, `func(row *httpwire.Endpoint, c Credential) errcode.Code`: the code the guard refuses `c` with on `row`, the derived row with its `Access` and `PersonActions`, or `""` where it admits `c`. The guard's owner writes it from the guard's own policy and ships it beside the guard, so the matrix copies no guard's codes. It refuses `None`, `KeyInvalid` and `SessionInvalid` on every row that is not `Public`, since the matrix has no principal to hold such an admission to. The matrix fails the test, naming the row and the credential:
 
 - where `expect` gives a code and the answer is not that code at the catalog's status, whether the guard refused it in `Admit` or in its `PersonGuard`'s `Person`, as a step-up is. An answer the binder or the row gives after the guard admitted it fails. So does a 401 with no challenge, or one `Person` returns, since only `Admit` answers a 401 ([Answers and errors](binder.md#answers-and-errors));
-- where `expect` admits `None` or `KeyInvalid` on a row that is not `Public`;
+- where `expect` admits `None`, `KeyInvalid` or `SessionInvalid` on a row that is not `Public`;
 - where `expect` gives a code only the binder answers, one `New` refuses a guard declaring ([The order on every row](binder.md#the-order-on-every-row), step 2), such as `internal_not_run`, `bad_body` or `account_mismatch`, the binder's `Account-Expect` check after admission;
 - where `expect` admits the credential and the guard does not admit it as the credential's principal (anonymous on a `Public` row, else a session or a key holding exactly its scopes, with a `Shape` that names the admitted principal's own kind), or the binder then refuses that principal with `internal_not_run` or `account_mismatch`, or the guard's `Person` refuses it. A refusal of the bodiless request itself passes.
 
 The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal. A table `New` refuses, or a nil `expect`, fails at once.
+
+## AccessEnded
+
+`AccessMatrix` binds every row to a stub. `httpwiretest.AccessEnded(t, api, cases, end)` takes the API that your app builds, with your own handlers and store, and proves that a sign-in that ended opens nothing. Each case is a request that its sign-in may make, and `end` ends the sign-in:
+
+```go
+httpwiretest.AccessEnded(t, api, cases, func() { sessions.Revoke(session) })
+```
+
+Call it once for each way a sign-in ends in your app: a session that is signed out, one that expires, and a key that is revoked. It serves every case, calls `end`, and asks again for all that an app could answer without looking the sign-in up:
+
+- the same request, which reads the kept answer on a `Keyed` row and downloads once more on a `Raw` one;
+- the next page of a `List` row, by the cursor that the first page gave;
+- the 304 of a `Conditional` row, by the `ETag` that the first answer gave.
+
+It fails the test where one of these is not refused with a code of `Guard.Codes`, and where a handler ran. That finds a guard that remembers whom it admitted. A case of a `List` row needs a next page, so give it a small `limit`. On a row that an adapter admits itself, any answer from 400 to 499 passes.
+
+## AccessDocument
+
+A program chooses its credential by your API's document. `httpwiretest.AccessDocument(t, api, creds)` proves that the document states what the guard asks for. `creds` are the credentials of `AccessMatrix`, best one of each kind, and keys that lack a scope your rows name. For each row and credential it compares the guard's decision with `x-access` and `security` in the document that `WithSchema` gave the API. It fails the test, naming the row and the credential:
+
+- where the document lets a credential in that the guard refuses, or the other way round;
+- where the guard admits by a scheme that the row's `security` does not name;
+- where the document states no `x-access` for a row, so it was not generated from this table.
+
+It asks your guard alone, so no handler of your app runs. `AccessMatrix`, `AccessEnded` and the `Refused` cases of `Contract` prove what the API answers. The rows of an adapter that admits them itself are left out.
 
 ## Sentinels
 
