@@ -168,7 +168,7 @@ func (c *Calls) places() ([]string, error) {
 // folder of the place.
 func (c *Calls) device(name FolderName) (uint64, error) {
 	n := string(name)
-	if c.c.Place == "" || n != filepath.Base(n) || n == ".." || n == "/" {
+	if c.c.Place == "" || n != filepath.Base(n) || n == "/" || n != "." && n[0] == '.' { // a hidden one is in no list
 		return 0, errNoFolder
 	}
 	return soon(&c.hung, lookTime, func() (uint64, error) {

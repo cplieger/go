@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -111,6 +112,7 @@ type Calls struct {
 	acting   sync.Mutex // see alone
 	hour     atomic.Int64
 	hung     atomic.Int32 // looks at the folder that nobody has answered
+	looking  atomic.Int32 // the same for Found
 }
 
 const (
@@ -171,32 +173,36 @@ func (c *Calls) Changed() {
 }
 
 // Found reports whether there is a backup of another store to begin with: in the folder
-// for the backups, or in one that is mounted at the place and not chosen yet. A folder
-// that does not answer counts as one. An app that asks for no code at home while it is
-// empty asks for one then. The backups of the store that is open do not count, since a
-// new app makes one at once.
+// for the backups, in the app's own one, or in one that is mounted at the place and not
+// chosen yet. When a folder does not answer nobody can tell, and that counts as one. An
+// app that asks for no code at home while it is empty asks for one then. The backups of
+// the store that is open do not count, since a new app makes one at once.
 func (c *Calls) Found(ctx context.Context) bool {
+	is, err := soon(&c.looking, lookTime, func() (bool, error) { return c.found(ctx), nil })
+	return is || err != nil
+}
+
+func (c *Calls) found(ctx context.Context) bool {
 	ours := c.identities()
-	other := func(f backup.Folder) bool {
-		return slices.ContainsFunc(f.Backups, func(b backup.Backup) bool { return b.File != "" && b.Store != ours[b.File] })
+	other := func(f backup.Folder, err error) bool {
+		if err != nil { // what is not there, and what the app may not read, holds nothing for it
+			return !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission)
+		}
+		return slices.ContainsFunc(f.Backups, func(b backup.Backup) bool {
+			return b.File != "" && (b.Store == "" || b.Store != ours[b.File])
+		})
 	}
-	if f, err := c.list(ctx); err != nil || other(f) {
+	f, err := c.c.Backups.List(ctx)
+	if errors.Is(err, backup.ErrFolderGone) || other(f, err) || other(c.c.Backups.From(c.c.Dir).List(ctx)) {
 		return true
 	}
 	if c.c.Place == "" {
 		return false
 	}
 	names, err := c.places()
-	for _, n := range names {
-		// One that the app may not read holds nothing for it.
-		f, e := soon(&c.hung, readTime, func() (backup.Folder, error) {
-			return c.c.Backups.From(filepath.Join(c.c.Place, n)).List(ctx)
-		})
-		if errors.Is(e, errSlow) || e == nil && other(f) {
-			return true
-		}
-	}
-	return errors.Is(err, errSlow)
+	return err != nil || slices.ContainsFunc(names, func(n string) bool {
+		return other(c.c.Backups.From(filepath.Join(c.c.Place, n)).List(ctx))
+	})
 }
 
 // Adapter answers the calls, for the Adapters of a table.

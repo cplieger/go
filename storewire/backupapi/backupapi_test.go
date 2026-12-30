@@ -91,7 +91,7 @@ var (
 func newApp(t *testing.T, edit ...func(*backupapi.Config)) *app {
 	t.Helper()
 	a := &app{root: t.TempDir(), version: "2.4.0", lacks: "nothing"}
-	for _, d := range []string{"own", "place/nas", "place/.hidden"} {
+	for _, d := range []string{"backups", "place/nas", "place/.hidden"} {
 		if err := os.MkdirAll(filepath.Join(a.root, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		{Name: "people", Parts: []sqlitestore.Part{table("people")}},
 	}}
 	a.b, err = backup.New(backup.Config{
-		Store: store, App: "test", Dir: filepath.Join(a.root, "own"), Logger: slog.New(slog.NewTextHandler(&a.log, nil)),
+		Store: store, App: "test", Dir: filepath.Join(a.root, "backups"), Logger: slog.New(slog.NewTextHandler(&a.log, nil)),
 		Open: func() *sqlitestore.Set { return a.set },
 		Before: func(context.Context) error {
 			if a.before == nil {
@@ -138,7 +138,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	}
 	config := backupapi.Config{
 		Backups: a.b, Store: store, Open: func() *sqlitestore.Set { return a.set }, Section: section, SettingsFile: "app",
-		Dir: filepath.Join(a.root, "own"), Place: filepath.Join(a.root, "place"), Changes: "backups", Read: mayRead, Make: mayMake, Restore: admin, Setup: setup,
+		Place: filepath.Join(a.root, "place"), Changes: "backups", Read: mayRead, Make: mayMake, Restore: admin, Setup: setup,
 		Who: func(ctx context.Context) string {
 			if httpwire.PrincipalOf(ctx).Credential() == "setup" {
 				return ""
@@ -590,7 +590,7 @@ func TestWhatCannotComeBack(t *testing.T) {
 		t.Error("nobody else can change a backup here, and the list says so")
 	}
 	// Somebody else could have changed it: the list says it, and nobody has to agree.
-	own := filepath.Join(a.root, "own")
+	own := filepath.Join(a.root, "backups")
 	if err := errors.Join(os.Chmod(own, 0o755), os.Chmod(filepath.Join(own, files[0].Name), 0o666)); err != nil { //nolint:gosec // that is the case
 		t.Fatal(err)
 	}
@@ -603,7 +603,7 @@ func TestWhatCannotComeBack(t *testing.T) {
 	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`))
 	a.again(t)
 
-	if err := os.WriteFile(filepath.Join(a.root, "own", files[0].Name), []byte("SQLite format 3\x00 and nothing more"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(a.root, "backups", files[0].Name), []byte("SQLite format 3\x00 and nothing more"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var refused backupapi.Run
@@ -632,9 +632,9 @@ func TestARunHoldsItsOwnFiles(t *testing.T) {
 	both.Go(func() { _, _ = two.b.Run(context.Background(), backup.Nightly, "") })
 	both.Wait()
 	put := func(from *app, f backupapi.File) {
-		b, err := os.ReadFile(filepath.Join(from.root, "own", f.Name))
+		b, err := os.ReadFile(filepath.Join(from.root, "backups", f.Name))
 		if err == nil {
-			err = os.WriteFile(filepath.Join(one.root, "own", "copy-"+filepath.Base(from.root)+f.Name), b, 0o600)
+			err = os.WriteFile(filepath.Join(one.root, "backups", "copy-"+filepath.Base(from.root)+f.Name), b, 0o600)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -709,7 +709,7 @@ func TestTheSettings(t *testing.T) {
 	a.made(t)
 	time.Sleep(1100 * time.Millisecond) // the name of a file has its second
 	a.made(t)
-	if left := a.files(t, "own"); left != 2 {
+	if left := a.files(t, "backups"); left != 2 {
 		t.Errorf("%d files are there, want the two of the newest run", left)
 	}
 	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
@@ -752,7 +752,7 @@ func TestTheFolder(t *testing.T) {
 	if want := []backupapi.Folder{{Folder: ".", SameDisk: true}, {Folder: "nas", SameDisk: true}}; !slices.Equal(f.Folders, want) || f.Gone || a.chosen(t) != "" {
 		t.Errorf("the folders: %+v, want %+v and the app's own", f, want)
 	}
-	for _, folder := range []string{"gone", "..", "../own", "/", "nas/../nas", ".hidden/../../own"} {
+	for _, folder := range []string{"gone", "..", "../backups", "/", "nas/../nas", ".hidden/../../backups", ".hidden"} {
 		if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"`+folder+`"}`); got.code != backupapi.CodeFolderGone {
 			t.Errorf("the folder %q: %d %s", folder, got.status, got.body)
 		}
@@ -765,7 +765,7 @@ func TestTheFolder(t *testing.T) {
 	}
 	move("nas")
 	a.made(t)
-	if own, nas := a.files(t, "own"), a.files(t, "place/nas"); own != 0 || nas != 2 {
+	if own, nas := a.files(t, "backups"), a.files(t, "place/nas"); own != 0 || nas != 2 {
 		t.Errorf("%d files in the app's own folder and %d in the chosen one", own, nas)
 	}
 
@@ -819,6 +819,49 @@ func TestAFolderThatIsClosed(t *testing.T) {
 }
 
 // A share that never answers holds nobody after the first one.
+// A new app finds a backup of another store wherever a person could bring one back
+// from, and none of its own.
+func TestABackupToBeginWith(t *testing.T) {
+	old := newApp(t)
+	old.made(t)
+	from := filepath.Join(old.root, "backups", old.runs(t)[0].Files[0].Name)
+	for name, tc := range map[string]struct {
+		in    string // where the backup of the other store lies
+		moved bool   // whether the app sends its own to a share
+		want  bool
+	}{
+		"none but its own":                    {want: false},
+		"none but its own, on a share":        {moved: true, want: false},
+		"in its own folder":                   {in: "backups", want: true},
+		"in its own folder beside a share":    {in: "backups", moved: true, want: true},
+		"on a share that nobody has chosen":   {in: "place/nas", want: true},
+		"in the place itself":                 {in: "place", want: true},
+		"in a hidden one that nobody can use": {in: "place/.hidden", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t)
+			if tc.moved {
+				if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`); got.status != http.StatusNoContent {
+					t.Fatalf("the share: %d %s", got.status, got.body)
+				}
+			}
+			a.made(t)
+			if tc.in != "" {
+				b, err := os.ReadFile(from)
+				if err == nil {
+					err = os.WriteFile(filepath.Join(a.root, tc.in, filepath.Base(from)), b, 0o600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := a.calls.Found(t.Context()); got != tc.want {
+				t.Errorf("found: %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A share that answers after the call has given up is not chosen any more: the store
 // remembers a folder only while the context lives.
 func TestAFolderIsNotChosenTooLate(t *testing.T) {
@@ -928,7 +971,7 @@ func TestTheSetupTakesABackup(t *testing.T) {
 	old.made(t)
 	files := old.runs(t)[0].Files
 	for _, f := range files {
-		b, err := os.ReadFile(filepath.Join(old.root, "own", f.Name))
+		b, err := os.ReadFile(filepath.Join(old.root, "backups", f.Name))
 		if err == nil {
 			err = os.WriteFile(filepath.Join(a.root, "place/nas", f.Name), b, 0o600)
 		}

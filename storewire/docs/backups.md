@@ -38,8 +38,7 @@ Then the start, each time in this order:
 _ = backups.CarryOut(ctx)                             // what a person wants back; the state says how it went
 store, err := sqlitestore.Open(ctx, config)
 if errors.Is(err, sqlitestore.ErrMissing) {
-	found, e := backups.List(ctx)
-	if e != nil || len(found.Backups) > 0 {
+	if calls.Found(ctx) {
 		return errors.New("the data is gone and backups are there: use the command store restore") // or see "At the first start"
 	}
 	store, err = sqlitestore.Create(ctx, config)      // a new app
@@ -49,7 +48,7 @@ err = calls.Apply(ctx)                                // takes the saved setting
 go backups.Nights(ctx, calls.Hour)
 ```
 
-An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So look into the list before `Create`.
+An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So ask `calls.Found` before `Create`.
 
 List `calls.Adapter()` in the `Adapters` of your table and mount its rows. Put `calls.Row()` among the rows of your settings and `calls.Apply` into the `Landed` of that set, so that a saved setting takes effect at once:
 
@@ -134,18 +133,18 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 - **Only the setup has this scheme.** `New` refuses one that `Read`, `Make` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
 - **Your guard refuses this scheme as soon as the app has an owner.**
 
-1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, look into `backups.List` at every start, and let the setup say first that backups are there. An error of `List` means that the folder does not answer, and not that there are none.
+1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
 4. The app starts again with the data of the backup. If your setup keeps its code in the store, the old one is gone and the command prints a new one. Say so before the person presses the button.
 5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
 6. If that `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
-An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It looks into the folder for the backups and into each one that is mounted below `Place`, also when nobody has chosen it yet. It says yes too while the folder does not answer, and leaves out the backups of the app's own new store, whose first one is made at once.
+An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It looks into the folder for the backups, into the app's own one, and into each one that is mounted below `Place`, also when nobody has chosen it yet. It says yes too when one of them does not answer within five seconds, and leaves out the backups of the app's own new store, whose first one is made at once.
 
 ## The folder
 
-A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`, which is `backups` beside the live folder of the store when you leave it out. When the list has no folder of a person's own, let the page say in one line how to mount one: `-v /mnt/nas/backups:/backups/nas`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, `others_can_change` and `others_can_read` beside the list say that somebody else than the app can do that with one of the backups, or that this cannot be told. Show them as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
+A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place`, but for hidden ones, and the place itself, as `.`. An empty name is the app's own folder, `Dir`, which is `backups` beside the live folder of the store when you leave it out. When the list has no folder of a person's own, let the page say in one line how to mount one: `-v /mnt/nas/backups:/backups/nas`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, `others_can_change` and `others_can_read` beside the list say that somebody else than the app can do that with one of the backups, or that this cannot be told. Show them as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
 
 The folder is not among the settings, because the store remembers it itself, beside `Dir`. So your app still knows its share after it has lost its data. A folder that the app cannot write into is refused with `backup_folder_closed`, and the backups go on where they were.
 
