@@ -21,6 +21,7 @@ const routeMain = `import { ENDPOINTS, filesGetEndpoint, notesListEndpoint, note
 const args: Record<string, unknown> = {
   "notes.get": { id: "n1" }, "notes.save": { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, "notes.delete": { id: "n1" },
   "notes.list": { limit: 2 }, "covers.get": { id: "c1" }, "files.get": { name: "a.txt" },
+  "lists.live": { kind: ["notes"] }, "lists.now": { kind: ["notes"] },
   "jobs.start": { body: { kind: "x" } }, "jobs.import": { body: { kind: "x" } }, "notes.import": { body: { text: "t" } },
   "users.register": { body: { name: "n" } }, "session.sign_in": { body: { name: "n" } },
 };

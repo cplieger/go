@@ -53,7 +53,7 @@ const released = `{
     },
     "/api/live": {
       "get": {
-        "operationId": "live.stream", "summary": "Words", "tags": ["live"], "x-access": {"class": "public"}, "security": [], "x-feed": {"version": 2, "kinds": {"jobs": "store"}, "logged": ["store"]},
+        "operationId": "live.stream", "summary": "Words", "tags": ["live"], "x-access": {"class": "public"}, "security": [],
         "responses": {"200": {"description": "OK", "content": {"text/event-stream": {"schema": {"type": "string"}, "x-events": {"job": {"$ref": "#/components/schemas/Job"}}}}}}
       }
     }
@@ -241,9 +241,9 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		"a text is marked as a secret": {change{func(t *testing.T, d object) {
 			field(t, d, "Start", "name")["format"], field(t, d, "Start", "name")["writeOnly"] = "password", true
 		}, ""}, none, false},
-		"a smaller body":                 {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 1024 }, inPost + "the limit x-max-body-bytes of the request's body is now 1024, before 65536"}, first, false},
-		"a larger body":                  {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 99999 }, inPost + "the limit x-max-body-bytes of the request's body is now 99999, before 65536"}, second, false},
-		"the live updates forget a kind": {change{func(t *testing.T, d object) { delete(get(t, d), "x-changes") }, inGet + `the live updates no longer tell of its kind "jobs"`}, first, false},
+		"a smaller body":                {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 1024 }, inPost + "the limit x-max-body-bytes of the request's body is now 1024, before 65536"}, first, false},
+		"a larger body":                 {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 99999 }, inPost + "the limit x-max-body-bytes of the request's body is now 99999, before 65536"}, second, false},
+		"a read names a list no longer": {change{func(t *testing.T, d object) { delete(get(t, d), "x-changes") }, inGet + `it no longer names the list "jobs", so an open page misses its changes`}, first, false},
 
 		"a search term is gone":      {change{func(t *testing.T, d object) { get(t, d)["parameters"] = []any{at(t, get(t, d), "parameters", 0)} }, inGet + "the query state is gone"}, first, false},
 		"a search term is new":       {change{func(t *testing.T, d object) { get(t, d)["parameters"] = []any{at(t, get(t, d), "parameters", 0)} }, inGet + "the query state is new"}, second, true},
@@ -362,11 +362,7 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 			at(t, post(t, d), "x-reasons", "job_refused")["listed"] = []any{"busy", "late"}
 		}, inPost + "the reasons of the refusal job_refused now hold late"}, first, false},
 
-		"a kind comes from another source": {change{func(t *testing.T, d object) { at(t, stream(t, d), "x-feed", "kinds")["jobs"] = "live" }, inStream + `the kind "jobs" of the change feed comes from live, before from store`}, first, false},
-		"a kind is new":                    {change{func(t *testing.T, d object) { at(t, stream(t, d), "x-feed", "kinds")["runs"] = "store" }, inStream + `the change feed has the kind "runs"`}, second, false},
-		"a source keeps no log":            {change{func(t *testing.T, d object) { at(t, stream(t, d), "x-feed")["logged"] = []any{} }, inStream + `the source "store" of the change feed no longer keeps a log`}, first, false},
-		"the feed has another format":      {change{func(t *testing.T, d object) { at(t, stream(t, d), "x-feed")["version"] = 3 }, inStream + "the change feed changed its version"}, first, false},
-		"an answer loses its body":         {change{func(t *testing.T, d object) { delete(at(t, get(t, d), "responses", "200"), "content") }, inGet + "the answer no longer has a body"}, first, false},
+		"an answer loses its body": {change{func(t *testing.T, d object) { delete(at(t, get(t, d), "responses", "200"), "content") }, inGet + "the answer no longer has a body"}, first, false},
 		"one of two media types goes": {change{func(t *testing.T, d object) {
 			at(t, get(t, d), "responses", "200", "content")["text/csv"] = object{}
 		}, inGet + "the answer is no longer text/csv"}, second, true},

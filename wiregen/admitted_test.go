@@ -39,7 +39,7 @@ func doorRegistry(t *testing.T, d *httpwire.Table) *testRegistry {
 // onlyTheDoor is the fixture table with adapter door's row alone.
 func onlyTheDoor(tbl *httpwire.Table) {
 	withDoor(tbl)
-	tbl.Endpoints, tbl.Areas, tbl.Sources, tbl.Kinds = nil, nil, nil, nil
+	tbl.Endpoints, tbl.Areas, tbl.Lists = nil, nil, httpwire.Access{}
 	tbl.Schemes = slices.DeleteFunc(tbl.Schemes, func(s httpwire.Scheme) bool { return s.Name != table.SchemeSession })
 }
 
