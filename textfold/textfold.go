@@ -10,10 +10,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// typedAs are the letters that Unicode does not take apart, as people type them who have
-// no key for them.
+// typedAs are the characters that Unicode does not take apart, as people type them who
+// have no key for them.
 var typedAs = map[rune]string{
-	'ß': "ss", 'æ': "ae", 'œ': "oe", 'þ': "th", 'ø': "o", 'ł': "l", 'đ': "d", 'ð': "d", 'ħ': "h", 'ŧ': "t",
+	'×': "x", 'ß': "ss", 'æ': "ae", 'œ': "oe", 'þ': "th", 'ø': "o", 'ł': "l", 'đ': "d", 'ð': "d", 'ħ': "h", 'ŧ': "t",
 }
 
 // Fold is s as a search compares it. Two texts that differ only in the following have
@@ -25,7 +25,7 @@ var typedAs = map[rune]string{
 //     Russian "ё" is "е", as people type it.
 //   - A Latin letter that few keyboards have and the ones it is typed as: "ß" is "ss",
 //     "æ" is "ae", "œ" is "oe", "þ" is "th", "ø" is "o", "ł" is "l", "đ" and "ð" are "d",
-//     "ħ" is "h" and "ŧ" is "t".
+//     "ħ" is "h" and "ŧ" is "t". So is the sign in "SPY×FAMILY" an "x".
 //   - Wide, narrow, joined and raised forms of a character, such as "Ｆ" and "ﬁ".
 //   - An apostrophe, which nobody types in a search: "oceans" finds "Ocean's Eleven".
 //
@@ -52,8 +52,9 @@ func Fold(s string) string {
 			}
 		default:
 			base = unicode.ToLower(unicode.ToUpper(r)) // by way of the capital, which "ς" and "σ" share
-			plain = unicode.In(base, unicode.Latin, unicode.Greek)
-			if typed := typedAs[base]; typed != "" {
+			typed := typedAs[base]
+			plain = typed != "" || unicode.In(base, unicode.Latin, unicode.Greek)
+			if typed != "" {
 				b.WriteString(typed)
 			} else {
 				b.WriteRune(base)

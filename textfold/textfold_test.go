@@ -26,6 +26,8 @@ func TestFold(t *testing.T) {
 		"İstanbul DIŞ dış":                "istanbul dis dis",
 		"ὈΔΥΣΣΕΎΣ Ὀδυσσεύς":               "οδυσσευσ οδυσσευσ",
 		"ᾳ ΐ":                             "α ι",
+		"SPY×FAMILY ×\u0308":              "spyxfamily x",
+		"Kış Uykusu":                      "kis uykusu",
 		"Æon Flux":                        "aeon flux",
 		"Le Cœur des hommes":              "le coeur des hommes",
 		"Wołyń":                           "wolyn",
@@ -89,7 +91,7 @@ func TestFoldGivesAPlainTextBack(t *testing.T) {
 // FuzzFold holds that a fold is its own, and that neither case nor the way an accent is
 // written changes it.
 func FuzzFold(f *testing.F) {
-	for _, s := range []string{"Pokémon", "Straße", "ὈΔΥΣΣΕΎΣ", "ｶﾞ", "İı", "\u0345", "ŉǰ", "ﷺ", "a\xff\u0301", "\u1e9e\u0301", "'\u0301", "A'\u0651", "\xf0\u0155", "\u0f73\u0f71", "a\u302e'\u0334", "か\u302e'\u0334", "е\u0306\u0308"} {
+	for _, s := range []string{"Pokémon", "Straße", "ὈΔΥΣΣΕΎΣ", "ｶﾞ", "İı", "\u0345", "ŉǰ", "ﷺ", "a\xff\u0301", "\u1e9e\u0301", "'\u0301", "A'\u0651", "\xf0\u0155", "\u0f73\u0f71", "a\u302e'\u0334", "か\u302e'\u0334", "е\u0306\u0308", "×\u0308"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
