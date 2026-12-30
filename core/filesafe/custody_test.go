@@ -499,6 +499,50 @@ func TestCheckCustody_AcceptsAPOSIXACLThatGrantsNothing(t *testing.T) {
 	}
 }
 
+// Another user's folder is called a folder, and what is none keeps the wider word.
+func TestCheckComponent_NamesWhatTheOtherUserOwns(t *testing.T) {
+	base := t.TempDir()
+	dir, file := filepath.Join(base, "tools"), filepath.Join(base, "file")
+	mkdirExact(t, dir, 0o700)
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		// Root's own files are trusted whoever asks.
+		if err := errors.Join(os.Chown(dir, int(strangerUID), -1), os.Chown(file, int(strangerUID), -1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := int(mustStat(t, dir).Uid)
+	for path, what := range map[string]string{dir: "the directory at depth", file: "the component at depth"} {
+		ce := wantCustody(t, checkComponent(path, owner+1, false, Trust{}), CustodyOwner, path)
+		wantPrincipal(t, ce, PrincipalNamedUser, int64(owner))
+		if want := fmt.Sprintf("%s %d is owned by uid %d", what, depthOf(path), owner); !strings.Contains(ce.Error(), want) {
+			t.Errorf("refusal = %q, want %q in it", ce, want)
+		}
+	}
+}
+
+// An id over 2^31 is negative in an int of 32 bits, which is no reason to call it unknown.
+func TestCustodyError_KeepsAVeryLargeID(t *testing.T) {
+	t.Parallel()
+	const id, wrapped = 4_000_000_000, 4_000_000_000 - 1<<32
+	owner := (Trust{}).ownerErr(wrapped, 1, subjectDir, CustodyOwner)
+	writer := (Trust{}).writerErr(principal{kind: principalGroup, id: wrapped}, 1, 0o770, subjectDir, CustodyWriter)
+	for err, want := range map[error]string{
+		owner:  "the directory at depth 1 is owned by uid 4000000000 ",
+		writer: "can be modified by gid 4000000000",
+	} {
+		if ce, ok := errors.AsType[*CustodyError](err); !ok || ce.ID != id || !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal = %q, want the ID %d and %q in it", err, int64(id), want)
+		}
+	}
+	everyone := (Trust{}).writerErr(principal{kind: principalEveryone}, 1, 0o777, subjectDir, CustodyWriter)
+	if ce, ok := errors.AsType[*CustodyError](everyone); !ok || ce.ID != -1 {
+		t.Errorf("everyone = %+v, want the ID -1", ce)
+	}
+}
+
 // The two cheap structural refusals, the ones a typo hits.
 func TestCheckCustody_RefusesANonDirectoryAndAMissingPath(t *testing.T) {
 	base := t.TempDir()

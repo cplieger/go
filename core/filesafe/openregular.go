@@ -25,8 +25,7 @@ func OpenRegularInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error
 		return nil, nil, err
 	}
 
-	// O_NONBLOCK makes an open on a planted FIFO a rejection rather than a hang.
-	f, err := root.OpenFile(clean, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := root.OpenFile(clean, readFlags, 0)
 	if err != nil {
 		refusal := socketRefusal(err, clean, func() (os.FileInfo, error) { return root.Stat(clean) })
 		return nil, nil, nameOSErr(clean, "open the file", refusal)
@@ -170,10 +169,9 @@ func confirmRegularOpen(before, fi os.FileInfo, clean string) error {
 }
 
 // openNoFollow opens clean read-only, refusing a final-component symlink with
-// ErrSymlinkTarget. O_NONBLOCK turns a FIFO into a rejection rather than a
-// hang.
+// ErrSymlinkTarget.
 func openNoFollow(clean string) (*os.File, error) {
-	f, err := os.OpenFile(clean, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(clean, readFlags|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, noFollowRefusal(err, clean, func() (os.FileInfo, error) { return os.Lstat(clean) })
 	}

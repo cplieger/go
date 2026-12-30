@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
@@ -35,6 +36,45 @@ func OpenDataDir(dir string) (*os.Root, *Reach, error) {
 // for keys.
 func OpenDataDirInRoot(root *os.Root, name string) (*os.Root, *Reach, error) {
 	return heldInRoot(root, name, "open the data directory", holdDataDir)
+}
+
+// OpenRootNoFollow opens the folder at the absolute dir as a root. A link there is
+// [ErrSymlinkTarget] and anything else that is no folder [ErrNotDirectory]; links above
+// dir are followed. It makes nothing and judges neither owner nor reach, so it is for a
+// folder that somebody else provides: one of your own is [OpenDataDir]'s. The folder
+// above dir has to be readable. When dir changes during the call it looks once
+// more, and after [ErrRaced] a retry can succeed. The caller closes the root, whose Name is not dir: use dir in a
+// message.
+func OpenRootNoFollow(dir string) (*os.Root, error) {
+	clean, err := validateAbsClean(dir)
+	if err != nil {
+		return nil, err
+	}
+	parent, rel, err := openParentOf(clean)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	held, err := pinDirInRoot(parent, rel)
+	if errors.Is(err, ErrRaced) {
+		// The first look at an automount point sees the point, and the open the folder it mounts.
+		held, err = pinDirInRoot(parent, rel)
+	}
+	return held, pinnedAs(clean, err)
+}
+
+// pinnedAs gives a pin's refusal, which names the last component of clean, the whole
+// name the caller knows.
+func pinnedAs(clean string, err error) error {
+	ne, ok := err.(*NameError) //nolint:errorlint // the pin's own refusal, never one it wraps
+	if !ok {
+		return err
+	}
+	class := ne.Class
+	if nd, other := class.(*NotDirectoryError); other { //nolint:errorlint // the refusal's own class
+		class = notDirectory(clean, nd.Mode)
+	}
+	return &NameError{name: new(clean), Class: class, Detail: ne.Detail, cause: ne.cause}
 }
 
 // holdDir makes or finds rel inside root, judges it and opens it, errors naming clean.
