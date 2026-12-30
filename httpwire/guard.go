@@ -221,3 +221,18 @@ func PrincipalOf(ctx context.Context) Principal {
 	}
 	return Principal{}
 }
+
+// Detached answers a ctx for work that a call begins and that goes on after its answer,
+// such as a job. It has the values of ctx, [PrincipalOf] among them, and does not end with
+// the request. The call's row says nothing about the work: [FindingsOf] takes the fields of
+// the value it is given and every code, as outside of a request, and [Attempt] is "".
+func Detached(ctx context.Context) context.Context {
+	s := scopeOf(ctx)
+	ctx = context.WithoutCancel(ctx)
+	if s == nil {
+		return ctx
+	}
+	after := *s
+	after.detached, after.sent, after.guardSent, after.faults = true, nil, nil, nil
+	return context.WithValue(ctx, scopeKey{}, &after)
+}

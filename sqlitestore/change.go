@@ -338,6 +338,9 @@ func (s *Set) putBack(x change) error {
 // has none.
 func (s *Set) place(from string, f changed, link bool) error {
 	p := s.path(f.Name)
+	if err := remove(noteOf(p)); err != nil {
+		return err
+	}
 	if f.New {
 		return unlink(p, walOf(p), shmOf(p))
 	}
