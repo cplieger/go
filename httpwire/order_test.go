@@ -175,6 +175,14 @@ func TestClientFloorRequired(t *testing.T) {
 			t.Errorf("answer %d %s %q", rec.Code, env.Code, env.Message)
 		}
 	})
+	t.Run("only an old header where one is required", func(t *testing.T) {
+		o := newOrderCase(t)
+		o.opts["floor"] = requiredFloor()
+		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes", "Fixture-Version", "2"))
+		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || len(o.handled) != 0 {
+			t.Errorf("answer %d %s, handler ran for %v; want upgrade_required, since only Client-Version names a version", rec.Code, env.Code, o.handled)
+		}
+	})
 	for name, tc := range map[string]struct {
 		floor  httpwire.Option
 		header []string
@@ -282,7 +290,7 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("the floor comes before the cross-origin check", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = floorOption()
-		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site", "Client-Version", "1"))
+		rec := answer(o.mustBuild(t), request(http.MethodPut, "/api/settings", `{"name":"x"}`, "Cookie", "sid=s1", "Sec-Fetch-Site", "cross-site", "Client-Version", "1", "Ungated", "1"))
 		if env := envelopeOf(t, rec); env.Code != "upgrade_required" {
 			t.Errorf("answer %d %s, want upgrade_required", rec.Code, env.Code)
 		}

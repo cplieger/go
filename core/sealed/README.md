@@ -72,10 +72,10 @@ The package examples on pkg.go.dev show a first start, a rotation and its retire
 ## API
 
 - Key file: `OpenKeyFile` with `KeyFileOption`, `WithLongestTTL` and `WithLogger`, and on `KeyFile`, `Sealer`, `Create`, `LongestTTL` and `Close`.
-- Reading the key file from a second process: `OpenKeyFileReadOnly`, which takes `WithLogger` too, and on `Opener`, `Open` and `OpenAtRest`.
+- Reading the key file from a second process: `OpenKeyFileReadOnly`, which takes `WithLogger` too, and on `Opener`, `Open`, `OpenExpiring` and `OpenAtRest`.
 - Key changes: `RunRotateKey` with `RotateInput`, and `RetireKey` with `RetireInput`, `RetireReport`, `RetireRefusalError` and `HolderCount`.
 - Re-seal hooks: `ResealHook`, `ResealInput`, `ResealPending` and `PendingCount`.
-- Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
+- Sealers: `New` and `NewEphemeral`, and on `Sealer`, `Seal`, `Open`, `OpenExpiring`, which also says when the value ends, `SealAtRest`, `OpenAtRest` and `KeyIDs`, with the `Purpose` and `KeyIDs` types.
 - Derived keys: `Derive`, `MAC` and `VerifyMAC` on `Sealer`, by `Label`.
 - Sizes: `MaxPayload`, `MaxAtRestPayload`, `ExpiringLen` and `AtRestLen`.
 - Key-file errors: `Error`, with its `Class` and `File`.

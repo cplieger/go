@@ -232,13 +232,14 @@ func TestAnOwners401IsNamedOnce(t *testing.T) {
 type outcome uint8
 
 const (
-	readNoSlot     outcome = iota + 1 // no slot read, nothing ran: NoEffect and PreLookup
-	slotNoRun                         // reports the slot's or the typed stage's state, nothing ran: NoEffect only
-	notBegun                          // the handler's store could not begin, nothing committed: NoEffect only
-	rowsOwn                           // the row's handler decided it: never PreLookup
-	mayHaveRun                        // the request may have run: neither flag
-	chainUnflagged                    // a code httpserver does not flag NoEffect: neither flag
-	handlerToo                        // a chain code a handler also answers: never PreLookup
+	readNoSlot      outcome = iota + 1 // no slot read, nothing ran: NoEffect and PreLookup
+	readNoSlotActed                    // no slot read, and its path acted: PreLookup only
+	slotNoRun                          // reports the slot's or the typed stage's state, nothing ran: NoEffect only
+	notBegun                           // the handler's store could not begin, nothing committed: NoEffect only
+	rowsOwn                            // the row's handler decided it: never PreLookup
+	mayHaveRun                         // the request may have run: neither flag
+	chainUnflagged                     // a code httpserver does not flag NoEffect: neither flag
+	handlerToo                         // a chain code a handler also answers: never PreLookup
 )
 
 // statedOutcome is each code the refusal drive draws from the binder's rows,
@@ -248,6 +249,7 @@ var statedOutcome = map[errcode.Code]outcome{
 	"accounts_unavailable": readNoSlot, "store_unavailable": notBegun,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
 	"cross_origin_refused": readNoSlot, "auth_required": readNoSlot, "auth_forbidden": readNoSlot,
+	"attempts_spent":  readNoSlotActed,
 	"person_required": readNoSlot, "auth_recent_auth_required": readNoSlot,
 	"idempotency_key_unsupported": readNoSlot, "unsupported_media_type": readNoSlot, "bad_body": readNoSlot,
 	"body_too_large": readNoSlot, "if_match_required": readNoSlot, "if_match_invalid": readNoSlot,
@@ -268,6 +270,8 @@ func (o outcome) flags() (pre, noEffect, judged bool) {
 	switch o {
 	case readNoSlot:
 		return true, true, true
+	case readNoSlotActed:
+		return true, false, true
 	case slotNoRun, notBegun:
 		return false, true, true
 	case mayHaveRun:
@@ -304,19 +308,19 @@ func flagProblems(c *httpwire.Catalog, drawn map[errcode.Code]bool) []string {
 
 func TestCatalogFlagsFollowEachAnswersOutcome(t *testing.T) {
 	drawn := drawAll(t)
-	if p := flagProblems(fixtureCatalog(t), drawn); len(p) > 0 {
+	if p := flagProblems(driveCatalog(t), drawn); len(p) > 0 {
 		t.Errorf("the catalog's flags disagree with the drive: %v", p)
 	}
 	for code := range drawn {
 		if _, server := httpserver.CodeSpecs()[code]; !server && statedOutcome[code] != rowsOwn {
-			c := fixtureCatalog(t)
+			c := driveCatalog(t)
 			spec, _ := c.Lookup(code)
 			httpwire.SetFlags(c, code, !spec.NoEffect, c.PreLookup(code))
 			if len(flagProblems(c, drawn)) == 0 {
 				t.Errorf("NoEffect of %q mutated alone passes the check", code)
 			}
 		}
-		c := fixtureCatalog(t)
+		c := driveCatalog(t)
 		spec, _ := c.Lookup(code)
 		httpwire.SetFlags(c, code, spec.NoEffect, !c.PreLookup(code))
 		if len(flagProblems(c, drawn)) == 0 {

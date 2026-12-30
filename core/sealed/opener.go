@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/cplieger/go/core/filesafe"
 )
@@ -94,6 +95,11 @@ func checkLockFile(root *os.Root, path string) error {
 // Open is Sealer.Open over o's keys.
 func (o *Opener) Open(purpose Purpose, value string) (payload []byte, current bool, err error) {
 	return o.sealer().Open(purpose, value)
+}
+
+// OpenExpiring is Sealer.OpenExpiring over o's keys.
+func (o *Opener) OpenExpiring(purpose Purpose, value string) (payload []byte, end time.Time, current bool, err error) {
+	return o.sealer().OpenExpiring(purpose, value)
 }
 
 // OpenAtRest is Sealer.OpenAtRest over o's keys.

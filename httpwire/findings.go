@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"reflect"
 	"slices"
@@ -56,7 +57,7 @@ type CheckedWarning struct {
 	Code  errcode.Code `json:"code"`
 	Field string       `json:"field,omitempty"`
 	// Count is how many things the warning is about, where the rule says it.
-	Count int `json:"count,omitzero"`
+	Count int32 `json:"count,omitzero"`
 }
 
 // BindCheck binds the check of the row save, which sets Check. h finds the
@@ -307,7 +308,7 @@ func (f *Findings) Warn(code errcode.Code) { f.warn(CheckedWarning{Code: code}) 
 // that stop working. None is no warning.
 func (f *Findings) WarnCount(code errcode.Code, n int) {
 	if n > 0 {
-		f.warn(CheckedWarning{Code: code, Count: n})
+		f.warn(CheckedWarning{Code: code, Count: int32(min(n, math.MaxInt32))})
 	}
 }
 

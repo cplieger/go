@@ -1,6 +1,12 @@
 {
   "wireVersion": "3.4",
   "errorCodes": {
+    "attempts_spent": {
+      "status": 403,
+      "remediation": "Wait a day, then sign in again.",
+      "noEffect": false,
+      "preLookup": true
+    },
     "account_mismatch": {
       "status": 409,
       "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
@@ -153,7 +159,7 @@
       "public": true,
       "method": "POST",
       "path": "/api/session/change",
-      "codes": ["bad_body", "wire_mismatch"],
+      "codes": ["attempts_spent", "bad_body", "wire_mismatch"],
       "statuses": [200]
     }
   ],
@@ -6261,6 +6267,62 @@
       "hint": "AAAAAAAAAAAAAAAAAAAAAA"
     },
     {
+      "name": "a listed preLookup code without noEffect is http and may have run",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session/change",
+        "operation": "session.change",
+        "route": "POST /api/session/change",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "codes": ["attempts_spent", "bad_body", "wire_mismatch"],
+        "noEffect": ["bad_body", "wire_mismatch"],
+        "preLookup": ["attempts_spent", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "expect": ""
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session/change",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Wire-Version": "3.4",
+              "Account-Expect": "\"\""
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "attempts_spent"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "mayHaveRun": true,
+        "status": 403,
+        "code": "attempts_spent",
+        "noEffect": false,
+        "preLookup": true
+      }
+    },
+    {
       "name": "a sign-in names the new account's hint",
       "spec": {
         "method": "POST",
@@ -6279,9 +6341,9 @@
           }
         },
         "setsAccount": true,
-        "codes": ["bad_body", "wire_mismatch"],
+        "codes": ["attempts_spent", "bad_body", "wire_mismatch"],
         "noEffect": ["bad_body", "wire_mismatch"],
-        "preLookup": ["bad_body", "wire_mismatch"]
+        "preLookup": ["attempts_spent", "bad_body", "wire_mismatch"]
       },
       "opts": {
         "account": {
@@ -6486,9 +6548,9 @@
           }
         },
         "setsAccount": true,
-        "codes": ["bad_body", "wire_mismatch"],
+        "codes": ["attempts_spent", "bad_body", "wire_mismatch"],
         "noEffect": ["bad_body", "wire_mismatch"],
-        "preLookup": ["bad_body", "wire_mismatch"]
+        "preLookup": ["attempts_spent", "bad_body", "wire_mismatch"]
       },
       "opts": {
         "account": {
@@ -6546,9 +6608,9 @@
           }
         },
         "setsAccount": true,
-        "codes": ["bad_body", "wire_mismatch"],
+        "codes": ["attempts_spent", "bad_body", "wire_mismatch"],
         "noEffect": ["bad_body", "wire_mismatch"],
-        "preLookup": ["bad_body", "wire_mismatch"]
+        "preLookup": ["attempts_spent", "bad_body", "wire_mismatch"]
       },
       "opts": {
         "account": {

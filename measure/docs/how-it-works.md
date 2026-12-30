@@ -14,7 +14,7 @@ Every constructor takes a metric name, its HELP text and its unit, then options.
 | Labeled gauge | `NewLabeledGauge(name, help, unit, labels, opts...)` | `Set(v, vals...)`, `Delete(vals...)`, `Reset()` |
 | Histogram | `NewHistogram(name, help, unit, opts...)` | `Observe(v)` |
 | Labeled histogram | `NewLabeledHistogram(name, help, unit, labels, opts...)` | `Observe(v, vals...)`, `Seed(vals...)`, `Delete(vals...)`, `Reset()`, `NewTimer(vals...)` |
-| State set | `NewStateSet(name, help, labels, states, opts...)` | `Set(state, vals...)`, `Delete(vals...)` |
+| State set | `NewStateSet(name, help, labels, states, opts...)` | `Set(state, vals...)`, `Delete(vals...)`, `Reset()` |
 | Info | `NewInfo(name, help, labels, opts...)` | `Set(vals...)`, `Delete()` |
 
 Counters hold `int64` values. A counter saturates at `math.MaxInt64` instead of wrapping to a negative value, so the series stays monotonic. A negative `Add` panics.

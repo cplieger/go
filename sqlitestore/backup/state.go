@@ -89,6 +89,7 @@ func (b *Backups) refresh(ctx context.Context) error {
 	var reach *filesafe.Reach
 	if err == nil {
 		b.stand(f.Backups)
+		b.lookAgain(f.Dir)
 		reach, _ = filesafe.CheckDataDir(f.Dir) // of a folder it refuses, the next backup says more
 	}
 	b.mu.Lock()

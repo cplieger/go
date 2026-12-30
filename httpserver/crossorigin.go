@@ -157,14 +157,14 @@ func provesOrigin(r *http.Request, origins func() []string, hosts *HostPolicy) b
 }
 
 // logSocketRefusal says why a WebSocket was refused, since a page learns nothing of the
-// answer. It shows none of the headers, only what did not fit. The logger is that of the
+// answer. It shows of the headers only a Host that can be read, and what did not fit. The logger is that of the
 // host policy, whose list a WebSocket does not ask, so the advice names a list only where
 // there is one of origins.
 func logSocketRefusal(r *http.Request, hosts *HostPolicy, hasOrigins bool) {
 	reason, setting := socketRefusal(r)
 	attrs := []slog.Attr{
 		slog.String("reason", reason),
-		slog.String("host", boundLoggedPath(r.Host, maxLoggedHost)),
+		slog.String("host", loggedHost(r)),
 		slog.String("remote", r.RemoteAddr),
 	}
 	if setting {
@@ -192,6 +192,9 @@ func socketRefusal(r *http.Request) (reason string, setting bool) {
 	page, err := urlform.ParseOrigin(sent[0])
 	if err != nil || len(sent) > 1 {
 		return "the Origin cannot be read", false
+	}
+	if wireAuthority(r.Host) == "" {
+		return "the Host cannot be read", true
 	}
 	own, err := urlform.ParseOrigin(page.Scheme() + "://" + r.Host)
 	switch {

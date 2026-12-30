@@ -689,7 +689,11 @@ func TestDeriveRefusesASchemeHeaderSharedWithAnotherUse(t *testing.T) {
 			scheme("x-env")(tb)
 			row(tb, "jobs.list").Headers = reflect.TypeFor[agentHeaders]()
 		}, []string{`row "jobs.list"`, `"X-Env"`, `scheme "agent"`}},
-		"Client-Version":  {scheme("client-version"), []string{`scheme "agent"`, `Param "Client-Version" is a header httpwire or the platform owns`}},
+		"Client-Version": {scheme("client-version"), []string{`scheme "agent"`, `Param "Client-Version" is a header httpwire or the platform owns`}},
+		"Client-Version on a table with no floor": {func(tb *httpwire.Table) {
+			tb.ClientVersion = false
+			scheme("client-version")(tb)
+		}, []string{`scheme "agent"`, `Param "Client-Version" is a header httpwire or the platform owns`}},
 		"X-Request-Id":    {scheme("X-Request-Id"), []string{`scheme "agent"`, "X-Request-Id"}},
 		"Account-Expect":  {scheme("account-expect"), []string{`scheme "agent"`, "Account-Expect"}},
 		"Idempotency-Key": {scheme("Idempotency-Key"), []string{`scheme "agent"`, "Idempotency-Key"}},
@@ -1394,6 +1398,37 @@ func TestDeriveRefusesAnIncomparableSentinel(t *testing.T) {
 			_, err := httpwire.Derive(described(tb), guardCodes)
 			if err == nil || !strings.Contains(err.Error(), "Codes[2]") || !strings.Contains(err.Error(), "Sentinels") {
 				t.Errorf("Derive = %v, want Codes[2] refused as no sentinel errors.Is can match", err)
+			}
+		})
+	}
+}
+
+// claimsErr matches every error by its Is method, and == compares it.
+type claimsErr struct{}
+
+func (claimsErr) Error() string   { return "claims" }
+func (claimsErr) Is(e error) bool { return true }
+
+// A Codes entry names a sentinel by ==. One that errors.Is alone would match,
+// by the Is method of either side, is not listed.
+func TestDeriveMatchesASentinelByIdentity(t *testing.T) {
+	for name, tc := range map[string]struct {
+		listed, coded error
+		ok            bool
+	}{
+		"the sentinel itself":          {claimsErr{}, claimsErr{}, true},
+		"an error that claims it":      {errors.New("listed"), claimsErr{}, false},
+		"an error the sentinel claims": {claimsErr{}, errors.New("coded"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			o := jobOwner()
+			o.Sentinels["ErrListed"] = tc.listed
+			o.Codes = append(o.Codes, httpwire.OwnerCode{Err: tc.coded, Code: "job_missing"})
+			row(tb, "job.get").Owners = []*httpwire.Owner{o}
+			_, err := httpwire.Derive(described(tb), guardCodes)
+			if tc.ok != (err == nil) || !tc.ok && !strings.Contains(err.Error(), "Codes[2]") {
+				t.Errorf("Derive = %v, want it accepted: %v", err, tc.ok)
 			}
 		})
 	}

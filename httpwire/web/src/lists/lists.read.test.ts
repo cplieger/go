@@ -107,6 +107,40 @@ describe("a list", () => {
     expect(tasks.drawn).toEqual(["a.1", "a.2"]);
   });
 
+  it("is read less often while it keeps changing, and at once again after that", async () => {
+    const w = world("tasks");
+    const list = w.show(w.tab(), "tasks");
+    await pass(3000);
+    const reads = (): number => w.server.calls.filter((c) => c.what === "read").length;
+    const was = reads();
+    for (let i = 1; i < 600; i++) {
+      w.server.change("tasks", `a.${String(i)}`);
+      await pass(100);
+    }
+    expect(reads() - was).toBeGreaterThanOrEqual(15);
+    expect(reads() - was).toBeLessThanOrEqual(20);
+    expect(list.states.filter((s) => s.is === "behind")).toEqual([]);
+    for (const n = reads(); reads() === n; await pass(100)) {
+      w.server.change("tasks", `a.0.${String(performance.now())}`);
+    }
+    let answered = false;
+    void list.now().then(() => {
+      answered = true;
+    });
+    await pass(300);
+    expect(answered).toBe(true); // who asks does not wait for the storm
+    w.server.change("tasks", "a.600");
+    await pass(4500);
+    expect(list.drawn.at(-1)).toBe("a.600");
+
+    await pass(10_000);
+    w.server.change("tasks", "a.601");
+    await pass(400);
+    expect(list.drawn.at(-1)).toBe("a.601");
+    w.server.change("tasks", "a.602");
+    await pass(600);
+    expect(list.drawn.at(-1)).toBe("a.602");
+  });
   it("is read once for each word, also when the read brings a later version", async () => {
     const w = world("tasks");
     w.show(w.tab(), "tasks");
@@ -225,7 +259,6 @@ describe("pace", () => {
     const reads = w.server.times("read", from);
     expect(reads[0]).toBe(100); // the first after a rest does not wait
     expect(Math.min(...gaps(reads))).toBeGreaterThanOrEqual(gap);
-    expect(reads.length).toBeGreaterThanOrEqual(Math.floor(9000 / (gap + 100)));
     expect(tasks.drawn.at(-1)).toBe("a.101");
   });
 
@@ -414,6 +447,37 @@ describe("a list that may not be read", () => {
     expect(tasks.state().is).toBe("current");
   });
 
+  it.each([404, 410])(
+    "is read when it comes back, also when it began with a %i",
+    async (status) => {
+      const w = world("tasks");
+      w.server.reads.set("tasks", status);
+      const list = w.show(w.tab(), "tasks");
+      await pass(120_000, 250);
+      expect(w.server.calls.filter((c) => c.what === "read")).toHaveLength(1);
+      expect(list.state().is).toBe("refused");
+
+      w.server.reads.delete("tasks");
+      w.server.change("tasks", "a.2");
+      await pass(1000);
+      expect(list.drawn).toEqual([null, "a.2"]);
+      expect(list.state().is).toBe("current");
+    },
+  );
+  it("stays when a proxy answers for an app that is away", async () => {
+    const w = world("tasks");
+    const list = w.show(w.tab(), "tasks");
+    await pass(3000);
+    w.server.bare = true;
+    for (const status of [401, 403, 404, 410]) {
+      w.server.reads.set("tasks", status);
+      const [r] = await Promise.all([list.now(), pass(3000)]);
+      expect(r).toEqual({ ok: false, why: "failed" });
+    }
+    w.server.reads.clear();
+    await Promise.all([list.now(), pass(3000)]);
+    expect(list.drawn).toEqual(["a.1", "a.1"]);
+  });
   it("is tried again when somebody looks, also when it was never read", async () => {
     const w = world("tasks");
     w.server.reads.set("tasks", 403);

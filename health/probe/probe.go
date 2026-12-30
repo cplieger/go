@@ -8,7 +8,9 @@
 // nothing.
 //
 // The verdict lines this package writes hold no part of the probed URL and no
-// text an answering peer chose beyond a validated status code from 300 to 599.
+// text an answering peer chose beyond a validated status code from 300 to 599
+// and the header Health-Failing, in which health.CheckHandler names the failing
+// parts: at most 700 bytes of a-z, 0-9, '.', '_', ':', '-', commas and spaces.
 // A native build refuses what it cannot validate: any informational (1xx)
 // response, a status not written as three digits, and a redirect to another
 // origin. A js/wasm build using the browser's Fetch API gets only the parsed
@@ -208,8 +210,8 @@ func asciiLowerHost(host string) string {
 
 // get probes target and returns why the probe failed, empty when the final
 // response, after redirects, is 2xx. No reason holds a part of target or any
-// text the answering peer chose beyond a validated status code, since a reason
-// reaches a Docker health log.
+// text the answering peer chose beyond a validated status code and the names
+// failing lets through, since a reason reaches a Docker health log.
 func get(ctx context.Context, timeout time.Duration, target string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 	if err != nil || !probeable(req.URL) {
@@ -236,10 +238,11 @@ func get(ctx context.Context, timeout time.Duration, target string) string {
 	if code := resp.StatusCode; code > 299 {
 		// resp.Status carries the reason phrase the peer wrote, so the status
 		// is named from this process's own table.
-		if text := http.StatusText(code); text != "" {
-			return fmt.Sprintf("answered %d %s", code, text)
+		reason := strings.TrimSpace(fmt.Sprintf("answered %d %s", code, http.StatusText(code)))
+		if parts := failing(resp.Header); parts != "" {
+			reason += ": " + parts
 		}
-		return fmt.Sprintf("answered %d", code)
+		return reason
 	}
 	// A transport may hand back a ready response after the budget expired
 	// (net/http's cancellation path and js/wasm's Fetch both select it), and
@@ -248,6 +251,19 @@ func get(ctx context.Context, timeout time.Duration, target string) string {
 		return failure(ctx, ctx.Err(), timeout)
 	}
 	return ""
+}
+
+// maxFailing is more than CheckHandler writes: five names of at most 128 bytes.
+const maxFailing = 700
+
+// failing is the peer's Health-Failing header, as health.CheckHandler writes it, and
+// "" for one that is longer or holds any other sign than names, commas and spaces.
+func failing(h http.Header) string {
+	names := h.Get("Health-Failing")
+	if len(names) > maxFailing || strings.Trim(names, "abcdefghijklmnopqrstuvwxyz0123456789._:-, ") != "" {
+		return ""
+	}
+	return names
 }
 
 // probeable reports whether u names a listener this probe sends a request to:

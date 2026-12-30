@@ -21,6 +21,8 @@ export const READ_MS = 10_000;
 /** The least time from the start of one read of a list to the next: while somebody looks, and while nobody does. */
 export const GAP_MS = 250;
 export const HIDDEN_GAP_MS = 1000;
+/** The longest that time grows to while a list keeps changing, below `DOUBT_MS`: such a list is not behind. */
+export const SLOW_GAP_MS = 4000;
 
 /** The wait after failure number `n`, counted from 0: 500 ms doubling to 30 s, less up to half so that pages spread out. */
 export function backoff(n: number): number {

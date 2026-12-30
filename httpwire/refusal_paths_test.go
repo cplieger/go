@@ -94,7 +94,27 @@ func (driveGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) ht
 	return httpwire.Admitted(r.Context(), drivePrincipal(r), "session")
 }
 
-func (driveGuard) Codes(a httpwire.Access) []errcode.Code { return guardCodes(a) }
+func (driveGuard) Codes(a httpwire.Access) []errcode.Code { return driveCodes(a) }
+
+// driveCodes are the drive guard's codes: the fixture guard's, and one that it
+// answers after it counted the attempt.
+func driveCodes(a httpwire.Access) []errcode.Code {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return append(guardCodes(a), "attempts_spent")
+}
+
+func driveCatalog(t testing.TB) *httpwire.Catalog {
+	t.Helper()
+	return fixtureCatalog(t, attemptsSpent())
+}
+
+// attemptsSpent is a code that is answered before any slot is read and whose
+// answer path had an effect.
+func attemptsSpent() map[errcode.Code]httpwire.Spec {
+	return map[errcode.Code]httpwire.Spec{"attempts_spent": {Status: http.StatusForbidden, Remediation: "Wait a day, then sign in again.", PreLookup: true}}
+}
 
 func (driveGuard) Person(ctx context.Context, _ string) error {
 	if code, _ := ctx.Value(personAnswer{}).(string); code != "" {
@@ -134,6 +154,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	t.Helper()
 	f := &driveFixture{release: make(chan struct{}), version: "1.0"}
 	c := newCase(t)
+	c.tb.Catalog = driveCatalog(t)
 	if edit != nil {
 		edit(c.tb)
 	}
@@ -407,7 +428,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	if write {
 		d.send(ep.Name, "internal_not_run", header("Ungated", "1"))
 	}
-	for _, code := range guardCodes(ep.Access) {
+	for _, code := range driveCodes(ep.Access) {
 		d.send(ep.Name, code, header(hGuard, string(code)))
 	}
 	d.send(ep.Name, "internal_not_run", header(hGuard, "wire_mismatch"))

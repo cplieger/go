@@ -1,6 +1,11 @@
 package slogx
 
-import "strings"
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+)
 
 // ParseFormat maps a log-format string to a Format. It is case-insensitive,
 // trims surrounding space, and accepts "text" and "json" — the same contract
@@ -13,14 +18,42 @@ import "strings"
 // installing the handler (via Setup), then warn on ok==false afterward, so the
 // warning is emitted through the configured handler.
 func ParseFormat(raw string, def Format) (format Format, ok bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
 		return def, true
-	case "text":
-		return Text, true
-	case "json":
-		return JSON, true
-	default:
-		return def, false
 	}
+	if i := slices.Index(formats[:], raw); i >= 0 {
+		return Format(i), true
+	}
+	return def, false
+}
+
+// formats are the words of the formats.
+var formats = [...]string{Text: "text", JSON: "json"}
+
+// String returns "text" or "json", and Format(n) for any other number.
+func (f Format) String() string {
+	if f >= 0 && int(f) < len(formats) {
+		return formats[f]
+	}
+	return "Format(" + strconv.Itoa(int(f)) + ")"
+}
+
+// MarshalText returns the format's word, and refuses a number that is no format.
+func (f Format) MarshalText() ([]byte, error) {
+	if f < 0 || int(f) >= len(formats) {
+		return nil, errors.New("slogx: no format " + strconv.Itoa(int(f)))
+	}
+	return []byte(formats[f]), nil
+}
+
+// UnmarshalText reads a word as [ParseFormat] does, and refuses an empty or
+// unknown one. The error does not repeat it: a secret can stand in the wrong field.
+func (f *Format) UnmarshalText(text []byte) error {
+	format, ok := ParseFormat(string(text), -1)
+	if !ok || format < 0 {
+		return errors.New(`slogx: the log format is neither "text" nor "json"`)
+	}
+	*f = format
+	return nil
 }
