@@ -115,7 +115,11 @@ func TestSend_redirect(t *testing.T) {
 func TestSenderCheck_connectsToNothing(t *testing.T) {
 	var visits atomic.Int32
 	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
-	srv.Config.ConnState = func(net.Conn, http.ConnState) { visits.Add(1) }
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			visits.Add(1)
+		}
+	}
 	srv.Start()
 	defer srv.Close()
 	x := get(t, "home-assistant")
@@ -124,19 +128,25 @@ func TestSenderCheck_connectsToNothing(t *testing.T) {
 			t.Errorf("%s: Check = %v, want nil", address, err)
 		}
 	}
-	if n := visits.Load(); n != 0 {
-		t.Errorf("the server saw %d connections, want none", n)
+	// Connections are taken in their order, so an earlier one is counted by now.
+	resp, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if n := visits.Load(); n != 1 {
+		t.Errorf("the server saw %d connections, want only the test's own", n)
 	}
 	if err := sender().Check(t.Context(), x, set(values(x), "address", "not one"), Reach{Home: true}); codeAt(err, "values.address") != errcode.FieldMalformed {
 		t.Errorf("Check = %v, want malformed", err)
 	}
 }
 
-type names map[string]string
+type names map[string][]netip.Addr
 
 func (n names) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
 	if a, ok := n[host]; ok {
-		return []netip.Addr{netip.MustParseAddr(a)}, nil
+		return a, nil
 	}
 	return nil, &net.DNSError{Name: host, IsNotFound: true}
 }
@@ -155,11 +165,13 @@ func TestSenderCheck_whereANameLeads(t *testing.T) {
 		"a public server with https":              {"https://push.example.com/x", Reach{Home: true}, false, false},
 		"a server at home without https":          {"http://ha.example.com/x", Reach{Home: true}, false, false},
 		"home behind a public name, not an admin": {"https://ha.example.com/x", Reach{}, false, true},
+		"one address of two is public":            {"http://both.example.com/x", Reach{Home: true}, false, true},
 		"a name the proxy gets":                   {"http://push.example.com/x", Reach{Home: true}, true, false},
 		"a name the proxy does not get":           {"https://ha.example.com/x", Reach{}, true, true},
 	} {
 		s := sender()
-		s.names = names{"push.example.com": "93.184.215.14", "ha.example.com": "192.168.1.9"}
+		public, home := netip.MustParseAddr("93.184.215.14"), netip.MustParseAddr("192.168.1.9")
+		s.names = names{"push.example.com": {public}, "ha.example.com": {home}, "both.example.com": {home, public}}
 		if c.proxied {
 			s.cfg.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:1"})
 		}

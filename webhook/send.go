@@ -33,7 +33,8 @@ type Config struct {
 	// Proxy names the proxy for a request, or nil for none. It sees the scheme
 	// and the host of an address and no more. A proxy never decides which address
 	// is reached, the target is checked first, but for a name under [Reach.Home]:
-	// the proxy gets the name as it is.
+	// the proxy gets the name as it is. It has to return when the context of its
+	// request ends, or a send takes longer than [SendTimeout].
 	Proxy func(*http.Request) (*url.URL, error)
 	// RootCAs judge a server's certificate, and that of an https proxy which gets
 	// a name as it is; nil means the system's.
@@ -60,8 +61,10 @@ func NewSender(c Config) *Sender {
 
 // Check judges v as [Template.Check] does, then looks up where the address leads,
 // so that an app finds at its start what [Sender.Send] would refuse for every
-// message. It connects to nothing. A name that cannot be looked up now is no
-// fault, nor is one that [Config.Proxy] gets as it is.
+// message. Nothing reaches the server. A name that cannot be looked up now is no
+// fault, nor is one that [Config.Proxy] gets as it is, and a proxy that fails is
+// not looked at. The answer holds for the moment of the call: a name may lead
+// elsewhere later, so warn with it and do not switch a service off.
 func (s *Sender) Check(ctx context.Context, t *Template, v Values, r Reach) error {
 	u, err := t.check(v, r)
 	if err != nil {
