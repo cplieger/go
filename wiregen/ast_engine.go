@@ -1060,7 +1060,7 @@ func (e *astEngine) resolveStructFields(t types.Type, st *types.Struct, pkg *pac
 
 // resolveMember plans member m of t, whose struct is st: the field at the end
 // of m's path, then each embedded field on the path that promotes it, innermost
-// first.
+// first. With no t it leaves the spelling of the name to the caller.
 func (e *astEngine) resolveMember(t types.Type, st *types.Struct, m jsonshape.Member, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
 	type embed struct {
 		f   *types.Var
@@ -1083,7 +1083,7 @@ func (e *astEngine) resolveMember(t types.Type, st *types.Struct, m jsonshape.Me
 	f := st.Field(leaf)
 	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
 	fi.ViaEmbedPtr = m.ViaPointer
-	if why := spellingRefusal(m.Name); why != "" && e.gen.Table != nil && !foreignNames(t) {
+	if why := spellingRefusal(m.Name); why != "" && e.gen.Table != nil && t != nil && !foreignNames(t) {
 		fi.Refusals = append(fi.Refusals, why)
 	}
 	for _, em := range slices.Backward(embeds) {
