@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -87,6 +88,25 @@ func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_
 func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 	t.Helper()
 	return appIn(t, filepath.Join(t.TempDir(), "live"), sqlitestore.Create, edit...)
+}
+
+// What comes in by an Importer asks for every right that a file asks for.
+func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
+	var importer settingsapi.Importer
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.Importer = &importer
+			}
+		}
+	})
+	for right, may := range map[string]bool{"nothing": true, "settings": false, "connections": false} {
+		a.lacks = right
+		e, refused := errors.AsType[*httpwire.Error](importer.May(t.Context()))
+		if refused == may || refused && e.Code != settingsapi.CodeRightMissing {
+			t.Errorf("without the right %q: %v", right, e)
+		}
+	}
 }
 
 func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), edit ...func(*settingsapi.Set)) *app {

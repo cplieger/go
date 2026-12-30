@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire"
+	"github.com/cplieger/go/storewire/settingsapi"
 )
 
 // Config is what an app says about the calls over its backups.
@@ -42,8 +44,8 @@ type Config struct {
 	// RestartNote is the app's own sentence on what a restart cuts now, such as jobs
 	// that run, or empty. It is optional, and nobody asks for it during the setup.
 	RestartNote func(ctx context.Context) (string, error)
-	// Before runs before somebody brings a backup or an earlier state back, takes that
-	// back, deletes a backup or chooses another folder, for a line in the app's security
+	// Before runs before somebody brings a backup, its settings or an earlier state back,
+	// takes that back, deletes a backup or chooses another folder, for a line in the app's security
 	// log. An error in it stops the call, and nothing is done. It is optional, and hears
 	// nothing of the old backups that go by the settings. A restore and a way back
 	// replace a log that lies in the store, too.
@@ -71,13 +73,15 @@ type Config struct {
 	Setup httpwire.Access
 	// Store is what the app opens its store with.
 	Store sqlitestore.Config
+	// Logger hears why the settings of a backup did not come back. It is optional.
+	Logger *slog.Logger
 }
 
 // Act is what somebody is about to do. It can still be refused, because the backup is
 // damaged or there is no such earlier state, so State is the text of the caller.
 type Act struct {
 	Does Deed
-	// Run is the backup of a restore or a deletion, and State the earlier state of a
+	// Run is the backup of a restore, of its settings or of a deletion, and State the earlier state of a
 	// way back.
 	Run, State Name
 	// Folder is where the backups go after a move, empty for the app's own folder.
@@ -92,6 +96,7 @@ type Deed string
 // The deeds. A withdraw takes back what waits for the restart.
 const (
 	DeedRestore  Deed = "restore"
+	DeedSettings Deed = "settings"
 	DeedBack     Deed = "back"
 	DeedWithdraw Deed = "withdraw"
 	DeedDelete   Deed = "delete"
@@ -106,6 +111,7 @@ type Calls struct {
 	tell     map[int]func(kind string, persons ...string)
 	attempts []Attempt // the newest last
 	lastKey  time.Time // when a key made one
+	settings settingsapi.Importer
 	c        Config
 	telling  int
 	mu       sync.Mutex // attempts, lastKey, tell
@@ -287,7 +293,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Name: "attempts.get", Method: http.MethodGet, Path: "/backups/attempts/{attempt}", Access: c.c.Make,
 		Params: reflect.TypeFor[attemptRef](), Response: reflect.TypeFor[Attempt](),
 		Summary:     "Read how an attempt went",
-		Description: "Answers whether the backup is made. The app knows the last twenty attempts until it ends. After that the list of the backups says what was made.",
+		Description: "Answers whether the backup is made, or its settings are back. The app knows the last twenty attempts until it ends. After that the list of the backups says what was made, and the history of the settings what was changed.",
 		Codes:       []errcode.Code{CodeUnknown},
 	}, bound(c.attempt))
 	add(false, httpwire.Endpoint{
@@ -304,6 +310,13 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Description: "Replaces all data of the app with that of the backup. The app starts again for it. What was there before stays among the earlier states. The state of the backups says how it went, under the time that this call answers.",
 		Codes:       append([]errcode.Code{httpwire.CodeInvalidBody, CodeFolderGone}, back...),
 	}, bound(c.restore))
+	add(false, httpwire.Endpoint{
+		Name: "settings", Method: http.MethodPost, Path: "/backups/settings", Access: c.c.Restore, Status: http.StatusAccepted,
+		Request: reflect.TypeFor[SettingsOf](), Response: reflect.TypeFor[Attempt](),
+		Summary:     "Bring back the settings of a backup alone",
+		Description: "Begins to bring back the settings of a backup and answers the name of the attempt. Read that attempt until it has ended. The data of today stays, and the app goes on running. What belongs to this installation, such as its address, stays, and the values of the backup are offered. A backup has no secrets, so the attempt names those that a person has to type. It asks for the rights that bringing in a file of settings asks for.",
+		Codes:       []errcode.Code{httpwire.CodeInvalidBody, settingsapi.CodeRightMissing, CodeUnknown, CodeRunning, CodeFolderGone, CodeNotAgreed, CodeNewer, CodeDamaged, CodeOtherApp},
+	}, bound(c.bringSettings))
 	add(false, httpwire.Endpoint{
 		Name: "replaced", Method: http.MethodGet, Path: "/backups/replaced", Access: c.c.Read, Response: reflect.TypeFor[Replaced](),
 		Summary:     "Read the earlier states of the app",
@@ -452,9 +465,12 @@ func (c *Calls) alone() (end func(), err error) {
 	return c.acting.Unlock, nil
 }
 
-// free refuses while a backup is being made or a wish waits for the restart.
+// free refuses while an attempt runs, a backup is being made or a wish waits for the restart.
 func (c *Calls) free(ctx context.Context) error {
-	if c.c.Backups.State(time.Now()).Running != nil {
+	c.mu.Lock()
+	busy := c.busy()
+	c.mu.Unlock()
+	if busy || c.c.Backups.State(time.Now()).Running != nil {
 		return backup.ErrRunning
 	}
 	last, ok, err := c.c.Backups.Last(ctx)
@@ -462,6 +478,37 @@ func (c *Calls) free(ctx context.Context) error {
 		return backup.ErrAsked
 	}
 	return err
+}
+
+// busy and begin need mu.
+func (c *Calls) busy() bool {
+	n := len(c.attempts)
+	return n > 0 && c.attempts[n-1].Ended == nil
+}
+
+func (c *Calls) begin(a Attempt) error { //nolint:gocritic // it is kept
+	if c.busy() {
+		return backup.ErrRunning
+	}
+	c.attempts = append(c.attempts, a)
+	if len(c.attempts) > remembered {
+		c.attempts = slices.Delete(c.attempts, 0, 1)
+	}
+	return nil
+}
+
+// end writes down how a went, together with what also changes, and tells the pages.
+func (c *Calls) end(a Attempt, also func()) { //nolint:gocritic // it is kept
+	a.Ended = new(time.Now())
+	c.mu.Lock()
+	also()
+	for i := range c.attempts {
+		if c.attempts[i].Attempt == a.Attempt {
+			c.attempts[i] = a
+		}
+	}
+	c.mu.Unlock()
+	c.Changed()
 }
 
 func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
@@ -472,7 +519,7 @@ func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
 	a := Attempt{Began: now, Attempt: Name(rand.Text())}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if n := len(c.attempts); n > 0 && c.attempts[n-1].Ended == nil {
+	if c.busy() {
 		return Attempt{}, backup.ErrRunning
 	}
 	if httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey {
@@ -482,35 +529,25 @@ func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
 		}
 		c.lastKey = now
 	}
-	c.attempts = append(c.attempts, a)
-	if len(c.attempts) > remembered {
-		c.attempts = slices.Delete(c.attempts, 0, 1)
-	}
-	go c.run(context.WithoutCancel(ctx), a, why, c.c.Who(ctx)) // the end of the store ends it
+	_ = c.begin(a)                                         // it is not busy, see above
+	go c.run(httpwire.Detached(ctx), a, why, c.c.Who(ctx)) // the end of the store ends it
 	return a, nil
 }
 
 func (c *Calls) run(ctx context.Context, a Attempt, why backup.Reason, who string) {
 	made, err := c.c.Backups.Run(ctx, why, who)
-	now := time.Now()
-	a.Ended, a.Failed = &now, troubleOf(err)
+	a.Failed = troubleOf(err)
 	if len(made) > 0 {
 		a.Run = idOf(&made[0], made[0].Run)
 	}
 	if len(made) == len(c.c.Store.Files) {
 		a.Failed = "" // an old one that could not be removed is told by the state
 	}
-	c.mu.Lock()
-	if len(made) == 0 && why == backup.ByKey {
-		c.lastKey = time.Time{} // there is no backup of a moment ago
-	}
-	for i := range c.attempts {
-		if c.attempts[i].Attempt == a.Attempt {
-			c.attempts[i] = a
+	c.end(a, func() {
+		if len(made) == 0 && why == backup.ByKey {
+			c.lastKey = time.Time{} // there is no backup of a moment ago
 		}
-	}
-	c.mu.Unlock()
-	c.Changed()
+	})
 }
 
 func troubleOf(err error) Trouble {
@@ -594,8 +631,8 @@ func (c *Calls) restore(ctx context.Context, call httpwire.Call[httpwire.None, h
 			}
 		}
 	}
-	if slices.Contains(p.Asks, otherStore) && !slices.Contains(call.Body.Agreed, otherStore) {
-		return Asked{}, &httpwire.Error{Code: CodeNotAgreed, Reason: string(otherStore), Message: "this backup is of another server, or of a store that is gone"}
+	if e := p.agreed(call.Body.Agreed); e != nil {
+		return Asked{}, e
 	}
 	choice.Wish = string(call.Body.Wish)
 	return c.ask(ctx, choice, call.Body.Agreed, Act{Does: DeedRestore, Run: p.Run.Run})

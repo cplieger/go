@@ -138,6 +138,7 @@ An import puts the sections of the file in the place of what is there and asks f
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
 - **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing. Its error can be an `errcode.FieldErrors`, whose paths stand inside the section: answer `invalid_body` with `value.` in front of each.
+- **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. [`backupapi`](backups.md) does this for the settings of a backup.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

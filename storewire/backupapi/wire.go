@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/go/storewire/settingsapi"
 )
 
 type (
@@ -77,12 +78,14 @@ const (
 	TroubleNotKept    Trouble = "not_kept"    // backups of this kind are switched off
 	TroubleFolderGone Trouble = "folder_gone" // the chosen folder is not there
 	TroubleNoRoom     Trouble = "no_room"
-	TroubleFailed     Trouble = "failed" // the log has it
+	TroubleDamaged    Trouble = "damaged" // the backup cannot be read, or somebody has changed it
+	TroubleRefused    Trouble = "refused" // the app does not take these settings
+	TroubleFailed     Trouble = "failed"  // the log has it
 )
 
 // Values are the troubles.
 func (Trouble) Values() []string {
-	return []string{string(TroubleRunning), string(TroubleNotKept), string(TroubleFolderGone), string(TroubleNoRoom), string(TroubleFailed)}
+	return []string{string(TroubleRunning), string(TroubleNotKept), string(TroubleFolderGone), string(TroubleNoRoom), string(TroubleDamaged), string(TroubleRefused), string(TroubleFailed)}
 }
 
 // Runs are the backups, the newest first.
@@ -181,16 +184,23 @@ type Change struct {
 	Wish Wish `json:"wish,omitempty"`
 }
 
-// Attempt is a backup that somebody has asked for. The app knows the last twenty
-// until it ends.
+// Attempt is a backup that somebody has asked for, or the settings of one on their way
+// back. The app knows the last twenty until it ends.
 type Attempt struct {
 	Began time.Time `json:"began"`
-	// Ended is left out while it is being made.
+	// Ended is left out while it runs.
 	Ended   *time.Time `json:"ended,omitempty"`
 	Attempt Name       `json:"attempt"`
-	// Run is what it made. Beside Failed it lacks a file.
+	// Run is what it made, and beside Failed it lacks a file. For settings it is the backup
+	// they come from.
 	Run    Name    `json:"run,omitempty"`
 	Failed Trouble `json:"failed,omitempty"`
+	// Settings is what came back. Beside Failed they are saved, and the app does not go by
+	// them before it starts again or somebody saves a setting.
+	Settings *settingsapi.Imported `json:"settings,omitempty"`
+	// Fields are what the app does not take of the settings, by section, such as mail.port.
+	// Failed is then refused, and nothing is saved.
+	Fields []settingsapi.Fault `json:"fields,omitempty"`
 }
 
 type attemptRef struct {
@@ -209,6 +219,13 @@ type Restore struct {
 	// Agreed is what the person has agreed to.
 	Agreed []Agreement `json:"agreed,omitempty"`
 	Wish   Wish        `json:"wish,omitempty"`
+}
+
+// SettingsOf says whose settings come back.
+type SettingsOf struct {
+	Run Name `json:"run"`
+	// Agreed is what the person has agreed to.
+	Agreed []Agreement `json:"agreed,omitempty"`
 }
 
 // FileNames are files of the app, at least one.

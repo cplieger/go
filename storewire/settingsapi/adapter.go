@@ -265,11 +265,18 @@ func (s *Set) read(ctx context.Context, do func(context.Context, *sqlitestore.Tx
 }
 
 func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
+	if err := s.write(ctx, do); err != nil {
+		return err
+	}
+	return s.land(ctx)
+}
+
+func (s *Set) write(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
 	db, err := s.File()
 	if err != nil {
 		return err
 	}
-	err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	return db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if s.Saving != nil {
 			err = s.Saving(ctx, tx)
 		}
@@ -278,15 +285,19 @@ func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx
 		}
 		return err
 	})
-	if err != nil || s.Landed == nil {
-		return err
+}
+
+// land lets the app take over what is on the disk.
+func (s *Set) land(ctx context.Context) error {
+	if s.Landed == nil {
+		return nil
 	}
 	// Two at once could end with the app going by the older save.
 	s.landing.Lock()
 	defer s.landing.Unlock()
 	lctx, end := context.WithTimeout(context.WithoutCancel(ctx), landingEnds)
 	defer end()
-	if err = s.Landed(lctx); err != nil {
+	if err := s.Landed(lctx); err != nil {
 		// Not wrapped: the store's errors are answered as if nothing was saved.
 		return fmt.Errorf("settingsapi: the save is on the disk, but the app could not take it over: %v", err) //nolint:errorlint // see above
 	}

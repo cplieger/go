@@ -1,0 +1,290 @@
+package backupapi_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/storewire/backupapi"
+	"github.com/cplieger/go/storewire/settingsapi"
+)
+
+type (
+	word string
+	port int
+)
+
+func (word) Bytes() (lo, hi int) { return 0, 100 }
+
+func (port) Range() (lo, hi int64) { return 0, 65535 }
+
+type mail struct {
+	Host word `json:"host"`
+	Port port `json:"port"`
+}
+
+type mailSecrets struct {
+	Password httpwire.Secret `json:"password,omitzero"`
+}
+
+func (a *app) mail(t *testing.T) settingsapi.View[mail] {
+	t.Helper()
+	return as[settingsapi.View[mail]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/mail", ""))
+}
+
+func (a *app) saveMail(t *testing.T, body string) {
+	t.Helper()
+	if got := a.call(t, http.MethodPut, "settings/mail", body, "If-Match", `"`+a.mail(t).Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+}
+
+func (a *app) saveHour(t *testing.T, hour string) {
+	t.Helper()
+	tag := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")).Tag
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":`+hour+`,"nightly":7,"by_hand":7,"by_key":3}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+}
+
+func (a *app) settingsOf(t *testing.T, run backupapi.Name, agreed string) answer {
+	t.Helper()
+	return a.call(t, http.MethodPost, "backups/settings", `{"run":"`+string(run)+`"`+agreed+`}`)
+}
+
+// changedSince makes a backup, and then changes the settings and the data.
+func changedSince(t *testing.T) (a *app, run backupapi.Name) {
+	t.Helper()
+	a = newApp(t)
+	a.saveHour(t, "3")
+	a.saveMail(t, `{"value":{"host":"old.example.org","port":25},"secrets":{"password":"made-up one"}}`)
+	a.note1(t, "app", "notes", "one")
+	run = a.made(t).Run
+	a.saveMail(t, `{"value":{"host":"new.example.org","port":587},"secrets":{"password":"made-up two"}}`)
+	a.note1(t, "app", "notes", "two")
+	return a, run
+}
+
+func TestTheSettingsOfABackupAlone(t *testing.T) {
+	a, run := changedSince(t)
+	a.saveHour(t, "4")
+	landed := 0
+	a.landed = func() error { landed++; return nil }
+
+	v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, "")).Attempt)
+	if v.Failed != "" || v.Run != run || v.Settings == nil || len(v.Fields) != 0 {
+		t.Fatalf("the attempt: %+v", v)
+	}
+	if s := v.Settings; !slices.Equal(s.Sections, []string{"mail"}) || !slices.Equal(s.Changed["mail"], []string{"host", "port", "secrets.password"}) || !slices.Equal(s.Kept, []string{"backups"}) || !slices.Equal(s.SecretsMissing, []string{"mail.password"}) {
+		t.Errorf("what came back: %+v", s)
+	}
+	if m := a.mail(t); m.Value != (mail{Host: "old.example.org", Port: 25}) || m.Saved.By != "ada" || m.Secrets["password"] != "again" {
+		t.Errorf("the section: %+v", m)
+	}
+	if o := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")); o.Value.Hour != 4 || o.Offered == nil || o.Offered.Hour != 3 {
+		t.Errorf("what belongs to this installation: %+v", o)
+	}
+	if n := a.state(t).Counts["notes"]; n != 2 || a.restart.Load() != 0 || landed != 1 {
+		t.Errorf("%d notes, %d restarts, the app took the settings over %d times; want 2, 0 and 1", n, a.restart.Load(), landed)
+	}
+	if want := (backupapi.Act{Does: backupapi.DeedSettings, Run: run}); len(a.acts) != 1 || a.acts[0] != want {
+		t.Errorf("the app heard of %+v", a.acts)
+	}
+	a.made(t) // the turn is free again
+}
+
+func TestSettingsThatAreRefusedAtOnce(t *testing.T) {
+	a, run := changedSince(t)
+	refused := func(name string, got answer, code errcode.Code) {
+		t.Helper()
+		if got.code != code {
+			t.Errorf("%s: %d %s, want %s", name, got.status, got.body, code)
+		}
+	}
+	refused("a run nobody made", a.settingsOf(t, "20200101T000000Z-00000000", ""), backupapi.CodeUnknown)
+	a.stops = errors.New("the log is full")
+	refused("one that the app stops", a.settingsOf(t, run, ""), httpwire.CodeInternalError)
+	a.stops = nil
+	a.lacks = "settings"
+	refused("somebody who may not save settings", a.settingsOf(t, run, ""), settingsapi.CodeRightMissing)
+	a.lacks = "admin"
+	refused("somebody who may not bring a backup back", a.settingsOf(t, run, ""), "auth_forbidden")
+	a.lacks = "nothing"
+
+	var begun answer
+	a.during = func() { begun = a.call(t, http.MethodPost, "backups/make", "") }
+	refused("one beside a backup that has just begun", a.settingsOf(t, run, ""), backupapi.CodeRunning)
+	a.during = nil
+	a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, begun).Attempt)
+
+	other := newApp(t)
+	carry := func(run backupapi.Name) {
+		t.Helper()
+		runs := a.runs(t)
+		for _, f := range runs[slices.IndexFunc(runs, func(r backupapi.Run) bool { return r.Run == run })].Files {
+			b, err := os.ReadFile(filepath.Join(a.root, "backups", f.Name))
+			if err == nil {
+				err = os.WriteFile(filepath.Join(other.root, "backups", f.Name), b, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	carry(run)
+	got := other.settingsOf(t, run, "")
+	if refused("another server's", got, backupapi.CodeNotAgreed); got.reason != "other_store" {
+		t.Errorf("its reason is %q", got.reason)
+	}
+	v := other.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, other.settingsOf(t, run, `,"agreed":["other_store"]`)).Attempt)
+	if v.Failed != "" || other.mail(t).Value.Host != "old.example.org" {
+		t.Errorf("another server's that a person has agreed to: %+v, %+v", v, other.mail(t))
+	}
+
+	a.later = true
+	a.again(t)
+	newer := a.made(t).Run
+	carry(newer)
+	refused("one of a newer version", other.settingsOf(t, newer, `,"agreed":["other_store"]`), backupapi.CodeNewer)
+
+	for _, f := range a.runs(t)[0].Files {
+		if f.File == "app" {
+			if err := os.WriteFile(filepath.Join(a.root, "backups", f.Name), []byte("SQLite format 3\x00 and nothing more"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, r := range a.runs(t) {
+		if r.Refused != "" {
+			refused("a damaged one", a.settingsOf(t, r.Run, ""), backupapi.CodeDamaged)
+		} else if slices.Contains(r.Missing, "app") {
+			got := a.settingsOf(t, r.Run, "")
+			if got.code != httpwire.CodeInvalidBody || !slices.Equal(got.fields, []string{"run unknown"}) {
+				t.Errorf("one without the file of the settings: %d %s", got.status, got.body)
+			}
+		}
+	}
+	if m := a.mail(t); m.Value.Host != "new.example.org" {
+		t.Errorf("after all this: %+v", m)
+	}
+}
+
+func TestSettingsThatDoNotComeBack(t *testing.T) {
+	a, run := changedSince(t)
+	fails := func(name string, failed backupapi.Trouble, fields []string, saved bool) {
+		t.Helper()
+		v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, "")).Attempt)
+		var named []string
+		for _, f := range v.Fields {
+			named = append(named, f.Path+" "+string(f.Code))
+		}
+		if v.Failed != failed || !slices.Equal(named, fields) || (v.Settings != nil) != saved {
+			t.Errorf("%s: %+v, %+v", name, v, v.Settings)
+		}
+		if m := a.mail(t).Value; (m.Host == "old.example.org") != saved {
+			t.Errorf("%s: the section is %+v", name, m)
+		}
+	}
+	a.rule = func(f *settingsapi.Findings, m mail) error {
+		if m.Port == 25 {
+			f.RefuseRange("port", errcode.Range{Min: new(int64(26)), Max: new(int64(65535)), Of: errcode.RangeValue})
+		}
+		return nil
+	}
+	fails("a value this version does not take", backupapi.TroubleRefused, []string{"mail.port range"}, false)
+	a.rule = func(*settingsapi.Findings, mail) error { return &httpwire.Error{Code: httpwire.CodeInvalidBody} }
+	fails("a refusal of no field", backupapi.TroubleRefused, nil, false)
+	a.rule = func(*settingsapi.Findings, mail) error {
+		return &httpwire.Error{Code: httpwire.CodeInvalidBody, Fields: []errcode.Field{{Path: "value.host", Code: errcode.FieldUnknown}}}
+	}
+	fails("a refusal that the rule has written itself", backupapi.TroubleRefused, []string{"mail.host unknown"}, false)
+	a.rule = func(*settingsapi.Findings, mail) error { return errors.New("sonarr does not answer") }
+	fails("a rule that fails", backupapi.TroubleFailed, nil, false)
+	a.rule = func(*settingsapi.Findings, mail) error { panic("a mistake") }
+	fails("a rule that panics", backupapi.TroubleFailed, nil, false)
+	a.rule = func(*settingsapi.Findings, mail) error { return sqlitestore.ErrDamaged } // of today's file
+	fails("a rule that cannot read", backupapi.TroubleFailed, nil, false)
+	a.rule = nil
+	if !strings.Contains(a.log.String(), "sonarr does not answer") || !strings.Contains(a.log.String(), "a mistake") {
+		t.Errorf("the log has not why: %s", a.log.String())
+	}
+
+	begun, goOn := make(chan struct{}), make(chan struct{})
+	a.rule = func(*settingsapi.Findings, mail) error { close(begun); <-goOn; return errors.New("enough") }
+	first := as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, ""))
+	<-begun
+	for name, got := range map[string]answer{
+		"the settings again": a.settingsOf(t, run, ""),
+		"a backup":           a.call(t, http.MethodPost, "backups/make", ""),
+		"a restore":          a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"}`),
+	} {
+		if got.code != backupapi.CodeRunning {
+			t.Errorf("%s beside it: %d %s", name, got.status, got.body)
+		}
+	}
+	close(goOn)
+	a.ended(t, first.Attempt)
+	a.rule = nil
+
+	a.landed = func() error { return errors.New("the mail does not start") }
+	fails("saved, and not taken over", backupapi.TroubleFailed, nil, true)
+	a.saveMail2(t)
+	a.landed = func() error { panic("a mistake") }
+	fails("saved, and a panic", backupapi.TroubleFailed, nil, true)
+}
+
+// saveMail2 is saveMail with the values of today.
+func (a *app) saveMail2(t *testing.T) {
+	t.Helper()
+	a.landed = nil
+	a.saveMail(t, `{"value":{"host":"new.example.org","port":587}}`)
+}
+
+// The list reads only what a backup says of itself. What is broken deeper inside shows when
+// it is read.
+func TestTheSettingsOfABackupThatIsBroken(t *testing.T) {
+	a, run := changedSince(t)
+	files := a.runs(t)[0].Files
+	p := filepath.Join(a.root, "backups", files[slices.IndexFunc(files, func(f backupapi.File) bool { return f.File == "app" })].Name)
+	whole, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := int(whole[16])<<8 | int(whole[17])
+	for at := page; ; at += page { // the first page of which the list says nothing
+		if at >= len(whole) {
+			t.Fatal("the list knows of every page")
+		}
+		broken := slices.Clone(whole)
+		copy(broken[at:at+page], slices.Repeat([]byte{0xff}, page))
+		if err := os.WriteFile(p, broken, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if r := a.runs(t); len(r) == 1 && r[0].Refused == "" {
+			break
+		}
+	}
+	v := a.ended(t, as[backupapi.Attempt](t, http.StatusAccepted, a.settingsOf(t, run, "")).Attempt)
+	if v.Failed != backupapi.TroubleDamaged || v.Settings != nil || a.mail(t).Value.Host != "new.example.org" {
+		t.Errorf("the attempt: %+v", v)
+	}
+}
+
+// An Importer that no set knows says so, and does not end the app.
+func TestAnImporterWithoutASet(t *testing.T) {
+	var i settingsapi.Importer
+	if err := i.May(t.Context()); err == nil {
+		t.Error("everybody may")
+	}
+	if _, err := i.Import(context.Background(), nil); err == nil {
+		t.Error("it is done")
+	}
+}

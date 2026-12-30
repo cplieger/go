@@ -1,8 +1,16 @@
 package backupapi
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
+	"errors"
+	"log/slog"
+	"slices"
+	"time"
 
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/settings"
@@ -42,12 +50,86 @@ func Section() *settings.Section[Settings] {
 }
 
 // Row is the calls of the section, for the Rows of the set that holds it. Who may
-// bring a backup back may change it, in the same way.
+// bring a backup back may change it, in the same way. By it backups.settings knows the set
+// as well.
 func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
-		Section: c.c.Section, Title: "Backups", ReadRight: c.c.Restore.Scope, SaveAccess: c.c.Restore,
+		Section: c.c.Section, Title: "Backups", ReadRight: c.c.Restore.Scope, SaveAccess: c.c.Restore, Importer: &c.settings,
 	}
 }
+
+// bringSettings begins to bring the settings of a backup back. The data of today stays, and
+// nothing starts again.
+func (c *Calls) bringSettings(ctx context.Context, call httpwire.Call[httpwire.None, httpwire.None, SettingsOf, httpwire.None]) (Attempt, error) {
+	end, err := c.alone()
+	if err != nil {
+		return Attempt{}, err
+	}
+	defer end()
+	if e := c.settings.May(ctx); e != nil {
+		return Attempt{}, e
+	}
+	if e := c.free(ctx); e != nil {
+		return Attempt{}, e
+	}
+	p, err := c.part(ctx, call.Body.Run)
+	if err != nil {
+		return Attempt{}, err
+	}
+	i := slices.IndexFunc(p.all, func(b backup.Backup) bool { return b.File == c.c.SettingsFile })
+	switch {
+	case i < 0 && p.Refused == "":
+		return Attempt{}, &httpwire.Error{
+			Code: httpwire.CodeInvalidBody, Message: "this backup has no settings",
+			Fields: []errcode.Field{{Path: "run", Code: errcode.FieldUnknown}},
+		}
+	case i < 0:
+		return Attempt{}, &httpwire.Error{Code: errcode.Code(p.Refused)}
+	case refusedOf(p.all[i].Fits) != "":
+		return Attempt{}, &httpwire.Error{Code: errcode.Code(refusedOf(p.all[i].Fits))}
+	}
+	if e := p.agreed(call.Body.Agreed); e != nil {
+		return Attempt{}, e
+	}
+	if e := c.before(ctx, Act{Does: DeedSettings, Run: p.Run.Run}); e != nil {
+		return Attempt{}, e
+	}
+	a := Attempt{Began: time.Now(), Attempt: Name(rand.Text()), Run: p.Run.Run}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.begin(a); e != nil {
+		return Attempt{}, e
+	}
+	go c.takeSettings(httpwire.Detached(ctx), a, p.all[i].Name) // the end of the store ends it
+	return a, nil
+}
+
+func (c *Calls) takeSettings(ctx context.Context, a Attempt, name string) {
+	var unread error // the same error of today's file says something else
+	in, err := c.settings.Import(ctx, func(ctx context.Context, s *settings.Settings, tables ...string) (b []byte, err error) {
+		b, err = c.c.Backups.Settings(ctx, name, s, tables...)
+		unread = err
+		return b, err
+	})
+	if in.Sections != nil {
+		a.Settings = &in
+	}
+	no, refused := errors.AsType[*settingsapi.RefusedError](err)
+	switch {
+	case refused:
+		a.Failed, a.Fields = TroubleRefused, no.Fields
+	case errors.Is(unread, sqlitestore.ErrDamaged), errors.Is(unread, sqlitestore.ErrForeign):
+		a.Failed = TroubleDamaged
+	default:
+		a.Failed = troubleOf(err)
+	}
+	if err != nil {
+		c.log().WarnContext(ctx, "backupapi: the settings of a backup did not come back as they should", "run", a.Run, "saved", a.Settings != nil, "error", err)
+	}
+	c.end(a, func() {})
+}
+
+func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 
 // Apply takes over what is saved. Call it at the app's start once the store is
 // open, and from the Landed of the settings' set. It does not look at the folder

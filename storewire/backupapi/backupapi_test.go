@@ -44,6 +44,10 @@ type app struct {
 	before  func() error
 	acts    []backupapi.Act
 	stops   error // what Before answers
+	rule    func(*settingsapi.Findings, mail) error
+	landed  func() error
+	during  func() // what happens while Before runs
+	later   bool   // the version after this one, with one more step
 	log     bytes.Buffer
 	version string
 	note    string
@@ -107,15 +111,20 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	t.Helper()
 	ctx, section := t.Context(), backupapi.Section()
 	seal := sealed.New([32]byte{1})
-	sections, err := settings.New("test", seal, section)
+	post := &settings.Section[mail]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
+	sections, err := settings.New("test", seal, section, post)
 	if err != nil {
 		t.Fatal(err)
 	}
 	table := func(name string) sqlitestore.Part {
 		return sqlitestore.Part{Name: name, Steps: []sqlitestore.Step{{SQL: "create table " + name + "(text text primary key) strict"}}}
 	}
+	notes := table("notes")
+	if a.later {
+		notes.Steps = append(notes.Steps, sqlitestore.Step{SQL: "create table tags(text text primary key) strict"})
+	}
 	store := sqlitestore.Config{Dir: filepath.Join(a.root, "live"), Version: a.version, Files: []sqlitestore.File{
-		{Name: "app", Parts: []sqlitestore.Part{sections.Part(), table("notes")}},
+		{Name: "app", Parts: []sqlitestore.Part{sections.Part(), notes}},
 		{Name: "people", Parts: []sqlitestore.Part{table("people")}},
 	}}
 	a.b, err = backup.New(backup.Config{
@@ -148,6 +157,9 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		Restart: func() { a.restart.Add(1) },
 		Before: func(_ context.Context, act backupapi.Act) error {
 			a.acts = append(a.acts, act)
+			if a.during != nil {
+				a.during()
+			}
 			return a.stops
 		},
 		RestartNote: func(ctx context.Context) (string, error) {
@@ -156,6 +168,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 			}
 			return a.note, nil
 		},
+		Logger: slog.New(slog.NewTextHandler(&a.log, nil)),
 		Counts: map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}, "people": {File: "people", Table: "people"}},
 	}
 	for _, e := range edit {
@@ -171,7 +184,21 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
 		Read: mayRead, Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"},
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
-		Rows: []settingsapi.Row{a.calls.Row()}, Landed: a.calls.Apply,
+		Rows: []settingsapi.Row{a.calls.Row(), &settingsapi.Section[mail, mailSecrets]{
+			Section: post,
+			Rule: func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, now mail) error {
+				if a.rule == nil {
+					return nil
+				}
+				return a.rule(f, now)
+			},
+		}},
+		Landed: func(ctx context.Context) error {
+			if a.landed != nil {
+				return a.landed()
+			}
+			return a.calls.Apply(ctx)
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1089,7 +1116,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 			early = append(early, strings.TrimPrefix(ep.Name, "backups.setup."))
 			continue
 		}
-		danger := ep.Method != http.MethodGet && ep.Name != "backups.make" && ep.Name != "settings.import" && ep.Checks == "" || ep.Name == "backups.folders"
+		danger := ep.Method != http.MethodGet && ep.Name != "backups.make" && ep.Name != "settings.import" && ep.Name != "settings.mail.save" && ep.Checks == "" || ep.Name == "backups.folders"
 		if is := ep.Access.PersonOnly && ep.Access.RecentAuth == httpwire.RecentFullSignIn && ep.Access.Scope == "admin"; is != danger {
 			t.Errorf("%s admits %+v", ep.Name, ep.Access)
 		}
