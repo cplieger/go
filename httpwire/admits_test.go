@@ -54,7 +54,7 @@ func doorTable(t *testing.T, u httpwire.AdapterUse) *httpwire.Table {
 	tb := fixtureTable(t)
 	tb.Endpoints = []httpwire.Endpoint{*row(tb, "auth.sso"), *row(tb, "events.wait")}
 	tb.Areas = slices.DeleteFunc(tb.Areas, func(a httpwire.Area) bool { return a.Name != "auth" && a.Name != "events" })
-	tb.Sources, tb.Kinds = nil, nil
+	tb.Lists = httpwire.Access{}
 	tb.Adapters = []httpwire.AdapterUse{u}
 	return tb
 }
@@ -74,7 +74,6 @@ func newDoor(t *testing.T, u httpwire.AdapterUse, more ...httpwire.Option) (api 
 	t.Helper()
 	asked = new(int)
 	opts := fixtureOptions(t)
-	delete(opts, "feed")
 	opts["guard"] = httpwire.WithGuard(countingGuard{asked: asked})
 	all := []httpwire.Option{}
 	for _, o := range opts {
@@ -430,7 +429,7 @@ func TestDeriveHoldsAnAdmittedRowToItsAdaptersDoor(t *testing.T) {
 	}
 	t.Run("the app's own row", func(t *testing.T) {
 		tb := fixtureTable(t)
-		tb.Endpoints, tb.Schemes, tb.Sources, tb.Kinds, tb.ClientVersion = []httpwire.Endpoint{*row(tb, "auth.sso")}, nil, nil, nil, false
+		tb.Endpoints, tb.Schemes, tb.Lists, tb.ClientVersion = []httpwire.Endpoint{*row(tb, "auth.sso")}, nil, httpwire.Access{}, false
 		tb.Areas = slices.DeleteFunc(tb.Areas, func(a httpwire.Area) bool { return a.Name != "auth" })
 		if _, err := httpwire.New(tb, []httpwire.Binding{app}, httpwire.WithSchema([]byte("{}"))); err != nil {
 			t.Fatalf("New: %v", err)

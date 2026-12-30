@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -185,7 +186,9 @@ func publish(from, to string) error {
 
 // put writes from into a new file at to and syncs it. One that is there goes first:
 // when the sync of its folder has failed, no later one makes its name certain.
-func put(from io.Reader, to string) error {
+func put(from io.Reader, to string) error { return putUntil(context.Background(), from, to) }
+
+func putUntil(ctx context.Context, from io.Reader, to string) error {
 	if err := remove(to); err != nil {
 		return err
 	}
@@ -193,8 +196,15 @@ func put(from io.Reader, to string) error {
 	if err != nil {
 		return plain(err)
 	}
-	_, err = io.Copy(f, from)
-	return errors.Join(plain(err), plain(f.Sync()), plain(f.Close()))
+	for err == nil {
+		if err = ctx.Err(); err == nil {
+			_, err = io.CopyN(f, from, 16<<20) // the system copies it by itself, a piece at a time
+		}
+	}
+	if e := notEnd(err); e != nil {
+		return errors.Join(plain(e), f.Close())
+	}
+	return errors.Join(plain(f.Sync()), plain(f.Close()))
 }
 
 // readable reads a file to its end: a place the disk cannot give back shows only
@@ -210,7 +220,7 @@ func readable(p string) error {
 
 // sameBytes compares a copy with what it was made from. The system is told to
 // forget the copy first, so that the disk or the share has to give it back.
-func sameBytes(from, to string) error {
+func sameBytes(ctx context.Context, from, to string) error {
 	a, err := os.Open(from)
 	if err != nil {
 		return plain(err)
@@ -237,6 +247,9 @@ func sameBytes(from, to string) error {
 		if n < size {
 			return nil
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 }
 
@@ -249,12 +262,15 @@ func notEnd(err error) error {
 
 // copyFile copies a file no connection has open: closing a second handle would
 // drop SQLite's locks.
-func copyFile(from, to string) error {
+func copyFile(from, to string) error { return copyUntil(context.Background(), from, to) }
+
+// copyUntil is copyFile, and ends with ctx.
+func copyUntil(ctx context.Context, from, to string) error {
 	f, err := os.Open(from)
 	if err != nil {
 		return plain(err)
 	}
-	return errors.Join(put(f, to), plain(f.Close()))
+	return errors.Join(putUntil(ctx, f, to), plain(f.Close()))
 }
 
 // Each file is marked while an app has it open: application_id, in the file's

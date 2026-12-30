@@ -13,7 +13,6 @@ type Option func(*options)
 
 type options struct {
 	guard        Guard
-	feed         feedPosition
 	keyRate      KeyLimiter
 	cursorOwner  func(Principal) string
 	hold         func(*http.Request) (release func(), refusal *Error)
@@ -28,10 +27,6 @@ type options struct {
 	schemaSet    bool
 	referenceSet bool
 	sealerSet    bool
-}
-
-type feedPosition interface {
-	Position(r *http.Request, kinds []string) string
 }
 
 // WithSchema hands New the table's committed OpenAPI document, which the
@@ -113,15 +108,6 @@ type ClientFloor struct {
 // valid UTF-8, at most 4096 bytes.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
-}
-
-// WithFeed sets the change feed whose position seeds Feed-Position on every
-// 2xx of a row with Changes. New requires it for such a row.
-func WithFeed(f interface {
-	Position(r *http.Request, kinds []string) string
-},
-) Option {
-	return func(o *options) { o.feed = f }
 }
 
 // WithLogger names where the binder's lines go, Catalog.WriteError's for a

@@ -2,6 +2,7 @@ package httpwiretest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -175,6 +176,23 @@ func (g markGuard) Admit(r *http.Request, row string, a httpwire.Access, holds b
 		g.m.ran = &ranRow{row: row, shape: g.shape.Shape(p), kind: p.Kind()}
 	}
 	return adm
+}
+
+// MayRead and PersonOf are the guard's own, which New asks for on a table with
+// live lists. No request of the matrix reaches them: it names no list, so the
+// binder refuses it once the guard has admitted it.
+func (g markGuard) MayRead(ctx context.Context, p httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	if lg, ok := g.Guard.(httpwire.ListGuard); ok {
+		return lg.MayRead(ctx, p, reads)
+	}
+	return nil, errors.New("httpwiretest: the guard is no httpwire.ListGuard")
+}
+
+func (g markGuard) PersonOf(p httpwire.Principal) string {
+	if lg, ok := g.Guard.(httpwire.ListGuard); ok {
+		return lg.PersonOf(p)
+	}
+	return ""
 }
 
 type personMarkGuard struct {

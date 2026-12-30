@@ -321,6 +321,32 @@ func TestAccessMatrixServesTheCheckOfASave(t *testing.T) {
 	}
 }
 
+// The rows of the live lists are rows like any other, and none is held open.
+func TestAccessMatrixServesTheLiveLists(t *testing.T) {
+	tb := matrixTable(t)
+	i := slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "items.get" })
+	tb.Endpoints[i].Changes, tb.Lists = []string{"items"}, tb.Endpoints[i].Access
+	g := newMatrixGuard()
+	g.want["lists.live"], g.want["lists.now"] = g.want["items.get"], g.want["items.get"]
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, described(tb), listMatrixGuard{g}, matrixCredentials(), matrixExpect, append(matrixOptions(t), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))...)
+	})
+	if len(r.failures) != 0 {
+		t.Errorf("AccessMatrix failed a table with live lists: %q", r.failures)
+	}
+	if g.served.Load() == 0 {
+		t.Error("the guard was asked nothing")
+	}
+}
+
+type listMatrixGuard struct{ matrixGuard }
+
+func (listMatrixGuard) MayRead(_ context.Context, _ httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	return make([]bool, len(reads)), nil
+}
+
+func (listMatrixGuard) PersonOf(httpwire.Principal) string { return "" }
+
 // countingMatrixGuard has one place, and gives it back at the end of a call.
 type countingMatrixGuard struct {
 	taken *atomic.Int32

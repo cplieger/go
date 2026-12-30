@@ -132,9 +132,16 @@ func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
 	return httpwire.Shape{Principal: p.Kind()}
 }
 
-type fixtureFeed struct{}
+// MayRead lets a caller hear of every read but one whose scope is its Ext.
+func (fixtureGuard) MayRead(_ context.Context, p httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	yes := make([]bool, len(reads))
+	for i, r := range reads {
+		yes[i] = r.Scope == "" || r.Scope != p.Ext()
+	}
+	return yes, nil
+}
 
-func (fixtureFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
+func (fixtureGuard) PersonOf(p httpwire.Principal) string { return p.Credential() }
 
 type (
 	noP = httpwire.None
@@ -188,7 +195,6 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 			Below:   func(string) bool { return false },
 			Message: "install a newer client",
 		}),
-		"feed":   httpwire.WithFeed(fixtureFeed{}),
 		"sealer": httpwire.WithSealer(sealed.New([32]byte{1})),
 	}
 }

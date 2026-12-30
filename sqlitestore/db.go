@@ -22,6 +22,7 @@ type DB struct {
 
 	turn    chan struct{} // held by the one that saves
 	w       *conn
+	refusal error         // what SQLite has said to the save under way
 	readers chan *conn    // those that are free
 	unmade  chan struct{} // one for each that can still be opened
 
@@ -31,7 +32,8 @@ type DB struct {
 	failed  error
 	over    bool
 	stopped chan struct{}
-	unsaid  []func() // for the log
+	closing chan struct{} // closed with the first try to close the file
+	unsaid  []func()      // for the log
 	n       counts
 	max     int64 // the limit of the file
 
@@ -75,7 +77,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan struct{}, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan struct{}, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch()}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -261,8 +263,13 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 				n.took += took
 				if saved {
 					n.saves++
+					n.failingSince = time.Time{}
 				} else {
 					n.notSaved++
+				}
+				if !saved && refused(d.refusal) {
+					n.failed++
+					n.failingSince = cmp.Or(n.failingSince, start)
 				}
 				if took > longSave {
 					n.long++
@@ -286,13 +293,14 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 			_ = d.takeBack() // what it finds stops the file, and the save has failed anyway
 		}
 	}()
-	if err := d.w.do(ctx, "begin immediate"); err != nil {
-		return known(err)
+	if d.refusal = known(d.w.do(ctx, "begin immediate")); d.refusal != nil {
+		return d.refusal
 	}
 	d.w.app.Store(true)
 	err := fn(context.WithValue(context.WithValue(ctx, saving{}, true), insideR{d}, tx), tx)
-	if e := tx.end(); err == nil {
-		err = e
+	d.refusal = tx.end() // the function can have an error of its own for it
+	if err == nil {
+		err = d.refusal
 	}
 	d.w.app.Store(false)
 	if err == nil {
@@ -300,6 +308,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	}
 	if err == nil && hooks.Before != nil {
 		err = hooks.Before()
+		d.refusal = err
 	}
 	if err != nil {
 		return err
@@ -320,11 +329,14 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		}
 	case lib.SQLITE_BUSY, lib.SQLITE_FULL, lib.SQLITE_CONSTRAINT: // refused, nothing written
 		if e := d.takeBack(); e != nil {
+			d.refusal = e
 			return e
 		}
-		return known(err)
+		d.refusal = known(err)
+		return d.refusal
 	}
-	return d.fail(err)
+	d.refusal = d.fail(err)
+	return d.refusal
 }
 
 // takeBack ends the transaction. SQLite has done so by itself after some errors.
@@ -382,8 +394,42 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	return err
 }
 
+// long is the context for work that takes minutes in a large file. It ends as well when the
+// file is being closed: the close waits for whoever is at work. The error is [ErrClosed]
+// then.
+func (d *DB) long(ctx context.Context) (_ context.Context, done func(err *error)) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	finished := make(chan struct{})
+	go func() {
+		select {
+		case <-d.closing:
+			cancel(ErrClosed)
+		case <-finished:
+		}
+	}()
+	return ctx, func(err *error) {
+		if errors.Is(context.Cause(ctx), ErrClosed) && (errors.Is(*err, context.Canceled) || code(*err) == lib.SQLITE_INTERRUPT) {
+			*err = fmt.Errorf("%w: %w", ErrClosed, *err)
+		}
+		close(finished)
+		cancel(nil)
+	}
+}
+
+// endLong ends the work of [DB.long]. No other begins.
+func (d *DB) endLong() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.closing:
+	default:
+		close(d.closing)
+	}
+}
+
 // close waits until nobody uses the file and closes it.
 func (d *DB) close(ctx context.Context) error {
+	d.endLong()
 	d.mu.Lock()
 	d.over = true
 	var idle chan struct{}

@@ -269,6 +269,74 @@ func TestRestore_checksWhatAPartTookOver(t *testing.T) {
 	want(t, db(t, open(t, c), "app"), "a") // nothing has changed
 }
 
+// An app that opens its store anew cannot wait for a backup of some gigabytes.
+func TestBackup_endsWhenTheStoreCloses(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	to := filepath.Join(t.TempDir(), "b.db")
+	begun, ended := make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- db(t, s, "app").BackupWith(t.Context(), to, func(ctx context.Context, _ string, _ sqlitestore.Queryer) (string, error) {
+			close(begun)
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(20 * time.Second):
+				return "", nil
+			}
+		})
+	}()
+	<-begun
+	soon, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.Close(soon); err != nil {
+		t.Errorf("Close() beside a backup error = %v", err)
+	}
+	if err := <-ended; !errors.Is(err, sqlitestore.ErrClosed) {
+		t.Errorf("Backup() error = %v, want %v", err, sqlitestore.ErrClosed)
+	}
+	if left, err := os.ReadDir(filepath.Dir(to)); err != nil || len(left) != 0 {
+		t.Errorf("it has left %v, %v", left, err)
+	}
+	closed(t, open(t, c))
+}
+
+// A save in one file keeps the close waiting. The backup of the other must not go on.
+func TestBackup_endsWithAllFiles(t *testing.T) {
+	s := create(t, config(t, file("accounts", people...), file("app", people...)))
+	app, accounts, to := db(t, s, "app"), db(t, s, "accounts"), filepath.Join(t.TempDir(), "b.db")
+	begun, saving, goOn := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	ended, saved := make(chan error, 1), make(chan error, 1)
+	go func() {
+		ended <- app.BackupWith(t.Context(), to, func(ctx context.Context, _ string, _ sqlitestore.Queryer) (string, error) {
+			close(begun)
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
+	}()
+	go func() {
+		saved <- accounts.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error {
+			close(saving)
+			<-goOn
+			return nil
+		})
+	}()
+	<-begun
+	<-saving
+	soon, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := s.Close(soon); !errors.Is(err, sqlitestore.ErrBusy) {
+		t.Errorf("Close() beside a save error = %v, want %v", err, sqlitestore.ErrBusy)
+	}
+	if err := <-ended; !errors.Is(err, sqlitestore.ErrClosed) {
+		t.Errorf("Backup() error = %v, want %v", err, sqlitestore.ErrClosed)
+	}
+	close(goOn)
+	if err := errors.Join(<-saved, s.Close(t.Context())); err != nil {
+		t.Errorf("the save and the close after it error = %v", err)
+	}
+}
+
 func TestBackup_searchTableHoweverItIsWritten(t *testing.T) {
 	steps := sqlitestore.Step{SQL: "create table notes(id integer primary key autoincrement, body text not null) strict; create virtual table ft\nUSING\tfts5 (body, content = notes, content_rowid = id);\ncreate trigger n after insert on notes begin insert into ft(rowid, body) values(new.id, new.body); end; create virtual table own using fts5(body); create virtual table none using fts5(body, content=''); create virtual table gone using fts5(content, body, content='', contentless_delete=1); create virtual table porter using fts5(content, title, tokenize='porter')"}
 	f := file("app", steps)

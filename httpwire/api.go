@@ -33,6 +33,9 @@ type API struct {
 	logger  *slog.Logger
 	sealer  *sealed.Sealer
 	idem    *keyedRuns
+	lists   *listCounts
+	// unwatch ends what Adapter.Watch began.
+	unwatch func()
 	// scripts answer named rows in place of the binder: httpwiretest's own
 	// tests set them, through wirelink, to hold Contract to answers no
 	// binder writes.
@@ -75,12 +78,13 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	}
 	a := &API{
 		table: d, logger: o.logger, sealer: s, version: d.Version, link: link, o: o, mux: http.NewServeMux(),
-		idem: newKeyedRuns(o.idem, lim),
+		idem: newKeyedRuns(o.idem, lim), lists: newLists(d),
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
 		a.mux.Handle(pattern(d, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep), version: bound[ep.Name].version})
 	}
+	a.watch()
 	return a, nil
 }
 
@@ -329,8 +333,8 @@ func (a *API) http11(next http.Handler) http.Handler {
 	})
 }
 
-// decoded decodes ep's parts and runs its binding, reading the feed
-// position before the handler so a change it commits is seen as newer. A
+// decoded decodes ep's parts and runs its binding, reading the versions of its
+// lists before the handler, so none is above what the answer shows. A
 // handler reads its row's body kind only: a JSON body handed back unread to
 // a Raw or Stream handler, a bytes body held to the row's cap, and no body
 // otherwise.
@@ -357,7 +361,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 			return
 		}
 		if len(ep.Changes) > 0 {
-			aw.position = a.o.feed.Position(r, ep.Changes)
+			aw.versions = a.versionLine(ep, PrincipalOf(r.Context()))
 		}
 		handBody(aw, w, r, d, body, upload, limit)
 		a.run(aw, r, b, d)
@@ -851,6 +855,8 @@ func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 		switch {
 		case rows[b.name] == nil:
 			c.fail("binding %q names no row", b.name)
+		case c.t.isListRow(rows[b.name]):
+			c.fail("binding %q: httpwire binds the rows of the live lists itself", b.name)
 		case checksSocket(rows[b.name]):
 			c.fail("binding %q: the check of a Socket row runs the first function of BindSocket, and takes no binding", b.name)
 		case bound[b.name] != nil:
@@ -872,6 +878,7 @@ func (c *newChecker) bindings(app []Binding) map[string]*Binding {
 		}
 	}
 	c.socketChecks(bound)
+	c.listBindings(bound)
 	c.checkBound(bs, bound)
 	return bound
 }
@@ -887,7 +894,7 @@ func (c *newChecker) checkBound(bs []Binding, bound map[string]*Binding) {
 			for _, p := range bindingProblems(ep, b) {
 				c.fail("%s", p)
 			}
-		case ep.Adapter == "" && !checksSocket(ep) && !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }):
+		case ep.Adapter == "" && !checksSocket(ep) && !c.t.isListRow(ep) && !slices.ContainsFunc(bs, func(b Binding) bool { return b.name == ep.Name }):
 			c.fail("row %q has no binding", ep.Name)
 		}
 	}
@@ -936,6 +943,7 @@ func (c *newChecker) options() {
 	c.keyRate()
 	c.floor()
 	c.guardCodes()
+	c.lists()
 	for i := range c.t.Endpoints {
 		c.rowOptions(&c.t.Endpoints[i])
 	}
@@ -1052,9 +1060,6 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	}
 	if ResendOf(ep) == ResendTag && !o.sealerSet {
 		c.fail("row %q: a client sends this write again by itself after a lost answer, and the repeat is known by WithSealer's key, also after a restart: pass it the Sealer of a sealed.KeyFile", ep.Name)
-	}
-	if len(ep.Changes) > 0 && o.feed == nil {
-		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)
 	}
 }
 
