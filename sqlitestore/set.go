@@ -441,6 +441,7 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 	p := s.path(f.Name)
 	if isNew {
 		if err := inOrder(
+			func() error { return remove(noteOf(p)) },
 			func() error { return put(eof{}, p) },
 			func() error { return emptyLog(walOf(p)) },
 			func() error { return syncPath(s.c.Dir) },

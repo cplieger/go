@@ -293,18 +293,23 @@ func (s *Set) catchUp(ctx context.Context, c *conn, parts []Part, h have) error 
 }
 
 // note writes down where the parts of a file stand and which files belong to it.
-func (s *Set) note(ctx context.Context, c *conn, f File) (err error) {
-	for _, p := range f.Parts {
-		err = errors.Join(err, c.do(ctx, "insert into sqlitestore_parts values(?1, ?2, ?3, ?4) on conflict do update set step=?2, sums=?3, version=?4", p.Name, len(p.Steps), sums(p.Steps), s.c.Version))
-	}
-	for _, n := range f.Gone {
-		err = errors.Join(err, c.do(ctx, "delete from sqlitestore_parts where name = ?", n))
-	}
+func (s *Set) note(ctx context.Context, c *conn, f File) error {
+	err := s.noteParts(ctx, c, f)
 	for _, o := range s.c.Files {
 		here, e := exists(s.path(o.Name))
 		if err = errors.Join(err, e); here && !s.goes[o.Name] || s.coming[o.Name] { // the next start makes one that never was
 			err = errors.Join(err, c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name))
 		}
+	}
+	return err
+}
+
+func (s *Set) noteParts(ctx context.Context, c *conn, f File) (err error) {
+	for _, p := range f.Parts {
+		err = errors.Join(err, c.do(ctx, "insert into sqlitestore_parts values(?1, ?2, ?3, ?4) on conflict do update set step=?2, sums=?3, version=?4", p.Name, len(p.Steps), sums(p.Steps), s.c.Version))
+	}
+	for _, n := range f.Gone {
+		err = errors.Join(err, c.do(ctx, "delete from sqlitestore_parts where name = ?", n))
 	}
 	return err
 }

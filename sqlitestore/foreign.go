@@ -14,9 +14,10 @@ import (
 
 // asMade compares what is declared in a backup with what its steps make of an empty
 // file. A backup can come from anybody. A trigger in it would act while it is
-// restored, for example on the rows that say who may sign in.
-func (s *Set) asMade(ctx context.Context, c *conn, f File, h have) error {
-	made, err := s.make(ctx, f, h)
+// restored, for example on the rows that say who may sign in. room is a folder that is not
+// there, for the empty file.
+func (s *Set) asMade(ctx context.Context, c *conn, f File, h have, room string) error {
+	made, err := s.make(ctx, f, h, room)
 	if err != nil {
 		return err
 	}
@@ -54,12 +55,11 @@ func dropAll(ctx context.Context, c *conn, found []object) error {
 }
 
 // make returns what the steps that a file has gone through declare in an empty one.
-func (s *Set) make(ctx context.Context, f File, h have) (made []object, err error) {
+func (s *Set) make(ctx context.Context, f File, h have, room string) (made []object, err error) {
 	parts := slices.Clone(f.Parts)
 	for i, p := range parts {
 		parts[i].Steps = p.Steps[:h[p.Name].step]
 	}
-	room := s.in(scratchName)
 	p := filepath.Join(room, "made.db")
 	err = inOrder(
 		func() error { return plain(os.Mkdir(room, 0o700)) },
