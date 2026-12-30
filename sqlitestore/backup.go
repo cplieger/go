@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 // partial begins the name of a backup that is not finished. A backup tool leaves
@@ -441,7 +443,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	in := make([]*incoming, 0, len(all))
 	defer func() {
 		for _, x := range in {
-			_ = x.backup.Close() // it was only read
+			go x.backup.Close() //nolint:errcheck // it was only read, and a share can hang here too
 		}
 	}()
 	var files []changed
@@ -503,11 +505,12 @@ func (s *Set) receive(ctx context.Context, r Restoring) (*incoming, error) {
 		return nil, fmt.Errorf("%w: %w", ErrToday, why)
 	}
 	x := &incoming{file: s.c.Files[i], as: changed{Name: r.File, New: !here, Bad: bad != nil}, known: here && why == nil, goOn: r.WithoutToday}
-	if x.backup, err = os.Open(r.Backup); err != nil {
+	if x.backup, err = silent.Call(ctx, silent.Look, func() (*os.File, error) { return os.Open(r.Backup) }); err != nil {
 		return nil, plain(err)
 	}
-	if err := x.look(s.path(r.File)); err != nil {
-		return nil, errors.Join(err, x.backup.Close())
+	if _, err := silent.Call(ctx, silent.Look, func() (none struct{}, err error) { return none, x.look(s.path(r.File)) }); err != nil {
+		go x.backup.Close() //nolint:errcheck // as in Restore
+		return nil, err
 	}
 	return x, nil
 }
@@ -539,7 +542,7 @@ func (s *Set) bringIn(ctx context.Context, x *incoming, today string) error {
 	p := s.path(x.file.Name)
 	return inOrder(
 		func() error { return remove(p, walOf(p), shmOf(p)) },
-		func() error { return put(x.backup, p) },
+		func() error { return putFromShare(ctx, x.backup, p) },
 		func() error { return emptyLog(walOf(p)) },
 		func() error { return syncPath(s.c.Dir) },
 		func() error { return s.takeOver(ctx, x, today) },
