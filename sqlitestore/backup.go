@@ -38,9 +38,6 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	if !filepath.IsAbs(to) {
 		return errors.New("sqlitestore: a backup needs an absolute path")
 	}
-	if here, e := exists(to); e != nil || here {
-		return errors.Join(e, ErrExists)
-	}
 	if e := d.enter(); e != nil {
 		return e
 	}
@@ -61,13 +58,16 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	all, wanted := filepath.Join(room, rand.Text()), filepath.Join(room, rand.Text())
 	mine := partial + d.name + "." + d.in.id + "." // another app can have its backups in the same folder
 	there := filepath.Join(filepath.Dir(to), mine+rand.Text())
-	left, err := list(filepath.Dir(to), func(name string) bool { return strings.HasPrefix(name, mine) }) // of a backup that was cut short
-	if err != nil {
-		return err
+	// The folder may be on a share that has gone silent, and the app has to end all the same.
+	share := func(do ...func() error) error {
+		_, e := silent.Let(ctx, func() (none struct{}, _ error) { return none, inOrder(do...) })
+		return e
 	}
-	defer func() { err = errors.Join(err, remove(all, wanted, there)) }()
+	defer func() { err = errors.Join(err, remove(all, wanted)) }()
 	return inOrder(
-		func() error { return remove(left...) },
+		func() error {
+			return share(func() error { return isFree(to) }, func() error { return removeOld(filepath.Dir(to), mine) })
+		},
 		func() error { return enoughFor(room, d.path, walOf(d.path)) },
 		func() error { return copyInto(ctx, d.path, writing, all) },
 		func() error { return d.strip(ctx, all) },
@@ -77,12 +77,40 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		func() error { return remove(all) }, // its room is needed
 		func() error { return putAbout(ctx, wanted, about) },
 		func() error { return whole(ctx, wanted, scratch) },
-		func() error { return enoughFor(filepath.Dir(to), wanted) },
-		func() error { return copyUntil(ctx, wanted, there) },
-		func() error { return sameBytes(ctx, wanted, there) },
-		func() error { return publish(there, to) },
-		func() error { return syncFolder(filepath.Dir(to)) },
+		func() error {
+			return share(func() error {
+				e := inOrder(
+					func() error { return enoughFor(filepath.Dir(to), wanted) },
+					func() error { return copyUntil(ctx, wanted, there) },
+					func() error { return sameBytes(ctx, wanted, there) },
+					ctx.Err, // nobody waits for it any more
+					func() error { return publish(there, to) },
+					func() error { return syncFolder(filepath.Dir(to)) },
+				)
+				if e != nil {
+					e = errors.Join(e, remove(there))
+				}
+				return e
+			})
+		},
 	)
+}
+
+func isFree(p string) error {
+	here, err := exists(p)
+	if here {
+		err = ErrExists
+	}
+	return err
+}
+
+// removeOld removes what a backup that was cut short has left.
+func removeOld(dir, mine string) error {
+	left, err := list(dir, func(name string) bool { return strings.HasPrefix(name, mine) })
+	if err != nil {
+		return err
+	}
+	return remove(left...)
 }
 
 // noBackup waits until no backup runs, and lets none begin before done. Inside a read or a

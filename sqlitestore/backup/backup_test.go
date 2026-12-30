@@ -14,12 +14,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 const tables = `create table notes(id integer primary key autoincrement, body text not null) strict;
@@ -450,6 +452,46 @@ func TestNights_threeDays(t *testing.T) {
 		stop()
 		<-done
 	})
+}
+
+// The app ends while the share is silent: at the look for what is due, or in a run.
+func TestNights_silentShare(t *testing.T) {
+	there := t.TempDir()
+	a := newApp(t, nil)
+	if err := a.b.MoveTo(t.Context(), there); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(there, ".backups-of-notes")
+	// Nobody writes into this pipe, so opening it ends for nobody.
+	if err := errors.Join(os.Remove(marker), syscall.Mkfifo(marker, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	defer func(d time.Duration) { silent.Grace = d }(silent.Grace)
+	silent.Grace = 50 * time.Millisecond
+	for name, do := range map[string]func(context.Context) error{
+		"Nights": func(ctx context.Context) error { a.b.Nights(ctx, func() int { return 2 }); return ctx.Err() },
+		"Run":    func(ctx context.Context) error { _, err := a.b.Run(ctx, backup.ByHand, "Ann"); return err },
+	} {
+		ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		ended := make(chan error, 1)
+		go func() { ended <- do(ctx) }()
+		select {
+		case err := <-ended:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s ended with %v, want %v", name, err, context.DeadlineExceeded)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s still waits for the share", name)
+		}
+		stop()
+	}
+	// Each further run would leave one more behind.
+	if _, err := a.b.Run(t.Context(), backup.ByHand, "Ann"); !errors.Is(err, backup.ErrRunning) {
+		t.Errorf("a second Run() error = %v, want %v", err, backup.ErrRunning)
+	}
+	if f, err := os.OpenFile(marker, os.O_RDWR, 0); err == nil { // whoever still waits goes on
+		defer f.Close()
+	}
 }
 
 func TestNext_whenTheClocksChange(t *testing.T) {
@@ -1055,6 +1097,14 @@ func TestList_sameDisk(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(memory) })
 	if f, err := a.b.From(memory).List(t.Context()); err != nil || f.SameDisk {
 		t.Errorf("List() of a folder in memory = %+v, %v", f, err)
+	}
+}
+
+func TestNew_folderOfItsOwn(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) { c.Dir = "" })
+	want := filepath.Join(filepath.Dir(a.c.Store.Dir), "backups")
+	if f, err := a.b.List(t.Context()); err != nil || f.Dir != want {
+		t.Errorf("List() without a folder of the app's = %q, %v, want %q", f.Dir, err, want)
 	}
 }
 
