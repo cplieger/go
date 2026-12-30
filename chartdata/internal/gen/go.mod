@@ -3,8 +3,8 @@ module github.com/cplieger/go/chartdata/v2/internal/gen
 go 1.27.5
 
 require (
-	github.com/cplieger/go/chartdata/v2 v2.0.0-dev.17.0.20261229100158-4b6f8d28dd0d
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.103.0.20261229100247-f39b54101b1c
+	github.com/cplieger/go/chartdata/v2 v2.0.0-dev.18
+	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.104
 	golang.org/x/mod v0.44.0
 )
 
