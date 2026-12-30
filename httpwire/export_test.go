@@ -17,6 +17,9 @@ func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))
 }
 
+// Revisions are the replay revisions, for a test of an update.
+var Revisions = &revisions
+
 // HandlerLibraryCodes are the library codes a handler's refusal keeps.
 var HandlerLibraryCodes = handlerLibraryCodes
 

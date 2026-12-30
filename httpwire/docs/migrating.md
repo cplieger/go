@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A key outlives an update that changes how it is kept
+
+Nothing to do. When a later version keeps the answers of `Keyed` rows in another form, a resend of a write from before that update answers `outcome_unknown` and runs nothing a second time. An `IdempotencyStore` of your own finds each record by `IdempotencyKey.Sum`, as before.
+
 ## A refusal is held to the rules of the API that sends it
 
 1. A handler that writes a refusal through a catalog other than its own API's gets the status, the remediation and the rules of its own API's catalog. A code that only the other catalog holds answers `internal_error`, logged. Give `NewCatalog` each code your handlers write.

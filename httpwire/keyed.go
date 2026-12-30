@@ -58,6 +58,7 @@ type lookupResult struct {
 	rec    KeptAnswer
 	failed bool
 	broke  bool // a store call panicked
+	former bool // rec is of a former revision
 	admit  bool
 }
 
@@ -172,8 +173,9 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 }
 
 // lookup reads k's (row, key) record at the wall time, bounded by
-// storeTimeout beside the request's context. A panicking store call
-// answers broke.
+// storeTimeout beside the request's context, then one under a former
+// revision, whose digests nothing of now compares with. A panicking store
+// call answers broke.
 func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out lookupResult) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -184,17 +186,23 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out looku
 	ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
 	defer cancel()
 	at := wholeMilli(time.Now())
-	rec, found, err := a.idem.store.Load(ctx, k)
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err != nil {
-		if r.Context().Err() == nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not look up a key", "row", ep.Name, "error_type", errType(err))
+	for i, revision := range revisions {
+		k.revision = revision
+		rec, found, err := a.idem.store.Load(ctx, k)
+		if err == nil {
+			err = ctx.Err()
 		}
-		return lookupResult{failed: true}
+		if err != nil {
+			if r.Context().Err() == nil {
+				a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not look up a key", "row", ep.Name, "error_type", errType(err))
+			}
+			return lookupResult{failed: true}
+		}
+		if found {
+			return lookupResult{at: at, rec: rec, former: i > 0}
+		}
 	}
-	return lookupResult{at: at, rec: rec, admit: !found}
+	return lookupResult{at: at, admit: true}
 }
 
 func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]byte, ev *lookupResult) {
@@ -206,6 +214,8 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]by
 			Code: CodeStoreUnavailable, Message: "the server could not read its data store, and nothing ran",
 			remediation: "Resend with the same Idempotency-Key.",
 		})
+	case ev.former:
+		a.table.Catalog.WriteError(w, r, unknownOutcome())
 	case ev.rec.Credential != cred:
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyCredentialChanged, Message: "this Idempotency-Key is held under another credential"})
 	case ev.rec.Fingerprint != fp:
