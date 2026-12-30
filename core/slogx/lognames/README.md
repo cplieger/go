@@ -54,7 +54,7 @@ slog.Error("store.export.failed", "detail", err.Error()) // the text of an error
 
 - A constant, also of another package of the program, or several put together.
 - A parameter. The check then looks at the callers in the same package, for a function, a function in a variable or a field, and a method. Of a method it has to know the type it is called on, unless the method is lower case and the only one of its name.
-- The field of a struct, as in `for _, w := range warnings { log.Warn(w.event) }`. The check then looks at each `warning{event: "store.opened"}` of the program. It has to know the type of `w`, or `event` has to be a field of one struct alone.
+- The field of a struct, as in `for _, w := range warnings { log.Warn(w.event) }`. The check then looks at each `warning{event: "store.opened"}` of the program, but not for one that leaves the field out. It has to know the type of `w`, or `event` has to be a field of one struct alone.
 
 Any other message is refused, such as one in a local variable, since nobody can tell its name from the source. Write the log line where the name is, or hand the name to a helper.
 

@@ -1,8 +1,10 @@
 package lognames
 
 import (
+	"cmp"
 	"go/ast"
 	"go/token"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,8 +24,12 @@ var at = map[string]int{
 // folder is one package.
 type folder struct {
 	*program
-	// fields are the types of each name among the fields of the package's structs.
-	fields map[string][]string
+	// fields are the structs of the package with a field of the name, each with its type.
+	fields map[string][]owner
+	// aliases are the packages that a file imports under another name.
+	aliases map[string]string
+	// locals are the constants of each function.
+	locals map[*ast.BlockStmt]map[string]ast.Expr
 	// variables are the types of those that name one: var x T, or x := &T{}.
 	variables map[string][]string
 	// called says how a function without a name of its own is called.
@@ -52,6 +58,7 @@ const anything = "*"
 type scope struct {
 	typ  *ast.FuncType
 	recv *ast.FieldList
+	body *ast.BlockStmt
 	name string
 	on   string
 }
@@ -59,6 +66,7 @@ type scope struct {
 // collect keeps what the calls of the package are judged by.
 func (f *folder) collect(file *ast.File) {
 	f.files = append(f.files, file)
+	f.keepTop(file)
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.GenDecl:
@@ -69,6 +77,9 @@ func (f *folder) collect(file *ast.File) {
 			if on := receiver(x.Recv); on != "" {
 				f.methods[x.Name.Name] = append(f.methods[x.Name.Name], on)
 			}
+			f.keepLocals(x.Body)
+		case *ast.FuncLit:
+			f.keepLocals(x.Body)
 		case *ast.AssignStmt:
 			for i, to := range x.Lhs {
 				if i < len(x.Rhs) {
@@ -78,6 +89,21 @@ func (f *folder) collect(file *ast.File) {
 		}
 		return true
 	})
+}
+
+// keepTop keeps the constants of the package, and the packages under another name.
+func (f *folder) keepTop(file *ast.File) {
+	for _, i := range file.Imports {
+		if i.Name != nil {
+			from, _ := literal(i.Path)
+			f.aliases[i.Name.Name] = path.Base(from)
+		}
+	}
+	for _, d := range file.Decls {
+		if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.CONST {
+			constants(g, func(name string, value ast.Expr) { f.constants[f.of+"."+name] = constant{of: f, value: value} })
+		}
+	}
 }
 
 func (f *folder) keepType(t *ast.TypeSpec) {
@@ -90,8 +116,8 @@ func (f *folder) keepType(t *ast.TypeSpec) {
 	for _, field := range s.Fields.List {
 		typ := typeName(field.Type)
 		for _, n := range field.Names {
-			f.fields[n.Name] = append(f.fields[n.Name], typ)
-			f.owners[n.Name] = append(f.owners[n.Name], [2]string{of, typ})
+			f.fields[n.Name] = append(f.fields[n.Name], owner{of, typ})
+			f.owners[n.Name] = append(f.owners[n.Name], owner{of, typ})
 		}
 	}
 }
@@ -104,12 +130,41 @@ func (f *folder) keepNames(d *ast.GenDecl) {
 		}
 		for i, n := range v.Names {
 			switch {
-			case i < len(v.Values) && d.Tok == token.CONST:
-				f.constants[f.of+"."+n.Name] = constant{of: f.of, value: v.Values[i]}
+			case d.Tok == token.CONST:
 			case v.Type != nil:
 				f.variables[n.Name] = append(f.variables[n.Name], typeName(v.Type))
 			case i < len(v.Values):
 				f.keepValue(n, v.Values[i])
+			}
+		}
+	}
+}
+
+// keepLocals keeps the constants of a function, which hide those of the package.
+func (f *folder) keepLocals(body *ast.BlockStmt) {
+	if body == nil {
+		return
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if g, ok := n.(*ast.GenDecl); ok && g.Tok == token.CONST {
+			constants(g, func(name string, value ast.Expr) {
+				if f.locals[body] == nil {
+					f.locals[body] = map[string]ast.Expr{}
+				}
+				f.locals[body][name] = value
+			})
+		}
+		return true
+	})
+}
+
+func constants(g *ast.GenDecl, do func(name string, value ast.Expr)) {
+	for _, s := range g.Specs {
+		if v, ok := s.(*ast.ValueSpec); ok {
+			for i, n := range v.Names {
+				if i < len(v.Values) {
+					do(n.Name, v.Values[i])
+				}
 			}
 		}
 	}
@@ -152,7 +207,7 @@ func (f *folder) check() {
 		}
 		f.lines++
 		f.message(in, call.Args[i])
-		f.detail(call)
+		f.detail(in, call)
 	})
 }
 
@@ -172,9 +227,9 @@ func (f *folder) each(do func(in []scope, n ast.Node)) {
 				open = open[:len(open)-1]
 				return true
 			case *ast.FuncDecl:
-				in = append(in, scope{typ: x.Type, recv: x.Recv, name: x.Name.Name, on: receiver(x.Recv)})
+				in = append(in, scope{typ: x.Type, recv: x.Recv, body: x.Body, name: x.Name.Name, on: receiver(x.Recv)})
 			case *ast.FuncLit:
-				in = append(in, scope{typ: x.Type, name: f.called[x].name, on: f.called[x].on})
+				in = append(in, scope{typ: x.Type, body: x.Body, name: f.called[x].name, on: f.called[x].on})
 			}
 			do(in, n)
 			open = append(open, n)
@@ -188,7 +243,7 @@ func (f *folder) isLine(in []scope, call *ast.CallExpr, fun *ast.SelectorExpr, i
 	if f.isLogger(in, fun.X) || strings.HasSuffix(fun.Sel.Name, "Context") || fun.Sel.Name == "LogAttrs" {
 		return true
 	}
-	if _, constant := f.text(f.of, call.Args[i]); !constant || len(call.Args) == i+1 {
+	if _, constant := f.text(in, call.Args[i]); !constant || len(call.Args) == i+1 {
 		return false
 	}
 	_, field := literal(call.Args[i+1])
@@ -219,7 +274,15 @@ func (f *folder) typeOf(in []scope, e ast.Expr) (string, bool) {
 		}
 		return only(f.variables[x.Name])
 	case *ast.SelectorExpr:
-		return only(f.fields[x.Sel.Name])
+		owners := f.fields[x.Sel.Name]
+		if typ, known := f.typeOf(in, x.X); known {
+			owners = slices.DeleteFunc(slices.Clone(owners), func(o owner) bool { return o.of != typ })
+		}
+		var types []string
+		for _, o := range owners {
+			types = append(types, o.typ)
+		}
+		return only(types)
 	}
 	return "", false
 }
@@ -241,7 +304,7 @@ func (f *folder) message(in []scope, e ast.Expr) {
 		note(f.passes, h)
 		return
 	}
-	text, constant := f.text(f.of, e)
+	text, constant := f.text(in, e)
 	if t, ok := f.fromTable(in, e); ok && !constant {
 		note(f.tables, t)
 		return
@@ -280,7 +343,7 @@ func (f *folder) follow(h helper) {
 			return
 		}
 		f.message(in, message)
-		f.detail(call)
+		f.detail(in, call)
 	})
 }
 
@@ -305,7 +368,7 @@ func (f *folder) calls(in []scope, fun ast.Expr, h helper) (sure, ok bool) {
 }
 
 func (f *folder) isText(in []scope, e ast.Expr) bool {
-	_, constant := f.text(f.of, e)
+	_, constant := f.text(in, e)
 	_, handed := f.handedOn(in, e)
 	return constant || handed
 }
@@ -322,8 +385,8 @@ func (f *folder) fromTable(in []scope, e ast.Expr) (table, bool) {
 	}
 	var of []string
 	for _, o := range f.owners[x.Sel.Name] {
-		if f.strings[o[1]] {
-			of = append(of, o[0])
+		if f.strings[o.typ] {
+			of = append(of, o.of)
 		}
 	}
 	if typ, known := f.typeOf(in, x.X); known {
@@ -398,12 +461,12 @@ func element(typ ast.Expr) ast.Expr {
 
 // detail refuses the text of an error as the sentence for a person, among the arguments of a
 // line and in an attribute such as slog.String("detail", ...).
-func (f *folder) detail(call *ast.CallExpr) {
+func (f *folder) detail(in []scope, call *ast.CallExpr) {
 	for i, a := range call.Args {
 		if attr, ok := a.(*ast.CallExpr); ok {
-			f.detail(attr)
+			f.detail(in, attr)
 		}
-		if key, ok := literal(a); !ok || key != "detail" || i+1 >= len(call.Args) {
+		if key, ok := f.text(in, a); !ok || key != "detail" || i+1 >= len(call.Args) {
 			continue
 		}
 		if n := errorIn(call.Args[i+1]); n != nil {
@@ -455,6 +518,46 @@ func isFmt(call *ast.CallExpr) bool {
 	}
 	from, ok := fun.X.(*ast.Ident)
 	return ok && from.Name == "fmt"
+}
+
+// text is the constant string that e is, in the functions around it.
+func (f *folder) text(in []scope, e ast.Expr) (string, bool) { return f.resolve(in, e, 9) }
+
+// resolve is text through at most deep constants, since one can name itself through another
+// of the same name.
+func (f *folder) resolve(in []scope, e ast.Expr, deep int) (string, bool) {
+	if deep == 0 {
+		return "", false
+	}
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		return literal(x)
+	case *ast.ParenExpr:
+		return f.resolve(in, x.X, deep)
+	case *ast.BinaryExpr:
+		a, first := f.resolve(in, x.X, deep-1)
+		b, second := f.resolve(in, x.Y, deep-1)
+		return a + b, first && second
+	case *ast.Ident:
+		for _, s := range slices.Backward(in) {
+			if value, ok := f.locals[s.body][x.Name]; ok {
+				return f.resolve(in, value, deep-1)
+			}
+		}
+		return f.constants[f.of+"."+x.Name].resolve(deep - 1)
+	case *ast.SelectorExpr:
+		if from, ok := x.X.(*ast.Ident); ok {
+			return f.constants[cmp.Or(f.aliases[from.Name], from.Name)+"."+x.Sel.Name].resolve(deep - 1)
+		}
+	}
+	return "", false
+}
+
+func (c constant) resolve(deep int) (string, bool) {
+	if c.of == nil {
+		return "", false
+	}
+	return c.of.resolve(nil, c.value, deep)
 }
 
 func literal(e ast.Expr) (string, bool) {

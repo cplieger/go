@@ -69,7 +69,9 @@ func TestLook(t *testing.T) {
 		"an error as detail":              {`func f() { log.Warn("a.b", "detail", err.Error()); log.Warn("a.b", "detail", readErr); log.Warn("a.b", "detail", fmt.Sprint("no: ", err)); log.Warn("a.b", "detail", clean(why.Error())); log.LogAttrs(ctx, 1, "a.b", slog.String("detail", err.Error())) }`, []string{inError, inError, inError, inError, inError}, 5},
 		"a helper's detail":               {"func f() { tell(\"a.b\", \"detail\", err.Error()) }\nfunc tell(event string, args ...any) { log.Info(event, args...) }", []string{inError}, 1},
 		"a kit for tests":                 {"import \"testing\"\ntype s struct{ t testing.TB }\nfunc (s s) f() { s.t.Error(\"it is still there\", \"id\", 1) }", nil, 0},
-		"two of the same one":             {"type a struct{ out *slog.Logger }\ntype b struct{ out *Writer }\nfunc (a a) f() { a.out.Info(\"it began\") }", nil, 0},
+		"a detail by a constant":          {"const key = \"detail\"\nfunc f() { log.Warn(\"a.b\", key, err.Error()) }", []string{inError}, 1},
+		"two fields of one name":          {"type a struct{ out *slog.Logger }\ntype b struct{ out *Writer }\nfunc (a a) f(b *b) { a.out.Info(\"it began\"); b.out.Info(\"it began\"); c.out.Info(\"who knows\") }", []string{noName}, 1},
+		"a constant of a function hides":  {"const event = \"store.opened\"\nfunc f() { const event = \"it is open\"; log.Info(event); func() { log.Info(event) }() }\nfunc g() { log.Info(event) }", []string{`"it is open"`, `"it is open"`}, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			line := "package x\n\n" + c.code + "\n"
@@ -104,6 +106,7 @@ func TestLook_constantOfAnotherPackage(t *testing.T) {
 	p, err := look(write(t, map[string]string{
 		"events/events.go": "package events\n\nconst Failed = \"store.export.failed\"\nconst Began = \"it began\"\n",
 		"app/app.go":       "package app\n\nfunc f() { log.Warn(events.Failed, \"error\", err); log.Info(events.Began); log.Info(other.Name) }\n",
+		"web/web.go":       "package web\n\nimport ev \"example.org/app/events\"\n\nfunc f() { log.Info(ev.Failed) }\n",
 	}))
 	if err != nil {
 		t.Fatal(err)

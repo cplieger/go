@@ -99,7 +99,7 @@ type program struct {
 	strings map[string]bool
 	// owners are the structs with a field of the name, each with the field's type, and tables
 	// those of them that a line reads its message from, true once they are followed.
-	owners map[string][][2]string
+	owners map[string][]owner
 	tables map[table]bool
 	found  []string
 	lines  int
@@ -107,11 +107,14 @@ type program struct {
 
 type constant struct {
 	value ast.Expr
-	of    string // the package it stands in
+	of    *folder
 }
 
+// owner is a struct, with the type of one of its fields.
+type owner struct{ of, typ string }
+
 func look(dir string) (*program, error) {
-	p := &program{fset: token.NewFileSet(), names: map[string]string{}, constants: map[string]constant{}, strings: map[string]bool{"string": true}, owners: map[string][][2]string{}, tables: map[table]bool{}}
+	p := &program{fset: token.NewFileSet(), names: map[string]string{}, constants: map[string]constant{}, strings: map[string]bool{"string": true}, owners: map[string][]owner{}, tables: map[table]bool{}}
 	folders := map[string]*folder{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		switch {
@@ -131,7 +134,7 @@ func look(dir string) (*program, error) {
 		}
 		f := folders[filepath.Dir(path)]
 		if f == nil {
-			f = &folder{program: p, of: file.Name.Name, fields: map[string][]string{}, variables: map[string][]string{}, called: map[*ast.FuncLit]helper{}, passes: map[helper]bool{}, methods: map[string][]string{}}
+			f = &folder{program: p, of: file.Name.Name, fields: map[string][]owner{}, aliases: map[string]string{}, locals: map[*ast.BlockStmt]map[string]ast.Expr{}, variables: map[string][]string{}, called: map[*ast.FuncLit]helper{}, passes: map[helper]bool{}, methods: map[string][]string{}}
 			folders[filepath.Dir(path)] = f
 		}
 		f.collect(file)
@@ -194,35 +197,6 @@ func leftOut(folder string) bool {
 // Its t.Error is no log line.
 func forTests(f *ast.File) bool {
 	return slices.ContainsFunc(f.Imports, func(i *ast.ImportSpec) bool { return i.Path.Value == `"testing"` })
-}
-
-// text is a constant string of the package of.
-func (p *program) text(of string, e ast.Expr) (string, bool) { return p.resolve(of, e, 9) }
-
-// resolve is text through at most deep constants, since a name can hide one of the same name.
-func (p *program) resolve(of string, e ast.Expr, deep int) (string, bool) {
-	if deep == 0 {
-		return "", false
-	}
-	switch x := e.(type) {
-	case *ast.BasicLit:
-		return literal(x)
-	case *ast.ParenExpr:
-		return p.resolve(of, x.X, deep)
-	case *ast.BinaryExpr:
-		a, first := p.resolve(of, x.X, deep-1)
-		b, second := p.resolve(of, x.Y, deep-1)
-		return a + b, first && second
-	case *ast.Ident:
-		c := p.constants[of+"."+x.Name]
-		return p.resolve(c.of, c.value, deep-1)
-	case *ast.SelectorExpr:
-		if from, ok := x.X.(*ast.Ident); ok {
-			c := p.constants[from.Name+"."+x.Sel.Name]
-			return p.resolve(c.of, c.value, deep-1)
-		}
-	}
-	return "", false
 }
 
 func (p *program) say(at ast.Node, format string, args ...any) {
