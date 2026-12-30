@@ -132,6 +132,44 @@ func TestSenderCheck_connectsToNothing(t *testing.T) {
 	}
 }
 
+type names map[string]string
+
+func (n names) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
+	if a, ok := n[host]; ok {
+		return []netip.Addr{netip.MustParseAddr(a)}, nil
+	}
+	return nil, &net.DNSError{Name: host, IsNotFound: true}
+}
+
+// TestSenderCheck_whereANameLeads holds that a name is judged by its address, unless
+// a proxy gets the name.
+func TestSenderCheck_whereANameLeads(t *testing.T) {
+	x := get(t, "home-assistant")
+	for name, c := range map[string]struct {
+		address string
+		reach   Reach
+		proxied bool
+		refused bool
+	}{
+		"a public server without https":           {"http://push.example.com/x", Reach{Home: true}, false, true},
+		"a public server with https":              {"https://push.example.com/x", Reach{Home: true}, false, false},
+		"a server at home without https":          {"http://ha.example.com/x", Reach{Home: true}, false, false},
+		"home behind a public name, not an admin": {"https://ha.example.com/x", Reach{}, false, true},
+		"a name the proxy gets":                   {"http://push.example.com/x", Reach{Home: true}, true, false},
+		"a name the proxy does not get":           {"https://ha.example.com/x", Reach{}, true, true},
+	} {
+		s := sender()
+		s.names = names{"push.example.com": "93.184.215.14", "ha.example.com": "192.168.1.9"}
+		if c.proxied {
+			s.cfg.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:1"})
+		}
+		err := s.Check(t.Context(), x, set(values(x), "address", c.address), c.reach)
+		if got := codeAt(err, "values.address") == CodeNotAllowed; got != c.refused || !got && err != nil {
+			t.Errorf("%s: Check = %v, refused %v, want %v", name, err, got, c.refused)
+		}
+	}
+}
+
 // TestNewSender_timeout holds the time that docs/results.md states and callers plan with.
 func TestNewSender_timeout(t *testing.T) {
 	for name, d := range map[string]time.Duration{"SendTimeout": SendTimeout, "a sender's": NewSender(Config{}).tryTime} {

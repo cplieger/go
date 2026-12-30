@@ -48,6 +48,8 @@ type Sender struct {
 	cfg Config
 	// tryTime is [SendTimeout], but for a test.
 	tryTime time.Duration
+	// names looks a name up for Check, and is nil but for a test.
+	names ssrf.Resolver
 }
 
 // NewSender returns a sender.
@@ -71,7 +73,7 @@ func (s *Sender) Check(ctx context.Context, t *Template, v Values, r Reach) erro
 		return nil
 	}
 	// The dialer's time is over, so the address is judged and nothing is dialed.
-	judge := guarded(u, r, nil, ssrf.WithDialer(&net.Dialer{Deadline: time.Unix(1, 0)}))
+	judge := guarded(u, r, nil, ssrf.WithDialer(&net.Dialer{Deadline: time.Unix(1, 0)}), ssrf.WithResolver(s.names))
 	_, err = judge.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(int(port(u)))))
 	if notAllowed(err) {
 		return t.addressRefused(CodeNotAllowed)
