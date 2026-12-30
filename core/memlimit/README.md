@@ -39,9 +39,9 @@ Go gets the container's memory, less a tenth of it for what is not Go's, such as
 
 ## Log events
 
-| Line | Level | Fields |
+| Event | Level | Fields |
 | --- | --- | --- |
-| `memlimit: the app uses almost all the memory of its container and gets slow, so give the container more` | WARN, once for each start | `used_bytes`, `limit_bytes` |
+| `memlimit.limit.near` | WARN, once for each start | `used_bytes`, `limit_bytes`, `fix` |
 
 It is written when more than four fifths of the limit are in use after a cleanup.
 

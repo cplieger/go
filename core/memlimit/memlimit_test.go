@@ -80,7 +80,7 @@ func TestSet_GoesOwnSettingWins(t *testing.T) {
 
 // One line, however often Go collects, and none while there is room.
 func TestWatch(t *testing.T) {
-	const line = "memlimit: the app uses almost all the memory of its container and gets slow, so give the container more"
+	const line = "memlimit.limit.near"
 	for name, c := range map[string]struct {
 		limit int64
 		want  int

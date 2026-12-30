@@ -165,5 +165,6 @@ func tell(logger *slog.Logger, used, limit int64) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	logger.Warn("memlimit: the app uses almost all the memory of its container and gets slow, so give the container more", "used_bytes", used, "limit_bytes", limit)
+	logger.Warn("memlimit.limit.near", "used_bytes", used, "limit_bytes", limit,
+		"fix", "give the container more memory, since the app gets slow this close to its limit")
 }
