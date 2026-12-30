@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/core/errcode"
 )
 
 func sender() *Sender { return NewSender(Config{UserAgent: "test"}) }
@@ -105,6 +107,37 @@ func TestSend_redirect(t *testing.T) {
 			t.Errorf("Location %q: Send = %+v, want never, redirected", to, r)
 		}
 		srv.Close()
+	}
+}
+
+// TestSenderCheck_connectsToNothing holds that a check is no visit, and that a
+// name nobody can look up now is no fault.
+func TestSenderCheck_connectsToNothing(t *testing.T) {
+	var visits atomic.Int32
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ConnState = func(net.Conn, http.ConnState) { visits.Add(1) }
+	srv.Start()
+	defer srv.Close()
+	x := get(t, "home-assistant")
+	for address, r := range map[string]Reach{srv.URL + "/x": named(srv), "http://" + nameOfTheProxy + "/x": {Home: true}} {
+		if err := sender().Check(t.Context(), x, set(values(x), "address", address), r); err != nil {
+			t.Errorf("%s: Check = %v, want nil", address, err)
+		}
+	}
+	if n := visits.Load(); n != 0 {
+		t.Errorf("the server saw %d connections, want none", n)
+	}
+	if err := sender().Check(t.Context(), x, set(values(x), "address", "not one"), Reach{Home: true}); codeAt(err, "values.address") != errcode.FieldMalformed {
+		t.Errorf("Check = %v, want malformed", err)
+	}
+}
+
+// TestNewSender_timeout holds the time that docs/results.md states and callers plan with.
+func TestNewSender_timeout(t *testing.T) {
+	for name, d := range map[string]time.Duration{"SendTimeout": SendTimeout, "a sender's": NewSender(Config{}).tryTime} {
+		if d != 10*time.Second {
+			t.Errorf("%s = %v, want 10s", name, d)
+		}
 	}
 }
 
@@ -228,9 +261,14 @@ func TestSend_reach(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			x := get(t, "home-assistant")
-			r := NewSender(Config{}).Send(t.Context(), x, set(values(x), "address", c.address), nasty(), c.reach)
+			s, v := NewSender(Config{}), set(values(x), "address", c.address)
+			r := s.Send(t.Context(), x, v, nasty(), c.reach)
 			if got := r.Reason == ReasonNotAllowed && r.Outcome == Never; got != c.refused {
 				t.Errorf("Send = %+v, refused %v, want %v", r, got, c.refused)
+			}
+			err := s.Check(t.Context(), x, v, c.reach)
+			if got := codeAt(err, "values.address") == CodeNotAllowed; got != c.refused {
+				t.Errorf("Check = %v, refused %v, want %v", err, got, c.refused)
 			}
 		})
 	}
