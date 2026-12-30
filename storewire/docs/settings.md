@@ -112,11 +112,11 @@ Two functions of the `Set` stand around every write:
 
 ## Who may do what
 
-`Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right.
+`Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. The list of the sections and the history leave out what the caller may not read.
 
-Settings that ask for more than a right, such as a fresh sign-in, belong in a set of their own over a file of their own. `Adapter` takes several sets.
+Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
 
 ## A file of settings
 

@@ -1025,3 +1025,56 @@ func TestAWarningOfTheSettingsSaysHowMany(t *testing.T) {
 		t.Errorf("a file: %d %s", got.status, got.body)
 	}
 }
+
+// A section of the installation can ask for more than the others: only its own
+// save does, and no file of settings gets past it.
+func TestASectionWithAnAccessOfItsOwn(t *testing.T) {
+	person := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
+	siteRow := func(s *settingsapi.Set) *settingsapi.Section[site, settingsapi.NoSecrets] {
+		i := slices.IndexFunc(s.Rows, func(r settingsapi.Row) bool {
+			_, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets])
+			return is
+		})
+		r, _ := s.Rows[i].(*settingsapi.Section[site, settingsapi.NoSecrets])
+		return r
+	}
+	a := newApp(t, func(s *settingsapi.Set) { siteRow(s).SaveAccess = person })
+	for _, ep := range a.api.Table().Endpoints {
+		if want := ep.Name == "settings.site.save"; (ep.Access.RecentAuth != 0) != want {
+			t.Errorf("%s asks for %+v", ep.Name, ep.Access)
+		}
+	}
+	var set settingsapi.Set
+	newApp(t, func(s *settingsapi.Set) { set = *s })
+	siteRow(&set).SaveAccess = httpwire.Access{PersonOnly: true, Scope: "admin"}
+	adapter, err := settingsapi.Adapter(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range adapter.Endpoints {
+		if ep.Name == "settings.site.save" && ep.Access.Class != 0 {
+			t.Errorf("an access without a class became %+v", ep.Access)
+		}
+	}
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "admin"
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a file without the section's right: %d %s", got.status, got.body)
+	}
+	for name, edit := range map[string]func(*settingsapi.Set){
+		"a section that a file changes": func(s *settingsapi.Set) {
+			r, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+			r.SaveRight, r.SaveAccess = "", person
+		},
+		"two rights":    func(s *settingsapi.Set) { r := siteRow(s); r.SaveAccess, r.SaveRight = person, "other" },
+		"nobody to ask": func(s *settingsapi.Set) { siteRow(s).SaveAccess = person; s.May = nil },
+	} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Rows = slices.Clone(set.Rows)
+		edit(&set)
+		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "SaveAccess") {
+			t.Errorf("%s: %v, want it refused", name, err)
+		}
+	}
+}

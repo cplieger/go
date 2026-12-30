@@ -4,12 +4,12 @@ github.com/cplieger/go/health/v2 v2.1.0-dev.19 h1:lLBPjt0HDiuk9teDiGZl4Pk025lavI
 github.com/cplieger/go/health/v2 v2.1.0-dev.19/go.mod h1:+bLmDExfVXiVWZgu4uoNivKxvOCyUnSuBlNeYXJdQPA=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.89 h1:8njRxxh4Gkl02z8+DXFt3HHa6GoOmPFRkxkR4aj006A=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.89/go.mod h1:Q7li94JPnpLAn74VRPT2ZHeWyuqLQj9vk5+piDaRWB4=
-github.com/cplieger/go/httpwire v1.0.0-dev.122 h1:9uF+QeCPfF2uRkVwKK3BU3dFgAhYuFg6fyCvJeRGCbw=
-github.com/cplieger/go/httpwire v1.0.0-dev.122/go.mod h1:5abPgr48Z7J2UdJOvQ88/GbXWUscrcElI3GJyUInxEs=
+github.com/cplieger/go/httpwire v1.0.0-dev.123 h1:sK0lkfX84Pu0XwtZJn0WlLi1XgWhGQ4Ta4G8Rjmg/VU=
+github.com/cplieger/go/httpwire v1.0.0-dev.123/go.mod h1:5abPgr48Z7J2UdJOvQ88/GbXWUscrcElI3GJyUInxEs=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4 h1:mhhQ31OTDZ/XhY/z+pepKWC8QNLAUsvLiO3VBbFcNPw=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4/go.mod h1:6kvFtOfgxOIicJN5KVXHPhiNZkIGzOVCkYhJaFJkPAc=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.14 h1:Pzcyka5rswpt65dffCLFSFK01+qz/UtorXITYf47QIY=
-github.com/cplieger/go/sqlitestore v1.0.0-dev.14/go.mod h1:/nklmPxTxwS9rG1Q2FEgNsAQCTHh1Okg4crDHsYpuu8=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.17 h1:8TCeIML1/I8Ebul8NzZHXU7P0+egx8qqMJgxY8XSf7U=
+github.com/cplieger/go/sqlitestore v1.0.0-dev.17/go.mod h1:/nklmPxTxwS9rG1Q2FEgNsAQCTHh1Okg4crDHsYpuu8=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.52 h1:BfVcUo2Ih1uaQ3OMtLr2OIpjK/NT1MR1U6m416CzsY4=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.52/go.mod h1:N633lTbttI4MfrmKc5k866abLOAvtGAGaYQK9iBt/pc=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.27 h1:JMM3l102ckVKrdcvwaVDwbkWU7xaEV+6eN9wMbXMrlo=

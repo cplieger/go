@@ -66,6 +66,10 @@ An app with several files puts `Part` into each one whose saves such calls make.
 
 The package [`settingsapi`](docs/settings.md) gives the settings of your app their calls: read a section and save it, ask what a save would refuse, the history, a file to take away and a file to bring in. You describe each section and the rules for it.
 
+## Backups
+
+The package [`backupapi`](docs/backups.md) gives the backups of your app their calls: see them, make one, delete one, and bring one back. It brings the settings for them too, and no call hands out a file.
+
 ## API
 
 - `Part` is the table of kept answers, for the parts of your file.
