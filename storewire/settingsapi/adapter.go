@@ -51,6 +51,10 @@ type Set struct {
 	// Tables are tables of the app that go out and come in with the file.
 	Tables []Table
 	Rows   []Row
+	// Needs is what the app cannot work without, as groups of sections and tables:
+	// one of each group is enough, such as {"sonarr", "radarr"}. The list of the
+	// sections says of which groups nothing is set, for a first start.
+	Needs [][]string
 	// Codes and Owners are what Saving refuses with: codes of its own, and how the
 	// app's errors become codes. Every call that writes publishes them, and a
 	// check does with its save's, though it never answers them.
@@ -73,6 +77,9 @@ type Table struct {
 	// Take puts the rows of a file into the table.
 	Take settings.TakeRows
 	Name string
+	// IsSet says for [Set.Needs] whether the table has what the app needs, where that is
+	// not simply a row. It is optional, and reads only.
+	IsSet func(ctx context.Context, tx *sqlitestore.Tx) (bool, error)
 	// ReadRight and SaveRight are the rights that the app's own calls for the
 	// table ask for, empty for the set's.
 	ReadRight, SaveRight string
@@ -117,7 +124,7 @@ func (s *Set) add(a *httpwire.Adapter) error {
 			s.sections = append(s.sections, p.section)
 		}
 	}
-	errs = append(errs, s.rights(), s.complete())
+	errs = append(errs, s.rights(), s.complete(), s.needs())
 	for _, p := range parts {
 		if p.fits != nil {
 			errs = append(errs, p.fits())
@@ -147,6 +154,28 @@ func (s *Set) complete() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Set) needs() error {
+	var errs []error
+	for _, group := range s.Needs {
+		if len(group) == 0 {
+			errs = append(errs, errors.New("one group of Needs is empty"))
+		}
+		for _, n := range group {
+			if (s.section(n) == nil) == (s.table(n) == nil) {
+				errs = append(errs, fmt.Errorf("one section or one table has to have the name %q, which Needs names", n))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Set) table(name string) *Table {
+	if i := slices.IndexFunc(s.Tables, func(t Table) bool { return t.Name == name }); i >= 0 {
+		return &s.Tables[i]
+	}
+	return nil
 }
 
 // asks is a with right in place of its own, where right is not empty.
