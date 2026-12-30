@@ -65,8 +65,7 @@ export interface WorkerHostOptions extends Omit<
   readonly deliver?: (frame: Frame, scope: ReadonlySet<string>) => boolean;
   /**
    * Folded over every frame the stream delivers, in order, into the host's retained frame, which
-   * a tab that attaches, or answers again after its port expired, receives before any later frame
-   * (the change feed passes `retainListening`).
+   * a tab that attaches, or answers again after its port expired, receives before any later frame.
    * The retained frame is cleared when the connection ends; a throw drops it, is reported with
    * `reportError`, and reconnects the stream.
    */
