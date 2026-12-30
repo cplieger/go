@@ -25,7 +25,7 @@ type own struct {
 	says func() string
 }
 
-func (e own) Error() string    { return "own" }
+func (own) Error() string      { return "own" }
 func (e own) Unwrap() error    { return e.err }
 func (e own) Describe() string { return e.says() }
 
@@ -34,7 +34,7 @@ func says(s string) func() string { return func() string { return s } }
 // endless is a tree without an end.
 type endless struct{ n int }
 
-func (e endless) Error() string { return "endless" }
+func (endless) Error() string   { return "endless" }
 func (e endless) Unwrap() error { return endless{e.n + 1} }
 
 func dial(err error) error {
