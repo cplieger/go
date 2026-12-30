@@ -6,8 +6,8 @@ require (
 	github.com/cplieger/go/core v1.0.0-dev.4
 	github.com/cplieger/go/health/v2 v2.1.0-dev.20
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.89
-	github.com/cplieger/go/httpwire v1.0.0-dev.130
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.25
+	github.com/cplieger/go/httpwire v1.0.0-dev.132
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.30
 )
 
 require (
