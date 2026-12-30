@@ -2,6 +2,14 @@
 
 This page lists, newest first, what each breaking change of callgate changed and the edits an app makes for it. To find the steps between your pin and the new one, run `git diff callgate/<your version>..callgate/<new version> -- callgate/docs/migrating.md` in a clone of cplieger/go, such as `git diff callgate/v1.0.0-dev.22..callgate/v1.0.0-dev.29 -- callgate/docs/migrating.md`, and do the edits it adds oldest first.
 
+## Every refused credential waits before it goes off
+
+A `Refused` answer that was `Attributed` disabled the credential at once. Now every `Refused` makes it wait 5 and then 30 minutes, and the third in a row disables it.
+
+1. `DisableRefused` is gone. `DisableRepeated` keeps its value 2, and a stored record with the value 1 still disables its credential. Delete your branch for `DisableRefused`.
+2. Leave `Attributed` out of a `Refused` answer. It counts only for a `Transient` one, where it says that a write did not run.
+3. A page that shows the state of a key shows `credential_wait` with `Until` for up to 35 minutes, before it shows `credential_disabled`.
+
 ## A write that provably never left did not run
 
 `Act` and `OutcomeOf` answer `OutcomeRefused` for a write whose error `httpclient.Unsent` proves unsent, such as a connection that took too long to open. They answered `OutcomeUnknown`. In turn a cause proves nothing by itself any more: `CauseDNS`, `CauseRefused` and `CauseTLS` without that proof, and a 301, 302 or 303, are `OutcomeUnknown`. `Wrap` watches an `*http.Transport` for the proof.

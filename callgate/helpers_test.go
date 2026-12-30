@@ -156,8 +156,16 @@ func refused() error {
 	return &upErr{msg: "401 Unauthorized", a: callgate.Answer{Kind: callgate.Refused, Status: http.StatusUnauthorized}}
 }
 
-func attributedRefused() error {
-	return &upErr{msg: "401 Unauthorized", a: callgate.Answer{Kind: callgate.Refused, Attributed: true, Status: http.StatusUnauthorized}}
+// third is a call that is refused after b's credential was refused twice, so it switches it off.
+func third(b *callgate.Binding) func(context.Context) error {
+	callgate.LastTry(b)
+	return returns(refused())
+}
+
+func refuseThird(t *testing.T, g *callgate.Gate, credential string) error {
+	t.Helper()
+	b := g.Bind(t.Context(), secret(credential))
+	return b.Call(t.Context(), callgate.Person, third(b))
 }
 
 func limited(a callgate.Answer) error {

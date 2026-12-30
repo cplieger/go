@@ -274,17 +274,15 @@ type DisableReason int
 
 // The disable reasons.
 const (
-	DisableRefused  DisableReason = iota + 1 // one refusal the classifier attributed to the credential
-	DisableRepeated                          // three refusals in a row the classifier did not attribute
+	// DisableRepeated is three refusals in a row. 1 was one refusal alone, which disables
+	// nothing any more.
+	DisableRepeated DisableReason = 2
 )
 
 // String is r's snake_case name, or DisableReason(n) for a value outside the
 // set.
 func (r DisableReason) String() string {
-	switch r {
-	case DisableRefused:
-		return "refused"
-	case DisableRepeated:
+	if r == DisableRepeated {
 		return "repeated"
 	}
 	return "DisableReason(" + strconv.Itoa(int(r)) + ")"

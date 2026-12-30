@@ -370,7 +370,7 @@ func TestTeach_aContextEndedUnderTheLockAppliesNothing(t *testing.T) {
 
 func TestLearn_aLessonWhoseContextEndsUnderTheLockKeepsFnsVerdict(t *testing.T) {
 	refusal := errors.New("401 Unauthorized")
-	cfg := Config{Service: "svc", Classify: func(error) Answer { return Answer{Kind: Refused, Attributed: true, Status: 401} }, Disables: &noRecords{}}
+	cfg := Config{Service: "svc", Classify: func(error) Answer { return Answer{Kind: Refused, Status: 401} }, Disables: &noRecords{}}
 	g, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -413,7 +413,7 @@ func (c *endsAfterTheLock) Err() error {
 }
 
 func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
-	refusedAnswer := Answer{Kind: Refused, Attributed: true, Status: 401}
+	refusedAnswer := Answer{Kind: Refused, Status: 401}
 	transient := Answer{Kind: Transient}
 	// An applied row names the result fn's verdict keeps and the state its
 	// lesson publishes, whose delivery ends ctx; every other row's ctx ends
@@ -461,6 +461,9 @@ func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 				if v, _ := g.learn(t.Context(), b, &cfg, fnErr, &trail{}); v.result != tc.result || ctx.Err() != nil {
 					t.Fatalf("priming lesson %d: verdict %+v, ctx %v; want %s and ctx live", i+1, v, ctx.Err(), tc.result)
 				}
+			}
+			if tc.code == StateCredentialDisabled {
+				LastTry(b)
 			}
 			if tc.release {
 				b.Release()

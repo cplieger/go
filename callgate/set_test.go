@@ -465,7 +465,7 @@ func TestSetGatesIsolated(t *testing.T) {
 		st := newStore()
 		one, b1 := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
 		two, b2 := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
-		_ = b1.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = b1.Call(t.Context(), callgate.Person, third(b1))
 		if st := one.State(); st.Health != callgate.HealthDisabled {
 			t.Errorf("State = %+v, want disabled", st)
 		}
@@ -482,7 +482,7 @@ func TestSetGatesIsolated(t *testing.T) {
 		st := newStore()
 		var s callgate.Set
 		_, b1 := add(t, &s, st, "user:1", nil)
-		_ = b1.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = b1.Call(t.Context(), callgate.Person, third(b1))
 		s.Close()
 		var again callgate.Set
 		one, b := add(t, &again, st, "user:1", nil)
@@ -631,7 +631,7 @@ func TestRemove(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
 		_, b := add(t, &s, st, "user:1", nil)
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = b.Call(t.Context(), callgate.Person, third(b))
 		s.Remove("user:1")
 		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:key-user:1"}) {
 			t.Errorf("records after Remove = %v, want the refused key's kept", fps)
@@ -806,8 +806,9 @@ func TestRemove(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
 		_, b := add(t, &s, st, "user:1", nil)
+		callgate.LastTry(b)
 		release := make(chan struct{})
-		running := blocked(t, b, callgate.Person, release, attributedRefused())
+		running := blocked(t, b, callgate.Person, release, refused())
 		synctest.Wait()
 		s.Remove("user:1")
 		close(release)
@@ -838,7 +839,7 @@ func TestClose(t *testing.T) {
 		st := newStore()
 		_, b := add(t, &s, st, "user:1", nil)
 		_, bd := add(t, &s, st, "user:2", nil)
-		_ = bd.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = bd.Call(t.Context(), callgate.Person, third(bd))
 		release := make(chan struct{})
 		running := []<-chan error{blocked(t, b, callgate.Person, release, nil), blocked(t, b, callgate.Person, release, nil)}
 		synctest.Wait()

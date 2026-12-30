@@ -41,7 +41,7 @@ func TestStateShowsWorst(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(t.Context(), secret("key-a"))
 		cool(t, b)
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = b.Call(t.Context(), callgate.Person, third(b))
 		if s := g.State(); s.Health != callgate.HealthDisabled || s.Code != callgate.StateCredentialDisabled || s.Reason == "" {
 			t.Errorf("State = %+v, want disabled credential_disabled with its reason", s)
 		}
@@ -166,7 +166,7 @@ func TestObserverStateAtUntil(t *testing.T) {
 	})
 	inBubble(t, "disabled_has_no_end", func(t *testing.T) {
 		g, got := watch(t)
-		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = refuseThird(t, g, "key-a")
 		time.Sleep(48 * time.Hour)
 		if want := []seen{{callgate.StateCredentialDisabled, 0}}; !slices.Equal(got(), want) {
 			t.Errorf("Observer.State = %v, want %v", got(), want)
@@ -222,12 +222,12 @@ func TestObserverMayForget(t *testing.T) {
 		st := newStore()
 		st.fault(&st.putErr, errBusy)
 		g, errs := watch(t, st)
-		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = refuseThird(t, g, "key-a")
 		check(t, errs())
 	})
 	inBubble(t, "probe_clears_record", func(t *testing.T) {
 		g, errs := watch(t, newStore())
-		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = refuseThird(t, g, "key-a")
 		if _, err := g.Probe(t.Context(), secret("key-a"), returns(nil)); err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -235,7 +235,7 @@ func TestObserverMayForget(t *testing.T) {
 	})
 	inBubble(t, "forget_clears_record", func(t *testing.T) {
 		g, errs := watch(t, newStore())
-		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = refuseThird(t, g, "key-a")
 		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 		defer cancel()
 		if err := g.Forget(ctx, secret("key-a")); err != nil {

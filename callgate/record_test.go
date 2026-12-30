@@ -26,13 +26,13 @@ func warnLine(logs, want string) string {
 	return ""
 }
 
-// refuseIn binds credential on g, sees one success and lets an attributed
-// refusal disable it.
+// refuseIn binds credential on g, sees one success and lets the third refusal in
+// a row disable it.
 func refuseIn(t *testing.T, g *callgate.Gate, credential string) *callgate.Binding {
 	t.Helper()
 	b := g.Bind(t.Context(), secret(credential))
 	_ = b.Call(t.Context(), callgate.Person, returns(nil))
-	_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+	_ = b.Call(t.Context(), callgate.Person, third(b))
 	return b
 }
 
@@ -161,11 +161,12 @@ func TestRecordsPerCredential(t *testing.T) {
 		b := g.Bind(t.Context(), secret("tok-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		release := make(chan struct{})
-		second := blocked(t, b, callgate.Person, release, attributedRefused())
+		second := blocked(t, b, callgate.Person, release, refused())
+		callgate.LastTry(b)
 		bs.block.Store(true)
 		now := make(chan struct{})
 		close(now)
-		first := blocked(t, b, callgate.Person, now, attributedRefused())
+		first := blocked(t, b, callgate.Person, now, refused())
 		<-bs.entered
 		bs.block.Store(false)
 		close(release)
@@ -177,13 +178,13 @@ func TestRecordsPerCredential(t *testing.T) {
 			t.Errorf("records = %v, want one for the one credential", fps)
 		}
 	})
-	inBubble(t, "old_token_attributed", func(t *testing.T) {
+	inBubble(t, "old_token", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
 		old := g.Bind(t.Context(), secret("tok-a"))
 		_ = old.Call(t.Context(), callgate.Person, returns(nil))
 		newest := g.Bind(t.Context(), secret("tok-b"))
-		_ = old.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = old.Call(t.Context(), callgate.Person, third(old))
 		refusedNow(t, old, "the old token after an attributed refusal")
 		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
 			t.Errorf("records = %v, want the old token's own", fps)
@@ -418,7 +419,7 @@ func TestRecordsMeetingStoreCalls(t *testing.T) {
 		<-br.entered
 		br.block.Store(false)
 		called := make(chan error, 1)
-		go func() { called <- b.Call(t.Context(), callgate.Person, returns(attributedRefused())) }()
+		go func() { called <- b.Call(t.Context(), callgate.Person, third(b)) }()
 		synctest.Wait()
 		close(br.release)
 		if err := <-forgot; err != nil {
@@ -438,7 +439,7 @@ func TestRecordsMeetingStoreCalls(t *testing.T) {
 		runsNow(t, b, "tok-a")
 		bp.block.Store(true)
 		called := make(chan error, 1)
-		go func() { called <- b.Call(t.Context(), callgate.Person, returns(attributedRefused())) }()
+		go func() { called <- b.Call(t.Context(), callgate.Person, third(b)) }()
 		<-bp.entered
 		bp.block.Store(false)
 		// The write holds the records lock, so a live ctx would wait out
@@ -588,22 +589,25 @@ func TestForgetRecord(t *testing.T) {
 func TestLateRefusalAfterRotation(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		err  error
+		last bool         // the refusal is the third in a row
 		code errcode.Code // the old credential's refusal after it
 	}{
-		{"attributed", attributedRefused(), "upstream_credential_disabled"},
-		{"unattributed", refused(), "upstream_credential_wait"},
+		{"third", true, "upstream_credential_disabled"},
+		{"first", false, "upstream_credential_wait"},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore())
 			old := g.Bind(t.Context(), secret("tok-a"))
 			runsNow(t, old, "tok-a before the rotation")
+			if tc.last {
+				callgate.LastTry(old)
+			}
 			answer := make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
 				done <- old.Call(t.Context(), callgate.Person, func(context.Context) error {
 					<-answer
-					return tc.err
+					return refused()
 				})
 			}()
 			synctest.Wait()

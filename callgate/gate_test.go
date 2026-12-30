@@ -80,7 +80,7 @@ func TestAdmissionOrder(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
 		b := g.Bind(t.Context(), secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = b.Call(t.Context(), callgate.Person, third(b))
 		b.Release()
 		if called, err := ran(t, b, callgate.Person); called || !errors.Is(err, callgate.ErrReleased) {
 			t.Errorf("a released disabled binding: ran %v, err %v; want ErrReleased", called, err)
@@ -108,7 +108,7 @@ func TestAdmissionOrder(t *testing.T) {
 	inBubble(t, "disabled_before_hold", func(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(t.Context(), secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = b.Call(t.Context(), callgate.Person, third(b))
 		holdByProbe(t, g)
 		called, err := ran(t, b, callgate.Person)
 		if called {
@@ -326,16 +326,17 @@ func TestRefusalLadder(t *testing.T) {
 		}
 		refusal(t, err, "upstream_credential_disabled")
 	})
-	inBubble(t, "attributed_disables_at_once", func(t *testing.T) {
+	inBubble(t, "a_clear_refusal_waits_too", func(t *testing.T) {
 		st := newStore()
-		g := newGate(t, st)
-		b := g.Bind(t.Context(), secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		if _, found := st.record(t); !found {
-			t.Error("an attributed refusal wrote no record")
+		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
+		clear := answer(callgate.Answer{Kind: callgate.Refused, Attributed: true, Status: http.StatusUnauthorized})
+		_ = b.Call(t.Context(), callgate.Person, returns(clear))
+		if _, found := st.record(t); found {
+			t.Error("one refusal wrote a record")
 		}
-		_, err := ran(t, b, callgate.Person)
-		refusal(t, err, "upstream_credential_disabled")
+		if got := waitOf(t, b.Call(t.Context(), callgate.Person, returns(nil)), "upstream_credential_wait"); got != 5*time.Minute {
+			t.Errorf("the first refusal waits %v, want 5m", got)
+		}
 	})
 	inBubble(t, "success_between_resets", func(t *testing.T) {
 		g := newGate(t, newStore())
@@ -354,13 +355,14 @@ func TestRefusalLadder(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
 		b := g.Bind(t.Context(), secret("key-a"))
-		body := &upErr{msg: `401 {"error":"bad key key-a in header"}`, a: callgate.Answer{Kind: callgate.Refused, Attributed: true, Status: http.StatusUnauthorized}}
+		callgate.LastTry(b)
+		body := &upErr{msg: `401 {"error":"bad key key-a in header"}`, a: callgate.Answer{Kind: callgate.Refused, Status: http.StatusUnauthorized}}
 		_ = b.Call(t.Context(), callgate.Person, returns(body))
 		rec, _ := st.record(t)
-		if rec.Reason != callgate.DisableRefused || rec.Status != http.StatusUnauthorized {
-			t.Errorf("record = %v %d, want refused 401", rec.Reason, rec.Status)
+		if rec.Reason != callgate.DisableRepeated || rec.Status != http.StatusUnauthorized {
+			t.Errorf("record = %v %d, want repeated 401", rec.Reason, rec.Status)
 		}
-		if s := g.State(); s.Reason != "the credential was refused: answered 401" {
+		if s := g.State(); s.Reason != "the credential was refused 3 times: answered 401" {
 			t.Errorf("State reason = %q, want the gate's own wording, not the upstream's text", s.Reason)
 		}
 	})
@@ -392,11 +394,12 @@ func TestRecordWriteBounded(t *testing.T) {
 			t.Fatalf("New: %v", err)
 		}
 		b := g.Bind(t.Context(), secret("key-a"))
+		callgate.LastTry(b)
 		ctx, cancel := context.WithCancel(t.Context())
 		start := time.Now()
 		err = b.Call(ctx, callgate.Background, func(context.Context) error {
 			time.AfterFunc(time.Second, cancel)
-			return attributedRefused()
+			return refused()
 		})
 		cancel()
 		if e, ok := errors.AsType[*upErr](err); !ok || e.a.Kind != callgate.Refused {
@@ -509,7 +512,7 @@ func TestCancelledCallsTeachNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(t.Context(), secret("key-a"))
-		for _, fail := range []error{transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), attributedRefused()} {
+		for _, fail := range []error{transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), transient(httpclient.CauseReset), refused()} {
 			ctx, cancel := context.WithCancel(t.Context())
 			err := b.Call(ctx, callgate.Person, func(context.Context) error { cancel(); return fail })
 			if !errors.Is(err, context.Canceled) {
@@ -583,7 +586,7 @@ func TestReleasedBindingRefusesAndIgnores(t *testing.T) {
 			b := g.Bind(t.Context(), secret("key-a"))
 			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { b.Release(); return err })
 		}
-		inFlight(attributedRefused())
+		inFlight(refused())
 		for range 5 {
 			inFlight(transient(httpclient.CauseDNS))
 		}

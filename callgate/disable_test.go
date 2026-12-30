@@ -11,9 +11,9 @@ import (
 	"github.com/cplieger/go/callgate"
 )
 
-// refusedWith is a Refused answer carrying status, attributed or not.
-func refusedWith(status int, attributed bool) error {
-	return &upErr{msg: "refused", a: callgate.Answer{Kind: callgate.Refused, Attributed: attributed, Status: status}}
+// refusedWith is a Refused answer carrying status.
+func refusedWith(status int) error {
+	return &upErr{msg: "refused", a: callgate.Answer{Kind: callgate.Refused, Status: status}}
 }
 
 // TestDisableReasonString pins each reason's value and name, which a
@@ -25,7 +25,7 @@ func TestDisableReasonString(t *testing.T) {
 		n    int
 	}{
 		{"DisableReason(0)", 0, 0},
-		{"refused", callgate.DisableRefused, 1},
+		{"DisableReason(1)", 1, 1},
 		{"repeated", callgate.DisableRepeated, 2},
 		{"DisableReason(9)", 9, 9},
 	} {
@@ -45,17 +45,15 @@ func TestDisableCause(t *testing.T) {
 		reason callgate.DisableReason
 		status int
 	}{
-		{name: "attributed", reason: callgate.DisableRefused, status: http.StatusForbidden, text: "the credential was refused: answered 403", refuse: func(t *testing.T, b *callgate.Binding) {
-			_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden, true)))
-		}},
 		{name: "repeated", reason: callgate.DisableRepeated, status: http.StatusForbidden, text: "the credential was refused 3 times: answered 403", refuse: func(t *testing.T, b *callgate.Binding) {
 			for _, status := range []int{http.StatusUnauthorized, http.StatusUnauthorized, http.StatusForbidden} {
-				_ = b.Call(t.Context(), callgate.Background, returns(refusedWith(status, false)))
+				_ = b.Call(t.Context(), callgate.Background, returns(refusedWith(status)))
 				time.Sleep(time.Hour)
 			}
 		}},
-		{name: "no_status", reason: callgate.DisableRefused, status: 0, text: "the credential was refused", refuse: func(t *testing.T, b *callgate.Binding) {
-			_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(0, true)))
+		{name: "no_status", reason: callgate.DisableRepeated, status: 0, text: "the credential was refused 3 times", refuse: func(t *testing.T, b *callgate.Binding) {
+			callgate.LastTry(b)
+			_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(0)))
 		}},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
@@ -73,9 +71,9 @@ func TestDisableCause(t *testing.T) {
 	inBubble(t, "not_stored", func(t *testing.T) {
 		st := newStore()
 		g, _ := refuseUnsaved(t, st, &st.putErr)
-		want := "the credential was refused: answered 401 (not stored)"
-		if s := g.State(); s.Disable != callgate.DisableRefused || s.Status != http.StatusUnauthorized || s.Reason != want {
-			t.Errorf("State = %+v, want Disable refused, Status 401 and Reason %q", s, want)
+		want := "the credential was refused 3 times: answered 401 (not stored)"
+		if s := g.State(); s.Disable != callgate.DisableRepeated || s.Status != http.StatusUnauthorized || s.Reason != want {
+			t.Errorf("State = %+v, want Disable repeated, Status 401 and Reason %q", s, want)
 		}
 	})
 }
@@ -88,7 +86,7 @@ func TestDisableCauseSurvivesRestart(t *testing.T) {
 		before := newGate(t, st)
 		b := before.Bind(t.Context(), secret("key-a"))
 		for _, status := range []int{http.StatusUnauthorized, http.StatusUnauthorized, http.StatusForbidden} {
-			_ = b.Call(t.Context(), callgate.Background, returns(refusedWith(status, false)))
+			_ = b.Call(t.Context(), callgate.Background, returns(refusedWith(status)))
 			time.Sleep(time.Hour)
 		}
 		after := newGate(t, st)
@@ -130,7 +128,7 @@ func TestStoredReasonOutsideSet(t *testing.T) {
 func TestStateStatusOutsideDisable(t *testing.T) {
 	inBubble(t, "credential_wait", func(t *testing.T) {
 		g := newGate(t, newStore())
-		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden, false)))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden)))
 		if s := g.State(); s.Code != callgate.StateCredentialWait || s.Status != http.StatusForbidden || s.Disable != 0 {
 			t.Errorf("State = %+v, want credential_wait with Status 403 and no Disable", s)
 		}
@@ -141,7 +139,7 @@ func TestStateStatusOutsideDisable(t *testing.T) {
 	})
 	inBubble(t, "credential_wait_no_status", func(t *testing.T) {
 		g := newGate(t, newStore())
-		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(refusedWith(0, false)))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(refusedWith(0)))
 		if s := g.State(); s.Code != callgate.StateCredentialWait || s.Status != 0 {
 			t.Errorf("State = %+v, want credential_wait with Status 0", s)
 		}
@@ -179,16 +177,21 @@ func TestObserverHearsDisableCause(t *testing.T) {
 			}
 		})
 		b := g.Bind(t.Context(), secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusUnauthorized, false)))
+		_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusUnauthorized)))
 		time.Sleep(5 * time.Minute)
 		synctest.Wait()
-		_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden, true)))
+		_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden)))
+		time.Sleep(30 * time.Minute)
+		synctest.Wait()
+		_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden)))
 		mu.Lock()
 		defer mu.Unlock()
 		want := []seen{
 			{callgate.StateCredentialWait, 0, http.StatusUnauthorized},
 			{"", 0, 0},
-			{callgate.StateCredentialDisabled, callgate.DisableRefused, http.StatusForbidden},
+			{callgate.StateCredentialWait, 0, http.StatusForbidden},
+			{"", 0, 0},
+			{callgate.StateCredentialDisabled, callgate.DisableRepeated, http.StatusForbidden},
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("Observer.State = %v, want %v", got, want)

@@ -15,7 +15,7 @@ callgate names no status code. Each row below keys on what the answer says, and 
 | A secondary limit: the secondary-limit message, or any `Retry-After` | `Limited` | empty, whatever pool the request drew on | `RetryAfter`, else `Reset` when the remaining figure is 0, else the curve from one minute |
 | A primary limit: not secondary, remaining figure 0 | `Limited` | the answer's pool (`x-ratelimit-resource`, such as `core`, `search` or `graphql`) | the answer's own `Reset` (`x-ratelimit-reset`) |
 | Any other 429 | `Limited` | empty | the curve from one minute |
-| The bound token refused: a 401 | `Refused`, `Attributed` | | disabled at once |
+| The bound token refused: a 401 | `Refused` | | waits 5 and then 30 minutes, off at the third in a row |
 | This request alone refused: a 403 with none of the signals above, or a 404 | `OK` with the error | | nothing is held and nothing counts toward a disable |
 
 On REST, GitHub answers both limits with a 403 or a 429. On a GraphQL document, a primary limit comes at 200 with `x-ratelimit-remaining` at 0, and a secondary limit at 200 or 403 with the secondary-limit message in the envelope's `errors` ([GraphQL rate limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api), "Exceeding the rate limit"). A remaining figure of 0 alone does not tell the two limits apart, but the message and `Retry-After` do.

@@ -429,7 +429,7 @@ func TestForget_anEndedContextAnswersItsErrorAtEveryExit(t *testing.T) {
 		t.Errorf("Set.Forget of an unknown key on an ended context = %v, want context.Canceled", err)
 	}
 	rs := &endingRecords{store: newStore()}
-	other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
+	other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRepeated}
 	if err := rs.store.PutDisable(t.Context(), service+"/user:1", other); err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +568,7 @@ func TestAct_aRefusalReadAfterTheDeadlineKeepsItsOutcome(t *testing.T) {
 		r := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
 			admitted(t, ctx, g, knownWrite).Done(true, http.StatusUnauthorized)
 			time.Sleep(2 * time.Minute)
-			return attributedRefused()
+			return refused()
 		})
 		if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, context.DeadlineExceeded) {
 			t.Errorf("Act whose refused write was read after its deadline = %+v, want OutcomeRefused with context.DeadlineExceeded", r)

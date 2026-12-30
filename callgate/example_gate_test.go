@@ -72,7 +72,7 @@ func classifyStatus(err error) callgate.Answer {
 	case http.StatusTooManyRequests:
 		return callgate.Answer{Kind: callgate.Limited, Status: se.status, RetryAfter: se.retryAfter}
 	case http.StatusUnauthorized:
-		return callgate.Answer{Kind: callgate.Refused, Attributed: true, Status: se.status}
+		return callgate.Answer{Kind: callgate.Refused, Status: se.status}
 	}
 	return callgate.Answer{Kind: callgate.OK, Status: se.status}
 }

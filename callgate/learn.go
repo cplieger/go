@@ -22,7 +22,7 @@ const (
 	coolWindow    = 10 * time.Minute
 )
 
-// authCooldowns[n-1] is the wait after the nth unattributed refusal.
+// authCooldowns[n-1] is the wait after the nth refusal in a row.
 var authCooldowns = [maxAuthFailures - 1]time.Duration{5 * time.Minute, 30 * time.Minute}
 
 // curve is the step'th wait on the curve.
@@ -255,12 +255,9 @@ func (g *Gate) refused(b *Binding, a Answer) *disableSave {
 	now := time.Now()
 	n := c.failures + 1
 	var s *disableSave
-	switch {
-	case a.Attributed:
-		s = g.disable(b, c, disableCause{DisableRefused, a.Status})
-	case n < maxAuthFailures:
+	if n < maxAuthFailures {
 		c.failures, c.authUntil, c.waitStatus = n, now.Add(authCooldowns[n-1]), a.Status
-	default:
+	} else {
 		s = g.disable(b, c, disableCause{DisableRepeated, a.Status})
 	}
 	g.publish(now)
@@ -277,14 +274,9 @@ type disableCause struct {
 
 // text is c as State.Reason words it.
 func (c disableCause) text() string {
-	var what string
-	switch c.reason {
-	case DisableRefused:
-		what = "the credential was refused"
-	case DisableRepeated:
+	what := "the credential was disabled"
+	if c.reason == DisableRepeated {
 		what = "the credential was refused " + strconv.Itoa(maxAuthFailures) + " times"
-	default:
-		what = "the credential was disabled"
 	}
 	if c.status != 0 {
 		what += ": answered " + strconv.Itoa(c.status)
