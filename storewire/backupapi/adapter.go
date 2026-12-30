@@ -1,6 +1,7 @@
 package backupapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -29,7 +30,8 @@ type Config struct {
 	Open func() *sqlitestore.Set
 	// Section is that of [Section], and SettingsFile the file of the store that holds it.
 	Section *settings.Section[Settings]
-	// Who is the name of whoever makes the call, for the list and the state.
+	// Who is the name of whoever makes the call, for the list and the state. Where it is
+	// empty, as during the setup, "setup" stands there.
 	Who func(ctx context.Context) string
 	// Restart begins to end the app in order, so that its start runs again and calls
 	// [backup.Backups.CarryOut]. It returns at once: the answer still goes out. An app
@@ -37,7 +39,7 @@ type Config struct {
 	// "restart: unless-stopped" in its compose file.
 	Restart func()
 	// RestartNote is the app's own sentence on what a restart cuts now, such as jobs
-	// that run, or empty. It is optional.
+	// that run, or empty. It is optional, and nobody asks for it during the setup.
 	RestartNote func(ctx context.Context) (string, error)
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
@@ -54,6 +56,12 @@ type Config struct {
 	// them if you like. Restore says who may bring one back, delete one and change the
 	// settings: a person with a right of its own who has just signed in.
 	Read, Make, Restore httpwire.Access
+	// Setup lets whoever sets the app up bring a backup back before there is anybody
+	// with a right, such as by the code from the server's log. Its calls are the
+	// backups.setup ones, and without it there are none. It is a Key with a scheme that
+	// only the setup of the app has: New can compare it with Read, Make and Restore
+	// alone. The guard has to refuse that scheme as soon as the app has an owner.
+	Setup httpwire.Access
 	// Store is what the app opens its store with.
 	Store sqlitestore.Config
 }
@@ -83,11 +91,8 @@ const (
 
 // New refuses a Config that cannot work.
 func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
-	switch r := c.Restore; {
-	case c.Backups == nil || c.Open == nil || c.Section == nil || c.SettingsFile == "" || c.Dir == "" || c.Who == nil || c.Restart == nil:
-		return nil, errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Dir, Who and Restart")
-	case r.Class != httpwire.Session || !r.PersonOnly || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
-		return nil, errors.New("backupapi: Restore replaces all data, so it is a Session with PersonOnly, RecentFullSignIn and a Scope")
+	if err := c.check(); err != nil {
+		return nil, err
 	}
 	for word, t := range c.Counts {
 		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == t.File }) || t.Table == "" {
@@ -95,6 +100,21 @@ func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
 		}
 	}
 	return &Calls{c: c, tell: map[int]func(string, ...string){}}, nil
+}
+
+func (c *Config) check() error {
+	switch r := c.Restore; {
+	case c.Backups == nil || c.Open == nil || c.Section == nil || c.SettingsFile == "" || c.Dir == "" || c.Who == nil || c.Restart == nil:
+		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Dir, Who and Restart")
+	case r.Class != httpwire.Session || !r.PersonOnly || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
+		return errors.New("backupapi: Restore replaces all data, so it is a Session with PersonOnly, RecentFullSignIn and a Scope")
+	case c.Setup.Class != 0 && (c.Setup.Class != httpwire.Key || slices.ContainsFunc(c.Setup.Schemes, func(s string) bool {
+		return slices.Contains(slices.Concat(c.Read.Schemes, c.Make.Schemes, r.Schemes), s)
+	})):
+		return errors.New("backupapi: Setup brings a backup back without a sign-in, so it is a Key with a scheme of its own, such as the code of the setup")
+	default:
+		return nil
+	}
 }
 
 // Changed tells the open pages, for the Changed of the [backup.Config].
@@ -106,6 +126,13 @@ func (c *Calls) Changed() {
 	}
 }
 
+// Found reports whether there is a backup to begin with, or the folder does not
+// answer. An app that asks for no code at home while it is empty asks for one then.
+func (c *Calls) Found(ctx context.Context) bool {
+	all, _, err := c.parts(ctx)
+	return err != nil || len(all) > 0
+}
+
 // Adapter answers the calls, for the Adapters of a table.
 func (c *Calls) Adapter() *httpwire.Adapter {
 	a := &httpwire.Adapter{
@@ -113,19 +140,29 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Areas: []httpwire.Area{{Name: area, Description: "The backups of the app: each night's, those by hand and by a key, and the way back to one. No call hands out a file."}},
 	}
 	owners := []*httpwire.Owner{Owner(), storewire.Owner()}
-	add := func(ep httpwire.Endpoint, b httpwire.Binding) { //nolint:gocritic // once, at the start
-		ep.Adapter, ep.Owners, ep.Name = adapterName, owners, area+"."+ep.Name
-		if ep.Method == http.MethodGet && c.c.Changes != "" && ep.Name != area+".folders" {
+	// setup says that the call is there before anybody has a right, too.
+	add := func(setup bool, ep httpwire.Endpoint, bind func(name string) httpwire.Binding) { //nolint:gocritic // once, at the start
+		ep.Adapter, ep.Owners = adapterName, owners
+		put := func(ep httpwire.Endpoint) { //nolint:gocritic // see above
+			a.Endpoints, a.Bindings = append(a.Endpoints, ep), append(a.Bindings, bind(ep.Name))
+		}
+		if early := ep; setup && c.c.Setup.Class != 0 {
+			early.Name, early.Path, early.Access = area+".setup."+ep.Name, "/backups/setup/"+ep.Name, c.c.Setup
+			early.Summary += " during the setup"
+			put(early)
+		}
+		if ep.Method == http.MethodGet && c.c.Changes != "" && ep.Name != "folders" {
 			ep.Changes = []string{c.c.Changes}
 		}
-		a.Endpoints, a.Bindings = append(a.Endpoints, ep), append(a.Bindings, b)
+		ep.Name = area + "." + ep.Name
+		put(ep)
 	}
-	add(httpwire.Endpoint{
+	add(true, httpwire.Endpoint{
 		Name: "runs", Method: http.MethodGet, Path: "/backups/runs", Access: c.c.Read, Response: reflect.TypeFor[Runs](),
 		Summary:     "Read which backups there are",
 		Description: "Answers each backup with when, why and by whom it was made, how much is in it, what is not, and whether this version can take it back. The newest is first.",
 		Codes:       []errcode.Code{CodeFolderGone},
-	}, httpwire.Bind(area+".runs", func(ctx context.Context, _ httpwire.NoParts) (Runs, error) {
+	}, bound(func(ctx context.Context, _ httpwire.NoParts) (Runs, error) {
 		all, same, err := c.parts(ctx)
 		out := Runs{Runs: make([]Run, len(all)), SameDisk: same}
 		for i, p := range all {
@@ -133,55 +170,59 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		}
 		return out, err
 	}))
-	add(httpwire.Endpoint{
+	add(true, httpwire.Endpoint{
 		Name: "state", Method: http.MethodGet, Path: "/backups/state", Access: c.c.Read, Response: reflect.TypeFor[State](),
 		Summary:     "Read how the backups stand",
 		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, and how the last way back went.",
-	}, httpwire.Bind(area+".state", c.state))
-	add(httpwire.Endpoint{
+	}, func(name string) httpwire.Binding {
+		return httpwire.Bind(name, func(ctx context.Context, _ httpwire.NoParts) (State, error) {
+			return c.state(ctx, name == area+".state")
+		})
+	})
+	add(false, httpwire.Endpoint{
 		Name: "make", Method: http.MethodPost, Path: "/backups/make", Access: c.c.Make, Status: http.StatusAccepted, Response: reflect.TypeFor[Attempt](),
 		Summary:     "Make a backup now",
 		Description: "Begins a backup and answers the name of the attempt. Read that attempt until it has ended. An API key makes one in five minutes.",
 		Codes:       []errcode.Code{CodeRunning, CodeRecent},
-	}, httpwire.Bind(area+".make", c.make))
-	add(httpwire.Endpoint{
+	}, bound(c.make))
+	add(false, httpwire.Endpoint{
 		Name: "attempts.get", Method: http.MethodGet, Path: "/backups/attempts/{attempt}", Access: c.c.Make,
 		Params: reflect.TypeFor[attemptRef](), Response: reflect.TypeFor[Attempt](),
 		Summary:     "Read how an attempt went",
 		Description: "Answers whether the backup is made. The app knows the last twenty attempts until it ends. After that the list of the backups says what was made.",
 		Codes:       []errcode.Code{CodeUnknown},
-	}, httpwire.Bind(area+".attempts.get", c.attempt))
-	add(httpwire.Endpoint{
+	}, bound(c.attempt))
+	add(false, httpwire.Endpoint{
 		Name: "runs.delete", Method: http.MethodDelete, Path: "/backups/runs/{run}", Access: c.c.Restore, Params: reflect.TypeFor[runRef](),
 		Summary:     "Delete a backup",
 		Description: "Deletes a backup with all its files, for good.",
 		Codes:       []errcode.Code{CodeUnknown, CodeRunning, CodeFolderGone},
-	}, httpwire.Bind(area+".runs.delete", c.remove))
+	}, bound(c.remove))
 	back := []errcode.Code{CodeUnknown, CodeRunning, CodeNotAgreed, CodeNewer, CodeOlder, CodeDamaged, CodeOtherApp}
-	add(httpwire.Endpoint{
+	add(true, httpwire.Endpoint{
 		Name: "restore", Method: http.MethodPost, Path: "/backups/restore", Access: c.c.Restore, Status: http.StatusAccepted,
 		Request: reflect.TypeFor[Restore](), Response: reflect.TypeFor[Asked](),
 		Summary:     "Bring a backup back",
 		Description: "Replaces all data of the app with that of the backup. The app starts again for it. What was there before stays among the earlier states. The state of the backups says how it went, under the time that this call answers.",
 		Codes:       append([]errcode.Code{httpwire.CodeInvalidBody, CodeFolderGone}, back...),
-	}, httpwire.Bind(area+".restore", c.restore))
-	add(httpwire.Endpoint{
+	}, bound(c.restore))
+	add(false, httpwire.Endpoint{
 		Name: "replaced", Method: http.MethodGet, Path: "/backups/replaced", Access: c.c.Read, Response: reflect.TypeFor[Replaced](),
 		Summary:     "Read the earlier states of the app",
 		Description: "Answers what an update, a restore or a reset has replaced, until when it is kept, and whether this version can go back to it.",
-	}, httpwire.Bind(area+".replaced", c.replaced))
-	add(httpwire.Endpoint{
+	}, bound(c.replaced))
+	add(false, httpwire.Endpoint{
 		Name: "back", Method: http.MethodPost, Path: "/backups/back", Access: c.c.Restore, Status: http.StatusAccepted,
 		Request: reflect.TypeFor[Back](), Response: reflect.TypeFor[Asked](),
 		Summary:     "Go back to an earlier state",
 		Description: "Replaces all data of the app with that of an earlier state, as bringing a backup back does.",
 		Codes:       back,
-	}, httpwire.Bind(area+".back", c.back))
-	add(httpwire.Endpoint{
+	}, bound(c.back))
+	add(false, httpwire.Endpoint{
 		Name: "withdraw", Method: http.MethodPost, Path: "/backups/withdraw", Access: c.c.Restore,
 		Summary:     "Take back what waits for the restart",
 		Description: "Takes back a wish for a backup or an earlier state that waits because the app has not started again. Without one it does nothing.",
-	}, httpwire.Bind(area+".withdraw", func(ctx context.Context, _ httpwire.NoParts) (httpwire.None, error) {
+	}, bound(func(ctx context.Context, _ httpwire.NoParts) (httpwire.None, error) {
 		defer c.Changed()
 		end, err := c.alone()
 		if err != nil {
@@ -190,17 +231,17 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		defer end()
 		return httpwire.None{}, c.c.Backups.Withdraw(ctx)
 	}))
-	add(httpwire.Endpoint{
+	add(true, httpwire.Endpoint{
 		Name: "folders", Method: http.MethodGet, Path: "/backups/folders", Access: c.c.Restore, Response: reflect.TypeFor[Folders](),
 		Summary:     "Read the folders to choose from",
 		Description: "Answers the folders that can hold the backups, by name, whether each lies on the disk of the data, and which one is chosen.",
-	}, httpwire.Bind(area+".folders", c.folders))
-	add(httpwire.Endpoint{
+	}, bound(c.folders))
+	add(true, httpwire.Endpoint{
 		Name: "move", Method: http.MethodPost, Path: "/backups/move", Access: c.c.Restore, Request: reflect.TypeFor[Move](),
 		Summary:     "Choose the folder for the backups",
 		Description: "Sends the backups to another folder from now on. Those that are there already stay where they are.",
 		Codes:       []errcode.Code{CodeRunning, CodeFolderGone, CodeFolderClosed},
-	}, httpwire.Bind(area+".move", c.move))
+	}, bound(c.move))
 	if c.c.Changes != "" {
 		a.Watch = func(moved func(kind string, persons ...string)) (stop func()) {
 			c.mu.Lock()
@@ -218,6 +259,11 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 	return a
 }
 
+// bound binds h to a row by the name it gets there.
+func bound[P, Q, B, H, R any](h func(context.Context, httpwire.Call[P, Q, B, H]) (R, error)) func(name string) httpwire.Binding {
+	return func(name string) httpwire.Binding { return httpwire.Bind(name, h) }
+}
+
 func when(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil
@@ -225,7 +271,8 @@ func when(t time.Time) *time.Time {
 	return &t
 }
 
-func (c *Calls) state(ctx context.Context, _ httpwire.NoParts) (State, error) {
+// state leaves the RestartNote out unless noted says that somebody is signed in.
+func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
 	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions))}
 	out.LastGood, out.LastFailed = c.ends(s)
@@ -246,7 +293,7 @@ func (c *Calls) state(ctx context.Context, _ httpwire.NoParts) (State, error) {
 	if out.Change, err = c.change(ctx); err != nil {
 		return out, err
 	}
-	if err = c.today(ctx, out.Counts); err == nil && c.c.RestartNote != nil {
+	if err = c.today(ctx, out.Counts); err == nil && noted && c.c.RestartNote != nil {
 		out.RestartNote, err = c.c.RestartNote(ctx)
 	}
 	return out, err
@@ -476,7 +523,7 @@ func (c *Calls) ask(ctx context.Context, choice backup.Choice, agreed []Agreemen
 	if err := c.free(ctx); err != nil {
 		return Asked{}, err
 	}
-	choice.Who = c.c.Who(ctx)
+	choice.Who = cmp.Or(c.c.Who(ctx), "setup")
 	for _, a := range agreed {
 		if file, is := strings.CutPrefix(string(a), todayUnreadable); is {
 			choice.WithoutToday = append(choice.WithoutToday, file)

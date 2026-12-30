@@ -40,7 +40,7 @@ store, err := sqlitestore.Open(ctx, config)
 if errors.Is(err, sqlitestore.ErrMissing) {
 	found, e := backups.List(ctx)
 	if e != nil || len(found.Backups) > 0 {
-		return errors.New("the data is gone and backups are there: use the command store restore") // or offer them in your setup
+		return errors.New("the data is gone and backups are there: use the command store restore") // or see "At the first start"
 	}
 	store, err = sqlitestore.Create(ctx, config)      // a new app
 }
@@ -98,6 +98,30 @@ The refusal `today_unreadable` is a question: today's file cannot be read, so wh
 While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again.
 
 `RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
+
+## At the first start
+
+Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as the code from the server's log.
+
+Give that as `Setup` in the `Config`. Then the adapter has five more calls, `backups.setup.runs`, `.state`, `.folders`, `.move` and `.restore`, under `/backups/setup/`. They do what those without `setup` do, and their state has no `restart_note`:
+
+```go
+Setup: httpwire.Access{Class: httpwire.Key, Schemes: []string{"setup"}},
+```
+
+The scheme stands among the `Schemes` of your table, with the header that carries the code. Two things are up to you, because `backupapi` cannot check them:
+
+- **Only the setup has this scheme.** `New` refuses one that `Read`, `Make` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
+- **Your guard refuses this scheme as soon as the app has an owner.**
+
+1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, look into `backups.List` at every start, and let the setup say first that backups are there. An error of `List` means that the folder does not answer, and not that there are none.
+2. The page asks for the code, then "fresh" or "from a backup".
+3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
+4. The app starts again with the data of the backup. If your setup keeps its code in the store, there is a new one in the log now. Say so before the person presses the button.
+5. The page asks `backups.setup.state` with the code it has until `change` has an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
+6. If `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
+
+An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It says yes too while the folder does not answer.
 
 ## The folder
 
