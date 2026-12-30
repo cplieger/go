@@ -158,22 +158,33 @@ func TestSenderCheck_whereANameLeads(t *testing.T) {
 	for name, c := range map[string]struct {
 		address string
 		reach   Reach
-		proxied bool
+		proxied string
 		refused bool
 	}{
-		"a public server without https":           {"http://push.example.com/x", Reach{Home: true}, false, true},
-		"a public server with https":              {"https://push.example.com/x", Reach{Home: true}, false, false},
-		"a server at home without https":          {"http://ha.example.com/x", Reach{Home: true}, false, false},
-		"home behind a public name, not an admin": {"https://ha.example.com/x", Reach{}, false, true},
-		"one address of two is public":            {"http://both.example.com/x", Reach{Home: true}, false, true},
-		"a name the proxy gets":                   {"http://push.example.com/x", Reach{Home: true}, true, false},
-		"a name the proxy does not get":           {"https://ha.example.com/x", Reach{}, true, true},
+		"a public server without https":           {"http://push.example.com/x", Reach{Home: true}, "", true},
+		"a public server with https":              {"https://push.example.com/x", Reach{Home: true}, "", false},
+		"a server at home without https":          {"http://ha.example.com/x", Reach{Home: true}, "", false},
+		"home behind a public name, not an admin": {"https://ha.example.com/x", Reach{}, "", true},
+		"one address of two is public":            {"http://both.example.com/x", Reach{Home: true}, "", true},
+		"a name the proxy gets":                   {"http://push.example.com/x", Reach{Home: true}, "http://127.0.0.1:1", false},
+		"a name a proxy without a use would get":  {"http://push.example.com/x", Reach{Home: true}, "ftp://127.0.0.1:1", false},
+		"a name, and no proxy for it":             {"http://push.example.com/x", Reach{Home: true}, "none", true},
+		"a name, and the function fails":          {"http://push.example.com/x", Reach{Home: true}, "fails", false},
+		"a name the proxy does not get":           {"https://ha.example.com/x", Reach{}, "http://127.0.0.1:1", true},
 	} {
 		s := sender()
 		public, home := netip.MustParseAddr("93.184.215.14"), netip.MustParseAddr("192.168.1.9")
 		s.names = names{"push.example.com": {public}, "ha.example.com": {home}, "both.example.com": {home, public}}
-		if c.proxied {
-			s.cfg.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:1"})
+		if c.proxied != "" {
+			s.cfg.Proxy = func(*http.Request) (*url.URL, error) {
+				switch c.proxied {
+				case "none":
+					return nil, nil
+				case "fails":
+					return nil, http.ErrUseLastResponse
+				}
+				return url.Parse(c.proxied)
+			}
 		}
 		err := s.Check(t.Context(), x, set(values(x), "address", c.address), c.reach)
 		if got := codeAt(err, "values.address") == CodeNotAllowed; got != c.refused || !got && err != nil {

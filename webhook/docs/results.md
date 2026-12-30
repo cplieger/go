@@ -24,7 +24,7 @@
 - `Accepted` is what the service answered. It does not prove that somebody sees the message. Home Assistant, for example, answers with 200 to an unknown webhook. After a test, ask the person to look whether the message arrived.
 - `Unsure` means that the message may have arrived already. A second try can then post it twice. Send the same `Message.ID` each time, so that a receiver can tell.
 - `After` is what the service asked for in `Retry-After`. It has no upper limit, so set your own.
-- An address that may not be reached is refused for every message. Call `Sender.Check` when your app starts or a setting is saved, and the person hears of it before the first message is lost. The answer holds for that moment, since a name can lead elsewhere an hour later. So show a warning and keep the service on.
+- An address that may not be reached is refused for every message. `Sender.Check` finds one before a message is lost, for example when your app starts or a setting is saved. It can take as long as a send, so do not let your start wait for it. Its answer holds for that moment, since a name can lead elsewhere an hour later. Show a warning and keep the service on. No error is no promise: the name server may not answer yet, or a proxy decides.
 - `Err` holds the reason, the status and the server. It never holds a value, a path or what the service wrote.
 
 One send takes 10 seconds at most, which is `SendTimeout`. It follows no redirect and does not read the body of the answer.

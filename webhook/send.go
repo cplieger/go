@@ -60,10 +60,10 @@ func NewSender(c Config) *Sender {
 }
 
 // Check judges v as [Template.Check] does, then looks up where the address leads,
-// so that an app finds at its start what [Sender.Send] would refuse for every
-// message. Nothing reaches the server. A name that cannot be looked up now is no
-// fault, nor is one that [Config.Proxy] gets as it is, and a proxy that fails is
-// not looked at. The answer holds for the moment of the call: a name may lead
+// so that an app finds early what [Sender.Send] would refuse for every message.
+// Nothing reaches the server. A name that cannot be looked up now is no fault, nor
+// is one that is left to [Config.Proxy], even to a proxy that fails. It takes up to
+// [SendTimeout], and its answer holds for the moment of the call: a name may lead
 // elsewhere later, so warn with it and do not switch a service off.
 func (s *Sender) Check(ctx context.Context, t *Template, v Values, r Reach) error {
 	u, err := t.check(v, r)
@@ -72,7 +72,7 @@ func (s *Sender) Check(ctx context.Context, t *Template, v Values, r Reach) erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.tryTime)
 	defer cancel()
-	if _, byName := s.route(ctx, u, r); byName {
+	if _, byName, failed := s.route(ctx, u, r); byName || failed {
 		return nil
 	}
 	// The dialer's time is over, so the address is judged and nothing is dialed.
@@ -144,7 +144,7 @@ func (t *Template) build(v Values, m *Message) (*http.Request, bool) {
 // transport reaches one server with one connection, so none is left over from
 // an older permission and net/http has nothing to send a request on twice.
 func (s *Sender) transport(ctx context.Context, u *url.URL, r Reach) (t *http.Transport, byName bool) {
-	choose, byName := s.route(ctx, u, r)
+	choose, byName, _ := s.route(ctx, u, r)
 	if byName {
 		t = httpclient.Transport(httpclient.WithProxy(choose))
 	} else {
@@ -157,10 +157,10 @@ func (s *Sender) transport(ctx context.Context, u *url.URL, r Reach) (t *http.Tr
 }
 
 // route is the proxy function for u. byName says that its proxy gets the name of u as
-// it is. Under Home the address is the operator's own, so there is nobody to guard
+// it is, failed that it would, if the function or its proxy were any good. Under Home the address is the operator's own, so there is nobody to guard
 // against, and in some networks the proxy alone can look a name up. An address and this
 // machine's own name are judged here all the same.
-func (s *Sender) route(ctx context.Context, u *url.URL, r Reach) (choose func(*http.Request) (*url.URL, error), byName bool) {
+func (s *Sender) route(ctx context.Context, u *url.URL, r Reach) (choose func(*http.Request) (*url.URL, error), byName, failed bool) {
 	choose = s.cfg.Proxy
 	if choose != nil && r.Home && isName(u.Hostname()) {
 		ask := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}, Host: u.Host, Header: http.Header{}}
@@ -168,8 +168,9 @@ func (s *Sender) route(ctx context.Context, u *url.URL, r Reach) (choose func(*h
 		choose = func(*http.Request) (*url.URL, error) { return proxy, err }
 		// The guarded way has the words for a proxy that cannot be used.
 		byName = err == nil && proxy != nil && proxyrule.CheckURL(proxy) == nil
+		failed = !byName && (err != nil || proxy != nil)
 	}
-	return choose, byName
+	return choose, byName, failed
 }
 
 // isName reports a name other than this machine's own.
