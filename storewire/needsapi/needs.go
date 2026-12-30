@@ -173,7 +173,7 @@ func (n *Needs) Judge(ctx context.Context, person string, all []Entry) ([]Need, 
 		}
 		x.New = !up.IsZero() && up.UnixMilli() >= last
 	}
-	_ = n.areBack(ctx, back) // where the disk takes nothing, the next reading does it
+	n.areBack(ctx, back)
 	return out, nil
 }
 
@@ -288,12 +288,12 @@ func (n *Needs) unmute(ctx context.Context, which []Which) error {
 }
 
 // areBack writes down that entries which were gone are there again, or a short absence weeks
-// later would count from the first one.
-func (n *Needs) areBack(ctx context.Context, all []key) error {
+// later would count from the first one. Where the disk takes nothing, the next reading does it.
+func (n *Needs) areBack(ctx context.Context, all []key) {
 	if len(all) == 0 {
-		return nil
+		return
 	}
-	return n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	_ = n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		for _, k := range all {
 			if _, err := tx.ExecContext(ctx, "update needs_mutes set gone_at = null where code = ? and id = ?", k.code, k.id); err != nil {
 				return err
