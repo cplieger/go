@@ -28,4 +28,4 @@
 - `Cause` says more exactly what `Reason` sums up, for a log line or a page. It is empty when nothing more is known. For an answer it holds the service's own error code and the fields that the service blames, such as `50035, embeds.0.title BASE_TYPE_MAX_LENGTH` from Discord. That one tells the author of a template that the title is too long. Without an answer it is one fixed sentence, such as `Nothing answers at the server's address and port.` It never holds a sentence of the service, because a service can repeat the address or a key in one. Compare `Reason` in your code, since the words of `Cause` can change.
 - `Err` holds the reason, the status, the server and the cause. It never holds a value or a path.
 
-One send takes 10 seconds at most, which is `SendTimeout`. It follows no redirect. It reads the body of a refused answer up to 4 KB, for the codes in `Cause`, and no other body.
+One send takes 10 seconds at most, which is `SendTimeout`. It follows no redirect. It reads the body of an answer from status 400 on, up to 64 KB, for the codes in `Cause`, and no other body.

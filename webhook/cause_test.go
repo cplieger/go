@@ -2,11 +2,13 @@ package webhook
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/masked"
 )
@@ -15,12 +17,21 @@ const discordError = `{"message": "Invalid Form Body", "code": 50035, "errors": 
 	"title": {"_errors": [{"code": "BASE_TYPE_MAX_LENGTH", "message": "Must be 256 or fewer in length."}]},
 	"fields": {"3": {"name": {"_errors": [{"code": "BASE_TYPE_REQUIRED", "message": "This field is required"}]}}}}}}}`
 
-func causeFor(status int, body string) string {
-	v := Values{
-		"address": masked.NewSecret("https://hooks.example.com/hook/PATHSECRET"),
-		"key":     masked.NewSecret("dog_food_key"), "topic": masked.NewSecret("tv"),
+func causeFor(t testing.TB, status int, body string) string {
+	t.Helper()
+	x := Template{fields: []Field{
+		{ID: "address", Kind: KindAddress},
+		{ID: "key", Kind: KindSecret},
+		{ID: "own", Kind: KindSecret, Value: "TEMPLATESECRET"},
+		{ID: "pin", Kind: KindSecret},
+		{ID: "title", Kind: KindLine},
+	}}
+	v := Values{"key": masked.NewSecret("dog_food.key"), "pin": masked.NewSecret("482913"), "title": masked.NewSecret("[nas] {{title}}")}
+	asked, err := url.Parse("https://hooks.example.com/hook/PATHSECRET/my%5Fcat%2FHOUSESECRET?token=QUERYSECRET")
+	if err != nil {
+		t.Fatal(err)
 	}
-	return causeOf(&http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, v)
+	return causeOf(&http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, secretParts(&x, v, asked))
 }
 
 // The bodies are those that the services write, from their documentation or their code.
@@ -35,17 +46,24 @@ func TestCauseOf(t *testing.T) {
 		"ntfy":                    {`{"code":40301,"http":403,"error":"forbidden","link":"https://ntfy.sh/docs/publish/#authentication"}`, "40301", 403},
 		"Slack":                   {"invalid_payload", "invalid_payload", 400},
 		"Mattermost":              {`{"id":"web.incoming_webhook.text.app_error","message":"No text specified","status_code":400}`, "web.incoming_webhook.text.app_error", 400},
-		"Gotify, only the status": {`{"error":"Unauthorized","errorCode":401,"errorDescription":"you need to provide a valid access token"}`, "Unauthorized", 401},
+		"Gotify, only the status": {`{"error":"Unauthorized","errorCode":401,"errorDescription":"you need to provide a valid access token"}`, "", 401},
 		"Telegram, only the status": {
 			`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`, "", 400,
 		},
-		"Pushover, sentences alone":  {`{"user":"invalid","errors":["user identifier is invalid"],"status":0}`, "", 400},
+		"Pushover":                   {`{"user":"invalid","errors":["user identifier is invalid"],"status":0}`, "user invalid", 400},
 		"a page":                     {"<html><h1>502 Bad Gateway</h1></html>", "", 502},
 		"nothing":                    {"", "", 500},
 		"one word of a page":         {"Forbidden", "", 403},
 		"a part of the address":      {"PATHSECRET", "", 400},
 		"a part, in small letters":   {`{"error":"pathsecret"}`, "", 400},
-		"a word around a key":        {`{"error":"no.dog_food_key.here"}`, "", 400},
+		"a piece of the address":     {`{"error":"thsecre"}`, "", 400},
+		"a word around a key":        {`{"error":"no.food.here"}`, "", 400},
+		"a word around the path":     {`{"error":"hook_PATHSECRET_gone"}`, "", 400},
+		"the query":                  {`{"error":"QUERYSECRET."}`, "", 400},
+		"the path without escapes":   {`{"error":"cat.HOUSESECRET"}`, "", 400},
+		"the template's own key":     {`{"error":"TEMPLATESECRET"}`, "", 400},
+		"a key of digits":            {`{"code":482913}`, "", 400},
+		"an answer that is no error": {`{"code":7}`, "", 304},
 		"an ID":                      {`{"code":"hook_735481457153277994","error":"unknown"}`, "unknown", 400},
 		"a number that is an ID":     {`{"code":735481457153277994}`, "", 400},
 		"half a number":              {`{"code":1.5}`, "", 400},
@@ -61,7 +79,7 @@ func TestCauseOf(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := causeFor(c.status, c.body); got != c.want {
+			if got := causeFor(t, c.status, c.body); got != c.want {
 				t.Errorf("causeOf = %q, want %q", got, c.want)
 			}
 		})
@@ -70,15 +88,15 @@ func TestCauseOf(t *testing.T) {
 
 // Whatever a service writes, the cause is short, plain and holds nothing that was typed.
 func FuzzCauseOf(f *testing.F) {
-	for _, s := range []string{discordError, "invalid_payload", `{"error":"PATHSECRET"}`, `{"errors":{"dog_food_key":{"_errors":[{"code":"tv"}]}}}`} {
+	for _, s := range []string{discordError, "invalid_payload", `{"error":"PATHSECRET"}`, `{"errors":{"dog_food_key":{"_errors":[{"code":"tv"}]}}}`, `{"error":"a_PATHSECRET_b","code":482913}`, `{"querysecret":"invalid"}`} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, body string) {
-		got := causeFor(http.StatusBadRequest, body)
+		got := causeFor(t, http.StatusBadRequest, body)
 		if len(got) > maxCause+len(", , and more") || strings.Trim(got, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-?, ") != "" {
 			t.Errorf("causeOf(%q) = %q", body, got)
 		}
-		for _, typed := range []string{"pathsecret", "dog_food_key", "hooks.example"} {
+		for _, typed := range []string{"pathsecret", "querysecret", "templatesecret", "food", "housesecret", "482913"} {
 			if strings.Contains(strings.ToLower(got), typed) {
 				t.Errorf("causeOf(%q) = %q holds %s", body, got, typed)
 			}
@@ -116,5 +134,36 @@ func TestSend_tellsTheCause(t *testing.T) {
 	srv.Close()
 	if got = send(srv.URL+"/hook", Config{}); got.Cause != "Nothing answers at the server's address and port." {
 		t.Errorf("Send to nobody: cause %q", got.Cause)
+	}
+}
+
+// The body of a 101 is the open connection itself, and no context ends a read of it.
+func TestSend_anAnswerThatSwitchesTheProtocol(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+		_, _ = io.Copy(io.Discard, conn) // until the other side ends it
+	}()
+	x, address := get(t, "generic"), "http://"+ln.Addr().String()
+	done := make(chan Result, 1)
+	go func() {
+		done <- sender().Send(t.Context(), x, set(values(x), "address", address+"/x"), nasty(), Reach{Servers: []string{address}})
+	}()
+	select {
+	case r := <-done:
+		if r.Outcome != Never || r.Status != 101 || r.Cause != "" {
+			t.Errorf("Send = %+v, want never, 101 and no cause", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Send waits for the body of a 101")
 	}
 }

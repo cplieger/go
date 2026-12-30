@@ -66,7 +66,7 @@ type Result struct {
 	// answer it holds the service's own error code and the fields that it blames, such
 	// as "50035, embeds.0.title BASE_TYPE_MAX_LENGTH", and never its sentences. Without
 	// an answer it is a fixed sentence, such as "The proxy refused to connect to the
-	// server." It holds no value, so it is safe to log and to show.
+	// server." It holds nothing of a secret or an address, so it is safe to log and to show.
 	Cause string
 	// After is how long the service asked to wait, 0 when it did not say. It is
 	// not capped.

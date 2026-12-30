@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,7 +15,7 @@ import (
 const (
 	// maxErrorBody is more than a service's error takes; a longer one is cut and says
 	// nothing.
-	maxErrorBody = 4 << 10
+	maxErrorBody = 64 << 10
 	maxCause     = 240
 	maxWord      = 64
 )
@@ -23,12 +24,17 @@ const (
 // the error, and the fields it blames, such as "50035, embeds.0.title
 // BASE_TYPE_MAX_LENGTH". The service's sentences stay out, since one can repeat the
 // address or a key.
-func causeOf(resp *http.Response, v Values) string {
+func causeOf(resp *http.Response, secrets []string) string {
+	// An answer below 400 has no error in it, and the body of a 101 is the open
+	// connection, which no context ends.
+	if resp.StatusCode < http.StatusBadRequest {
+		return ""
+	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	if err != nil {
 		return ""
 	}
-	c := causes{v: v}
+	c := causes{secrets: secrets}
 	var answer map[string]any
 	if json.Unmarshal(b, &answer) != nil {
 		// Slack writes the word and nothing else, such as "invalid_payload".
@@ -38,9 +44,15 @@ func causeOf(resp *http.Response, v Values) string {
 		return ""
 	}
 	for _, key := range []string{"code", "error_code", "errorCode", "id", "error"} {
-		if code := c.code(answer[key]); code != "" && code != strconv.Itoa(resp.StatusCode) {
+		code := c.code(answer[key])
+		if code != "" && code != strconv.Itoa(resp.StatusCode) && !strings.EqualFold(code, http.StatusText(resp.StatusCode)) {
 			c.add(code)
 			break
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(answer)) {
+		if name := c.word(key); name != "" && answer[key] == "invalid" { // Pushover's form
+			c.add(name + " invalid")
 		}
 	}
 	c.blame(answer["errors"], nil)
@@ -50,11 +62,36 @@ func causeOf(resp *http.Response, v Values) string {
 	return c.text
 }
 
-// causes collects the codes of one answer to a message sent with v.
+// causes collects the codes of one answer.
 type causes struct {
-	v    Values
 	text string
-	more bool // something did not fit
+	// secrets are what secretParts gives.
+	secrets []string
+	more    bool // something did not fit
+}
+
+// secretParts are the pieces, in small letters, of every sealed value and of the path and
+// query of the address that was asked. A piece of an address has six signs at least, since
+// a short one, such as "hook", is a word of many codes, and one of a value has four.
+func secretParts(t *Template, v Values, asked *url.URL) []string {
+	path, _ := url.PathUnescape(asked.EscapedPath())
+	query, _ := url.QueryUnescape(asked.RawQuery)
+	parts := pieces(6, asked.EscapedPath(), path, asked.RawQuery, query)
+	f := &filler{t: t, v: v}
+	for _, x := range t.fields {
+		if x.Kind.Sealed() && x.Kind != KindAddress {
+			parts = append(parts, pieces(4, f.typed(x))...)
+		}
+	}
+	return parts
+}
+
+// pieces are the runs of letters and digits in texts that have at least shortest signs.
+func pieces(shortest int, texts ...string) []string {
+	parts := strings.FieldsFunc(strings.ToLower(strings.Join(texts, " ")), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	})
+	return slices.DeleteFunc(parts, func(s string) bool { return len(s) < shortest })
 }
 
 // add puts s behind what is there while it fits, and nothing after the first that does
@@ -93,7 +130,7 @@ func (c *causes) blame(tree any, path []string) {
 func (c *causes) code(v any) string {
 	switch v := v.(type) {
 	case float64:
-		if n := int(v); v > 0 && v < 1e7 && float64(n) == v {
+		if n := int(v); v > 0 && v < 1e7 && float64(n) == v && !c.secret(strconv.Itoa(n)) {
 			return strconv.Itoa(n)
 		}
 	case string:
@@ -105,18 +142,21 @@ func (c *causes) code(v any) string {
 // wordShape is a name in a program. Three digits in a row end it: a key or an ID has them.
 var wordShape = regexp.MustCompile(`^(\d{0,2}[A-Za-z_.-])*\d{0,2}$`)
 
-// word is s when it has that shape and is neither a part of a value nor holds one,
-// else "".
+// word is s when it has that shape and nothing of a secret, else "".
 func (c *causes) word(s string) string {
 	if len(s) > maxWord || !wordShape.MatchString(s) {
 		return ""
 	}
-	low := strings.ToLower(s)
-	for _, secret := range c.v {
-		typed := strings.ToLower(secret.Reveal())
-		if len(typed) > 3 && strings.Contains(low, typed) || len(low) > 3 && strings.Contains(typed, low) {
-			return ""
-		}
+	if c.secret(s) {
+		return ""
 	}
 	return s
+}
+
+// secret reports that s holds a part of a secret, or is a piece of one.
+func (c *causes) secret(s string) bool {
+	s = strings.ToLower(s)
+	return slices.ContainsFunc(c.secrets, func(part string) bool {
+		return strings.Contains(s, part) || len(s) > 3 && strings.Contains(part, s)
+	})
 }

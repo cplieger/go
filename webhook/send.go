@@ -114,7 +114,7 @@ func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r R
 		return failed(ctx, err, host, left.Load(), byName)
 	}
 	defer func() { _ = resp.Body.Close() }() // its connection is used for nothing else
-	return answered(resp, host, v)
+	return answered(resp, host, func() []string { return secretParts(t, v, req.URL) })
 }
 
 // build makes the request. It answers false when a value or the template does
@@ -211,8 +211,9 @@ func refused(why SendReason, host string) Result {
 	return Result{Outcome: Never, Reason: why, Host: host, Err: &Error{Reason: why, Host: host}}
 }
 
-// answered judges a status. Only what an error says is read of the body, for v's sender.
-func answered(resp *http.Response, host string, v Values) Result {
+// answered judges a status, and reads what an error says. secrets are the words that may
+// not show.
+func answered(resp *http.Response, host string, secrets func() []string) Result {
 	r := Result{Status: resp.StatusCode, Host: host, Outcome: Never}
 	switch code := resp.StatusCode; {
 	case code >= 200 && code < 300:
@@ -232,7 +233,7 @@ func answered(resp *http.Response, host string, v Values) Result {
 	default:
 		r.Reason = ReasonRejected
 	}
-	r.Cause = causeOf(resp, v)
+	r.Cause = causeOf(resp, secrets())
 	r.Err = &Error{Reason: r.Reason, Host: host, Status: r.Status, Cause: r.Cause}
 	return r
 }
