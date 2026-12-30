@@ -520,6 +520,42 @@ func TestARuleKnowsWhetherTheFormIsFinished(t *testing.T) {
 	}
 }
 
+// Work that goes on after the answer judges a value of its own, which has other fields than
+// the request that began it.
+func TestARuleAfterTheAnswer(t *testing.T) {
+	type begin struct {
+		Run label `json:"run"`
+	}
+	tb := &httpwire.Table{Prefix: "/api", Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{{
+		Name: "sites.fetch", Method: http.MethodPost, Path: "/sites/fetch", Summary: "Fetch a site", Description: "Fetches a site.",
+		Request: reflect.TypeFor[begin](), Access: public,
+	}}}
+	var after context.Context
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
+		httpwire.Bind("sites.fetch", func(ctx context.Context, _ httpwire.Call[noP, noQ, begin, noH]) (httpwire.None, error) {
+			after = httpwire.Detached(ctx)
+			return httpwire.None{}, nil
+		}),
+	}, httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := request(http.MethodPost, "/api/sites/fetch", `{"run":"a"}`)
+	ctx, end := context.WithCancel(r.Context())
+	api.ServeHTTP(httptest.NewRecorder(), r.WithContext(ctx))
+	if end(); after == nil || after.Err() != nil {
+		t.Fatalf("the work ends with the request: %v", after)
+	}
+	f := httpwire.FindingsOf(after, nil, site{Address: "a", Port: 1}, func(f *httpwire.Findings, _ site) { f.Refuse("address", "unknown") })
+	e, _ := errors.AsType[*httpwire.Error](f.Refusal())
+	if e == nil || len(e.Fields) != 1 || e.Fields[0].Path != "address" {
+		t.Errorf("the rule says %v, want the address refused", f.Refusal())
+	}
+	if ctx := httpwire.Detached(t.Context()); httpwire.PrincipalOf(ctx).Credential() != "" {
+		t.Error("outside of a request there is somebody")
+	}
+}
+
 func TestARuleSaysItsLimit(t *testing.T) {
 	lo, hi := int64(7), int64(400)
 	limit := errcode.Range{Min: &lo, Max: &hi, Of: errcode.RangeValue}
