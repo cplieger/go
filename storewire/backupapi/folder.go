@@ -99,10 +99,11 @@ func (c *Calls) move(ctx context.Context, call httpwire.Call[httpwire.None, http
 	if err := c.before(ctx, Act{Does: DeedMove, Folder: call.Body.Folder}); err != nil {
 		return none, err
 	}
-	_, err := soon(hung, readTime, func() (none httpwire.None, err error) {
-		// The page can go: a folder that is half told would be a stranger's.
-		return none, c.c.Backups.MoveTo(context.WithoutCancel(ctx), dir)
-	})
+	// The page can go: a folder that is half told would be a stranger's. Once this call
+	// has given up, no share that answers late is chosen any more.
+	told, giveUp := context.WithCancel(context.WithoutCancel(ctx))
+	defer giveUp()
+	_, err := soon(hung, readTime, func() (httpwire.None, error) { return none, c.c.Backups.MoveTo(told, dir) })
 	defer c.Changed()
 	if err != nil && dir != "" {
 		if at, _ := c.list(ctx); filepath.Clean(at.Dir) == dir {

@@ -586,14 +586,15 @@ func TestWhatCannotComeBack(t *testing.T) {
 		}
 	}
 
-	if r := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/runs", "")); r.OthersCanChange {
+	if r := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/runs", "")); r.OthersCanChange || r.OthersCanRead {
 		t.Error("nobody else can change a backup here, and the list says so")
 	}
 	// Somebody else could have changed it: the list says it, and nobody has to agree.
-	if err := os.Chmod(filepath.Join(a.root, "own", files[0].Name), 0o666); err != nil { //nolint:gosec // that is the case
+	own := filepath.Join(a.root, "own")
+	if err := errors.Join(os.Chmod(own, 0o755), os.Chmod(filepath.Join(own, files[0].Name), 0o666)); err != nil { //nolint:gosec // that is the case
 		t.Fatal(err)
 	}
-	if r := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/runs", "")); !r.OthersCanChange || len(r.Runs[0].Asks) != 0 {
+	if r := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/runs", "")); !r.OthersCanChange || !r.OthersCanRead || len(r.Runs[0].Asks) != 0 {
 		t.Errorf("the list: %+v", r)
 	}
 	if a.restart.Load() != 0 {
@@ -670,6 +671,32 @@ func TestABackupIsDeleted(t *testing.T) {
 	}
 	if got := a.call(t, http.MethodDelete, "backups/runs/"+run, ""); got.code != backupapi.CodeUnknown {
 		t.Errorf("once more: %d %s", got.status, got.body)
+	}
+}
+
+// A key takes the settings of another app in. What only a person saves stays as it is,
+// and nobody is offered the key's values.
+func TestAKeyTakesAFileOfSettings(t *testing.T) {
+	type view = settingsapi.View[backupapi.Settings]
+	old, a := newApp(t), newApp(t)
+	tag := as[view](t, http.StatusOK, old.call(t, http.MethodGet, "settings/backups", "")).Tag
+	if got := old.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":4,"nightly":0,"by_hand":1,"by_key":0}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	file := old.call(t, http.MethodGet, "settings/export", "").body
+	for _, by := range []struct {
+		name    string
+		header  []string
+		offered bool
+	}{
+		{"a key", []string{"Authorization", "Bearer made-up", "Account-Expect", ""}, false},
+		{"a person", nil, true},
+	} {
+		said := as[settingsapi.Imported](t, http.StatusOK, a.call(t, http.MethodPost, "settings/import", file, by.header...))
+		v := as[view](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+		if !slices.Equal(said.Kept, []string{"backups"}) || v.Value.Hour != 2 || (v.Offered != nil) != by.offered {
+			t.Errorf("a file from %s: %+v, and the section is %+v", by.name, said, v)
+		}
 	}
 }
 
@@ -792,6 +819,17 @@ func TestAFolderThatIsClosed(t *testing.T) {
 }
 
 // A share that never answers holds nobody after the first one.
+// A share that answers after the call has given up is not chosen any more: the store
+// remembers a folder only while the context lives.
+func TestAFolderIsNotChosenTooLate(t *testing.T) {
+	a := newApp(t)
+	late, end := context.WithCancel(t.Context())
+	end()
+	if err := a.b.MoveTo(late, filepath.Join(a.root, "place/nas")); err == nil || a.chosen(t) != "" {
+		t.Errorf("a move whose call is over: %v, and %q is chosen", err, a.chosen(t))
+	}
+}
+
 func TestADeadShare(t *testing.T) {
 	a := newApp(t)
 	a.made(t)
@@ -899,8 +937,8 @@ func TestTheSetupTakesABackup(t *testing.T) {
 		}
 	}
 	code := []string{"X-Setup", "made-up", "Account-Expect", ""}
-	if a.calls.Found(t.Context()) {
-		t.Error("an app with no backup has found one")
+	if a.made(t); a.calls.Found(t.Context()) {
+		t.Error("the first backup of a new app counts as one to begin with")
 	}
 	for name, got := range map[string]answer{
 		"the list":       a.call(t, http.MethodGet, "backups/setup/runs", ""),

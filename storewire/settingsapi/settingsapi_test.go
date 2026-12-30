@@ -491,6 +491,83 @@ func TestAFileAsksForEveryRightInIt(t *testing.T) {
 	}
 }
 
+// Whoever lacks the right of a section that belongs to the installation moves the
+// rest: that section is not in their file, and theirs offers nothing for it.
+func TestAFileWithoutWhatBelongsToTheInstallation(t *testing.T) {
+	apart := func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.ReadRight, r.SaveRight = "see_site", "admin"
+			}
+		}
+	}
+	a := newApp(t, apart)
+	tag := view[site](t, a.call(t, http.MethodGet, "site", "", "")).Tag
+	view[site](t, a.call(t, http.MethodPut, "site", tag, `{"value":{"address":"old.example.org"}}`))
+	tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	view[scan](t, a.call(t, http.MethodPut, "scan", tag, `{"value":{"report":false,"hours":3}}`))
+	whole := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "see_site"
+	part := a.call(t, http.MethodGet, "export", "", "")
+	if part.status != http.StatusOK || strings.Contains(part.body, "old.example.org") || strings.Contains(part.body, `"site"`) || !strings.Contains(part.body, `"scan"`) || !strings.Contains(whole, "old.example.org") {
+		t.Errorf("the file of somebody who may not see the section: %d %s, and the whole one: %s", part.status, part.body, whole)
+	}
+
+	if got := a.call(t, http.MethodGet, "all", "", ""); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("all sections for somebody who may not see one: %d %s", got.status, got.body)
+	}
+
+	for lacks, offered := range map[string]bool{"admin": false, "": true} {
+		other := newApp(t, apart)
+		other.lacks = lacks
+		var said settingsapi.Imported
+		got := other.call(t, http.MethodPost, "import", "", whole)
+		if err := json.Unmarshal([]byte(got.body), &said); err != nil || got.status != http.StatusOK || !slices.Contains(said.Sections, "scan") || !slices.Equal(said.Kept, []string{"site"}) || slices.Contains(said.Absent, "site") {
+			t.Errorf("the import without the right %q: %d %s", lacks, got.status, got.body)
+		}
+		if v := view[site](t, other.call(t, http.MethodGet, "site", "", "")); v.Value.Address != "" || (v.Offered != nil) != offered {
+			t.Errorf("the section after an import without the right %q: %+v, want an offer: %v", lacks, v, offered)
+		}
+	}
+}
+
+// A table of the app asks for its rights in both directions.
+func TestAFileAsksForTheRightsOfATable(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) { s.Tables[0].ReadRight, s.Tables[0].SaveRight = "see_hosts", "edit_hosts" })
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "see_hosts"
+	if got := a.call(t, http.MethodGet, "export", "", ""); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("the file for somebody who may not see its table: %d %s", got.status, got.body)
+	}
+	a.lacks = "edit_hosts"
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a file from somebody who may not edit its table: %d %s", got.status, got.body)
+	}
+}
+
+// A section can ask for a sign-in of a moment ago and for no right. Whoever saves the
+// others by hand then makes it an offer.
+func TestAnOfferForASectionWithoutARight(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.SaveAccess = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
+			}
+		}
+		may := s.May
+		s.May = func(ctx context.Context, right string) bool { return right != "" && may(ctx, right) }
+	})
+	tag := view[site](t, a.call(t, http.MethodGet, "site", "", "")).Tag
+	view[site](t, a.call(t, http.MethodPut, "site", tag, `{"value":{"address":"old.example.org"}}`))
+	file := strings.Replace(a.call(t, http.MethodGet, "export", "", "").body, "old.example.org", "new.example.org", 1)
+	if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	if v := view[site](t, a.call(t, http.MethodGet, "site", "", "")); v.Offered == nil || v.Offered.Address != "new.example.org" {
+		t.Errorf("the section after it: %+v, want an offer", v)
+	}
+}
+
 // The kit plays the client that got no answer: again at once, after a restart,
 // four times at once, after somebody else's save.
 func TestARepeatedSaveLandsOnce(t *testing.T) {
@@ -1055,11 +1132,6 @@ func TestASectionWithAnAccessOfItsOwn(t *testing.T) {
 		if ep.Name == "settings.site.save" && ep.Access.Class != 0 {
 			t.Errorf("an access without a class became %+v", ep.Access)
 		}
-	}
-	file := a.call(t, http.MethodGet, "export", "", "").body
-	a.lacks = "admin"
-	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
-		t.Errorf("a file without the section's right: %d %s", got.status, got.body)
 	}
 	for name, edit := range map[string]func(*settingsapi.Set){
 		"a section that a file changes": func(s *settingsapi.Set) {

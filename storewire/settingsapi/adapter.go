@@ -58,8 +58,9 @@ type Set struct {
 	Owners []*httpwire.Owner
 
 	sections []*sectionPart
-	readAll  []string // the rights that a call over the whole file asks for
-	saveAll  []string
+	readAll  []string // the rights that a call over all sections asks for
+	readFile []string // those that a file asks for, going out and coming in: see without
+	saveFile []string
 	landing  *sync.Mutex
 }
 
@@ -163,9 +164,8 @@ func (s *Set) asks(a httpwire.Access, right string) (httpwire.Access, error) {
 	return a, nil
 }
 
-// rights collects what the calls over the whole file ask for beside their own
-// right: whoever takes a file in can change nothing that they could not save by
-// hand.
+// rights collects what the calls over all sections ask for beside their own right:
+// whoever takes a file in can change nothing that they could not save by hand.
 func (s *Set) rights() error {
 	add := func(all []string, right, own string) []string {
 		if right == "" || right == own || slices.Contains(all, right) {
@@ -175,7 +175,10 @@ func (s *Set) rights() error {
 	}
 	var errs []error
 	for _, p := range s.sections {
-		s.readAll, s.saveAll = add(s.readAll, p.readRight, s.Read.Scope), add(s.saveAll, p.saveRight, s.Save.Scope)
+		s.readAll = add(s.readAll, p.readRight, s.Read.Scope)
+		if !p.local {
+			s.readFile, s.saveFile = add(s.readFile, p.readRight, s.Read.Scope), add(s.saveFile, p.saveRight, s.Save.Scope)
+		}
 	}
 	for _, t := range s.Tables {
 		_, e1 := s.asks(s.Read, t.ReadRight)
@@ -183,7 +186,7 @@ func (s *Set) rights() error {
 		if err := errors.Join(e1, e2); err != nil {
 			errs = append(errs, fmt.Errorf("the table %q: %w", t.Name, err))
 		}
-		s.readAll, s.saveAll = add(s.readAll, t.ReadRight, s.Read.Scope), add(s.saveAll, t.SaveRight, s.Save.Scope)
+		s.readFile, s.saveFile = add(s.readFile, t.ReadRight, s.Read.Scope), add(s.saveFile, t.SaveRight, s.Save.Scope)
 	}
 	return errors.Join(errs...)
 }
@@ -196,6 +199,28 @@ func (s *Set) hasAll(ctx context.Context, rights []string) error {
 		}
 	}
 	return nil
+}
+
+// without is the settings less each section of this installation that may is false for.
+// A file changes none of these by itself, so one without them is whole for whoever
+// moves the rest.
+func (s *Set) without(ctx context.Context, may func(context.Context, *sectionPart) bool) *settings.Settings {
+	var names []string
+	for _, p := range s.sections {
+		if p.local && !may(ctx, p) {
+			names = append(names, p.name)
+		}
+	}
+	return s.Settings.Without(names...)
+}
+
+// maySave is false for a key where a person has to save the section, so that no key
+// makes them an offer.
+func (s *Set) maySave(ctx context.Context, p *sectionPart) bool {
+	if p.person && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey {
+		return false
+	}
+	return p.saveRight == "" || p.saveRight == s.Save.Scope || s.May(ctx, p.saveRight)
 }
 
 func (s *Set) mayRead(ctx context.Context, p *sectionPart) bool {

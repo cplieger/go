@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
-	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
@@ -167,11 +166,12 @@ func (c *Calls) Changed() {
 	}
 }
 
-// Found reports whether there is a backup to begin with, or the folder does not
-// answer. An app that asks for no code at home while it is empty asks for one then.
+// Found reports whether there is a backup of another store to begin with, or the folder
+// does not answer. An app that asks for no code at home while it is empty asks for one
+// then. The backups of the store that is open do not count: a new app makes one at once.
 func (c *Calls) Found(ctx context.Context) bool {
 	all, _, err := c.parts(ctx)
-	return err != nil || len(all) > 0
+	return err != nil || slices.ContainsFunc(all, func(p *part) bool { return slices.Contains(p.Asks, otherStore) })
 }
 
 // Adapter answers the calls, for the Adapters of a table.
@@ -210,6 +210,7 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 			out.Runs[i] = p.Run
 			for j := range p.all {
 				out.OthersCanChange = out.OthersCanChange || p.all[j].OthersCanChange
+				out.OthersCanRead = out.OthersCanRead || p.all[j].OthersCanRead
 			}
 		}
 		return out, err
@@ -319,13 +320,6 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	}
 	if s.Running != nil {
 		out.Running = &s.Running.Since
-	}
-	switch {
-	case s.Reach == nil:
-	case s.Reach.Kind == filesafe.ReachUnproven:
-		out.Readers = readersUnknown
-	default:
-		out.Readers = readersOthers
 	}
 	var err error
 	if out.Change, err = c.change(ctx); err != nil {
@@ -608,7 +602,6 @@ func (c *Calls) ask(ctx context.Context, choice backup.Choice, agreed []Agreemen
 			choice.WithoutToday = append(choice.WithoutToday, file)
 		}
 	}
-	choice.Trusted = true // who may write into the folder is the owner's choice, and the list says it
 	err := c.before(ctx, act)
 	if err == nil {
 		err = c.c.Backups.Ask(ctx, choice)
