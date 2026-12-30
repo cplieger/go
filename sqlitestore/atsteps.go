@@ -16,7 +16,8 @@ import (
 // steps of each part, runs fill over it, takes it through the steps it lacks, and runs read
 // over it. The app's own file does not change, and nothing is left of the other. A part that
 // steps does not name begins with none. With a part or a step that this version does not have
-// the error is [ErrNewer].
+// the error is [ErrNewer], and with something that a table of then or a step does not take
+// it is [ErrRule].
 func (d *DB) AtSteps(ctx context.Context, steps map[string]int, fill, read func(ctx context.Context, tx *Tx) error) (err error) {
 	then, at := slices.Clone(d.parts), have{}
 	for name, n := range steps {
@@ -52,7 +53,7 @@ func (d *DB) AtSteps(ctx context.Context, steps map[string]int, fill, read func(
 						func() error { return known(c.do(ctx, ownSQL)) },
 						func() error { return s.catchUp(ctx, c, then, nil) },
 						func() error { return known(s.noteParts(ctx, c, File{Parts: then})) },
-						func() error { return c.runOver(ctx, fill) },
+						func() error { return asRule(c.runOver(ctx, fill)) },
 						func() error { return s.catchUp(ctx, c, d.parts, at) },
 						func() error { return known(s.noteParts(ctx, c, File{Parts: d.parts})) },
 					)

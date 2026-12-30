@@ -27,7 +27,7 @@ func TestUpdate(t *testing.T) {
 	section := &settings.Section[today]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
 	steps := []sqlitestore.Step{
 		{SQL: "create table sites(id text primary key, url text not null, token text, loud text generated always as (upper(url)) virtual) strict; insert into sites(id, url) values('home', 'https://first')"}, // what every new file begins with
-		{SQL: "alter table sites add column kind text not null default 'forgejo'; create table ports(host text primary key, port int not null) strict; create table empty(x int) strict; insert into ports select body ->> 'server', 25 from settings_sections where name = 'mail'; update settings_sections set body = json_object('host', body ->> 'server', 'port', 25) where name = 'mail'"},
+		{SQL: "alter table sites add column kind text not null default 'forgejo'; create table ports(host text primary key check(length(host) < 40), port int not null) strict; create table empty(x int) strict; insert into ports select body ->> 'server', 25 from settings_sections where name = 'mail'; update settings_sections set body = json_object('host', body ->> 'server', 'port', 25) where name = 'mail'"},
 	}
 	start := func(all *settings.Settings, steps []sqlitestore.Step) *sqlitestore.DB {
 		t.Helper()
@@ -139,6 +139,7 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("Update() of a text of today = %s, %v", same, err)
 	}
 	// No step reaches rows that the app gave.
+	columns := text
 	text = export(was, then, map[string]settings.GiveRows{"sites": given})
 	updated, err = now.Update(t.Context(), db, text, map[string]settings.GiveRows{"sites": given})
 	if err != nil {
@@ -153,15 +154,25 @@ func TestUpdate(t *testing.T) {
 		all  *settings.Settings
 		db   *sqlitestore.DB
 		text []byte
+		also error
 	}{
-		"of a newer version": {was, then, newer},
-		"of other steps":     {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "1 0`), 1)},
-		"of another app":     {now, db, bytes.Replace(text, []byte(`"app": "notes"`), []byte(`"app": "films"`), 1)},
-		"no file":            {now, db, []byte("x")},
-		"no number of steps": {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "x `), 1)},
+		"of a newer version": {was, then, newer, sqlitestore.ErrNewer},
+		"of other steps":     {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "1 0`), 1), sqlitestore.ErrEdited},
+		"nothing for a url":  {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte("null"), 1), sqlitestore.ErrRule},
+		"a list for a url":   {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`{"base64:": "eA=="}`), 1), sqlitestore.ErrRule},
+		"too long for today": {now, db, bytes.Replace(columns, []byte("mail.example"), bytes.Repeat([]byte("x"), 50), 1), sqlitestore.ErrRule},
+		"of another app":     {now, db, bytes.Replace(text, []byte(`"app": "notes"`), []byte(`"app": "films"`), 1), nil},
+		"no file":            {now, db, []byte("x"), nil},
+		"no number of steps": {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "x `), 1), nil},
 	} {
-		if out, err := bad.all.Update(t.Context(), bad.db, bad.text, nil); !errors.Is(err, settings.ErrOtherForm) {
+		out, err := bad.all.Update(t.Context(), bad.db, bad.text, map[string]settings.GiveRows{"sites": nil})
+		if !errors.Is(err, settings.ErrOtherForm) {
 			t.Errorf("%s: Update() = %s, %v, want %v", name, out, err, settings.ErrOtherForm)
+		}
+		for _, is := range []error{sqlitestore.ErrNewer, sqlitestore.ErrEdited, sqlitestore.ErrRule} {
+			if errors.Is(err, is) != (is == bad.also) {
+				t.Errorf("%s: Update() error = %v, want %v and no other", name, err, bad.also)
+			}
 		}
 	}
 }

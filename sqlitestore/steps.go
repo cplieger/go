@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/core/slogx"
+	lib "modernc.org/sqlite/lib"
 )
 
 // Part is the tables of one owner in a file: the app, or a library. Each counts
@@ -332,8 +333,13 @@ func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 	if e := tx.end(); err == nil {
 		err = e
 	}
-	if _, broken := Conflict(err); broken {
-		err = fmt.Errorf("%w: %w", ErrRule, err)
+	return asRule(err)
+}
+
+// asRule is [ErrRule] for what a table does not take.
+func asRule(err error) error {
+	if _, broken := Conflict(err); broken || code(err) == lib.SQLITE_MISMATCH {
+		return fmt.Errorf("%w: %w", ErrRule, err)
 	}
 	return err
 }

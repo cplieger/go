@@ -109,7 +109,7 @@ Before a first start look into the list. An app that has lost its store and stil
 A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:
 
 ```go
-text, err := backups.Settings(ctx, name, settings, "connections") // as for Export
+text, err := backups.Settings(ctx, name, all, map[string]settings.GiveRows{"connections": nil}) // as for Export
 ```
 
 `name` is the backup of the file that has your settings. `Settings` copies that file to the disk of your app, takes the copy through the steps it lacks, and removes it again. With some gigabytes that takes minutes, and no backup is made meanwhile. What cannot be brought back is refused with the same errors as a restore. A backup has no secrets, so `Import` says which ones a person has to give again.

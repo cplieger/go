@@ -19,8 +19,12 @@ import (
 //
 // tables are those of the export. The rows of one with a function are not the table's own, so
 // no step reaches them: they come back unchanged, and the app's [TakeRows] reads the form of
-// the version before too. A text of a newer version, or of one whose steps the app has given
-// up, is [ErrOtherForm].
+// the version before too.
+//
+// Each text that cannot come in is [ErrOtherForm]. It is [sqlitestore.ErrNewer] too when a
+// newer version wrote it, [sqlitestore.ErrEdited] when this version has given up or changed
+// a step that it has gone through, so a version in between may take it, and
+// [sqlitestore.ErrRule] when its own version or a later step does not take what is in it.
 func (s *Settings) Update(ctx context.Context, db *sqlitestore.DB, text []byte, tables map[string]GiveRows) ([]byte, error) {
 	in, err := parse(text)
 	if err != nil {
@@ -36,9 +40,11 @@ func (s *Settings) Update(ctx context.Context, db *sqlitestore.DB, text []byte, 
 		return text, err
 	}
 	u := update{in: &in, out: file{Form: form, App: s.app, Sections: map[string]json.RawMessage{}, Secrets: map[string][]string{}, Tables: map[string][]map[string]any{}}, db: db, columns: tables, other: other}
-	if err = db.AtSteps(ctx, steps, u.fill, u.read); errors.Is(err, sqlitestore.ErrNewer) {
-		return nil, other
-	} else if err != nil {
+	err = db.AtSteps(ctx, steps, u.fill, u.read)
+	switch {
+	case errors.Is(err, sqlitestore.ErrNewer), errors.Is(err, sqlitestore.ErrRule):
+		return nil, fmt.Errorf("%w: %w", other, err)
+	case err != nil:
 		return nil, err
 	}
 	return u.out.text()
@@ -89,7 +95,7 @@ func (u *update) fill(ctx context.Context, tx *sqlitestore.Tx) error {
 		return err
 	}
 	if !agree(u.in.Steps, then.Steps) {
-		return u.other
+		return fmt.Errorf("%w: %w", u.other, sqlitestore.ErrEdited)
 	}
 	// The text has all there was, also what a step has put into a new file.
 	if _, err := tx.ExecContext(ctx, "delete from settings_sections; delete from settings_secrets"); err != nil {
