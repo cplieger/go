@@ -15,11 +15,10 @@ import (
 )
 
 // clientExports is what a node run reads from a generated table client: the
-// names it exports and the values of the table's constants.
+// values of the table's constants.
 type clientExports struct {
 	ErrorCodes  map[string]errorCodeEntry `json:"ERROR_CODES"`
 	WireVersion string                    `json:"WIRE_VERSION"`
-	Names       []string                  `json:"Names"`
 }
 
 // errorCodeEntry is an ERROR_CODES entry, the shape @cplieger/httpwire's
@@ -33,7 +32,6 @@ type errorCodeEntry struct {
 
 const exportsMain = `import * as c from "./client.gen.ts";
 console.log(JSON.stringify({
-  Names: Object.keys(c).sort(),
   ERROR_CODES: c.ERROR_CODES, WIRE_VERSION: c.WIRE_VERSION,
 }));
 `
