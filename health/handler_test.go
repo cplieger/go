@@ -27,7 +27,6 @@ func TestCheckHandler_writesTheBody(t *testing.T) {
 	}{
 		"healthy":   {CheckHandler(Check{Signal: stubSignal{healthy: true}, Reason: "the store is not writable"}), http.StatusOK, `{"status":"ok"}`},
 		"unhealthy": {CheckHandler(Check{Signal: stubSignal{healthy: false}, Reason: "the store is not writable"}), http.StatusServiceUnavailable, `{"status":"unhealthy","reasons":["the store is not writable"]}`},
-		"named":     {CheckHandler(Check{Name: "store"}, Check{Name: "NO NAME"}), http.StatusServiceUnavailable, `{"status":"unhealthy","reasons":["the app reports itself unhealthy","the app reports itself unhealthy"],"failing":["store"]}`},
 		"nil":       {CheckHandler(Check{}), http.StatusServiceUnavailable, `{"status":"unhealthy","reasons":["the app reports itself unhealthy"]}`},
 		"no checks": {CheckHandler(), http.StatusOK, `{"status":"ok"}`},
 		"empty reason": {

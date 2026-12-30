@@ -25,7 +25,6 @@ package probe
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,7 +35,6 @@ import (
 	"net/textproto"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -240,7 +238,7 @@ func get(ctx context.Context, timeout time.Duration, target string) string {
 		// resp.Status carries the reason phrase the peer wrote, so the status
 		// is named from this process's own table.
 		reason := strings.TrimSpace(fmt.Sprintf("answered %d %s", code, http.StatusText(code)))
-		if parts := failing(resp.Body); parts != "" {
+		if parts := failing(resp.Header); parts != "" {
 			reason += ": " + parts
 		}
 		return reason
@@ -254,33 +252,17 @@ func get(ctx context.Context, timeout time.Duration, target string) string {
 	return ""
 }
 
-const (
-	maxBody  = 4 << 10
-	maxParts = 5
-	maxName  = 64
-)
+// maxFailing is more than CheckHandler writes: five names of at most 128 bytes.
+const maxFailing = 700
 
-// failing is the names in the "failing" list of a health body, as
-// health.CheckHandler writes it, and "" for any other body. A name that is not of
-// that grammar's plain signs is left out, so nothing else a peer writes gets by.
-func failing(body io.Reader) string {
-	b, err := io.ReadAll(io.LimitReader(body, maxBody))
-	if err != nil {
+// failing is the peer's Health-Failing header, as health.CheckHandler writes it, and
+// "" for one that is longer or holds any other sign than names, commas and spaces.
+func failing(h http.Header) string {
+	names := h.Get("Health-Failing")
+	if len(names) > maxFailing || strings.Trim(names, "abcdefghijklmnopqrstuvwxyz0123456789._:-, ") != "" {
 		return ""
 	}
-	var answer struct {
-		Failing []string `json:"failing"`
-	}
-	if json.Unmarshal(b, &answer) != nil {
-		return ""
-	}
-	names := slices.DeleteFunc(answer.Failing, func(s string) bool {
-		return s == "" || len(s) > maxName || strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789._:-") != ""
-	})
-	if more := len(names) - maxParts; more > 0 {
-		return strings.Join(names[:maxParts], ", ") + " and " + strconv.Itoa(more) + " more"
-	}
-	return strings.Join(names, ", ")
+	return names
 }
 
 // probeable reports whether u names a listener this probe sends a request to:

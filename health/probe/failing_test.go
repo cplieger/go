@@ -11,46 +11,60 @@ import (
 	"github.com/cplieger/go/health/v2"
 )
 
-// What CheckHandler writes is what the probe prints: the names of the parts that
-// failed, and neither their sentences nor a name it cannot trust.
+// What CheckHandler writes is what the probe prints, at its longest too.
 func TestCheckSetting_namesTheFailingParts(t *testing.T) {
-	down := health.SignalFunc(func() bool { return false })
-	srv := httptest.NewServer(health.CheckHandler(
-		health.Check{Signal: down, Reason: "SENTENCE", Name: "store"},
-		health.Check{Signal: health.SignalFunc(func() bool { return true }), Name: "web"},
-		health.Check{Signal: down, Name: "NO NAME"},
-		health.Check{Signal: down, Name: "scan:movies"},
-		health.Check{Signal: down},
-	))
-	defer srv.Close()
-	var out bytes.Buffer
-	code := CheckSetting(&out, 5*time.Second, "LISTEN_ADDR", strings.TrimPrefix(srv.URL, "http://"), "/healthz")
-	if want := "unhealthy: LISTEN_ADDR: answered 503 Service Unavailable: store, scan:movies\n"; code != 1 || out.String() != want {
-		t.Errorf("CheckSetting = %d %q, want 1 %q", code, out.String(), want)
+	long := strings.Repeat("a", 128)
+	for name, c := range map[string]struct {
+		want  string
+		names []string
+	}{
+		"two":                      {"store, scan:movies", []string{"store", "scan:movies"}},
+		"the longest there can be": {strings.Repeat(long+", ", 4) + long + " and 4 more", []string{long, long, long, long, long, long, long, long, long}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var checks []health.Check
+			for _, n := range c.names {
+				checks = append(checks, health.Check{Signal: health.SignalFunc(func() bool { return false }), Reason: "SENTENCE", Name: n})
+			}
+			srv := httptest.NewServer(health.CheckHandler(checks...))
+			defer srv.Close()
+			var out bytes.Buffer
+			code := CheckSetting(&out, 5*time.Second, "LISTEN_ADDR", strings.TrimPrefix(srv.URL, "http://"), "/healthz")
+			if want := "unhealthy: LISTEN_ADDR: answered 503 Service Unavailable: " + c.want + "\n"; code != 1 || out.String() != want {
+				t.Errorf("CheckSetting = %d %q, want 1 %q", code, out.String(), want)
+			}
+		})
 	}
 }
 
-func TestGet_failingNamesOfAnyPeer(t *testing.T) {
+// Of what another server writes there, only plain words get into the line.
+func TestGet_failingHeaderOfAnyPeer(t *testing.T) {
 	const plain = "answered 500 Internal Server Error"
-	for name, c := range map[string]struct{ body, want string }{
-		"two parts":           {`{"failing":["store","scan_1"]}`, plain + ": store, scan_1"},
-		"more than five":      {`{"failing":["a","b","c","d","e","f","g"]}`, plain + ": a, b, c, d, e and 2 more"},
-		"not plain":           {`{"failing":["A","a b","a\\nb","\u001b[31m","","é","` + strings.Repeat("a", 65) + `"]}`, plain},
-		"one plain among all": {`{"failing":["KEY=x","store"]}`, plain + ": store"},
-		"another shape":       {`{"failing":"store"}`, plain},
-		"no JSON":             {`store`, plain},
-		"nothing":             {``, plain},
-		"cut off":             {`{"failing":["store"],"rest":"` + strings.Repeat("x", 5000) + `"}`, plain},
+	for name, c := range map[string]struct{ header, want string }{
+		"plain":       {"store, scan_1", plain + ": store, scan_1"},
+		"none":        {"", plain},
+		"capitals":    {"store, KEY", plain},
+		"a sign":      {"key=x", plain},
+		"an escape":   {"\x1b[31m", plain},
+		"no ASCII":    {"\u00e9", plain},
+		"a long text": {strings.Repeat("a", 701), plain},
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(c.body))
-			}))
-			defer srv.Close()
-			if got := get(t.Context(), 5*time.Second, srv.URL); got != c.want {
+			next := runTransport
+			t.Cleanup(func() { runTransport = next })
+			runTransport = func() http.RoundTripper {
+				return answers{&http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{"Health-Failing": {c.header}}, Body: http.NoBody}}
+			}
+			if got := get(t.Context(), 5*time.Second, "http://127.0.0.1:1/healthz"); got != c.want {
 				t.Errorf("get = %q, want %q", got, c.want)
 			}
 		})
 	}
+}
+
+type answers struct{ resp *http.Response }
+
+func (a answers) RoundTrip(req *http.Request) (*http.Response, error) {
+	a.resp.Request = req
+	return a.resp, nil
 }
