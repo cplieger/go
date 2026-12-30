@@ -9,7 +9,7 @@ Pass `probe.CheckSetting` the name of the setting that holds the listen address,
 ```go
 if len(os.Args) > 1 && os.Args[1] == "health" {
     log.SetOutput(io.Discard)
-    os.Exit(probe.CheckSetting(os.Stderr, probe.DefaultTimeout, "LISTEN_ADDR", listenAddr, "/healthz"))
+    os.Exit(probe.CheckSetting(os.Stderr, probe.Budget, "LISTEN_ADDR", listenAddr, "/healthz"))
 }
 ```
 
@@ -164,7 +164,7 @@ Tracing you switch on is outside the guarantee. `GODEBUG=netdns=2` prints the na
 
 `probe.CheckSetting` takes a setting name, a listen address and a route, builds the `http://` URL itself and returns 0 or 1. It writes its failure line to the writer you pass. Use it wherever a setting decides the address, so the failure names the setting instead of its value. A process exits with `os.Exit(probe.CheckSetting(os.Stderr, timeout, setting, addr, route))`. For a listener that terminates TLS, pass its `https://` URL to `probe.Check`.
 
-`probe.Check` checks every URL within one budget, writes one line per failure to the writer you pass and returns 0 or 1. It returns 1 for zero URLs, so an empty healthcheck cannot report healthy. `probe.Run` calls `probe.Check` with stderr and exits with its result. `probe.DefaultTimeout` is the 5-second default budget.
+`probe.Check` checks every URL within one budget, writes one line per failure to the writer you pass and returns 0 or 1. It returns 1 for zero URLs, so an empty healthcheck cannot report healthy. `probe.Run` calls `probe.Check` with stderr and exits with its result. `probe.Budget` is the 5-second default budget.
 
 `probe.LocalURL`'s errors are fixed text that wraps no cause. So `errors.As` into `*net.AddrError` for a missing port, and into `*url.Error` for a host it refuses, no longer match. A caller that branched on those types reports the returned text instead. `probe.Check`'s failure line names the URL's position in the call, where it used to name the URL.
 

@@ -2,9 +2,12 @@
 
 This page lists, newest first, each change of health that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff health/<old tag>..health/<new tag> -- health/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
-## The probe waits four seconds
+## The probe gives up before Docker does
 
-`probe.DefaultTimeout` is 4 seconds and was 5, the same as the `--timeout=5s` of a usual `HEALTHCHECK`. Docker often stopped the check first, and its reason was never written. An app that answers its own health check in more than four seconds passes a longer time to `probe.Check` or `probe.CheckSetting`, and gives Docker a longer `--timeout`.
+`probe.DefaultTimeout` is 5 seconds, the same as the `--timeout=5s` of a usual `HEALTHCHECK`. So Docker often stopped the check first, and its reason was never written. `probe.Budget` is 4 seconds, and the `probe` binary takes it without a `-timeout`.
+
+1. Pass `probe.Budget` to `probe.Check`, `probe.CheckSetting` or `probe.Run` in place of `probe.DefaultTimeout`.
+2. If your app needs more than four seconds for its own health check, pass a longer time, and give Docker a `--timeout` that is longer still. For the binary set `-timeout`.
 
 ## health builds for Linux only
 

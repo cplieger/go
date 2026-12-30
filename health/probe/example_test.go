@@ -17,7 +17,7 @@ func ExampleCheck() {
 	}))
 	defer srv.Close()
 
-	code := probe.Check(os.Stderr, probe.DefaultTimeout, srv.URL)
+	code := probe.Check(os.Stderr, probe.Budget, srv.URL)
 	fmt.Println("exit code:", code)
 	// Output:
 	// exit code: 0
@@ -32,7 +32,7 @@ func ExampleCheckSetting() {
 	}))
 	defer srv.Close()
 
-	code := probe.CheckSetting(os.Stdout, probe.DefaultTimeout, "LISTEN_ADDR", srv.Listener.Addr().String(), "/healthz")
+	code := probe.CheckSetting(os.Stdout, probe.Budget, "LISTEN_ADDR", srv.Listener.Addr().String(), "/healthz")
 	fmt.Println("exit code:", code)
 	// Output:
 	// unhealthy: LISTEN_ADDR: answered 503 Service Unavailable
