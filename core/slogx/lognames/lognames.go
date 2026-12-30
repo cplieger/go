@@ -98,7 +98,7 @@ func compare(names map[string]string, pages []string) (found []string, err error
 // lines it saw.
 func look(dir string) (found []string, names map[string]string, lines int, err error) {
 	names = map[string]string{}
-	folders := map[string]*folder{}
+	files := map[string][]*ast.File{}
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		switch {
@@ -113,23 +113,28 @@ func look(dir string) (found []string, names map[string]string, lines int, err e
 		if err != nil {
 			return fmt.Errorf("lognames: %w", err)
 		}
-		p := folders[filepath.Dir(path)]
-		if p == nil {
-			p = &folder{fset: fset, constants: map[string]string{}, passes: map[passed]bool{}, names: names}
-			folders[filepath.Dir(path)] = p
+		if forTests(f) {
+			return nil
 		}
-		p.files = append(p.files, f)
+		files[filepath.Dir(path)] = append(files[filepath.Dir(path)], f)
 		return nil
 	})
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	for _, p := range folders {
+	for _, of := range files {
+		p := &folder{fset: fset, files: of, constants: map[string]string{}, passes: map[passed]bool{}, names: names}
 		p.check()
 		found, lines = append(found, p.found...), lines+p.lines
 	}
 	slices.Sort(found)
 	return slices.Compact(found), names, lines, nil
+}
+
+// forTests tells a file that imports testing, such as a package that helps the tests of others.
+// Its t.Error is no log line.
+func forTests(f *ast.File) bool {
+	return slices.ContainsFunc(f.Imports, func(i *ast.ImportSpec) bool { return i.Path.Value == `"testing"` })
 }
 
 // folder is one package.
@@ -158,7 +163,7 @@ func (p *folder) check() {
 	}
 	p.each(func(in *ast.FuncDecl, call *ast.CallExpr, called string) {
 		i, logs := at[called]
-		if _, method := call.Fun.(*ast.SelectorExpr); !logs || !method || len(call.Args) <= i || !p.isLine(in, call.Args[i]) && !variable(call, called, i) {
+		if fun, method := call.Fun.(*ast.SelectorExpr); !logs || !method || ofAnother(in, fun.X) || len(call.Args) <= i || !p.isLine(in, call.Args[i]) && !variable(call, called, i) {
 			return
 		}
 		p.lines++
@@ -246,6 +251,39 @@ func (p *folder) isLine(in *ast.FuncDecl, message ast.Expr) bool {
 	return false
 }
 
+// ofAnother tells a method of something that is no logger: a parameter whose type has no Log
+// in its name, such as the f of f.Warn(code).
+func ofAnother(in *ast.FuncDecl, of ast.Expr) bool {
+	id, ok := of.(*ast.Ident)
+	if !ok || in == nil {
+		return false
+	}
+	other := false
+	ast.Inspect(in, func(n ast.Node) bool {
+		if f, ok := n.(*ast.FuncType); ok {
+			for _, field := range f.Params.List {
+				if slices.ContainsFunc(field.Names, func(n *ast.Ident) bool { return n.Name == id.Name }) {
+					other = !strings.Contains(typeName(field.Type), "Log")
+				}
+			}
+		}
+		return true
+	})
+	return other
+}
+
+func typeName(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.StarExpr:
+		return typeName(x.X)
+	case *ast.SelectorExpr:
+		return x.Sel.Name
+	case *ast.Ident:
+		return x.Name
+	}
+	return ""
+}
+
 // variable tells a log line whose message is a variable from another method of the name: slog's
 // own names end in Context or Attrs, and the others have the name of a field after the message.
 func variable(call *ast.CallExpr, called string, i int) bool {
@@ -281,24 +319,30 @@ func (p *folder) message(in *ast.FuncDecl, e ast.Expr) {
 // detail refuses the text of an error as the sentence for a person.
 func (p *folder) detail(call *ast.CallExpr) {
 	for i, a := range call.Args {
+		if attr, ok := a.(*ast.CallExpr); ok {
+			p.detail(attr) // of slog.String and its like
+		}
 		key, ok := literal(a)
 		if !ok || key != "detail" || i+1 >= len(call.Args) {
 			continue
 		}
 		ast.Inspect(call.Args[i+1], func(n ast.Node) bool {
-			switch x := n.(type) {
-			case *ast.Ident:
-				if x.Name == "err" {
-					p.say(x, "detail is the text of an error, which belongs into the field error")
-				}
-			case *ast.SelectorExpr:
-				if x.Sel.Name == "Error" {
-					p.say(x, "detail is the text of an error, which belongs into the field error")
-				}
+			if isError(n) {
+				p.say(n, "detail is the text of an error, which belongs into the field error")
 			}
 			return true
 		})
 	}
+}
+
+func isError(n ast.Node) bool {
+	switch x := n.(type) {
+	case *ast.Ident:
+		return x.Name == "err"
+	case *ast.SelectorExpr:
+		return x.Sel.Name == "Error"
+	}
+	return false
 }
 
 // text is a constant string.
@@ -309,6 +353,11 @@ func (p *folder) text(e ast.Expr) (string, bool) {
 	if id, ok := e.(*ast.Ident); ok {
 		text, ok := p.constants[id.Name]
 		return text, ok
+	}
+	if sum, ok := e.(*ast.BinaryExpr); ok && sum.Op == token.ADD {
+		a, first := p.text(sum.X)
+		b, second := p.text(sum.Y)
+		return a + b, first && second
 	}
 	return "", false
 }

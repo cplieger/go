@@ -17,15 +17,8 @@ import (
 	"time"
 )
 
-// Log messages asserted by the best-effort logging tests; sharing the
-// literals keeps the tests in lockstep with the production strings they pin.
-// msgStaleRemoved and msgStaleRemoveFail pin the ABSENCE of two lines
-// CleanupStaleTemps must not emit (SweepResult carries the counts).
-const (
-	msgRemoveTempFailed = "filesafe.temp.remove_failed"
-	msgStaleRemoved     = "filesafe.CleanupStaleTemps: removed stale temps"
-	msgStaleRemoveFail  = "filesafe.CleanupStaleTemps: some stale temps could not be removed"
-)
+// msgRemoveTempFailed is asserted by several of the logging tests.
+const msgRemoveTempFailed = "filesafe.temp.remove_failed"
 
 // assertOnlyPath fails t unless every *fs.PathError and *os.LinkError in
 // err's whole unwrap tree names name: the first one errors.As finds can carry

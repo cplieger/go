@@ -26,7 +26,7 @@ It passes for this line:
 slog.Error("store.export.failed", "error", err, "detail", "make room on the disk, the next export runs tonight")
 ```
 
-Name the page that lists your lines, and the test keeps it complete: each name stands there in code marks, and no row of a table begins with a name that is gone:
+Name the page that lists your lines, and the test keeps it complete: each name stands there in code marks, and no row of a table begins with a name that is gone, as long as the program has another line of that area:
 
 ```go
 func TestLogNames(t *testing.T) { lognames.Check(t, "../..", "../../docs/logs.md") }
@@ -43,7 +43,10 @@ slog.Error("store.export.failed", "detail", err.Error()) // the text of an error
 - A name has at least two words, lower case, with a dot between them: `<area>.<object>.<event>`.
 - The sentence for a person stands in `detail`, where the name does not say it by itself.
 - A helper of your own that passes a message on is followed to its callers in the same package.
-- Tests, `testdata` and `vendor` are left out.
+- Tests, a file that imports `testing`, `testdata` and `vendor` are left out.
+- A message in a variable is refused when a field follows it. Without one, `log.Info(x)` can be a method of anything, and is left alone.
+- So is a method of a parameter whose type has no `Log` in its name, such as `f.Warn(code)` for a `f *Finding`.
+- A name that comes out of a table is seen when the row calls a small helper with it, such as `told("auth.passkey.added")`.
 - A folder without a single log line fails the test, since the path is wrong then.
 
 ## API

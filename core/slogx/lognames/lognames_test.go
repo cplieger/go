@@ -24,7 +24,8 @@ func TestLook(t *testing.T) {
 		"a variable":         {`log.InfoContext(ctx, why); log.Warn(why, "n", 1)`, []string{"put together", "put together"}, 2},
 		"through a helper":   {`tell("store.export.failed", 1); tell("it failed", 2)`, []string{`"it failed" is no name`}, 2},
 		"detail":             {`log.Warn("store.export.failed", "error", err, "detail", "make room on the disk")`, nil, 1},
-		"an error as detail": {`log.Warn("store.export.failed", "detail", err.Error()); log.Warn("store.export.failed", "detail", why.Error())`, []string{"text of an error", "text of an error"}, 2},
+		"an error as detail": {`log.Warn("store.export.failed", "detail", err.Error()); log.Warn("store.export.failed", "detail", why.Error()); slog.LogAttrs(ctx, slog.LevelWarn, "store.export.failed", slog.String("detail", err.Error()))`, []string{"text of an error", "text of an error", "text of an error"}, 3},
+		"constant parts":     {`log.Info("app." + "started"); log.Info(started + ".late"); log.Info("It " + "started")`, []string{`"It started" is no name`}, 3},
 		"no log line":        {`http.Error(w, "no", 400); t.Log("x", 1); p.Error(5); p.Info(x); p.Error(x, y)`, nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -35,7 +36,7 @@ func TestLook(t *testing.T) {
 			} else {
 				c.lines = 1 // the one call of slog
 			}
-			for file, text := range map[string]string{"x.go": source, "x_test.go": "package x\n\nfunc g() { log.Info(\"in a test\") }\n", "testdata/y.go": "package y\n\nfunc g() { log.Info(\"in a sample\") }\n"} {
+			for file, text := range map[string]string{"xtest/x.go": "package xtest\n\nimport \"testing\"\n\ntype suite struct{ t testing.TB }\n\nfunc (s suite) run() { s.t.Error(\"it is still there\") }\n", "finding.go": "package x\n\nfunc check(f *Finding) { f.Warn(sentence) }\n\nfunc each() { all(func(f *Finding) { f.Warn(\"look at it\") }) }\n", "x.go": source, "x_test.go": "package x\n\nfunc g() { log.Info(\"in a test\") }\n", "testdata/y.go": "package y\n\nfunc g() { log.Info(\"in a sample\") }\n"} {
 				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o700); err != nil {
 					t.Fatal(err)
 				}
