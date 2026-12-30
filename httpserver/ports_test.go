@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -469,10 +470,14 @@ func TestPortsConditions(t *testing.T) {
 // Every condition's level is its code's, so an app has nothing to add.
 func TestPortsConditions_theirLevels(t *testing.T) {
 	c := portsOf(t)
-	c.Settings.TrustedProxies = []string{"proxy"}
+	c.Settings.TrustedProxies, c.Settings.Aliases = []string{"proxy"}, []string{"https://app.example", "nothing"}
 	p, _, _ := openPorts(t, c)
-	if got := p.Conditions(); len(got) != 1 || got[0].Level != health.LevelProblem {
-		t.Errorf("Conditions = %+v, want one problem", got)
+	got := map[string]health.Level{}
+	for _, cond := range p.Conditions() {
+		got[cond.Code] = cond.Level
+	}
+	if want := map[string]health.Level{"trusted_proxies_refused": health.LevelProblem, "host_list_refused": health.LevelWarning}; !maps.Equal(got, want) {
+		t.Errorf("Conditions = %v, want %v: one name still counts", got, want)
 	}
 }
 
