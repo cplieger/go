@@ -145,8 +145,8 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 			t.Errorf("status = %d, want 403", rec.Code)
 		}
 		env := strictEnvelope(t, rec)
-		if env.Code != "host_not_allowed" || env.Message != "host not allowed" {
-			t.Errorf("envelope = %+v, want host_not_allowed", env)
+		if env.Code != "host_not_allowed" || env.Message != "host not allowed: evil.example" {
+			t.Errorf("envelope = %+v, want host_not_allowed naming evil.example", env)
 		}
 		if env.Remediation != "Use one of the server's configured host names." {
 			t.Errorf("remediation = %q", env.Remediation)
@@ -164,8 +164,8 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 		p, _ := httpserver.ParseHostEntries([]string{"app.example"},
 			httpserver.WithHostAllowlistLogger(discardLogger()))
 		rec := refused(t, p, responder)
-		if gotStatus != http.StatusForbidden || gotCode != "host_not_allowed" || gotMsg != "host not allowed" {
-			t.Errorf("responder got (%d, %q, %q), want (403, host_not_allowed, host not allowed)", gotStatus, gotCode, gotMsg)
+		if gotStatus != http.StatusForbidden || gotCode != "host_not_allowed" || gotMsg != "host not allowed: evil.example" {
+			t.Errorf("responder got (%d, %q, %q), want (403, host_not_allowed, host not allowed: evil.example)", gotStatus, gotCode, gotMsg)
 		}
 		if rec.Body.String() != "app body" {
 			t.Errorf("body = %q, want the responder's", rec.Body.String())
@@ -403,5 +403,31 @@ func TestWriteErrorBodyKeepsSetHeader(t *testing.T) {
 	}
 	if h := rec.Header().Get("Retry-After"); h != "60" {
 		t.Errorf("Retry-After = %q, want the caller's 60", h)
+	}
+}
+
+// The refusal names what a request asked for only when that is a host name or
+// an address, so no other text of a stranger comes back in an answer.
+func TestHostRefusalNamesOnlyAHost(t *testing.T) {
+	p, _ := httpserver.ParseHostEntries([]string{"app.example"}, httpserver.WithHostAllowlistLogger(discardLogger()))
+	h := p.Middleware(nil)(okHandler())
+	for host, want := range map[string]string{
+		"my_grelot:9737":                "host not allowed: my_grelot",
+		"EVIL.Example.:8443":            "host not allowed: evil.example",
+		"192.0.2.7:80":                  "host not allowed: 192.0.2.7",
+		"[2001:DB8::1]:443":             "host not allowed: 2001:db8::1",
+		"[fe80::1%<b>x]":                "host not allowed",
+		"<script>.example":              "host not allowed",
+		"a b":                           "host not allowed",
+		"":                              "host not allowed",
+		strings.Repeat("a.", 200) + "b": "host not allowed",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		r.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if env := strictEnvelope(t, rec); env.Code != "host_not_allowed" || env.Message != want {
+			t.Errorf("Host %q: %q %q, want host_not_allowed %q", host, env.Code, env.Message, want)
+		}
 	}
 }

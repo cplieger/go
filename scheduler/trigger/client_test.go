@@ -1,17 +1,20 @@
 package trigger
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/ownersock"
@@ -390,5 +393,51 @@ func TestZeroErrorRenders(t *testing.T) {
 	}
 	if got := e.Unwrap(); len(got) != 0 {
 		t.Errorf("(&Error{}).Unwrap() = %v, want no children", got)
+	}
+}
+
+// A daemon that takes the request and says nothing keeps a client for ten
+// seconds, and one that has said anything keeps it for as long as the run takes.
+func TestSubmit_waitsForTheFirstEventAlone(t *testing.T) {
+	old := dial
+	t.Cleanup(func() { dial = old })
+	for name, tc := range map[string]struct {
+		events []string // each sent nine seconds, then an hour, after the last
+		want   time.Duration
+		ok     bool
+	}{
+		"nothing":            {nil, 10 * time.Second, false},
+		"queued, then done":  {[]string{`{"event":"queued"}`, `{"event":"done","ok":true}`}, time.Hour + 9*time.Second, true},
+		"an event of later":  {[]string{`{"event":"later"}`, `{"event":"done","ok":true}`}, time.Hour + 9*time.Second, true},
+		"refused right away": {[]string{`{"event":"done","ok":true}`}, 9 * time.Second, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, daemon := net.Pipe()
+				dial = func(context.Context, string, int) (net.Conn, error) { return client, nil }
+				go func() {
+					_, _ = bufio.NewReader(daemon).ReadString('\n')
+					wait := 9 * time.Second
+					for _, ev := range tc.events {
+						time.Sleep(wait)
+						_, _ = io.WriteString(daemon, ev+"\n")
+						wait = time.Hour
+					}
+				}()
+				start := time.Now()
+				ev, err := Submit(t.Context(), "/run/x.sock", testPayload{}, nil)
+				if got := time.Since(start); got != tc.want {
+					t.Errorf("Submit returned after %v, want %v", got, tc.want)
+				}
+				if tc.ok {
+					if err != nil || !ev.OK {
+						t.Errorf("Submit = %+v, %v; want the done event", ev, err)
+					}
+				} else if !errors.Is(err, ErrConnectionLost) || !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Errorf("err = %v, want ErrConnectionLost for a deadline", err)
+				}
+				_ = daemon.Close()
+			})
+		})
 	}
 }

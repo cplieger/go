@@ -99,7 +99,7 @@ func TestCommand_GetsItsLimitAndNothingElse(t *testing.T) {
 		{f: Zstd, dict: 1<<32 - 1, want: []string{"--memory=2147483648"}}, // zstd takes no larger one
 	} {
 		f := tc.f
-		want := append(tc.want, "-dc", "PATH=/bin", programEnv+"=tell", "memory "+strconv.FormatUint(uint64(tc.dict)+ample, 10))
+		want := append(tc.want, "-dc", "PATH=/bin", programEnv+"=tell", "memory "+strconv.FormatUint(given(t, uint64(tc.dict)+ample), 10))
 		rc, err := Decompress(t.Context(), strings.NewReader("x"), f, 1<<20, tc.dict, program(f, "tell", "PATH=/bin"))
 		if err != nil {
 			t.Fatal(err)
@@ -115,6 +115,16 @@ func TestCommand_GetsItsLimitAndNothingElse(t *testing.T) {
 			t.Errorf("%s: arguments and environment = %q, want %q", f.name(), got, want)
 		}
 	}
+}
+
+// given is the data limit a program gets that is to have limit: no program can have more than this process may.
+func given(t *testing.T, limit uint64) uint64 {
+	t.Helper()
+	var own syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_DATA, &own); err != nil {
+		t.Fatal(err)
+	}
+	return min(limit, own.Max)
 }
 
 // TestCommand_NotStarted pins that a program that cannot be started says nothing about the input.

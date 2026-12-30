@@ -42,7 +42,7 @@ func routes(api http.Handler, errs httpserver.ErrorResponder) (http.Handler, err
 | Field | Meaning |
 | --- | --- |
 | `Assets` | The bundle tree. Nil, or a tree with no `bundle.json`, is an unbuilt UI |
-| `Pages` | The page table, each pattern answering its shell |
+| `Pages` | The page table, each pattern answering its shell. Leave it out when the bundle holds the table |
 | `APIPrefix` | The API's path prefix, such as `/api`. Required. `SPA` answers nothing at or under it |
 | `CSPAdd` | Additions to the default Content-Security-Policy, from a short allowed list |
 | `Errors` | The `ErrorResponder` every refusal goes through. Nil is `WriteError` |
@@ -51,7 +51,7 @@ func routes(api http.Handler, errs httpserver.ErrorResponder) (http.Handler, err
 `SPA` reads the manifest and every shell once, at start. Its error names what it refuses by its place, counted from 1, and never by its value.
 
 - A listed file is numbered among all the manifest's `files` keys in sorted order.
-- An entry is numbered in `entries`, and a page in `Pages`.
+- An entry is numbered in `entries`, and a page in its table.
 - A shell is named by the page that names it, such as "page 7's shell".
 - A refused `CSPAdd` directive is numbered among the keys in sorted order, and a refused source in its directive's list.
 
@@ -83,6 +83,17 @@ A file that does not read keeps its errno or `io/fs` class when it has one, whic
 `Bundle`, `BundleEntry` and `BundleKind` are its Go types, so a bundler writes the file through the same types `SPA` reads it with. An entry's kind is `module` (an ES module with shared chunks), `classic` (a self-contained script, such as a worker host or a script that runs before the first paint) or `style` (CSS).
 
 An entry marked `"stable": true` keeps one URL across builds, which a service worker needs, since the browser finds its update at the URL it registered. Its path is an unhashed `.js` file at the root of the tree, such as `sw.js`, served at `/sw.js`. Every other entry's path is hashed under `assets/`. The key is left out when false.
+
+The key `pages` is for a bundler that knows the app's pages, such as one that reads them from the page files. It holds the page table, each page with its `name`, its `pattern` and, unless it is `index.html`, its `shell`:
+
+```json
+"pages": [
+  {"name": "library", "pattern": "/library"},
+  {"name": "login", "pattern": "/login", "shell": "login.html"}
+]
+```
+
+`SPA` then takes the pages from there and checks them as it checks `SPAConfig.Pages`. Keep the table in one of the two places: with both, `SPA` fails at start. The key is left out when there are no pages.
 
 `ReadBundle(fsys)` reads and checks it, and answers found false with no error when the tree has none. It refuses:
 
@@ -179,7 +190,7 @@ The default shell answered with 404 evaluates none of them (RFC 9110 section 13.
 
 ## Unbuilt
 
-With no `bundle.json`, `SPA` logs one Warn at start naming `go generate ./...`, every page path answers `ui_unbuilt` (503), and every other path answers `not_found`, each with `Cache-Control: no-store`, so the browser asks again once the bundle is built. So `go test` and a backend-only build run without the bundler's toolchain.
+With no `bundle.json`, `SPA` logs one Warn at start naming `go generate ./...`, every page path answers `ui_unbuilt` (503), and every other path answers `not_found`. If `Pages` is empty too, a `GET` for any path outside the API answers `ui_unbuilt`, since the table may be in the missing bundle. Each answer has `Cache-Control: no-store`, so the browser asks again once the bundle is built. So `go test` and a backend-only build run without the bundler's toolchain.
 
 ## A build with no web UI
 
