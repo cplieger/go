@@ -27,7 +27,7 @@ The body of an answer is read up to a limit, since nobody knows how long it is. 
 reason, cut, err := textsafe.ReadCapped(resp.Body, maxReasonBytes, "...", apiKey)
 ```
 
-It reads as far past the cap as a secret that begins before it can reach, twice, and no further. A read that fails gives no text with its error, because half a secret could be the last thing that came. For a log line or a title, take the text to one line with `SanitizeSingleLine`.
+It reads twice as far past the cap as a secret can reach, and one byte that tells whether the text goes on. A read that fails gives no text with its error, because half a secret could be the last thing that came. For a log line or a title, take the text to one line with `SanitizeSingleLine`.
 
 ## What is not found
 
