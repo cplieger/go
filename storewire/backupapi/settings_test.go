@@ -400,9 +400,48 @@ func TestAKeySetsTheBackups(t *testing.T) {
 		"a restore":  a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`, key...),
 		"a deletion": a.call(t, http.MethodDelete, "backups/runs/"+run, "", key...),
 	} {
-		if got.status != http.StatusForbidden && got.status != http.StatusInternalServerError || len(a.runs(t)) != 1 {
+		if got.code != httpwire.CodePersonRequired || len(a.runs(t)) != 1 || a.state(t).Change != nil {
 			t.Errorf("%s by a key: %d %s", name, got.status, got.body)
 		}
+	}
+}
+
+// Where a deletion asks for a right alone, a key with it saves, and one without it does not.
+func TestAKeyDeletesWithTheRightForIt(t *testing.T) {
+	a := newApp(t)
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	port := func(n string) answer {
+		return a.call(t, http.MethodPut, "settings/mail", `{"value":{"host":"mail.example.org","port":`+n+`}}`, append([]string{"If-Match", `"` + a.mail(t).Tag + `"`}, key...)...)
+	}
+	a.lacks = "mail.delete"
+	if got := port("500"); got.status != http.StatusOK {
+		t.Errorf("a save that deletes nothing: %d %s", got.status, got.body)
+	}
+	if got := port("25"); got.code != settingsapi.CodeRightMissing || a.mail(t).Value.Port != 500 {
+		t.Errorf("a deletion without the right: %d %s, %+v", got.status, got.body, a.mail(t))
+	}
+	a.lacks = "nothing"
+	if got := port("25"); got.status != http.StatusOK || len(a.asked) != 0 {
+		t.Errorf("a deletion with the right: %d %s, and the guard was asked for %v", got.status, got.body, a.asked)
+	}
+}
+
+// An app whose settings only a person saves keeps them so. Each save asks for the sign-in then.
+func TestTheBackupsWhereOnlyAPersonSaves(t *testing.T) {
+	was := maySet
+	defer func() { maySet = was }()
+	maySet = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "settings", PersonOnly: true}
+	a := newApp(t)
+	save := func(hour string) answer {
+		tag := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")).Tag
+		return a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":`+hour+`,"nightly":7,"by_hand":7,"by_key":3}}`, "If-Match", `"`+tag+`"`)
+	}
+	if got := save("4"); got.status != http.StatusOK {
+		t.Errorf("another hour: %d %s", got.status, got.body)
+	}
+	a.old = true
+	if got := save("5"); got.code != "auth_forbidden" {
+		t.Errorf("another hour after an old sign-in: %d %s", got.status, got.body)
 	}
 }
 

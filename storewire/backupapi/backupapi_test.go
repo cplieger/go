@@ -76,6 +76,9 @@ func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) h
 	if access.Scope == a.lacks {
 		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
 	}
+	if p.Kind() == httpwire.ShapeKey && access.PersonOnly {
+		return httpwire.Refuse(p, &httpwire.Error{Code: httpwire.CodePersonRequired, Message: "no"}, "")
+	}
 	if p.Kind() == httpwire.ShapeKey {
 		return httpwire.Admitted(r.Context(), p, "key")
 	}
@@ -97,7 +100,9 @@ func (a *app) Person(_ context.Context, action string) error {
 	return nil
 }
 
-func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
+func (*app) Codes(httpwire.Access) []errcode.Code {
+	return []errcode.Code{"auth_forbidden", httpwire.CodePersonRequired}
+}
 
 var (
 	mayRead = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
@@ -204,6 +209,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
 		Rows: []settingsapi.Row{a.calls.Row(), &settingsapi.Section[mail, mailSecrets]{
 			Section: post, Codes: []errcode.Code{"mail_unknown_host"},
+			Removes: func(was, now mail) bool { return now.Port < was.Port }, RemoveRight: "mail.delete",
 			Rule: func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, now mail) error {
 				if a.rule == nil {
 					return nil

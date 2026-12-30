@@ -1,0 +1,11 @@
+# Upgrading
+
+This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
+
+## Who may choose the folder for the backups
+
+`backupapi.Config` has the new field `Settings`, and `backupapi.New` refuses a `Config` without it. An API key with the right for your settings can set the backups up now, but for keeping fewer of them ([Who may do what](backups.md#who-may-do-what)).
+
+1. Set `Settings` to the access that is the `Save` of your `settingsapi.Set`.
+2. Let the `Person` of your guard ask for a full sign-in of a moment ago for the action `keep_fewer_backups`.
+3. Give the right for the settings to everybody who has the one of `Restore`. The calls for the folder ask for it now, and so does saving the section `backups`.

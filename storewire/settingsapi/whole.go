@@ -80,7 +80,8 @@ type Imported struct {
 	// Sections were taken in.
 	Sections []string `json:"sections"`
 	// Kept belong to this installation and stay as they were. The values of the
-	// file are offered where the caller has the right of the section.
+	// file are offered where the caller has the right of the section, but for a key where a
+	// person has to save some of it.
 	Kept []string `json:"kept"`
 	// Absent are sections that the file does not hold, since nobody had saved them
 	// where it was written, or whoever wrote it may not read them there. They stay as
@@ -138,7 +139,7 @@ func (s *Set) whole() part {
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section.",
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section.",
 				Response:    reflect.TypeFor[Imported](), Codes: inFile,
 			},
 		},

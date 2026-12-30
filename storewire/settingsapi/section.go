@@ -51,8 +51,9 @@ type Section[T, S any] struct {
 	// for a shorter time. Such a save asks for what the deletion itself asks for: for
 	// RemoveRight, and with a RemoveAction for a person, as [httpwire.RequirePerson] does.
 	// At least one of the two is set. was has the defaults while nobody has saved the
-	// section. A check asks for none of it. A file that changes the section asks for
-	// RemoveRight in any case, and one with a RemoveAction has to be Local.
+	// section. A check asks for none of it. Every file of settings asks for RemoveRight. A
+	// section with a RemoveAction is Local, since a file asks nobody, and where its saves are
+	// PersonOnly, each of them asks for the action.
 	Removes      func(was, now T) bool
 	RemoveRight  string
 	RemoveAction string
@@ -215,8 +216,8 @@ func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, err
 		return nil, nil
 	case s.Removes == nil || s.RemoveRight == "" && s.RemoveAction == "":
 		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these need Removes")
-	case s.RemoveAction != "" && (!s.Section.Local || saver.PersonOnly):
-		return nil, errors.New("a RemoveAction is for a section that is Local, since a file asks nobody, and that a key may save too")
+	case s.RemoveAction != "" && !s.Section.Local:
+		return nil, errors.New("a RemoveAction is for a section that is Local, since a file asks nobody")
 	}
 	if _, err := set.asks(saver, s.RemoveRight); err != nil {
 		return nil, fmt.Errorf("its RemoveRight: %w", err)

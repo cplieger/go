@@ -93,18 +93,32 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 func TestWhatRemovesAsksFor(t *testing.T) {
 	yes := func(_, _ site) bool { return true }
 	local := func() *settings.Section[site] { return &settings.Section[site]{Name: "site", Local: true} }
-	person := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "settings", PersonOnly: true}
 	for name, row := range map[string]settingsapi.Row{
 		"nothing to ask for":               &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
 		"a right and nobody who asks":      &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
 		"a person for what a file changes": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site"}, Removes: yes, RemoveAction: "move_house"},
-		"a person where only one saves":    &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), SaveAccess: person, Removes: yes, RemoveAction: "move_house"},
 	} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
 		set.Rows = []settingsapi.Row{row}
 		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "Remove") {
 			t.Errorf("%s: %v, want it refused", name, err)
+		}
+	}
+
+	// Without May nobody can say who has another right than the one of the set.
+	one := settings.Section[site]{Name: "site", Local: true}
+	sections, err := settings.New("test", sealed.New([32]byte{1}), &one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for right, want := range map[string]bool{"settings": true, "history.delete": false} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Settings, set.Tables, set.May, set.Read.Scope = sections, nil, nil, "settings"
+		set.Rows = []settingsapi.Row{&settingsapi.Section[site, settingsapi.NoSecrets]{Section: &one, Removes: yes, RemoveRight: right}}
+		if _, err := settingsapi.Adapter(set); (err == nil) != want {
+			t.Errorf("the right %q in a set without May: %v", right, err)
 		}
 	}
 }
