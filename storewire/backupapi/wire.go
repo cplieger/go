@@ -61,7 +61,7 @@ func (Refused) Values() []string {
 func (Outcome) Values() (all []string) {
 	for _, r := range []backup.Refusal{
 		backup.RefusedLate, backup.RefusedCut, backup.RefusedUnknown, backup.RefusedNewer, backup.RefusedOlder, backup.RefusedDamaged,
-		backup.RefusedForeign, backup.RefusedChangeable, backup.RefusedToday, backup.RefusedRoom, backup.RefusedWithdrawn, backup.RefusedOther,
+		backup.RefusedForeign, backup.RefusedToday, backup.RefusedRoom, backup.RefusedWithdrawn, backup.RefusedOther,
 	} {
 		all = append(all, string(r))
 	}
@@ -91,9 +91,11 @@ type Runs struct {
 	// SameDisk says that they lie on the disk of the data, so one broken disk takes
 	// both.
 	SameDisk bool `json:"same_disk"`
-	// OthersCanChange says that somebody else than the app can change one of them, or
-	// that this cannot be told. It stops nothing: who may do that is the owner's choice.
+	// OthersCanChange and OthersCanRead say that somebody else than the app can do that
+	// with one of them, or that this cannot be told. They stop nothing: who may do it is
+	// the owner's choice.
 	OthersCanChange bool `json:"others_can_change"`
+	OthersCanRead   bool `json:"others_can_read"`
 }
 
 // Run is one backup of the app: the files that were made together.
@@ -158,24 +160,8 @@ type State struct {
 	Counts map[string]Number `json:"counts"`
 	// Conditions are what is wrong, the one that says most first.
 	Conditions []Condition `json:"conditions"`
-	// Readers says that others than the app can read the folder of the backups, or that
-	// this cannot be told. It is left out while nothing of that kind has been seen.
-	Readers Readers `json:"readers,omitempty"`
 	// RestartNote is the app's own sentence on what a restart cuts now.
 	RestartNote string `json:"restart_note,omitempty"`
-}
-
-// Readers is who can read the backups beside the app.
-type Readers string
-
-const (
-	readersOthers  Readers = "others"
-	readersUnknown Readers = "unknown"
-)
-
-// Values are the two.
-func (Readers) Values() []string {
-	return []string{string(readersOthers), string(readersUnknown)}
 }
 
 // Change is what a person wanted back.

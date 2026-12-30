@@ -85,6 +85,8 @@ type sectionPart struct {
 	saveRight string
 	codes     []errcode.Code
 	owners    []*httpwire.Owner
+	local     bool
+	person    bool // no key saves it
 }
 
 // reserved are the names of the calls over all sections, which no section takes.
@@ -160,7 +162,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, person: save.PersonOnly || save.Class == httpwire.Session, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Get(ctx, q)
 				return stateOf(name, title, st), err

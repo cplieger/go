@@ -55,7 +55,7 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
 | `settings.sections` | `GET /settings/sections` | Every section without its values: never saved, no longer valid, a secret is missing |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
-| `settings.export` | `GET /settings/export` | One JSON file with every section and the tables that belong to them. No secret |
+| `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
 | `settings.all` | `GET /settings/all` | Every section with its values. Only with a `settingsapi.All` among the rows |
 
@@ -114,15 +114,15 @@ Two functions of the `Set` stand around every write:
 
 `Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
 
-The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. The list of the sections and the history leave out what the caller may not read.
+The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where only a person saves it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
 Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
 
 ## A file of settings
 
-The file has every section that somebody has saved, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
+The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
 
-An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type.
+An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
 
 ## Calls of your own
 
