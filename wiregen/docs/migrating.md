@@ -2,6 +2,23 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The reference begins with an index of the calls
+
+You have to do nothing but generate again. In the contents list of `api-reference.md` and `api-reference.html`, the line of each call now ends with its `Summary`, so a reader finds a call without reading the page.
+
+## A whole number needs no Range of its own
+
+You have to do nothing. `Generate` takes an `int`, `int64`, `uint`, `uint64` or `uintptr` with no `Range`, and gives it the limits of a JavaScript number: -(2^53-1) to 2^53-1, or 0 to 2^53-1 for an unsigned one. The document states them as `minimum` and `maximum`, and the client checks every answer by them. httpwire's binder holds the value to the same limits, so take the httpwire release this one builds on.
+
+- You can delete a type that exists only to declare exactly these limits, and use the plain Go type. The document stays the same.
+- A `Range` you keep counts as before, and one that passes ±(2^53-1) is refused as before.
+- A number that can be larger still needs `,string`.
+- Every integer type also works as a path, query or header value with no `Range`. A smaller one, such as an `int32`, has the limits of its kind there.
+
+## A document says which fields a list searches
+
+This release goes with httpwire's [one form for searched, sorted and counted lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/binder.md#a-list-that-is-searched-sorted-and-counted). An operation with `Searches` has `x-searches`, and the document explains the form in the concept "Searching, sorting and counting a list". Register the type of your `sort` with `wiregen.StringEnum`. `apiversion` counts a field that a search no longer looks into as a change of the first number.
+
 ## A client no longer speaks of a change feed
 
 This release goes with httpwire's [live lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md), whose [own steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md) come first.

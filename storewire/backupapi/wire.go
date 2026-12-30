@@ -33,6 +33,14 @@ func (Number) Range() (lo, hi int64) { return 0, 1<<53 - 1 }
 // Bytes bounds a name.
 func (Name) Bytes() (lo, hi int) { return 1, 255 }
 
+// Wish is a name that a page makes up for what it asks, before it sends it. The app
+// starts again right after its answer, so a page often never hears that: by its name
+// it finds what became of it in the state, and what it sends again runs once.
+type Wish string
+
+// Bytes bounds a wish: a random name, and no number that two pages count up.
+func (Wish) Bytes() (lo, hi int) { return 16, 64 }
+
 // Bytes bounds a name.
 func (FolderName) Bytes() (lo, hi int) { return 0, 255 }
 
@@ -53,7 +61,7 @@ func (Refused) Values() []string {
 func (Outcome) Values() (all []string) {
 	for _, r := range []backup.Refusal{
 		backup.RefusedLate, backup.RefusedCut, backup.RefusedUnknown, backup.RefusedNewer, backup.RefusedOlder, backup.RefusedDamaged,
-		backup.RefusedForeign, backup.RefusedChangeable, backup.RefusedToday, backup.RefusedRoom, backup.RefusedWithdrawn, backup.RefusedOther,
+		backup.RefusedForeign, backup.RefusedToday, backup.RefusedRoom, backup.RefusedWithdrawn, backup.RefusedOther,
 	} {
 		all = append(all, string(r))
 	}
@@ -83,6 +91,11 @@ type Runs struct {
 	// SameDisk says that they lie on the disk of the data, so one broken disk takes
 	// both.
 	SameDisk bool `json:"same_disk"`
+	// OthersCanChange and OthersCanRead say that somebody else than the app can do that
+	// with one of them, or that this cannot be told. They stop nothing: who may do it is
+	// the owner's choice.
+	OthersCanChange bool `json:"others_can_change"`
+	OthersCanRead   bool `json:"others_can_read"`
 }
 
 // Run is one backup of the app: the files that were made together.
@@ -120,8 +133,7 @@ type File struct {
 	Bytes Number `json:"bytes"`
 }
 
-// Agreement is something a person has agreed to: others_can_change, that somebody
-// else than the app could have changed the backup; other_store, that it is of
+// Agreement is something a person has agreed to: other_store, that the backup is of
 // another server with the same folder, or of a store that is gone; or
 // today_unreadable:<file>, that what only the file of today has is lost.
 type Agreement string
@@ -130,7 +142,6 @@ type Agreement string
 func (Agreement) Bytes() (lo, hi int) { return 1, 300 }
 
 const (
-	othersCanChange = Agreement("others_can_change")
 	otherStore      = Agreement("other_store")
 	todayUnreadable = "today_unreadable:"
 )
@@ -149,24 +160,8 @@ type State struct {
 	Counts map[string]Number `json:"counts"`
 	// Conditions are what is wrong, the one that says most first.
 	Conditions []Condition `json:"conditions"`
-	// Readers says that others than the app can read the folder of the backups, or that
-	// this cannot be told. It is left out while nothing of that kind has been seen.
-	Readers Readers `json:"readers,omitempty"`
 	// RestartNote is the app's own sentence on what a restart cuts now.
 	RestartNote string `json:"restart_note,omitempty"`
-}
-
-// Readers is who can read the backups beside the app.
-type Readers string
-
-const (
-	readersOthers  Readers = "others"
-	readersUnknown Readers = "unknown"
-)
-
-// Values are the two.
-func (Readers) Values() []string {
-	return []string{string(readersOthers), string(readersUnknown)}
 }
 
 // Change is what a person wanted back.
@@ -182,6 +177,8 @@ type Change struct {
 	Refused Outcome `json:"refused,omitempty"`
 	// File is the file that a refusal is about, where it is about one.
 	File string `json:"file,omitempty"`
+	// Wish is the name that came with it, if one did.
+	Wish Wish `json:"wish,omitempty"`
 }
 
 // Attempt is a backup that somebody has asked for. The app knows the last twenty
@@ -211,6 +208,7 @@ type Restore struct {
 	Files FileNames `json:"files,omitempty"`
 	// Agreed is what the person has agreed to.
 	Agreed []Agreement `json:"agreed,omitempty"`
+	Wish   Wish        `json:"wish,omitempty"`
 }
 
 // FileNames are files of the app, at least one.
@@ -223,6 +221,12 @@ func (FileNames) Count() (lo, hi int) { return 1, 100 }
 type Back struct {
 	State  Name        `json:"state"`
 	Agreed []Agreement `json:"agreed,omitempty"`
+	Wish   Wish        `json:"wish,omitempty"`
+}
+
+// Withdraw names what is taken back, by the time that the call answered.
+type Withdraw struct {
+	Asked time.Time `json:"asked"`
 }
 
 // Asked is the answer to a wish. The app starts again now, and the change with

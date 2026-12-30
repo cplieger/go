@@ -3,6 +3,7 @@ package filesafe
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -37,6 +38,56 @@ func OpenRegularInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error
 		return nil, nil, derivedErr(clean, "stat the open file", err)
 	}
 	return f, fi, nil
+}
+
+// OpenRegular opens the absolute path read-only and returns the open descriptor with that
+// descriptor's FileInfo. It follows links, since a certificate that certbot renews and a
+// secret that Kubernetes mounts are links, and judges what it opened: anything but a
+// regular file is refused with ErrNotRegular. A link that leads nowhere is a
+// [*BrokenLinkError]. Who owns the file is not judged. The open does not block, so a FIFO
+// cannot stall the caller.
+func OpenRegular(path string) (*os.File, os.FileInfo, error) {
+	clean, err := validateAbsClean(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := openRead(clean)
+	if err != nil {
+		return nil, nil, nameOSErr(clean, "open the file", brokenLink(clean, err))
+	}
+	fi, err := statRegular(f, clean)
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, nameOSErr(clean, "stat the open file", err)
+	}
+	return f, fi, nil
+}
+
+// brokenLink is err, or a *BrokenLinkError when err says that nothing is there and a link
+// leads to what is missing. It looks after the open, so a file that has come meanwhile
+// leaves err as it is.
+func brokenLink(path string, err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	_, walk := filepath.EvalSymlinks(path)
+	missing, ok := errors.AsType[*fs.PathError](walk)
+	if !ok || !errors.Is(walk, fs.ErrNotExist) {
+		return err
+	}
+	gone := filepath.Clean(missing.Path)
+	// The first name of path whose folder is there: when that name itself is what is
+	// missing, no link is broken, whatever links lead to its folder.
+	name := path
+	dir, dirErr := filepath.EvalSymlinks(filepath.Dir(name))
+	for dirErr != nil && name != filepath.Dir(name) {
+		name = filepath.Dir(name)
+		dir, dirErr = filepath.EvalSymlinks(filepath.Dir(name))
+	}
+	if filepath.Join(dir, filepath.Base(name)) == gone {
+		return err
+	}
+	return &BrokenLinkError{name: new(path), target: new(gone), cause: holdCause(ReduceOSError(err))}
 }
 
 // OpenRegularNoFollow opens the absolute path read-only and returns the open

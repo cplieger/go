@@ -65,6 +65,18 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 `Restore` brings a backup back, deletes one, chooses their folder and changes the settings. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
 
+**Write down who did it.** `Before` in the `Config` runs before somebody brings a backup or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
+
+```go
+Before: func(ctx context.Context, a backupapi.Act) error {
+	return securityLog.Add(ctx, string(a.Does), fmt.Sprintf("%+q", a)) // "restore", and what it is about
+},
+```
+
+**A restore and a way back replace the log too when it lies in the store.** Keep it outside, carry it over, or write the line again at the start after it, from `change` in the state.
+
+Write it as something that was asked for: a damaged backup, for example, is refused only afterwards, and the state says how a restore went. It runs during the setup too, where nobody is signed in. Old backups that go by the numbers in the settings are no act of a person, and it hears nothing of them.
+
 ## The calls
 
 | Call | Address | What it does |
@@ -77,7 +89,7 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 | `backups.restore` | `POST /backups/restore` | Brings a backup back, or some of its files |
 | `backups.replaced` | `GET /backups/replaced` | What an update, a restore or a reset has replaced |
 | `backups.back` | `POST /backups/back` | Goes back to such a state |
-| `backups.withdraw` | `POST /backups/withdraw` | Takes back a wish that waits because the app has not started again |
+| `backups.withdraw` | `POST /backups/withdraw` | Takes back the wish of the time `asked`, if it still waits because the app has not started again |
 | `backups.folders` | `GET /backups/folders` | The folders to choose from, and the chosen one |
 | `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
 
@@ -87,21 +99,29 @@ A backup is one line, also when your app has several files. `counts` says how ma
 
 ## Bringing one back
 
-1. The page shows what will be gone, and sends `backups.restore` with the run.
+1. The page shows what will be gone, and sends `backups.restore` with the run and a `wish`, a random name of 16 to 64 characters that it makes up for this one try. It notes what `change` in the state was before.
 2. Where the list has something in `asks`, or the call answers `backup_not_agreed`, the page asks the person and sends what they agreed to in `agreed`.
 3. The call writes the wish down, calls your `Restart` and answers 202 with the time of the wish. `Restart` begins to end the app and returns at once. An app that ends its process needs somebody to start it again, such as `restart: unless-stopped` in its compose file.
 4. At its start the app carries the wish out before it opens the store.
 5. The page asks `backups.state` until `change` has the time of step 3 and an `ended`. Without `refused` it was done. With it nothing has changed, and the word says why. A later time means that somebody else has asked for another one since.
 
-The refusal `today_unreadable` is a question: today's file cannot be read, so what only it has would be lost. `file` names it. Ask the person, and send the call again with `today_unreadable:<file>` in `agreed`.
+**A page often never hears the answer of step 3,** because the app starts again right after it. It then asks for the state:
 
-While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again.
+- `change` has its `wish`: the app has heard it, and `ended` and `refused` say how it went.
+- `change` is what it was before: the app has not heard it. The page may send the same request again. The same wish sent twice runs once, and is answered with the time of the first.
+- `change` is another one: somebody else has asked for something since. The page shows that and asks the person anew, because its own restore would replace the data of theirs.
+
+After a refusal the next try needs a new name.
+
+The refusal `today_unreadable` is a question: today's file cannot be read, so what only it has would be lost. `file` names it. Ask the person, and send the call again with `today_unreadable:<file>` in `agreed` and a new `wish`.
+
+While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again. It names the wish by its time, `asked`, as the page got it, with all its digits. If that one does not wait any more, it is refused with `backup_unknown`, so an old page never takes back what somebody else has asked for since.
 
 `RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
 
 ## At the first start
 
-Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as the code from the server's log.
+Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as a code that a command on the server prints.
 
 Give that as `Setup` in the `Config`. Then the adapter has five more calls, `backups.setup.runs`, `.state`, `.folders`, `.move` and `.restore`, under `/backups/setup/`. They do what those without `setup` do, and their state has no `restart_note`:
 
@@ -117,15 +137,15 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, look into `backups.List` at every start, and let the setup say first that backups are there. An error of `List` means that the folder does not answer, and not that there are none.
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
-4. The app starts again with the data of the backup. If your setup keeps its code in the store, there is a new one in the log now. Say so before the person presses the button.
-5. The page asks `backups.setup.state` with the code it has until `change` has an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
-6. If `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
+4. The app starts again with the data of the backup. If your setup keeps its code in the store, the old one is gone and the command prints a new one. Say so before the person presses the button.
+5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
+6. If that `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
-An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It says yes too while the folder does not answer.
+An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It says yes too while the folder does not answer, and leaves out the backups of the app's own new store, whose first one is made at once.
 
 ## The folder
 
-A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, and `readers` of the state that others than the app can read the backups.
+A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, `others_can_change` and `others_can_read` beside the list say that somebody else than the app can do that with one of the backups, or that this cannot be told. Show them as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
 
 The folder is not among the settings, because the store remembers it itself, beside `Dir`. So your app still knows its share after it has lost its data. A folder that the app cannot write into is refused with `backup_folder_closed`, and the backups go on where they were.
 
@@ -139,7 +159,7 @@ When the share is gone or does not answer, the app starts all the same. `backups
 | --- | --- | --- |
 | `backup_running` | 409 | one is being made, or one is about to come back |
 | `backup_recent` | 429 | an API key made one less than five minutes ago |
-| `backup_unknown` | 404 | there is no such backup, attempt or earlier state |
+| `backup_unknown` | 404 | there is no such backup, attempt or earlier state, or the wish does not wait any more |
 | `backup_folder_gone` | 409 | the folder is not there, or does not answer |
 | `backup_folder_closed` | 409 | the app cannot write into the folder |
 | `backup_newer`, `backup_older`, `backup_damaged`, `backup_other_app` | 409 | this version cannot take it, as the list says already |

@@ -1,0 +1,9 @@
+Every list that can be searched, sorted or counted takes the same query parameters. Each operation names those that it has.
+
+- **`q`** is what a person types, 1 to 256 bytes. Each word of it has to stand somewhere in the fields that `x-searches` names, as a part of a word too, in any order. Case, accents and apostrophes make no difference: `pokemon` finds "Pokémon", and `oceans` finds "Ocean's". What stands in double quotes is one piece: `"no restarts" january`. An operation without `x-searches` says in its description how it finds.
+- **`sort`** is the name of an order. It goes up, and with `-` in front of it down: `title` is A to Z, `-updated` is the newest first. Without it a list has the first order that the parameter lists. `match` has the best hits of `q` first. A list that has it takes it on its own while there is a `q`, and without one it is the first other order.
+- **A filter** that takes several values has its name repeated: `state=open&state=merged` finds both. Yes and no are `true` and `false`, and a filter that is left out filters nothing.
+- **From and to** end in `_from` and `_to`, and both include the value they name: `updated_from=2026-12-28T00:00:00Z`.
+- **`counts=true`** asks for the numbers behind the filters. `counts.state.open` is how many rows there would be with `state=open` in place of the filter `state` that was sent, while everything else stays. Of a filter with more than 100 values the most frequent are counted, and `counts_more` names it. The numbers of one filter need not add up to `total`, since a row can have several values. A client that wants the numbers alone sends `limit=1`.
+
+A cursor belongs to its `q`, `sort` and filters. With others it answers `cursor_invalid`, so a client that changes one of them reads from the first page. `counts` can differ between two pages.

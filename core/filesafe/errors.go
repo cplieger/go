@@ -321,7 +321,7 @@ func unboxName(p *string) string {
 // FailedName returns the path, root-relative name or path component the
 // refusal in err was about, and whether err holds one: it reaches
 // *NameError, *WriteError, *NotRegularError, *NotDirectoryError,
-// *NotOwnedError and *ModeNotStoredError through
+// *NotOwnedError, *BrokenLinkError and *ModeNotStoredError through
 // errors.As, so one call covers every refusal this package reports about a
 // name. No rendering of the error holds the name (see NameError), so this and
 // each type's Name method are the way to it. *FileTooLargeError is about two
@@ -569,6 +569,29 @@ func (e *NotRegularError) failedName() string { return e.Name() }
 func notRegular(name string, mode os.FileMode) error {
 	return &NotRegularError{name: new(name), Mode: mode}
 }
+
+// BrokenLinkError reports a link that leads nowhere, as one does whose folder is mounted
+// without the folder it leads to. It matches fs.ErrNotExist.
+type BrokenLinkError struct {
+	name   *string
+	target *string
+	cause  *causeHolder
+}
+
+// Error renders the verdict; the names are read from Name and Target.
+func (*BrokenLinkError) Error() string { return "filesafe: the link leads nowhere" }
+
+// Unwrap returns the open's own failure.
+func (e *BrokenLinkError) Unwrap() error { return e.cause.unwrap() }
+
+// Name returns the path of the link as the caller supplied it, cleaned.
+func (e *BrokenLinkError) Name() string { return unboxName(e.name) }
+
+// Target returns the first part of the way that is not there, as a full path: the file
+// itself, or a folder above it, for a sentence such as "mount it as well".
+func (e *BrokenLinkError) Target() string { return unboxName(e.target) }
+
+func (e *BrokenLinkError) failedName() string { return e.Name() }
 
 // NotDirectoryError reports that a name resolved to something other than a
 // directory, and carries the mode that decided it. It unwraps to

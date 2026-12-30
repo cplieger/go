@@ -83,7 +83,7 @@ var (
 	// read, which would otherwise have returned it cut short.
 	ErrSecretFileGrew = errors.New("envx: secret file grew past the size limit during read")
 	// ErrSecretFileUnreadable means the open, stat, read or close failed, or
-	// the path named a symbolic link, a FIFO, a directory or a device. Of the
+	// the path led nowhere, or to a FIFO, a directory or a device. Of the
 	// failed call's error, envx keeps only the first syscall.Errno in it,
 	// whose value errors.As and the message show, and each of fs.ErrNotExist,
 	// fs.ErrPermission, fs.ErrExist, fs.ErrInvalid, fs.ErrClosed and
@@ -196,12 +196,12 @@ func reasonsIn(err error) []error {
 // Secret returns a required secret as a [masked.Secret]. Without [FileOnly], a
 // present KEY_FILE selects the file channel: the secret is that file, capped at
 // MaxSecretFileBytes, minus one trailing line ending, and a KEY beside it is
-// ignored with a warning. A final symbolic link is refused, and a file
+// ignored with a warning. A link is followed, and a file
 // everybody can reach logs a warning ([OwnerOnlyFile] refuses it). With
 // KEY_FILE unset it is KEY as set; an unset KEY is a *MissingError, the only
 // absence. A blank KEY_FILE is ErrBlankSecretFilePath, a blank value
 // ErrBlankSecret. Errors return the zero Secret, end with their fix and name
-// no path or content.
+// no path or content, but for the place where a broken link ends.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }
@@ -211,8 +211,8 @@ func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 var secretStatHook func()
 
 // openSecretFile opens r's secret file at path through s.Open, or by default
-// with filesafe.OpenRegularNoFollow, which refuses a symbolic link at the
-// final component and opens without blocking on a FIFO.
+// with filesafe.OpenRegular, which follows a link and opens without blocking on a
+// FIFO.
 func (s Source) openSecretFile(r secretRead, path string) (f fs.File, err error) {
 	if s.Open != nil {
 		guard("Source.Open", func() { f, err = s.Open(path) })
@@ -225,11 +225,14 @@ func (s Source) openSecretFile(r secretRead, path string) (f fs.File, err error)
 	if err != nil {
 		return nil, r.unreadable("open", err)
 	}
-	file, _, err := filesafe.OpenRegularNoFollow(abs)
+	file, _, err := filesafe.OpenRegular(abs)
+	link, broken := errors.AsType[*filesafe.BrokenLinkError](err)
 	switch {
-	case errors.Is(err, filesafe.ErrSymlinkTarget):
-		return nil, r.fail(ErrSecretFileUnreadable, "secret file could not be read: a symbolic link",
-			r.pointFile("the file itself"))
+	case broken:
+		// The setting named a link that exists, so it holds a path and no secret.
+		return nil, r.fail(ErrSecretFileUnreadable,
+			"secret file could not be read: it is a link, and "+strconv.Quote(link.Target())+" on its way is not there",
+			"mount or restore it", reasonsIn(err)...)
 	case errors.Is(err, filesafe.ErrNotRegular):
 		return nil, r.notRegular()
 	case err != nil:

@@ -55,7 +55,7 @@ if err != nil {
 // than fall back to APP_API_KEY.
 apiKey, err := envx.Secret(envx.K("APP_API_KEY")) // a masked.Secret
 if err != nil {
-	slog.Error("startup", "error", err) // names APP_API_KEY_FILE and the fix, never its path
+	slog.Error("startup", "error", err) // names APP_API_KEY_FILE and the fix, not its path
 	os.Exit(1)
 }
 req.Header.Set("X-Api-Key", apiKey.Reveal()) // reveal it only where it is sent
@@ -110,7 +110,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.
 - `Secret` reads `KEY` and then `KEY_FILE` once each, before any open. It returns `KEY` as set, and a file's content with at most one trailing line ending removed. A blank secret, empty or made only of characters Unicode marks `White_Space` or `Default_Ignorable_Code_Point`, is refused from either channel.
-- No error or warning carries a value, a default or a proxy parser's text. A parse error or warning names the variable and the form it wants, and a secret error names the variable and its fix, never the file path.
+- No error or warning carries a value, a default or a proxy parser's text. A parse error or warning names the variable and the form it wants, and a secret error names the variable and its fix, never the file path. Only for a link that leads nowhere it names what is missing on the way.
 - envx keeps no state, starts no goroutines and reads the environment only when a getter is called.
 
 [Behavior contract](docs/behavior.md) has the rules for keys, values, the proxy and the log events, and [Secrets](docs/secrets.md) the secret-file checks and the error values.

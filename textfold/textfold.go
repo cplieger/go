@@ -20,6 +20,8 @@ var typedAs = map[rune]string{
 // apostrophes are the signs that stand for one in titles.
 const apostrophes = "'‘’‛ʼʻ′׳`"
 
+var asciiApostrophes = strings.NewReplacer("'", "", "`", "")
+
 // Fold is s as a search compares it. Two texts that differ only in the following have
 // the same fold, and a word stands in a text when its fold stands in the text's fold:
 //
@@ -47,6 +49,9 @@ const apostrophes = "'‘’‛ʼʻ′׳`"
 func Fold(s string) string {
 	if strings.IndexFunc(s, changes) < 0 {
 		return s
+	}
+	if !strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return strings.ToLower(asciiApostrophes.Replace(s)) // most texts, and no table for them
 	}
 	s = norm.NFD.String(strings.ToValidUTF8(s, "\ufffd"))
 	s = strings.ReplaceAll(s, "´", "'") // of which NFKD makes a space and a mark

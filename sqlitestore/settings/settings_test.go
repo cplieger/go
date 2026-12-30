@@ -1713,6 +1713,140 @@ func TestImport_offersOnlyWhatIsKnown(t *testing.T) {
 	}
 }
 
+func TestImport_namesAreExact(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	if _, err := set(t, a, a.mail, alice, withPassword("", "then", "of then")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ is, written string }{{`"sections"`, `"Sections"`}, {`"app"`, `"APP"`}, {`"steps"`, `"note": 1, "steps"`}, {`"app"`, `"app": "other", "app"`}} {
+		b := bytes.Replace(out, []byte(tt.is), []byte(tt.written), 1)
+		err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := a.all.Import(ctx, tx, alice, b, nil)
+			return err
+		})
+		if !errors.Is(err, settings.ErrOtherForm) || !strings.Contains(err.Error(), "none of these: app, secrets, sections, settings_file, steps, tables, version") && !strings.Contains(err.Error(), "twice") {
+			t.Errorf("Import() of a file with %s error = %v, want %v with the right names", tt.written, err, settings.ErrOtherForm)
+		}
+	}
+}
+
+// Also inside a list, where a field that is misspelt was read all the same.
+func TestImport_namesInAListAreExact(t *testing.T) {
+	type server struct {
+		Host string `json:"host"`
+	}
+	list := &settings.Section[struct {
+		Servers []server `json:"servers"`
+	}]{Name: "servers"}
+	all, err := settings.New("notes", sealed.NewEphemeral(), list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{all: all, c: sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Logger: slog.New(slog.DiscardHandler), Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}}}}
+	store, err := sqlitestore.Create(t.Context(), a.c)
+	a.use(t, store, err)
+	out, err := all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ field, want string }{{"host", "[{mail}]"}, {"HOST", "[{}]"}} {
+		b := bytes.Replace(out, []byte(`"sections": {}`), []byte(`"sections": {"servers": {"servers": [{"`+tt.field+`": "mail"}]}}`), 1)
+		if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := all.Import(ctx, tx, alice, b, nil)
+			return err
+		}); err != nil {
+			t.Fatalf("%s: Import() error = %v", tt.field, err)
+		}
+		if got := fmt.Sprint(get(t, a, list).Value.Servers); got != tt.want {
+			t.Errorf("%s: the servers are %s, want %s", tt.field, got, tt.want)
+		}
+	}
+}
+
+func TestImport_bytesHaveTheirName(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into connections values('git', 'https://git', 7, null)")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.all.Export(t.Context(), a.db, "connections")
+	if err != nil || !bytes.Contains(out, []byte(`"https://git"`)) {
+		t.Fatalf("Export() = %s, %v", out, err)
+	}
+	for _, value := range []string{`{"base65:": "eA=="}`, `{"base64:": 5}`} {
+		b := bytes.Replace(out, []byte(`"https://git"`), []byte(value), 1)
+		take := map[string]settings.TakeRows{"connections": func(context.Context, *sqlitestore.Tx, []map[string]any) error { t.Error("the app got it"); return nil }}
+		if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := a.all.Import(ctx, tx, alice, b, take)
+			return err
+		}); !errors.Is(err, settings.ErrOtherForm) {
+			t.Errorf("Import() of %s error = %v, want %v", value, err, settings.ErrOtherForm)
+		}
+	}
+}
+
+// Somebody may move the settings, and not see or save the ones of this installation.
+func TestSettings_without(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	if _, err := set(t, a, a.mail, alice, withPassword("", "then", "of then")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, a, a.place, alice, settings.Input[address]{Value: address{URL: "https://then"}}); err != nil {
+		t.Fatal(err)
+	}
+	whole, err := a.all.Export(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	less := a.all.Without("address")
+	part, err := less.Export(t.Context(), a.db)
+	if err != nil || strings.Contains(string(part), "address") || strings.Contains(string(part), "https://then") || !strings.Contains(string(part), `"host": "then"`) {
+		t.Errorf("Export() = %s, %v, want the mail alone", part, err)
+	}
+	if _, err := set(t, a, a.mail, alice, withPassword(get(t, a, a.mail).Tag, "today", "of today")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(t, a, a.place, alice, settings.Input[address]{Tag: get(t, a, a.place).Tag, Value: address{URL: "https://today"}}); err != nil {
+		t.Fatal(err)
+	}
+	var rep settings.Report
+	in := func(s *settings.Settings, b []byte) error {
+		return a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			rep, err = s.Import(ctx, tx, alice, b, nil)
+			return err
+		})
+	}
+	if err := in(less, whole); err != nil || fmt.Sprint(rep.Sections, rep.Kept) != "[mail] [address]" || len(rep.Unknown) != 0 {
+		t.Errorf("Import() = %+v, %v, want the mail taken and the address kept", rep, err)
+	}
+	if got := get(t, a, a.place); got.Value.URL != "https://today" || got.Offered != nil {
+		t.Errorf("address = %+v, offered %+v, want today's and no offer", got.Value, got.Offered)
+	}
+	if got := get(t, a, a.mail); got.Value.Host != "then" {
+		t.Errorf("mail = %+v, want that of the file", got.Value)
+	}
+	if err := in(less, part); err != nil || len(rep.Kept) != 0 {
+		t.Errorf("Import() of a file without it = %+v, %v, want nothing kept", rep, err)
+	}
+
+	wrong := a.all.Without("addresses")
+	if _, err := wrong.Export(t.Context(), a.db); !errors.Is(err, settings.ErrConfig) {
+		t.Errorf("Export() without a section that is none: error = %v, want %v", err, settings.ErrConfig)
+	}
+	if err := in(wrong, whole); !errors.Is(err, settings.ErrConfig) {
+		t.Errorf("Import() without a section that is none: error = %v, want %v", err, settings.ErrConfig)
+	}
+	if got := fmt.Sprint(less.Names(), less.Without("mail").Names()); got != "[mail address] [mail address]" {
+		t.Errorf("Names() = %s, want all of them", got)
+	}
+}
+
 func TestBack_secretsOfBothSides(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	st, err := set(t, a, a.mail, alice, withPassword("", "old", "then"))

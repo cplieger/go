@@ -279,6 +279,23 @@ var ruleCases = []ruleCase{
 		"rules.CaseWideMisfit.V: can pass ±(2^53 - 1), the maximum safe integer of a JavaScript number, past which not every integer is exact; give its type a Range within that, or send the field as decimal text with ,string",
 		"rules.CaseWideMisfit.V: rules.HugeMisfit declares Bytes, which only a value crossing as text takes; it crosses as a number here",
 	}},
+	{name: "a whole number with no Range in an answer", root: typ[rules.CaseWhole](), schema: wholeSchemas, decoders: `-9007199254740991, 9007199254740991, "$.case_whole.i64")`},
+	{name: "a whole number with no Range in a request", root: typ[rules.CaseWhole](), at: atRequest, schema: wholeSchemas},
+	{name: "a whole number with no Range in a path", root: typ[rules.ParamsWhole](), at: atParams, params: map[string]string{"path v": wholeSchema}},
+	{name: "a small signed number with no Range in a path", root: typ[rules.ParamsSmall](), at: atParams, params: map[string]string{
+		"path v": `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`,
+	}},
+	{name: "a small unsigned number with no Range in a header", root: typ[rules.HeadersSmall](), at: atHeaders, params: map[string]string{
+		"header Rules-Count": `{"maximum":255,"minimum":0,"type":"integer"}`,
+	}},
+	{
+		name: "a quoted whole number in a path", root: typ[rules.ParamsQuotedWhole](), at: atParams,
+		params: map[string]string{"path v": wholeUnsigned}, client: `"0", "9007199254740991", "$")`,
+	},
+	{name: "a whole number with no Range in a query", root: typ[rules.QueryWhole](), at: atQuery, params: map[string]string{
+		"query n": wholeSchema, "query l": `{"items":` + wholeUnsigned + `,"maxItems":3,"minItems":1,"type":"array"}`,
+	}},
+	{name: "a whole number with no Range in a header", root: typ[rules.HeadersWhole](), at: atHeaders, params: map[string]string{"header Rules-Count": wholeUnsigned}},
 	// A member a union holds as raw JSON is published as any JSON value, so
 	// its declaration is the binder's alone.
 	{
@@ -415,6 +432,23 @@ const nameSchema = `{"maxLength":8,"type":"string","x-max-bytes":8,"x-min-bytes"
 // textOctetsSchema is rules.TextOctets' published schema, an array its Count
 // bounds, the same in a request and an answer.
 const textOctetsSchema = `{"items":{"type":"string"},"maxItems":3,"minItems":1,"type":"array"}`
+
+// wholeSchema and wholeUnsigned are an integer with no Range as published:
+// ±(2^53 - 1), the integers a JavaScript number holds exactly (ECMA-262
+// Number.MAX_SAFE_INTEGER).
+const (
+	wholeSchema   = `{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}`
+	wholeUnsigned = `{"maximum":9007199254740991,"minimum":0,"type":"integer"}`
+)
+
+// wholeSchemas are rules.CaseWhole's published members.
+var wholeSchemas = map[string]string{
+	"i64": wholeSchema, "u64": wholeUnsigned,
+	"u32":    `{"maximum":4294967295,"minimum":0,"type":"integer"}`,
+	"list":   `{"items":` + wholeSchema + `,"type":["array","null"]}`,
+	"values": `{"additionalProperties":` + wholeUnsigned + `,"type":["object","null"]}`,
+	"text":   `{"pattern":` + strconv.Quote(httpwire.PatternJSONUint) + `,"type":"string"}`,
+}
 
 const base64Schema = `{"contentEncoding":"base64","type":["string","null"]}`
 

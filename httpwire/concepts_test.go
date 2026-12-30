@@ -18,7 +18,7 @@ var baseConcepts = []string{"envelope", "wire-version", "request-id", "transport
 
 // everyConcept is httpwire's concept order, which every document keeps.
 var everyConcept = []string{
-	"envelope", "wire-version", "request-id", "accounts", "bodies", "paging",
+	"envelope", "wire-version", "request-id", "accounts", "bodies", "paging", "searching",
 	"idempotency", "if-match", "resend", "conditional", "streams", "transport",
 }
 
@@ -142,6 +142,7 @@ func TestConcepts(t *testing.T) {
 			},
 			want: with("streams"),
 		},
+		"a list that is searched": {row: new(tuneRow()), want: with("paging", "searching")},
 		"a row with Changes": {
 			feed: true,
 			row: &httpwire.Endpoint{
@@ -218,7 +219,7 @@ func TestConcepts(t *testing.T) {
 func everyFeatureTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	tb := fixtureTable(t)
-	tb.Endpoints = append(tb.Endpoints, listRow(), conditionalRow())
+	tb.Endpoints = append(tb.Endpoints, listRow(), tuneRow(), conditionalRow())
 	d, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)

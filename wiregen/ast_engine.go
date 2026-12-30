@@ -1274,15 +1274,14 @@ func (fi *fieldInfo) quote() {
 	fi.Kind, fi.TSType = kindQuoted, tsString
 }
 
-// decimalRange is integer fi's checked range as decimal text, a 64-bit
+// decimalRange is integer fi's text range as decimal text, a 64-bit
 // unsigned kind's top past the int64 one IntRange holds; nil for any other
 // kind.
 func (fi *fieldInfo) decimalRange() *[2]string {
 	if fi.Kind != kindInt && fi.Kind != kindUint {
 		return nil
 	}
-	c := fi.checkedBounds()
-	return decimalText(&[2]int64{c.min, c.max}, fi.Kind == kindUint)
+	return decimalText(fi.Bounds.textRange(fi.IntRange), fi.Kind == kindUint)
 }
 
 // decimalText is integer range r as decimal text, an unsigned top held at
@@ -2218,11 +2217,8 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	}
 	// PlanKey names a key by its decimal only for an integer kind.
 	bt, _ := key.Underlying().(*types.Basic)
-	k := fieldInfo{IntRange: e.integerRange(bt.Kind()), Bounds: b}
-	k.Kind, k.TSType = basicKind(bt)
-	c := k.checkedBounds()
 	unsigned := bt.Info()&types.IsUnsigned != 0
-	fi.KeyRange, fi.KeyPattern = decimalText(&[2]int64{c.min, c.max}, unsigned), httpwire.PatternJSONInt
+	fi.KeyRange, fi.KeyPattern = decimalText(b.textRange(e.integerRange(bt.Kind())), unsigned), httpwire.PatternJSONInt
 	if unsigned {
 		fi.KeyPattern = httpwire.PatternJSONUint
 	}

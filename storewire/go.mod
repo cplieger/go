@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/core v1.0.0-dev.4
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.89
 	github.com/cplieger/go/httpwire v1.0.0-dev.123
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.17
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.22
 )
 
 require (

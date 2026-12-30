@@ -74,10 +74,11 @@ type Imported struct {
 	// Sections were taken in.
 	Sections []string `json:"sections"`
 	// Kept belong to this installation and stay as they were. The values of the
-	// file are offered.
+	// file are offered where the caller has the right of the section.
 	Kept []string `json:"kept"`
 	// Absent are sections that the file does not hold, since nobody had saved them
-	// where it was written. They stay as they are.
+	// where it was written, or whoever wrote it may not read them there. They stay as
+	// they are.
 	Absent []string `json:"absent"`
 	// SecretsMissing are the secrets that a person has to type, such as
 	// mail.password.
@@ -125,13 +126,13 @@ func (s *Set) whole() part {
 			{
 				Name: row + "export", Method: http.MethodGet, Path: path + "export", Access: s.Read, Adapter: adapterName, Owners: owners, Kind: httpwire.Raw, ContentTypes: []string{mediaJSON},
 				Summary:     "Take the settings away as a file",
-				Description: "Answers one JSON file with every section, and the tables of the app that belong to its settings. No secret is in it, only which ones there were. It asks for the right of each section.",
+				Description: "Answers one JSON file with every section, and the tables of the app that belong to its settings. No secret is in it, only which ones there were. It asks for the right of each section, and leaves out one that belongs to this installation when the caller may not read it.",
 				Codes:       []errcode.Code{CodeRightMissing},
 			},
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered. A field that is refused is named by its section, such as mail.port. It asks for the right of each section.",
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section.",
 				Response:    reflect.TypeFor[Imported](), Codes: inFile,
 			},
 		},
@@ -228,7 +229,7 @@ func pageStart(all []settings.ChangeRow, pos []byte, back bool, limit int) (int,
 
 func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 	ctx := r.Context()
-	if err := s.hasAll(ctx, s.readAll); err != nil {
+	if err := s.hasAll(ctx, s.readFile); err != nil {
 		return err
 	}
 	db, err := s.File()
@@ -239,7 +240,7 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 	for i, t := range s.Tables {
 		tables[i] = t.Name
 	}
-	b, err := s.Settings.Export(ctx, db, tables...)
+	b, err := s.without(ctx, s.mayRead).Export(ctx, db, tables...)
 	if err != nil {
 		return err
 	}
@@ -251,7 +252,7 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 
 func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
 	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
-	if err := s.hasAll(ctx, s.saveAll); err != nil {
+	if err := s.hasAll(ctx, s.saveFile); err != nil {
 		return out, err
 	}
 	b, err := io.ReadAll(c.Upload)
@@ -259,8 +260,9 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
 		return out, err
 	}
 	var rep settings.Report
+	mine := s.without(ctx, s.maySave) // May is the app's, and can read the store
 	err = s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		rep, err = s.takeFile(ctx, tx, b)
+		rep, err = s.takeFile(ctx, tx, mine, b)
 		return err
 	})
 	if err != nil {
@@ -280,7 +282,7 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
 }
 
 // takeFile brings the file b in, and holds each section it takes to its Rule.
-func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, b []byte) (rep settings.Report, err error) {
+func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte) (rep settings.Report, err error) {
 	rows := map[string]settings.TakeRows{}
 	for _, t := range s.Tables {
 		rows[t.Name] = t.Take
@@ -291,7 +293,7 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, b []byte) (rep s
 			return rep, err
 		}
 	}
-	rep, err = s.Settings.Import(ctx, tx, s.Who(ctx), b, rows)
+	rep, err = mine.Import(ctx, tx, s.Who(ctx), b, rows)
 	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
 		return rep, &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
 	}

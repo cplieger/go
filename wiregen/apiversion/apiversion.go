@@ -347,7 +347,7 @@ func shadows(was map[string]any, method, path string) bool {
 
 func (c *check) operation(was, is map[string]any) {
 	c.rest("the call", was, is, "summary", "description", "tags", "x-adapter", "operationId", "parameters", "requestBody", "responses",
-		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-resend", "x-check", "x-changes", "x-max-body-bytes")
+		"security", "x-access", "x-idempotency", "x-person-only", "x-reasons", "x-resend", "x-check", "x-changes", "x-searches", "x-max-body-bytes")
 	if o, n := str(was, "operationId"), str(is, "operationId"); o != n {
 		c.first("the call was named %s", o)
 	}
@@ -362,6 +362,10 @@ func (c *check) operation(was, is map[string]any) {
 	each(set(list(was, "x-changes")), set(list(is, "x-changes")),
 		func(k string) { c.first("it no longer names the list %q, so an open page misses its changes", k) },
 		func(k string) { c.second("it names the list %q", k) },
+		func(string) {})
+	each(set(list(was, "x-searches")), set(list(is, "x-searches")),
+		func(k string) { c.first("its search no longer looks into %q", k) },
+		func(k string) { c.second("its search looks into %q too", k) },
 		func(string) {})
 	c.responses(members(was, "responses"), members(is, "responses"))
 }

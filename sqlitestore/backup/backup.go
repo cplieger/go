@@ -29,6 +29,7 @@ import (
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 // Reason is why a backup was made.
@@ -64,8 +65,8 @@ type Config struct {
 	Open func() *sqlitestore.Set
 	// App is how the names of the files begin, "notes".
 	App string
-	// Dir is the app's own folder for backups, beside the live one. It is made
-	// when it is missing.
+	// Dir is the app's own folder for backups, "backups" beside the live one when it is
+	// empty. It is made when it is missing.
 	Dir string
 	// Keep says how many stay, by the name of the file, where it is not the default. A
 	// person can change it with [Backups.SetKeep].
@@ -133,6 +134,7 @@ var (
 
 // New reads nothing yet, so a share that hangs does not keep the app from starting.
 func New(c Config) (*Backups, error) {
+	c.Dir = cmp.Or(c.Dir, filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups"))
 	if c.Open == nil || c.App == "" || strings.Trim(c.App, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || !filepath.IsAbs(c.Dir) {
 		return nil, fmt.Errorf("%w: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder", ErrConfig)
 	}
@@ -198,7 +200,8 @@ func (b *Backups) keeps(why Reason) map[string]int {
 // the room of deleted rows. Ask again at least once an hour, since a person can change the
 // hour and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
-	if err := b.refresh(ctx); err != nil {
+	_, err := silent.Let(ctx, func() (none struct{}, _ error) { return none, b.refresh(ctx) })
+	if err != nil {
 		b.c.log().Warn("backup.folder.unreadable", "error", err)
 	}
 	b.mu.Lock()
@@ -228,9 +231,9 @@ func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
 // schedule of its own. hour is asked again at least once an hour. [Backups.Run] logs
 // what fails, [Backups.State] says it, and the next try is an hour later.
 func (b *Backups) Nights(ctx context.Context, hour func() int) {
-	for {
+	for ctx.Err() == nil {
 		wait := time.Until(b.Next(ctx, time.Now(), hour()))
-		if wait <= 0 {
+		if wait <= 0 && ctx.Err() == nil {
 			_, _ = b.Run(ctx, Nightly, "") // told already
 			wait = time.Minute             // whatever Next says now
 		}
@@ -272,9 +275,10 @@ type record struct {
 // Run makes a backup of every file that keeps some of this kind, and returns what it
 // made. who stands beside it in the list. A nightly run waits for another one, and
 // leaves out a file that has its backup of this night already. Any other is
-// [ErrRunning] beside one. When the context ends, no half file stays. An error of
-// one file does not keep the others from being saved. A nightly run gives the room of
-// deleted rows back at its end, also when it had no backup to make.
+// [ErrRunning] beside one. When the context ends, no half file stays, and it returns within
+// seconds: what a share that has gone silent still holds is left behind, and the next run
+// removes it. An error of one file does not keep the others from being saved. A nightly run
+// gives the room of deleted rows back at its end, also when it had no backup to make.
 func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backup, all error) {
 	if len(b.keeps(why)) == 0 && why != Nightly {
 		return nil, ErrNotKept
@@ -282,16 +286,18 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 	if err := b.take(ctx, why); err != nil {
 		return nil, err
 	}
-	defer b.changed()
-	defer func() { <-b.turn }()
-	if why == Nightly {
-		defer b.giveRoom(ctx)
-	}
-	most := b.keeps(why) // it has waited
-	if len(most) == 0 {
-		return nil, nil
-	}
-	return b.all(ctx, most, why, who)
+	return silent.Let(ctx, func() ([]Backup, error) {
+		defer b.changed()
+		defer func() { <-b.turn }()
+		if why == Nightly {
+			defer b.giveRoom(ctx)
+		}
+		most := b.keeps(why) // it has waited
+		if len(most) == 0 {
+			return nil, nil
+		}
+		return b.all(ctx, most, why, who)
+	})
 }
 
 func (b *Backups) all(ctx context.Context, most map[string]int, why Reason, who string) (made []Backup, all error) {
@@ -301,6 +307,9 @@ func (b *Backups) all(ctx context.Context, most map[string]int, why Reason, who 
 	}
 	b.running(&Running{Since: time.Now()})
 	defer b.running(nil)
+	if err == nil { // a silent share can have held it up for hours
+		err = ctx.Err()
+	}
 	if err == nil && b.c.Before != nil {
 		err = b.c.Before(ctx)
 	}
