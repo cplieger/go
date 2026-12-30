@@ -53,12 +53,14 @@ func (n *attempts) released() bool {
 
 // trail is the attempts of a call: the last one sent, the last write let through,
 // whether another attempt came to g after that write or was still under way beside it,
-// and the least sure outcome of the writes another attempt followed.
+// the least sure outcome of the writes another attempt followed, and whether the last
+// attempt that came was not let through.
 type trail struct {
 	last, write sent
 	followed    Outcome
 	afterWrite  bool
 	beside      bool
+	stopped     bool
 }
 
 // sent is one attempt the gate sent: as a write, whether it ran; answered tells
@@ -88,6 +90,7 @@ func (n *attempts) arrive(rewritten bool) {
 		n.tr.write.outcome = OutcomeUnknown
 	}
 	n.tr.follow()
+	n.tr.stopped = true
 }
 
 // follow keeps what is known of the last write when another attempt comes after it.
@@ -116,6 +119,7 @@ func (n *attempts) begin(write bool) error {
 		n.tr.write, n.tr.afterWrite, n.tr.beside = sent{ok: true, outcome: OutcomeUnknown}, false, n.open > 0
 	}
 	n.open++
+	n.tr.stopped = false
 	return nil
 }
 
@@ -262,7 +266,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.finish()}
-	v, own := b.g.learn(ctx, b, &cfg, err, &end.trail.last)
+	v, own := b.g.learn(ctx, b, &cfg, err, &end.trail)
 	end.result, end.answer, end.own = v.result, v.answer, own
 	return end, v.err
 }
@@ -379,8 +383,8 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 // learn turns fn's error into the call's verdict and at most one
 // transition. A call whose ctx it sees ended teaches only a limit and
 // answers canceledEnd, unless a refusal or Transient lesson applied first.
-// last is the attempt the gate sent last in the call.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (v, own verdict) {
+// tr is what the gate saw of the call's attempts.
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, tr *trail) (v, own verdict) {
 	if err == nil {
 		if b.live() {
 			g.mu.Lock()
@@ -389,11 +393,11 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 		}
 		return verdict{result: resultOK}, verdict{result: resultOK}
 	}
-	a, learns := cfg.lesson(err, last)
+	a, learns := cfg.lesson(err, tr)
 	if a.Kind == Limited {
 		// The upstream's limit is the service's, so a released binding's
 		// or a cancelled caller's answer still holds it.
-		g.limit(a, last)
+		g.limit(a, &tr.last)
 	}
 	own = verdict{result: kindResult(a.Kind), answer: a, err: err}
 	switch {
@@ -457,19 +461,23 @@ func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 }
 
 // lesson is the answer a call learns from fn's error, false for nothing. A
-// refusal from the gate teaches nothing itself: the call learns what the
+// refusal from the gate teaches nothing itself, and neither does the end of an
+// attempt's own time before the gate let it through: the call learns what the
 // latest recorded attempt met, and one with no answer may have run.
-func (c *Config) lesson(err error, last *sent) (Answer, bool) {
-	if _, ok := refusalIn(err); !ok {
-		return c.answer(err), true
+func (c *Config) lesson(err error, tr *trail) (Answer, bool) {
+	if _, refused := refusalIn(err); !refused {
+		a := c.answer(err)
+		if neverLeft := tr.stopped && ctxEnded(err) && a.Kind == Transient; !neverLeft {
+			return a, true
+		}
 	}
-	switch {
+	switch last := &tr.last; {
 	case !last.ok:
 		return Answer{}, false
 	case last.answered:
 		return last.lesson, last.lesson.Kind != 0
 	}
-	return Answer{Kind: Transient, Unsure: true, Cause: last.cause}, true
+	return Answer{Kind: Transient, Unsure: true, Cause: tr.last.cause}, true
 }
 
 // answer classifies err. An error past fn's own deadline under a live caller
@@ -513,10 +521,14 @@ func refusalResult(err error) string {
 	if re, ok := refusalIn(err); ok {
 		return string(re.Code)
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if ctxEnded(err) {
 		return resultCanceled
 	}
 	return resultError
+}
+
+func ctxEnded(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (g *Gate) observeCall(c Class, result string, took time.Duration) {

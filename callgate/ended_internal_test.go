@@ -376,7 +376,7 @@ func TestLearn_aLessonWhoseContextEndsUnderTheLockKeepsFnsVerdict(t *testing.T) 
 		t.Fatalf("New: %v", err)
 	}
 	b := g.Bind(t.Context(), masked.NewSecret("key-a"))
-	v, own := g.learn(newEndsUnderLock(t, &g.mu), b, &cfg, refusal, &sent{})
+	v, own := g.learn(newEndsUnderLock(t, &g.mu), b, &cfg, refusal, &trail{})
 	if v.result != resultCanceled || !errors.Is(v.err, context.Canceled) || v.answer.Kind != Transient {
 		t.Errorf("learn's verdict for a context that ended under the lock = %+v, want canceled with context.Canceled and a Transient answer", v)
 	}
@@ -458,7 +458,7 @@ func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 			}
 			b := g.Bind(t.Context(), credential)
 			for i := range tc.primed {
-				if v, _ := g.learn(t.Context(), b, &cfg, fnErr, &sent{}); v.result != tc.result || ctx.Err() != nil {
+				if v, _ := g.learn(t.Context(), b, &cfg, fnErr, &trail{}); v.result != tc.result || ctx.Err() != nil {
 					t.Fatalf("priming lesson %d: verdict %+v, ctx %v; want %s and ctx live", i+1, v, ctx.Err(), tc.result)
 				}
 			}
@@ -472,7 +472,7 @@ func TestLearn_aLessonThatAppliesNothingAnswersTheEndedContext(t *testing.T) {
 			if !applied {
 				lctx = &endsAfterTheLock{Context: ctx, cancel: cancel, mu: &g.mu}
 			}
-			v, own := g.learn(lctx, b, &cfg, fnErr, &sent{})
+			v, own := g.learn(lctx, b, &cfg, fnErr, &trail{})
 			wantAnswer := Answer{Kind: Transient, Cause: httpclient.CauseOf(context.Canceled)}
 			if !applied && (v.result != "canceled" || !errors.Is(v.err, context.Canceled) || v.answer != wantAnswer) {
 				t.Errorf("learn's verdict = %+v, want canceled with context.Canceled and %+v", v, wantAnswer)
