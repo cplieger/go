@@ -48,7 +48,7 @@ var baseURLText = map[BaseURLReason]string{
 	BaseURLHost:      "its host has to be a name or an IP address",
 	BaseURLPort:      "its port has to be a number from 1 to 65535",
 	BaseURLQuery:     "it must not hold a ? or a #",
-	BaseURLPath:      "its path must not hold .., a backslash or an encoded slash",
+	BaseURLPath:      "its path must not hold a part that is . or .., a backslash or an encoded slash",
 }
 
 // BaseURLError is [ParseBaseURL]'s error, always as the pointer. Its text says
@@ -139,17 +139,17 @@ func parseBaseURL(raw string, rules baseURLRules) (*url.URL, BaseURLReason) {
 
 // baseOrigin is u's scheme, host and port in the one form ParseBaseURL answers.
 func baseOrigin(u *url.URL) (string, BaseURLReason) {
-	host, port := strings.TrimSuffix(u.Host, ":"+u.Port()), strings.TrimLeft(u.Port(), "0")
+	name, port := strings.TrimSuffix(u.Host, ":"+u.Port()), strings.TrimLeft(u.Port(), "0")
 	if n, err := strconv.ParseUint(port, 10, 16); u.Port() != "" && (err != nil || n == 0) {
 		return "", BaseURLPort
 	}
-	name, dot := strings.CutSuffix(host, ".")
 	if !urlform.IsASCIIHost(name) {
 		var err error
 		if name, err = idna.Lookup.ToASCII(name); err != nil { // the name net/http dials
 			return "", BaseURLHost
 		}
 	}
+	name, dot := strings.CutSuffix(name, ".")
 	if port != "" {
 		name += ":" + port
 	}

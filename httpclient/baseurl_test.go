@@ -33,6 +33,7 @@ func TestParseBaseURL(t *testing.T) {
 		"http://Sonarr.:8989":                  "http://sonarr.:8989",
 		"http://sonarr.:80/a":                  "http://sonarr./a",
 		"http://sonarr.media.svc.example.":     "http://sonarr.media.svc.example.",
+		"http://nas\u3002:8989":                "http://nas.:8989",
 		"http://sonarr:":                       "http://sonarr",
 		"http://sonarr:/a":                     "http://sonarr/a",
 		"http://sonarr:08989":                  "http://sonarr:8989",

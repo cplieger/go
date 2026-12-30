@@ -37,7 +37,7 @@ The error is a `*BaseURLError`. Its text says what to change and never holds the
 | `host` | has a host that is neither a name nor an IP address. A name with an underscore, such as `my_sonarr`, is fine. One that ends in a number, such as `sonarr.1`, is not, since a browser takes it for an IP address |
 | `port` | has a port outside 1 to 65535 |
 | `query` | holds a `?` or a `#` |
-| `path` | has a path with `..`, a backslash or an encoded slash, which servers read in more than one way |
+| `path` | has a path with a part that is `.` or `..`, a backslash or an encoded slash, which servers read in more than one way |
 
 A password can hold a `/`, a `?` or a `#`. The address then looks as if its host were the user name, and a request would go there. That is why every `@` counts, wherever it stands.
 
