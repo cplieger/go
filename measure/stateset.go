@@ -131,8 +131,8 @@ func (s *StateSet) Set(state string, labelVals ...string) {
 }
 
 // Reset removes every state set, those that were there from the start too. One
-// comes back with its next Set. A family that is empty for a moment ends the alerts
-// on it, so remove single sets with Delete.
+// comes back with its next Set. A scrape in between sees none, which can end or
+// raise an alert, so remove single sets with Delete.
 func (s *StateSet) Reset() {
 	s.mu.Lock()
 	clear(s.vals)

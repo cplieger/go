@@ -44,6 +44,10 @@ func TestListenRefusals(t *testing.T) {
 			}
 		}
 	}
+	// The kernel would read this one as the path of the running server.
+	if c, err := Dial(t.Context(), path+"\x00x", os.Geteuid()); !errors.Is(err, ErrBadPath) {
+		t.Errorf("Dial with a zero byte in the path = %v, %v, want ErrBadPath", c, err)
+	}
 	if b, err := os.ReadFile(file); string(b) != "kept" {
 		t.Errorf("the file at the path = %q (%v), want it untouched", b, err)
 	}

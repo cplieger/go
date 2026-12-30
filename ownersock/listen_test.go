@@ -399,26 +399,29 @@ func TestListen_whatTheProbeFinds(t *testing.T) {
 		listens(t, path, nil)
 		dials(t, path)
 	})
-	for name, cause := range map[string]error{
-		"EAGAIN on a full backlog": os.NewSyscallError("connect", syscall.EAGAIN),
-		"a timeout":                os.ErrDeadlineExceeded,
+	for name, c := range map[string]struct {
+		cause, want error
+		says        string
+	}{
+		"a full backlog": {os.NewSyscallError("connect", syscall.EAGAIN), ErrServerRunning, "ownersock: a server is already listening"},
+		"a timeout":      {os.ErrDeadlineExceeded, os.ErrDeadlineExceeded, "ownersock: probing the socket"},
 	} {
 		t.Run(name+" refuses start and removes nothing", func(t *testing.T) {
 			dir, path := sockPaths(t)
 			deadSocket(t, dir, path)
 			withProbeDial(t, func(context.Context, string, string) (net.Conn, error) {
-				return nil, dialFailure(cause)
+				return nil, dialFailure(c.cause)
 			})
 			ln, err := Listen(Config{Path: path})
 			if err == nil {
 				_ = ln.Close()
 				t.Fatal("Listen succeeded, want refused")
 			}
-			if !errors.Is(err, cause) {
-				t.Errorf("Listen: %v, want it to match %v", err, cause)
+			if !errors.Is(err, c.want) {
+				t.Errorf("Listen: %v, want it to match %v", err, c.want)
 			}
-			if msg := err.Error(); strings.Contains(msg, path) || !strings.HasPrefix(msg, "ownersock: probing the socket") {
-				t.Errorf("Listen: %q, want the probe refusal and no path", msg)
+			if msg := err.Error(); strings.Contains(msg, path) || !strings.HasPrefix(msg, c.says) {
+				t.Errorf("Listen: %q, want %q and no path", msg, c.says)
 			}
 			if fi, err := os.Lstat(path); err != nil || fi.Mode().Type() != fs.ModeSocket {
 				t.Errorf("Lstat after the refusal: %v, %v; want the socket left in place", fi, err)

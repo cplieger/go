@@ -97,11 +97,11 @@ var (
 // on c.Path+".lock"; directory and lock refusals match filesafe's sentinels.
 func Listen(c Config) (net.Listener, error) {
 	path := c.Path
-	if err := checkPathLen(path); err != nil {
+	if err := checkPath(path); err != nil {
 		return nil, err
 	}
 	dir := filepath.Dir(path)
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || dir == path || strings.ContainsRune(path, 0) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || dir == path {
 		return nil, ErrBadPath
 	}
 	logger := c.Logger
@@ -205,8 +205,13 @@ func lockSocket(root *os.Root, name string, dirReached bool) (*filesafe.Lease, e
 	return lease, nil
 }
 
-func checkPathLen(path string) error {
-	if len(path) <= maxPathLen {
+// checkPath refuses what the kernel would cut short: it reads a path up to a zero
+// byte or to its limit, and so another one than the caller named.
+func checkPath(path string) error {
+	switch {
+	case strings.ContainsRune(path, 0):
+		return ErrBadPath
+	case len(path) <= maxPathLen:
 		return nil
 	}
 	return fmt.Errorf("%w: it has %d bytes, and a unix socket path holds %d", ErrPathTooLong, len(path), maxPathLen)
@@ -261,6 +266,8 @@ func removeDeadSocket(path string) error {
 	switch {
 	case err == nil:
 		_ = conn.Close()
+		return ErrServerRunning
+	case errors.Is(err, syscall.EAGAIN): // its queue is full
 		return ErrServerRunning
 	case errors.Is(err, syscall.ENOENT):
 		return nil

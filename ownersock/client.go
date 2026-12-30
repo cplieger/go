@@ -134,7 +134,7 @@ func newDialer(h hints) *dialer {
 // dial connects to path and closes the connection, having written nothing,
 // unless the server's uid reads as want(), called after that read.
 func (d *dialer) dial(ctx context.Context, path string, want func() int) (net.Conn, error) {
-	if err := checkPathLen(path); err != nil {
+	if err := checkPath(path); err != nil {
 		return nil, err
 	}
 	c, err := d.connect(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
