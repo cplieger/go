@@ -112,7 +112,7 @@ Two functions of the `Set` stand around every write:
 
 ## Who may do what
 
-`Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
+`Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in. When only some of its saves need a person, such as one that deletes something, say which in `TakesPerson` and name the action in `PersonAction`. The save asks `httpwire.RequirePerson` for it then, and a key makes all the others.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where only a person saves it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 

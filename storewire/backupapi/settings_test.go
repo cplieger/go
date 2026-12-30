@@ -323,6 +323,70 @@ func TestTheSettingsOfABackupThatIsBroken(t *testing.T) {
 	refused("a trigger that somebody has added")
 }
 
+// An agent sets the backups up. Fewer of them take a person who has just signed in, since
+// the next run removes the older ones.
+func TestAKeySetsTheBackups(t *testing.T) {
+	a := newApp(t)
+	run := string(a.made(t).Run)
+	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
+	section := func() settingsapi.View[backupapi.Settings] {
+		return as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	}
+	save := func(tag, value string, by ...string) answer {
+		return a.call(t, http.MethodPut, "settings/backups", `{"value":`+value+`}`, append([]string{"If-Match", `"` + tag + `"`}, by...)...)
+	}
+	if got := save(section().Tag, `{"hour":5,"nightly":9,"by_hand":7,"by_key":4}`, key...); got.status != http.StatusOK || len(a.asked) != 0 {
+		t.Fatalf("a key keeps more of them: %d %s, and the guard was asked for %v", got.status, got.body, a.asked)
+	}
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`, key...); got.status != http.StatusNoContent || a.chosen(t) != "nas" {
+		t.Errorf("a key chooses the folder: %d %s", got.status, got.body)
+	}
+	if got := a.call(t, http.MethodGet, "backups/folders", "", key...); got.status != http.StatusOK {
+		t.Errorf("a key reads the folders: %d %s", got.status, got.body)
+	}
+
+	is := section()
+	for name, value := range map[string]string{
+		"fewer nightly ones":             `{"hour":5,"nightly":8,"by_hand":7,"by_key":4}`,
+		"fewer by hand, and more others": `{"hour":5,"nightly":20,"by_hand":6,"by_key":20}`,
+		"none by a key":                  `{"hour":5,"nightly":9,"by_hand":7,"by_key":0}`,
+	} {
+		if got := save(is.Tag, value, key...); got.code != httpwire.CodePersonRequired || got.reason != "keep_fewer_backups" {
+			t.Errorf("%s by a key: %d %s", name, got.status, got.body)
+		}
+		if got := save("0123456789ABCDEFGHIJKLMNOP", value, key...); got.code != "stale_version" {
+			t.Errorf("%s by a key that has not seen the last save: %d %s", name, got.status, got.body)
+		}
+		a.old = true
+		if got := save(is.Tag, value); got.code != "auth_forbidden" {
+			t.Errorf("%s by a person who has signed in long ago: %d %s", name, got.status, got.body)
+		}
+		a.old = false
+	}
+	if now := section(); now.Value != is.Value || now.Tag != is.Tag {
+		t.Errorf("after all these: %+v, want %+v", now, is)
+	}
+	a.old = true
+	if got := save(is.Tag, `{"hour":6,"nightly":9,"by_hand":7,"by_key":4}`); got.status != http.StatusOK {
+		t.Errorf("another hour by a person who has signed in long ago: %d %s", got.status, got.body)
+	}
+	a.old = false
+	if got := save(section().Tag, `{"hour":6,"nightly":1,"by_hand":0,"by_key":0}`); got.status != http.StatusOK {
+		t.Errorf("fewer by a person: %d %s", got.status, got.body)
+	}
+	if !slices.Equal(slices.Compact(a.asked), []string{"keep_fewer_backups"}) {
+		t.Errorf("the guard was asked for %v", a.asked)
+	}
+	for name, got := range map[string]answer{
+		"a restore":  a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`, key...),
+		"a deletion": a.call(t, http.MethodDelete, "backups/runs/"+run, "", key...),
+	} {
+		if got.status == http.StatusAccepted || got.status == http.StatusNoContent {
+			t.Errorf("%s by a key: %d %s", name, got.status, got.body)
+		}
+	}
+}
+
 // An Importer that no set knows says so, and does not end the app.
 func TestAnImporterWithoutASet(t *testing.T) {
 	var i settingsapi.Importer

@@ -90,6 +90,21 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 	return appIn(t, filepath.Join(t.TempDir(), "live"), sqlitestore.Create, edit...)
 }
 
+// A save that takes a person needs a name for it, and a section that no file changes.
+func TestASaveThatTakesAPersonNeedsItsAction(t *testing.T) {
+	for name, row := range map[string]settingsapi.Row{
+		"no action":                     &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site", Local: true}, TakesPerson: func(_, _ site) bool { return true }},
+		"a section that a file changes": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site"}, PersonAction: "move_house", TakesPerson: func(_, _ site) bool { return true }},
+	} {
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Rows = []settingsapi.Row{row}
+		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "TakesPerson") {
+			t.Errorf("%s: %v, want it refused", name, err)
+		}
+	}
+}
+
 // What comes in by an Importer asks for every right that a file asks for.
 func TestAnImporterAsksForTheRightsOfAFile(t *testing.T) {
 	var importer settingsapi.Importer

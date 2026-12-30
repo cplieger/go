@@ -49,12 +49,21 @@ func Section() *settings.Section[Settings] {
 	}
 }
 
-// Row is the calls of the section, for the Rows of the set that holds it. Who may
-// bring a backup back may change it, in the same way. By it backups.settings knows the set
-// as well.
+// keepFewer is the action that a save of fewer kept backups takes a person for.
+const keepFewer = "keep_fewer_backups"
+
+// Row is the calls of the section, for the Rows of the set that holds it. Who may save
+// the app's settings may save it, an API key among them. Only fewer kept backups, or a kind
+// that is switched off, take a person who has just signed in: the next run removes the
+// older ones, so a stolen key could have spoilt data push out every good backup. By the row
+// backups.settings knows the set as well.
 func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
-		Section: c.c.Section, Title: "Backups", ReadRight: c.c.Restore.Scope, SaveAccess: c.c.Restore, Importer: &c.settings,
+		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
+		PersonAction: keepFewer,
+		TakesPerson: func(was, now Settings) bool {
+			return now.Nightly < was.Nightly || now.ByHand < was.ByHand || now.ByKey < was.ByKey
+		},
 	}
 }
 

@@ -46,6 +46,13 @@ type Section[T, S any] struct {
 	// person who has just signed in. It is for a section that is Local, which a file
 	// of settings does not change.
 	SaveAccess httpwire.Access
+	// PersonAction and TakesPerson keep some saves for a person, such as one that deletes
+	// something, while a key makes all others. A save that TakesPerson is true for asks
+	// [httpwire.RequirePerson] for the action first. was has the defaults while nobody has
+	// saved the section. A check does not ask, and a file is not asked either, so this is
+	// for a section that is Local.
+	PersonAction string
+	TakesPerson  func(was, now T) bool
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
@@ -114,7 +121,8 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		}
 	}
 	save, err2 := set.asks(saver, s.SaveRight)
-	if err := errors.Join(err1, err2); err != nil {
+	actions, err3 := s.personActions()
+	if err := errors.Join(err1, err2, err3); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
 	title := s.Title
@@ -137,7 +145,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				Summary:     "Save the settings " + title,
 				Description: "Saves the section whole and answers it as it is then. A secret that is left out or empty stays, and clear removes one.",
 				Request:     reflect.TypeFor[Save[T, S]](), Response: reflect.TypeFor[View[T]](),
-				Codes: codes, Check: true, Warns: s.Warns,
+				Codes: codes, Check: true, Warns: s.Warns, PersonActions: actions,
 			},
 		},
 		bindings: []httpwire.Binding{
@@ -149,6 +157,9 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.Bind(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (v View[T], err error) {
+				if e := s.askPerson(ctx, set, c.Body.Value, c.IfMatch); e != nil {
+					return v, e
+				}
 				err = set.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 					v, err = viewed(s.put(ctx, tx, set.Who(ctx), c.Body, c.IfMatch))
 					return err
@@ -185,6 +196,34 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		out.endpoints, out.bindings = nil, nil
 	}
 	return out, nil
+}
+
+func (s *Section[T, S]) personActions() ([]string, error) {
+	if s.TakesPerson == nil {
+		return nil, nil
+	}
+	if s.PersonAction == "" || !s.Section.Local {
+		return nil, errors.New("TakesPerson needs a PersonAction, and a section that is Local")
+	}
+	return []string{s.PersonAction}, nil
+}
+
+// askPerson refuses a save that only a person makes. It asks before the save, since the
+// guard may read a store of its own. The tag holds the save to what was compared: under
+// another one it is refused in any case.
+func (s *Section[T, S]) askPerson(ctx context.Context, set *Set, now T, tag string) error {
+	if s.TakesPerson == nil {
+		return nil
+	}
+	var was settings.Stored[T]
+	err := set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		was, err = s.Section.Get(ctx, tx)
+		return err
+	})
+	if err != nil || was.Tag != tag || !s.TakesPerson(was.Value, now) {
+		return err
+	}
+	return httpwire.RequirePerson(ctx, s.PersonAction)
 }
 
 // both is all of the lists, each entry once.

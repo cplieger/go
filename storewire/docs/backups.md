@@ -24,7 +24,9 @@ calls, err = backupapi.New(backupapi.Config{
 	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
 	Section: section, SettingsFile: "app",
 	Place:   "/backups",                              // people choose a folder below Place
-	Read:    readAccess, Make: makeAccess, Restore: adminAccess,
+	Read:    readAccess, Make: makeAccess,
+	Settings: settingsAccess,                         // the Save of your settings
+	Restore: adminAccess,
 	Who:     func(ctx context.Context) string { return account.Name(ctx) },
 	Restart: app.Restart,
 	Counts:  map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}},
@@ -62,7 +64,9 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 `Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back.
 
-`Restore` brings a backup back, deletes one, chooses their folder and changes the settings. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
+`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** The next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. A save by a key that keeps fewer of a kind, or switches it off, is refused with `person_required` and the reason `keep_fewer_backups`, and changes nothing. A person needs a sign-in of a moment ago for it, which your guard's `Person` answers.
+
+`Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
 
 **Write down who did it.** `Before` in the `Config` runs before somebody brings a backup, its settings or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
 
@@ -154,7 +158,7 @@ Setup: httpwire.Access{Class: httpwire.Key, Schemes: []string{"setup"}},
 
 The scheme stands among the `Schemes` of your table, with the header that carries the code. Two things are up to you, because `backupapi` cannot check them:
 
-- **Only the setup has this scheme.** `New` refuses one that `Read`, `Make` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
+- **Only the setup has this scheme.** `New` refuses one that `Read`, `Make`, `Settings` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
 - **Your guard refuses this scheme as soon as the app has an owner.**
 
 1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.

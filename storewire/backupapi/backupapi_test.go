@@ -50,6 +50,8 @@ type app struct {
 	who     func()
 	saving  error
 	links   []string // the rows of the table links that came in with a file
+	old     bool     // the person has signed in long ago
+	asked   []string // for what the guard was asked for a person
 	later   bool     // the version after this one, with one more step
 	log     bytes.Buffer
 	version string
@@ -86,11 +88,21 @@ func (*app) MayRead(_ context.Context, _ httpwire.Principal, reads []httpwire.Ac
 
 func (*app) PersonOf(httpwire.Principal) string { return "ada" }
 
+// Person is asked for a person who has just signed in.
+func (a *app) Person(_ context.Context, action string) error {
+	a.asked = append(a.asked, action)
+	if a.old {
+		return &httpwire.Error{Code: "auth_forbidden", Message: "sign in again"}
+	}
+	return nil
+}
+
 func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
 
 var (
 	mayRead = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
 	mayMake = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "backups"}
+	maySet  = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"}
 	setup   = httpwire.Access{Class: httpwire.Key, Schemes: []string{"setup"}}
 	admin   = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
 )
@@ -150,7 +162,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	}
 	config := backupapi.Config{
 		Backups: a.b, Store: store, Open: func() *sqlitestore.Set { return a.set }, Section: section, SettingsFile: "app",
-		Place: filepath.Join(a.root, "place"), Changes: "backups", Read: mayRead, Make: mayMake, Restore: admin, Setup: setup,
+		Place: filepath.Join(a.root, "place"), Changes: "backups", Read: mayRead, Make: mayMake, Settings: maySet, Restore: admin, Setup: setup,
 		Who: func(ctx context.Context) string {
 			if a.who != nil {
 				a.who()
@@ -188,7 +200,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	}
 	set, err := settingsapi.Adapter(settingsapi.Set{
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
-		Read: mayRead, Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"},
+		Read: mayRead, Save: maySet,
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
 		Rows: []settingsapi.Row{a.calls.Row(), &settingsapi.Section[mail, mailSecrets]{
 			Section: post, Codes: []errcode.Code{"mail_unknown_host"},
@@ -342,7 +354,7 @@ func (a *app) state(t *testing.T) backupapi.State {
 // ended waits until an attempt is over.
 func (a *app) ended(t *testing.T, name backupapi.Name) backupapi.Attempt {
 	t.Helper()
-	for range 2000 {
+	for until := time.Now().Add(2 * time.Minute); time.Now().Before(until); { // a busy machine is slow
 		if v := as[backupapi.Attempt](t, http.StatusOK, a.call(t, http.MethodGet, "backups/attempts/"+string(name), "")); v.Ended != nil {
 			return v
 		}
@@ -723,8 +735,8 @@ func TestABackupIsDeleted(t *testing.T) {
 	}
 }
 
-// A key takes the settings of another app in. What only a person saves stays as it is,
-// and nobody is offered the key's values.
+// A file changes nothing of the backups' settings, whoever brings it in. Its values are
+// offered.
 func TestAKeyTakesAFileOfSettings(t *testing.T) {
 	type view = settingsapi.View[backupapi.Settings]
 	old, a := newApp(t), newApp(t)
@@ -738,7 +750,7 @@ func TestAKeyTakesAFileOfSettings(t *testing.T) {
 		header  []string
 		offered bool
 	}{
-		{"a key", []string{"Authorization", "Bearer made-up", "Account-Expect", ""}, false},
+		{"a key", []string{"Authorization", "Bearer made-up", "Account-Expect", ""}, true},
 		{"a person", nil, true},
 	} {
 		said := as[settingsapi.Imported](t, http.StatusOK, a.call(t, http.MethodPost, "settings/import", file, by.header...))
@@ -1155,7 +1167,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 			early = append(early, strings.TrimPrefix(ep.Name, "backups.setup."))
 			continue
 		}
-		danger := ep.Method != http.MethodGet && ep.Name != "backups.make" && ep.Name != "settings.import" && ep.Name != "settings.mail.save" && ep.Checks == "" || ep.Name == "backups.folders"
+		danger := slices.Contains([]string{"backups.restore", "backups.settings", "backups.back", "backups.withdraw", "backups.runs.delete"}, ep.Name)
 		if is := ep.Access.PersonOnly && ep.Access.RecentAuth == httpwire.RecentFullSignIn && ep.Access.Scope == "admin"; is != danger {
 			t.Errorf("%s admits %+v", ep.Name, ep.Access)
 		}
@@ -1172,6 +1184,12 @@ func TestWhoMayDoWhat(t *testing.T) {
 	if want := []string{"folders", "move", "restore", "runs", "state"}; !slices.Equal(slices.Sorted(slices.Values(early)), want) {
 		t.Errorf("the calls of the setup are %v, want %v", early, want)
 	}
+	for name, s := range map[string]httpwire.Access{"nobody": {}, "everybody": {Class: httpwire.Public}} {
+		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Who: func(context.Context) string { return "" }, Restart: func() {}, Settings: s, Restore: admin}
+		if _, err := backupapi.New(c); err == nil {
+			t.Errorf("New lets %s choose the folder", name)
+		}
+	}
 	a.lacks = "admin"
 	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`); got.code != "auth_forbidden" {
 		t.Errorf("a restore without the right: %d %s", got.status, got.body)
@@ -1183,7 +1201,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 		"everybody signed in":  func(r *httpwire.Access) { r.Scope = "" },
 		"a class for keys too": func(r *httpwire.Access) { r.Class = httpwire.Scoped },
 	} {
-		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Restore: admin}
+		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Settings: maySet, Restore: admin}
 		if _, err := backupapi.New(c); err != nil {
 			t.Fatal(err)
 		}
@@ -1198,10 +1216,11 @@ func TestWhoMayDoWhat(t *testing.T) {
 		"a session":        {Class: httpwire.Session, Schemes: []string{"setup"}},
 		"who may read":     {Class: httpwire.Key, Schemes: []string{"setup", "reads"}},
 		"who may make one": {Class: httpwire.Key, Schemes: []string{"makes"}},
+		"who may set them": {Class: httpwire.Key, Schemes: []string{"sets"}},
 		"an administrator": {Class: httpwire.Key, Schemes: []string{"restores"}},
 	} {
-		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Restore: admin, Setup: setup}
-		c.Read.Schemes, c.Make.Schemes, c.Restore.Schemes = []string{"reads"}, []string{"makes"}, []string{"restores"}
+		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Settings: maySet, Restore: admin, Setup: setup}
+		c.Read.Schemes, c.Make.Schemes, c.Settings.Schemes, c.Restore.Schemes = []string{"reads"}, []string{"makes"}, []string{"sets"}, []string{"restores"}
 		if _, err := backupapi.New(c); err != nil {
 			t.Fatal(err)
 		}
@@ -1210,7 +1229,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 			t.Errorf("New lets %s bring a backup back as if there was nobody yet", name)
 		}
 	}
-	calls, err := backupapi.New(backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Restore: admin})
+	calls, err := backupapi.New(backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Settings: maySet, Restore: admin})
 	if err != nil {
 		t.Fatal(err)
 	}
