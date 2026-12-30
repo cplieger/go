@@ -287,10 +287,10 @@ var ruleCases = []ruleCase{
 	}},
 	{name: "a small unsigned number with no Range in a header", root: typ[rules.HeadersSmall](), at: atHeaders, params: map[string]string{
 		"header Rules-Count": `{"maximum":255,"minimum":0,"type":"integer"}`,
-	}},
+	}, client: `checkRange(hdr0, 0, 255, "$.rulesCount")`},
 	{
 		name: "a quoted whole number in a path", root: typ[rules.ParamsQuotedWhole](), at: atParams,
-		params: map[string]string{"path v": wholeUnsigned}, client: `"0", "9007199254740991", "$")`,
+		params: map[string]string{"path v": wholeUnsigned}, client: `"0", "9007199254740991", "$.v")`,
 	},
 	{name: "a whole number with no Range in a query", root: typ[rules.QueryWhole](), at: atQuery, params: map[string]string{
 		"query n": wholeSchema, "query l": `{"items":` + wholeUnsigned + `,"maxItems":3,"minItems":1,"type":"array"}`,
@@ -418,11 +418,12 @@ var ruleCases = []ruleCase{
 	{
 		name: "a counted set in a query", root: typ[rules.QueryTags](), at: atQuery,
 		params: map[string]string{"query t": `{"items":` + nameSchema + `,"maxItems":3,"minItems":1,"type":"array","uniqueItems":true}`},
-		client: `checkUnique(checkCount(qryCopy0, 1, 3, "$"), "$");`,
+		client: `checkUnique(checkCount(qryCopy0, 1, 3, "$.t"), "$.t");`,
 	},
 	{
 		name: "a bounded header", root: typ[rules.HeadersName](), at: atHeaders,
 		params: map[string]string{"header Rules-Name": `{"pattern":` + strconv.Quote(httpwire.PatternHeader) + `,"type":"string","x-max-bytes":8,"x-min-bytes":1}`},
+		client: `checkBytes(hdr0, 1, 8, "$.rulesName")`,
 	},
 }
 

@@ -53,7 +53,7 @@ await notesAudit({ id: "n1" });
 // TestGuardHeaderArguments runs the arguments of headers only the guard
 // reads: each is sent under its canonical name beside the row's own, one a
 // caller must send is refused by tsc when it is missing, and a value no
-// header carries sends nothing.
+// header carries, one past its length and one outside its list send nothing.
 func TestGuardHeaderArguments(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t, withGuardHeaders))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": `import { jobsStartEndpoint, notesAuditEndpoint, type JobsStartArgs } from "./client.gen.js";
@@ -65,11 +65,14 @@ for (const spec of [
   jobsStartEndpoint.request({ body: job, actingAs: "bot" }),
   jobsStartEndpoint.request({ body: job }),
   jobsStartEndpoint.request({ body: job, actingAs: "b\u00f6t" }),
+  jobsStartEndpoint.request({ body: job, actingAs: "abcdefgh" }),
+  jobsStartEndpoint.request({ body: job, actingAs: "abcdefghi" }),
+  notesAuditEndpoint.request({ id: "n1", fixtureAs: "ann", fixtureSelf: "2" }),
 ]) {
   console.log(JSON.stringify(spec === undefined ? null : (spec.headers ?? {})));
 }
 `})
-	want := strings.Join([]string{`{"Fixture-As":"ann","Fixture-Self":"1"}`, `{"Acting-As":"bot"}`, `{}`, `null`, ""}, "\n")
+	want := strings.Join([]string{`{"Fixture-As":"ann","Fixture-Self":"1"}`, `{"Acting-As":"bot"}`, `{}`, `null`, `{"Acting-As":"abcdefgh"}`, `null`, `null`, ""}, "\n")
 	if out != want {
 		t.Errorf("node output:\n%s\nwant:\n%s", out, want)
 	}

@@ -1,6 +1,7 @@
 package wiregen
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"mime"
@@ -356,11 +357,10 @@ func isAlnum(c byte) bool {
 
 // argField is one member of an endpoint's arguments object.
 type argField struct {
-	// check is the bounds request() holds the argument to before sending:
-	// a ,string integer's, a time.Time's, or a list's Count and Set; nil for
-	// none. elem is a list item's: a time.Time's, else nil.
-	check    *bounds
-	elem     *bounds
+	// value is what request() holds the argument to before sending, a list's
+	// Elem each item; oneOf is the TS array an enum's value is one of.
+	value    *fieldInfo
+	oneOf    string
 	name     string
 	header   string // a Headers field's header name, which request() sends it as
 	tsType   string // a list's element type
@@ -408,33 +408,35 @@ func (a *endpointArgs) empty() bool {
 // its argument, so it may answer no request.
 func (a *endpointArgs) formatted() bool { return a.ifMatch }
 
-// segmentParams are the path params a caller can set to a segment no
-// request may carry; a number or boolean never spells one.
-func (a *endpointArgs) segmentParams() []argField {
-	var out []argField
-	for _, p := range a.params {
-		if p.tsType != tsNumber && p.tsType != tsBoolean {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// mayRefuse reports whether request() may answer no request: a formatted
-// header, a path param, a text header, a checked body and an argument it
-// checks can each refuse its value.
+// mayRefuse reports whether request() may answer no request: every
+// argument in the path, the query or a header has a type at least, and a
+// formatted header and a checked body can refuse theirs.
 func (a *endpointArgs) mayRefuse() bool {
-	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, func(f argField) bool { return f.isText() }) ||
-		a.checkBody || slices.ContainsFunc(slices.Concat(a.params, a.query, a.headers), func(f argField) bool { return f.checks() })
+	return a.formatted() || a.checkBody || len(a.params)+len(a.query)+len(a.headers) > 0
 }
 
-// checks reports whether request() checks f before sending it.
-func (f *argField) checks() bool { return f.check != nil || f.elem != nil }
+// path is f's place in the errors of its checks, as a TS string.
+func (f *argField) path() string { return "\"$." + f.name + "\"" }
 
-// checkExpr is the TS expression that throws when local, f's value, a
-// scalar, fails its bounds; emitQueryCheck checks a list's items.
-func (f *argField) checkExpr(local string, used *usedIdents) string {
-	return f.check.validatorCheck(local, "\"$\"", used)
+// checkExpr is the TS expression that throws when local, a value of v, is
+// none the document admits: v is f's own or a list's item. It is local alone
+// when nothing is left to check of text, a value already known as a string.
+func (f *argField) checkExpr(v *fieldInfo, local string, text bool, used *usedIdents) string {
+	member := "({ " + f.name + ": " + local + " }, \"" + f.name + "\""
+	switch {
+	case v.Kind == kindEnum:
+		used.helper("reqOneOf")
+		if v.RefName != "" {
+			used.enumUse(v.RefName)
+		}
+		return "reqOneOf" + member + ", " + f.oneOf + ")"
+	case v.Kind == kindInt || v.Kind == kindUint || v.Kind == kindTime || text:
+		// checkRange and checkInstant refuse a value of another type.
+	default:
+		used.helper(primHelpers[v.Kind])
+		local = primHelpers[v.Kind] + member + ")"
+	}
+	return v.checkedBounds().validatorCheck(local, f.path(), used)
 }
 
 // isText reports whether f is a text header argument, whose value request()
@@ -524,12 +526,7 @@ func (g *generator) headerArgs(e *endpoint) ([]argField, error) {
 			name: name, header: h.name, tsType: headerTSType(h.schema), optional: !h.required,
 			doc: jsDoc(h.description, doc),
 		}
-		if h.schema[kwFormat] != nil {
-			// httpwire states a time.Time field's header as the date-time
-			// schema. A guard header may have its pattern, which the guard
-			// alone holds a value to.
-			arg.check = &bounds{instant: true}
-		}
+		arg.value, arg.oneOf = headerValue(h.schema)
 		out = append(out, arg)
 	}
 	return out, nil
@@ -558,6 +555,34 @@ func headerTSType(s map[string]any) string {
 		return tsBoolean
 	}
 	return tsString
+}
+
+// headerValue is a header's value as httpwire's schema s of it states it,
+// and an enum's values as a TS array. A guard header's own pattern is left to
+// the guard, which alone holds a value to it.
+func headerValue(s map[string]any) (v *fieldInfo, oneOf string) {
+	if values, ok := s[kwEnum].([]string); ok {
+		var list strings.Builder
+		writeQuoted(&list, values, ", ")
+		return &fieldInfo{Kind: kindEnum}, "[" + list.String() + "]"
+	}
+	switch b := (bounds{}); {
+	case s[kwFormat] != nil:
+		return &fieldInfo{Kind: kindTime}, ""
+	case s[kwType] == schemaBoolean:
+		return &fieldInfo{Kind: kindBool}, ""
+	case s[kwType] == schemaInteger:
+		b.min, _ = s["minimum"].(int64)
+		b.max, _ = s["maximum"].(int64)
+		b.hasRange = true
+		return &fieldInfo{Kind: kindInt, Bounds: &b}, ""
+	default:
+		// A guard header states maxLength alone; its text is ASCII, a byte
+		// for each character.
+		b.maxBytes, _ = cmp.Or(s[maxBytesKeyword], s[kwMaxLength]).(int)
+		b.minBytes, _ = s[minBytesKeyword].(int)
+		return &fieldInfo{Kind: kindString, Bounds: &b}, ""
+	}
 }
 
 // checkNames refuses two of e's arguments of one name.
@@ -616,19 +641,19 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 	for i := range ti.Fields {
 		f := &ti.Fields[i]
 		at := fmt.Sprintf("wiregen: endpoint %s %s field %s.%s", e.Name, role, label, f.GoName)
-		arg := argField{name: f.WireName, tsType: engine.requestForms().tsType(f), doc: f.Doc, optional: f.optionalIn()}
+		arg := argField{name: f.WireName, tsType: engine.requestForms().tsType(f), doc: f.Doc, optional: f.optionalIn(), value: f.urlValue()}
 		scalar := f
 		switch {
 		case f.Kind == kindSlice:
 			scalar = f.Elem
-			arg.tsType, arg.list, arg.check = engine.requestForms().tsType(f.Elem), true, f.Bounds
-			if f.Elem.Kind == kindTime {
-				arg.elem = f.Elem.checkedBounds()
-			}
+			arg.tsType, arg.list = engine.requestForms().tsType(f.Elem), true
 		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
-			arg.check = engine.quotedArgument(ti, f)
-		case f.Kind == kindTime:
-			arg.check = f.checkedBounds()
+			arg.value = engine.quotedArgument(ti, f)
+		case f.Kind == kindQuoted && f.Quoted.Kind == kindBool:
+			arg.value = f // the text true or false
+		}
+		if v := cmp.Or(arg.value.Elem, arg.value); v.Kind == kindEnum {
+			arg.oneOf = enumValuesIdent + "." + v.RefName
 		}
 		if !urlScalar(scalar) {
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time", at, scalar.TSType)
@@ -644,16 +669,17 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 	return fields, nil
 }
 
-// quotedArgument is the check of ti's ,string integer f in a URL, where the
-// binder reads no ,string option: the text within the number's limits. They
-// become f's own where no JSON carries ti, so its draws end there too.
-func (e *astEngine) quotedArgument(ti *typeInfo, f *fieldInfo) *bounds {
-	b, c := *f.Bounds, f.Quoted.checkedBounds()
+// quotedArgument is ti's ,string integer f in a URL, where the binder reads
+// no ,string option: the text within the number's limits. They become f's
+// own where no JSON carries ti, so its draws end there too.
+func (e *astEngine) quotedArgument(ti *typeInfo, f *fieldInfo) *fieldInfo {
+	v, b, c := *f, *f.Bounds, f.urlValue().checkedBounds()
 	b.decimal = decimalText(&[2]int64{c.min, c.max}, false)
+	v.Bounds = &b
 	if len(e.requestForms().used[ti.Type]) == 0 {
 		f.Bounds = &b
 	}
-	return &b
+	return &v
 }
 
 // urlScalar reports whether f is a string, number, boolean, enum or
@@ -741,16 +767,12 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  try {\n    check();\n    return false;\n  } catch {\n    return true;\n  }\n}\n\n")
 	}
 	if st.sentList {
-		// The copy qs sends: an array (Array.from also takes an array-like or
-		// any iterable) whose every item qs writes as its text, one or more
-		// for a required list, which the binder refuses with none. Array.from
-		// reads an ordinary array's hole as undefined. isArray takes v as
-		// unknown, so the copy keeps T.
-		w.WriteString("function sentList<T>(v: readonly T[], required: boolean): T[] {\n")
-		w.WriteString("  if (!globalThis.Array.isArray(v as unknown)) {\n    throw new globalThis.TypeError(\"$: expected array\");\n  }\n")
-		w.WriteString("  const list = globalThis.Array.from(v);\n")
-		w.WriteString("  if ((required && list.length === 0) || list.some((e) => typeof e !== \"string\" && typeof e !== \"number\" && typeof e !== \"boolean\")) {\n")
-		w.WriteString("    throw new globalThis.TypeError(\"$: expected list items\");\n  }\n")
+		// The copy qs sends, each item checked, one or more for a required
+		// list, which the binder refuses with none. Array.from reads an
+		// ordinary array's hole as undefined, which no item's check takes.
+		w.WriteString("function sentList<T>(v: readonly T[] | undefined, required: boolean, check: (e: T) => unknown, path: string): T[] {\n")
+		w.WriteString("  const list = decodeArray(globalThis.Array.from(asArray(v, path)), (e) => (check(e as T), e as T), path);\n")
+		w.WriteString("  if (required && list.length === 0) {\n    throw new globalThis.TypeError(`${path}: expected an item`);\n  }\n")
 		w.WriteString("  return list;\n")
 		w.WriteString("}\n\n")
 	}
@@ -1129,11 +1151,13 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	for i, p := range args.params {
 		local := segmentLocal(i)
 		w.WriteString("    const " + local + " = args." + p.name + ";\n")
-		if p.tsType != tsNumber && p.tsType != tsBoolean {
+		text := p.tsType != tsNumber && p.tsType != tsBoolean
+		if text {
 			st.segments = true
 			w.WriteString("    if (unsafeSegment(" + local + ")) {\n      return undefined;\n    }\n")
 		}
-		emitSendCheck(w, "", p.checkExpr(local, st.used), p.checks(), st)
+		check := p.checkExpr(p.value, local, text, st.used)
+		emitSendCheck(w, "", check, check != local, st)
 	}
 	for i := range args.query {
 		emitQueryCheck(w, &args.query[i], i, st)
@@ -1295,13 +1319,12 @@ func emitHeaderArg(w *strings.Builder, h *argField, i int, st *clientState) {
 		}
 		w.WriteString("    if (" + cond + ") {\n      return undefined;\n    }\n")
 	}
-	if h.checks() {
-		guard := ""
-		if h.optional {
-			guard = local + " !== undefined && "
-		}
-		emitSendCheck(w, guard, h.checkExpr(local, st.used), true, st)
+	guard := ""
+	if h.optional {
+		guard = local + " !== undefined && "
 	}
+	check := h.checkExpr(h.value, local, h.isText(), st.used)
+	emitSendCheck(w, guard, check, check != local, st)
 	if h.optional {
 		w.WriteString("    if (" + local + " !== undefined) {\n      " + set + "\n    }\n")
 		return
@@ -1321,7 +1344,7 @@ func queryRead(f *argField) string {
 }
 
 // queryLocal names request()'s local holding the i-th query argument, read
-// once when request() checks it.
+// once.
 func queryLocal(i int) string { return "qry" + strconv.Itoa(i) }
 
 // emitBodyCheck writes request()'s check of a JSON body holding a value
@@ -1350,12 +1373,8 @@ func emitSendCheck(w *strings.Builder, guard, check string, on bool, st *clientS
 }
 
 // emitQueryCheck writes request()'s read of the i-th query argument q and
-// its check, for an argument with one: every list, since Derive gives each
-// a Count.
+// its check.
 func emitQueryCheck(w *strings.Builder, q *argField, i int, st *clientState) {
-	if !q.checks() {
-		return
-	}
 	local := queryLocal(i)
 	w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
 	guard := ""
@@ -1363,7 +1382,7 @@ func emitQueryCheck(w *strings.Builder, q *argField, i int, st *clientState) {
 		guard = local + " !== undefined && "
 	}
 	if !q.list {
-		emitSendCheck(w, guard, q.checkExpr(local, st.used), true, st)
+		emitSendCheck(w, guard, q.checkExpr(q.value, local, false, st.used), true, st)
 		return
 	}
 	// request() checks a copy of the list, and qs sends the copy once it is
@@ -1372,9 +1391,12 @@ func emitQueryCheck(w *strings.Builder, q *argField, i int, st *clientState) {
 	// one left undefined included.
 	sent, copied := queryListLocal(i), "qryCopy"+strconv.Itoa(i)
 	st.sentList, st.unsendable = true, true
+	st.used.helper("asArray")
+	st.used.helper(helperDecodeArray)
+	item := q.checkExpr(q.value.Elem, "e", false, st.used)
 	w.WriteString("    let " + sent + ": readonly " + q.tsType + "[] | undefined;\n")
 	w.WriteString("    if (" + guard + "unsendable(() => {\n")
-	w.WriteString("      const " + copied + " = sentList(" + local + ", " + strconv.FormatBool(!q.optional) + ");\n")
+	w.WriteString("      const " + copied + " = sentList(" + local + ", " + strconv.FormatBool(!q.optional) + ", (e) => " + item + ", " + q.path() + ");\n")
 	ind := "      "
 	if q.optional {
 		// An empty list sends no value, which the binder reads as absent
@@ -1382,10 +1404,7 @@ func emitQueryCheck(w *strings.Builder, q *argField, i int, st *clientState) {
 		w.WriteString("      if (" + copied + ".length > 0) {\n")
 		ind += "  "
 	}
-	w.WriteString(ind + q.check.validatorCheck(copied, "\"$\"", st.used) + ";\n")
-	if q.elem != nil {
-		w.WriteString(ind + "for (const e of " + copied + ") {\n" + ind + "  " + q.elem.validatorCheck("e", "\"$\"", st.used) + ";\n" + ind + "}\n")
-	}
+	w.WriteString(ind + q.value.Bounds.validatorCheck(copied, q.path(), st.used) + ";\n")
 	if q.optional {
 		w.WriteString("      }\n")
 	}
@@ -1418,13 +1437,9 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	st.qs = true
 	entries := make([]string, 0, len(args.query))
 	for i := range args.query {
-		f := &args.query[i]
-		read := queryRead(f)
-		switch {
-		case f.checks() && f.list:
+		f, read := &args.query[i], queryLocal(i)
+		if f.list {
 			read = queryListLocal(i)
-		case f.checks():
-			read = queryLocal(i)
 		}
 		entries = append(entries, "[\""+f.name+"\", "+read+"]")
 	}
@@ -1562,6 +1577,9 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	}
 	if decoders := slices.Sorted(maps.Keys(st.used.decoders)); len(decoders) > 0 {
 		w.WriteString("import { " + strings.Join(decoders, ", ") + " } from \"" + moduleImport(decodersFile) + "\";\n")
+	}
+	if len(st.used.enums) > 0 {
+		w.WriteString("import { " + enumValuesIdent + " } from \"" + moduleImport(typesFile) + "\";\n")
 	}
 	if types := slices.Sorted(maps.Keys(st.used.types)); len(types) > 0 {
 		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + moduleImport(typesFile) + "\";\n")

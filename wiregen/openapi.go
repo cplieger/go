@@ -731,11 +731,16 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 }
 
 // urlSchema is the schema of a path or query field's value as the binder
-// checks it: the parsed scalar, since a URL value carries no JSON quotes and
-// the binder reads no ,string option there.
+// checks it.
 func (b *docBuilder) urlSchema(f *fieldInfo) map[string]any {
-	return b.valueSchema(cmp.Or(f.Quoted, f), dirRequest)
+	return b.valueSchema(f.urlValue(), dirRequest)
 }
+
+// urlValue is path or query field f as the binder reads it, which the schema
+// and the client's check both take their limits from: the parsed scalar,
+// since a URL value carries no JSON quotes and the binder reads no ,string
+// option there.
+func (f *fieldInfo) urlValue() *fieldInfo { return cmp.Or(f.Quoted, f) }
 
 // successResponse renders one of e's 2xx or redirect responses: a JSON body,
 // the primary's raw body or stream, a redirect's Location, or a description

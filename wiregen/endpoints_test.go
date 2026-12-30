@@ -107,7 +107,14 @@ func TestQueryTypeArgument(t *testing.T) {
 		for _, want := range []string{
 			"export interface ItemsGetArgs {\n  readonly id: string;\n  /** Cursor resumes the list after the item it names. */\n  readonly cursor?: string;\n  readonly kind?: Genre;\n  readonly limit?: number;\n  readonly fresh?: boolean;\n}",
 			"const seg0 = args.id;",
-			"path: `/api/items/${globalThis.encodeURIComponent(globalThis.String(seg0))}` + qs([[\"cursor\", globalThis.Object.hasOwn(args, \"cursor\") ? args.cursor : undefined], [\"kind\", globalThis.Object.hasOwn(args, \"kind\") ? args.kind : undefined], [\"limit\", globalThis.Object.hasOwn(args, \"limit\") ? args.limit : undefined], [\"fresh\", globalThis.Object.hasOwn(args, \"fresh\") ? args.fresh : undefined]]),",
+			"path: `/api/items/${globalThis.encodeURIComponent(globalThis.String(seg0))}` + qs([[\"cursor\", qry0], [\"kind\", qry1], [\"limit\", qry2], [\"fresh\", qry3]]),",
+			"const qry0 = globalThis.Object.hasOwn(args, \"cursor\") ? args.cursor : undefined;",
+			"if (unsendable(() => checkBytes(seg0, 0, 64, \"$.id\"))) {",
+			"if (qry0 !== undefined && unsendable(() => checkBytes(reqStr({ cursor: qry0 }, \"cursor\"), 0, 128, \"$.cursor\"))) {",
+			"if (qry1 !== undefined && unsendable(() => reqOneOf({ kind: qry1 }, \"kind\", ENUM_VALUES.Genre))) {",
+			"if (qry2 !== undefined && unsendable(() => checkRange(qry2, 0, 1000, \"$.limit\"))) {",
+			"if (qry3 !== undefined && unsendable(() => reqBool({ fresh: qry3 }, \"fresh\"))) {",
+			"import { ENUM_VALUES } from \"./types.gen.js\";",
 			"import type { Genre } from \"./types.gen.js\";",
 			"export function itemsGet(args: ItemsGetArgs, opts?: ClientOpts)",
 		} {
@@ -189,16 +196,14 @@ func TestTSNameSnake(t *testing.T) {
 	}
 }
 
-// TestNumberPathArgumentUnchecked: a number's string form is never "", "."
+// TestNumberPathArgumentIsNoSegment: a number's string form is never "", "."
 // or "..", and holds no "/" or "\" (ECMA-262 Number::toString), so a number
-// placeholder adds no refusal and request() always answers a spec.
-func TestNumberPathArgumentUnchecked(t *testing.T) {
+// placeholder is held to its limits alone.
+func TestNumberPathArgumentIsNoSegment(t *testing.T) {
 	e := get("users.get", "/api/users/{key}")
 	e.Params, e.Response = typ[client.RequiredQuery](), typ[client.Item]()
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-	if !strings.Contains(out, "  request(args: UsersGetArgs): EndpointSpec<200, \"GET\"> {\n") {
-		t.Errorf("request() of a number placeholder may answer no spec:\n%s", out)
-	}
+	requireContains(t, "client", out, "  request(args: UsersGetArgs): EndpointSpec<200, \"GET\"> | undefined {\n", `unsendable(() => checkRange(seg0, 0, 1000, "$.key"))`)
 	if strings.Contains(out, "unsafeSegment") {
 		t.Errorf("a number placeholder is checked as a segment:\n%s", out)
 	}

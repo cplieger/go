@@ -2,6 +2,17 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A page checks what it sends
+
+The client now refuses a value that the server would refuse: a number past its limits, a text past its `Bytes`, a word that its enum does not list, or a value of another type, in the path, the query or a header. It checks the integers of a JSON body too. The call answers `invalid` and nothing is sent, as for a body that breaks a rule.
+
+1. Generate again.
+2. Where a page sent such a value and showed the server's refusal, handle `invalid` too.
+3. If you call a descriptor's `request()` yourself, handle `undefined`: each row that takes an argument can now answer it.
+4. A client imports `ENUM_VALUES` from `types.gen.ts` as a value where a row takes an enum in the path or the query.
+
+A value of the wrong type is refused also where its text would pass, such as `"5"` for a number.
+
 ## Every field name is snake_case
 
 `Generate` refuses a table with a JSON member, a query parameter or a path parameter that is not snake_case. The error lists all of them, each with its Go field and the right spelling.

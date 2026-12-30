@@ -7,8 +7,8 @@ import (
 )
 
 // sendChecks plans the checks request() runs on a body before sending it:
-// the values TS holds as text whose range or grammar httpwire's binder
-// checks, a time.Time's included. A value failing one answers invalid with
+// the integers, and the values TS holds as text whose range or grammar
+// httpwire's binder checks, a time.Time's included. A value failing one answers invalid with
 // nothing sent. TS's type system holds every other request value to its
 // shape, and the binder judges the rest.
 type sendChecks struct {
@@ -30,7 +30,7 @@ func holds(f *fieldInfo, ref func(Type) bool) bool {
 	switch {
 	case f.Kind == kindQuoted:
 		return f.Bounds.decimal != nil
-	case f.Kind == kindTime:
+	case f.Kind == kindTime || f.Kind == kindInt || f.Kind == kindUint:
 		return true
 	case f.Kind == kindStruct || f.mapRef():
 		return ref(f.Ref)
@@ -144,7 +144,7 @@ func (c *sendChecks) value(w *strings.Builder, f *fieldInfo, expr string, d int,
 	w.WriteString(ind + "  if (" + x + " !== undefined && " + x + " !== null) {\n")
 	inner := ind + "    "
 	switch {
-	case f.Kind == kindQuoted, f.Kind == kindTime:
+	case f.Kind == kindQuoted, f.Kind == kindTime, f.Kind == kindInt, f.Kind == kindUint:
 		w.WriteString(inner + f.checkedBounds().validatorCheck(x, "\"$\"", used) + ";\n")
 	case f.Kind == kindStruct || f.mapRef():
 		w.WriteString(inner + c.call(f.Ref, x) + "\n")

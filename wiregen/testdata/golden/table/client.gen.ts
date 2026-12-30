@@ -2,7 +2,7 @@
 
 import { clientRequest } from "@cplieger/reactive/fetch";
 import type { ClientFailure, ClientResult, ConditionalSpec, EndpointSpec, NotModified } from "@cplieger/reactive/fetch";
-import { checkCount } from "./validators.gen.js";
+import { asArray, reqStr, decodeArray, checkBytes, checkCount } from "./validators.gen.js";
 import { decodeArrFailure, decodeJob, decodeListsWord, decodeNote, decodeUser } from "./decoders.gen.js";
 import type { ArrFailure, Job, JobStart, ListsWord, Note, Registration, User } from "./types.gen.js";
 
@@ -48,13 +48,10 @@ function unsendable(check: () => unknown): boolean {
   }
 }
 
-function sentList<T>(v: readonly T[], required: boolean): T[] {
-  if (!globalThis.Array.isArray(v as unknown)) {
-    throw new globalThis.TypeError("$: expected array");
-  }
-  const list = globalThis.Array.from(v);
-  if ((required && list.length === 0) || list.some((e) => typeof e !== "string" && typeof e !== "number" && typeof e !== "boolean")) {
-    throw new globalThis.TypeError("$: expected list items");
+function sentList<T>(v: readonly T[] | undefined, required: boolean, check: (e: T) => unknown, path: string): T[] {
+  const list = decodeArray(globalThis.Array.from(asArray(v, path)), (e) => (check(e as T), e as T), path);
+  if (required && list.length === 0) {
+    throw new globalThis.TypeError(`${path}: expected an item`);
   }
   return list;
 }
@@ -153,6 +150,9 @@ function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): Conditiona
 function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): ConditionalSpec<200> | EndpointSpec<200, "GET"> | undefined {
   const seg0 = args.id;
   if (unsafeSegment(seg0)) {
+    return undefined;
+  }
+  if (unsendable(() => checkBytes(seg0, 0, 64, "$.id"))) {
     return undefined;
   }
   return {
@@ -311,6 +311,9 @@ export const filesGetEndpoint = {
     if (unsafeSegment(seg0)) {
       return undefined;
     }
+    if (unsendable(() => checkBytes(seg0, 0, 255, "$.name"))) {
+      return undefined;
+    }
     return {
       method: "GET",
       path: `/api/files/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
@@ -419,8 +422,8 @@ export const listsLiveEndpoint = {
     const qry0 = args.kind;
     let qryList0: readonly string[] | undefined;
     if (unsendable(() => {
-      const qryCopy0 = sentList(qry0, true);
-      checkCount(qryCopy0, 1, 64, "$");
+      const qryCopy0 = sentList(qry0, true, (e) => checkBytes(reqStr({ kind: e }, "kind"), 1, 32, "$.kind"), "$.kind");
+      checkCount(qryCopy0, 1, 64, "$.kind");
       qryList0 = qryCopy0;
     })) {
       return undefined;
@@ -471,8 +474,8 @@ export const listsNowEndpoint = {
     const qry0 = args.kind;
     let qryList0: readonly string[] | undefined;
     if (unsendable(() => {
-      const qryCopy0 = sentList(qry0, true);
-      checkCount(qryCopy0, 1, 64, "$");
+      const qryCopy0 = sentList(qry0, true, (e) => checkBytes(reqStr({ kind: e }, "kind"), 1, 32, "$.kind"), "$.kind");
+      checkCount(qryCopy0, 1, 64, "$.kind");
       qryList0 = qryCopy0;
     })) {
       return undefined;
@@ -530,6 +533,9 @@ export const notesGetEndpoint = {
   request(args: NotesGetArgs): EndpointSpec<200, "GET"> | undefined {
     const seg0 = args.id;
     if (unsafeSegment(seg0)) {
+      return undefined;
+    }
+    if (unsendable(() => checkBytes(seg0, 0, 64, "$.id"))) {
       return undefined;
     }
     return {
