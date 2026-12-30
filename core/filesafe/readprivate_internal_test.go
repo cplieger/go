@@ -35,6 +35,7 @@ func TestPrivateFileRules_owner(t *testing.T) {
 		{rules, stranger, false},
 		{newPrivateFileRules(nil), named, false},
 		{newPrivateFileRules([]PrivateFileOption{WithAnyOwner()}), stranger, true},
+		{newPrivateFileRules([]PrivateFileOption{WithAnyOwner(), WithOwners(named)}), stranger, false},
 		{nil, me, true},
 		{nil, 0, me == 0},
 		{nil, named, false},

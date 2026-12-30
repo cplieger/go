@@ -41,7 +41,7 @@ Each error ends with its fix, naming the variables the operator changes and only
 | Unclean path | `ErrSecretFilePathRejected` | `secret KEY from KEY_FILE: secret file path rejected (must be clean and contain no ".." path component); set KEY_FILE to a clean path` |
 | Open, stat, read or close refused, or not a regular file | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: open: permission denied; point KEY_FILE at a readable regular file` |
 | A FIFO, a directory or a device | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: not a regular file; point KEY_FILE at a readable regular file` |
-| A link that leads nowhere | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: a link to "/etc/letsencrypt/archive/home/key1.pem", and nothing is there; mount the folder that it leads to as well` |
+| A link that leads nowhere | `ErrSecretFileUnreadable` | `secret KEY from KEY_FILE: secret file could not be read: it is a link, and "/etc/letsencrypt/archive" on its way is not there; mount that too` |
 | Not private, under `OwnerOnlyFile()` | `ErrSecretFileNotPrivate` | `secret KEY from KEY_FILE: secret file is not private (file reachable by group bits, other bits); make the file owned by the app's user and reachable by no one else` |
 | Over the cap | `ErrSecretFileTooLarge` | `secret KEY from KEY_FILE: secret file exceeds the 1048576 byte limit; point KEY_FILE at the secret's own file` |
 | Grew past the cap | `ErrSecretFileGrew` | `secret KEY from KEY_FILE: secret file grew past the 1048576 byte limit during read; point KEY_FILE at a file nothing is writing to` |

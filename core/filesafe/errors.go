@@ -587,8 +587,8 @@ func (e *BrokenLinkError) Unwrap() error { return e.cause.unwrap() }
 // Name returns the path of the link as the caller supplied it, cleaned.
 func (e *BrokenLinkError) Name() string { return unboxName(e.name) }
 
-// Target returns the full path where the last link leads and nothing is, for a sentence
-// such as "mount the folder that it leads to as well".
+// Target returns the first part of the way that is not there, as a full path: the file
+// itself, or a folder above it, for a sentence such as "mount it as well".
 func (e *BrokenLinkError) Target() string { return unboxName(e.target) }
 
 func (e *BrokenLinkError) failedName() string { return e.Name() }

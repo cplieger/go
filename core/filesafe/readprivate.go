@@ -20,12 +20,12 @@ type privateFileRules struct {
 // WithOwners accepts a file that one of uids owns, beside root and the effective uid,
 // such as the uid of the program that writes the file for you.
 func WithOwners(uids ...int) PrivateFileOption {
-	return func(r *privateFileRules) { r.owners = uids }
+	return func(r *privateFileRules) { r.owners, r.any = uids, false }
 }
 
-// WithAnyOwner accepts a file whoever owns it. It is for one that is worth nothing alone
-// and is checked by its content, such as a certificate with its key: whoever owns the
-// file can change it.
+// WithAnyOwner accepts a file whoever owns it, such as a certificate that the user of
+// another program renews. Whoever owns the file can change it, so the person who names it
+// has to trust them.
 func WithAnyOwner() PrivateFileOption {
 	return func(r *privateFileRules) { r.any = true }
 }

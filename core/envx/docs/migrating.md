@@ -4,10 +4,10 @@ This page lists, newest first, each change of envx that asks you to make an edit
 
 ## A secret file may be a link
 
-With the default opener, envx follows a link at `KEY_FILE` and checks the file it leads to. It refused every link before. A link that leads nowhere is still `ErrSecretFileUnreadable`, and the message names where it leads.
+With the default opener, envx follows a link at `KEY_FILE` and checks the file it leads to. It refused such a link before. A link that leads nowhere is still `ErrSecretFileUnreadable`, and the message names what is missing on its way.
 
 1. On Kubernetes, `KEY_FILE` can name the mounted key itself. You can remove a `subPath` mount or an init container that only made a copy.
-2. In a test that expects a refused link, expect the secret.
+2. In a test that expects a refused link to a good file, expect the secret.
 
 ## A secret file only a group can reach logs nothing
 

@@ -201,7 +201,7 @@ func reasonsIn(err error) []error {
 // KEY_FILE unset it is KEY as set; an unset KEY is a *MissingError, the only
 // absence. A blank KEY_FILE is ErrBlankSecretFilePath, a blank value
 // ErrBlankSecret. Errors return the zero Secret, end with their fix and name
-// no path or content.
+// no path or content, but for the place where a broken link ends.
 func Secret(key Key, opts ...SecretOption) (masked.Secret, error) {
 	return Source{}.Secret(key, opts...)
 }
@@ -231,8 +231,8 @@ func (s Source) openSecretFile(r secretRead, path string) (f fs.File, err error)
 	case broken:
 		// The setting named a link that exists, so it holds a path and no secret.
 		return nil, r.fail(ErrSecretFileUnreadable,
-			"secret file could not be read: a link to "+strconv.Quote(link.Target())+", and nothing is there",
-			"mount the folder that it leads to as well", reasonsIn(err)...)
+			"secret file could not be read: it is a link, and "+strconv.Quote(link.Target())+" on its way is not there",
+			"mount that too", reasonsIn(err)...)
 	case errors.Is(err, filesafe.ErrNotRegular):
 		return nil, r.notRegular()
 	case err != nil:

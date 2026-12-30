@@ -45,13 +45,16 @@ func TestOpenRegular_links(t *testing.T) {
 		target  string // where a broken link leads, "" when the file opens
 	}{
 		"certbot, the whole folder": {[][2]string{certbot, {"archive/home/privkey7.pem", "the key"}}, certbot[0], ""},
-		"certbot, only live":        {[][2]string{certbot}, certbot[0], "archive/home/privkey7.pem"},
+		"certbot, only live":        {[][2]string{certbot}, certbot[0], "archive"},
+		"certbot, an old key":       {[][2]string{certbot, {"archive/home/privkey8.pem", "x"}}, certbot[0], "archive/home/privkey7.pem"},
 		"certbot, live is a link itself": {
-			[][2]string{{"a/b/home/privkey.pem", "-> ../../archive/home/privkey7.pem"}, {"live", "-> a/b"}}, "live/home/privkey.pem", "a/archive/home/privkey7.pem",
+			[][2]string{{"a/b/home/privkey.pem", "-> ../../archive/home/privkey7.pem"}, {"live", "-> a/b"}}, "live/home/privkey.pem", "a/archive",
 		},
 		"Kubernetes":                     {append(kube, [2]string{"..2026_12_30/key", "the key"}), "key", ""},
 		"Kubernetes, the key is gone":    {append(kube, [2]string{"..2026_12_30/other", "x"}), "key", "..2026_12_30/key"},
-		"Kubernetes, the folder is gone": {kube, "key", "..data/key"},
+		"Kubernetes, the folder is gone": {kube, "key", "..2026_12_30"},
+		"Kubernetes, by the inner link":  {kube, "..data/key", "..2026_12_30"},
+		".. behind a link":               {[][2]string{{"key", "-> jump/../missing"}, {"jump", "-> a/b"}, {"a/b/x", "x"}}, "key", "a/missing"},
 		"a plain file":                   {[][2]string{{"key", "the key"}}, "key", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -89,7 +92,8 @@ func TestOpenRegular_links(t *testing.T) {
 func TestOpenRegular_refusals(t *testing.T) {
 	t.Parallel()
 	dir := tree(t, [2]string{"loop", "-> loop"}, [2]string{"folder/x", "x"}, [2]string{"to-folder", "-> folder"})
-	for name, want := range map[string]error{"loop": nil, "folder": filesafe.ErrNotRegular, "to-folder": filesafe.ErrNotRegular, "nothing": fs.ErrNotExist} {
+
+	for name, want := range map[string]error{"loop": nil, "folder": filesafe.ErrNotRegular, "to-folder": filesafe.ErrNotRegular, "nothing": fs.ErrNotExist, "to-folder/nothing": fs.ErrNotExist, "folder/no/thing": fs.ErrNotExist} {
 		_, _, err := filesafe.OpenRegular(filepath.Join(dir, name))
 		if err == nil || want != nil && !errors.Is(err, want) {
 			t.Errorf("OpenRegular(%s) = %v, want %v", name, err, want)

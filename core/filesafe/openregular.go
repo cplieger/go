@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -63,41 +64,23 @@ func OpenRegular(path string) (*os.File, os.FileInfo, error) {
 	return f, fi, nil
 }
 
-// maxLinks is how many links the kernel follows in one path.
-const maxLinks = 40
-
-// brokenLink is err, or a *BrokenLinkError when err says that nothing is there and path is
-// a link.
+// brokenLink is err, or a *BrokenLinkError when err says that nothing is there and a link
+// leads to what is missing. It looks after the open, so a file that has come meanwhile
+// leaves err as it is.
 func brokenLink(path string, err error) error {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	at := inRealFolder(path)
-	target := at
-	for range maxLinks {
-		to, linkErr := os.Readlink(target)
-		if linkErr != nil {
-			break
-		}
-		if !filepath.IsAbs(to) {
-			to = filepath.Join(filepath.Dir(target), to)
-		}
-		target = inRealFolder(to)
-	}
-	if target == at {
+	_, walk := filepath.EvalSymlinks(path)
+	missing, ok := errors.AsType[*fs.PathError](walk)
+	if !ok || !errors.Is(walk, fs.ErrNotExist) || strings.HasPrefix(path+"/", missing.Path+"/") {
 		return err
 	}
-	return &BrokenLinkError{name: new(path), target: new(target), cause: holdCause(ReduceOSError(err))}
-}
-
-// inRealFolder is path with the links of its folder resolved, so that a ".." of a link
-// counts from where the folder is. A folder that is not there stays as it is written.
-func inRealFolder(path string) string {
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return path
+	// A plain name that is missing in a folder behind a link is no broken link.
+	if dir, dirErr := filepath.EvalSymlinks(filepath.Dir(path)); dirErr == nil && filepath.Join(dir, filepath.Base(path)) == missing.Path {
+		return err
 	}
-	return filepath.Join(dir, filepath.Base(path))
+	return &BrokenLinkError{name: new(path), target: new(missing.Path), cause: holdCause(ReduceOSError(err))}
 }
 
 // OpenRegularNoFollow opens the absolute path read-only and returns the open
