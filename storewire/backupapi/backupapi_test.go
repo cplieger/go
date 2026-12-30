@@ -342,7 +342,7 @@ func (a *app) state(t *testing.T) backupapi.State {
 // ended waits until an attempt is over.
 func (a *app) ended(t *testing.T, name backupapi.Name) backupapi.Attempt {
 	t.Helper()
-	for range 2000 {
+	for until := time.Now().Add(2 * time.Minute); time.Now().Before(until); { // a busy machine is slow
 		if v := as[backupapi.Attempt](t, http.StatusOK, a.call(t, http.MethodGet, "backups/attempts/"+string(name), "")); v.Ended != nil {
 			return v
 		}
