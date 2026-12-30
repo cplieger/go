@@ -37,16 +37,23 @@ type file struct {
 
 const form = 1
 
+// Source has the settings: the app's own file, a [sqlitestore.DB], or that file in a backup,
+// a [sqlitestore.InBackup].
+type Source interface {
+	Read(ctx context.Context, do func(ctx context.Context, tx *sqlitestore.Tx) error) error
+	LeavesOut(table string) (rows bool, columns []string)
+}
+
 // Export writes the sections, and the tables of the app that belong to its
 // settings, such as its connections, as one JSON text. No secret is in it, only which
 // ones there were: the columns a backup leaves out are missing here too.
-func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...string) ([]byte, error) {
+func (s *Settings) Export(ctx context.Context, from Source, tables ...string) ([]byte, error) {
 	f := file{Form: form, App: s.app, Sections: map[string]json.RawMessage{}, Secrets: map[string][]string{}, Tables: map[string][]map[string]any{}}
 	sections, err := s.moving()
 	if err != nil {
 		return nil, err
 	}
-	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	err = from.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if err := f.stand(ctx, tx); err != nil {
 			return err
 		}
@@ -56,7 +63,7 @@ func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...str
 		for _, t := range tables {
 			// The name exactly as it was declared: what stays out is known by it.
 			_, there, err := sqlitestore.One(ctx, tx, text1, "select name from sqlite_schema where type = 'table' and name = ?", t)
-			rows, secret := db.LeavesOut(t)
+			rows, secret := from.LeavesOut(t)
 			if err != nil || !there || rows || strings.HasPrefix(t, partName+"_") {
 				return errors.Join(fmt.Errorf("settings: the table %q does not go out with the settings", t), err)
 			}

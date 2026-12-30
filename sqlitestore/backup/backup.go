@@ -106,6 +106,7 @@ type Backups struct {
 	failed time.Time
 	keep   map[string]Keep
 	on     map[string]time.Time // when the nightly ones of a file were switched on again
+	checks map[string]time.Time // when a night has last read each live file
 	roomed time.Time            // when a night has last looked for room to give back, or the start of the app
 
 	from bool // the folder is c.Dir, whatever a person has chosen
@@ -149,7 +150,7 @@ func New(c Config) (*Backups, error) {
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, roomed: born, stay: map[string]bool{}}
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, checks: map[string]time.Time{}, roomed: born, stay: map[string]bool{}}
 }
 
 // SetKeep says from now on how many stay, in place of [Config.Keep]. The app calls it at
@@ -278,7 +279,8 @@ type record struct {
 // [ErrRunning] beside one. When the context ends, no half file stays, and it returns within
 // seconds: what a share that has gone silent still holds is left behind, and the next run
 // removes it. An error of one file does not keep the others from being saved. A nightly run
-// gives the room of deleted rows back at its end, also when it had no backup to make.
+// gives the room of deleted rows back at its end and checks the live files with
+// [sqlitestore.DB.Check], also when it had no backup to make.
 func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backup, all error) {
 	if len(b.keeps(why)) == 0 && why != Nightly {
 		return nil, ErrNotKept
@@ -361,8 +363,8 @@ func (b *Backups) toMake(ctx context.Context, most map[string]int, why Reason) (
 // saves wait for it to be written anew.
 const worth = 64 << 20
 
-// giveRoom gives the room of deleted rows back to the disk. It comes after the night's
-// backup and is no part of it.
+// giveRoom gives the room of deleted rows back to the disk and checks each file. It comes
+// after the night's backup and is no part of it.
 func (b *Backups) giveRoom(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
@@ -389,7 +391,32 @@ func (b *Backups) giveRoom(ctx context.Context) {
 		if err != nil {
 			b.c.log().Warn("backup.room_not_given_back", "file", f.Name, "error", err)
 		}
+		b.check(ctx, db, f.Name)
 	}
+}
+
+// check reads a live file once a night. A backup of a damaged one fails, but that can have
+// other causes, and what a backup leaves out it does not check.
+func (b *Backups) check(ctx context.Context, db *sqlitestore.DB, file string) {
+	b.mu.Lock()
+	var night time.Time
+	if b.plan != nil {
+		night, _ = b.plan(time.Now())
+	}
+	had := !b.checks[file].Before(night) && !night.IsZero() // the run comes again each hour when a backup has failed
+	b.mu.Unlock()
+	if had {
+		return
+	}
+	if _, err := db.Check(ctx); err != nil && !errors.Is(err, sqlitestore.ErrDamaged) { // the store has logged that one
+		if ctx.Err() == nil && !errors.Is(err, sqlitestore.ErrClosed) {
+			b.c.log().Warn("backup.live_file_not_checked", "file", file, "error", err)
+		}
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.checks[file] = time.Now()
 }
 
 func (b *Backups) take(ctx context.Context, why Reason) error {

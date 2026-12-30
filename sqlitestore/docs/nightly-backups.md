@@ -38,7 +38,8 @@ A night that was missed is due at once after the next start. After a failure the
 - It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that. So after a restore on an empty server the older backups stay until a person removes them.
 - It reads what it has written back and compares it. A backup that does not come back as it was written, or that cannot be read, counts as a failure and removes no other one.
 - When nothing has changed since the night before, the new backup takes the place of that one. So the ones you keep reach further back. `Backup.Since` says since when nothing has changed.
-- After a nightly run it gives the room of deleted rows back to the disk, when at least half of a file is free and that is 64 MB or more. It writes the file anew for that with `DB.Rewrite`, and saves wait for 2 or 3 seconds for each 100 MB that stay.
+- After a nightly run it reads each file of your app and checks it with `DB.Check`, also when the nightly backups are off. If something is wrong, `DB.State` has the condition `store_damaged` until a later check finds nothing, also after a restart. Tell a person to bring back a backup. No good backup is lost meanwhile, because a damaged file makes no new one.
+- Before that it gives the room of deleted rows back to the disk, when at least half of a file is free and that is 64 MB or more. It writes the file anew for that with `DB.Rewrite`, and saves wait for 2 or 3 seconds for each 100 MB that stay.
 - It makes no backup when the room is short, and says how much is missing. The disk of the live folder needs room for up to two more copies of the largest file.
 
 ## The list and a restore
@@ -101,6 +102,18 @@ A restore replaces everything since the backup. Let only an admin start it, say 
 `Source` says from which backup a file was restored and when, also when that was done by the command on the server. Use it to tell the person once what they see now.
 
 Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
+
+## The settings of a backup alone
+
+A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:
+
+```go
+text, err := backups.Settings(ctx, name, settings, "connections") // as for Export
+```
+
+`name` is the backup of the file that has your settings. `Settings` copies that file to the disk of your app, takes the copy through the steps it lacks, and removes it again. With some gigabytes that takes minutes, and no backup is made meanwhile. What cannot be brought back is refused with the same errors as a restore. A backup has no secrets, so `Import` says which ones a person has to give again.
+
+To read something else out of a backup, use `Set.InBackup`.
 
 ## Another folder
 

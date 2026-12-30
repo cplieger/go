@@ -109,6 +109,39 @@ One known limit comes with the create: it gives back no handle, so the start ope
 
 `Certs.RootFinalWindow()` reports whether the root is inside its last 90 days, and the store logs one Warn when it enters them. `Certs.Facts()` gives the facts the app's conditions read.
 
+### A certificate from outside
+
+Another program can hand your app a certificate that browsers trust: certbot, acme.sh, lego or Kubernetes. `CertConfig.Files` names the two files by their full paths, the certificate with those that certify it (certbot's `fullchain.pem`, not `cert.pem`) and its key. An empty `CertFiles` changes nothing.
+
+- A browser that asks for a name in it gets it. For the bare address of the machine, for `localhost`, the fixed name and any other name, once it has run out, and for a client that cannot use its kind of key, the app serves its own certificate as before. So the bare address of the machine works whatever happens to a renewal.
+- The store reads both files every minute. A renewed pair is served from the next connection on, without a restart, and it does not matter whether a file or only a link has changed.
+- A pair is taken when the key belongs to the certificate, the certificate is valid now and it names a host. Otherwise the last good one stays. certbot changes its two links one after the other, so a fault counts when a second look finds it.
+- A pair that cannot be used never stops the start. `CertFacts.FilesError` says why, from the start on. A share that hangs holds the start up for ten seconds at most.
+- A fault that is told, and the end of the last good certificate, are two conditions of their own: `tls_files_failing` and `tls_files_expiring`. The second begins with the last fifth of the certificate's life, 18 days of 90 and at most 30, and stays until a new one comes.
+- The key is RSA or ECDSA. Browsers take no Ed25519, and get the app's own certificate then.
+- The files may belong to anybody. One Warn tells when everybody on the machine can read the key.
+
+`Certs.UseFiles(ctx, files, persist)` changes the pair while the app runs, for two fields on a settings page. It reads and judges the pair, calls `persist`, and serves the pair once `persist` returns nil. A pair that cannot be used is a `*CertFilesError`. Its `File` names the field, `certificate` or `key`, and its `Reason` is the code to show there:
+
+| `Reason` | What to tell the person |
+| --- | --- |
+| `half` | Only one of the two files is set |
+| `bad_path` | It has to be a full path |
+| `missing` | Nothing is there |
+| `link_broken` | It is a link, and `Target` is missing on its way. Often only a part of the folder is mounted: certbot's `live` needs `archive` beside it |
+| `unreadable` | The app may not read it, it is no file or larger than 1 MiB, or its share did not answer within ten seconds |
+| `malformed` | There is no certificate, or no key, in it, or the key has a password |
+| `mismatch` | The key belongs to another certificate, or the file does not begin with the app's own but with one that certifies it |
+| `expired`, `not_yet_valid` | The certificate has run out, or its time has not begun |
+| `no_host_name` | The certificate names no host |
+
+Let only an owner who has just signed in reach `UseFiles`, and no API key. The reasons tell which files the machine has, and the pair decides what every browser trusts.
+
+Two things change for a name that the certificate from outside has, so tell them to your operator:
+
+- **A browser remembers that the name is safe.** The gates send `Strict-Transport-Security`, which counts only on a connection without a warning, so it begins to count with this certificate. When the certificate has run out or is taken away, such a browser gets the app's own under that name and offers no way past its warning. Open the app by the address of its machine then.
+- **A program that trusts the bundle alone no longer gets a certificate from it under that name.** Let it ask for the fixed name or for `localhost`, as a proxy on another machine does.
+
 ### Root rotation
 
 Nothing replaces the root on its own. Two host-only verbs, run against the serving process and never reachable from a product or ops route, rotate it:
@@ -215,6 +248,8 @@ Before a page saves trusted proxies, ask `Check(r, entries)` with the request th
 | `tls_reissue_failed` | `ReissueFailedSince` |
 | `tls_leaf_file_unwritten` | `LeafFileUnwrittenSince` |
 | `tls_candidate_root_invalid` | `CandidateInvalidSince` |
+| `tls_files_failing` | `FilesFailedSince`, with the `file` and `reason` facts from `FilesError` |
+| `tls_files_expiring` | `FilesExpiringSince`, with the `not_after_at` fact from `FilesNotAfter` |
 | `trusted_proxies_refused` | `Positions` and `RefusedSince`, one condition per position, its id the position in decimal |
 | `trusted_proxies_unverifiable` | `RoutesUnreadable` and `UnreadableSince` |
 | `host_list_refused` | the refused positions and `Since`, ids `public_url.<n>` and `alias.<n>` |

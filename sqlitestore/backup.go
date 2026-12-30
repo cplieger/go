@@ -420,7 +420,9 @@ func check(ctx context.Context, c *conn) ([]string, error) {
 
 // Check reads the whole file and returns what is wrong with it: damage SQLite
 // finds, and links to rows that are not there. No problem is an empty list. It
-// takes as long as reading the file does, and saves go on beside it.
+// takes as long as reading the file does, and saves go on beside it. It waits for a backup
+// under way, and lets none begin. [State.DamagedSince]
+// has the outcome until the next one.
 func (d *DB) Check(ctx context.Context) (problems []string, err error) {
 	if e := d.enter(); e != nil {
 		return nil, e
@@ -428,10 +430,21 @@ func (d *DB) Check(ctx context.Context) (problems []string, err error) {
 	defer d.leave()
 	ctx, ended := d.long(ctx)
 	defer ended(&err)
+	done, err := d.noBackup(ctx) // nor a rewrite, whose log could not get shorter
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	err = with(ctx, d.path, reading, func(c *conn) (err error) {
 		problems, err = check(ctx, c)
 		return err
 	})
+	switch {
+	case err == nil:
+		d.found(problems)
+	case errors.Is(err, ErrDamaged):
+		d.found([]string{err.Error()})
+	}
 	return problems, err
 }
 
@@ -569,7 +582,7 @@ func (x *incoming) look(today string) error {
 func (s *Set) bringIn(ctx context.Context, x *incoming, today string) error {
 	p := s.path(x.file.Name)
 	return inOrder(
-		func() error { return remove(p, walOf(p), shmOf(p)) },
+		func() error { return remove(p, walOf(p), shmOf(p), noteOf(p)) },
 		func() error { return putFromShare(ctx, x.backup, p) },
 		func() error { return emptyLog(walOf(p)) },
 		func() error { return syncPath(s.c.Dir) },
@@ -600,7 +613,7 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			return err
 		}
 		return inOrder(
-			func() error { return s.asMade(ctx, c, f, h) },
+			func() error { return s.asMade(ctx, c, f, h, s.in(scratchName)) },
 			func() error { return sound(ctx, c) },
 			func() error { return raise(ctx, c, before) }, // a step can add rows
 			func() error { return keepAbout(ctx, c) },

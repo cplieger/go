@@ -65,6 +65,9 @@ func attemptAPI(t *testing.T, got *[]string, prefix string, more ...httpwire.Opt
 	return httpwire.New(described(tb), []httpwire.Binding{
 		httpwire.Bind("things.save", func(ctx context.Context, _ httpwire.Call[thingParams, thingQuery, thingBody, noH]) (httpwire.None, error) {
 			*got = append(*got, httpwire.Attempt(ctx))
+			if after := httpwire.Attempt(httpwire.Detached(ctx)); after != "" {
+				t.Errorf("work after the answer has the mark %q", after)
+			}
 			return httpwire.None{}, nil
 		}),
 	}, opts...)
