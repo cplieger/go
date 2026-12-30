@@ -18,7 +18,7 @@ A level whose mode or open is refused is removed again through the same parent h
 
 The package-level path check does not confine anything. `filepath.Clean` normalizes any `..` in an absolute path rather than rejecting it, so `ErrUnsafePath` only guards against a non-absolute or NUL-holding path.
 
-To confine writes to a tree, use `WriteFileInRoot` or `WriteReaderInRoot`. To confine reads, use `ReadBoundedInRoot`. You can also open the file through an `*os.Root` and pass that handle to `ReadBoundedFile`, which applies the same size and context limits.
+To confine writes to a tree, use `WriteFileInRoot` or `WriteReaderInRoot`. To confine reads, use `ReadBoundedInRoot`. You can also open the file through an `*os.Root` and pass that handle to `ReadBoundedFile`, which applies the same size and context limits but does not refuse a file that is not regular.
 
 ## Symlinks and special files on write
 

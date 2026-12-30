@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff core/<your version>..core/<new version> -- core/filesafe/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## ReadBoundedFile takes any fs.File
+
+`ReadBoundedFile` takes an `fs.File`, so a file of an `fs.FS` can be read under a limit too. A call that passes an `*os.File` stays as it is. `FileTooLargeError` has a new field, `Grew`, which is true when the file was within the limit at first and grew past it during the read.
+
+1. If you keep `ReadBoundedFile` in a variable or a field, change the type of its second parameter from `*os.File` to `fs.File`.
+2. If you write a `FileTooLargeError` without field names, add the third value.
+3. If you tell the two cases apart by the text of the error, read `Grew` instead. The text stays the same.
+
 ## Private and data folders are opened, not only checked
 
 `EnsurePrivateDir`, `EnsureDataDir` and their `*InRoot` forms judged a folder and closed it again, so another folder could take the name before you opened it. They are gone, and so are the names deprecated earlier. `OpenPrivateDir`, `OpenDataDir` and their `*InRoot` forms make or find the folder, judge it and hand that same folder back open ([A folder handed back open](file-modes.md#a-folder-handed-back-open)).

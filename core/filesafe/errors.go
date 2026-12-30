@@ -329,7 +329,8 @@ func unboxName(p *string) string {
 func FailedName(err error) (string, bool) {
 	var named namedError
 	if errors.As(err, &named) {
-		return named.failedName(), true
+		name := named.failedName()
+		return name, name != ""
 	}
 	return "", false
 }
@@ -667,11 +668,19 @@ type FileTooLargeError struct {
 	Size int64
 	// Limit is the cap: ReadBounded's maxBytes or WithMaxBytes.
 	Limit int64
+	// Grew says that a read found more bytes than the size the file had right
+	// before it, which was within Limit: somebody was still writing, so a later
+	// read can find a whole file, even one within Limit.
+	Grew bool
 }
 
 // Error renders the verdict and both sizes.
 func (e *FileTooLargeError) Error() string {
-	return fmt.Sprintf("%s: %d bytes (max %d)", ErrFileTooLarge.Error(), e.Size, e.Limit)
+	msg := fmt.Sprintf("%s: %d bytes (max %d)", ErrFileTooLarge.Error(), e.Size, e.Limit)
+	if e.Grew {
+		msg += "; the file grew during the read"
+	}
+	return msg
 }
 
 // Unwrap returns ErrFileTooLarge, so errors.Is matches the verdict.

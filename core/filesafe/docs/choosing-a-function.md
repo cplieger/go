@@ -13,7 +13,7 @@ This page maps each job to the filesafe call that does it and lists every option
 | Move a file or a folder to a name that must be free | `RenameNoReplace`, or `RenameNoReplaceInRoot` inside a tree |
 | Put a file you cannot read out of the way and keep it | `MoveAside`, or `MoveAsideInRoot` inside a tree |
 | Read a whole file under a size cap | `ReadBounded`, or `ReadBoundedInRoot` inside a tree |
-| Read a file you opened yourself, under a size cap | `ReadBoundedFile` |
+| Read a file you opened yourself, an `*os.File` or one of any `fs.FS`, under a size cap | `ReadBoundedFile` |
 | Read a key or credential file a setting names | `ReadPrivate`, or `ReadPrivateInRoot` inside a tree ([Key material and data](file-modes.md#key-material-and-data)) |
 | Read a private file the program wrote itself | `ReadPrivateNoFollow`, or `ReadPrivateInRootNoFollow` inside a tree |
 | Open a regular file and keep its descriptor and `FileInfo` | `OpenRegularInRoot`, `OpenRegularInRootNoFollow` to refuse a symlink, `OpenRegularNoFollow` for a full path |
