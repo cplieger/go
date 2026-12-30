@@ -484,7 +484,7 @@ func (JSONText) Bytes() (lo, hi int) { return 1, 64 }
 
 // QueryJSONText is a Query type holding a JSONText.
 type QueryJSONText struct {
-	Q JSONText `json:"q,omitempty"`
+	Text JSONText `json:"text,omitempty"`
 }
 
 // FromEnv is a string enum whose Values reads the environment: it lists the

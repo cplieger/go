@@ -2,6 +2,10 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## A document says which fields a list searches
+
+This release goes with httpwire's [one form for searched, sorted and counted lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/binder.md#a-list-that-is-searched-sorted-and-counted). An operation with `Searches` has `x-searches`, and the document explains the form in the concept "Searching, sorting and counting a list". Register the type of your `sort` with `wiregen.StringEnum`. `apiversion` counts a field that a search no longer looks into as a change of the first number.
+
 ## A client no longer speaks of a change feed
 
 This release goes with httpwire's [live lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md), whose [own steps](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md) come first.

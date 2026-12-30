@@ -746,7 +746,7 @@ func TestDocumentConcepts(t *testing.T) {
 		{"the fixture table", derivedTable(t), nil},
 		{"one plain row", derive(t, rowsTable(t, get("items.get", "/items"))), []string{"envelope", "wire-version", "request-id", "transport", "client-answers"}},
 		{"a row of each feature", every, []string{
-			"envelope", "wire-version", "request-id", "accounts", "bodies", "paging", "idempotency",
+			"envelope", "wire-version", "request-id", "accounts", "bodies", "paging", "searching", "idempotency",
 			"if-match", "resend", "conditional", "streams", "transport", "client-answers",
 		}},
 	} {

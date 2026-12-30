@@ -44,9 +44,21 @@ type Labels []Label
 // Count bounds the labels one list names.
 func (Labels) Count() (lo, hi int) { return 1, 8 }
 
-// NotesQuery is the note list's query: a page and a label filter.
+// NoteSort is an order of the note list.
+type NoteSort string
+
+// Values are the orders, the newest note first without one.
+func (NoteSort) Values() []string { return httpwire.Orders("-added", "text", httpwire.BestMatch) }
+
+// Bytes bounds an order.
+func (NoteSort) Bytes() (lo, hi int) { return 1, 16 }
+
+// NotesQuery is the note list's query: a page, a label filter, a search and an
+// order.
 type NotesQuery struct {
-	Labels Labels `json:"label,omitempty"`
+	Labels Labels          `json:"label,omitempty"`
+	Q      httpwire.Search `json:"q,omitempty"`
+	Sort   NoteSort        `json:"sort,omitempty"`
 	httpwire.Page
 }
 
@@ -72,6 +84,18 @@ func (SortColumn) Range() (lo, hi int64) { return 0, 7 }
 type SpelledQuery struct {
 	SortBy     SortColumn `json:"sort-by,omitempty"`
 	IncludeOld bool       `json:"include-old,omitempty"`
+}
+
+// CountedNotes is a note list with the numbers behind its filters.
+type CountedNotes struct {
+	httpwire.List[Note]
+	httpwire.Counted
+}
+
+// CountedQuery asks for them.
+type CountedQuery struct {
+	httpwire.Page
+	httpwire.AskCounts
 }
 
 // Note is a note as a read answers it, with the tag a save names.
