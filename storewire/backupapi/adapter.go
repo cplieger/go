@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -49,9 +51,9 @@ type Config struct {
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
 	Counts map[string]Table
-	// Dir is the app's own folder for backups, as in the [backup.Config], and Place the
-	// one below which a person chooses another, "/backups". Without Place there is only
-	// Dir.
+	// Dir is the app's own folder for backups, as in the [backup.Config]. Leave it out for
+	// "backups" beside the live folder of the store. Place is the one below which a person
+	// chooses another, "/backups". Without Place there is only Dir.
 	Dir, Place   string
 	SettingsFile string
 	// Changes is the name of the list that a page shows, for the live lists. It is
@@ -110,6 +112,7 @@ type Calls struct {
 	acting   sync.Mutex // see alone
 	hour     atomic.Int64
 	hung     atomic.Int32 // looks at the folder that nobody has answered
+	looking  atomic.Int32 // the same for Found
 }
 
 const (
@@ -124,6 +127,9 @@ func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
 	if err := c.check(); err != nil {
 		return nil, err
 	}
+	if c.Dir == "" {
+		c.Dir = filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups")
+	}
 	for word, t := range c.Counts {
 		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == t.File }) || t.Table == "" {
 			return nil, fmt.Errorf("backupapi: Counts of %q names no file of the store or no table", word)
@@ -134,8 +140,8 @@ func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
 
 func (c *Config) check() error {
 	switch r := c.Restore; {
-	case c.Backups == nil || c.Open == nil || c.Section == nil || c.SettingsFile == "" || c.Dir == "" || c.Who == nil || c.Restart == nil:
-		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Dir, Who and Restart")
+	case c.Backups == nil || c.Open == nil || c.Section == nil || c.SettingsFile == "" || c.Who == nil || c.Restart == nil:
+		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Who and Restart")
 	case r.Class != httpwire.Session || !r.PersonOnly || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
 		return errors.New("backupapi: Restore replaces all data, so it is a Session with PersonOnly, RecentFullSignIn and a Scope")
 	case c.Setup.Class != 0 && (c.Setup.Class != httpwire.Key || slices.ContainsFunc(c.Setup.Schemes, func(s string) bool {
@@ -166,12 +172,59 @@ func (c *Calls) Changed() {
 	}
 }
 
-// Found reports whether there is a backup of another store to begin with, or the folder
-// does not answer. An app that asks for no code at home while it is empty asks for one
-// then. The backups of the store that is open do not count: a new app makes one at once.
+// Found reports whether there is a backup of another store to begin with: in the folder
+// for the backups, in the app's own one, or in one that is mounted at the place and not
+// chosen yet. An earlier state that a restore or a reset has left counts as one, and so
+// does what cannot be read or does not answer, since nobody can tell. An app that asks for
+// no code at home while it is empty asks for one then. The backups of the store that is
+// open do not count, since a new app makes one at once.
 func (c *Calls) Found(ctx context.Context) bool {
-	all, _, err := c.parts(ctx)
-	return err != nil || slices.ContainsFunc(all, func(p *part) bool { return slices.Contains(p.Asks, otherStore) })
+	is, err := soon(&c.looking, lookTime, func() (bool, error) { return c.found(ctx), nil })
+	return is || err != nil
+}
+
+func (c *Calls) found(ctx context.Context) bool {
+	ours := c.identities()
+	other := func(f backup.Folder) bool {
+		return slices.ContainsFunc(f.Backups, func(b backup.Backup) bool {
+			return b.Store == "" || b.Store != ours[b.File] // one that cannot be read has no Store
+		})
+	}
+	if f, err := c.c.Backups.List(ctx); err != nil || other(f) {
+		return true
+	}
+	if _, err := os.Stat(c.c.Dir); !errors.Is(err, os.ErrNotExist) {
+		if f, err := c.c.Backups.From(c.c.Dir).List(ctx); err != nil || other(f) {
+			return true
+		}
+	}
+	past, err := sqlitestore.Earlier(ctx, c.c.Store)
+	if err != nil || slices.ContainsFunc(past, func(p sqlitestore.Past) bool { return p.By != "update" }) {
+		return true
+	}
+	return c.c.Place != "" && c.foundAt(ctx, other)
+}
+
+// foundAt is found for the place and the folders in it.
+func (c *Calls) foundAt(ctx context.Context, other func(backup.Folder) bool) bool {
+	names, err := c.places()
+	if err != nil {
+		return true
+	}
+	for _, n := range names {
+		dir := filepath.Join(c.c.Place, n)
+		if st, err := os.Stat(dir); err == nil && !st.IsDir() {
+			continue
+		}
+		f, err := c.c.Backups.From(dir).List(ctx)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+			continue // a share of others can have folders that are closed to the app, or gone by now
+		}
+		if err != nil || other(f) {
+			return true
+		}
+	}
+	return false
 }
 
 // Adapter answers the calls, for the Adapters of a table.
@@ -468,7 +521,7 @@ func troubleOf(err error) Trouble {
 		return TroubleRunning
 	case errors.Is(err, backup.ErrNotKept):
 		return TroubleNotKept
-	case errors.Is(err, backup.ErrFolderGone):
+	case errors.Is(err, backup.ErrFolderGone), errors.Is(err, sqlitestore.ErrSilent):
 		return TroubleFolderGone
 	case errors.Is(err, sqlitestore.ErrNoRoom), errors.Is(err, sqlitestore.ErrFull):
 		return TroubleNoRoom

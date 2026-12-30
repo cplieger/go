@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 // partial begins the name of a backup that is not finished. A backup tool leaves
@@ -36,9 +38,6 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	if !filepath.IsAbs(to) {
 		return errors.New("sqlitestore: a backup needs an absolute path")
 	}
-	if here, e := exists(to); e != nil || here {
-		return errors.Join(e, ErrExists)
-	}
 	if e := d.enter(); e != nil {
 		return e
 	}
@@ -59,13 +58,16 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	all, wanted := filepath.Join(room, rand.Text()), filepath.Join(room, rand.Text())
 	mine := partial + d.name + "." + d.in.id + "." // another app can have its backups in the same folder
 	there := filepath.Join(filepath.Dir(to), mine+rand.Text())
-	left, err := list(filepath.Dir(to), func(name string) bool { return strings.HasPrefix(name, mine) }) // of a backup that was cut short
-	if err != nil {
-		return err
+	// The folder may be on a share that has gone silent, and the app has to end all the same.
+	share := func(do ...func() error) error {
+		_, e := silent.Let(ctx, func() (none struct{}, _ error) { return none, inOrder(do...) })
+		return e
 	}
-	defer func() { err = errors.Join(err, remove(all, wanted, there)) }()
+	defer func() { err = errors.Join(err, remove(all, wanted)) }()
 	return inOrder(
-		func() error { return remove(left...) },
+		func() error {
+			return share(func() error { return isFree(to) }, func() error { return removeOld(filepath.Dir(to), mine) })
+		},
 		func() error { return enoughFor(room, d.path, walOf(d.path)) },
 		func() error { return copyInto(ctx, d.path, writing, all) },
 		func() error { return d.strip(ctx, all) },
@@ -75,12 +77,40 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		func() error { return remove(all) }, // its room is needed
 		func() error { return putAbout(ctx, wanted, about) },
 		func() error { return whole(ctx, wanted, scratch) },
-		func() error { return enoughFor(filepath.Dir(to), wanted) },
-		func() error { return copyUntil(ctx, wanted, there) },
-		func() error { return sameBytes(ctx, wanted, there) },
-		func() error { return publish(there, to) },
-		func() error { return syncFolder(filepath.Dir(to)) },
+		func() error {
+			return share(func() error {
+				e := inOrder(
+					func() error { return enoughFor(filepath.Dir(to), wanted) },
+					func() error { return copyUntil(ctx, wanted, there) },
+					func() error { return sameBytes(ctx, wanted, there) },
+					ctx.Err, // nobody waits for it any more
+					func() error { return publish(there, to) },
+					func() error { return syncFolder(filepath.Dir(to)) },
+				)
+				if e != nil {
+					e = errors.Join(e, remove(there))
+				}
+				return e
+			})
+		},
 	)
+}
+
+func isFree(p string) error {
+	here, err := exists(p)
+	if here {
+		err = ErrExists
+	}
+	return err
+}
+
+// removeOld removes what a backup that was cut short has left.
+func removeOld(dir, mine string) error {
+	left, err := list(dir, func(name string) bool { return strings.HasPrefix(name, mine) })
+	if err != nil {
+		return err
+	}
+	return remove(left...)
 }
 
 // noBackup waits until no backup runs, and lets none begin before done. Inside a read or a
@@ -441,7 +471,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	in := make([]*incoming, 0, len(all))
 	defer func() {
 		for _, x := range in {
-			_ = x.backup.Close() // it was only read
+			go x.backup.Close() //nolint:errcheck // it was only read, and a share can hang here too
 		}
 	}()
 	var files []changed
@@ -503,11 +533,12 @@ func (s *Set) receive(ctx context.Context, r Restoring) (*incoming, error) {
 		return nil, fmt.Errorf("%w: %w", ErrToday, why)
 	}
 	x := &incoming{file: s.c.Files[i], as: changed{Name: r.File, New: !here, Bad: bad != nil}, known: here && why == nil, goOn: r.WithoutToday}
-	if x.backup, err = os.Open(r.Backup); err != nil {
+	if x.backup, err = silent.Call(ctx, silent.Look, func() (*os.File, error) { return os.Open(r.Backup) }); err != nil {
 		return nil, plain(err)
 	}
-	if err := x.look(s.path(r.File)); err != nil {
-		return nil, errors.Join(err, x.backup.Close())
+	if _, err := silent.Call(ctx, silent.Look, func() (none struct{}, err error) { return none, x.look(s.path(r.File)) }); err != nil {
+		go x.backup.Close() //nolint:errcheck // as in Restore
+		return nil, err
 	}
 	return x, nil
 }
@@ -539,7 +570,7 @@ func (s *Set) bringIn(ctx context.Context, x *incoming, today string) error {
 	p := s.path(x.file.Name)
 	return inOrder(
 		func() error { return remove(p, walOf(p), shmOf(p)) },
-		func() error { return put(x.backup, p) },
+		func() error { return putFromShare(ctx, x.backup, p) },
 		func() error { return emptyLog(walOf(p)) },
 		func() error { return syncPath(s.c.Dir) },
 		func() error { return s.takeOver(ctx, x, today) },
@@ -569,7 +600,7 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			return err
 		}
 		return inOrder(
-			func() error { return s.asMade(ctx, c, f, h) },
+			func() error { return s.asMade(ctx, c, f, h, s.in(scratchName)) },
 			func() error { return sound(ctx, c) },
 			func() error { return raise(ctx, c, before) }, // a step can add rows
 			func() error { return keepAbout(ctx, c) },

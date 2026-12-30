@@ -429,3 +429,13 @@ var (
 // that stood, in ETIMEDOUT's place (Linux net/ipv4/tcp_timer.c,
 // tcp_write_err), and CauseRefused is read as a request that never left.
 var noRouteErrnos = []error{syscall.EHOSTUNREACH, syscall.ENETUNREACH}
+
+// CauseWord is the name of [CauseOf]'s answer, such as "refused", and "" where no cause is
+// known. It is the short word for a log line beside a sentence for a person, and has the
+// form that slogx.Options.Cause takes, so that an app sets it once.
+func CauseWord(err error) string {
+	if cause := CauseOf(err); cause != CauseUnknown {
+		return cause.String()
+	}
+	return ""
+}

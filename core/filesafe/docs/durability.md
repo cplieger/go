@@ -135,6 +135,7 @@ if _, err := filesafe.WriteFile(ctx, path, data); err != nil {
 | any of the sentinels above | `*NameError` | `Name()`, the path, root-relative name or path component refused, `Class`, the sentinel or typed error that refused it, `Detail`, this package's own fixed reason, and the cause, which `Unwrap` returns |
 | `ErrNotRegular` | `*NotRegularError` | `Name()`, and `Mode`, whose `Type()` names what was there |
 | `ErrNotDirectory` | `*NotDirectoryError` | `Name()`, and `Mode`, the full mode of what was there. `Type()` names a special file and is 0 for a regular file, which has no type bits. For `OpenParentInRoot`, `Name()` is the ancestor component. |
+| `fs.ErrNotExist` | `*BrokenLinkError` | `Name()`, the link, and `Target()`, what is missing on its way |
 | `ErrNotOwned` | `*NotOwnedError` | `Name()`, `Owner`, the uid that owns it or -1 when that could not be read, and `EUID`, the effective uid it was compared with |
 | `ErrModeNotStored` | `*ModeNotStoredError` | `Name()`, `Requested` and `Stored`, in the same bits |
 | `ErrNoCustody` | `*CustodyError` | `Kind`, `Depth`, the components below `/` of the refused directory or link, `Principal`, `ID` and `Mode`. It holds no name, so `FailedName` reports none |

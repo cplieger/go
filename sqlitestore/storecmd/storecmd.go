@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -345,8 +346,10 @@ func (r *run) words(err error) string {
 		return "a newer version of " + app + " made this backup. Install that version, then take it back."
 	case r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged):
 		return "this backup is damaged. Nothing was changed. Take another one."
-	case errors.Is(err, filesafe.ErrNotOwned), errors.Is(err, fs.ErrPermission): // whatever could not be read because of it
-		return Explain(app, err)
+	case errors.Is(err, filesafe.ErrNotOwned): // whatever could not be read because of it
+		return "the store belongs to another user than this command runs as. Run it as the user " + app + " runs as. docker compose run does that."
+	case errors.Is(err, fs.ErrPermission):
+		return "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."
 	}
 	for _, x := range []sentence{
 		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
@@ -361,6 +364,8 @@ func (r *run) words(err error) string {
 	}
 	return Explain(app, err)
 }
+
+const giveIt = "On the host, give that user the data folder and everything in it."
 
 // Explain says what a person can do about a store that does not open: about an error of
 // [sqlitestore.Open] or [sqlitestore.Set.DB], for the line the app logs then. app is the
@@ -378,8 +383,8 @@ func Explain(app string, err error) string {
 		{sqlitestore.ErrRule, "what is stored does not fit this version. Nothing was changed, and the version before still works. " + err.Error()},
 		{sqlitestore.ErrNoRoom, err.Error() + ". What was set aside takes room too: " + app + " store backups lists it, and its folder can be deleted."},
 		{sqlitestore.ErrFull, "the disk is full. Make room, then try again."},
-		{filesafe.ErrNotOwned, "the store belongs to another user than this command runs as. Run it as the user " + app + " runs as. docker compose run does that."},
-		{fs.ErrPermission, "the system does not let this command read or write there. Run it as the user " + app + " runs as. docker compose run does that."},
+		{filesafe.ErrNotOwned, fmt.Sprintf("the store belongs to another user than %d, whom %s runs as. %s", os.Getuid(), app, giveIt)},
+		{fs.ErrPermission, fmt.Sprintf("%s runs as user %d, who cannot read or write there. %s", app, os.Getuid(), giveIt)},
 		{sqlitestore.ErrDamaged, "damaged. Take a backup back: " + app + " store backups lists them."},
 	} {
 		if errors.Is(err, x.is) {

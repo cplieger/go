@@ -61,7 +61,7 @@ func (Refused) Values() []string {
 func (Outcome) Values() (all []string) {
 	for _, r := range []backup.Refusal{
 		backup.RefusedLate, backup.RefusedCut, backup.RefusedUnknown, backup.RefusedNewer, backup.RefusedOlder, backup.RefusedDamaged,
-		backup.RefusedForeign, backup.RefusedToday, backup.RefusedRoom, backup.RefusedWithdrawn, backup.RefusedOther,
+		backup.RefusedForeign, backup.RefusedToday, backup.RefusedRoom, backup.RefusedFolderGone, backup.RefusedWithdrawn, backup.RefusedOther,
 	} {
 		all = append(all, string(r))
 	}

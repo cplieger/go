@@ -53,7 +53,7 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.get` | `GET /settings/mail` | The section, its tag, and how each secret is |
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
-| `settings.sections` | `GET /settings/sections` | Every section without its values: never saved, no longer valid, a secret is missing |
+| `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing. And what the app lacks to work |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
@@ -117,6 +117,16 @@ Two functions of the `Set` stand around every write:
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where only a person saves it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
 Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
+
+## What the app cannot work without
+
+Some apps can do nothing until somebody has told them something, such as the address of Sonarr or of Radarr. Say it once, in the set:
+
+```go
+Needs: [][]string{{"sonarr", "radarr"}, {"languages"}},
+```
+
+One of each group is enough. The names are sections and tables of the set. `settings.sections` answers in `missing` the groups of which nothing is set, and `[]` when this set has all it needs. It names a section or a table also for somebody who may not read it. A section is set when somebody has saved it, its values still pass their types and the section's own `Check`, and no secret has to be typed again, so a restored backup can bring it back into `missing`. A table is set with its first row. One with an `IsSet` goes by that alone, such as for a tick "all repositories" that needs no row, so it looks at the rows too. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
 
 ## A file of settings
 
