@@ -79,6 +79,39 @@ func whole(t reflect.Type, def, stored json.RawMessage, at string, bad *errcode.
 	return def
 }
 
+// asStored puts back into next, the body of a changed value, what this version cannot
+// read of the stored one: whatever stands where a path of lost is and none of diff.
+func asStored(t reflect.Type, next, stored json.RawMessage, at string, lost, diff []string) json.RawMessage {
+	here := func(p string) bool { return touches(p, at) }
+	if !slices.ContainsFunc(lost, here) {
+		return next
+	}
+	if !slices.ContainsFunc(diff, here) {
+		return stored
+	}
+	var n, s map[string]json.RawMessage // the places in a list can have changed
+	if json.Unmarshal(next, &n) != nil || json.Unmarshal(stored, &s) != nil || n == nil {
+		return next
+	}
+	fields := fieldTypes(t)
+	for name, old := range s {
+		in := fields[name]
+		if fields == nil {
+			in = inside(t)
+		}
+		if in == nil { // the version has no such field any more
+			continue
+		}
+		now, there := n[name]
+		path := below(t, at, name)
+		if !there && !slices.Contains(lost, path) { // it was taken out
+			continue
+		}
+		n[name] = asStored(in, now, old, path, lost, diff)
+	}
+	return joined(n, next)
+}
+
 func fits(t reflect.Type, b []byte) bool { return json.Unmarshal(b, reflect.New(t).Interface()) == nil }
 
 // entries goes through a list or a map of which some entry does not fit. One that
@@ -335,11 +368,13 @@ func differ(t reflect.Type, a, b any, at string, all *[]string) {
 	maps.Copy(names, x)
 	maps.Copy(names, y)
 	for name := range names {
-		ft := fields[name]
-		if ft == nil {
-			ft = inside(t)
+		_, inX := x[name]
+		_, inY := y[name]
+		if fields == nil && inX != inY { // an entry that is empty is there all the same
+			*all = append(*all, below(t, at, name))
+			continue
 		}
-		differ(ft, x[name], y[name], below(t, at, name), all)
+		differ(cmp.Or(fields[name], inside(t)), x[name], y[name], below(t, at, name), all)
 	}
 }
 

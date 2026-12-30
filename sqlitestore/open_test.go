@@ -302,7 +302,11 @@ func TestBack_locksOutWhoWasLockedOut(t *testing.T) {
 	g := file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})
 	next.Files = []sqlitestore.File{g}
 	closed(t, open(t, next))
-	if err := sqlitestore.Back(t.Context(), old, ""); err != nil {
+	if err := sqlitestore.Back(t.Context(), old, ""); !errors.Is(err, sqlitestore.ErrToday) || sqlitestore.FileOf(err) != "app" {
+		t.Fatalf("Back() from an update of that part error = %v, want %v of app", err, sqlitestore.ErrToday)
+	}
+	closed(t, open(t, next)) // nothing has changed
+	if err := sqlitestore.Back(t.Context(), old, "", "app"); err != nil {
 		t.Fatalf("Back() from an update error = %v", err)
 	}
 	s = open(t, old)

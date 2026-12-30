@@ -189,8 +189,14 @@ func (c *conn) allow(op sqlite.AuthorizerActionCode, a, b, _, _ string) sqlite.A
 	switch op {
 	case sqlite.AuthTransaction, sqlite.AuthSavepoint, sqlite.AuthAttach, sqlite.AuthDetach:
 		return sqlite.AuthorizerDeny
-	case sqlite.AuthPragma: // these two SQLite runs itself, for a search table and for ALTER TABLE
-		if a != "data_version" && a != "quick_check" {
+	case sqlite.AuthPragma:
+		switch a {
+		case "data_version", "quick_check": // SQLite runs them itself, for a search table and for ALTER TABLE
+		case "page_count", "freelist_count", "page_size": // what [DB.State] asks inside a read
+			if b != "" {
+				return sqlite.AuthorizerDeny
+			}
+		default:
 			return sqlite.AuthorizerDeny
 		}
 	case sqlite.AuthRead, sqlite.AuthSelect, sqlite.AuthAnalyze:

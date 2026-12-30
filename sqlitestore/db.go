@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +22,8 @@ type DB struct {
 
 	turn    chan struct{} // held by the one that saves
 	w       *conn
-	readers chan *conn
+	readers chan *conn    // those that are free
+	unmade  chan struct{} // one for each that can still be opened
 
 	mu      sync.Mutex
 	users   int
@@ -73,7 +75,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan struct{}, readerCount), stopped: make(chan struct{}), epoch: newEpoch()}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -147,18 +149,33 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 	if !judge { // it is only made whole
 		return nil
 	}
-	return d.openReaders(ctx)
-}
-
-func (d *DB) openReaders(ctx context.Context) error {
 	for range readerCount {
-		r, err := openConn(ctx, d.path, reading)
-		if err != nil {
-			return err
-		}
-		d.readers <- r
+		d.unmade <- struct{}{}
 	}
 	return nil
+}
+
+// reader returns a free reading connection, which goes back into d.readers. It opens one
+// only when none is free: each reads the whole schema and has memory of its own.
+func (d *DB) reader(ctx context.Context) (*conn, error) {
+	select {
+	case r := <-d.readers:
+		return r, nil
+	default:
+	}
+	select {
+	case r := <-d.readers:
+		return r, nil
+	case <-d.unmade:
+		r, err := openConn(ctx, d.path, reading)
+		if err != nil {
+			d.unmade <- struct{}{}
+			return nil, cmp.Or(ctx.Err(), err)
+		}
+		return r, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (d *DB) enter() error {
@@ -273,7 +290,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		return known(err)
 	}
 	d.w.app.Store(true)
-	err := fn(context.WithValue(context.WithValue(ctx, saving{}, true), insideR{d}, true), tx)
+	err := fn(context.WithValue(context.WithValue(ctx, saving{}, true), insideR{d}, tx), tx)
 	if e := tx.end(); err == nil {
 		err = e
 	}
@@ -332,31 +349,29 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	defer d.leave()
 	ctx, cancel := context.WithTimeout(ctx, readLimit)
 	defer cancel()
-	var r *conn
-	select {
-	case r = <-d.readers:
-	case <-ctx.Done():
-		return ctx.Err()
+	r, err := d.reader(ctx)
+	if err != nil {
+		return err
 	}
 	tx := &Tx{c: r, epoch: d.epoch}
 	defer func() {
 		_ = tx.end()
 		r.app.Store(false)
-		if err := r.do(context.Background(), "rollback"); err != nil && code(err) != lib.SQLITE_ERROR {
-			d.log().Warn("sqlitestore.read.end_failed", "file", d.name, "error", err)
+		if e := r.do(context.Background(), "rollback"); e != nil && code(e) != lib.SQLITE_ERROR {
+			d.log().Warn("sqlitestore.read.end_failed", "file", d.name, "error", e)
 		}
 		d.readers <- r
 	}()
 	if h := testhook.For(d); h.Read != nil {
-		if err := h.Read(); err != nil {
-			return err
+		if e := h.Read(); e != nil {
+			return e
 		}
 	}
-	if err := r.do(ctx, "begin"); err != nil {
-		return known(err)
+	if e := r.do(ctx, "begin"); e != nil {
+		return known(e)
 	}
 	r.app.Store(true)
-	err := fn(context.WithValue(ctx, insideR{d}, true), tx)
+	err = fn(context.WithValue(ctx, insideR{d}, tx), tx)
 	if e := tx.end(); err == nil {
 		err = e
 	}

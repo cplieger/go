@@ -356,7 +356,16 @@ func (s *Set) makeRoom(ctx context.Context, files []changed) error {
 	return s.enough(need)
 }
 
-// fileError is damage that shows only while a file is read or changed as a whole.
+// FileOf is the name of the file that an error of [Restore], [Back] or [Past.Fits] is
+// about, and empty when it is about no single one.
+func FileOf(err error) string {
+	if e, is := errors.AsType[*fileError](err); is {
+		return e.name
+	}
+	return ""
+}
+
+// fileError is about one file, such as damage that shows only while it is changed as a whole.
 type fileError struct {
 	name string
 	err  error

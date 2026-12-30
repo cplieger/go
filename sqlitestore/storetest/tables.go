@@ -200,7 +200,7 @@ func (s look) tables(t testing.TB) []string {
 }
 
 var (
-	ownText  = regexp.MustCompile(`(?i)\bcontent\s*=\s*['"]?\w`)
+	ownText  = regexp.MustCompile(`(?i)\bcontent\s*=\s*(''|""|['"]?\w)`)
 	countsOn = regexp.MustCompile(`(?i)\bautoincrement\b`)
 	isSearch = regexp.MustCompile(`(?i)\busing\s+fts5\b`)
 )

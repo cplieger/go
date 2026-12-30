@@ -235,6 +235,9 @@ func work(job, dir, ack string, from int) error {
 			}
 		}
 	}
+	if job == "wish" {
+		return wish(ctx, dir, say, again)
+	}
 	s, err := again()
 	if err != nil {
 		return err
@@ -570,7 +573,7 @@ func TestPowerCut_create(t *testing.T) {
 			}
 			return s.Close(context.Background())
 		}
-		if past, e := sqlitestore.Earlier(version(dir, 1)); e != nil || len(past) > 0 {
+		if past, e := sqlitestore.Earlier(context.Background(), version(dir, 1)); e != nil || len(past) > 0 {
 			return errors.Join(err, e, fmt.Errorf("before a birth there was %v", past))
 		}
 		return err
@@ -745,7 +748,7 @@ func TestPowerCut_back(t *testing.T) {
 // for, whatever a later one answers.
 func TestPowerCut_failingDisk(t *testing.T) {
 	needsStrace(t)
-	for _, job := range []string{"create", "saves", "moved", "rewrite", "update", "back", "backup", "restore"} {
+	for _, job := range []string{"create", "saves", "moved", "rewrite", "update", "back", "backup", "restore", "wish"} {
 		for _, fault := range []string{"fsync:error=EIO", "fdatasync:error=EIO", "pwrite64:error=ENOSPC", "pwrite64:error=EIO", "ftruncate:error=EIO", "write:error=ENOSPC", "renameat:error=EIO", "unlinkat:error=EIO"} {
 			t.Run(job+"/"+fault, func(t *testing.T) { failing(t, job, fault, "") })
 		}
@@ -768,7 +771,11 @@ func failing(t *testing.T, job, fault, lasts string) {
 	runs, all := 0, int64(0)
 	for nth := 1; ; nth++ {
 		dir, n := filepath.Join(t.TempDir(), "sqlite-live"), 0
-		if job != "create" {
+		switch job {
+		case "create":
+		case "wish":
+			dir, n = wished(t)
+		default:
 			dir, n = grown(t)
 		}
 		switch job {
@@ -825,8 +832,11 @@ func failing(t *testing.T, job, fault, lasts string) {
 			v = 2
 		}
 		cut, faults := cuts(r, moments, 2, func(at int, dir string) error {
-			if job == "restore" {
+			switch job {
+			case "restore":
 				return restored(r, at, n, dir)
+			case "wish":
+				return granted(r, at, n, dir)
 			}
 			err := holds(r, at, v, n, dir)
 			if job == "backup" {
@@ -952,7 +962,7 @@ func TestRestore_placeNobodyCanRead(t *testing.T) {
 	if said, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(said), sqlitestore.ErrToday.Error()) || !strings.Contains(string(said), "restore:") {
 		t.Errorf("Restore() with a failed sync error = %v, and it said %q, want the failure alone", err, said)
 	}
-	past, err := sqlitestore.Earlier(version(dir, 1))
+	past, err := sqlitestore.Earlier(context.Background(), version(dir, 1))
 	if err != nil || len(past) != 3 {
 		t.Fatalf("Earlier() = %+v, %v, want what all three have replaced", past, err)
 	}
@@ -986,7 +996,7 @@ func (r *recording) setAside(at int, dir string) error {
 		return nil
 	}
 	first := r.base.first["sqlite-live"].first["before-1"].first["app.db"].base
-	all, err := sqlitestore.Earlier(version(dir, 1))
+	all, err := sqlitestore.Earlier(context.Background(), version(dir, 1))
 	if err != nil {
 		return err
 	}

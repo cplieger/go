@@ -214,7 +214,7 @@ func (s *Section[T]) Try(ctx context.Context, q sqlitestore.Queryer, in Input[T]
 	if err != nil {
 		return v, nil, err
 	}
-	bad = append(s.refused(in.Value, old, diff), bad...)
+	bad = append(s.refused(in.Value, old, append(slices.Clone(diff), old.lost...)), bad...)
 	secrets = map[string]masked.Secret{}
 	for _, x := range s.Secrets {
 		text, state, err := s.after(ctx, q, x.Name, in.Secrets[x.Name])

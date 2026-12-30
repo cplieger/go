@@ -111,7 +111,7 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	store(t, c, storecmd.Done, "There is no backup in", "backups")
 	store(t, c, storecmd.Usage, "no command", "repair")
 	store(t, c, storecmd.Usage, "takes no --force", "check", "--force")
-	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--trusted] [--without-today]", "restore")
+	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--trusted] [--without-today=FILE]", "restore")
 	store(t, c, storecmd.Failed, "no file", "reset", "nobody")
 	store(t, c, storecmd.Done, "The files of the store are: notes, accounts.")
 
@@ -144,12 +144,12 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 		t.Fatal(err)
 	}
 	store(t, c, storecmd.Failed, "notes: damaged", "check")
-	store(t, c, storecmd.Failed, "add --without-today", "restore", name)
+	store(t, c, storecmd.Failed, "add --without-today=notes", "restore", name)
 	if err := os.Chmod(filepath.Join(c.Dir, name), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	store(t, c, storecmd.Failed, "add --trusted", "restore", name, "--without-today")
-	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today", "--trusted")
+	store(t, c, storecmd.Failed, "add --trusted", "restore", name, "--without-today=notes")
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today=notes", "--trusted")
 	store(t, c, storecmd.Done, "notes: in order.", "check")
 }
 
@@ -208,7 +208,7 @@ func TestRun_otherVersions(t *testing.T) {
 	with(t, next, sqlitestore.Open, "b")
 	// It is the file of today that is newer, not the backup.
 	store(t, c, storecmd.Failed, "cannot read today's file", "restore", name)
-	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today")
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today=notes")
 }
 
 func TestRun_openedElsewhereAndMoved(t *testing.T) {
@@ -275,5 +275,55 @@ func TestExplain(t *testing.T) {
 	other := errors.New("of somebody else")
 	if got := storecmd.Explain("notes", other); got != other.Error() {
 		t.Errorf("Explain(%v) = %q", other, got)
+	}
+}
+
+// Behind an update that has changed the part with the people, nobody knows who was removed.
+func TestRun_goingBackAsksFirst(t *testing.T) {
+	data := t.TempDir()
+	c, next := at(data), at(data, "create table two(x int) strict")
+	c.Store.Files[0].Parts[0].WentBack = func(context.Context, *sqlitestore.Tx, *sqlitestore.Tx) error { return nil }
+	with(t, c, sqlitestore.Create, "a")
+	with(t, next, sqlitestore.Open, "b")
+	store(t, next, storecmd.Done, "only the version from before that update goes back to it", "backups")
+	store(t, c, storecmd.Failed, "would be there again. If that is fine: add --without-today=notes", "back")
+	if n := with(t, next, sqlitestore.Open, ""); n != 2 {
+		t.Errorf("%d notes after the refusal, want both", n)
+	}
+	store(t, c, storecmd.Done, "Done.", "back", "--without-today=notes")
+	if n := with(t, c, sqlitestore.Open, ""); n != 1 {
+		t.Errorf("%d notes after going back, want 1", n)
+	}
+}
+
+// The app can tell afterwards what somebody has done on the server.
+func TestRun_leavesWordForTheApp(t *testing.T) {
+	c := config(t)
+	with(t, c, sqlitestore.Create, "a")
+	made := store(t, c, storecmd.Done, "by_hand", "backup")
+	name, _, _ := strings.Cut(made, " ")
+	b, err := backup.New(backup.Config{Store: c.Store, App: c.App, Dir: c.Dir, Logger: c.Logger, Open: func() *sqlitestore.Set { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := func() backup.Change {
+		t.Helper()
+		x, ok, err := b.Last(t.Context())
+		if err != nil || !ok || x.Ended.IsZero() {
+			t.Fatalf("Last() = %+v, %v, %v", x, ok, err)
+		}
+		return x
+	}
+	store(t, c, storecmd.Done, "Taken back", "restore", name)
+	if x := last(); len(x.Names) != 1 || x.Names[0] != name || x.Refused != "" {
+		t.Errorf("after a restore: %+v", x)
+	}
+	store(t, c, storecmd.Done, "Done.", "back")
+	if x := last(); x.Back != backup.Newest || x.Refused != "" {
+		t.Errorf("after going back: %+v", x)
+	}
+	store(t, c, storecmd.Failed, "there is no such backup", "restore", "nothing.db")
+	if x := last(); x.Back != backup.Newest || x.Refused != "" { // whoever sits there has read it
+		t.Errorf("after a refusal: %+v", x)
 	}
 }
