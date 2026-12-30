@@ -1,0 +1,94 @@
+package httpclient
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// secretive is an error of an API's client that keeps the network's to itself.
+type secretive struct {
+	below error
+	says  func() string
+}
+
+func (secretive) Error() string       { return "the call failed" }
+func (e secretive) CauseWord() string { return e.says() }
+func (e secretive) Unwrap() error     { return e.below }
+
+func hasWord(word string, below error) error {
+	return secretive{below: below, says: func() string { return word }}
+}
+
+// dial is what a call returns when connect answers with why.
+func dial(why error) error {
+	return &url.Error{Op: "Get", URL: "http://nas.example/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", why)}}
+}
+
+func TestCauseWord_anErrorThatSaysIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"nothing below it":              {hasWord("non_public_ip", nil), "non_public_ip"},
+		"wrapped":                       {fmt.Errorf("list: %w", hasWord("bad_port", nil)), "bad_port"},
+		"it knows better than the tree": {hasWord("dial_failed", syscall.ECONNREFUSED), "dial_failed"},
+		"the outermost first":           {hasWord("one", hasWord("two", nil)), "one"},
+		"beside another":                {errors.Join(errors.New("other"), hasWord("scheme", nil)), "scheme"},
+		"it does not know":              {hasWord("", syscall.ECONNRESET), "reset"},
+		"no word":                       {hasWord("Get http://nas.example/key", syscall.ECONNRESET), "reset"},
+		"too long":                      {hasWord(strings.Repeat("a", 41), syscall.ECONNRESET), "reset"},
+		"a method that panics":          {secretive{below: syscall.ECONNRESET, says: func() string { panic("no") }}, "reset"},
+		"stopped":                       {fmt.Errorf("list: %w", context.Canceled), ""},
+		"a proxy":                       {&ProxyConnectError{reason: ProxyAuthRequired}, "proxy_auth_required"},
+		"not known":                     {errors.New("other"), ""},
+		"nil":                           {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := CauseWord(c.err); got != c.want {
+				t.Errorf("CauseWord = %q, want %q", got, c.want)
+			}
+			if got := CauseWord(LogSafeError(c.err)); got != c.want {
+				t.Errorf("CauseWord after LogSafeError = %q, want %q", got, c.want)
+			}
+		})
+	}
+	if err := hasWord("refused", nil); CauseOf(err) != CauseUnknown || IsTransient(err) {
+		t.Error("a word for the log decides something")
+	}
+}
+
+// What the system answers is known, and stands on the page and in the log.
+func TestDescribe_whatTheSystemSays(t *testing.T) {
+	for errno, want := range map[syscall.Errno]struct{ word, sentence string }{
+		syscall.EPERM:         {"not_permitted", "This machine does not allow the connection. A firewall on it can be the reason."},
+		syscall.EACCES:        {"permission_denied", "This machine does not allow the connection. A security rule for the app can be the reason."},
+		syscall.EADDRNOTAVAIL: {"no_local_address", "This machine has no address it can call the server from. For an IPv6 server it needs one of IPv6."},
+		syscall.EMFILE:        {"too_many_open_files", noRoom},
+		syscall.EHOSTUNREACH:  {"unreachable", "The server's machine cannot be reached over the network."},
+		syscall.ECONNREFUSED:  {"refused", "Nothing answers at the server's address and port."},
+		syscall.EINVAL:        {"system", "The request failed: invalid argument."},
+	} {
+		t.Run(errno.Error(), func(t *testing.T) {
+			for _, err := range []error{dial(errno), LogSafeError(dial(errno))} {
+				if got := CauseWord(err); got != want.word {
+					t.Errorf("CauseWord = %q, want %q", got, want.word)
+				}
+				if got := Describe(err); got != want.sentence {
+					t.Errorf("Describe = %q, want %q", got, want.sentence)
+				}
+			}
+		})
+	}
+	for errno, say := range systemSays {
+		if !isWord(say[0]) || !strings.HasSuffix(say[1], ".") {
+			t.Errorf("%v: %q", errno, say)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // Describe says why a call failed in one sentence for a person, such as "Nothing
@@ -42,14 +43,63 @@ func Describe(err error) string {
 	switch cause := f.cause(); {
 	case cause != CauseUnknown:
 		return cause.Describe()
-	case f.has(noRouteBits):
-		return "The server's machine cannot be reached over the network."
+	case f.errno.ok, f.has(noRouteBits):
+		return systemSentence(f)
 	case f.has(closedBits), trip && f.has(eofBit):
 		return CauseReset.Describe()
 	case f.has(eofBit): // of who read the body
 		return "The answer is empty, or it broke off."
 	}
 	return CauseUnknown.Describe()
+}
+
+var (
+	noWay  = [2]string{"unreachable", noRoute}
+	noRoom = "This machine has no room for one more connection."
+)
+
+// systemSays are the words and the sentences for what the system answers to a call, where no
+// Cause has them.
+var systemSays = map[syscall.Errno][2]string{
+	syscall.EHOSTUNREACH:    noWay,
+	syscall.ENETUNREACH:     noWay,
+	syscall.EHOSTDOWN:       noWay,
+	syscall.ENETDOWN:        noWay,
+	syscall.EPERM:           {"not_permitted", "This machine does not allow the connection. A firewall on it can be the reason."},
+	syscall.EACCES:          {"permission_denied", "This machine does not allow the connection. A security rule for the app can be the reason."},
+	syscall.EADDRNOTAVAIL:   {"no_local_address", "This machine has no address it can call the server from. For an IPv6 server it needs one of IPv6."},
+	syscall.EAFNOSUPPORT:    {"address_family", "This machine cannot use the server's kind of address."},
+	syscall.EPROTONOSUPPORT: {"address_family", "This machine cannot use the server's kind of address."},
+	syscall.EMFILE:          {"too_many_open_files", noRoom},
+	syscall.ENFILE:          {"too_many_open_files", noRoom},
+	syscall.ENOBUFS:         {"no_buffer_space", noRoom},
+	syscall.ENOMEM:          {"no_buffer_space", noRoom},
+	syscall.ECONNABORTED:    {"aborted", causeSentences[CauseReset]},
+}
+
+const noRoute = "The server's machine cannot be reached over the network."
+
+// systemWord is the word for the log, "system" for an errno without one of its own.
+func systemWord(e answer[syscall.Errno]) string {
+	switch says, ok := systemSays[e.v]; {
+	case !e.ok:
+		return ""
+	case ok:
+		return says[0]
+	}
+	return "system"
+}
+
+// systemSentence is the sentence for a person. Of an errno without one of its own it has the
+// system's words, which name nothing.
+func systemSentence(f facts) string {
+	switch says, ok := systemSays[f.errno.v]; {
+	case f.errno.ok && ok:
+		return says[1]
+	case f.errno.ok:
+		return "The request failed: " + f.errno.v.Error() + "."
+	}
+	return noRoute // an error of another type that answers for it
 }
 
 // closedBits are a connection that is closed already, which [CauseOf] gives no name.
