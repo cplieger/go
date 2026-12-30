@@ -296,8 +296,9 @@ func ownerErr(fi os.FileInfo, name string) error {
 	return nil
 }
 
-// uidOf undoes the wrap os.Geteuid applies where int is 32 bits: uid_t is
-// an unsigned 32-bit value, so a uid of 2^31 or more arrives negative.
+// uidOf undoes the wrap os.Geteuid and a conversion to int apply where int is 32
+// bits: uid_t and gid_t are unsigned 32-bit values, so an id of 2^31 or more arrives
+// negative.
 func uidOf(id int) int64 {
 	if id < 0 {
 		return int64(id) + 1<<32
