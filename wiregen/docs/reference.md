@@ -17,7 +17,7 @@ The bytes depend only on the document: no time, host, path or wiregen version is
 
 One page, in this order:
 
-1. The title, `info.title` and `info.version`, at most 70 UTF-16 code units together, as html-validate's `long-title` counts, with the version, `Client-Version` when the table sets `ClientVersion`, and a contents list.
+1. The title, `info.title` and `info.version`, at most 70 UTF-16 code units together, as html-validate's `long-title` counts, with the version, `Client-Version` when the table sets `ClientVersion`, and a contents list. The list names each operation with its method, path, row name and summary on one line, in the page's order, and the line links to the operation.
 2. Overview: `info.description`, left out when empty.
 3. Shared concepts: one section per `x-concepts` entry.
 4. One section per area, headed `` Area `jobs` ``: the area's description, then each operation in operation-id order, headed by its method, path and row name. An operation lists its summary, description, access, parameters, request, answers by status, idempotency, reasons and the codes of its errors by status, each with a link to its explanation.

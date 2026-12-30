@@ -608,6 +608,48 @@ type CaseQuotedWide struct {
 	V RangeWide `json:"v,string"`
 }
 
+// CaseWhole holds an integer with no Range at each place its value crosses
+// as a number, and at each where it crosses as text.
+type CaseWhole struct {
+	Values map[string]uint64 `json:"values"`
+	Keys   map[int64]bool    `json:"keys"`
+	List   []int64           `json:"list"`
+	I64    int64             `json:"i64"`
+	U64    uint64            `json:"u64"`
+	Text   uint64            `json:"text,string"`
+	U32    uint32            `json:"u32"`
+}
+
+type ParamsWhole struct {
+	V int64 `json:"v"`
+}
+
+type ParamsSmall struct {
+	V int32 `json:"v"`
+}
+
+type HeadersSmall struct {
+	N uint8 `header:"Rules-Count"`
+}
+
+// The binder reads no ,string option in a URL.
+type ParamsQuotedWhole struct {
+	V uint64 `json:"v,string"`
+}
+
+type WholeList []uint64
+
+func (WholeList) Count() (lo, hi int) { return 1, 3 }
+
+type QueryWhole struct {
+	L WholeList `json:"l"`
+	N int64     `json:"n"`
+}
+
+type HeadersWhole struct {
+	N uint64 `header:"Rules-Count"`
+}
+
 // An int64 whose Range passes 2^53 - 1 and that also declares Bytes keeps
 // its wide reason.
 type HugeMisfit int64

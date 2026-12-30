@@ -625,7 +625,9 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 			if f.Elem.Kind == kindTime {
 				arg.elem = f.Elem.checkedBounds()
 			}
-		case f.Kind == kindQuoted && f.Bounds.decimal != nil, f.Kind == kindTime:
+		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
+			arg.check = engine.quotedArgument(ti, f)
+		case f.Kind == kindTime:
 			arg.check = f.checkedBounds()
 		}
 		if !urlScalar(scalar) {
@@ -640,6 +642,18 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		fields = append(fields, arg)
 	}
 	return fields, nil
+}
+
+// quotedArgument is the check of ti's ,string integer f in a URL, where the
+// binder reads no ,string option: the text within the number's limits. They
+// become f's own where no JSON carries ti, so its draws end there too.
+func (e *astEngine) quotedArgument(ti *typeInfo, f *fieldInfo) *bounds {
+	b, c := *f.Bounds, f.Quoted.checkedBounds()
+	b.decimal = decimalText(&[2]int64{c.min, c.max}, false)
+	if len(e.requestForms().used[ti.Type]) == 0 {
+		f.Bounds = &b
+	}
+	return &b
 }
 
 // urlScalar reports whether f is a string, number, boolean, enum or
