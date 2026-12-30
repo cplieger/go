@@ -41,3 +41,24 @@ func TestError_theWordForTheLog(t *testing.T) {
 		}
 	}
 }
+
+// A server that takes the message and closes the connection without an answer.
+func TestError_theServerHangsUp(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		c, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("Hijack: %v", err)
+			return
+		}
+		_ = c.Close()
+	}))
+	defer srv.Close()
+	x := get(t, "home-assistant")
+	r := sender().Send(t.Context(), x, set(values(x), "address", srv.URL), nasty(), named(srv))
+	if got := httpclient.CauseWord(r.Err); got != "reset" {
+		t.Errorf("CauseWord(%v) = %q, want reset", r.Err, got)
+	}
+	if want := httpclient.CauseReset.Describe(); r.Cause != want || r.Outcome != Again || !r.Unsure {
+		t.Errorf("Send = %+v, want %q, to be sent again, and unsure", r, want)
+	}
+}

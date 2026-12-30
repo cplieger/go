@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -110,6 +111,9 @@ func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r R
 	// The transport alone: a client would follow a redirect, or read where it leads.
 	transport, byName := s.transport(try, req.URL, r)
 	resp, err := transport.RoundTrip(req.WithContext(try))
+	if err == io.EOF { //nolint:errorlint // net/http's own value for a server that closed without an answer
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return failed(ctx, err, host, left.Load(), byName)
 	}
