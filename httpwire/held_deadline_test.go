@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -114,11 +115,13 @@ func TestAHeldRowOutlivesTheServersWriteTimeout(t *testing.T) {
 	t.Run("the end of the app ends the wait", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			l, began := serve(t, nil), time.Now()
-			go func() {
+			var end sync.WaitGroup
+			defer end.Wait() // the bubble's time stands still once the test has returned
+			end.Go(func() {
 				time.Sleep(time.Second)
 				_ = api.Shutdown(context.Background())
 				_ = srv.Shutdown(context.Background())
-			}()
+			})
 			resp, err := get(t.Context(), l, "/api/events/wait")
 			if err != nil {
 				t.Fatal(err)
