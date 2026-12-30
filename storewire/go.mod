@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/cplieger/go/core v1.0.0-dev.4
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.89
-	github.com/cplieger/go/httpwire v1.0.0-dev.120
+	github.com/cplieger/go/httpwire v1.0.0-dev.122
 	github.com/cplieger/go/sqlitestore v1.0.0-dev.14
 )
 
