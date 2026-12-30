@@ -50,7 +50,7 @@ For the number in a menu, read the list with `limit=1&counts=true`. `counts` has
 - At the time in `until`, when the person has given one. Open pages then read the list again, and the entry is new to everybody who has looked meanwhile.
 - Some time after the entry has gone, 30 days at the least. An entry that is away for a day, as when a site does not answer, comes back muted.
 
-`POST /needs/mute` takes each entry with the `mark` that the person saw. When the entry is gone or has another mark by then, it stays unmuted and `refused` names it.
+`POST /needs/mute` takes each entry with the `mark` that the person saw. When the entry is gone or has another mark by then, it stays unmuted and `refused` names it. So let your page say that something has changed there, and not that something new has happened.
 
 A mute changes nothing but this list. Your metrics and alerts go on as before.
 
@@ -83,9 +83,12 @@ type Review struct {
 
 type Reviews struct {
     At time.Time `json:"at"`
+    httpwire.Counted
     httpwire.List[Review]
 }
 ```
+
+A page takes the number for its menu from `counts`. So embed `httpwire.AskCounts` and `httpwire.Page` in the query of your list, and count by `level`, `code` and `new` when somebody asks for it, as the list of the package does.
 
 `needs.Adapter()` leaves `needs.list` out then. Put your own beside it in the table, personal and with the same `Changes`:
 
@@ -124,3 +127,5 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 ```
 
 When the same comes up once more, it is news. Give it another mark then, such as the moment it came up. A page that is still open could mute it with the old one.
+
+When an entry gets another `id`, call `Rename` in the save that changes it, for each code. Nothing new has happened there, so the entry stays muted.
