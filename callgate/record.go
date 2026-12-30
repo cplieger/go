@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -85,10 +86,8 @@ func (g *Gate) dropSave(key [32]byte) bool {
 func (g *Gate) save(ctx context.Context, s *disableSave) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	g.mu.Lock()
-	logger := g.cfg.Logger
-	g.mu.Unlock()
 	old, err := g.store(ctx, s)
+	logger := g.logger()
 	for _, r := range old.dropped {
 		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential may be sent again", "gate", g.name, "age", time.Since(r.At))
 	}
@@ -98,6 +97,13 @@ func (g *Gate) save(ctx context.Context, s *disableSave) {
 	if err != nil {
 		logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again", "gate", g.name, "err_class", storeErrClass(err))
 	}
+}
+
+// logger is the gate's logger as Reconfigure last set it.
+func (g *Gate) logger() *slog.Logger {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cfg.Logger
 }
 
 // pastCap is what became of the records over maxRecords: those dropped, and the
@@ -195,7 +201,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 		return nil
 	}
 	g.mu.Lock()
-	done, logger := b.recall(ctx), g.cfg.Logger
+	done := b.recall(ctx)
 	g.mu.Unlock()
 	if done {
 		return nil
@@ -204,7 +210,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	if msg == "" {
 		return err
 	}
-	logger.ErrorContext(ctx, msg, "gate", g.name, "err_class", storeErrClass(err))
+	g.logger().ErrorContext(ctx, msg, "gate", g.name, "err_class", storeErrClass(err))
 	return errUnchecked
 }
 
