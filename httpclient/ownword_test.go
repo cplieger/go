@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -59,6 +60,17 @@ func TestCauseWord_anErrorThatSaysIt(t *testing.T) {
 			}
 		})
 	}
+	// The verdict about a second try never asks for the word, so its method may ask for the verdict.
+	var asks error
+	asks = secretive{below: syscall.ECONNRESET, says: func() string {
+		if IsTransient(asks) {
+			return "try_again"
+		}
+		return ""
+	}}
+	if got := CauseWord(asks); got != "try_again" {
+		t.Errorf("CauseWord = %q", got)
+	}
 	if err := hasWord("refused", nil); CauseOf(err) != CauseUnknown || IsTransient(err) {
 		t.Error("a word for the log decides something")
 	}
@@ -69,8 +81,8 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 	for errno, want := range map[syscall.Errno]struct{ word, sentence string }{
 		syscall.EPERM:         {"not_permitted", "This machine does not allow the connection. A firewall on it can be the reason."},
 		syscall.EACCES:        {"permission_denied", "This machine does not allow the connection. A security rule for the app can be the reason."},
-		syscall.EADDRNOTAVAIL: {"no_local_address", "This machine has no address it can call the server from. For an IPv6 server it needs one of IPv6."},
-		syscall.EMFILE:        {"too_many_open_files", noRoom},
+		syscall.EADDRNOTAVAIL: {"no_local_address", "This machine has no address or port left to call the server from. An IPv6 server needs a machine with IPv6."},
+		syscall.EMFILE:        {"too_many_open_files", "This machine has no room for one more connection."},
 		syscall.EHOSTUNREACH:  {"unreachable", "The server's machine cannot be reached over the network."},
 		syscall.ECONNREFUSED:  {"refused", "Nothing answers at the server's address and port."},
 		syscall.EINVAL:        {"system", "The request failed: invalid argument."},
@@ -85,6 +97,15 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 				}
 			}
 		})
+	}
+	file := &fs.PathError{Op: "open", Path: "/run/secrets/ca.pem", Err: syscall.EACCES}
+	if got := CauseWord(file); got != "" || Describe(file) != CauseUnknown.Describe() {
+		t.Errorf("a file that cannot be read is told as %q, %q", got, Describe(file))
+	}
+	for _, both := range []error{errors.Join(syscall.EACCES, dial(syscall.EHOSTUNREACH)), errors.Join(dial(syscall.EHOSTUNREACH), syscall.EACCES)} {
+		if got := CauseWord(both); got != "unreachable" || Describe(both) != noRoute {
+			t.Errorf("no way to the server beside another errno: %q, %q", got, Describe(both))
+		}
 	}
 	for errno, say := range systemSays {
 		if !isWord(say[0]) || !strings.HasSuffix(say[1], ".") {

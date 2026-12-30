@@ -441,10 +441,16 @@ var noRouteErrnos = []error{syscall.EHOSTUNREACH, syscall.ENETUNREACH}
 // It is the name of [CauseOf]'s answer, or a word for what the system or a proxy said, such as
 // "not_permitted" or "proxy_auth_required". An error in the tree that has a method
 // CauseWord() string says its own word, the outermost first, as those of ssrf do. It has at
-// most 40 lower case letters, digits and underscores, or it is no answer. The word decides
-// nothing about a second try.
+// most 40 lower case letters, digits and underscores, or it is no answer. Let it be one of a
+// fixed set of your own, never a code that the other side sent. The word decides nothing about
+// a second try.
 func CauseWord(err error) string {
-	f := factsOf(err)
+	if err == nil {
+		return ""
+	}
+	c := newCapture(false)
+	c.words = true
+	f := c.read(err).f
 	cause := f.cause()
 	switch {
 	case f.word.ok:
@@ -457,7 +463,7 @@ func CauseWord(err error) string {
 	if tunnel, _ := ProxyConnectErrorOf(err); tunnel != nil {
 		return tunnel.ProxyConnectReason().String()
 	}
-	return systemWord(f.errno)
+	return systemWord(f)
 }
 
 // isWord reports whether s has the form of a word for the log.

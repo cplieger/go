@@ -67,7 +67,7 @@ var systemSays = map[syscall.Errno][2]string{
 	syscall.ENETDOWN:        noWay,
 	syscall.EPERM:           {"not_permitted", "This machine does not allow the connection. A firewall on it can be the reason."},
 	syscall.EACCES:          {"permission_denied", "This machine does not allow the connection. A security rule for the app can be the reason."},
-	syscall.EADDRNOTAVAIL:   {"no_local_address", "This machine has no address it can call the server from. For an IPv6 server it needs one of IPv6."},
+	syscall.EADDRNOTAVAIL:   {"no_local_address", "This machine has no address or port left to call the server from. An IPv6 server needs a machine with IPv6."},
 	syscall.EAFNOSUPPORT:    {"address_family", "This machine cannot use the server's kind of address."},
 	syscall.EPROTONOSUPPORT: {"address_family", "This machine cannot use the server's kind of address."},
 	syscall.EMFILE:          {"too_many_open_files", noRoom},
@@ -80,9 +80,11 @@ var systemSays = map[syscall.Errno][2]string{
 const noRoute = "The server's machine cannot be reached over the network."
 
 // systemWord is the word for the log, "system" for an errno without one of its own.
-func systemWord(e answer[syscall.Errno]) string {
-	switch says, ok := systemSays[e.v]; {
-	case !e.ok:
+func systemWord(f facts) string {
+	switch says, ok := systemSays[f.errno.v]; {
+	case f.has(noRouteBits):
+		return noWay[0]
+	case !f.errno.ok:
 		return ""
 	case ok:
 		return says[0]
@@ -94,12 +96,12 @@ func systemWord(e answer[syscall.Errno]) string {
 // system's words, which name nothing.
 func systemSentence(f facts) string {
 	switch says, ok := systemSays[f.errno.v]; {
-	case f.errno.ok && ok:
+	case f.has(noRouteBits): // before an errno that stands beside it
+		return noRoute
+	case ok:
 		return says[1]
-	case f.errno.ok:
-		return "The request failed: " + f.errno.v.Error() + "."
 	}
-	return noRoute // an error of another type that answers for it
+	return "The request failed: " + f.errno.v.Error() + "."
 }
 
 // closedBits are a connection that is closed already, which [CauseOf] gives no name.

@@ -320,10 +320,11 @@ type capture struct {
 	inHand  int    // the As answers being read above the next place
 	via     target // what the next place is read for
 	keep    bool
+	words   bool // ask for CauseWord, which a verdict about a second try never does
 }
 
 func newCapture(keep bool) capture {
-	return capture{left: scanBudget, keep: keep, via: structural, top: [2]int{noPlace, noPlace}, topAt: [2]int{noPlace, noPlace}}
+	return capture{left: scanBudget, keep: keep, words: keep, via: structural, top: [2]int{noPlace, noPlace}, topAt: [2]int{noPlace, noPlace}}
 }
 
 // factsOf is the facts one read of err finds.
@@ -509,7 +510,7 @@ func (c *capture) ask(s *sample) {
 		_, answered := asked(func() bool { wait = h.RetryAfterHint(); return true })
 		s.local.hint = answer[time.Duration]{v: wait, ok: answered}
 	}
-	if n, ok := s.v.(interface{ CauseWord() string }); ok {
+	if n, ok := s.v.(interface{ CauseWord() string }); ok && c.words {
 		var word string
 		_, answered := asked(func() bool { word = n.CauseWord(); return true })
 		s.local.word = answer[string]{v: word, ok: answered && isWord(word)}
@@ -820,6 +821,9 @@ func fold(s *sample, b *below) result {
 		r.base, r.reason, r.alias = b.child.base, b.child.reason, s.local.found&foundReset
 	case kSyscall, kPath:
 		r.f, r.tmo = f.then(b.f), answer[bool]{v: b.child.tmo.v, ok: true}
+		if s.kind == kPath {
+			r.f.errno = answer[syscall.Errno]{} // it is about a file, and says nothing of the call
+		}
 	case kOp:
 		base := f.then(opFacts(s.label, b.f)).then(b.f)
 		r.f, r.base, r.reason = base, base, s.reason
