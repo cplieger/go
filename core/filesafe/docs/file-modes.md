@@ -103,7 +103,7 @@ A key or credential file is opened once, judged and read in one call:
 
 | The file | Call | A link | Owners it accepts |
 | --- | --- | --- | --- |
-| Named by a person in a setting, such as a mounted secret | `ReadPrivate`, or `ReadPrivateInRoot` inside a tree | followed | root, the effective user, and those of `WithOwners` |
+| Named by a person in a setting, such as a mounted secret | `ReadPrivate`, or `ReadPrivateInRoot` inside a tree | followed, and a `*BrokenLinkError` names where one leads that leads nowhere | root, the effective user, and those of `WithOwners`, or everybody under `WithAnyOwner` |
 | Written by the program itself | `ReadPrivateNoFollow`, or `ReadPrivateInRootNoFollow` | refused with `ErrSymlinkTarget` | the effective user |
 
 ```go

@@ -12,7 +12,10 @@ import (
 // PrivateFileOption changes what [ReadPrivate] accepts.
 type PrivateFileOption func(*privateFileRules)
 
-type privateFileRules struct{ owners []int }
+type privateFileRules struct {
+	owners []int
+	any    bool
+}
 
 // WithOwners accepts a file that one of uids owns, beside root and the effective uid,
 // such as the uid of the program that writes the file for you.
@@ -20,11 +23,19 @@ func WithOwners(uids ...int) PrivateFileOption {
 	return func(r *privateFileRules) { r.owners = uids }
 }
 
+// WithAnyOwner accepts a file whoever owns it. It is for one that is worth nothing alone
+// and is checked by its content, such as a certificate with its key: whoever owns the
+// file can change it.
+func WithAnyOwner() PrivateFileOption {
+	return func(r *privateFileRules) { r.any = true }
+}
+
 // ReadPrivate reads the file at the absolute path that a person named in a setting,
 // such as a key, at most maxBytes, and reports who besides its owner can reach it, as
 // [ReachOf] does. It opens the file once and judges what it opened. It follows a link,
 // as a mounted secret is one, and refuses with [ErrNotOwned] a file that belongs to
-// anybody but root, the effective uid and [WithOwners]. That others can reach the file
+// anybody but root, the effective uid and [WithOwners], unless [WithAnyOwner] is given. A
+// link that leads nowhere is a [*BrokenLinkError]. That others can reach the file
 // is reported and never refused: write one warning where [Reach.Anyone] says so. The
 // other refusals are [ReadBounded]'s.
 func ReadPrivate(ctx context.Context, path string, maxBytes int64, opts ...PrivateFileOption) ([]byte, *Reach, error) {
@@ -33,15 +44,8 @@ func ReadPrivate(ctx context.Context, path string, maxBytes int64, opts ...Priva
 		return nil, nil, err
 	}
 	return readPrivate(ctx, clean, maxBytes, newPrivateFileRules(opts), func() (*os.File, error) {
-		f, err := openRead(clean)
-		if err != nil {
-			return nil, nameOSErr(clean, "open the file", err)
-		}
-		if _, err := statRegular(f, clean); err != nil {
-			_ = f.Close()
-			return nil, nameOSErr(clean, "stat the open file", err)
-		}
-		return f, nil
+		f, _, err := OpenRegular(clean)
+		return f, err
 	})
 }
 
@@ -105,6 +109,9 @@ func readPrivate(ctx context.Context, name string, maxBytes int64, rules *privat
 // ownerErr is nil for the effective uid's own file, and under rules also for root's and
 // for one of its owners.
 func (r *privateFileRules) ownerErr(fi os.FileInfo, name string) error {
+	if r != nil && r.any {
+		return nil
+	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && r != nil {
 		if st.Uid == 0 || slices.ContainsFunc(r.owners, func(uid int) bool { return uidOf(uid) == int64(st.Uid) }) {
 			return nil

@@ -3,6 +3,7 @@ package filesafe
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -37,6 +38,66 @@ func OpenRegularInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error
 		return nil, nil, derivedErr(clean, "stat the open file", err)
 	}
 	return f, fi, nil
+}
+
+// OpenRegular opens the absolute path read-only and returns the open descriptor with that
+// descriptor's FileInfo. It follows links, since a certificate that certbot renews and a
+// secret that Kubernetes mounts are links, and judges what it opened: anything but a
+// regular file is refused with ErrNotRegular. A link that leads nowhere is a
+// [*BrokenLinkError]. Who owns the file is not judged. The open does not block, so a FIFO
+// cannot stall the caller.
+func OpenRegular(path string) (*os.File, os.FileInfo, error) {
+	clean, err := validateAbsClean(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := openRead(clean)
+	if err != nil {
+		return nil, nil, nameOSErr(clean, "open the file", brokenLink(clean, err))
+	}
+	fi, err := statRegular(f, clean)
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, nameOSErr(clean, "stat the open file", err)
+	}
+	return f, fi, nil
+}
+
+// maxLinks is how many links the kernel follows in one path.
+const maxLinks = 40
+
+// brokenLink is err, or a *BrokenLinkError when err says that nothing is there and path is
+// a link.
+func brokenLink(path string, err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	at := inRealFolder(path)
+	target := at
+	for range maxLinks {
+		to, linkErr := os.Readlink(target)
+		if linkErr != nil {
+			break
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(target), to)
+		}
+		target = inRealFolder(to)
+	}
+	if target == at {
+		return err
+	}
+	return &BrokenLinkError{name: new(path), target: new(target), cause: holdCause(ReduceOSError(err))}
+}
+
+// inRealFolder is path with the links of its folder resolved, so that a ".." of a link
+// counts from where the folder is. A folder that is not there stays as it is written.
+func inRealFolder(path string) string {
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return path
+	}
+	return filepath.Join(dir, filepath.Base(path))
 }
 
 // OpenRegularNoFollow opens the absolute path read-only and returns the open
