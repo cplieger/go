@@ -1,0 +1,80 @@
+// Package spelling holds wire types whose field names break the one spelling
+// a table takes, beside names that keep it.
+package spelling
+
+import "reflect"
+
+// Key is an item's path value.
+type Key string
+
+// Bytes bounds a key.
+func (Key) Bytes() (lo, hi int) { return 1, 16 }
+
+// Params misspells its placeholder.
+type Params struct {
+	Item Key `json:"itemID"`
+}
+
+// Query misspells one of its two fields.
+type Query struct {
+	PerPage int32 `json:"perPage,omitempty"`
+	After   Key   `json:"after,omitempty"`
+}
+
+// Paged is embedded, so its member is a member of what embeds it.
+type Paged struct {
+	NextPage string `json:"nextPage"`
+}
+
+// Part is reached through a list alone.
+type Part struct {
+	Kind string `json:"part-kind"`
+}
+
+// Body is a request with a wrong name at each depth. The keys of Labels are
+// what a sender makes them.
+type Body struct {
+	Labels  map[string]string `json:"labels"`
+	Command Command           `json:"command"`
+	Paged
+	Parts []Part `json:"parts"`
+}
+
+// Command is a union with a wrong tag and a wrong member of one case.
+type Command struct {
+	Type    string `json:"cmdType"`
+	NewName string `json:"newName,omitempty"`
+}
+
+// Rename is Command's one case.
+type Rename struct {
+	NewName string `json:"newName,omitempty"`
+}
+
+// Cases are Command's.
+func (Command) Cases() (tag string, cases map[string]reflect.Type) {
+	return "cmdType", map[string]reflect.Type{"rename": reflect.TypeFor[Rename]()}
+}
+
+// Names is an answer with one field for each way to break the rule, then
+// the edges that keep it.
+type Names struct {
+	Camel      string `json:"userID"`
+	Pascal     string `json:"DisplayName"`
+	Short      string `json:"HTTPPort"`
+	Plural     string `json:"userIDs"`
+	PluralMid  string `json:"userIDsList"`
+	ServerName string `json:"HTTPServer"`
+	Digit      string `json:"sha256Sum"`
+	Hyphen     string `json:"sort-by"`
+	Dot        string `json:"a.b"`
+	Double     string `json:"a__b"`
+	Leading    string `json:"_a"`
+	Trailing   string `json:"b_"`
+	DigitFirst string `json:"2fa"`
+	Accent     string `json:"größe"`
+	Untagged   string
+	Letter     string `json:"x"`
+	Digits     string `json:"sha256_2b_64"`
+	Hidden     string `json:"-"`
+}

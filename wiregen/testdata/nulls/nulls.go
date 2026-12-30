@@ -12,7 +12,7 @@ func (ExpiryMs) Range() (lo, hi int64) { return 0, 1<<53 - 1 }
 
 // Subscribe carries a required Null and an optional one.
 type Subscribe struct {
-	Expires httpwire.Null[ExpiryMs]  `json:"expirationTime"`
+	Expires httpwire.Null[ExpiryMs]  `json:"expiration_time"`
 	Maybe   *httpwire.Null[ExpiryMs] `json:"maybe"`
 }
 

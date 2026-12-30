@@ -2,6 +2,16 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## Every field name is snake_case
+
+`Generate` refuses a table with a JSON member, a query parameter or a path parameter that is not snake_case. The error lists all of them, each with its Go field and the right spelling.
+
+1. Change the `json` tag of each field the error names. For a path parameter, change the `{name}` in the row's `Path` too. Give a field that has no tag one.
+2. A new name is another name for every caller, so raise the first number of the table's `Version`.
+3. If you store JSON that is written from the same type, rename the key in the stored data too.
+
+The keys of a map and the names of headers stay as they are. A registry with no `Table` is not checked.
+
 ## The reference begins with an index of the calls
 
 You have to do nothing but generate again. In the contents list of `api-reference.md` and `api-reference.html`, the line of each call now ends with its `Summary`, so a reader finds a call without reading the page.
