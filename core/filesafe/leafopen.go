@@ -39,7 +39,7 @@ func openDirPathInRoot(root *os.Root, dir string) (*os.File, error) {
 // base resolves once, in the kernel. Root.OpenFile cannot refuse a link
 // there: it passes O_NOFOLLOW, then reads the link and retries its target
 // inside the root (os/root_unix.go), which is resolution, not refusal. flag
-// carries the access mode; no-follow, non-blocking and close-on-exec are this
+// carries the access mode; no-follow, close-on-exec and readFlags' two are this
 // function's. display becomes the handle's Name, since openat(2) is given
 // base alone and a bare base would address the working directory.
 func openLeafAt(dir *os.File, base, display string, flag int) (*os.File, error) {
@@ -54,7 +54,7 @@ func openLeafAt(dir *os.File, base, display string, flag int) (*os.File, error) 
 	ctlErr := conn.Control(func(dirfd uintptr) {
 		for {
 			fd, openErr = openatLeaf(int(dirfd), base,
-				flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+				flag|readFlags|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 			// A signal delivered during the open is not a verdict on base.
 			if !errors.Is(openErr, syscall.EINTR) {
 				return
