@@ -186,7 +186,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "" && !s.RemoveByKey, action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Get(ctx, q)
 				return stateOf(name, title, st), err
@@ -216,6 +216,11 @@ func (s *Section[T, S]) saveCodes(set *Set) []errcode.Code {
 		codes = both(codes, []errcode.Code{CodeRightMissing})
 	}
 	return codes
+}
+
+// takesPerson says that a save of the section, or a part of it, is never a key's.
+func (s *Section[T, S]) takesPerson(save httpwire.Access) bool {
+	return save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "" && !s.RemoveByKey
 }
 
 // removing is the actions of the save's row, once what Removes asks for makes sense.
