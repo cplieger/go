@@ -52,6 +52,8 @@ func TestFold(t *testing.T) {
 		"ג\u05f3ורג\u05f3 ג'ורג'":                                                                "גורג גורג",
 		"Spider\u2010Man Spider\u2011Man":                                                        "spider-man spider-man",
 		"Impossible \u2013 Fallout \u2014 \u22121":                                               "impossible - fallout - -1",
+		"«So» \u301dso\u301f":                                                                    "\"so\" \"so\"",
+		"a\u2e3ab \u05d0\u05be\u05d1 \u2015":                                                     "a-b \u05d0-\u05d1 -",
 		"\u201cSo\u201d \u201eso\u201f 5\u2033":                                                  "\"so\" \"so\" 5",
 		"Ｆａｔｅ／ｓｔａｙ":                                                                              "fate/stay",
 		"ﬁlm №5 x² ½ …":                                                                          "film no5 x2 1/2 ...",

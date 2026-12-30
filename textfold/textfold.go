@@ -14,7 +14,7 @@ import (
 // have no key for them.
 var typedAs = map[rune]string{
 	'ß': "ss", 'æ': "ae", 'œ': "oe", 'þ': "th", 'ø': "o", 'ł': "l", 'đ': "d", 'ð': "d", 'ħ': "h", 'ŧ': "t", '×': "x",
-	'‐': "-", '‒': "-", '–': "-", '—': "-", '―': "-", '−': "-", '⁄': "/", '∕': "/", '〜': "~", '“': `"`, '”': `"`, '„': `"`, '‟': `"`,
+	'−': "-", '⁄': "/", '∕': "/", '〜': "~", '“': `"`, '”': `"`, '„': `"`, '‟': `"`, '«': `"`, '»': `"`, '〝': `"`, '〞': `"`, '〟': `"`,
 }
 
 // apostrophes are the signs that stand for one in titles.
@@ -63,7 +63,11 @@ func Fold(s string) string {
 		default:
 			r = unicode.ToLower(unicode.ToUpper(r)) // by way of the capital, which "ς" and "σ" share
 			typed, ok := typedAs[r]
-			if !ok {
+			switch {
+			case ok:
+			case unicode.Is(unicode.Pd, r):
+				typed = "-"
+			default:
 				typed = string(r)
 			}
 			b.WriteString(typed)

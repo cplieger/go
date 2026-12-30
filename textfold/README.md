@@ -11,7 +11,7 @@ It replaces `strings.ToLower` in a search, and the recipe that drops every accen
 - Case goes, with both forms of the small Greek sigma as one.
 - Accents go from Latin and Greek letters: "Čapek" is "capek", and "Việt Nam" is "viet nam".
 - Characters that few keyboards have become what people type for them. "coeur" finds "Cœur", "wolyn" finds "Wołyń", "strasse" finds "Straße", and every kind of dash is "-".
-- Marks that people leave out go in other scripts too: the vowel signs of Hebrew and Arabic, and the dots of the Russian "ё". A mark that makes another letter stays. "が" is not "か", and "й" is not "и".
+- Marks that people leave out go in other scripts too: the vowel signs of Hebrew and Arabic, and in Russian the stress and the dots of "ё". A mark that makes another letter stays. "が" is not "か", and "й" is not "и".
 - Characters that nobody sees go, such as a soft hyphen, a sign of direction or the one that makes a "❤" red.
 - Wide, narrow and joined forms become the usual ones: "Ｆａｔｅ" is "fate", and "ﬁlm" is "film".
 - The apostrophe goes, since nobody types it in a search. "oceans" finds "Ocean's Eleven".
@@ -57,7 +57,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 - "ä" is "a" and not "ae", as in every language but German.
 - textfold does not write one script in another: "tokyo" does not find "東京".
 - It does not split words, rank hits or forgive a typing mistake.
-- It has no rules for one language alone. In Turkish "ı" and "i" are two letters, and here they are one.
+- It has no rules for one language alone. In Turkish "ı" and "i" are two letters, and here they are one. The half-space of Persian goes like every character that nobody sees, so a query with a full space in its place does not find the word.
 - A fold is for comparing. Show people the text itself.
 
 ## Contributing
