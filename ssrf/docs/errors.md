@@ -18,6 +18,8 @@ A `KindDNSFailed` error wraps the resolver's own error when the lookup failed. W
 
 Both accessors hand back text your own caller supplied, the URL or host it asked you to reach, so write it into a message a person reads and keep it out of log records. Sanitizing bounds the damage a hostile value can do to a text sink, removing control and bidirectional characters while keeping `<` and `"`. It says nothing about confidentiality. An HTML page or a JSON document you build yourself still needs that format's own encoder.
 
+`Describe()` says in one fixed sentence for a person why the request was refused, such as "The address leads into a private network, which is not allowed." It names neither the host nor the value. A `Kind`, a `ProxyReason` and a `*ProxyError` have the method too. `Describe` of [httpclient](../../httpclient/docs/responses.md#one-sentence-for-a-person) finds it inside the error of a call.
+
 ## Kinds
 
 | Kind | Meaning |

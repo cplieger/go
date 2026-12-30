@@ -49,6 +49,26 @@ A 3xx is an ordinary `*StatusError`, so the rest of the package handles it uncha
 
 `CauseOf` tries the causes in the table's order and the first match wins, so a DNS lookup that timed out reads `dns`. A TLS handshake that stalled reads `timeout`, because net/http reports it as a timeout that carries no TLS error. A timeout is any error in the chain that reports one, so a `RoundTripper` of yours that wraps a timeout with `%w` reads `timeout` under net/http's `*url.Error`, whose own `Timeout()` reads only the error it holds. An `AttemptTimeout` mark reads `timeout` where no earlier cause matches, whatever error it wraps. `CauseOf` sees through `Permanent` and `MarkTransient`. `IsTransient` accepts the DNS, refused, reset and timeout causes and never a TLS failure or an oversized body, unless one of its earlier rules decides first: a mark, a status, the caller's own context or a proxy's answer, in the order its doc lists. A proxy's answer to `CONNECT` has no cause: `IsTransient` accepts a 5xx answer a retry can change and refuses every other one.
 
+## One sentence for a person
+
+`Describe(err)` says why a call failed in words a person understands, for a page or a log line:
+
+```go
+if err != nil {
+	return fmt.Errorf("Sonarr did not answer our question. %s", httpclient.Describe(err))
+}
+// Sonarr did not answer our question. The server's certificate has expired, or is not valid yet.
+```
+
+- The sentence is fixed text. It never holds an address, a name, a key or a word of the other side. So the name of the server and a status code are yours to add.
+- It says more than a cause. A name that leads nowhere reads differently from a name server that keeps silent, and an unknown certificate authority differently from an expired certificate. An alert keeps the name TLS gives it, such as "certificate required".
+- A failure at the proxy is told as the proxy's.
+- An error of [ssrf](../../ssrf) brings its own sentence, and so can one of yours. Give its type a method `Describe() string`, and `Describe` prefers it to everything below it. Keep names and addresses out of that sentence yourself.
+- A cancelled call reads "The call was stopped before it ended.", whatever failed beside it.
+- The words can get better in any version. Compare `CauseOf` or a reason, never a sentence.
+
+`Cause`, `StatusError`, `RedirectReason` and `ProxyConnectReason` have the method too, for code that holds only the reason.
+
 ## Body helpers
 
 | Helper | What it does |
