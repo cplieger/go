@@ -476,25 +476,11 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	row = cmp.Or(row, r)
 	h := w.Header()
 	takeOver(h)
-	env, status := c.envelope(r, ep, e)
-	if m.unchallenged(status) {
-		logError(r, msgUnchallenged, "code", env.Code)
-		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
+	env := c.envelope(r, ep, e, requestID(row, h))
+	if code := c.answerCode(r, m, &env, refused, issued && env.Code == e.Code); code != env.Code {
+		env = c.failure(code, env.RequestID)
 	}
-	if m.mayHaveRun(c, env.Code, issued && env.Code == e.Code) {
-		logError(r, "httpwire: a handler answered a code its row answers only before the handler", "code", env.Code)
-		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
-	}
-	env.RequestID = requestID(row, h)
-	status = c.fit(r, &env, status)
-	if failure := m.failBefore(r, c, refused, &env); failure != "" && failure != env.Code {
-		id, f := env.RequestID, &Error{Code: failure}
-		if failure == CodeInternalNotRun {
-			f.Message = notRunMessage
-		}
-		env, status = c.envelope(r, nil, f)
-		env.RequestID = id
-	}
+	status := c.specs[env.Code].Status
 	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e, decided), code: env.Code, status: status})
 	// Inside an API its writer names the refusal it sends, read from this
 	// mark, on the access line (send); outside one it is named here.
@@ -519,6 +505,35 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	// here, as the row writer drops them.
 	dropTrailers(h)
 	httpserver.WriteJSONStatus(w, status, env)
+}
+
+// answerCode is the code env's refusal, written for a refusal with code
+// refused, is answered with: env's own, its fields cut to fit, or the
+// failure that takes its place. issued says that the binder issued it under
+// that code.
+func (c *Catalog) answerCode(r *http.Request, m *handlerMark, env *Envelope, refused errcode.Code, issued bool) errcode.Code {
+	code := env.Code
+	switch {
+	case m.unchallenged(c.specs[code].Status):
+		logError(r, msgUnchallenged, "code", code)
+		code = CodeInternalError
+	case m.mayHaveRun(c, code, issued):
+		logError(r, "httpwire: a handler answered a code its row answers only before the handler", "code", code)
+		code = CodeInternalError
+	case !fit(r, env):
+		code = CodeInternalError
+	}
+	return m.failBefore(r, c, refused, code)
+}
+
+// failure is the envelope of internal_error or internal_not_run, in
+// httpwire's words alone.
+func (c *Catalog) failure(code errcode.Code, id string) Envelope {
+	message := internalMessage
+	if code == CodeInternalNotRun {
+		message = notRunMessage
+	}
+	return Envelope{Code: code, Message: message, Remediation: c.specs[code].Remediation, RequestID: id}
 }
 
 // markFor is the mark of the request a refusal written through w for r
@@ -549,9 +564,9 @@ func (c *Catalog) codeAttr(code errcode.Code) []any {
 }
 
 // fit cuts env to MaxEnvelopeBytes encoded, as WriteJSONStatus encodes it
-// with its newline: its fields halved until it fits, else internal_error,
-// whose status it answers.
-func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
+// with its newline: its fields halved until it fits. It answers false for
+// one that does not fit without any.
+func fit(r *http.Request, env *Envelope) bool {
 	had := len(env.Fields)
 	for {
 		b, err := json.Marshal(env)
@@ -560,57 +575,46 @@ func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
 			if len(env.Fields) < had {
 				logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes, its fields cut", "code", env.Code, "fields", had, "kept", len(env.Fields))
 			}
-			return status
+			return true
 		case len(env.Fields) > 0:
 			env.Fields = env.Fields[:len(env.Fields)/2]
 		default:
 			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields", "code", env.Code, "fields", had)
-			id := env.RequestID
-			*env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
-			env.RequestID = id
-			return status
+			return false
 		}
 	}
 }
 
 // envelope is e as written for row ep, nil outside an API, whose union a
-// field's code may come from.
-func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelope, status int) {
+// field's code may come from: internal_error, logged, for one it cannot write.
+func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error, id string) Envelope {
 	if e == nil {
 		logError(r, "httpwire: a nil *Error was answered")
-		e = &Error{Code: CodeInternalError}
+		return c.failure(CodeInternalError, id)
 	}
 	spec, ok := c.Lookup(e.Code)
 	if !ok {
 		logError(r, "httpwire: error code with no catalog row", c.codeAttr(e.Code)...)
-		spec, _ = c.Lookup(CodeInternalError)
-		e = &Error{Code: CodeInternalError}
+		return c.failure(CodeInternalError, id)
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
 		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds", "code", e.Code, "problem", problem)
-		spec, _ = c.Lookup(CodeInternalError)
-		e = &Error{Code: CodeInternalError}
+		return c.failure(CodeInternalError, id)
 	}
 	fields, ok := c.fieldsOf(r, ep, e)
-	if !ok {
-		spec, _ = c.Lookup(CodeInternalError)
-		e = &Error{Code: CodeInternalError}
+	if !ok || e.Code == CodeInternalError {
+		return c.failure(CodeInternalError, id)
 	}
-	env = Envelope{Code: e.Code, Remediation: cmp.Or(e.remediation, spec.Remediation)}
-	if e.Code == CodeInternalError {
-		env.Message = internalMessage
-		return env, spec.Status
+	env := Envelope{
+		Code: e.Code, Message: boundText(e.Message), Remediation: cmp.Or(e.remediation, spec.Remediation), RequestID: id,
+		Reason: reasonOf(r, e), Fields: fields, Detail: detail,
 	}
-	env.Message = boundText(e.Message)
-	env.Reason = reasonOf(r, e)
-	env.Fields = fields
 	if wait := c.waitOf(r, e); wait > 0 {
 		env.RetryAfterMS = ceilDiv(wait, time.Millisecond)
 	}
 	env.Upstream = upstreamOf(r, e)
-	env.Detail = detail
-	return env, spec.Status
+	return env
 }
 
 // waitOf is the wait e's answer carries: e's own when positive, else its

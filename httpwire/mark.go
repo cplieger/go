@@ -407,29 +407,28 @@ func (f *owedRefusal) hand() {
 	f.auditor.Refused(f.r, f.row, f.e)
 }
 
-// failBefore is the failure env takes when written for r through c in a
-// routed stage before the row's handler ran, for a refusal with code
-// refused, or "" to keep it: an internal_error, and before stageSlot a
+// failBefore is the code an answer with code takes when written for r
+// through c for a refusal with code refused: its own, but in a routed stage
+// before the row's handler ran an internal_error, and before stageSlot a
 // code c does not flag PreLookup (logged), say nothing ran,
 // internal_not_run, unless c holds refused without NoEffect, whose answer
 // path may have acted: then internal_error. A nil or uncatalogued refusal,
 // and an internal_error of the binder's or the guard's own, say nothing ran.
-func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused errcode.Code, env *Envelope) errcode.Code {
+func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused, code errcode.Code) errcode.Code {
 	if m == nil {
-		return ""
+		return code
 	}
-	code := env.Code
 	m.mu.Lock()
 	stage := m.stage
 	m.mu.Unlock()
 	switch {
 	case stage == stageRan || stage == stageNone:
-		return ""
+		return code
 	case code == CodeInternalError:
 	case stage != stageSlot && !c.PreLookup(code):
 		logError(r, "httpwire: a code the catalog does not flag PreLookup was attempted before any slot was read", "code", code)
 	default:
-		return ""
+		return code
 	}
 	if c.mayHaveActed(refused) {
 		return CodeInternalError
