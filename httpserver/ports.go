@@ -204,7 +204,7 @@ func (p *Ports) tellRefused(f *portsInForce, proxies []int) {
 	if len(f.hostsRefused.PublicURLs)+len(f.hostsRefused.Aliases)+len(f.opsRefused.Setting)+len(proxies) == 0 {
 		return
 	}
-	orDefault(p.logger).Warn("httpserver: some addresses or names in the settings count for nothing",
+	orDefault(p.logger).Warn("httpserver.settings.refused",
 		"public_urls", fromOne(f.hostsRefused.PublicURLs), "aliases", fromOne(f.hostsRefused.Aliases),
 		"monitoring_names", fromOne(f.opsRefused.Setting), "trusted_proxies", fromOne(proxies))
 }

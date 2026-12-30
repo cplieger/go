@@ -430,7 +430,7 @@ func TestPortsConditions(t *testing.T) {
 	log, rec := capture.New()
 	c.Logger = log
 	p, _, _ := openPorts(t, c)
-	const line = "httpserver: some addresses or names in the settings count for nothing"
+	const line = "httpserver.settings.refused"
 	for key, want := range map[capture.AttrName]string{"public_urls": "[1]", "aliases": "[1]", "monitoring_names": "[1]", "trusted_proxies": "[2]"} {
 		if !rec.HasAttr(line, key, want) {
 			t.Errorf("the log does not say %s=%s: %q", key, want, rec.Messages())

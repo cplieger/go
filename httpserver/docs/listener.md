@@ -51,7 +51,7 @@ return ports.Run(ctx, &httpserver.Site{
 })
 ```
 
-- **What fails a start:** two addresses that would share a socket, a port that is taken, and certificates that do not open. `errors.Is(err, httpserver.ErrPortsCertificates)` tells the last one, for an app that goes on without its ports. A wrong entry in the settings never does: it counts for nothing, one Warn line names its place, and it is a condition.
+- **What fails a start:** two addresses that would share a socket, a port that is taken, and certificates that do not open. `errors.Is(err, httpserver.ErrPortsCertificates)` tells the last one, for an app that goes on without its ports. A wrong entry in the settings never does: it counts for nothing, the log line `httpserver.settings.refused` names its place, and it is a condition.
 - **The limits** are the same in every app: 10 seconds for the header of a request and 64 KiB for its size, 30 seconds for the body, 60 for the answer. A handler that needs longer, for an upload or an open line, moves its own deadline with `http.NewResponseController(w)`.
 - **`Outer`** runs before the access log. A middleware that only adds a value to the context, such as one that resolves the client's address, belongs there. **`Inner`** runs between the gate and `Handler`. Nothing in it may replace the request, or the access log loses the route.
 - **A stop** calls `Drain` once, for what would hold it up: held requests, open lines and every WebSocket. The open requests have five seconds. Then their connections are cut and their contexts end. `Run` returns when no handler runs any more, so nothing you close after it is still in use. A handler that listens neither to its context nor to `Drain` holds `Run` up.
