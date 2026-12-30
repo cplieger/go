@@ -456,7 +456,8 @@ type Past struct {
 	At, Until time.Time
 	// Fits is nil when this version can go back to it. Otherwise it is what [Back] would
 	// say: [ErrOlder] for the state before an update, to which only the version that wrote
-	// it goes, or [ErrNewer]. It is about the state alone: when a newer version has changed
+	// it goes, or [ErrNewer]. With [ErrDamaged] a file in it was damaged when it was
+	// replaced: Back brings that back as it was, and the app cannot read it. It is about the state alone: when a newer version has changed
 	// a file since that the state has not, Back says so.
 	Fits error
 }
@@ -484,30 +485,37 @@ func Earlier(ctx context.Context, c Config) (all []Past, err error) {
 // fits opens no file of today, which the app may have open.
 func (c *Config) fits(ctx context.Context, name string, x change) error {
 	s := &Set{c: *c}
+	var damaged error
 	for _, f := range x.Files {
+		if f.Bad {
+			damaged = &fileError{f.Name, ErrDamaged}
+		}
 		if f.New || f.Bad {
 			continue
 		}
-		i := slices.IndexFunc(c.Files, func(o File) bool { return o.Name == f.Name })
-		if i < 0 {
-			return ErrNewer
-		}
-		behind := false
-		err := with(ctx, filepath.Join(c.Dir, name, f.Name+".db"), looking, func(q *conn) error {
-			h, in, err := readParts(ctx, q)
-			if err == nil {
-				behind, err = s.judge(h, in, c.Files[i])
-			}
-			return err
-		})
-		if err == nil && behind && x.By == byUpdate { // the next start would only update it again
-			err = ErrOlder
-		}
-		if err != nil {
+		if err := s.fitsOne(ctx, s.in(name, f.Name+".db"), f.Name, x.By == byUpdate); err != nil {
 			return &fileError{f.Name, err}
 		}
 	}
-	return nil
+	return damaged
+}
+
+func (s *Set) fitsOne(ctx context.Context, path, name string, updated bool) error {
+	i := slices.IndexFunc(s.c.Files, func(o File) bool { return o.Name == name })
+	if i < 0 {
+		return ErrNewer
+	}
+	return with(ctx, path, looking, func(q *conn) error {
+		h, in, err := readParts(ctx, q)
+		if err != nil {
+			return err
+		}
+		behind, err := s.judge(h, in, s.c.Files[i])
+		if err == nil && behind && updated { // the next start would only update it again
+			err = ErrOlder
+		}
+		return err
+	})
 }
 
 // readList reads a mark that holds, or the list of a finished change.
@@ -537,7 +545,7 @@ func inOrder(steps ...func() error) error {
 }
 
 // Back returns to a state that [Earlier] lists, or with an empty name to the newest
-// that this version can read. What was saved since is not in it, and a file the change
+// that is of no newer version. A file in it that was damaged comes back as it was. What was saved since is not in it, and a file the change
 // brought is gone. To the state before an update goes only the version that wrote it.
 // Any other goes through the steps it lacks. Every [Part.WentBack] runs, and no number
 // is given a second time. The store is closed while Back runs. The state it leaves is
@@ -598,7 +606,7 @@ func (s *Set) choose(ctx context.Context, all []Past, name string) (string, chan
 			none = p.Fits
 			continue
 		}
-		if p.Fits != nil {
+		if p.Fits != nil && !errors.Is(p.Fits, ErrDamaged) { // a person may want just that file back
 			return p.Name, change{}, p.Fits
 		}
 		x, err := readList(s.in(p.Name, listName))

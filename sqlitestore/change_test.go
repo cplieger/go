@@ -156,6 +156,30 @@ func TestEarlier_saysWhatFits(t *testing.T) {
 	}
 }
 
+// What a restore has replaced because it was damaged is no state for a page to offer.
+func TestEarlier_saysWhatIsDamaged(t *testing.T) {
+	c := config(t, file("app", people...))
+	from := backupOf(t, c, "a", create)
+	p := filepath.Join(c.Dir, "app.db")
+	if err := os.WriteFile(p, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: from, WithoutToday: true}); err != nil {
+		t.Fatal(err)
+	}
+	all := earlier(t, c)
+	if len(all) != 1 || !errors.Is(all[0].Fits, sqlitestore.ErrDamaged) || sqlitestore.FileOf(all[0].Fits) != "app" {
+		t.Fatalf("Earlier() = %+v, want %v of app", all, sqlitestore.ErrDamaged)
+	}
+	holdsNow(t, c, "a")
+	if err := sqlitestore.Back(t.Context(), c, all[0].Name); err != nil {
+		t.Fatalf("Back() to it error = %v", err)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "broken" {
+		t.Errorf("the file has %q, %v, want what a person may still rescue", b, err)
+	}
+}
+
 func TestEarlier_goesAfterItsTime(t *testing.T) {
 	c := config(t, file("app", people...))
 	closed(t, create(t, c))

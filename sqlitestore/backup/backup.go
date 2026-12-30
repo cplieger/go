@@ -101,7 +101,8 @@ type Backups struct {
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
 	keep   map[string]Keep
-	roomed time.Time // when a night has last looked for room to give back, zero before the first
+	on     map[string]time.Time // when the nightly ones of a file were switched on again
+	roomed time.Time            // when a night has last looked for room to give back, zero before the first
 
 	from bool // the folder is c.Dir, whatever a person has chosen
 }
@@ -143,7 +144,7 @@ func New(c Config) (*Backups, error) {
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, stay: map[string]bool{}}
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, on: map[string]time.Time{}, stay: map[string]bool{}}
 }
 
 // SetKeep says from now on how many stay, in place of [Config.Keep]. The app calls it at
@@ -158,7 +159,13 @@ func (b *Backups) SetKeep(keep map[string]Keep) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	before := b.keep
 	b.keep = maps.Clone(keep)
+	for _, f := range b.c.Store.Files {
+		if before != nil && before[f.Name].of(Nightly) == 0 && b.keep[f.Name].of(Nightly) > 0 {
+			b.on[f.Name] = time.Now()
+		}
+	}
 	for name, s := range b.files {
 		if b.keep[name].of(Nightly) == 0 { // nobody tries again
 			s.LastFailed = time.Time{}
@@ -485,15 +492,24 @@ func (b *Backups) name(file string, at time.Time) string {
 
 const stamp = "20060102T150405Z"
 
-func digest(path string) (string, error) {
+func digest(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", filesafe.ReduceOSError(err)
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", filesafe.ReduceOSError(err)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		_, err := io.CopyN(h, f, 16<<20)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", filesafe.ReduceOSError(err)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -510,7 +526,7 @@ func (b *Backups) optimize(ctx context.Context, db *sqlitestore.DB, file string,
 
 // look takes down what is in a finished copy.
 func (r *record) look(ctx context.Context, path string, db *sqlitestore.DB, q sqlitestore.Queryer) (err error) {
-	if r.Digest, err = digest(path); err == nil {
+	if r.Digest, err = digest(ctx, path); err == nil {
 		r.Without, r.Rows, err = contents(ctx, db, q)
 	}
 	return err

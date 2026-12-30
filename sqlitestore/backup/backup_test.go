@@ -529,6 +529,66 @@ func TestSetKeep_switchedOff(t *testing.T) {
 	})
 }
 
+// An app closes its store and opens it again while the night's backup runs.
+func TestRun_endedByAClose(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
+	a.save(t, "notes", "with recursive n(i) as (select 1 union all select i+1 from n where i < 60) insert into notes(body) select printf('%.*c', 1000000, 'x') from n")
+	set, ended := a.set, make(chan error, 1)
+	go func() {
+		_, err := a.b.Run(t.Context(), backup.Nightly, "")
+		ended <- err
+	}()
+	for a.b.State(time.Now()).Running == nil {
+		time.Sleep(time.Millisecond)
+	}
+	if err := set.Close(t.Context()); err != nil {
+		t.Fatalf("Close() beside a backup error = %v", err)
+	}
+	if err := <-ended; !errors.Is(err, sqlitestore.ErrClosed) {
+		t.Fatalf("Run() error = %v, want %v", err, sqlitestore.ErrClosed)
+	}
+	if !strings.Contains(a.log.String(), "backup.ended_by_close file=notes") {
+		t.Errorf("nothing says so:\n%s", a.log.String())
+	}
+	if left, err := os.ReadDir(a.c.Dir); err != nil || len(left) != 0 {
+		t.Errorf("it has left %v, %v", left, err)
+	}
+	var err error
+	if a.set, err = sqlitestore.Open(t.Context(), a.c.Store); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if at := a.b.Next(t.Context(), now, now.Hour()); at.After(now.Add(time.Hour)) {
+		t.Errorf("the next try is at %v, want one within the hour", at)
+	}
+	if made := a.run(t, backup.Nightly); len(made) != 1 {
+		t.Errorf("the night was made up for with %d backups, want 1", len(made))
+	}
+}
+
+// Nobody can be late with what was switched on a minute ago.
+func TestSetKeep_onAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, nil)
+		off := map[string]backup.Keep{"notes": none, "accounts": none}
+		a.next(t)
+		if err := a.b.SetKeep(off); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(72 * time.Hour)
+		if err := a.b.SetKeep(map[string]backup.Keep{"accounts": none}); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		if s := a.b.State(now.Add(time.Hour)); len(s.Conditions) != 0 {
+			t.Errorf("an hour after they were switched on: %v, want none", s.Conditions)
+		}
+		if s := a.b.State(now.Add(3 * time.Hour)); fmt.Sprint(s.Conditions) != "["+backup.CondLate+"]" {
+			t.Errorf("three hours after it and still none: %v, want %s", s.Conditions, backup.CondLate)
+		}
+	})
+}
+
 // Switching the backups off while one is made must not take the others away.
 func TestSetKeep_duringARun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
