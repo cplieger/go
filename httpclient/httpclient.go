@@ -1332,13 +1332,31 @@ func RefuseAllRedirects(*http.Request, []*http.Request) error {
 // RedirectPolicy) is a CheckRedirect.
 type CheckRedirect = func(req *http.Request, via []*http.Request) error
 
+// dialTimeout is a variable so that a test need not wait for it.
+var dialTimeout = 30 * time.Second
+
+// markOwnTimeout marks the end of dial's own dialTimeout as one failed attempt. The
+// net package tells it with the same value as the end of the caller's time, so it is
+// told apart here: a caller that has less than dialTimeout left ends the dial.
+func markOwnTimeout(dial func(ctx context.Context, network, addr string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		end, bounded := ctx.Deadline()
+		callers := bounded && time.Until(end) <= dialTimeout
+		c, err := dial(ctx, network, addr)
+		if err == nil || !isTimeout(err) || callers || ctx.Err() != nil {
+			return c, err
+		}
+		return c, AttemptTimeout(err)
+	}
+}
+
 // baseTransport is the transport every constructor starts from through
 // [Transport]: net/http's documented DefaultTransport values, with no proxy.
 // It never reads http.DefaultTransport, so another package's replacement,
 // wrapper or change of that global does not reach it.
 func baseTransport() *http.Transport {
 	return &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,
