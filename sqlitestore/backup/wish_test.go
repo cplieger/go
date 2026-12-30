@@ -164,7 +164,7 @@ func TestCarryOut_heedsNoWishAmongTheBackups(t *testing.T) {
 	a := newApp(t, nil)
 	made := a.run(t, backup.ByHand)
 	a.save(t, "notes", oneNote)
-	if err := a.b.Ask(t.Context(), backup.Choice{Names: []string{made[0].Name}, Trusted: true}); err != nil {
+	if err := a.b.Ask(t.Context(), backup.Choice{Names: []string{made[0].Name}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(filepath.Join(a.c.Store.Dir, "restore.json"), filepath.Join(a.c.Dir, "restore.json")); err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -111,7 +112,7 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	store(t, c, storecmd.Done, "There is no backup in", "backups")
 	store(t, c, storecmd.Usage, "no command", "repair")
 	store(t, c, storecmd.Usage, "takes no --force", "check", "--force")
-	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--trusted] [--without-today=FILE]", "restore")
+	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--without-today=FILE]", "restore")
 	store(t, c, storecmd.Failed, "no file", "reset", "nobody")
 	store(t, c, storecmd.Done, "The files of the store are: notes, accounts.")
 
@@ -148,8 +149,7 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	if err := os.Chmod(filepath.Join(c.Dir, name), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	store(t, c, storecmd.Failed, "add --trusted", "restore", name, "--without-today=notes")
-	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today=notes", "--trusted")
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today=notes")
 	store(t, c, storecmd.Done, "notes: in order.", "check")
 }
 
@@ -271,6 +271,10 @@ func TestExplain(t *testing.T) {
 	_, err := sqlitestore.Open(t.Context(), config(t).Store)
 	if got := storecmd.Explain("notes", err); !strings.Contains(got, "notes store backups lists them") {
 		t.Errorf("Explain(%v) = %q", err, got)
+	}
+	forgotten := fmt.Errorf("%w: /data/live is a part of the container", sqlitestore.ErrNotMounted)
+	if got := storecmd.Explain("notes", forgotten); !strings.Contains(got, "what notes saves would be gone") || !strings.Contains(got, "/data/live") {
+		t.Errorf("Explain(%v) = %q", forgotten, got)
 	}
 	other := errors.New("of somebody else")
 	if got := storecmd.Explain("notes", other); got != other.Error() {

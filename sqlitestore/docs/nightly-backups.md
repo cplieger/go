@@ -48,6 +48,8 @@ A night that was missed is due at once after the next start. After a failure the
 
 A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
 
+`OthersCanChange` and `OthersCanRead` say what the rights of the file and its folders let other people do. Show it in one line, and leave the rest to the person: how they keep their backups is theirs to decide, and no restore is refused because of it. A backup in which somebody has added a table or a trigger is refused, as `foreign`.
+
 `Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again. A backup that names no key does not say it, such as one by the command.
 
 A store that is open cannot be replaced. So your app writes down what a person wants, starts again, and carries it out before it opens the store:
@@ -80,7 +82,6 @@ Backups of one run have the same `Run` and belong together. Show them as one lin
 
 | Error | Code | What it means | What your app does |
 | --- | --- | --- | --- |
-| `backup.ErrOthersCanChange` | `others_can_change` | the rights of the file, its folder or one above it let somebody else change it | asks a person, and sets `Trusted` |
 | `sqlitestore.ErrToday` | `today_unreadable` | what only today's file has would be lost, such as keys, and with `Back` what was removed since is there again | asks a person, and names the file in `WithoutToday` |
 | `sqlitestore.ErrNewer` | `newer` | a newer version of your app made it | says which version |
 | `sqlitestore.ErrOlder` | `older` | it is the state before an update, and only the version from before goes back to it | does not offer it: `Past.Fits` says so |
