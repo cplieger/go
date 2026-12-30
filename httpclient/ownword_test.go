@@ -85,7 +85,7 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 		syscall.EMFILE:        {"too_many_open_files", "This machine has no room for one more connection."},
 		syscall.EHOSTUNREACH:  {"unreachable", "The server's machine cannot be reached over the network."},
 		syscall.ECONNREFUSED:  {"refused", "Nothing answers at the server's address and port."},
-		syscall.EINVAL:        {"system", "The request failed: invalid argument."},
+		syscall.EINVAL:        {"", "The request failed: invalid argument."},
 	} {
 		t.Run(errno.Error(), func(t *testing.T) {
 			for _, err := range []error{dial(errno), LogSafeError(dial(errno))} {
@@ -101,6 +101,11 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 	file := &fs.PathError{Op: "open", Path: "/run/secrets/ca.pem", Err: syscall.EACCES}
 	if got := CauseWord(file); got != "" || Describe(file) != CauseUnknown.Describe() {
 		t.Errorf("a file that cannot be read is told as %q, %q", got, Describe(file))
+	}
+	for _, none := range []error{fmt.Errorf("secret file: %w", syscall.ENOENT), &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}} {
+		if got := CauseWord(none); got != "" {
+			t.Errorf("CauseWord(%v) = %q, want none: it is no call", none, got)
+		}
 	}
 	for _, both := range []error{errors.Join(syscall.EACCES, dial(syscall.EHOSTUNREACH)), errors.Join(dial(syscall.EHOSTUNREACH), syscall.EACCES)} {
 		if got := CauseWord(both); got != "unreachable" || Describe(both) != noRoute {
