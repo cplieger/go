@@ -9,6 +9,11 @@ export const MAX_KINDS = 64;
 /** The longest word, in characters: 64 lists with the longest names and versions fit. */
 export const MAX_WORD = 16_384;
 
+/** The run of the server that a version is from. */
+export function runOf(version: string): string {
+  return version.split(".", 1)[0] ?? "";
+}
+
 const VERSION = /^[\x20\x21\x23-\x5b\x5d-\x7e]{1,64}$/;
 const ENTRY =
   /([a-z][a-z0-9_]{0,31})="([\x20\x21\x23-\x5b\x5d-\x7e]{1,64})"(?:$|[ \t]*,[ \t]*(?=[a-z]))/y;
