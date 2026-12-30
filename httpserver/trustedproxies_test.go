@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
@@ -792,5 +793,93 @@ func TestTrustedProxiesReplaceRacingCloseAppliesOrRefuses(t *testing.T) {
 		if p, err := f.tp.Replace([]string{"10.0.0.7"}); !errors.Is(err, errClosed) || p != nil {
 			t.Errorf("run %d: Replace after Close returned = %v, %v; want nil and the closed error", i, p, err)
 		}
+	}
+}
+
+// A relay entered by itself is told in every spelling it can be entered in.
+func TestTrustedProxiesNamesItsRelays(t *testing.T) {
+	src := staticRoutes([]netip.Addr{netip.MustParseAddr("172.18.0.1"), netip.MustParseAddr("fd00::1")})
+	entries := []string{"10.0.0.5", "172.18.0.1", "nope", " 172.18.0.1/32", "::ffff:172.18.0.1", "FD00:0::1", "172.18.0.0/16", "::ffff:172.18.0.1/128"}
+	want := []int{1, 3, 4, 5, 7}
+	tp, _ := newTrustedProxies(t.Context(), entries, trustOptions{src: src})
+	got := tp.Refused()
+	if !slices.Equal(got.Relays, want) || !slices.Equal(got.Positions, []int{2}) {
+		t.Errorf("Refused() = %+v; want relays %v and position 2 refused", got, want)
+	}
+	got.Relays[0] = 99
+	if again := tp.Refused().Relays; !slices.Equal(again, want) {
+		t.Errorf("a caller changed the set's relays to %v", again)
+	}
+}
+
+func TestTrustedProxiesCheckSaysWhetherASaveLocksOut(t *testing.T) {
+	src := staticRoutes([]netip.Addr{netip.MustParseAddr("172.18.0.1")})
+	today := []string{"172.18.0.0/16"}
+	for name, tc := range map[string]struct {
+		peer, proto string
+		tls         bool
+		entries     []string
+		want        bool
+	}{
+		"through the proxy, kept":                      {peer: "172.18.0.9", proto: "https", entries: []string{"172.18.0.9"}, want: true},
+		"through the proxy, taken away":                {peer: "172.18.0.9", proto: "https", entries: nil},
+		"through the proxy, another in its place":      {peer: "172.18.0.9", proto: "https", entries: []string{"172.18.0.8"}},
+		"through the proxy over TLS, taken away":       {peer: "172.18.0.9", proto: "https", tls: true, entries: nil, want: true},
+		"straight over TLS, the proxy taken away":      {peer: "192.0.2.7", tls: true, entries: nil, want: true},
+		"straight over TLS, its own network entered":   {peer: "192.0.2.7", tls: true, entries: []string{"192.0.2.0/24"}, want: true},
+		"straight over TLS, its own address entered":   {peer: "192.0.2.7", tls: true, entries: []string{"192.0.2.7"}},
+		"straight and plain, nothing about it changes": {peer: "192.0.2.7", entries: []string{"172.18.0.9"}, want: true},
+		"straight and plain, its own address entered":  {peer: "192.0.2.7", entries: []string{"192.0.2.7"}},
+	} {
+		tp, _ := newTrustedProxies(t.Context(), today, trustOptions{src: src})
+		r := httptest.NewRequest(http.MethodPut, "/", http.NoBody)
+		r.RemoteAddr = tc.peer + ":4000"
+		if tc.proto != "" {
+			r.Header.Set("X-Forwarded-For", "203.0.113.4")
+			r.Header.Set("X-Forwarded-Proto", tc.proto)
+		}
+		if tc.tls {
+			r.TLS = &tls.ConnectionState{}
+		}
+		if _, got := tp.Check(r, tc.entries); got != tc.want {
+			t.Errorf("%s: admits = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// The gate let r in as HTTPS before the routes became unreadable. With the proxy's network taken away it would be refused,
+// so the save still locks out.
+func TestTrustedProxiesCheckTakesTheGatesDecision(t *testing.T) {
+	routes := &fakeRoutes{}
+	routes.set(nil, "172.18.0.1")
+	tp, _ := newTrustedProxies(t.Context(), []string{"172.18.0.0/16"}, trustOptions{src: routes.read})
+	r := httptest.NewRequest(http.MethodPut, "/", http.NoBody)
+	r.RemoteAddr = "172.18.0.9:4000"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r = r.WithContext(context.WithValue(r.Context(), gateKey{}, &gateRequest{https: true}))
+	routes.set(errors.New("no route file"))
+	tp.recheck()
+	if refused, admits := tp.Check(r, nil); admits || !refused.RoutesUnreadable {
+		t.Errorf("Check = %+v, %v; want unreadable routes and false", refused, admits)
+	}
+}
+
+// Check answers for the routes as they are now and leaves the set, its refusals
+// and its log as they were.
+func TestTrustedProxiesCheckChangesNothing(t *testing.T) {
+	logs, routes := &lockedBuffer{}, &fakeRoutes{}
+	routes.set(nil, "172.18.0.1")
+	tp, _ := newTrustedProxies(t.Context(), []string{"10.0.0.5"}, trustOptions{src: routes.read, logger: slog.New(slog.NewTextHandler(logs, nil))})
+	live, refused := tp.Live(), tp.Refused()
+	routes.set(nil, "10.0.0.7")
+	got, admits := tp.Check(nil, []string{"nope", "10.0.0.7", "10.1.0.0/16"})
+	if !admits || !slices.Equal(got.Positions, []int{0}) || !slices.Equal(got.Relays, []int{1}) || got.RefusedSince.IsZero() {
+		t.Errorf("Check = %+v, %v; want position 0 refused, 1 a relay, and true", got, admits)
+	}
+	if again := tp.Refused(); !slices.Equal(tp.Live(), live) || again.Positions != nil || again.Relays != nil || again.RefusedSince != refused.RefusedSince {
+		t.Errorf("after Check: Live() = %v, Refused() = %+v; want %v and %+v", tp.Live(), again, live, refused)
+	}
+	if s := logs.String(); s != "" {
+		t.Errorf("Check logged %q", s)
 	}
 }

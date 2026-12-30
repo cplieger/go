@@ -42,7 +42,7 @@ func restore(t *testing.T, c sqlitestore.Config, from string) {
 
 func earlier(t *testing.T, c sqlitestore.Config) []sqlitestore.Past {
 	t.Helper()
-	all, err := sqlitestore.Earlier(c)
+	all, err := sqlitestore.Earlier(t.Context(), c)
 	if err != nil {
 		t.Fatalf("Earlier() error = %v", err)
 	}
@@ -122,6 +122,61 @@ func TestBack_whatANewerVersionSavedStays(t *testing.T) {
 	holdsNow(t, next, "weeks of work")
 	if got := earlier(t, next); len(got) != 4 || got[0].By != "back" || got[1].By != "update" {
 		t.Errorf("Earlier() = %+v, want what this has replaced before all others", got)
+	}
+}
+
+// A page offers only what works, and asks while the app has the store open.
+func TestEarlier_saysWhatFits(t *testing.T) {
+	old := config(t, file("app", people...))
+	closed(t, create(t, old))
+	next := old
+	next.Files = []sqlitestore.File{file("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}
+	from := backupOf(t, next, "a") // the first start of the newer version updates
+	restore(t, next, from)
+	s := open(t, next)
+	for _, tt := range []struct {
+		c                sqlitestore.Config
+		restored, before error // what the restore has replaced, and the update
+	}{{next, nil, sqlitestore.ErrOlder}, {old, sqlitestore.ErrNewer, nil}} {
+		all := earlier(t, tt.c)
+		if len(all) != 2 || !errors.Is(all[0].Fits, tt.restored) || !errors.Is(all[1].Fits, tt.before) {
+			t.Fatalf("Earlier() = %+v, want %v and %v", all, tt.restored, tt.before)
+		}
+		for _, p := range all {
+			if p.Fits != nil && sqlitestore.FileOf(p.Fits) != "app" {
+				t.Errorf("FileOf(%v) = %q, want app", p.Fits, sqlitestore.FileOf(p.Fits))
+			}
+		}
+	}
+	closed(t, s)
+	for _, p := range earlier(t, next) { // and it says what Back does
+		if err := sqlitestore.Back(t.Context(), next, p.Name); fmt.Sprint(err) != fmt.Sprint(p.Fits) {
+			t.Errorf("Back(%s) error = %v, and Fits = %v", p.Name, err, p.Fits)
+		}
+	}
+}
+
+// What a restore has replaced because it was damaged is no state for a page to offer.
+func TestEarlier_saysWhatIsDamaged(t *testing.T) {
+	c := config(t, file("app", people...))
+	from := backupOf(t, c, "a", create)
+	p := filepath.Join(c.Dir, "app.db")
+	if err := os.WriteFile(p, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: from, WithoutToday: true}); err != nil {
+		t.Fatal(err)
+	}
+	all := earlier(t, c)
+	if len(all) != 1 || !errors.Is(all[0].Fits, sqlitestore.ErrDamaged) || sqlitestore.FileOf(all[0].Fits) != "app" {
+		t.Fatalf("Earlier() = %+v, want %v of app", all, sqlitestore.ErrDamaged)
+	}
+	holdsNow(t, c, "a")
+	if err := sqlitestore.Back(t.Context(), c, all[0].Name); err != nil {
+		t.Fatalf("Back() to it error = %v", err)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "broken" {
+		t.Errorf("the file has %q, %v, want what a person may still rescue", b, err)
 	}
 }
 
@@ -271,6 +326,32 @@ func TestRestored_takesAlongWhatHangsOnARow(t *testing.T) {
 	}
 }
 
+// The file is gone, and its log can hold the newest saves. It is set aside with the rest.
+func TestBack_asksBeforeItSetsALogAside(t *testing.T) {
+	c := config(t, file("app", people...))
+	closed(t, create(t, c))
+	restore(t, c, backupOf(t, c, "a"))
+	s := open(t, c)
+	if err := add(db(t, s, "app"), "newest"); err != nil {
+		t.Fatal(err)
+	}
+	left := copyRunning(t, c, "app.db-wal")
+	if err := os.CopyFS(filepath.Join(left.Dir, "before-1"), os.DirFS(filepath.Join(c.Dir, "before-1"))); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	if err := sqlitestore.Back(t.Context(), left, ""); !errors.Is(err, sqlitestore.ErrToday) || !errors.Is(err, sqlitestore.ErrLogAlone) || sqlitestore.FileOf(err) != "app" {
+		t.Fatalf("Back() error = %v, want %v and %v", err, sqlitestore.ErrToday, sqlitestore.ErrLogAlone)
+	}
+	if err := sqlitestore.Back(t.Context(), left, "", "app"); err != nil {
+		t.Fatalf("Back() after a yes error = %v", err)
+	}
+	holdsNow(t, left, "a")
+	if st, err := os.Stat(filepath.Join(left.Dir, "before-2", "app.db-wal")); err != nil || st.Size() == 0 {
+		t.Errorf("the log is not set aside: %v", err)
+	}
+}
+
 func TestBack_eachPartHasTodayByItsOwnSteps(t *testing.T) {
 	told := map[string]bool{}
 	part := func(name string, steps ...sqlitestore.Step) sqlitestore.Part {
@@ -285,7 +366,7 @@ func TestBack_eachPartHasTodayByItsOwnSteps(t *testing.T) {
 	next := old
 	next.Files = []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{lib, part("app", people[0], sqlitestore.Step{SQL: "create table two(x int) strict"})}}}
 	closed(t, open(t, next))
-	if err := sqlitestore.Back(t.Context(), old, ""); err != nil {
+	if err := sqlitestore.Back(t.Context(), old, "", "app"); err != nil {
 		t.Fatal(err)
 	}
 	if !told["lib"] || told["app"] {

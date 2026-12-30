@@ -28,10 +28,12 @@ const (
 
 // Bundle is the manifest a bundler writes at BundlePath: every file it wrote,
 // by its path in the tree, with its SHA-256 in lowercase hex, and every entry
-// it built. SPA serves only the files it lists.
+// it built. SPA serves only the files it lists. Pages is the page table of an
+// app whose bundler knows its pages; SPA takes it in place of SPAConfig.Pages.
 type Bundle struct {
 	Files   map[string]string `json:"files"`
 	Entries []BundleEntry     `json:"entries"`
+	Pages   []Page            `json:"pages,omitempty"`
 }
 
 // BundleEntry is one built entry: its logical name ("app" for "/app.js" or

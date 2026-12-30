@@ -190,3 +190,40 @@ func TestAuthoritiesMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthoritiesAdmits(t *testing.T) {
+	a, _ := NewAuthorities([]string{"https://app.example"}, nil)
+	for host, want := range map[string]bool{
+		"app.example:8443": true,
+		"192.0.2.7":        true,
+		"localhost":        true,
+		"old.example":      false,
+		"[fe80::1%eth0]":   false,
+		"":                 false,
+	} {
+		r := httptest.NewRequest(http.MethodPut, "/", http.NoBody)
+		r.Host = host
+		if got := a.Admits(r); got != want {
+			t.Errorf("Host %q: Admits = %v, want %v", host, got, want)
+		}
+	}
+	// Behind a proxy that names itself in Host, the page's own address is in Origin alone.
+	for name, tc := range map[string]struct {
+		header map[string]string
+		want   bool
+	}{
+		"a page that stays":                   {map[string]string{"Cookie": "s=1", "Origin": "https://app.example"}, true},
+		"a page that is taken away":           {map[string]string{"Cookie": "s=1", "Origin": "https://old.example"}, false},
+		"the same, proven by the browser":     {map[string]string{"Cookie": "s=1", "Origin": "https://old.example", "Sec-Fetch-Site": "same-origin"}, true},
+		"a program with a key and any Origin": {map[string]string{"Authorization": "Bearer k", "Origin": "https://old.example"}, true},
+	} {
+		r := httptest.NewRequest(http.MethodPut, "/", http.NoBody)
+		r.Host = "192.0.2.7"
+		for k, v := range tc.header {
+			r.Header.Set(k, v)
+		}
+		if got := a.Admits(r); got != tc.want {
+			t.Errorf("%s: Admits = %v, want %v", name, got, tc.want)
+		}
+	}
+}

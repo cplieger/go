@@ -1,10 +1,12 @@
 {
   "name": "@cplieger/httpwire",
   "version": "0.0.0",
-  "description": "Typed error envelope and request headers for the cplieger web APIs. The TypeScript half of httpwire.",
+  "description": "Typed error envelope and request headers for the cplieger web APIs, and lists that stay live. The TypeScript half of httpwire.",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/lists/worker.ts"
+  ],
   "engines": {
     "node": ">=22"
   },
@@ -27,6 +29,8 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./lists": "./src/lists/index.ts",
+    "./lists/worker": "./src/lists/worker.ts",
     "./testing": "./src/testing/index.ts"
   },
   "files": [
@@ -64,10 +68,12 @@
     "@vitest/browser": "5.1.2",
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
+    "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "knip": "6.58.0",
     "playwright": "1.66.1",
     "prettier": "3.10.3",
+    "rolldown": "1.6.0",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"

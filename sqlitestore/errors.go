@@ -63,8 +63,8 @@ var (
 	ErrBusy = errors.New("sqlitestore: the store is busy")
 	// ErrFull: the disk or the file's limit is full. Nothing was saved.
 	ErrFull = errors.New("sqlitestore: no room to save")
-	// ErrNested: a save inside a save, or a read inside a save or a read of the
-	// same file.
+	// ErrNested: a save inside a save, or a read or a rewrite inside a save or a read of the
+	// same file. They would wait for each other.
 	ErrNested = errors.New("sqlitestore: a save or a read inside another, use its transaction")
 	// ErrUnknown: nobody knows whether the save is on the disk. The store takes
 	// no more work until it is opened again.
@@ -109,6 +109,16 @@ func known(err error) error {
 		return fmt.Errorf("%w: %w", ErrDamaged, err)
 	}
 	return err
+}
+
+// refused says that a save has failed because of SQLite or the disk.
+func refused(err error) bool {
+	for _, is := range []error{ErrFull, ErrBusy, ErrDamaged, ErrUnknown} {
+		if errors.Is(err, is) {
+			return true
+		}
+	}
+	return slices.Contains([]int{lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN, lib.SQLITE_READONLY, lib.SQLITE_NOMEM, lib.SQLITE_PROTOCOL}, code(err))
 }
 
 // cannotRead says that the disk did not give back a part of a file.

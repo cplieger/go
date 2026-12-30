@@ -43,6 +43,8 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		return e
 	}
 	defer d.leave()
+	ctx, ended := d.long(ctx)
+	defer ended(&err)
 	done, err := d.noBackup(ctx)
 	if err != nil {
 		return err
@@ -74,18 +76,28 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		func() error { return putAbout(ctx, wanted, about) },
 		func() error { return whole(ctx, wanted, scratch) },
 		func() error { return enoughFor(filepath.Dir(to), wanted) },
-		func() error { return copyFile(wanted, there) },
-		func() error { return sameBytes(wanted, there) },
+		func() error { return copyUntil(ctx, wanted, there) },
+		func() error { return sameBytes(ctx, wanted, there) },
 		func() error { return publish(there, to) },
 		func() error { return syncFolder(filepath.Dir(to)) },
 	)
 }
 
-// noBackup waits until no backup runs, and lets none begin before done.
+// noBackup waits until no backup runs, and lets none begin before done. Inside a read or a
+// save it does not wait: a rewrite may be what it would wait for, and that for the read.
 func (d *DB) noBackup(ctx context.Context) (done func(), err error) {
+	done = func() { <-d.backing }
+	if ctx.Value(insideR{d}) != nil {
+		select {
+		case d.backing <- struct{}{}:
+			return done, nil
+		default:
+			return nil, ErrBusy
+		}
+	}
 	select {
 	case d.backing <- struct{}{}:
-		return func() { <-d.backing }, nil
+		return done, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -379,13 +391,14 @@ func check(ctx context.Context, c *conn) ([]string, error) {
 // Check reads the whole file and returns what is wrong with it: damage SQLite
 // finds, and links to rows that are not there. No problem is an empty list. It
 // takes as long as reading the file does, and saves go on beside it.
-func (d *DB) Check(ctx context.Context) ([]string, error) {
-	if err := d.enter(); err != nil {
-		return nil, err
+func (d *DB) Check(ctx context.Context) (problems []string, err error) {
+	if e := d.enter(); e != nil {
+		return nil, e
 	}
 	defer d.leave()
-	var problems []string
-	err := with(ctx, d.path, reading, func(c *conn) (err error) {
+	ctx, ended := d.long(ctx)
+	defer ended(&err)
+	err = with(ctx, d.path, reading, func(c *conn) (err error) {
 		problems, err = check(ctx, c)
 		return err
 	})
@@ -439,7 +452,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 		}
 		x, err := s.receive(ctx, r)
 		if err != nil {
-			return fmt.Errorf("sqlitestore: %s: %w", r.File, err)
+			return &fileError{r.File, err}
 		}
 		in, files, need = append(in, x), append(files, x.as), need+x.need
 	}
@@ -449,7 +462,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	return s.change(change{By: byRestore, Files: files}, func(copies string) error {
 		for _, x := range in {
 			if err := s.bringIn(ctx, x, x.as.readable(copies)); err != nil {
-				return fmt.Errorf("sqlitestore: %s: %w", x.file.Name, err)
+				return &fileError{x.file.Name, err}
 			}
 		}
 		return nil
@@ -568,9 +581,9 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			func() error { return stayWith(ctx, c, today, x.as.New) },
 			func() error {
 				of := func(p Part) hook { return p.Restored }
-				err := s.hooks(ctx, c, f, today, of)
+				err := s.hooks(ctx, c, f, today, of, false)
 				if x.goOn && errors.Is(err, ErrToday) { // damaged further in
-					err = s.hooks(ctx, c, f, "", of)
+					err = s.hooks(ctx, c, f, "", of, false)
 				}
 				return err
 			},
@@ -665,8 +678,9 @@ func (s *Set) numbers(ctx context.Context, today string, known bool) (n map[stri
 }
 
 // hooks lets every part take over what it has to, before the app runs. A part gets
-// today's file when that has gone through just the steps the part has now.
-func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, of func(Part) hook) error {
+// today's file when that has gone through just the steps the part has now. With all it is
+// [ErrToday] when one does not.
+func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, of func(Part) hook, all bool) error {
 	if today == "" {
 		return s.runHooks(ctx, c, nil, nil, f, of)
 	}
@@ -674,6 +688,9 @@ func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, of func(
 		h, _, err := readParts(ctx, old)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrToday, err)
+		}
+		if all && slices.ContainsFunc(f.Parts, func(p Part) bool { return of(p) != nil && !h.knows(p) }) {
+			return ErrToday
 		}
 		return s.runHooks(ctx, c, old, h, f, of)
 	})

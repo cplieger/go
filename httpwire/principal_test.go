@@ -53,6 +53,12 @@ func (g funcGuard) Codes(a httpwire.Access) []errcode.Code {
 
 func (funcGuard) Person(context.Context, string) error { return nil }
 
+func (funcGuard) MayRead(ctx context.Context, p httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	return fixtureGuard{}.MayRead(ctx, p, reads)
+}
+
+func (funcGuard) PersonOf(p httpwire.Principal) string { return p.Credential() }
+
 // twoMethodGuard is g with only Admit and Codes, a standalone app's Guard.
 type twoMethodGuard struct{ g funcGuard }
 
@@ -667,7 +673,7 @@ func TestPrincipalOf(t *testing.T) {
 	t.Run("a guardless Public table", func(t *testing.T) {
 		tb := fixtureTable(t)
 		tb.Endpoints = []httpwire.Endpoint{*row(tb, "auth.sso")}
-		tb.Schemes = nil
+		tb.Schemes, tb.Lists = nil, httpwire.Access{}
 		var got *httpwire.Principal
 		b := bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := httpwire.PrincipalOf(r.Context())
@@ -737,6 +743,8 @@ func acceptKeyRow(c *apiCase) {
 // publishes accounts_unavailable when the Guard lists none.
 func TestATwoMethodGuardStandsAlone(t *testing.T) {
 	c, _, _ := principalCase(t, twoMethodGuard{admitting(httpwire.SessionPrincipal("s:1", hintA, nil), "session")})
+	c.tb.Lists = httpwire.Access{} // live lists need a ListGuard
+	row(c.tb, "jobs.list").Changes, row(c.tb, "job.get").Changes = nil, nil
 	api := c.mustBuild(t)
 	for _, ep := range api.Table().Endpoints {
 		if slices.Contains(ep.Errors, "accounts_unavailable") {

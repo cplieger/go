@@ -41,13 +41,13 @@ An older version of your app refuses a file that has more steps than it knows, o
 
 `Back` with an empty name returns to the newest earlier state that this version can read. After an update the older version calls it, because it wrote that state. The version that made the update gets `ErrOlder`: its next start would only update again. What was saved since is not in the state: a sign-in to another service that was renewed since has to be made again.
 
-A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. A part gets the file of today when that has gone through the same steps of this part. A part that an update has changed gets nothing of it, so end every sign-in then.
+A person or a key that was removed since would be there again. `Part.WentBack` runs before your app does and decides about them. A part gets the file of today when that has gone through the same steps of this part. Where it cannot, because an update has changed the part or the file is damaged, `Back` returns `ErrToday` and changes nothing: who or what was removed since would be there again without a word. Ask a person, and name the file in the last argument when they want to go on. The part gets nothing of today then, so end every sign-in.
 
 `Back` keeps what it replaces, so a second `Back` undoes the first. The newer version calls that one.
 
 ## What a change has replaced
 
-The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name.
+The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name. `Past.Fits` is nil for those this version can go back to, so your page offers no other. With `ErrDamaged` a file in it was damaged already when it was replaced. `Back` still returns to it, for a person who wants to rescue that file, but your app cannot open it.
 
 - They stay for 30 days, or for `Config.KeepOld`, and go at the first start or change after that. So a person who took back the wrong backup, and then another one, still gets to where they began.
 - An update that damages something, and the one that repairs it the next day, leave you both states from before.

@@ -106,7 +106,7 @@ func TestGuardMatrix(t *testing.T) {
 	api := c.mustBuild(t)
 	derived := api.Table()
 
-	for _, ep := range derived.Endpoints {
+	for _, ep := range ownRows(derived) {
 		for i, p := range matrixPrincipals {
 			t.Run(ep.Name+" as "+strconv.Quote(p), func(t *testing.T) {
 				tg := driveTargets[ep.Name]

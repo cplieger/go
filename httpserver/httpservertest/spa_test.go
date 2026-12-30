@@ -164,6 +164,29 @@ func TestCheckSPAPassesOnItsBundle(t *testing.T) {
 	}
 }
 
+// The page table can stand in the bundle alone, and then CheckSPA takes the pages from there.
+func TestCheckSPATakesThePagesOfTheBundle(t *testing.T) {
+	c := fixtureConfig(t)
+	b, _, err := httpserver.ReadBundle(c.Assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Pages, c.Pages = c.Pages, nil
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := fixtureTree(t)
+	tree[httpserver.BundlePath] = &fstest.MapFile{Data: raw}
+	c.Assets = tree
+	h := fixtureSPA(t, c)
+	if r := runCheckSPA(t, h, c); len(r.errors) != 0 || r.fatal != "" {
+		t.Errorf("CheckSPA failed a correct SPA:\n%s", r.failures())
+	}
+	broken := tamper(h, atPath("/login"), func(rec *httptest.ResponseRecorder) { rec.Code = http.StatusNotFound })
+	wantFailure(t, runCheckSPA(t, broken, c), "/login")
+}
+
 // wildcardTables are page tables whose patterns also match the bundle's
 // own paths.
 var wildcardTables = map[string][]httpserver.Page{

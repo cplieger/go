@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,8 @@ import (
 const (
 	// CondUnknown: nobody knows how a save ended, and the file takes no more.
 	CondUnknown = "store_end_unknown"
+	// CondFailing: for two minutes SQLite or the disk has refused every save.
+	CondFailing = "store_saves_failing"
 	// CondFull: the file has reached its limit.
 	CondFull = "store_limit_reached"
 	// CondNearFull: the file holds more than four fifths of its limit.
@@ -27,12 +30,13 @@ const (
 
 // Conditions are all codes there are, for a program that starts each at zero.
 func Conditions() []string {
-	return []string{CondUnknown, CondFull, CondNearFull, CondDiskLow, CondLogLong}
+	return []string{CondUnknown, CondFailing, CondFull, CondNearFull, CondDiskLow, CondLogLong}
 }
 
 const (
 	longLog = 64 << 20
 	lowDisk = 256 << 20 // enough for any small file
+	failing = 2 * time.Minute
 )
 
 // State is how a file is. The counts are those since it was opened.
@@ -48,6 +52,11 @@ type State struct {
 	// longer than a second, and the time all of them took.
 	Saves, NotSaved, Long uint64
 	SaveTime              time.Duration
+	// Failed are those of NotSaved that SQLite or the disk has refused, and FailingSince is
+	// when the first of them was since the last save that is on the disk, or zero. What the
+	// app itself refuses, a rule of a table or a caller who gives up is none.
+	Failed       uint64
+	FailingSince time.Time
 	// Waiting is how many saves wait for their turn.
 	Waiting int
 	// Unknown is set after a save whose end nobody knows.
@@ -55,9 +64,10 @@ type State struct {
 }
 
 type counts struct {
-	saves, notSaved, long uint64
-	took                  time.Duration
-	waiting               int
+	saves, notSaved, long, failed uint64
+	failingSince                  time.Time
+	took                          time.Duration
+	waiting                       int
 }
 
 // Conditions are the codes that hold now.
@@ -70,6 +80,7 @@ func (s State) Conditions() []string {
 	}
 	used := s.Bytes - s.FreeBytes
 	add(s.Unknown, CondUnknown)
+	add(!s.FailingSince.IsZero() && time.Since(s.FailingSince) >= failing, CondFailing)
 	add(s.MaxBytes > 0 && used >= s.MaxBytes-s.MaxBytes/100, CondFull)
 	add(s.MaxBytes > 0 && used >= s.MaxBytes/5*4 && used < s.MaxBytes-s.MaxBytes/100, CondNearFull)
 	add(s.DiskBytes < max(s.Bytes, lowDisk), CondDiskLow)
@@ -80,7 +91,7 @@ func (s State) Conditions() []string {
 // State reads how the file is. It asks SQLite for two numbers and is cheap.
 func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
-	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max}
+	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max}
 	d.mu.Unlock()
 	err := inOrder(
 		func() (err error) { s.DiskBytes, err = room(d.dir); return err },
@@ -99,25 +110,38 @@ func (d *DB) State(ctx context.Context) (State, error) {
 	if err != nil || s.Unknown {
 		return s, err
 	}
-	err = d.asStore(ctx, func(c *conn) error {
-		return c.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
+	err = d.asStore(ctx, func(q asks) error {
+		return q.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
 	})
 	return s, err
 }
 
+// asks is a connection or a transaction.
+type asks interface {
+	Queryer
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // asStore runs do on a reading connection, for the store itself.
-func (d *DB) asStore(ctx context.Context, do func(*conn) error) error {
+// Inside a read or a save it is one of its queries: a rewrite can hold all others, and wait
+// for this one.
+func (d *DB) asStore(ctx context.Context, do func(asks) error) error {
+	if tx, in := ctx.Value(insideR{d}).(*Tx); in {
+		if err := ctx.Err(); err != nil { // as an error of a query it would end the save
+			return err
+		}
+		return do(tx)
+	}
 	if err := d.enter(); err != nil {
 		return err
 	}
 	defer d.leave()
-	select {
-	case r := <-d.readers:
-		defer func() { d.readers <- r }()
-		return known(do(r))
-	case <-ctx.Done():
-		return ctx.Err()
+	r, err := d.reader(ctx)
+	if err != nil {
+		return err
 	}
+	defer func() { d.readers <- r }()
+	return known(do(r))
 }
 
 // NoLimit lets a file grow as far as the disk does, for [DB.Limit].
@@ -163,6 +187,11 @@ func (d *DB) inTurn(ctx context.Context, do func() error) error {
 	}
 	defer d.say() // after the two below
 	defer d.leave()
+	return d.atTurn(ctx, do)
+}
+
+// atTurn is inTurn for somebody who has entered.
+func (d *DB) atTurn(ctx context.Context, do func() error) error {
 	d.count(func(n *counts) { n.waiting++ })
 	select {
 	case d.turn <- struct{}{}:

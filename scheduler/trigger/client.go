@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"time"
 
@@ -23,6 +24,11 @@ import (
 // container, so anything slower than instant means it is not accepting.
 const dialTimeout = 5 * time.Second
 
+// firstEventTimeout bounds the wait for the daemon's first event. The daemon
+// sends it, queued or refused, before the run waits in line, so only a daemon
+// that takes connections and answers none keeps a client longer.
+const firstEventTimeout = 10 * time.Second
+
 // Submit failure classes, distinguishable with errors.Is so the app can log
 // each in its own vocabulary.
 var (
@@ -34,7 +40,8 @@ var (
 	// ErrSend wraps a failed request write.
 	ErrSend = errors.New("cannot send trigger request")
 	// ErrConnectionLost wraps an event stream that ended before the final
-	// done event: the daemon died or was stopped mid-run.
+	// done event, because the daemon died or was stopped mid-run, or one that
+	// brought no event within 10 seconds. The request was sent, so it may run.
 	ErrConnectionLost = errors.New("connection lost before the run completed")
 )
 
@@ -44,8 +51,9 @@ var (
 // compatibility), and returns the final done event. A non-nil error is an
 // *Error wrapping ErrUnreachable, ErrSend or ErrConnectionLost, or is ctx's
 // own error; the Event is meaningful only when the error is nil. Triggered
-// runs are synchronous by contract, so Submit blocks for the whole queue-wait
-// plus execution, sets no read deadline, and leaves ctx to bound the wait.
+// runs are synchronous by contract, so once the daemon has answered, which it
+// must within 10 seconds, Submit blocks for the whole queue-wait plus execution
+// and leaves ctx to bound the wait.
 // It dials with ownersock.Dial, so the payload goes to no socket whose
 // server runs as another uid than the caller's.
 func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent func(Event)) (Event, error) {
@@ -65,7 +73,24 @@ func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent fu
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
 		return Event{}, classify(ctx, ErrSend, "write request", err)
 	}
-	return awaitDone(ctx, json.NewDecoder(conn), onEvent)
+	_ = conn.SetReadDeadline(time.Now().Add(firstEventTimeout))
+	return awaitDone(ctx, json.NewDecoder(&eventReader{conn: conn}), onEvent)
+}
+
+// eventReader lifts conn's read deadline once the daemon has said anything, an
+// event this client does not know included.
+type eventReader struct {
+	conn  net.Conn
+	heard bool
+}
+
+func (r *eventReader) Read(p []byte) (int, error) {
+	n, err := r.conn.Read(p)
+	if n > 0 && !r.heard {
+		r.heard = true
+		_ = r.conn.SetReadDeadline(time.Time{})
+	}
+	return n, err
 }
 
 // dial is Submit's dial, a test seam.

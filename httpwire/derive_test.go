@@ -158,8 +158,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 		Catalog:       fixtureCatalog(t),
 		ClientVersion: true,
 		Areas:         fixtureAreas(),
-		Sources:       []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "accounts", Log: true}, {Name: "live"}},
-		Kinds:         []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "keys", Source: "accounts"}, {Name: "status", Source: "live"}},
+		Lists:         session,
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "jobs.list", Method: http.MethodGet, Path: "/jobs", Summary: "List jobs", Description: "Lists the jobs.", List: true,
@@ -219,8 +218,8 @@ func TestDeriveAcceptsFixtureTable(t *testing.T) {
 	if got.MaxBody != 64<<10 {
 		t.Errorf("MaxBody = %d, want the 64 KiB default", got.MaxBody)
 	}
-	if len(got.Endpoints) != 8 {
-		t.Errorf("Derive changed the row count: %d rows", len(got.Endpoints))
+	if len(got.Endpoints) != 10 {
+		t.Errorf("Derive answers %d rows, want the fixture's eight and the two of its live lists", len(got.Endpoints))
 	}
 }
 
@@ -416,12 +415,15 @@ func TestUnionHoldsSealingKeyUnavailableOnListRowsOnly(t *testing.T) {
 	}
 }
 
-func TestDeriveRefusesPersonalChangesWithoutOnePerson(t *testing.T) {
+// A list is one person's or everybody's: one kind is not both, but in a table
+// for one person, where the two are the same.
+func TestDeriveKeepsPersonalListsApart(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").Personal = true
 	_, err := httpwire.Derive(described(tb), guardCodes)
-	if err == nil || !strings.Contains(err.Error(), `row "jobs.list"`) || !strings.Contains(err.Error(), "Personal") {
-		t.Errorf("Derive = %v, want a refusal naming jobs.list as Personal", err)
+	want := `row "job.get": Changes names "jobs", which a Personal read names and one that is not: it is one person's list or everybody's`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive = %v, want a refusal holding %q", err, want)
 	}
 	t.Run("OnePerson", func(t *testing.T) {
 		tb.OnePerson = true
@@ -429,12 +431,20 @@ func TestDeriveRefusesPersonalChangesWithoutOnePerson(t *testing.T) {
 			t.Errorf("Derive in a OnePerson table = %v, want nil", err)
 		}
 	})
-	t.Run("no Changes", func(t *testing.T) {
+	t.Run("every read of the kind", func(t *testing.T) {
 		tb := fixtureTable(t)
-		ep := row(tb, "job.get")
-		ep.Personal, ep.Changes = true, nil
+		row(tb, "jobs.list").Personal, row(tb, "job.get").Personal = true, true
 		if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
-			t.Errorf("Derive of a Personal row with no Changes = %v, want nil", err)
+			t.Errorf("Derive of a list that is one person's = %v, want nil", err)
+		}
+	})
+	t.Run("a Public read", func(t *testing.T) {
+		tb := fixtureTable(t)
+		ep := row(tb, "events.wait")
+		ep.Access, ep.Held, ep.Personal, ep.Changes = public, false, true, []string{"own"}
+		want := `row "events.wait": a Public row names no list that is one person's`
+		if _, err := httpwire.Derive(described(tb), guardCodes); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Derive = %v, want a refusal holding %q", err, want)
 		}
 	})
 }
@@ -443,12 +453,12 @@ func TestDeriveListsEveryCaseInOneError(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").Summary = ""
 	row(tb, "job.get").Description = ""
-	tb.Kinds = append(tb.Kinds, httpwire.FeedKind{Name: "orphan", Source: "nowhere"})
+	row(tb, "events.wait").Description = ""
 	_, err := httpwire.Derive(described(tb), guardCodes)
 	if err == nil {
 		t.Fatal("Derive accepted three broken rows")
 	}
-	for _, want := range []string{`row "jobs.list"`, `row "job.get"`, `kind "orphan"`} {
+	for _, want := range []string{`row "jobs.list"`, `row "job.get"`, `row "events.wait"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not name %s", err, want)
 		}
@@ -653,17 +663,15 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"negative MaxBody":           {func(tb *httpwire.Table) { tb.MaxBody = -1 }, []string{"MaxBody"}},
 		"window under minute":        {func(tb *httpwire.Table) { tb.Window = 59 * time.Second }, []string{"the table's Window"}},
 		"window over 7 days":         {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
-		"source name uppercase":      {func(tb *httpwire.Table) { tb.Sources[0].Name = "Store" }, []string{`source "Store"`}},
-		"source name too long": {func(tb *httpwire.Table) {
-			tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: strings.Repeat("s", 33)})
-		}, []string{"source"}},
-		"source twice":           {func(tb *httpwire.Table) { tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: "live"}) }, []string{`source "live"`, "twice"}},
-		"kind of unknown source": {func(tb *httpwire.Table) { tb.Kinds[0].Source = "nowhere" }, []string{`kind "jobs"`, `"nowhere"`}},
-		"kind twice":             {func(tb *httpwire.Table) { tb.Kinds = append(tb.Kinds, httpwire.FeedKind{Name: "jobs", Source: "live"}) }, []string{`kind "jobs"`, "twice"}},
-		"kind name grammar":      {func(tb *httpwire.Table) { tb.Kinds = append(tb.Kinds, httpwire.FeedKind{Name: "Jobs", Source: "live"}) }, []string{`kind "Jobs"`}},
-		"kind name too long": {func(tb *httpwire.Table) {
-			tb.Kinds = append(tb.Kinds, httpwire.FeedKind{Name: strings.Repeat("k", 33), Source: "live"})
-		}, []string{"kind"}},
+		"Lists with no read that names one": {func(tb *httpwire.Table) {
+			for i := range tb.Endpoints {
+				tb.Endpoints[i].Changes = nil
+			}
+		}, []string{"the table's Lists is set, and no read names Changes"}},
+		"a list and no Lists": {func(tb *httpwire.Table) { tb.Lists = httpwire.Access{} }, []string{
+			"a read names Changes, and the table's Lists does not say who may be told of them",
+		}},
+		"Lists of no class": {func(tb *httpwire.Table) { tb.Lists.Class = 0 }, []string{`row "lists.live"`, "Class"}},
 	})
 }
 
@@ -1039,12 +1047,13 @@ func TestDeriveAcceptsKeyedBounds(t *testing.T) {
 
 func TestDeriveRefusesChangesAndEvents(t *testing.T) {
 	runRefusals(t, map[string]refusal{
-		"changes on a write":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.Changes = []string{"jobs"} }), []string{`row "jobs.start"`, "write"}},
-		"changes outside kinds": {edit("jobs.list", func(e *httpwire.Endpoint) { e.Changes = []string{"runs"} }), []string{`row "jobs.list"`, `"runs"`}},
-		"changes twice":         {edit("jobs.list", func(e *httpwire.Endpoint) { e.Changes = []string{"jobs", "jobs"} }), []string{`row "jobs.list"`, `"jobs"`, "twice"}},
-		"events off a stream":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.Events = []httpwire.Event{{Name: "x", Data: reflect.TypeFor[job]()}} }), []string{`row "jobs.list"`, "Events"}},
-		"event name grammar":    {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Name = "Changed" }), []string{`row "live.stream"`, `event "Changed"`}},
-		"event with no data":    {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Data = nil }), []string{`row "live.stream"`, `event "changed"`, "Data"}},
+		"changes on a write":  {edit("jobs.start", func(e *httpwire.Endpoint) { e.Changes = []string{"jobs"} }), []string{`row "jobs.start"`, "write"}},
+		"changes no code":     {edit("jobs.list", func(e *httpwire.Endpoint) { e.Changes = []string{"Runs"} }), []string{`row "jobs.list"`, `"Runs"`, "code grammar"}},
+		"changes too long":    {edit("jobs.list", func(e *httpwire.Endpoint) { e.Changes = []string{strings.Repeat("k", 33)} }), []string{`row "jobs.list"`, "at most 32 bytes"}},
+		"changes twice":       {edit("jobs.list", func(e *httpwire.Endpoint) { e.Changes = []string{"jobs", "jobs"} }), []string{`row "jobs.list"`, `"jobs"`, "twice"}},
+		"events off a stream": {edit("jobs.list", func(e *httpwire.Endpoint) { e.Events = []httpwire.Event{{Name: "x", Data: reflect.TypeFor[job]()}} }), []string{`row "jobs.list"`, "Events"}},
+		"event name grammar":  {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Name = "Changed" }), []string{`row "live.stream"`, `event "Changed"`}},
+		"event with no data":  {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Data = nil }), []string{`row "live.stream"`, `event "changed"`, "Data"}},
 		"event twice": {
 			edit("live.stream", func(e *httpwire.Endpoint) { e.Events = append(e.Events, e.Events[0]) }), []string{`row "live.stream"`, `event "changed"`, "twice"},
 		},
@@ -1497,61 +1506,6 @@ func TestDeriveRefusesNoneAsADeclaredType(t *testing.T) {
 	})
 }
 
-// TestFeedMarker: Feed marks the one Stream GET row serving a table's
-// change feed, so a generator reads the mark and never a row name.
-func TestFeedMarker(t *testing.T) {
-	feedRow := func(name, path string) httpwire.Endpoint {
-		return httpwire.Endpoint{
-			Name: name, Method: http.MethodGet, Path: path, Summary: "Stream", Description: "Streams changes.",
-			Kind: httpwire.Stream, Access: session, Feed: true, Events: []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[changed]()}},
-		}
-	}
-	t.Run("one marked Stream is accepted", func(t *testing.T) {
-		tb := fixtureTable(t)
-		row(tb, "live.stream").Feed = true
-		if _, err := httpwire.Derive(described(tb), guardCodes); err != nil {
-			t.Fatalf("Derive: %v", err)
-		}
-	})
-	t.Run("a Stream named events.stream without the mark is not the feed", func(t *testing.T) {
-		tb := fixtureTable(t)
-		row(tb, "live.stream").Name = "events.stream"
-		got, err := httpwire.Derive(described(tb), guardCodes)
-		if err != nil {
-			t.Fatalf("Derive: %v", err)
-		}
-		if row(got, "events.stream").Feed {
-			t.Error("Derive marked events.stream as the feed")
-		}
-	})
-	for name, tc := range map[string]struct {
-		edit func(*httpwire.Table)
-		want string
-	}{
-		"two marked rows": {func(tb *httpwire.Table) {
-			row(tb, "live.stream").Feed = true
-			tb.Endpoints = append(tb.Endpoints, feedRow("events.stream", "/events"))
-		}, "more than one row is the Feed"},
-		"a marked row without Sources": {func(tb *httpwire.Table) {
-			row(tb, "live.stream").Feed = true
-			tb.Sources, tb.Kinds = nil, nil
-			for i := range tb.Endpoints {
-				tb.Endpoints[i].Changes = nil
-			}
-		}, "Feed is set on a table with no Sources"},
-		"a marked JSON row": {func(tb *httpwire.Table) { row(tb, "jobs.list").Feed = true }, "only a Stream row is the Feed"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tb := fixtureTable(t)
-			tc.edit(tb)
-			_, err := httpwire.Derive(described(tb), guardCodes)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Derive = %v, want an error naming %q", err, tc.want)
-			}
-		})
-	}
-}
-
 // Derive refuses a row that is not Public when it is given no guard's
 // codes, since its union would lack them: the Guard stays the table's.
 func TestDeriveNeedsGuard(t *testing.T) {
@@ -1565,7 +1519,7 @@ func TestDeriveNeedsGuard(t *testing.T) {
 	}
 	tb := fixtureTable(t)
 	tb.Endpoints = []httpwire.Endpoint{*row(tb, "auth.sso")}
-	tb.Sources, tb.Kinds, tb.Schemes = nil, nil, nil
+	tb.Lists, tb.Schemes = httpwire.Access{}, nil
 	if _, err := httpwire.Derive(described(tb), nil); err != nil {
 		t.Errorf("Derive of a Public-only table with no guard = %v, want the table", err)
 	}
@@ -1770,6 +1724,8 @@ func TestAreas(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
+			tb.Lists = httpwire.Access{} // its rows bring an area of their own
+			row(tb, "jobs.list").Changes, row(tb, "job.get").Changes = nil, nil
 			tc.edit(tb)
 			got, err := httpwire.Derive(tb, guardCodes)
 			switch {

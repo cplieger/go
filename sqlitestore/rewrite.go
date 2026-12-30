@@ -16,16 +16,22 @@ import (
 // twice more, else the error is [ErrNoRoom]. After an error the file is as good as before,
 // but what was deleted can still be in it. The files that a change has replaced keep
 // theirs, for as long as [Earlier] lists them.
-func (d *DB) Rewrite(ctx context.Context) error {
+func (d *DB) Rewrite(ctx context.Context) (err error) {
 	if ctx.Value(insideR{d}) != nil {
 		return ErrNested
 	}
+	if e := d.enter(); e != nil { // until the end: a close waits for both turns
+		return e
+	}
+	defer d.leave()
+	ctx, ended := d.long(ctx)
+	defer ended(&err)
 	done, err := d.noBackup(ctx) // one reads the log
 	if err != nil {
 		return err
 	}
 	defer done()
-	return d.inTurn(ctx, func() error {
+	err = d.atTurn(ctx, func() error {
 		var n int64
 		return inOrder(
 			func() error { return d.words(ctx) },
@@ -33,9 +39,12 @@ func (d *DB) Rewrite(ctx context.Context) error {
 			func() error { return enough(d.dir, 2*n+spare) },
 			func() error { return d.vacuum(ctx) },
 			func() error { return d.w.carry(ctx, "passive") }, // most of it while reads go on
-			func() error { return d.logAnew(ctx) },
 		)
 	})
+	if err != nil {
+		return err
+	}
+	return d.logAnew(ctx)
 }
 
 // words takes those of deleted rows out of every search table, at once.
@@ -71,22 +80,32 @@ func (d *DB) vacuum(ctx context.Context) error {
 
 // logAnew empties the log of the open file. Beside a file that is marked as open an
 // empty log means a loss, so for that moment the file is marked as it is after an
-// orderly close.
+// orderly close. It waits for the reads before its turn: one can wait for a save of its own.
 func (d *DB) logAnew(ctx context.Context) error {
 	var all []*conn
+	unmade := 0
 	defer func() {
 		for _, r := range all {
 			d.readers <- r
 		}
+		for range unmade {
+			d.unmade <- struct{}{}
+		}
 	}()
-	for range cap(d.readers) {
+	for range readerCount { // nobody reads, and nobody begins to
 		select {
 		case r := <-d.readers:
 			all = append(all, r)
+		case <-d.unmade:
+			unmade++
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
+	return d.atTurn(ctx, func() error { return d.logAnewAlone(ctx) })
+}
+
+func (d *DB) logAnewAlone(ctx context.Context) error {
 	own, err := markOf(d.path)
 	if err != nil {
 		return err

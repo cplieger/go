@@ -49,6 +49,9 @@ func CheckSPA(t testing.TB, h http.Handler, c httpserver.SPAConfig) {
 	if err != nil {
 		t.Fatalf("CheckSPA: %v", err)
 	}
+	if len(c.Pages) == 0 {
+		c.Pages = b.Pages
+	}
 	pages, err := httpserver.NewPageMatcher(c.Pages, c.APIPrefix)
 	if err != nil {
 		t.Fatalf("CheckSPA: %v", err)

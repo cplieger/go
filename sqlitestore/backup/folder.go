@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -54,6 +55,9 @@ func (b *Backups) marked(dir, word string) error {
 func (b *Backups) From(dir string) *Backups {
 	o := backupsOf(b.c, b.born)
 	o.c.Dir, o.from = dir, true
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	o.keep = b.keep
 	return o
 }
 
@@ -80,8 +84,8 @@ func (b *Backups) folder(create bool) (string, error) {
 	return b.c.Dir, nil
 }
 
-// apart refuses a folder for backups that lies in the live one, where a start
-// removes what it does not know.
+// apart refuses a folder for backups that lies in the live one, which a backup tool
+// leaves out.
 func apart(live, dir string) error {
 	rel, err := filepath.Rel(resolved(live), resolved(dir))
 	if err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
@@ -110,8 +114,8 @@ func (b *Backups) MoveTo(ctx context.Context, dir string) error {
 	}
 	p := filepath.Join(b.c.Dir, elsewhere)
 	if dir == "" || filepath.Clean(dir) == filepath.Clean(b.c.Dir) {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return filesafe.ReduceOSError(err)
+		if err := forget(p); err != nil {
+			return err
 		}
 		return b.refresh(ctx)
 	}
@@ -125,16 +129,56 @@ func (b *Backups) MoveTo(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := filesafe.WriteFile(ctx, p, []byte(dir+"\n"+word+"\n")); err != nil {
-		return filesafe.ReduceOSError(err)
+	if err := keep(ctx, p, []byte(dir+"\n"+word+"\n")); err != nil {
+		return err
 	}
 	return b.refresh(ctx)
+}
+
+// errUncertain says that a file is there and that a power cut can still take it back.
+var errUncertain = errors.New("backup: the disk has not said that it keeps this")
+
+// keep writes a small file so that no power cut takes it back.
+func keep(ctx context.Context, p string, text []byte) error {
+	w, err := filesafe.WriteFile(ctx, p, text)
+	if err != nil || w.Durable {
+		return filesafe.ReduceOSError(err)
+	}
+	if can, err := syncDir(filepath.Dir(p)); can { // also when it works now: that makes nothing good that has failed
+		return errors.Join(errUncertain, err)
+	}
+	return nil
+}
+
+// forget removes one.
+func forget(p string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return filesafe.ReduceOSError(err)
+	}
+	_, err := syncDir(filepath.Dir(p))
+	return err
+}
+
+// syncDir says as well whether the file system can sync a folder: some shares cannot.
+func syncDir(dir string) (can bool, err error) {
+	f, err := os.Open(dir) //nolint:gosec,nolintlint // a folder of the app
+	if err == nil {
+		err = errors.Join(f.Sync(), f.Close())
+	}
+	can = !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP)
+	if !can {
+		return false, nil
+	}
+	return true, filesafe.ReduceOSError(err)
 }
 
 // Folder is the list of the backups.
 type Folder struct {
 	Dir     string
 	Backups []Backup // the newest first
+	// SameDisk is true when the live files are on the same file system, so one broken
+	// disk takes both. Two file systems can still lie on one disk.
+	SameDisk bool
 }
 
 // Backup is one backup.
@@ -201,7 +245,20 @@ func (b *Backups) List(ctx context.Context) (Folder, error) {
 		return Folder{Dir: dir}, err
 	}
 	all, err := b.list(ctx, dir)
-	return Folder{Dir: dir, Backups: all}, err
+	return Folder{Dir: dir, Backups: all, SameDisk: device(dir) == device(b.c.Store.Dir)}, err
+}
+
+// device is the number of the file system a folder is on, or will be.
+func device(p string) uint64 {
+	st, err := os.Stat(p)
+	if up := filepath.Dir(p); err != nil && up != p {
+		return device(up)
+	}
+	if err != nil {
+		return 0
+	}
+	sys, _ := st.Sys().(*syscall.Stat_t)
+	return sys.Dev
 }
 
 func (b *Backups) list(ctx context.Context, dir string) ([]Backup, error) {
@@ -262,7 +319,7 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	}
 	x := b.described(&r)
 	x.Name, x.File, x.Store, x.Bytes = name, a.File, a.Store, st.Size()
-	x.OthersCanChange, x.Fits = othersCanChange(dir, st), fit(a.Fits)
+	x.OthersCanChange, x.Fits = othersCanChange(dir, name), fit(a.Fits)
 	return x, nil
 }
 

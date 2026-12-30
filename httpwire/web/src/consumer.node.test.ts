@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as main from "./index.js";
+import * as lists from "./lists/index.js";
 import * as testing from "./testing/index.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -43,9 +44,10 @@ const stripped = (entry: string): string[] => {
 
 // Node.js strips types only from erasable syntax (ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX otherwise):
 // https://nodejs.org/api/typescript.html#type-stripping
-describe("both entries under Node's type stripping", () => {
+describe("the entries under Node's type stripping", () => {
   it.each([
     ["src/index.ts", main],
+    ["src/lists/index.ts", lists],
     ["src/testing/index.ts", testing],
   ])("%s loads with every export the bundled build has", (entry, bundled) => {
     expect(stripped(entry)).toEqual(Object.keys(bundled).sort());
