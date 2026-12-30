@@ -35,7 +35,8 @@ type DB struct {
 	closing chan struct{} // closed with the first try to close the file
 	unsaid  []func()      // for the log
 	n       counts
-	max     int64 // the limit of the file
+	trial   *time.Timer // the store's own try, while the disk refuses saves
+	max     int64       // the limit of the file
 
 	epoch     string
 	listeners []*listener
@@ -262,7 +263,9 @@ func (d *DB) Save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 			took, wrote := time.Since(start), d.written() > before
 			d.count(func(n *counts) {
 				n.took += took
-				n.ended(start, saved, wrote, d.refusal)
+				if n.ended(start, saved, wrote, d.refusal) {
+					d.tryLater()
+				}
 				if took > longSave {
 					n.long++
 					d.unsaid = append(d.unsaid, func() { d.log().Warn("sqlitestore.save.long", "file", d.name, "seconds", took.Seconds()) })
@@ -425,6 +428,9 @@ func (d *DB) lock() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.over = true
+	if d.trial != nil {
+		d.trial.Stop()
+	}
 	select {
 	case <-d.closing:
 	default:

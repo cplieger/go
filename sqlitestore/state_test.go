@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
+	"github.com/cplieger/go/sqlitestore/storetest"
 )
 
 func state(t *testing.T, d *sqlitestore.DB) sqlitestore.State {
@@ -84,15 +86,15 @@ func TestState_savesThatTheDiskRefuses(t *testing.T) {
 			t.Errorf("State() = %+v, want three that were not saved and none that the disk refused", s)
 		}
 
-		if err := d.Limit(t.Context(), 1); err != nil { // nothing more fits
+		// Nothing more fits. A save that writes nothing does not show that something does.
+		if err := d.Limit(t.Context(), 1); err != nil {
 			t.Fatal(err)
 		}
 		first := time.Now()
 		if err := d.Save(t.Context(), insert); !errors.Is(err, sqlitestore.ErrFull) {
 			t.Fatalf("Save() into a full file error = %v", err)
 		}
-		time.Sleep(3 * time.Minute)
-		if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error { // it never comes to the disk
+		if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 			_, err := tx.ExecContext(ctx, "delete from people where mail='nobody'")
 			return err
 		}); err != nil {
@@ -106,15 +108,50 @@ func TestState_savesThatTheDiskRefuses(t *testing.T) {
 		}); !errors.Is(err, own) {
 			t.Fatalf("Save() with an error of its own = %v", err)
 		}
-		if s := state(t, d); s.Failed != 2 || !s.FailingSince.Equal(first) || !slices.Contains(s.Conditions(), sqlitestore.CondFailing) {
-			t.Errorf("State() = %+v with %v, want two since %v, and %s", s, s.Conditions(), first, sqlitestore.CondFailing)
+		if s := state(t, d); s.Failed != 2 || !s.FailingSince.Equal(first) || slices.Contains(s.Conditions(), sqlitestore.CondFailing) {
+			t.Errorf("State() = %+v with %v, want two since %v and no condition yet", s, s.Conditions(), first)
 		}
-
 		if err := errors.Join(d.Limit(t.Context(), sqlitestore.NoLimit), d.Save(t.Context(), insert)); err != nil {
 			t.Fatal(err)
 		}
-		if s := state(t, d); s.Failed != 2 || !s.FailingSince.IsZero() || slices.Contains(s.Conditions(), sqlitestore.CondFailing) {
-			t.Errorf("State() after a save = %+v with %v, want that nothing fails now", s, s.Conditions())
+		if s := state(t, d); s.Failed != 2 || !s.FailingSince.IsZero() {
+			t.Errorf("State() after a save = %+v, want that nothing fails now", s)
+		}
+
+		// Somebody is refused once, and nobody saves after that. The store tries by itself.
+		again := storetest.RefuseSaves(t, d, sqlitestore.ErrFull)
+		first = time.Now()
+		if err := d.Save(t.Context(), insert); !errors.Is(err, sqlitestore.ErrFull) {
+			t.Fatalf("Save() onto a full disk error = %v", err)
+		}
+		time.Sleep(3*time.Minute + time.Second)
+		s := state(t, d)
+		if s.Failed != 3 || !s.FailingSince.Equal(first) || !slices.Contains(s.Conditions(), sqlitestore.CondFailing) {
+			t.Errorf("State() = %+v with %v, want three since %v, and %s", s, s.Conditions(), first, sqlitestore.CondFailing)
+		}
+		// Something small would fit already, but the room is still short.
+		again()
+		little := func() int64 { return 1 << 20 }
+		testhook.FreeRoom.Store(&little)
+		defer testhook.FreeRoom.Store(nil)
+		time.Sleep(3 * time.Minute)
+		if now := state(t, d); !now.FailingSince.Equal(first) || !slices.Contains(now.Conditions(), sqlitestore.CondFailing) {
+			t.Errorf("State() = %+v with %v on a disk with little room, want %s", now, now.Conditions(), sqlitestore.CondFailing)
+		}
+		testhook.FreeRoom.Store(nil)
+		time.Sleep(time.Minute + time.Second)
+		now := state(t, d)
+		if !now.FailingSince.IsZero() || slices.Contains(now.Conditions(), sqlitestore.CondFailing) || now.Saves != s.Saves {
+			t.Errorf("State() = %+v with %v, want that the disk takes something again, and no save more", now, now.Conditions())
+		}
+		if now.LogBytes <= s.LogBytes {
+			t.Errorf("the log has %d bytes after the store's own try, %d before: nothing went to the disk", now.LogBytes, s.LogBytes)
+		}
+
+		// A close does not wait for the next try.
+		storetest.RefuseSaves(t, d, sqlitestore.ErrFull)
+		if err := d.Save(t.Context(), insert); !errors.Is(err, sqlitestore.ErrFull) {
+			t.Fatalf("Save() onto a full disk error = %v", err)
 		}
 		closed(t, set)
 	})

@@ -24,6 +24,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -65,9 +66,14 @@ func Default(tb testing.TB) *Recorder {
 // (via tb.Cleanup) every global slog.SetDefault mutates: slog's default logger,
 // and the log package's output writer and flags. Swaps nested in subtests
 // restore in reverse order. l must not be nil (slog.SetDefault panics on it).
-// Because it mutates global state, a test using it must NOT call t.Parallel.
+// Because it mutates global state, a test using it must NOT call t.Parallel:
+// testing panics on a test that does both.
 func SwapDefault(tb testing.TB, l *slog.Logger) {
 	tb.Helper()
+	// The variable means nothing. Setenv has testing refuse t.Parallel, before this call
+	// and after it.
+	tb.Setenv("SLOGX_CAPTURE", "1")
+	_ = os.Unsetenv("SLOGX_CAPTURE")
 	// slog.SetDefault also points the log package at the installed handler
 	// (log.SetOutput plus log.SetFlags(0)), and skips that redirect when the
 	// logger carries slog's own default handler — which prev normally does, so
@@ -259,35 +265,40 @@ func materialize(r *slog.Record) slog.Record {
 	return nr
 }
 
+// snapshot returns the records so far. The buffer only grows and no stored record
+// changes, so a caller reads them with no lock held: the text of a value can come from
+// a method of the program under test, which may log or ask this Recorder.
+func (rec *Recorder) snapshot() []slog.Record {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	return rec.records
+}
+
 // Records returns a snapshot copy of the captured records, in order. Each
 // record is rebuilt so its group values get fresh backing storage
 // (slog.Record.Clone does not recursively copy KindGroup values, whose
 // Group() result aliases the stored record's mutable slice); mutating or
 // extending the result does not affect later captures.
 func (rec *Recorder) Records() []slog.Record {
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	records := make([]slog.Record, len(rec.records))
-	for i := range rec.records {
-		records[i] = materialize(&rec.records[i])
+	recs := rec.snapshot()
+	records := make([]slog.Record, len(recs))
+	for i := range recs {
+		records[i] = materialize(&recs[i])
 	}
 	return records
 }
 
 // Len returns the number of captured records.
 func (rec *Recorder) Len() int {
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	return len(rec.records)
+	return len(rec.snapshot())
 }
 
 // Messages returns the Message of each captured record, in order.
 func (rec *Recorder) Messages() []string {
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	msgs := make([]string, len(rec.records))
-	for i := range rec.records {
-		msgs[i] = rec.records[i].Message
+	recs := rec.snapshot()
+	msgs := make([]string, len(recs))
+	for i := range recs {
+		msgs[i] = recs[i].Message
 	}
 	return msgs
 }
@@ -305,11 +316,10 @@ func (rec *Recorder) Count(sub string) int {
 // countMessages returns how many captured records have a Message matching
 // the given predicate. It is the shared scan behind Count and CountExact.
 func (rec *Recorder) countMessages(match func(string) bool) int {
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
+	recs := rec.snapshot()
 	n := 0
-	for i := range rec.records {
-		if match(rec.records[i].Message) {
+	for i := range recs {
+		if match(recs[i].Message) {
 			n++
 		}
 	}
@@ -470,11 +480,10 @@ func (rec *Recorder) AttrContains(msgSub Message, key AttrName, sub string) bool
 // express. Message matching is by substring, the same vocabulary as Count,
 // Contains, and the attr helpers' msgSub.
 func (rec *Recorder) CountLevel(level slog.Level, msgSub string) int {
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
+	recs := rec.snapshot()
 	n := 0
-	for i := range rec.records {
-		if rec.records[i].Level == level && strings.Contains(rec.records[i].Message, msgSub) {
+	for i := range recs {
+		if recs[i].Level == level && strings.Contains(recs[i].Message, msgSub) {
 			n++
 		}
 	}
@@ -511,19 +520,18 @@ func exactMessage(msg string) func(string) bool {
 // any value. A true from match stops the scan; a collector that wants every
 // match therefore never accepts. Records are stored materialized (Handle folds
 // derivations in, resolves every value and drops degenerate attrs at
-// ingestion), so the scan reads them in place under the lock. It hands match a
+// ingestion), so the scan reads them in place. It hands match a
 // value that may still alias the record buffer, which is why a caller that
 // LETS one escape — Attr, the only one — detaches it first; the rendered
 // helpers derive a string and keep nothing.
 func (rec *Recorder) scanAttrValuesBy(matchMsg func(string) bool, key string, match func(slog.Value) bool) bool {
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	for i := range rec.records {
-		if !matchMsg(rec.records[i].Message) {
+	recs := rec.snapshot()
+	for i := range recs {
+		if !matchMsg(recs[i].Message) {
 			continue
 		}
 		found := false
-		rec.records[i].Attrs(func(a slog.Attr) bool {
+		recs[i].Attrs(func(a slog.Attr) bool {
 			if key != "" && a.Key != key {
 				return true
 			}
@@ -541,7 +549,7 @@ func (rec *Recorder) scanAttrValuesBy(matchMsg func(string) bool, key string, ma
 }
 
 // detachValue returns v with any group content rebuilt on freshly allocated
-// backing storage, so a value handed out of the lock never aliases a stored
+// backing storage, so a value handed out never aliases a stored
 // record. Only KindGroup needs it: slog.Value is otherwise a value type over
 // immutable content, and Records() documents the same reason for rebuilding
 // groups rather than relying on slog.Record.Clone. normalizeAttrs is the

@@ -11,7 +11,7 @@ It replaces the hand-written map of mutexes behind a mutex. It uses only the sta
 keylock is built for services that serialize work per item, where the set of items is large or unbounded.
 
 - A wait ends when its context does. The caller then gets the context's error and holds nothing, so a cancelled request never takes a lock it gave up on.
-- A key's entry exists only while a caller holds or waits on it. So memory follows the work in flight, not the number of keys ever seen.
+- A key's entry exists only while a caller holds or waits on it. So memory follows the most keys that were ever in use at once, not the number of keys ever seen.
 - `LockAll` takes several keys in one fixed order, so two callers naming the same keys in a different order never deadlock.
 - Each unlock function is safe to call twice, so a `defer unlock()` beside an early unlock does not release someone else's lock.
 
@@ -45,7 +45,9 @@ unlock, err := files.LockAll(ctx, []string{"movie.fr.srt", "movie.en.srt"})
 
 ## The ordering rule
 
-Every caller that takes more than one key must do it through one `LockAll` call. Two nested `Lock` calls can deadlock against another caller taking the same keys the other way round, and keylock cannot see that.
+Take several keys of one `Set` through one `LockAll` call. Two nested `Lock` calls are safe only when every caller takes the keys in the same order, which is that of `LockAll` for a set you use both ways. Otherwise two callers can wait for each other forever, and keylock cannot see that. The same holds for the locks of two sets, such as a library and then a file in it.
+
+A lock is not reentrant. A caller that already holds a key and asks for it again waits until its context ends.
 
 The function given to `New` must be a strict total order that agrees with `==`. It returns 0 for two keys only when they are the same key. `LockAll` panics when it calls two different keys equal, because it could not order them the same way for every caller.
 

@@ -1305,6 +1305,20 @@ func TestState_reach(t *testing.T) {
 			t.Errorf("Reach of a folder with %o = %v, want anyone: %v", tt.mode, got, tt.anyone)
 		}
 	}
+
+	// Docker makes a folder as root, and somebody helps themselves with its rights.
+	if os.Geteuid() == 0 {
+		if err := os.Chown(a.c.Dir, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		a.c.Dir = "/usr"
+	}
+	a.start(t)
+	a.next(t)
+	if got := a.b.State(time.Now()).Reach; !got.Anyone() {
+		t.Errorf("Reach of a folder of another user = %v, want that nobody can say it", got)
+	}
 }
 
 // The command on the server does not know the key.

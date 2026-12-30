@@ -62,7 +62,7 @@ err := backups.CarryOut(ctx) // without a wish it does nothing
 store, err := sqlitestore.Open(ctx, config) // whatever CarryOut has returned
 ```
 
-`Last` says afterwards what was asked for, by whom, when, and how it went. `Refused` is empty when it was done. Otherwise it has a code, and nothing has changed.
+`Last` says afterwards what was asked for, by whom, when, and how it went. Your app often ends before its page has heard the answer to `Ask`: give each wish a name of its own in `Choice.Wish`, and the page finds it in `Last`. `Refused` is empty when it was done. Otherwise it has a code, and nothing has changed.
 
 - A wish counts for one hour. A server that was off for days does not replace its data by surprise.
 - When the store is still open, `CarryOut` returns `sqlitestore.ErrLocked`, and the wish waits for the next start.
