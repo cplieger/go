@@ -1032,6 +1032,21 @@ func TestOpenCursorAnswersTheSentCursor(t *testing.T) {
 	}
 }
 
+// The position OpenCursor answers is the handler's own: writing over it
+// changes no later answer for the same cursor.
+func TestOpenCursorAnswersASliceOfItsOwn(t *testing.T) {
+	s := newPageStore(t, 20)
+	cursor := pageOf(t, s.get("/api/items?limit=5", sessionA)).NextCursor
+	for range 2 {
+		s.get(withCursor("/api/items", cursor, "limit", "5"), sessionA)
+		pos := s.opened().pos
+		if !slices.Equal(pos, position(5)) {
+			t.Fatalf("the cursor opened at %v, want key 5", pos)
+		}
+		clear(pos)
+	}
+}
+
 // A cursor opens only under the bind its page was read under: another bind
 // answers cursor_invalid from OpenCursor, which the handler returns as it
 // is. A store change that leaves the bind equal still opens it, and an edit

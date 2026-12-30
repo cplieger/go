@@ -313,7 +313,7 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 
 func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 	f, _ := readTransport(t)
-	cat := newCatalog(t)
+	cat := newCatalog(t, attemptsSpent())
 	for code, spec := range f.ErrorCodes {
 		got, ok := cat.Lookup(errcode.Code(code))
 		if !ok || got.Status != spec.Status || got.Remediation != spec.Remediation {
@@ -518,7 +518,7 @@ func transportAccess(scope string) httpwire.Access {
 func transportTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t), Schemes: append(fixtureSchemes(), keyScheme),
+		Prefix: "/api", Catalog: fixtureCatalog(t, attemptsSpent()), Schemes: append(fixtureSchemes(), keyScheme),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.get", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
@@ -542,7 +542,7 @@ func transportTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "session.change", Method: http.MethodPost, Path: "/session/change", Summary: "Change the session", Description: "Signs in or out as the named account.",
-				Request: reflect.TypeFor[transportHint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
+				Request: reflect.TypeFor[transportHint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true, Codes: []errcode.Code{"attempts_spent"},
 			},
 			{
 				Name: "files.get", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
@@ -686,7 +686,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	s.store = newMemStore()
 	table := transportTable(t)
 	nf, _ := builtins.Lookup("not_found")
-	table.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"not_found": builtinSpec("not_found", nf.Remediation, reflect.TypeFor[transportMissing]())})
+	table.Catalog = fixtureCatalog(t, attemptsSpent(), map[errcode.Code]httpwire.Spec{"not_found": builtinSpec("not_found", nf.Remediation, reflect.TypeFor[transportMissing]())})
 	s.cat = table.Catalog
 	api, err := httpwire.New(described(table), s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
@@ -785,7 +785,7 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	if _, ok := httpwire.ParseAPIVersion(f.WireVersion); !ok {
 		t.Fatalf("the fixture's wireVersion %q is not a Wire-Version", f.WireVersion)
 	}
-	cat := newCatalog(t)
+	cat := newCatalog(t, attemptsSpent())
 	served, skipped := 0, map[string]bool{}
 	for i := range f.Cases {
 		c := &f.Cases[i]
