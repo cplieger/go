@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"maps"
@@ -17,7 +18,6 @@ const (
 	// nothing.
 	maxErrorBody = 64 << 10
 	maxCause     = 240
-	maxWord      = 64
 )
 
 // causeOf is what a refused answer says in codes: the service's own number or word for
@@ -38,20 +38,17 @@ func causeOf(resp *http.Response, secrets []string) string {
 	var answer map[string]any
 	if json.Unmarshal(b, &answer) != nil {
 		// Slack writes the word and nothing else, such as "invalid_payload".
-		if s := strings.TrimSpace(string(b)); strings.Contains(s, "_") {
-			return c.word(s)
-		}
-		return ""
+		return c.word(strings.TrimSpace(string(b)))
 	}
 	for _, key := range []string{"code", "error_code", "errorCode", "id", "error"} {
 		code := c.code(answer[key])
-		if code != "" && code != strconv.Itoa(resp.StatusCode) && !strings.EqualFold(code, http.StatusText(resp.StatusCode)) {
+		if code != "" && code != strconv.Itoa(resp.StatusCode) {
 			c.add(code)
 			break
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(answer)) {
-		if name := c.word(key); name != "" && answer[key] == "invalid" { // Pushover's form
+		if name := c.step(key); name != "" && answer[key] == "invalid" { // Pushover's form
 			c.add(name + " invalid")
 		}
 	}
@@ -114,11 +111,7 @@ func (c *causes) blame(tree any, path []string) {
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		list, ok := fields[key].([]any)
 		if key != "_errors" || !ok || len(list) == 0 {
-			step := c.word(key)
-			if step == "" {
-				step = "?"
-			}
-			c.blame(fields[key], append(slices.Clip(path), step))
+			c.blame(fields[key], append(slices.Clip(path), cmp.Or(c.step(key), "?")))
 			continue
 		}
 		first, _ := list[0].(map[string]any)
@@ -139,15 +132,23 @@ func (c *causes) code(v any) string {
 	return ""
 }
 
-// wordShape is a name in a program. Three digits in a row end it: a key or an ID has them.
-var wordShape = regexp.MustCompile(`^(\d{0,2}[A-Za-z_.-])*\d{0,2}$`)
+// wordShape is an error's name, such as "invalid_payload", "BASE_TYPE_MAX_LENGTH" or
+// "web.incoming_webhook.text.app_error": words of small letters or of capitals, with
+// something between them. A key that a program made has digits in it, or both.
+var wordShape = regexp.MustCompile(`^([a-z]{1,24}([_.][a-z]{1,24}){1,7}|[A-Z]{1,24}([_.][A-Z]{1,24}){1,7})$`)
 
-// word is s when it has that shape and nothing of a secret, else "".
 func (c *causes) word(s string) string {
-	if len(s) > maxWord || !wordShape.MatchString(s) {
+	if !wordShape.MatchString(s) || c.secret(s) {
 		return ""
 	}
-	if c.secret(s) {
+	return s
+}
+
+// stepShape is a field's name, or a place in a list.
+var stepShape = regexp.MustCompile(`^([a-z_]{1,32}|\d{1,2})$`)
+
+func (c *causes) step(s string) string {
+	if !stepShape.MatchString(s) || c.secret(s) {
 		return ""
 	}
 	return s

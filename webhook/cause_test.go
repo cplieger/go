@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bufio"
 	"io"
 	"net"
 	"net/http"
@@ -56,26 +57,29 @@ func TestCauseOf(t *testing.T) {
 		"one word of a page":         {"Forbidden", "", 403},
 		"a part of the address":      {"PATHSECRET", "", 400},
 		"a part, in small letters":   {`{"error":"pathsecret"}`, "", 400},
-		"a piece of the address":     {`{"error":"thsecre"}`, "", 400},
+		"a piece of the address":     {`{"errors":{"thsecre":{"_errors":[{}]}}}`, "?", 400},
+		"a word alone":               {`{"error":"alphabet"}`, "", 400},
+		"letters of both kinds":      {`{"error":"unknown_ALPHABET"}`, "", 400},
 		"a word around a key":        {`{"error":"no.food.here"}`, "", 400},
-		"a word around the path":     {`{"error":"hook_PATHSECRET_gone"}`, "", 400},
-		"the query":                  {`{"error":"QUERYSECRET."}`, "", 400},
-		"the path without escapes":   {`{"error":"cat.HOUSESECRET"}`, "", 400},
-		"the template's own key":     {`{"error":"TEMPLATESECRET"}`, "", 400},
+		"a word around the path":     {`{"error":"HOOK_PATHSECRET_GONE"}`, "", 400},
+		"the query":                  {`{"error":"no.querysecret"}`, "", 400},
+		"the path without escapes":   {`{"error":"cat.housesecret"}`, "", 400},
+		"the template's own key":     {`{"error":"BAD_TEMPLATESECRET"}`, "", 400},
 		"a key of digits":            {`{"code":482913}`, "", 400},
 		"an answer that is no error": {`{"code":7}`, "", 304},
-		"an ID":                      {`{"code":"hook_735481457153277994","error":"unknown"}`, "unknown", 400},
+		"an ID":                      {`{"code":"hook_735481457153277994","error":"unknown_hook"}`, "unknown_hook", 400},
 		"a number that is an ID":     {`{"code":735481457153277994}`, "", 400},
 		"half a number":              {`{"code":1.5}`, "", 400},
 		"a sentence":                 {`{"code":"the title is too long"}`, "", 400},
 		"a sign that acts":           {`{"code":"a\nb"}`, "", 400},
-		"a field with no good name":  {`{"code":7,"errors":{"PATHSECRET":{"_errors":[{"code":"BAD"}]}}}`, "7, ? BAD", 400},
+		"a field with no good name":  {`{"code":7,"errors":{"PATHSECRET":{"_errors":[{"code":"BAD_NAME"}]}}}`, "7, ? BAD_NAME", 400},
 		"a very long answer":         {`{"code":7,"x":"` + strings.Repeat("x", maxErrorBody) + `"}`, "", 400},
 		"many fields":                {`{"code":7,"errors":{"a":{"_errors":[{}]},"b":{"_errors":[{}]},"c":{"_errors":[{}]},"d":{"_errors":[{}]},"e":{"_errors":[{}]}}}`, "7, a, b, c, d, e", 400},
-		"one field that is too long": {`{"errors":{"` + strings.Repeat(strings.Repeat("a", 60)+`":{"`, 5) + `b":{"_errors":[{}]}` + strings.Repeat("}", 6) + "}", "", 400},
+		"one field that is too long": {`{"errors":` + strings.Repeat(`{"`+strings.Repeat("a", 32)+`":`, 8) + `{"_errors":[{}]}` + strings.Repeat("}", 9), "", 400},
 		"long fields": {
-			`{"code":7,"errors":{"` + strings.Repeat("a", 64) + `":{"` + strings.Repeat("b", 64) + `":{"_errors":[{}]}},"` + strings.Repeat("c", 64) + `":{"` + strings.Repeat("d", 64) + `":{"_errors":[{}]}}}}`,
-			"7, " + strings.Repeat("a", 64) + "." + strings.Repeat("b", 64) + ", and more", 400,
+			`{"code":7,"errors":{"a":{"` + strings.Repeat("a", 32) + `":{"_errors":[{"code":"BAD_` + strings.Repeat("A", 24) + `"}]}},"b":` +
+				strings.Repeat(`{"`+strings.Repeat("b", 32)+`":`, 6) + `{"_errors":[{}]}` + strings.Repeat("}", 6) + `,"c":{"_errors":[{}]}}}`,
+			"7, a." + strings.Repeat("a", 32) + " BAD_" + strings.Repeat("A", 24) + ", and more", 400,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -150,6 +154,9 @@ func TestSend_anAnswerThatSwitchesTheProtocol(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return
+		}
 		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
 		_, _ = io.Copy(io.Discard, conn) // until the other side ends it
 	}()
