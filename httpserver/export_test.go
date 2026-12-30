@@ -82,3 +82,12 @@ var PEMPair = pemPair
 
 // FromOutside reports whether a browser that asks for a name gets the certificate from outside.
 var FromOutside = outside
+
+// PortServers are both product servers of p.
+func PortServers(p *Ports) []*http.Server { return []*http.Server{p.https.Server, p.plain.Server} }
+
+// PEMPair is a certificate and its key, as another program would write them.
+var PEMPair = pemPair
+
+// FromOutside reports whether a browser that asks for a name gets the certificate from outside.
+var FromOutside = outside
