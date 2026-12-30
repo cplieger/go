@@ -1,19 +1,11 @@
 package wiregen_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
 )
-
-// renameRow gives the row named from the name to.
-func renameRow(from, to string) func(*httpwire.Table) {
-	return func(tbl *httpwire.Table) {
-		tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == from })].Name = to
-	}
-}
 
 // The rows of the live lists reach the document and the client like any row: a
 // page takes their paths from the client.
