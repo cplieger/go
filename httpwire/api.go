@@ -744,8 +744,8 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(refused)...)...)
 				e = &Error{Code: CodeInternalError}
 				if !a.noEffect(refused) {
-					// What the hold did is unknown, also for a code no catalog
-					// holds, which failBefore reads as nothing ran.
+					// A hold's own internal_error, or no code, says nothing
+					// of what it did, where failBefore reads that nothing ran.
 					refused = CodeOutcomeUnknown
 				}
 			}

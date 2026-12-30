@@ -366,11 +366,11 @@ func (c *Catalog) PreLookup(code errcode.Code) bool {
 }
 
 // mayHaveActed reports whether a refusal with code may have acted before
-// it was answered: c holds code without NoEffect. A bare internal_error
-// stands for no refusal, so it answers false.
+// it was answered: c does not hold code with NoEffect, a code c does not hold
+// at all included. No code and a bare internal_error stand for no refusal, so
+// they answer false.
 func (c *Catalog) mayHaveActed(code errcode.Code) bool {
-	s, ok := c.specs[code]
-	return ok && !s.NoEffect && code != CodeInternalError
+	return code != "" && code != CodeInternalError && !c.specs[code].NoEffect
 }
 
 // Detail returns code's Spec.Detail.

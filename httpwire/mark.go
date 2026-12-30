@@ -421,9 +421,9 @@ func (f *owedRefusal) hand() {
 // through c for a refusal with code refused: its own, but in a routed stage
 // before the row's handler ran an internal_error, and before stageSlot a
 // code c does not flag PreLookup (logged), say nothing ran,
-// internal_not_run, unless c holds refused without NoEffect, whose answer
-// path may have acted: then internal_error. A nil or uncatalogued refusal,
-// and an internal_error of the binder's or the guard's own, say nothing ran.
+// internal_not_run, unless the answer path of refused may have acted
+// (mayHaveActed): then internal_error. A nil refusal, and an internal_error
+// of the binder's or the guard's own, say nothing ran.
 func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused, code errcode.Code) errcode.Code {
 	if m == nil {
 		return code
