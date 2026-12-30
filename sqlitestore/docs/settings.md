@@ -122,13 +122,13 @@ A section or a field that your app no longer has stays out. The file says which 
 text, err = all.Update(ctx, db, text, map[string]settings.GiveRows{"connections": nil})
 ```
 
-It takes a file of an older version of your app through the steps that came since, in an empty file of its own, and answers it in the form of today. A file of today comes back as it is. One that cannot come in is `ErrOtherForm`, and often a second error says what a person can do:
+It takes a file of an older version of your app through the steps that came since, in an empty file of its own, and answers it in the form of today. A file of today comes back as it is. A library that your app no longer uses is left out. A file that cannot come in is `ErrOtherForm`, and often a second error says what a person can do:
 
 | Also | What it means | What a person can do |
 | --- | --- | --- |
 | `sqlitestore.ErrNewer` | a newer version wrote it | update this app first |
 | `sqlitestore.ErrEdited` | it is from too long ago: this version has given up or changed a step since | bring it into a version in between, and export it there |
-| `sqlitestore.ErrRule` | something in it breaks a rule of a table | choose another file |
+| `sqlitestore.ErrRule` | something in it does not fit a table or a later step | choose another file |
 | none of these | it is of another app, or no file of settings | choose another file |
 
 No step reaches rows that a function of yours has given, so your `TakeRows` also has to read the form of the version before.

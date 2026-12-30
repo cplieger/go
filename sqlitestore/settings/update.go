@@ -56,7 +56,7 @@ func (f *file) stepsOf() (steps map[string]int, is bool) {
 	for part, at := range f.Steps {
 		n, _, _ := strings.Cut(at, " ")
 		var err error
-		if steps[part], err = strconv.Atoi(n); err != nil {
+		if steps[part], err = strconv.Atoi(n); err != nil || steps[part] < 0 {
 			return nil, false
 		}
 	}
@@ -212,6 +212,9 @@ func insert(ctx context.Context, tx *sqlitestore.Tx, table string, columns map[s
 		plain, is := columns[name]
 		if !is {
 			return errColumn
+		}
+		if _, list := v.([]any); list {
+			return fmt.Errorf("%w: a list is no value of a table", ErrOtherForm)
 		}
 		if plain {
 			names, places, values = append(names, quoted(name)), append(places, "?"), append(values, v)

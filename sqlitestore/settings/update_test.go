@@ -27,13 +27,13 @@ func TestUpdate(t *testing.T) {
 	section := &settings.Section[today]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
 	steps := []sqlitestore.Step{
 		{SQL: "create table sites(id text primary key, url text not null, token text, loud text generated always as (upper(url)) virtual) strict; insert into sites(id, url) values('home', 'https://first')"}, // what every new file begins with
-		{SQL: "alter table sites add column kind text not null default 'forgejo'; create table ports(host text primary key check(length(host) < 40), port int not null) strict; create table empty(x int) strict; insert into ports select body ->> 'server', 25 from settings_sections where name = 'mail'; update settings_sections set body = json_object('host', body ->> 'server', 'port', 25) where name = 'mail'"},
+		{SQL: "alter table sites add column kind text not null default 'forgejo'; create table ports(host text primary key check(length(host) < 40), port int not null) strict; create table empty(x int) strict; insert into ports select body ->> 'server', 25 from settings_sections where name = 'mail'; update settings_sections set body = json_object('host', body ->> 'server', 'port', 25) where name = 'mail'; update sites set kind = json_extract(url, '$') where url like '{%'"},
 	}
 	start := func(all *settings.Settings, steps []sqlitestore.Step) *sqlitestore.DB {
 		t.Helper()
 		set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
 			Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-			Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part(), {Name: "app", Steps: steps, Secret: []string{"sites.token"}}}}},
+			Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part(), {Name: "app", Steps: steps, Secret: []string{"sites.token"}}}, Gone: []string{"lib"}}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -138,6 +138,11 @@ func TestUpdate(t *testing.T) {
 	if same, err := now.Update(t.Context(), db, updated, map[string]settings.GiveRows{"sites": nil}); err != nil || !bytes.Equal(same, updated) {
 		t.Errorf("Update() of a text of today = %s, %v", same, err)
 	}
+	// A library that the app has given up since does not stand in the way.
+	left := bytes.Replace(text, []byte(`"app": "1 `), []byte(`"lib": "2 x", "app": "1 `), 1)
+	if out, err := now.Update(t.Context(), db, left, map[string]settings.GiveRows{"sites": nil, "ports": nil, "empty": nil}); err != nil || !bytes.Equal(out, updated) {
+		t.Errorf("Update() of a text with a part that is gone = %s, %v, want %s", out, err, updated)
+	}
 	// No step reaches rows that the app gave.
 	columns := text
 	text = export(was, then, map[string]settings.GiveRows{"sites": given})
@@ -159,7 +164,10 @@ func TestUpdate(t *testing.T) {
 		"of a newer version": {was, then, newer, sqlitestore.ErrNewer},
 		"of other steps":     {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "1 0`), 1), sqlitestore.ErrEdited},
 		"nothing for a url":  {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte("null"), 1), sqlitestore.ErrRule},
-		"a list for a url":   {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`{"base64:": "eA=="}`), 1), sqlitestore.ErrRule},
+		"no JSON for a step": {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`"{"`), 1), sqlitestore.ErrRule},
+		"a list for a url":   {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`["x"]`), 1), nil},
+		"steps below zero":   {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "-1 `), 1), nil},
+		"bytes for a url":    {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`{"base64:": "eA=="}`), 1), sqlitestore.ErrRule},
 		"too long for today": {now, db, bytes.Replace(columns, []byte("mail.example"), bytes.Repeat([]byte("x"), 50), 1), sqlitestore.ErrRule},
 		"of another app":     {now, db, bytes.Replace(text, []byte(`"app": "notes"`), []byte(`"app": "films"`), 1), nil},
 		"no file":            {now, db, []byte("x"), nil},
