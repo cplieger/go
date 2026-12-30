@@ -53,6 +53,8 @@ type Section[T, S any] struct {
 	Warns []errcode.Code
 	// Owners answer the errors of Rule and Saved.
 	Owners []*httpwire.Owner
+	// Importer is given the set that this row is in. It is optional.
+	Importer *Importer
 	// OwnCalls leaves out the three calls, for a section that the app reads and
 	// saves by calls of its own, such as one machine out of a map. It still goes out
 	// and comes in with the file, under the same rights and the same Rule.
@@ -176,6 +178,9 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			landed:   s.landed,
 		},
 	}
+	if s.Importer != nil {
+		s.Importer.set = set
+	}
 	if s.OwnCalls {
 		out.endpoints, out.bindings = nil, nil
 	}
@@ -273,7 +278,7 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 		return s.rule(ctx, tx, f, &old, st.Value)
 	})
 	if err != nil {
-		return err
+		return inFile(s.Section.Name, err)
 	}
 	return inFile(s.Section.Name, f.Refusal())
 }
@@ -420,5 +425,7 @@ func inFile(section string, err error) error {
 			fields[i].Path = section + "." + f.Path
 		}
 	}
-	return &httpwire.Error{Code: e.Code, Message: e.Message, Fields: fields}
+	out := *e
+	out.Fields = fields
+	return &out
 }

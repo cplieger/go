@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"slices"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore/backup"
 )
 
@@ -119,6 +120,14 @@ func refusedOf(f backup.Fit) Refused {
 	default:
 		return ""
 	}
+}
+
+// agreed refuses while a person has not agreed to what p asks.
+func (p *part) agreed(to []Agreement) error {
+	if slices.Contains(p.Asks, otherStore) && !slices.Contains(to, otherStore) {
+		return &httpwire.Error{Code: CodeNotAgreed, Reason: string(otherStore), Message: "this backup is of another server, or of a store that is gone"}
+	}
+	return nil
 }
 
 func (c *Calls) part(ctx context.Context, id Name) (*part, error) {

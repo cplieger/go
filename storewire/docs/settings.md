@@ -126,7 +126,7 @@ Some apps can do nothing until somebody has told them something, such as the add
 Needs: [][]string{{"sonarr", "radarr"}, {"languages"}},
 ```
 
-One of each group is enough. The names are sections and tables of the set. `settings.sections` answers in `missing` the groups of which nothing is set, and `[]` when this set has all it needs. It names a section or a table also for somebody who may not read it. A section is set when somebody has saved it, its values still pass their types and the section's own `Check`, and no secret has to be typed again, so a restored backup can bring it back into `missing`. A table is set with its first row. One with an `IsSet` goes by that alone, such as for a tick "all repositories" that needs no row, so it looks at the rows too. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
+One of each group is enough. The names are sections and tables of the set. For something that is neither, such as a first machine that joins by itself, name it in `Needs` and say in `Has` whether your app has it. `settings.sections` answers in `missing` the groups of which nothing is set, and `[]` when this set has all it needs. It names a section or a table also for somebody who may not read it. A section is set when somebody has saved it, its values still pass their types and the section's own `Check`, and no secret has to be typed again, so a restored backup can bring it back into `missing`. A table is set with its first row. One with an `IsSet` goes by that alone, such as for a tick "all repositories" that needs no row, so it looks at the rows too. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
 
 ## A file of settings
 
@@ -138,6 +138,7 @@ An import puts the sections of the file in the place of what is there and asks f
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
 - **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing. Its error can be an `errcode.FieldErrors`, whose paths stand inside the section: answer `invalid_body` with `value.` in front of each.
+- **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. [`backupapi`](backups.md) does this for the settings of a backup.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

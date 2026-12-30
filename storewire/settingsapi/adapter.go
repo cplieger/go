@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -51,10 +52,13 @@ type Set struct {
 	// Tables are tables of the app that go out and come in with the file.
 	Tables []Table
 	Rows   []Row
-	// Needs is what the app cannot work without, as groups of sections and tables:
-	// one of each group is enough, such as {"sonarr", "radarr"}. The list of the
+	// Needs is what the app cannot work without, as groups of sections, tables and names
+	// of Has: one of each group is enough, such as {"sonarr", "radarr"}. The list of the
 	// sections says of which groups nothing is set, for a first start.
 	Needs [][]string
+	// Has says for a name in Needs that is no section and no table whether the app has it,
+	// such as a first machine that joins by itself. It reads with tx, or from memory.
+	Has map[string]func(ctx context.Context, tx *sqlitestore.Tx) (bool, error)
 	// Codes and Owners are what Saving refuses with: codes of its own, and how the
 	// app's errors become codes. Every call that writes publishes them, and a
 	// check does with its save's, though it never answers them.
@@ -158,14 +162,19 @@ func (s *Set) complete() error {
 
 func (s *Set) needs() error {
 	var errs []error
-	for _, group := range s.Needs {
-		if len(group) == 0 {
-			errs = append(errs, errors.New("one group of Needs is empty"))
+	if slices.ContainsFunc(s.Needs, func(group []string) bool { return len(group) == 0 }) {
+		errs = append(errs, errors.New("one group of Needs is empty"))
+	}
+	needed := slices.Concat(s.Needs...)
+	named := slices.Concat(s.Settings.Names(), s.tableNames(), slices.Collect(maps.Keys(s.Has)))
+	for _, n := range needed {
+		if i := slices.Index(named, n); i < 0 || slices.Contains(named[i+1:], n) {
+			errs = append(errs, fmt.Errorf("one section, one table or one name of Has has to be %q, which Needs names", n))
 		}
-		for _, n := range group {
-			if (s.section(n) == nil) == (s.table(n) == nil) {
-				errs = append(errs, fmt.Errorf("one section or one table has to have the name %q, which Needs names", n))
-			}
+	}
+	for n, has := range s.Has {
+		if has == nil || !slices.Contains(needed, n) {
+			errs = append(errs, fmt.Errorf("the name %q of Has is in no group of Needs, or has no function", n))
 		}
 	}
 	return errors.Join(errs...)
@@ -265,11 +274,18 @@ func (s *Set) read(ctx context.Context, do func(context.Context, *sqlitestore.Tx
 }
 
 func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
+	if err := s.write(ctx, do); err != nil {
+		return err
+	}
+	return s.land(ctx)
+}
+
+func (s *Set) write(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
 	db, err := s.File()
 	if err != nil {
 		return err
 	}
-	err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	return db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if s.Saving != nil {
 			err = s.Saving(ctx, tx)
 		}
@@ -278,15 +294,19 @@ func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx
 		}
 		return err
 	})
-	if err != nil || s.Landed == nil {
-		return err
+}
+
+// land lets the app take over what is on the disk.
+func (s *Set) land(ctx context.Context) error {
+	if s.Landed == nil {
+		return nil
 	}
 	// Two at once could end with the app going by the older save.
 	s.landing.Lock()
 	defer s.landing.Unlock()
 	lctx, end := context.WithTimeout(context.WithoutCancel(ctx), landingEnds)
 	defer end()
-	if err = s.Landed(lctx); err != nil {
+	if err := s.Landed(lctx); err != nil {
 		// Not wrapped: the store's errors are answered as if nothing was saved.
 		return fmt.Errorf("settingsapi: the save is on the disk, but the app could not take it over: %v", err) //nolint:errorlint // see above
 	}

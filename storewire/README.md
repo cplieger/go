@@ -68,7 +68,7 @@ The package [`settingsapi`](docs/settings.md) gives the settings of your app the
 
 ## Backups
 
-The package [`backupapi`](docs/backups.md) gives the backups of your app their calls: see them, make one, delete one, and bring one back. It brings the settings for them too, and no call hands out a file.
+The package [`backupapi`](docs/backups.md) gives the backups of your app their calls: see them, make one, delete one, and bring one back, whole or its settings alone. It brings the settings for them too, and no call hands out a file.
 
 ## What waits for you
 
