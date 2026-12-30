@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -99,18 +100,27 @@ func (d *DB) State(ctx context.Context) (State, error) {
 	if err != nil || s.Unknown {
 		return s, err
 	}
-	err = d.asStore(ctx, func(c *conn) error {
-		return c.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
+	err = d.asStore(ctx, func(q asks) error {
+		return q.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
 	})
 	return s, err
 }
 
+// asks is a connection or a transaction.
+type asks interface {
+	Queryer
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // asStore runs do on a reading connection, for the store itself.
-// Inside a read or a save it takes that one's: a rewrite can hold all others, and wait for
-// this one.
-func (d *DB) asStore(ctx context.Context, do func(*conn) error) error {
+// Inside a read or a save it is one of its queries: a rewrite can hold all others, and wait
+// for this one.
+func (d *DB) asStore(ctx context.Context, do func(asks) error) error {
 	if tx, in := ctx.Value(insideR{d}).(*Tx); in {
-		return tx.own(func() error { return do(tx.c) })
+		if err := ctx.Err(); err != nil { // as an error of a query it would end the save
+			return err
+		}
+		return do(tx)
 	}
 	if err := d.enter(); err != nil {
 		return err

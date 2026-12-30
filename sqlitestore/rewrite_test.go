@@ -214,6 +214,33 @@ func TestRewrite_whileAReadAsks(t *testing.T) {
 	}
 	saveIn(t, d, "insert into notes(body) values(hex(randomblob(100000)))")
 	saveIn(t, d, "delete from notes")
+	// One who asks too late is told so, and the save goes on.
+	saveIn(t, d, "insert into notes(body) values('kept')")
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if _, err := tx.ExecContext(ctx, "update notes set body = 'saved'"); err != nil {
+			return err
+		}
+		gone, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := d.State(gone); !errors.Is(err, context.Canceled) {
+			t.Errorf("State() that was given up error = %v, want %v", err, context.Canceled)
+		}
+		if _, err := tx.ExecContext(ctx, "select page_size from pragma_page_size(8192)"); err == nil {
+			t.Error("a save has changed the size of the pages")
+		}
+		return nil
+	}); err == nil {
+		t.Error("Save() after a refused statement error = nil")
+	}
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update notes set body = 'saved'")
+		gone, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _ = d.State(gone)
+		return err
+	}); err != nil || ask(t, d, "select body from notes") != "saved" {
+		t.Errorf("Save() beside a question that was given up: %v", err)
+	}
 	rewritten := make(chan error, 1)
 	if err := errors.Join(
 		d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { asks(ctx, "a read", nil); return nil }),
