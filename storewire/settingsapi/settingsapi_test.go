@@ -566,6 +566,14 @@ func TestWhatTheAppLacks(t *testing.T) {
 	if got := all.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[]}`) {
 		t.Errorf("a table that says itself that it is set: %s", got.body)
 	}
+	fussy := newApp(t, func(s *settingsapi.Set) {
+		s.Needs = [][]string{{"hosts"}}
+		s.Tables[0].IsSet = func(context.Context, *sqlitestore.Tx) (bool, error) { return false, nil }
+	})
+	view[mail](t, fussy.call(t, http.MethodPut, "mail", view[mail](t, fussy.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"headers":{},"host":"one.example.org","user":"","port":25}}`))
+	if got := fussy.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[["hosts"]]}`) {
+		t.Errorf("a table with a row that says itself that it is not set: %s", got.body)
+	}
 
 	// A file has no secret, so the section that comes in with it is not whole. Who may not
 	// read it hears its name all the same.

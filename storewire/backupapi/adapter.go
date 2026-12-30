@@ -128,7 +128,7 @@ func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
 		return nil, err
 	}
 	if c.Dir == "" {
-		c.Dir = filepath.Join(filepath.Dir(c.Store.Dir), "backups")
+		c.Dir = filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups")
 	}
 	for word, t := range c.Counts {
 		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == t.File }) || t.Table == "" {
@@ -174,9 +174,10 @@ func (c *Calls) Changed() {
 
 // Found reports whether there is a backup of another store to begin with: in the folder
 // for the backups, in the app's own one, or in one that is mounted at the place and not
-// chosen yet. When a folder does not answer nobody can tell, and that counts as one. An
-// app that asks for no code at home while it is empty asks for one then. The backups of
-// the store that is open do not count, since a new app makes one at once.
+// chosen yet. An earlier state that a restore or a reset has left counts as one, and so
+// does what cannot be read or does not answer, since nobody can tell. An app that asks for
+// no code at home while it is empty asks for one then. The backups of the store that is
+// open do not count, since a new app makes one at once.
 func (c *Calls) Found(ctx context.Context) bool {
 	is, err := soon(&c.looking, lookTime, func() (bool, error) { return c.found(ctx), nil })
 	return is || err != nil
@@ -184,25 +185,46 @@ func (c *Calls) Found(ctx context.Context) bool {
 
 func (c *Calls) found(ctx context.Context) bool {
 	ours := c.identities()
-	other := func(f backup.Folder, err error) bool {
-		if err != nil { // what is not there, and what the app may not read, holds nothing for it
-			return !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission)
-		}
+	other := func(f backup.Folder) bool {
 		return slices.ContainsFunc(f.Backups, func(b backup.Backup) bool {
-			return b.File != "" && (b.Store == "" || b.Store != ours[b.File])
+			return b.Store == "" || b.Store != ours[b.File] // one that cannot be read has no Store
 		})
 	}
-	f, err := c.c.Backups.List(ctx)
-	if errors.Is(err, backup.ErrFolderGone) || other(f, err) || other(c.c.Backups.From(c.c.Dir).List(ctx)) {
+	if f, err := c.c.Backups.List(ctx); err != nil || other(f) {
 		return true
 	}
-	if c.c.Place == "" {
-		return false
+	if _, err := os.Stat(c.c.Dir); !errors.Is(err, os.ErrNotExist) {
+		if f, err := c.c.Backups.From(c.c.Dir).List(ctx); err != nil || other(f) {
+			return true
+		}
 	}
+	past, err := sqlitestore.Earlier(ctx, c.c.Store)
+	if err != nil || slices.ContainsFunc(past, func(p sqlitestore.Past) bool { return p.By != "update" }) {
+		return true
+	}
+	return c.c.Place != "" && c.foundAt(ctx, other)
+}
+
+// foundAt is found for the place and the folders in it.
+func (c *Calls) foundAt(ctx context.Context, other func(backup.Folder) bool) bool {
 	names, err := c.places()
-	return err != nil || slices.ContainsFunc(names, func(n string) bool {
-		return other(c.c.Backups.From(filepath.Join(c.c.Place, n)).List(ctx))
-	})
+	if err != nil {
+		return true
+	}
+	for _, n := range names {
+		dir := filepath.Join(c.c.Place, n)
+		if st, err := os.Stat(dir); err == nil && !st.IsDir() {
+			continue
+		}
+		f, err := c.c.Backups.From(dir).List(ctx)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+			continue // a share of others can have folders that are closed to the app, or gone by now
+		}
+		if err != nil || other(f) {
+			return true
+		}
+	}
+	return false
 }
 
 // Adapter answers the calls, for the Adapters of a table.

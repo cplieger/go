@@ -860,6 +860,52 @@ func TestABackupToBeginWith(t *testing.T) {
 			}
 		})
 	}
+
+	for name, tc := range map[string]struct {
+		do   func(t *testing.T, a *app)
+		want bool
+	}{
+		"other files on the share, and its own backups in the place itself": {func(t *testing.T, a *app) {
+			if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"."}`); got.status != http.StatusNoContent {
+				t.Fatalf("the place: %d %s", got.status, got.body)
+			}
+			a.made(t)
+			if err := os.WriteFile(filepath.Join(a.root, "place", "read me.txt"), []byte("hello"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"a file with the name of a backup that cannot be read": {func(t *testing.T, a *app) {
+			if err := os.WriteFile(filepath.Join(a.root, "backups", filepath.Base(from)), []byte("SQLite format 3\x00 and nothing more"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"a chosen share that is not mounted": {func(t *testing.T, a *app) {
+			if got := a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`); got.status != http.StatusNoContent {
+				t.Fatalf("the share: %d %s", got.status, got.body)
+			}
+			if err := os.RemoveAll(filepath.Join(a.root, "place/nas")); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"no store yet, and a backup": {func(t *testing.T, a *app) {
+			a.made(t)
+			open := a.set
+			a.set = nil
+			t.Cleanup(func() { a.set = open })
+		}, true},
+		"a state that a restore has left": {func(t *testing.T, a *app) {
+			as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(a.made(t).Run)+`"}`))
+			a.again(t)
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t)
+			tc.do(t, a)
+			if got := a.calls.Found(t.Context()); got != tc.want {
+				t.Errorf("found: %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 // A share that answers after the call has given up is not chosen any more: the store

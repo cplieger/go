@@ -140,7 +140,7 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
 6. If that `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
-An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It looks into the folder for the backups, into the app's own one, and into each one that is mounted below `Place`, also when nobody has chosen it yet. It says yes too when one of them does not answer within five seconds, and leaves out the backups of the app's own new store, whose first one is made at once.
+An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It looks into the folder for the backups, into the app's own one, and into each one that is mounted below `Place`, also when nobody has chosen it yet. It says yes too for a file or a folder that it cannot read, for an earlier state that a restore or a reset has left, and when a folder does not answer within five seconds, and leaves out the backups of the app's own new store, whose first one is made at once.
 
 ## The folder
 
