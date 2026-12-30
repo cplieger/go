@@ -83,9 +83,12 @@ type Review struct {
 
 type Reviews struct {
     At time.Time `json:"at"`
+    httpwire.Counted
     httpwire.List[Review]
 }
 ```
+
+A page takes the number for its menu from `counts`. So count by `level`, `code` and `new` when somebody asks for it, as the list of the package does.
 
 `needs.Adapter()` leaves `needs.list` out then. Put your own beside it in the table, personal and with the same `Changes`:
 
@@ -124,3 +127,5 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 ```
 
 When the same comes up once more, it is news. Give it another mark then, such as the moment it came up. A page that is still open could mute it with the old one.
+
+When an entry gets another `id`, call `Rename` in the save that changes it, for each code. Nothing new has happened there, so the entry stays muted.

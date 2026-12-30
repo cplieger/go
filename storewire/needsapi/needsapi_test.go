@@ -478,6 +478,57 @@ func TestJudge_aListOfItsOwn(t *testing.T) {
 	}
 }
 
+// The entry of one person becomes everybody's, and gets another id with it.
+func TestRename_theMuteGoesAlong(t *testing.T) {
+	entries := []needsapi.Entry{{Code: "idle", ID: "17@ada", Level: needsapi.Stale, Up: monday}, {Code: "idle", ID: "18", Level: needsapi.Stale, Up: monday}}
+	a := newApp(t, func(c *needsapi.Config) {
+		c.Changes = ""
+		c.Entries = func(context.Context, *sqlitestore.Tx) ([]needsapi.Entry, error) { return entries, nil }
+	})
+	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if n := a.mute(t, &until, needsapi.Row{Code: "idle", ID: "17@ada"}); len(n) != 0 {
+		t.Fatalf("%v refused", n)
+	}
+	a.person = "bob"
+	if n := a.mute(t, nil, needsapi.Row{Code: "idle", ID: "18"}); len(n) != 0 {
+		t.Fatalf("%v refused", n)
+	}
+	rename := func(from, to string) {
+		t.Helper()
+		db, err := a.set.DB("app")
+		if err == nil {
+			err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error { return needsapi.Rename(ctx, tx, "idle", from, to) })
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	muted := func(id string) (by string) {
+		t.Helper()
+		told, err := a.needs.Judge(t.Context(), a.person, []needsapi.Entry{{Code: "idle", ID: id, Level: needsapi.Stale, Up: monday}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if told[0].MutedUntil != nil && !told[0].MutedUntil.Equal(until) {
+			t.Errorf("%s is muted until %v, want %v", id, told[0].MutedUntil, until)
+		}
+		return told[0].MutedBy
+	}
+	rename("17@ada", "17")
+	rename("17", "17")
+	if was, is := muted("17@ada"), muted("17"); was != "" || is != "ADA" {
+		t.Errorf("the old id is muted by %q and the new one by %q, want nobody and ADA", was, is)
+	}
+	rename("17", "18") // which has a mute of its own
+	if was, is := muted("17"), muted("18"); was != "" || is != "BOB" {
+		t.Errorf("the old id is muted by %q and the new one by %q, want nobody and BOB", was, is)
+	}
+	rename("never", "19")
+	if is := muted("19"); is != "" {
+		t.Errorf("an entry that was not muted is muted by %q", is)
+	}
+}
+
 func TestNew_refuses(t *testing.T) {
 	if _, err := needsapi.New(needsapi.Config{}); err == nil {
 		t.Error("New() takes a Config with nothing in it")
