@@ -69,11 +69,11 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 ```go
 Before: func(ctx context.Context, a backupapi.Act) error {
-	return securityLog.Add(ctx, string(a.Does), string(a.Run)) // "restore", and which backup
+	return securityLog.Add(ctx, string(a.Does), fmt.Sprintf("%+v", a)) // "restore", and what it is about
 },
 ```
 
-It runs during the setup too, where nobody is signed in. What it hears of can still be refused, such as a damaged backup.
+Write it as something that was asked for: a damaged backup, for example, is refused only afterwards, and the state says how a restore went. It runs during the setup too, where nobody is signed in. Old backups that go by the numbers in the settings are no act of a person, and it hears nothing of them.
 
 ## The calls
 

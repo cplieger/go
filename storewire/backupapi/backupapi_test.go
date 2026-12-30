@@ -515,18 +515,25 @@ func TestBeforeEachAct(t *testing.T) {
 	done(http.MethodDelete, "backups/runs/"+string(first), "")
 	want := []backupapi.Act{
 		{Does: backupapi.DeedRestore, Run: first},
-		{Does: backupapi.DeedWithdraw},
+		{Does: backupapi.DeedWithdraw, Asked: a.acts[1].Asked},
 		{Does: backupapi.DeedRestore, Run: first},
 		{Does: backupapi.DeedBack, State: past},
 		{Does: backupapi.DeedMove, Folder: "nas"},
 		{Does: backupapi.DeedMove},
 		{Does: backupapi.DeedDelete, Run: first},
 	}
-	if !slices.Equal(a.acts, want) {
+	if !slices.Equal(a.acts, want) || !a.acts[1].Asked.Equal(asked.Asked) {
 		t.Errorf("the app heard of %+v, want %+v", a.acts, want)
 	}
 
 	second := string(a.made(t).Run)
+	waits := as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+second+`"}`)).Asked
+	a.stops = errors.New("the log is full")
+	if got := a.call(t, http.MethodPost, "backups/withdraw", `{"asked":"`+waits.Format(time.RFC3339Nano)+`"}`); got.status != http.StatusInternalServerError || a.state(t).Change.Ended != nil {
+		t.Errorf("a wish taken back that the app stops: %d %s, %+v", got.status, got.body, a.state(t).Change)
+	}
+	a.stops = nil
+	done(http.MethodPost, "backups/withdraw", `{"asked":"`+waits.Format(time.RFC3339Nano)+`"}`)
 	a.stops = errors.New("the log is full")
 	restarts, last := a.restart.Load(), a.state(t).Change.Asked
 	for name, got := range map[string]answer{

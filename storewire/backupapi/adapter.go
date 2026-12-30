@@ -43,7 +43,8 @@ type Config struct {
 	RestartNote func(ctx context.Context) (string, error)
 	// Before runs before somebody brings a backup or an earlier state back, takes that
 	// back, deletes a backup or chooses another folder, for a line in the app's security
-	// log. An error in it stops the call, and nothing is done. It is optional.
+	// log. An error in it stops the call, and nothing is done. It is optional, and hears
+	// nothing of the old backups that go by the settings.
 	Before func(ctx context.Context, a Act) error
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
@@ -78,6 +79,8 @@ type Act struct {
 	Run, State Name
 	// Folder is where the backups go after a move, empty for the app's own folder.
 	Folder FolderName
+	// Asked is the time of the wish that a withdraw takes back.
+	Asked time.Time
 }
 
 // Deed is one word for an [Act].
@@ -567,7 +570,7 @@ func (c *Calls) withdraw(ctx context.Context, call httpwire.Call[httpwire.None, 
 	defer end()
 	last, _, err := c.c.Backups.Last(ctx)
 	if err == nil && last.Asked.Equal(call.Body.Asked) && last.Ended.IsZero() {
-		if err = c.before(ctx, Act{Does: DeedWithdraw}); err == nil {
+		if err = c.before(ctx, Act{Does: DeedWithdraw, Asked: last.Asked}); err == nil {
 			err = c.c.Backups.Withdraw(ctx)
 		}
 		if err == nil {
