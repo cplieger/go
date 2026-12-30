@@ -499,7 +499,7 @@ func troubleOf(err error) Trouble {
 		return TroubleRunning
 	case errors.Is(err, backup.ErrNotKept):
 		return TroubleNotKept
-	case errors.Is(err, backup.ErrFolderGone):
+	case errors.Is(err, backup.ErrFolderGone), errors.Is(err, sqlitestore.ErrSilent):
 		return TroubleFolderGone
 	case errors.Is(err, sqlitestore.ErrNoRoom), errors.Is(err, sqlitestore.ErrFull):
 		return TroubleNoRoom
