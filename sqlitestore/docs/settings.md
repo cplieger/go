@@ -110,9 +110,17 @@ Going back with `sqlitestore.Back` brings the secrets of then, each with the add
 
 ## Export and import
 
-`Export` writes the sections as one JSON text, with the tables you name and without a secret. A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
+`Export` writes the sections as one JSON text, with the tables you name and without a secret:
+
+```go
+text, err := all.Export(ctx, db, map[string]settings.GiveRows{"connections": nil})
+```
+
+A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
 
 When the person who moves the settings may not see or save some sections, use `all.Without("address")` for both calls. The export leaves them out. The import leaves them as they are and offers nothing of the file for them.
+
+A table goes out with its own columns. Give a function in place of `nil` when those say nothing on another machine, such as the number of a row in another table. It answers the rows as the file has them, with texts, numbers and lists. It cannot give out a column that is secret, so say in a field of your own whether there was a secret.
 
 For a table of your own, your function takes the rows. Only your app knows which of them keeps the secret it has today. Such a row keeps today's binding too, or the secret no longer opens.
 

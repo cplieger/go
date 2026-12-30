@@ -25,7 +25,7 @@ func FuzzImport_takesOnlyWhatIsRight(f *testing.F) {
 	}); err != nil {
 		f.Fatal(err)
 	}
-	good, err := a.all.Export(f.Context(), a.db)
+	good, err := a.all.Export(f.Context(), a.db, nil)
 	if err != nil {
 		f.Fatal(err)
 	}

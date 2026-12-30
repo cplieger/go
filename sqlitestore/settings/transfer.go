@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cplieger/go/sqlitestore"
@@ -44,31 +46,34 @@ type Source interface {
 	LeavesOut(table string) (rows bool, columns []string)
 }
 
+// GiveRows answers the rows of a table as a file has them, where its own columns would say
+// nothing on another machine, such as the number of a row in another table. A value is a
+// string, a number, a bool, nil, a []byte or a list of these. The name of a column that is
+// secret is refused, and whether there was a secret is for the app to say. It reads
+// through tx alone: [Settings.Export] can run over a backup.
+type GiveRows func(ctx context.Context, tx *sqlitestore.Tx) ([]map[string]any, error)
+
 // Export writes the sections, and the tables of the app that belong to its
-// settings, such as its connections, as one JSON text. No secret is in it, only which
-// ones there were: the columns a backup leaves out are missing here too.
-func (s *Settings) Export(ctx context.Context, from Source, tables ...string) ([]byte, error) {
+// settings, such as its connections, as one JSON text. A table with a nil function goes out
+// with its own columns. No secret is in the text, only which ones there were: the columns a
+// backup leaves out are missing here too. A function must not give what stands in those
+// under another name.
+func (s *Settings) Export(ctx context.Context, from Source, tables map[string]GiveRows) ([]byte, error) {
 	f := file{Form: form, App: s.app, Sections: map[string]json.RawMessage{}, Secrets: map[string][]string{}, Tables: map[string][]map[string]any{}}
 	sections, err := s.moving()
 	if err != nil {
 		return nil, err
 	}
 	err = from.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		if err := f.stand(ctx, tx); err != nil {
+		if err = f.stand(ctx, tx); err == nil {
+			err = f.read(ctx, tx, sections)
+		}
+		if err != nil {
 			return err
 		}
-		if err := f.read(ctx, tx, sections); err != nil {
-			return err
-		}
-		for _, t := range tables {
-			// The name exactly as it was declared: what stays out is known by it.
-			_, there, err := sqlitestore.One(ctx, tx, text1, "select name from sqlite_schema where type = 'table' and name = ?", t)
-			rows, secret := from.LeavesOut(t)
-			if err != nil || !there || rows || strings.HasPrefix(t, partName+"_") {
-				return errors.Join(fmt.Errorf("settings: the table %q does not go out with the settings", t), err)
-			}
-			if f.Tables[t], err = tableRows(ctx, tx, t, secret); err != nil {
-				return err
+		for name, give := range tables {
+			if f.Tables[name], err = rowsOf(ctx, tx, from, name, give); err != nil {
+				return fmt.Errorf("settings: the table %q: %w", name, err)
 			}
 		}
 		return nil
@@ -76,7 +81,11 @@ func (s *Settings) Export(ctx context.Context, from Source, tables ...string) ([
 	if err != nil {
 		return nil, err
 	}
-	return json.MarshalIndent(f, "", "  ")
+	b, err := json.MarshalIndent(f, "", "  ")
+	if len(b) > largest {
+		return nil, fmt.Errorf("%w: the settings are larger than %d MB, which no import takes", ErrConfig, largest>>20)
+	}
+	return b, err
 }
 
 // read takes the sections of this version, and which secrets they have. A section that
@@ -136,18 +145,88 @@ func tableRows(ctx context.Context, q sqlitestore.Queryer, table string, without
 			if slices.Contains(without, n) {
 				continue
 			}
-			row[n] = vals[i]
-			if b, is := vals[i].([]byte); is {
-				row[n] = map[string]string{inBytes: base64.StdEncoding.EncodeToString(b)}
+			v, err := inFile(vals[i])
+			if err != nil {
+				return nil, err
 			}
+			row[n] = v
 		}
 		return row, nil
 	}, `select * from "`+strings.ReplaceAll(table, `"`, `""`)+`"`)
 }
 
+func rowsOf(ctx context.Context, tx *sqlitestore.Tx, from Source, table string, give GiveRows) ([]map[string]any, error) {
+	// The name exactly as it was declared: what stays out is known by it.
+	_, there, err := sqlitestore.One(ctx, tx, text1, "select name from sqlite_schema where type = 'table' and name = ?", table)
+	out, secret := from.LeavesOut(table)
+	switch {
+	case err != nil:
+		return nil, err
+	case !there || out || strings.HasPrefix(table, partName+"_"):
+		return nil, fmt.Errorf("%w: it does not go out with the settings", ErrConfig)
+	case give == nil:
+		return tableRows(ctx, tx, table, secret)
+	}
+	return given(ctx, tx, give, secret)
+}
+
+// given are the rows that the app gives. Each is copied, since it may keep them.
+func given(ctx context.Context, tx *sqlitestore.Tx, give GiveRows, secret []string) ([]map[string]any, error) {
+	rows, err := give(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	all := make([]map[string]any, len(rows))
+	for i, r := range rows {
+		all[i] = make(map[string]any, len(r))
+		for name, v := range r {
+			if slices.Contains(secret, name) {
+				return nil, fmt.Errorf("%w: %q is a secret column", ErrConfig, name)
+			}
+			if all[i][name], err = inFile(v); err != nil {
+				return nil, fmt.Errorf("%q: %w", name, err)
+			}
+		}
+	}
+	return all, nil
+}
+
+// inFile is a value as [natural] reads it back.
+func inFile(v any) (any, error) {
+	switch v := v.(type) {
+	case nil, string, bool, int, int64:
+		return v, nil
+	case float64:
+		// With a point or an exponent, or it would come back as an int64, or as too large.
+		text := strconv.FormatFloat(v, 'g', -1, 64)
+		if strings.Trim(text, "-0123456789") == "" {
+			text += ".0"
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			break
+		}
+		return json.RawMessage(text), nil
+	case []byte:
+		return map[string]string{inBytes: base64.StdEncoding.EncodeToString(v)}, nil
+	case []string:
+		return append([]string{}, v...), nil
+	case []any:
+		all := make([]any, len(v))
+		for i := range v {
+			var err error
+			if all[i], err = inFile(v[i]); err != nil {
+				return nil, err
+			}
+		}
+		return all, nil
+	}
+	return nil, fmt.Errorf("%w: a file has no form for a %T", ErrConfig, v)
+}
+
 // TakeRows puts the rows of a table from a file into the app's own table. Only the
 // app knows which row keeps the secret it has today: such a row keeps today's
-// binding as well, or the secret does not open. A number is an int64 or a float64.
+// binding as well, or the secret does not open. A number is an int64 or a float64, and a
+// list a []any.
 type TakeRows func(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]any) error
 
 // Report is what an import did.
@@ -291,23 +370,40 @@ func (rep *Report) section(ctx context.Context, tx *sqlitestore.Tx, who string, 
 // natural gives a row the types the app's SQL takes.
 func natural(row map[string]any) error {
 	for name, v := range row {
-		switch v := v.(type) {
-		case json.Number:
-			if n, err := v.Int64(); err == nil {
-				row[name] = n
-			} else if f, err := v.Float64(); err == nil && strings.ContainsAny(v.String(), ".eE") {
-				row[name] = f
-			} else {
-				return fmt.Errorf("%w: a number is too large", ErrOtherForm)
-			}
-		case map[string]any:
-			s, is := v[inBytes].(string)
-			b, err := base64.StdEncoding.DecodeString(s)
-			if err != nil || !is || len(v) != 1 {
-				return fmt.Errorf("%w: a value has no known form", ErrOtherForm)
-			}
-			row[name] = b
+		n, err := naturalOne(v)
+		if err != nil {
+			return err
 		}
+		row[name] = n
 	}
 	return nil
+}
+
+func naturalOne(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n, nil
+		}
+		if f, err := v.Float64(); err == nil && strings.ContainsAny(v.String(), ".eE") {
+			return f, nil
+		}
+		return nil, fmt.Errorf("%w: a number is too large", ErrOtherForm)
+	case map[string]any:
+		s, is := v[inBytes].(string)
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil || !is || len(v) != 1 {
+			return nil, fmt.Errorf("%w: a value has no known form", ErrOtherForm)
+		}
+		return b, nil
+	case []any:
+		for i := range v {
+			n, err := naturalOne(v[i])
+			if err != nil {
+				return nil, err
+			}
+			v[i] = n
+		}
+	}
+	return v, nil
 }
