@@ -9,7 +9,8 @@
 //
 // The verdict lines this package writes hold no part of the probed URL and no
 // text an answering peer chose beyond a validated status code from 300 to 599
-// and the short names of failing parts that health.CheckHandler lists.
+// and the header Health-Failing, in which health.CheckHandler names the failing
+// parts: at most 700 bytes of a-z, 0-9, '.', '_', ':', '-', commas and spaces.
 // A native build refuses what it cannot validate: any informational (1xx)
 // response, a status not written as three digits, and a redirect to another
 // origin. A js/wasm build using the browser's Fetch API gets only the parsed

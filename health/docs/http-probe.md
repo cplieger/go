@@ -111,7 +111,7 @@ The name in front of the reason is the one you passed. `probe.Check` writes the 
 
 The label is yours and is printed verbatim once it has that shape, so pass the setting's public name. A value of that shape in the label's place, such as a bare host name, is printed as given. The address argument is checked on its own, so a call with the two swapped fails on the address it got.
 
-The reasons are fixed text, apart from the operating system's own message for a failed socket operation:
+The reasons are fixed text, apart from the names in `Health-Failing` and the operating system's own message for a failed socket operation:
 
 | Reason | What happened |
 | --- | --- |
@@ -136,7 +136,7 @@ The reasons are fixed text, apart from the operating system's own message for a 
 | `redirected to another origin` | A redirect named another scheme, host or port than the URL the probe started from. The origin is compared before the hop limit, so a tenth redirect to another origin reads here |
 | `the request failed` | Any other failure, such as a TLS error, an unreadable certificate store, a redirect the probe cannot follow, a response Go's own decoder rejects, or a tenth redirect within the origin |
 
-The answering server chooses two values of the line, and each reaches it only in a fixed shape. One is the list of the parts that failed. `health.CheckHandler` writes the `Name` of up to five failing checks into the header `Health-Failing`, and the probe prints it. The probe accepts only `a-z`, `0-9`, `.`, `_`, `:`, `-`, commas and spaces, at most 700 of them, and ignores any other header. It never reads the body of the answer. The other is the status code, and only a validated one reaches the line. That is three digits from 300 to 599, since a `2xx` passes and a `1xx` is refused.
+The answering server chooses two values of the line, and each reaches it only in a fixed shape. One is the list of the parts that failed. `health.CheckHandler` writes the `Name` of up to five failing checks into the header `Health-Failing`, with the number of the other failing checks, and the probe prints it. The probe accepts only `a-z`, `0-9`, `.`, `_`, `:`, `-`, commas and spaces, at most 700 of them, and ignores any other header. It never reads the body of the answer. The other is the status code, and only a validated one reaches the line. That is three digits from 300 to 599, since a `2xx` passes and a `1xx` is refused.
 
 A redirect with an invalid code is not followed and reads as `answered an invalid status code`, whatever its `Location` holds. A `js/wasm` build gets only the number the browser parsed, so there the probe checks the range alone. The status text comes from this process's own table of HTTP codes.
 

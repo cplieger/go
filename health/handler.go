@@ -43,13 +43,15 @@ type body struct {
 // maxNames bounds the names in Health-Failing, so the header stays short.
 const maxNames = 5
 
-// failingHeader is the value of Health-Failing: names joined by a comma, and past
-// maxNames how many more there are.
-func failingHeader(names []string) string {
-	if more := len(names) - maxNames; more > 0 {
-		return strings.Join(names[:maxNames], ", ") + " and " + strconv.Itoa(more) + " more"
+// failingHeader is the value of Health-Failing: up to maxNames names joined by a
+// comma, and how many more of the failed checks there are, those without a name too.
+func failingHeader(names []string, failed int) string {
+	names = names[:min(len(names), maxNames)]
+	value := strings.Join(names, ", ")
+	if more := failed - len(names); more > 0 {
+		value += " and " + strconv.Itoa(more) + " more"
 	}
-	return strings.Join(names, ", ")
+	return value
 }
 
 // CheckHandler returns a handler that answers 200 {"status":"ok"} while every
@@ -86,7 +88,7 @@ func CheckHandler(checks ...Check) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
 		if len(names) > 0 {
-			h.Set("Health-Failing", failingHeader(names))
+			h.Set("Health-Failing", failingHeader(names, len(reasons)))
 		}
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(b)

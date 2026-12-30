@@ -22,7 +22,8 @@ func TestCheckHandler_namesTheFailingChecks(t *testing.T) {
 		"all well":       {"", down()},
 		"without a name": {"", down("")},
 		"in order":       {"store, scan:movies", down("store", "scan:movies")},
-		"no plain word":  {"store", down("NO NAME", "store", "a\r\nb", "a,b")},
+		"no plain word":  {"store and 3 more", down("NO NAME", "store", "a\r\nb", "a,b")},
+		"one unnamed":    {"store and 1 more", down("store", "")},
 		"five":           {"a, b, c, d, e", down("a", "b", "c", "d", "e")},
 		"more than five": {"a, b, c, d, e and 2 more", down("a", "b", "c", "d", "e", "f", "g")},
 	} {
