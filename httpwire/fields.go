@@ -422,8 +422,8 @@ func unreadable[I any](t reflect.Type) bool {
 // Query or Headers struct, or on a struct whose fields it embeds as its own:
 // the binder reads these field by field, so a rule belongs on the field's
 // type.
-func partRuleProblems(part reflect.Type) []string {
-	var out []string
+func partRuleProblems(part reflect.Type) []problem {
+	var out []problem
 	for _, s := range fieldwise(part) {
 		for _, r := range []struct {
 			name     string
@@ -439,7 +439,7 @@ func partRuleProblems(part reflect.Type) []string {
 			{ruleRefusal, partRule[refuser](s, ruleRefusal)},
 		} {
 			if r.declared {
-				out = append(out, fmt.Sprintf("type %s has %s, which the binder never reads on a Params, Query or Headers struct; put the rule on the field's type, hold an embedded pointer or interface as a named field, or delete the rule", s, r.name))
+				out = append(out, problem{s, fmt.Sprintf("type %s has %s, which the binder never reads on a Params, Query or Headers struct; put the rule on the field's type, hold an embedded pointer or interface as a named field, or delete the rule", s, r.name)})
 			}
 		}
 	}
@@ -858,7 +858,8 @@ func caseMemberProblem(t reflect.Type, side jsonshape.Side, v, tag, name string,
 	case deref(own.t) == rawMessageType:
 		return ""
 	case deref(own.t) != deref(m.t):
-		return fmt.Sprintf("type %s has case %q with member %q of type %s, but it carries %s", t, v, name, m.t, own.t)
+		member, carried := typeNames(m.t, own.t)
+		return fmt.Sprintf("type %s has case %q with member %q of type %s, but it carries %s", t, v, name, member, carried)
 	case own.QuotedOn(side) != m.QuotedOn(side):
 		return fmt.Sprintf("type %s has case %q with member %q, whose ,string option differs from its own, so the case carries it in another form; give both the same option", t, v, name)
 	}
@@ -1064,8 +1065,8 @@ func embeddedMethodProblem(t reflect.Type, m jsonshape.Method) string {
 
 // textPartProblems' parts and seen are separate visited sets, since a type
 // that is both a part and a field's type takes both checks.
-func textPartProblems(part reflect.Type, fields []textField, parts, seen map[reflect.Type]bool) []string {
-	var out []string
+func textPartProblems(part reflect.Type, fields []textField, parts, seen map[reflect.Type]bool) []problem {
+	var out []problem
 	if !parts[part] {
 		parts[part] = true
 		out = partRuleProblems(part)
@@ -1075,20 +1076,23 @@ func textPartProblems(part reflect.Type, fields []textField, parts, seen map[ref
 			continue
 		}
 		seen[t] = true
-		out = append(out, unreadableRuleProblems(t)...)
-		if isTextType(t) {
-			if p := embeddedMethodProblem(t, jsonshape.MethodUnmarshalText); p != "" {
-				// The Values check below reads a text through this method.
-				out = append(out, p)
-				continue
-			}
-		}
-		if p := refusalProblem(t); p != "" {
-			out = append(out, p)
-		}
-		out = append(append(out, casesOnText(t)...), boundProblems(t, textCrossing(t), jsonshape.MethodUnmarshalText)...)
+		out = append(out, problemsOf(t, textTypeProblems(t))...)
 	}
 	return out
+}
+
+func textTypeProblems(t reflect.Type) []string {
+	out := unreadableRuleProblems(t)
+	if isTextType(t) {
+		if p := embeddedMethodProblem(t, jsonshape.MethodUnmarshalText); p != "" {
+			// The Values check below reads a text through this method.
+			return append(out, p)
+		}
+	}
+	if p := refusalProblem(t); p != "" {
+		out = append(out, p)
+	}
+	return append(append(out, casesOnText(t)...), boundProblems(t, textCrossing(t), jsonshape.MethodUnmarshalText)...)
 }
 
 func casesOnText(t reflect.Type) []string {
@@ -1114,7 +1118,7 @@ func textFieldTypes(fields []textField) []reflect.Type {
 // refusalProblems is every rule a request body's type t reaches declares
 // that its JSON form cannot hold, the decode does not check one way, or the
 // binder never reads.
-func refusalProblems(t reflect.Type, v visits) []string {
+func refusalProblems(t reflect.Type, v visits) []problem {
 	return typeProblems(t, jsonshape.SideRead, v, func(t reflect.Type) []string {
 		out := unreadableRuleProblems(t)
 		if p := embeddedMethodProblem(t, jsonshape.PreferredMethod(t, jsonshape.SideRead)); p != "" {
@@ -1137,7 +1141,7 @@ func refusalProblems(t reflect.Type, v visits) []string {
 // answerProblems is every rule an answer type t reaches that its type
 // cannot hold, encoding/json does not write one way, or the binder never
 // reads, which a generator would publish.
-func answerProblems(t reflect.Type, v visits) []string {
+func answerProblems(t reflect.Type, v visits) []problem {
 	out := typeProblems(t, jsonshape.SideWrite, v, func(t reflect.Type) []string {
 		var out []string
 		// The root check after the walk and addressProblem refuse a writer
@@ -1158,7 +1162,7 @@ func answerProblems(t reflect.Type, v visits) []string {
 	})
 	if t.Kind() != reflect.Pointer && jsonshape.CodecsOf(t).WriteNeedsAddress {
 		m := jsonshape.PreferredMethod(t, jsonshape.SideWrite)
-		out = slices.Insert(out, 0, fmt.Sprintf("type %s is written by value, which encoding/json does not address, and its preferred writer %s needs an address; move the method to a value receiver", t, m))
+		out = slices.Insert(out, 0, problem{t, fmt.Sprintf("type %s is written by value, which encoding/json does not address, and its preferred writer %s needs an address; move the method to a value receiver", t, m)})
 	}
 	return out
 }
@@ -1169,7 +1173,7 @@ func newVisits() visits { return visits{} }
 
 // typeProblems is check's problems of every type t reaches on side, each
 // type checked once.
-func typeProblems(t reflect.Type, side jsonshape.Side, v visits, check func(reflect.Type) []string) []string {
+func typeProblems(t reflect.Type, side jsonshape.Side, v visits, check func(reflect.Type) []string) []problem {
 	if t == nil {
 		return nil
 	}
@@ -1177,7 +1181,7 @@ func typeProblems(t reflect.Type, side jsonshape.Side, v visits, check func(refl
 		return nil
 	}
 	v[t] = true
-	out := check(t)
+	out := problemsOf(t, check(t))
 	for _, next := range reached(t, side) {
 		out = append(out, typeProblems(next, side, v, check)...)
 	}

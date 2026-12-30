@@ -102,11 +102,12 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 // distinct is errs with each text once, in the order texts first appear:
 // two checks, two fields or two walks that find one problem in one place
 // report it once, and every error behind that line stays in the tree that
-// errors.Is and errors.As walk.
+// errors.Is and errors.As walk. Two types of one name are two problems
+// (tellApart).
 func distinct(errs []error) []error {
 	at := map[string]int{}
 	var out []error
-	for _, err := range errs {
+	for _, err := range tellApart(errs) {
 		i, seen := at[err.Error()]
 		if !seen {
 			at[err.Error()] = len(out)
@@ -356,7 +357,102 @@ type eventAt struct {
 }
 
 func (c *tableChecker) fail(format string, args ...any) {
-	c.errs = append(c.errs, fmt.Errorf("httpwire: "+format, args...))
+	err := fmt.Errorf("httpwire: "+format, args...)
+	whole, typed := slices.Clone(args), false
+	for i, arg := range args {
+		switch arg := arg.(type) {
+		case reflect.Type:
+			whole[i], typed = wholeName(arg), true
+		case problem:
+			whole[i], typed = arg.whole(), true
+		}
+	}
+	if typed {
+		err = &typedError{error: err, whole: fmt.Errorf("httpwire: "+format, whole...)}
+	}
+	c.errs = append(c.errs, err)
+}
+
+// typedError is a refusal that names a type by its short name, with whole,
+// the same one with the type's package beside the name.
+type typedError struct {
+	error
+	whole error
+}
+
+// tellApart answers errs with the whole text of each refusal that reads the
+// same for two types of one name, and every other one as it is.
+func tellApart(errs []error) []error {
+	whole, twice := map[string]string{}, map[string]bool{}
+	for _, err := range errs {
+		if t, ok := err.(*typedError); ok {
+			text, full := t.Error(), t.whole.Error()
+			if was, seen := whole[text]; seen && was != full {
+				twice[text] = true
+			}
+			whole[text] = full
+		}
+	}
+	out := slices.Clone(errs)
+	for i, err := range out {
+		if t, ok := err.(*typedError); ok {
+			out[i] = t.error
+			if twice[t.Error()] {
+				out[i] = t.whole
+			}
+		}
+	}
+	return out
+}
+
+// problem is why a type is refused: text, which opens with "type" and the
+// name of t, or of an item or a key of t. A nil t is a problem of no type.
+type problem struct {
+	t    reflect.Type
+	text string
+}
+
+func problemsOf(t reflect.Type, texts []string) []problem {
+	out := make([]problem, len(texts))
+	for i, text := range texts {
+		out[i] = problem{t, text}
+	}
+	return out
+}
+
+func (p problem) String() string { return p.text }
+
+// whole is p's text with the package beside the name it opens with.
+func (p problem) whole() string {
+	if p.t == nil {
+		return p.text
+	}
+	named := []reflect.Type{p.t}
+	switch p.t.Kind() {
+	case reflect.Map:
+		named = append(named, p.t.Elem(), p.t.Key())
+	case reflect.Slice, reflect.Array, reflect.Pointer:
+		named = append(named, p.t.Elem())
+	default:
+	}
+	for _, t := range named {
+		if rest, ok := strings.CutPrefix(p.text, "type "+t.String()+" "); ok {
+			return "type " + wholeName(t) + " " + rest
+		}
+	}
+	return p.text
+}
+
+// wholeName is t's name with the package that declares it, or its item's.
+func wholeName(t reflect.Type) string {
+	at := t
+	for at.Name() == "" && slices.Contains([]reflect.Kind{reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map}, at.Kind()) {
+		at = at.Elem()
+	}
+	if at.PkgPath() == "" {
+		return t.String()
+	}
+	return t.String() + " (" + at.PkgPath() + ")"
 }
 
 func (c *tableChecker) table() {
@@ -609,27 +705,27 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 		c.pathParams(ep, at)
 		fields, _ := textFields(ep.Params)
 		c.failEach(at+": Params ", addressSecretProblems(fields))
-		c.failEach(at+": ", textPartProblems(ep.Params, fields, parts, text))
+		c.failTypes(at+": ", textPartProblems(ep.Params, fields, parts, text))
 	}
 	if ep.Headers != nil && ep.Headers != noneType {
-		c.failEach(at+": ", headerProblems(ep.Headers, parts, text))
+		c.failTypes(at+": ", headerProblems(ep.Headers, parts, text))
 		c.schemeFields(ep, at)
 	}
 	if ep.Query != nil && ep.Query != noneType {
 		fields, problems := textFields(ep.Query)
 		c.failEach(at+": Query ", append(problems, addressSecretProblems(fields)...))
-		c.failEach(at+": ", textPartProblems(ep.Query, fields, parts, text))
+		c.failTypes(at+": ", textPartProblems(ep.Query, fields, parts, text))
 		if ep.Kind == Socket && slices.ContainsFunc(fields, func(f textField) bool { return f.name == AccountParam }) {
 			c.fail("%s: Query has a field %s, by which a Socket row reads the account a page was built for", at, AccountParam)
 		}
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", refusalProblems(ep.Request, newVisits()))
+		c.failTypes(at+": ", refusalProblems(ep.Request, newVisits()))
 	}
 	answers := newVisits()
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if t != nil {
-			c.failEach(at+": ", answerProblems(t, answers))
+			c.failTypes(at+": ", answerProblems(t, answers))
 		}
 	}
 }
@@ -659,11 +755,11 @@ func (c *tableChecker) refusalCodes(ep *Endpoint, at string) {
 		}
 		fields, _ := textFields(part)
 		for _, t := range textFieldTypes(fields) {
-			c.failEach(at+": ", check(t))
+			c.failTypes(at+": ", problemsOf(t, check(t)))
 		}
 	}
 	if ep.Request != nil {
-		c.failEach(at+": ", typeProblems(ep.Request, jsonshape.SideRead, newVisits(), check))
+		c.failTypes(at+": ", typeProblems(ep.Request, jsonshape.SideRead, newVisits(), check))
 	}
 }
 
@@ -702,6 +798,12 @@ func wildcardSeg(path, name string) int {
 }
 
 func (c *tableChecker) failEach(prefix string, problems []string) {
+	for _, p := range problems {
+		c.fail("%s%s", prefix, p)
+	}
+}
+
+func (c *tableChecker) failTypes(prefix string, problems []problem) {
 	for _, p := range problems {
 		c.fail("%s%s", prefix, p)
 	}
@@ -1198,7 +1300,7 @@ func (c *tableChecker) event(e *Event, ev string) {
 	case e.Data.Kind() == reflect.Pointer:
 		c.fail("%s: Data %v is a pointer, whose nil would send null, which the document does not allow; declare %v", ev, e.Data, e.Data.Elem())
 	default:
-		c.failEach(ev+": ", answerProblems(e.Data, newVisits()))
+		c.failTypes(ev+": ", answerProblems(e.Data, newVisits()))
 	}
 	if reflect.ValueOf(e.Readers).IsZero() {
 		return
@@ -1312,7 +1414,7 @@ func (c *tableChecker) sentinelCode(o *Owner, at string, i int, oc OwnerCode, co
 		c.fail("%s: sentinel %s is listed twice in Codes, so the second entry never answers", at, name)
 	}
 	coded[name] = true
-	c.ownerCode(at, "sentinel "+name, oc.Code)
+	c.ownerCode(at, "sentinel", name, oc.Code)
 }
 
 var errorType = reflect.TypeFor[error]()
@@ -1331,7 +1433,7 @@ func (c *tableChecker) typeCode(at string, i int, oc OwnerCode, typed map[reflec
 		c.fail("%s: type %s is listed twice in Codes, so the second entry never answers", at, oc.Type)
 	}
 	typed[oc.Type] = true
-	c.ownerCode(at, "type "+oc.Type.String(), oc.Code)
+	c.ownerCode(at, "type", oc.Type, oc.Code)
 }
 
 func (c *tableChecker) sentinels(o *Owner, at string, coded map[string]bool) {
@@ -1388,9 +1490,11 @@ func errorTypeName(t reflect.Type) string {
 	return t.Name()
 }
 
-func (c *tableChecker) ownerCode(at, what string, code errcode.Code) {
+// ownerCode checks the code an owner maps what to, a kind of thing: a
+// sentinel's name or a reflect.Type.
+func (c *tableChecker) ownerCode(at, kind string, what any, code errcode.Code) {
 	if code == "" {
-		c.fail("%s: %s maps to an empty code", at, what)
+		c.fail("%s: %s %v maps to an empty code", at, kind, what)
 		return
 	}
 	if c.t.Catalog == nil {
@@ -1398,10 +1502,10 @@ func (c *tableChecker) ownerCode(at, what string, code errcode.Code) {
 	}
 	switch spec, ok := c.t.Catalog.Lookup(code); {
 	case !ok:
-		c.fail("%s: code %q of %s is not in the catalog", at, code, what)
+		c.fail("%s: code %q of %s %v is not in the catalog", at, code, kind, what)
 	case spec.Status == http.StatusUnauthorized:
 		// RFC 9110 section 15.5.2: a 401 carries the guard's challenge.
-		c.fail("%s: %s maps to %q, a 401, which only the guard answers, with its challenge", at, what, code)
+		c.fail("%s: %s %v maps to %q, a 401, which only the guard answers, with its challenge", at, kind, what, code)
 	}
 }
 

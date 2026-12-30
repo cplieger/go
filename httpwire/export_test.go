@@ -69,11 +69,22 @@ func CheckAnswerAs(t reflect.Type, body []byte) []errcode.Field { return answerR
 
 // RequestTypeProblems answers every reason Derive refuses t as a request
 // part's type.
-func RequestTypeProblems(t reflect.Type) []string { return refusalProblems(t, newVisits()) }
+func RequestTypeProblems(t reflect.Type) []string {
+	return textsOf(refusalProblems(t, newVisits()))
+}
 
 // AnswerTypeProblems answers every reason Derive refuses t as an answer
 // type.
-func AnswerTypeProblems(t reflect.Type) []string { return answerProblems(t, newVisits()) }
+func AnswerTypeProblems(t reflect.Type) []string {
+	return textsOf(answerProblems(t, newVisits()))
+}
+
+func textsOf(problems []problem) (out []string) {
+	for _, p := range problems {
+		out = append(out, p.text)
+	}
+	return out
+}
 
 // DecodeBodyAs answers the value the binder's typed stage decodes from body
 // for a request of type t, or its refusals.
