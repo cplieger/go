@@ -67,18 +67,32 @@ func (r *record) wordsAt(at int, s *sample) string {
 		return dnsWords(s.dns)
 	case s.kind == kTLS, s.v == http.ErrSchemeMismatch: //nolint:errorlint // identity: each value of the tree has a place of its own
 		return tlsWords(s.v)
-	case s.kind == kForeign && brokeOff(s.v):
-		return CauseReset.Describe()
-	case s.kind == kForeign && notHTTP(s.v):
-		return "The server's answer is not valid HTTP."
-	case s.kind == kForeign && strings.HasPrefix(textOf(s.v), headersTooLarge):
-		return CauseTooLarge.Describe()
+	case s.kind == kForeign:
+		if words := foreignWords(s.v); words != "" {
+			return words
+		}
 	}
 	var words string
 	if d, ok := s.v.(interface{ Describe() string }); ok {
 		_, _ = asked(func() bool { words = d.Describe(); return true })
 	}
 	return words
+}
+
+// foreignWords is what err says when it is one of net/http's that have no type of their
+// own, and "" for any other.
+func foreignWords(err error) string {
+	switch text := textOf(err); {
+	case brokeOff(err):
+		return CauseReset.Describe()
+	case strings.HasPrefix(text, badLocation):
+		return "The server points to an address that is not valid."
+	case notHTTP(err):
+		return "The server's answer is not valid HTTP."
+	case strings.HasPrefix(text, headersTooLarge):
+		return CauseTooLarge.Describe()
+	}
+	return ""
 }
 
 // brokeOffTexts are net/http's errors for a connection that ended under a call. It
@@ -95,6 +109,9 @@ func brokeOff(err error) bool {
 	}
 	return slices.Contains(brokeOffTexts, textOf(err))
 }
+
+// badLocation begins net/http's error for a redirect whose address it cannot parse.
+const badLocation = "failed to parse Location header "
 
 // headersTooLarge begins net/http's error for an answer whose header is over the
 // transport's limit.

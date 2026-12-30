@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -429,3 +430,17 @@ var (
 // that stood, in ETIMEDOUT's place (Linux net/ipv4/tcp_timer.c,
 // tcp_write_err), and CauseRefused is read as a request that never left.
 var noRouteErrnos = []error{syscall.EHOSTUNREACH, syscall.ENETUNREACH}
+
+// LogCause is the attribute cause=refused for a log line beside its error, by
+// [CauseOf]'s name, so that a sentence for a person keeps the short word that a search
+// or an alert looks for. Without a known cause it is the empty attribute, which slog
+// leaves out:
+//
+//	slog.Warn("library not read", "error", err, httpclient.LogCause(err))
+func LogCause(err error) slog.Attr {
+	cause := CauseOf(err)
+	if cause == CauseUnknown {
+		return slog.Attr{}
+	}
+	return slog.String("cause", cause.String())
+}
