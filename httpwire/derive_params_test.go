@@ -12,7 +12,7 @@ import (
 
 type (
 	plainText   string
-	plainInt    int64
+	plainFloat  float64
 	badRefusal  string
 	ptrRefusal  string
 	codeRefusal string
@@ -81,9 +81,9 @@ func TestDeriveRefusesParamsAndQueryFields(t *testing.T) {
 		"a Params field outside the binder set": {params(reflect.TypeFor[struct {
 			ID string `json:"id"`
 		}]()), []string{`row "job.get": Params field "id" is string`, "a TextUnmarshaler"}},
-		"an integer with no Range": {params(reflect.TypeFor[struct {
-			ID plainInt `json:"id"`
-		}]()), []string{`Params field "id" is httpwire_test.plainInt`}},
+		"a float": {params(reflect.TypeFor[struct {
+			ID plainFloat `json:"id"`
+		}]()), []string{`Params field "id" is httpwire_test.plainFloat`}},
 		"a string type with no Bytes": {params(reflect.TypeFor[struct {
 			ID plainText `json:"id"`
 		}]()), []string{`Params field "id" is httpwire_test.plainText`}},

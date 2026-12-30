@@ -86,8 +86,12 @@ func setInt(v reflect.Value, text string) *errcode.Field {
 	if f := numberProblem(err, text, strconv.FormatInt(n, 10), span(lo, hi, errcode.RangeValue)); f != nil {
 		return f
 	}
-	if v.OverflowInt(n) || n < lo || n > hi {
+	if n < lo || n > hi || v.CanInt() && v.OverflowInt(n) {
 		return rangeField(span(lo, hi, errcode.RangeValue))
+	}
+	if isUnsignedKind(v.Type()) {
+		v.SetUint(uint64(n)) //nolint:gosec // rangeOf's lo is 0 for an unsigned kind
+		return nil
 	}
 	v.SetInt(n)
 	return nil
@@ -139,11 +143,21 @@ func writable(fields []errcode.Field) []errcode.Field {
 	return out
 }
 
+// rangeOf is the limits of integer type t where it crosses as a number: its
+// Range, else what its kind holds within the ±(2^53 - 1) a JavaScript number
+// holds exactly.
 func rangeOf(t reflect.Type) (lo, hi int64) {
 	if r, ok := methodOf[ranged](t); ok {
 		return r.Range()
 	}
-	return math.MinInt64, math.MaxInt64
+	lo, hi = -jsonx.MaxSafeInteger, jsonx.MaxSafeInteger
+	switch bits := t.Bits(); {
+	case isUnsignedKind(t):
+		lo, hi = 0, min(hi, 1<<min(bits, 62)-1)
+	case bits < 64:
+		lo, hi = -1<<(bits-1), 1<<(bits-1)-1
+	}
+	return lo, hi
 }
 
 // refusalAt is f at path, under the field code t names for its refused
@@ -1022,7 +1036,7 @@ func (w *boundWalk) bytes(path string) {
 	}
 }
 
-// integer holds an integer's JSON number to t's range. A fraction, an
+// integer holds an integer's JSON number to rangeOf. A fraction, an
 // exponent and an unsigned -0 are refused on both sides, as encoding/json
 // refuses each, and on jsonshape.SideWrite any other spelling it never writes.
 func (w *boundWalk) integer(t reflect.Type, path string) {
@@ -1033,7 +1047,11 @@ func (w *boundWalk) integer(t reflect.Type, path string) {
 		isUnsignedKind(t) && tok.String() == "-0":
 		w.add(path, errcode.FieldMalformed)
 	default:
-		w.integerText(t, tok.String(), path)
+		lo, hi := rangeOf(t)
+		// The token is an integer, so the one error is a value past an int64.
+		if n, err := strconv.ParseInt(tok.String(), 10, 64); err != nil || n < lo || n > hi {
+			w.addRange(path, span(lo, hi, errcode.RangeValue))
+		}
 	}
 }
 
@@ -1048,8 +1066,8 @@ func (w *boundWalk) float(t reflect.Type, path string) {
 	}
 }
 
-// integerText holds num, an integer's JSON text, to t's Range, else to its
-// kind's.
+// integerText holds num, an integer that crosses as text, to t's Range, else
+// to all its kind holds, since text is exact past 2^53 - 1.
 func (w *boundWalk) integerText(t reflect.Type, num, path string) {
 	n, ok := new(big.Int).SetString(num, 10)
 	lo, hi := kindBounds(t)
@@ -1303,7 +1321,7 @@ func (w *boundWalk) quoted(f jsonMember, at string) {
 	}
 	s := w.read().String()
 	text := []byte(s)
-	var ok bool
+	var ok, integer bool
 	switch ft := deref(f.t); {
 	case ft.Kind() == reflect.String && ft != jsonNumberType:
 		inner, err := jsontext.AppendUnquote(nil, text)
@@ -1312,17 +1330,20 @@ func (w *boundWalk) quoted(f jsonMember, at string) {
 		}
 		ok = err == nil
 	case isIntegerKind(ft) || isUnsignedKind(ft):
-		ok = isDecimalInteger(s)
+		ok, integer = isDecimalInteger(s), true
 	case ft.Kind() == reflect.Bool:
 		_, ok = parseJSONBool(s)
 	default:
 		ok = isJSONNumber(s)
 	}
-	if !ok {
+	switch {
+	case !ok:
 		w.add(at, errcode.FieldMalformed)
-		return
+	case integer:
+		w.integerText(deref(f.t), s, at)
+	default:
+		w.within(text, func() { w.value(f.t, at) })
 	}
-	w.within(text, func() { w.value(f.t, at) })
 }
 
 func isNull(t reflect.Type) bool {
