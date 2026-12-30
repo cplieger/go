@@ -161,12 +161,14 @@ func rangeOf(t reflect.Type) (lo, hi int64) {
 }
 
 // refusalAt is f at path, under the field code t names for its refused
-// values, which carries no range.
+// values, which carries f's range only when it is range.
 func refusalAt(t reflect.Type, path string, f *errcode.Field) errcode.Field {
 	out := *f
 	out.Path = path
 	if r, ok := methodOf[refuser](t); ok {
-		out.Code, out.Range = errcode.Code(r.Refusal()), nil
+		if out.Code = errcode.Code(r.Refusal()); out.Code != errcode.FieldRange {
+			out.Range = nil
+		}
 	}
 	return out
 }

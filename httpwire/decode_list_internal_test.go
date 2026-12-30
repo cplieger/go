@@ -9,10 +9,19 @@ import (
 	"github.com/cplieger/go/core/errcode"
 )
 
-type picked []string
+type (
+	picked      []string
+	pickedRange []string
+	wordRange   string
+)
 
 func (picked) Count() (lo, hi int) { return 2, 3 }
 func (picked) Refusal() string     { return "pick_two" }
+
+func (pickedRange) Count() (lo, hi int) { return 2, 3 }
+func (pickedRange) Refusal() string     { return "range" }
+func (wordRange) Bytes() (lo, hi int)   { return 2, 3 }
+func (wordRange) Refusal() string       { return "range" }
 
 func TestAQueryListIsRefusedUnderTheCodeItsTypeNames(t *testing.T) {
 	type query struct {
@@ -28,5 +37,22 @@ func TestAQueryListIsRefusedUnderTheCodeItsTypeNames(t *testing.T) {
 		if !reflect.DeepEqual(got, []errcode.Field{want}) {
 			t.Errorf("%q: %+v, want %+v", sent, got, want)
 		}
+	}
+}
+
+// A type that names range as its code keeps the bounds, as in a body.
+func TestAQueryFieldKeepsItsBoundsUnderRange(t *testing.T) {
+	type query struct {
+		List pickedRange `json:"list"`
+		One  wordRange   `json:"one"`
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/things?list=a&one=b", http.NoBody)
+	_, got := decodeQuery(r, &Endpoint{Query: reflect.TypeFor[query]()})
+	want := []errcode.Field{
+		{Path: "list", Code: errcode.FieldRange, Range: span(2, 3, errcode.RangeItems)},
+		{Path: "one", Code: errcode.FieldRange, Range: span(2, 3, errcode.RangeBytes)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("refused %+v, want %+v", got, want)
 	}
 }
