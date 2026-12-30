@@ -69,11 +69,17 @@ type causes struct {
 
 // secretParts are the pieces, in small letters, of every sealed value and of the path and
 // query of the address that was asked. A piece of an address has six signs at least, since
-// a short one, such as "hook", is a word of many codes, and one of a value has four.
+// a short one, such as "hook", is a word of many codes, and one of a value has four. A
+// whole step of the path or value of the query, such as "my_door_bell", counts from four.
 func secretParts(t *Template, v Values, asked *url.URL) []string {
 	path, _ := url.PathUnescape(asked.EscapedPath())
 	query, _ := url.QueryUnescape(asked.RawQuery)
 	parts := pieces(6, asked.EscapedPath(), path, asked.RawQuery, query)
+	for step := range strings.FieldsFuncSeq(strings.ToLower(path+"/"+query), func(r rune) bool { return strings.ContainsRune("/&=", r) }) {
+		if len(step) > 3 && !shortWord.MatchString(step) {
+			parts = append(parts, step)
+		}
+	}
 	f := &filler{t: t, v: v}
 	for _, x := range t.fields {
 		if x.Kind.Sealed() && x.Kind != KindAddress {
@@ -82,6 +88,9 @@ func secretParts(t *Template, v Values, asked *url.URL) []string {
 	}
 	return parts
 }
+
+// shortWord is a step of one short word, which stands in many codes.
+var shortWord = regexp.MustCompile(`^[a-z]{1,5}$`)
 
 // pieces are the runs of letters and digits in texts that have at least shortest signs.
 func pieces(shortest int, texts ...string) []string {

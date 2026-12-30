@@ -28,7 +28,7 @@ func causeFor(t testing.TB, status int, body string) string {
 		{ID: "title", Kind: KindLine},
 	}}
 	v := Values{"key": masked.NewSecret("dog_food.key"), "pin": masked.NewSecret("482913"), "title": masked.NewSecret("[nas] {{title}}")}
-	asked, err := url.Parse("https://hooks.example.com/hook/PATHSECRET/my%5Fcat%2FHOUSESECRET?token=QUERYSECRET")
+	asked, err := url.Parse("https://hooks.example.com/hook/PATHSECRET/my%5Fcat%2FHOUSESECRET/my_door_bell?token=QUERYSECRET&to=a.b.c")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +58,10 @@ func TestCauseOf(t *testing.T) {
 		"a part of the address":      {"PATHSECRET", "", 400},
 		"a part, in small letters":   {`{"error":"pathsecret"}`, "", 400},
 		"a piece of the address":     {`{"errors":{"thsecre":{"_errors":[{}]}}}`, "?", 400},
+		"a step of short words":      {`{"error":"my_door_bell"}`, "", 400},
+		"a step with more around it": {`{"error":"no_my_door_bell"}`, "", 400},
+		"a value of the query":       {`{"error":"a.b.c"}`, "", 400},
+		"a word that every hook has": {`{"error":"invalid_hook"}`, "invalid_hook", 400},
 		"a word alone":               {`{"error":"alphabet"}`, "", 400},
 		"letters of both kinds":      {`{"error":"unknown_ALPHABET"}`, "", 400},
 		"a word around a key":        {`{"error":"no.food.here"}`, "", 400},
