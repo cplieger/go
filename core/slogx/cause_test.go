@@ -28,13 +28,16 @@ func TestOptionsCause(t *testing.T) {
 		"an error that is nil":     {func(l *slog.Logger) { l.Warn("m", "error", error(nil)) }, `error=<nil>`},
 		"no error":                 {func(l *slog.Logger) { l.Info("m", "n", 1) }, `n=1`},
 		"a logger with attributes": {func(l *slog.Logger) { l.With("app", "x").Warn("m", "error", refused) }, `app=x error="no answer" cause=refused`},
+		"a logger with a cause":    {func(l *slog.Logger) { l.With("cause", "shutdown").Warn("m", "error", refused) }, `cause=shutdown error="no answer"`},
+		"a cause, then a group":    {func(l *slog.Logger) { l.With("cause", "x").WithGroup("g").Warn("m", "error", refused) }, `cause=x g.error="no answer" g.cause=refused`},
 		"a logger with a group":    {func(l *slog.Logger) { l.WithGroup("g").Warn("m", "error", refused) }, `g.error="no answer" g.cause=refused`},
 		"a record that is used twice": {func(l *slog.Logger) {
 			r := slog.Record{Level: slog.LevelWarn, Message: "m"}
 			r.AddAttrs(slog.Int("a", 1), slog.Int("b", 2), slog.Int("c", 3), slog.Int("d", 4), slog.Int("e", 5), slog.Any("error", refused))
 			_ = l.Handler().Handle(context.Background(), r)
-			r.AddAttrs(slog.Int("f", 6))
-		}, `a=1 b=2 c=3 d=4 e=5 error="no answer" cause=refused`},
+			r.AddAttrs(slog.Int("f", 6)) // slog tells of a record that somebody changed behind a copy
+			_ = l.Handler().Handle(context.Background(), r)
+		}, `a=1 b=2 c=3 d=4 e=5 error="no answer" cause=refused` + "\nlevel=WARN msg=m " + `a=1 b=2 c=3 d=4 e=5 error="no answer" f=6 cause=refused`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
