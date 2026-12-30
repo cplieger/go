@@ -87,6 +87,7 @@ func TestAnAddressInALogLine(t *testing.T) {
 		{"https://plex.example:123456", withheld, withheld},
 		{"https://plex.example:123456789012345678901234567890", withheld, withheld},
 		{"https://plex.example]secret", withheld, withheld},
+		{"https://[2001:db8::1]:123456", withheld, withheld},
 		{"postgres://bob:secret:db.example:5432/x", withheld, withheld},
 		{"wss://plex.example:secret:443", withheld, withheld},
 		{"mongodb://a:27017,b:secret:27017/db", withheld, withheld},
