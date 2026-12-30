@@ -30,6 +30,8 @@ const (
 // refusal reaches the writer that answers only on the header it is written
 // with (markedRefusal).
 type handlerMark struct {
+	// catalog is the serving API's, which judges every refusal of the request.
+	catalog *Catalog
 	// row and ep are the routed request and its row (route).
 	row *http.Request
 	ep  *Endpoint
@@ -48,12 +50,12 @@ type handlerMark struct {
 
 type markKey struct{}
 
-// withMark gives r's request a fresh mark and clears the row scope and the
+// withMark gives r's request, which c's API serves, a fresh mark and clears the row scope and the
 // Keyed run r inherits, such as an outer API's whose handler dispatched
 // it: RequirePerson, Idempotency and KeepAnswer each read their own
 // request's.
-func withMark(r *http.Request) *http.Request {
-	ctx := context.WithValue(r.Context(), markKey{}, &handlerMark{})
+func withMark(r *http.Request, c *Catalog) *http.Request {
+	ctx := context.WithValue(r.Context(), markKey{}, &handlerMark{catalog: c})
 	ctx = context.WithValue(ctx, scopeKey{}, (*scope)(nil))
 	return r.WithContext(context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil)))
 }

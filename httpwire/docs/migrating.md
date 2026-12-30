@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A refusal is held to the rules of the API that sends it
+
+1. A handler that writes a refusal through a catalog other than its own API's gets the status, the remediation and the rules of its own API's catalog. A code that only the other catalog holds answers `internal_error`, logged. Give `NewCatalog` each code your handlers write.
+
 ## A page learns by its version that a list changed
 
 [Live lists](live-lists.md) take the place of the change feed of `@cplieger/sse`.

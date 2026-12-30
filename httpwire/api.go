@@ -117,7 +117,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	caller, pattern := r, ""
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
-	r = withMark(r)
+	r = withMark(r, a.table.Catalog)
 	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r}
 	cw.log = func(msg string, args ...any) { a.log().ErrorContext(r.Context(), msg, args...) }
 	defer cw.free()

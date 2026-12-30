@@ -450,8 +450,9 @@ const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is
 // no trailer: an accepted refusal at its code's status (docs/binder.md
 // "Answers and errors" says what the writer accepts and what replaces the
 // rest). r may be nil. Inside an API, pass the API's writer or one that
-// unwraps to it, else the row's request as r: a refusal the binder issued
-// is written from the binder's copy.
+// unwraps to it, else the row's request as r: the API's own catalog then
+// judges and words e, whichever catalog it is written through, and a refusal
+// the binder issued is written from the binder's copy.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	e, _, _ = markFor(w, r).resolve(e)
 	var refused errcode.Code
@@ -464,6 +465,9 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 // writeError is WriteError for a refusal with code refused (failBefore).
 func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, refused errcode.Code) {
 	m := markFor(w, r)
+	if m != nil {
+		c = m.catalog
+	}
 	e, issued, decided := m.resolve(e)
 	// The row's request holds the id; the caller's r, which may carry the
 	// Guard's admitted values, keeps the log lines.
