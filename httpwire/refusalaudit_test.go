@@ -662,8 +662,8 @@ func TestAHeadsRefusalReachesTheAuditor(t *testing.T) {
 func TestARefusalATimeoutOvertakesReachesNoAuditor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, calls, rec := auditCase(t, session, notOwned)
-		catalog, late := c.tb.Catalog, http.HandlerFunc(nil)
-		late = func(w http.ResponseWriter, r *http.Request) {
+		catalog := c.tb.Catalog
+		late := func(w http.ResponseWriter, r *http.Request) {
 			catalog.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "not yours"})
 			<-r.Context().Done()
 		}
