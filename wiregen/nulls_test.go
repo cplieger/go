@@ -33,13 +33,13 @@ func TestNullMember(t *testing.T) {
 		request, response bool // whether each side's schema admits body
 		body              string
 	}{
-		"both null":               {true, true, `{"expirationTime":null,"maybe":null}`},
-		"both values":             {true, true, `{"expirationTime":5,"maybe":9007199254740991}`},
-		"a pointer left out":      {true, false, `{"expirationTime":null}`},
+		"both null":               {true, true, `{"expiration_time":null,"maybe":null}`},
+		"both values":             {true, true, `{"expiration_time":5,"maybe":9007199254740991}`},
+		"a pointer left out":      {true, false, `{"expiration_time":null}`},
 		"a required left out":     {false, false, `{"maybe":null}`},
-		"a value past its Range":  {false, false, `{"expirationTime":9007199254740992,"maybe":null}`},
-		"a value below its Range": {false, false, `{"expirationTime":-1,"maybe":null}`},
-		"a value of another kind": {false, false, `{"expirationTime":"5","maybe":null}`},
+		"a value past its Range":  {false, false, `{"expiration_time":9007199254740992,"maybe":null}`},
+		"a value below its Range": {false, false, `{"expiration_time":-1,"maybe":null}`},
+		"a value of another kind": {false, false, `{"expiration_time":"5","maybe":null}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := validates(t, request, tc.body) == nil; got != tc.request {
@@ -52,7 +52,7 @@ func TestNullMember(t *testing.T) {
 	}
 	t.Run("TS", func(t *testing.T) {
 		types := mustGen(t, r.typesFile)
-		for _, want := range []string{"expirationTime: number | null;", "maybe: number | null;", "maybe?: number | null;"} {
+		for _, want := range []string{"expiration_time: number | null;", "maybe: number | null;", "maybe?: number | null;"} {
 			if !strings.Contains(types, want) {
 				t.Errorf("types do not declare %q:\n%s", want, types)
 			}
@@ -60,8 +60,8 @@ func TestNullMember(t *testing.T) {
 	})
 	t.Run("the decoder", func(t *testing.T) {
 		got := decodeVerdicts(t, r, "decodeSubscribe", []string{
-			`{"expirationTime":null,"maybe":null}`, `{"expirationTime":5,"maybe":6}`,
-			`{"expirationTime":9007199254740992,"maybe":null}`, `{"maybe":null}`,
+			`{"expiration_time":null,"maybe":null}`, `{"expiration_time":5,"maybe":6}`,
+			`{"expiration_time":9007199254740992,"maybe":null}`, `{"maybe":null}`,
 		})
 		ok := []bool{true, true, false, false}
 		for i, v := range got {

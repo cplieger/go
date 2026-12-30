@@ -983,17 +983,18 @@ func TestGolden_Prose(t *testing.T) {
 }
 
 // Every row's Query wire names must spell TS identifiers, since each row's
-// client function takes them as its arguments object's members.
+// client function takes them as its arguments object's members: a run
+// writing TS refuses each other one, as every run does.
 func TestQueryWireNamesSpellTSIdentifiers(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t, withSpelledQuery))
-	requireGenerateError(t, r, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by", which is not a valid TS identifier`)
+	requireGenerateError(t, r, `table.SpelledQuery.SortBy: has the wire name "sort-by", which is not snake_case; write sort_by`)
 }
 
 // TestDocumentOnlySkipsTSNames: a run writing only the document makes no
-// TS, so it refuses no wire name for spelling no TS identifier: a query
-// sort-by and a header 2fa are both valid OpenAPI parameter names.
+// TS, so it refuses no header for spelling no TS identifier: 2fa is a valid
+// OpenAPI parameter name.
 func TestDocumentOnlySkipsTSNames(t *testing.T) {
-	d := derivedTable(t, withSpelledQuery, withRowsNamed("notes.audit"), func(tbl *httpwire.Table) {
+	d := derivedTable(t, withRowsNamed("notes.audit"), func(tbl *httpwire.Table) {
 		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.audit" })
 		tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: `header:"2fa"`}})
 	})
@@ -1006,13 +1007,13 @@ func TestDocumentOnlySkipsTSNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op := operationOf(decodeDoc(t, string(doc)), &httpwire.Endpoint{Name: "notes.sorted", Method: http.MethodGet})
-	if p := paramNamed(op, "sort-by"); p == nil {
-		t.Errorf("notes.sorted declares no sort-by parameter: %v", op["parameters"])
+	op := operationOf(decodeDoc(t, string(doc)), &httpwire.Endpoint{Name: "notes.audit", Method: http.MethodGet})
+	if p := headerParam(op, "2fa"); p == nil {
+		t.Errorf("notes.audit declares no 2fa header: %v", op["parameters"])
 	}
 }
 
-// withSpelledQuery adds a read whose query names no TS identifier spells.
+// withSpelledQuery adds a read whose query names are no snake_case.
 func withSpelledQuery(tbl *httpwire.Table) {
 	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 		Name: "notes.sorted", Method: http.MethodGet, Path: "/sorted", Summary: "Sorted", Description: "Lists the notes sorted.",

@@ -248,7 +248,7 @@ func TestTSNamesPayloadType(t *testing.T) {
 func TestTSNamesURLArgumentLabel(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t, withSpelledQuery))
 	r.TSNames = map[wiregen.Type]string{wiregen.TypeRef[table.SpelledQuery](): "Sorting"}
-	requireGenerateError(t, r, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by"`)
+	requireGenerateError(t, r, `table.SpelledQuery.SortBy: has the wire name "sort-by"`)
 }
 
 // An instantiation over a dotted package path takes its TSNames entry: the

@@ -28,7 +28,7 @@ A table that serves its own document mounts `document.get` from `httpwire.Descri
   - `Stream`: a first success of 200, the only status an `EventSource` reads a stream from, then only a 204 with no body, which it reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
   - `Redirect`: 301, 302, 303, 307 or 308, with no body.
   - `Socket`: 101, from which on the connection is a WebSocket.
-- The row's name is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its parts split on `.` and `_`, each part after the first starting with a capital: `notes.get` is `notesGet` and `toasts.mark_seen` is `toastsMarkSeen`. That name must be a valid TypeScript identifier and no reserved word, and no two rows may share it. On a run writing TypeScript, its `Query` wire names must be TypeScript identifiers too, since the client function takes them as its arguments object's members.
+- The row's name is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its parts split on `.` and `_`, each part after the first starting with a capital: `notes.get` is `notesGet` and `toasts.mark_seen` is `toastsMarkSeen`. That name must be a valid TypeScript identifier and no reserved word, and no two rows may share it.
 
 ## The generated client
 
@@ -170,9 +170,10 @@ Before any file is written, `Generate` also refuses, each with a named error, wh
 - a row name whose TypeScript name is not a valid, unreserved identifier (`global.this` gives `globalThis`), two rows with one TypeScript name (`a.b.c` and `a.bC` both give `aBC`), or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
 - two paths that differ only in placeholder names, such as `/a/{id}` on a GET row and `/a/{name}` on a DELETE row, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a content type carrying parameters, such as `text/plain; charset=utf-8`: the transport matches an answer by type and subtype alone, so a parameter would never be checked.
-- a `Params` or `Query` type that is a union or a map, and a URL argument or query list element that wiregen reads as no string, number, boolean, enum or time, such as a struct with its own `UnmarshalText`; on a run writing TypeScript, a `Query` or `Params` field whose wire name is not a valid TypeScript identifier, such as `sort-by`. A run writing only the document makes no TypeScript names, so it checks no name for TypeScript.
+- a `Params` or `Query` type that is a union or a map, and a URL argument or query list element that wiregen reads as no string, number, boolean, enum or time, such as a struct with its own `UnmarshalText`.
+- a parameter or a JSON member whose name is not snake_case ([Field rules](type-mapping.md#field-rules)).
 - two arguments of one name, such as a query field named `body` beside a body, or a `Headers` field or guard header whose argument name, such as `id` from an `Id` header, is also a placeholder's.
-- a header whose camel-case name is no TypeScript identifier, such as `2fa`.
+- on a run writing TypeScript, a header whose camel-case name is no TypeScript identifier, such as `2fa`.
 - a `Table` beside `Events`, a `Table` without `WithOpenAPIFiles` or `WithReferenceFiles`, and an event name of two data types.
 
 ## Transport module

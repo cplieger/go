@@ -1216,6 +1216,11 @@ func (e *astEngine) resolveNamedField(f *types.Var, m jsonshape.Member, tag stri
 	if m.StringOption && !quoted {
 		fi.Refusals = append(fi.Refusals, "the ,string option applies only to a boolean, number or string with no marshaler, under at most one pointer; encoding/json ignores it here")
 	}
+	if e.gen.Table != nil {
+		if why := spellingRefusal(m.Name); why != "" {
+			fi.Refusals = append(fi.Refusals, why)
+		}
+	}
 	if !m.Tagged && e.gen.o.requireJSONTags {
 		fi.Refusals = append(fi.Refusals, "no json tag names it")
 	}

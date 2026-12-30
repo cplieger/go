@@ -370,14 +370,14 @@ func TestMapType_NullByUse(t *testing.T) {
 
 // A string type or key read through UnmarshalText is a decodable request
 // shape, the key named by its string; a decimal key with JSON methods is
-// named by its decimal, which the answer's decoder checks on byRank itself.
+// named by its decimal, which the answer's decoder checks on by_rank itself.
 func TestMapType_TextDecodersAccepted(t *testing.T) {
 	r := mapReg(t)
 	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
 	r.Table.Endpoints[0].Response = typ[maps.Accepted]()
-	want := `byRank: own(o, "byRank") === null ? {} : checkKeys(decodeRecord(own(o, "byRank"),`
-	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, want) || !strings.Contains(dec, `"$.accepted.byRank"), `+strconv.Quote(httpwire.PatternJSONInt)) {
-		t.Errorf("decoders do not check byRank's decimal names:\n%s", dec)
+	want := `by_rank: own(o, "by_rank") === null ? {} : checkKeys(decodeRecord(own(o, "by_rank"),`
+	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, want) || !strings.Contains(dec, `"$.accepted.by_rank"), `+strconv.Quote(httpwire.PatternJSONInt)) {
+		t.Errorf("decoders do not check by_rank's decimal names:\n%s", dec)
 	}
 }
 
@@ -424,17 +424,17 @@ func TestMapType_RegisteredRefusalOnce(t *testing.T) {
 }
 
 // A decimal key's declared Range narrows the names the generated checks
-// and draws admit, as the binder holds them: byRank's Rank takes 1 to 9,
+// and draws admit, as the binder holds them: by_rank's Rank takes 1 to 9,
 // with the pattern of a signed key.
 func TestMapType_DecimalKeyRange(t *testing.T) {
 	r := mapReg(t)
 	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
 	r.Table.Endpoints[0].Response = typ[maps.Accepted]()
 	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, strconv.Quote(httpwire.PatternJSONInt)+`, "1", "9", `) {
-		t.Errorf("decoders do not hold byRank's names to 1 to 9:\n%s", dec)
+		t.Errorf("decoders do not hold by_rank's names to 1 to 9:\n%s", dec)
 	}
 	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, `fc.dictionary(fc.bigInt({ min: globalThis.BigInt("1"), max: globalThis.BigInt("9") })`) {
-		t.Errorf("arbitraries do not draw byRank's names from 1 to 9:\n%s", arbs)
+		t.Errorf("arbitraries do not draw by_rank's names from 1 to 9:\n%s", arbs)
 	}
 }
 

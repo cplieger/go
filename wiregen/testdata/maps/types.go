@@ -236,9 +236,9 @@ func (c *Coded) UnmarshalJSON(b []byte) error {
 // JSON methods never carry it.
 type Accepted struct {
 	Tag      Tag                 `json:"tag"`
-	ByTag    map[Tag]string      `json:"byTag"`
-	ByPrefix map[Prefixed]string `json:"byPrefix"`
-	ByRank   map[Rank]string     `json:"byRank"`
+	ByTag    map[Tag]string      `json:"by_tag"`
+	ByPrefix map[Prefixed]string `json:"by_prefix"`
+	ByRank   map[Rank]string     `json:"by_rank"`
 }
 
 // Rank is an integer with its own JSON form and a Range. A map key of it

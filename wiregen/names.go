@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -344,4 +345,29 @@ func (c *identClaims) claim(who string, ids ...string) {
 // identCollision refuses two claimants of one TS identifier.
 func identCollision(prev, who, id string) error {
 	return fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one of the Go types, or give one a TSNames entry", prev, who, id)
+}
+
+// The rule of a table's field names, and the edges of the words in a name
+// that breaks it: a capital after a small letter or digit, and an
+// abbreviation's last capital before a word, but not before its plural s.
+var (
+	snakeCase   = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+	wordStart   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	shortForm   = regexp.MustCompile(`([A-Z])([A-Z](?:[a-rt-z]|s[a-z]))`)
+	betweenWord = regexp.MustCompile(`[^a-z0-9\x{80}-\x{10ffff}]+`)
+)
+
+// spellingRefusal is why a table's field may not have the wire name name,
+// with the right spelling where name holds one, or "".
+func spellingRefusal(name string) string {
+	if snakeCase.MatchString(name) {
+		return ""
+	}
+	why := fmt.Sprintf("has the wire name %q, which is not snake_case", name)
+	right := shortForm.ReplaceAllString(wordStart.ReplaceAllString(name, "${1}_$2"), "${1}_$2")
+	right = strings.Trim(betweenWord.ReplaceAllString(strings.ToLower(right), "_"), "_")
+	if !snakeCase.MatchString(right) {
+		return why
+	}
+	return why + "; write " + right
 }
