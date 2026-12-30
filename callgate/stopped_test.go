@@ -64,6 +64,15 @@ func TestCall_anAttemptThatNeverLeftTeachesNothing(t *testing.T) {
 				return late(rt, http.MethodGet, "")(ctx)
 			}
 		}, true},
+		"a broken answer, and then one that never left": {nil, func(rt http.RoundTripper) func(context.Context) error {
+			return func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, time.Second)
+				defer cancel()
+				first := send(ctx, rt, http.MethodGet, "", nil)
+				_ = send(ctx, rt, http.MethodGet, "", nil) // its time is the first one's, and over
+				return first
+			}
+		}, true},
 		"never left, and the app tells of another fault": {nil, func(rt http.RoundTripper) func(context.Context) error {
 			return func(ctx context.Context) error {
 				_ = late(rt, http.MethodGet, "")(ctx)
@@ -171,6 +180,34 @@ func TestAct_anAttemptThatNeverLeft(t *testing.T) {
 			}
 		})
 	}
+	inBubble(t, "a refused write its client is unsure of, and a read", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy)
+		b := g.Bind(t.Context(), secret("key-a"))
+		rt := g.Wrap(status(http.StatusConflict))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			if err := sendAs(ctx, rt, http.MethodPost, "", "write", nil); err != nil {
+				return err
+			}
+			return errors.Join(answer(callgate.Answer{Kind: callgate.OK, Status: http.StatusConflict, Unsure: true}), late(rt, http.MethodGet, "read")(ctx))
+		})
+		if res.Outcome != callgate.OutcomeUnknown {
+			t.Errorf("Act = %+v, want unknown, as the client says", res)
+		}
+	})
+	inBubble(t, "a write that provably never left, and a read", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy)
+		b := g.Bind(t.Context(), secret("key-a"))
+		rt := g.Wrap(dialsTooLong())
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			if err := sendAs(ctx, rt, http.MethodPost, "", "write", nil); err == nil {
+				t.Error("Setup: the write was sent")
+			}
+			return late(rt, http.MethodGet, "read")(ctx)
+		})
+		if res.Outcome != callgate.OutcomeRefused {
+			t.Errorf("Act = %+v, want it not run", res)
+		}
+	})
 	inBubble(t, "a read between a 303 and its redirect", func(t *testing.T) {
 		g := newGate(t, newStore(), writesBy)
 		b := g.Bind(t.Context(), secret("key-a"))

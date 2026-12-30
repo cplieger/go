@@ -90,7 +90,7 @@ func (g *Gate) save(ctx context.Context, s *disableSave) {
 	g.mu.Unlock()
 	old, err := g.store(ctx, s)
 	for _, r := range old.dropped {
-		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and a restart sends its credential again", "gate", g.name, "age", time.Since(r.At))
+		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential may be sent again", "gate", g.name, "age", time.Since(r.At))
 	}
 	if old.err != nil {
 		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest could not be dropped; the next refusal drops it", "gate", g.name, "err_class", storeErrClass(old.err))

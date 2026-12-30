@@ -461,15 +461,17 @@ func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 }
 
 // lesson is the answer a call learns from fn's error, false for nothing. A
-// refusal from the gate teaches nothing itself, and neither does the end of an
-// attempt's own time before the gate let it through: the call learns what the
-// latest recorded attempt met, and one with no answer may have run.
+// refusal from the gate teaches nothing itself: the call learns what the
+// latest recorded attempt met, and one with no answer may have run. Nothing is
+// learned either when an attempt's own time ended before the gate let it through
+// and the call had sent none.
 func (c *Config) lesson(err error, tr *trail) (Answer, bool) {
 	if _, refused := refusalIn(err); !refused {
 		a := c.answer(err)
-		if neverLeft := tr.stopped && ctxEnded(err) && a.Kind == Transient; !neverLeft {
-			return a, true
+		if sentNone := tr.stopped && !tr.last.ok; sentNone && ctxEnded(err) && a.Kind == Transient {
+			return Answer{}, false
 		}
+		return a, true
 	}
 	switch last := &tr.last; {
 	case !last.ok:
