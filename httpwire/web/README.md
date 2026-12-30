@@ -50,10 +50,11 @@ A list on the page changes as soon as it changes on the server, in a background 
 
 ```ts
 import { liveLists } from "@cplieger/httpwire/lists";
+import { listsLiveEndpoint, listsNowEndpoint } from "./api/client.gen.ts";
 
 const live = liveLists({
-  live: PATHS.listsLive,
-  now: PATHS.listsNow,
+  live: listsLiveEndpoint.path,
+  now: listsNowEndpoint.path,
   worker: BUNDLE_URLS.lists_worker,
   onAccount: () => location.reload(),
 });
