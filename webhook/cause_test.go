@@ -29,7 +29,7 @@ func causeFor(t testing.TB, status int, body string) string {
 		{ID: "topic", Kind: KindSecret},
 	}}
 	v := Values{"key": masked.NewSecret("dog_food.key"), "pin": masked.NewSecret("482913"), "topic": masked.NewSecret("my_tv_box"), "title": masked.NewSecret("[nas] {{title}}")}
-	asked, err := url.Parse("https://hooks.example.com/hook/PATHSECRET/my%5Fcat%2FHOUSESECRET/my_door_bell?token=QUERYSECRET&to=a.b.c&chat_name=x&bad=100%&my_porch_cam")
+	asked, err := url.Parse("https://hooks.example.com/hook/PATHSECRET/my%5Fcat%2FHOUSESECRET/my_door_bell/k1-lantern?token=QUERYSECRET&to=a.b.c&chat_name=x&bad=100%&my_porch_cam")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +62,7 @@ func TestCauseOf(t *testing.T) {
 		"a step of short words":         {`{"error":"my_door_bell"}`, "", 400},
 		"a step with more around it":    {`{"error":"no_my_door_bell"}`, "", 400},
 		"a value of the query":          {`{"error":"a.b.c"}`, "", 400},
+		"a piece of a step":             {`{"error":"no_lantern"}`, "", 400},
 		"a value without a name":        {`{"error":"no_my_porch_cam"}`, "", 400},
 		"a name in the query":           {`{"error":"invalid_chat_name"}`, "invalid_chat_name", 400},
 		"a sealed value of short words": {`{"error":"my_tv_box"}`, "", 400},
