@@ -67,16 +67,28 @@ type causes struct {
 	more    bool // something did not fit
 }
 
-// secretParts are the pieces, in small letters, of every sealed value and of the path and
-// query of the address that was asked. A piece of an address has six signs at least, since
-// a short one, such as "hook", is a word of many codes, and one of a value has four. A
-// whole step of the path or value of the query, such as "my_door_bell", counts from four.
+// secretParts are, in small letters, the pieces of every sealed value and of the address
+// that was asked: of its path, and of its query without the names there. A piece of an
+// address has six signs at least, since a short one, such as "hook", is a word of many
+// codes, and one of a value has four. Whole, a step of the path, a value of the query and
+// a word of a sealed value count from four signs on, such as "my_door_bell".
 func secretParts(t *Template, v Values, asked *url.URL) []string {
-	path, _ := url.PathUnescape(asked.EscapedPath())
-	query, _ := url.QueryUnescape(asked.RawQuery)
-	parts := pieces(6, asked.EscapedPath(), path, asked.RawQuery, query)
-	for step := range strings.FieldsFuncSeq(strings.ToLower(path+"/"+query), func(r rune) bool { return strings.ContainsRune("/&=", r) }) {
-		if len(step) > 3 && !shortWord.MatchString(step) {
+	steps := strings.Split(asked.EscapedPath(), "/")
+	for pair := range strings.FieldsFuncSeq(asked.RawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
+		name, value, named := strings.Cut(pair, "=")
+		if !named {
+			value = name
+		}
+		steps = append(steps, value)
+	}
+	for _, step := range steps {
+		if read, err := url.QueryUnescape(step); err == nil {
+			steps = append(steps, read, strings.ReplaceAll(read, " ", "+")) // a '+' of the path is one
+		}
+	}
+	parts := pieces(6, steps...)
+	for _, step := range steps {
+		if step = strings.ToLower(step); len(step) > 3 && !shortWord.MatchString(step) {
 			parts = append(parts, step)
 		}
 	}
@@ -84,6 +96,7 @@ func secretParts(t *Template, v Values, asked *url.URL) []string {
 	for _, x := range t.fields {
 		if x.Kind.Sealed() && x.Kind != KindAddress {
 			parts = append(parts, pieces(4, f.typed(x))...)
+			parts = append(parts, slices.DeleteFunc(strings.Fields(strings.ToLower(f.typed(x))), func(s string) bool { return len(s) < 4 })...)
 		}
 	}
 	return parts
