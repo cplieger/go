@@ -1,7 +1,7 @@
 // Package lognames is a test over every log line of a program: its message is a name, and the
 // sentence for a person stands in the field detail.
 //
-//	func TestLogNames(t *testing.T) { lognames.Check(t, "../..") }
+//	func TestLogNames(t *testing.T) { lognames.Check(t, "../..", "../../docs/logs.md") }
 //
 // A line reads store.export.failed error="..." detail="...". The name never changes with the
 // case, so an alert and a search can rely on it.
@@ -13,6 +13,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,6 +24,9 @@ import (
 
 // name is <area>.<object>.<event>, lower case, with at least one dot.
 var name = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+
+// row is the name that a row of a table begins with.
+var row = regexp.MustCompile("(?m)^\\| *`([a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+)`")
 
 // at is where the message stands among the arguments of slog's calls.
 var at = map[string]int{
@@ -37,11 +41,22 @@ var at = map[string]int{
 // It knows a log line by its call: Info and its like with a constant as the message, or with a
 // parameter, whose callers it then looks at in the same package. A message that is put together
 // while the program runs is reported too: what changes belongs into a field.
-func Check(t testing.TB, dir string) {
+//
+// The pages are the Markdown files that list the lines for whoever reads the log. Each name has
+// to stand in one of them, in code marks. A row of a table that begins with a name of the same
+// area, which no line has, is reported as well.
+func Check(t testing.TB, dir string, pages ...string) {
 	t.Helper()
-	found, lines, err := look(dir)
+	found, names, lines, err := look(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(pages) > 0 {
+		unlisted, err := compare(names, pages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = append(found, unlisted...)
 	}
 	for _, f := range found {
 		t.Error(f)
@@ -51,8 +66,38 @@ func Check(t testing.TB, dir string) {
 	}
 }
 
-// look is Check without a test: what is wrong, and how many lines it saw.
-func look(dir string) (found []string, lines int, err error) {
+// compare holds the names, each with its place in the code, against the pages.
+func compare(names map[string]string, pages []string) (found []string, err error) {
+	var all strings.Builder
+	for _, page := range pages {
+		b, err := os.ReadFile(page) // #nosec G304 -- the test names its own page
+		if err != nil {
+			return nil, fmt.Errorf("lognames: %w", err)
+		}
+		all.Write(append(b, '\n'))
+	}
+	text, where := all.String(), strings.Join(pages, ", ")
+	areas := map[string]bool{}
+	for n, at := range names {
+		area, _, _ := strings.Cut(n, ".")
+		areas[area] = true
+		if !strings.Contains(text, "`"+n+"`") {
+			found = append(found, fmt.Sprintf("%s: %s is not listed in %s", at, n, where))
+		}
+	}
+	for _, m := range row.FindAllStringSubmatch(text, -1) {
+		if area, _, _ := strings.Cut(m[1], "."); names[m[1]] == "" && areas[area] {
+			found = append(found, fmt.Sprintf("%s is listed in %s, and no log line has it", m[1], where))
+		}
+	}
+	slices.Sort(found)
+	return found, nil
+}
+
+// look is Check without a test: what is wrong, the names with a place of each, and how many
+// lines it saw.
+func look(dir string) (found []string, names map[string]string, lines int, err error) {
+	names = map[string]string{}
 	folders := map[string]*folder{}
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -70,21 +115,21 @@ func look(dir string) (found []string, lines int, err error) {
 		}
 		p := folders[filepath.Dir(path)]
 		if p == nil {
-			p = &folder{fset: fset, constants: map[string]string{}, passes: map[passed]bool{}}
+			p = &folder{fset: fset, constants: map[string]string{}, passes: map[passed]bool{}, names: names}
 			folders[filepath.Dir(path)] = p
 		}
 		p.files = append(p.files, f)
 		return nil
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	for _, p := range folders {
 		p.check()
 		found, lines = append(found, p.found...), lines+p.lines
 	}
 	slices.Sort(found)
-	return slices.Compact(found), lines, nil
+	return slices.Compact(found), names, lines, nil
 }
 
 // folder is one package.
@@ -93,9 +138,11 @@ type folder struct {
 	constants map[string]string
 	// passes are the parameters that a function hands on as the message of a line.
 	passes map[passed]bool
-	found  []string
-	files  []*ast.File
-	lines  int
+	// names are those of all folders.
+	names map[string]string
+	found []string
+	files []*ast.File
+	lines int
 }
 
 type passed struct {
@@ -203,6 +250,8 @@ func (p *folder) message(in *ast.FuncDecl, e ast.Expr) {
 	if text, ok := p.text(e); ok {
 		if !name.MatchString(text) {
 			p.say(e, "the message %q is no name like store.export.failed; what it says belongs into the field detail", text)
+		} else if at := p.fset.Position(e.Pos()).String(); p.names[text] == "" || at < p.names[text] {
+			p.names[text] = at
 		}
 		return
 	}

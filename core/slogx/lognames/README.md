@@ -26,7 +26,13 @@ It passes for this line:
 slog.Error("store.export.failed", "error", err, "detail", "make room on the disk, the next export runs tonight")
 ```
 
-And it names the file and the line of each of these:
+Name the page that lists your lines, and the test keeps it complete: each name stands there in code marks, and no row of a table begins with a name that is gone:
+
+```go
+func TestLogNames(t *testing.T) { lognames.Check(t, "../..", "../../docs/logs.md") }
+```
+
+It names the file and the line of each of these:
 
 ```go
 slog.Error("could not export the store")          // no name
@@ -42,7 +48,7 @@ slog.Error("store.export.failed", "detail", err.Error()) // the text of an error
 
 ## API
 
-- `Check` reports each such line below a folder as a failure of the test.
+- `Check` reports each such line below a folder as a failure of the test, and each difference to the pages you name.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/core/slogx/lognames).
 

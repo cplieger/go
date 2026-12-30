@@ -1,6 +1,7 @@
 package lognames
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,7 +42,7 @@ func TestLook(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			found, lines, err := look(dir)
+			found, _, lines, err := look(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,11 +71,51 @@ func TestCheck_noLines(t *testing.T) {
 	}
 }
 
+func TestCheck_pages(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("x.go", "package x\n\nfunc f() { log.Info(\"store.opened\"); log.Warn(\"store.export.failed\") }\n")
+	opened := write("opened.md", "It logs `store.opened` once.\n")
+	table := write("table.md", "| Line | Level |\n|---|---|\n| `store.export.failed` | Warn |\n| `config.yaml` | a file |\n")
+	old := write("old.md", "| `store.export.failed` | Warn |\n| `store.export.begun` | Info |\n")
+	for name, c := range map[string]struct {
+		pages []string
+		want  []string
+	}{
+		"both pages together": {[]string{opened, table}, nil},
+		"one is missing":      {[]string{table}, []string{"x.go:3:21: store.opened is not listed in"}},
+		"one is gone":         {[]string{opened, old}, []string{"store.export.begun is listed in"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := recorder{TB: t}
+			Check(&got, dir, c.pages...)
+			if len(got.said) != len(c.want) {
+				t.Fatalf("Check says %q, want %q", got.said, c.want)
+			}
+			for i, want := range c.want {
+				if !strings.Contains(got.said[i], want) {
+					t.Errorf("Check says %q, want %q", got.said[i], want)
+				}
+			}
+		})
+	}
+	if _, err := compare(nil, []string{filepath.Join(dir, "none.md")}); err == nil {
+		t.Error("a page that is not there: no error")
+	}
+}
+
 type recorder struct {
 	testing.TB
+	said   []string
 	failed int
 }
 
 func (r *recorder) Helper()               {}
-func (r *recorder) Error(...any)          { r.failed++ }
+func (r *recorder) Error(args ...any)     { r.failed++; r.said = append(r.said, fmt.Sprint(args...)) }
 func (r *recorder) Errorf(string, ...any) { r.failed++ }
