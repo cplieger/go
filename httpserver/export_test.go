@@ -86,5 +86,10 @@ var PEMPair = pemPair
 // FromOutside reports whether a browser that asks for a name gets the certificate from outside.
 var FromOutside = outside
 
+// WithRequest is the context a gate gives r.
+func WithRequest(r *http.Request) context.Context {
+	return context.WithValue(r.Context(), gateKey{}, &gateRequest{from: r, https: r.TLS != nil})
+}
+
 // SetPortsGrace shortens what a stop gives the open requests.
 func SetPortsGrace(p *Ports, d time.Duration) { p.grace = d }

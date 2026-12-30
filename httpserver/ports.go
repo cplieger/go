@@ -401,9 +401,14 @@ type PortsCheck struct {
 	LosesCertificate bool
 }
 
-// Check judges s for the person who sent r and changes nothing. Ask it before the settings
-// are saved, so that nobody shuts themselves out. A nil r asks for the settings alone.
-func (p *Ports) Check(ctx context.Context, r *http.Request, s *PortSettings) PortsCheck {
+// Check judges s for the person whose request ctx belongs to, and changes nothing. Ask it
+// before the settings are saved, so that nobody shuts themselves out. With the context of no
+// request, such as for a command on the server, it judges the settings alone.
+func (p *Ports) Check(ctx context.Context, s *PortSettings) PortsCheck {
+	var r *http.Request
+	if g, ok := ctx.Value(gateKey{}).(*gateRequest); ok && g.from != nil {
+		r = g.from.WithContext(ctx)
+	}
 	hosts, judged := p.judged(s)
 	proxies, admits := p.trusted.Check(r, s.TrustedProxies)
 	c := PortsCheck{

@@ -340,7 +340,7 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 	c := portsOf(t)
 	p, app, _ := openPorts(t, c)
 	next := httpserver.PortSettings{Files: httpserver.CertFiles{Certificate: filepath.Join(c.DataDir, "fullchain.pem"), Key: filepath.Join(c.DataDir, "privkey.pem")}}
-	if got := p.Check(t.Context(), nil, &next).Files; got == nil || got.Reason != "missing" {
+	if got := p.Check(t.Context(), &next).Files; got == nil || got.Reason != "missing" {
 		t.Errorf("Check of files that are not there = %v", got)
 	}
 	if err := p.Apply(t.Context(), &next); err != nil {
@@ -356,7 +356,7 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := p.Check(t.Context(), nil, &next).Files; got != nil {
+	if got := p.Check(t.Context(), &next).Files; got != nil {
 		t.Errorf("Check of good files = %v", got)
 	}
 	if err := errors.Join(p.Apply(t.Context(), &httpserver.PortSettings{}), app.handshake(t, "app.internal")); err != nil {
@@ -371,21 +371,21 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 		t.Error("app.example does not get the certificate from outside")
 	}
 
-	by := func(name string) *http.Request {
+	by := func(name string) context.Context {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "https://"+name+"/", http.NoBody)
 		r.TLS.ServerName = name
-		return r
+		return httpserver.WithRequest(r)
 	}
-	if !p.Check(t.Context(), by("app.example"), &httpserver.PortSettings{}).LosesCertificate {
+	if !p.Check(by("app.example"), &httpserver.PortSettings{}).LosesCertificate {
 		t.Error("a browser that remembers app.example is shut out, and Check does not say so")
 	}
-	if p.Check(t.Context(), by("app.example"), &next).LosesCertificate || p.Check(t.Context(), by("app.internal"), &httpserver.PortSettings{}).LosesCertificate {
+	if p.Check(by("app.example"), &next).LosesCertificate || p.Check(by("app.internal"), &httpserver.PortSettings{}).LosesCertificate {
 		t.Error("Check warns of a certificate that stays, or of a name that never had it")
 	}
 	if err := os.Remove(next.Files.Key); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.Check(t.Context(), by("app.example"), &next); got.LosesCertificate || got.Files != nil {
+	if got := p.Check(by("app.example"), &next); got.LosesCertificate || got.Files != nil {
 		t.Errorf("Check blames a save that leaves the files as they are for a file that is gone: %+v", got)
 	}
 }
@@ -396,7 +396,7 @@ func TestPortsCheck(t *testing.T) {
 	var p *httpserver.Ports
 	var next httpserver.PortSettings
 	var got httpserver.PortsCheck
-	c.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = p.Check(r.Context(), r, &next) })
+	c.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = p.Check(r.Context(), &next) })
 	p, app, _ := openPorts(t, c)
 
 	throughProxy := []string{"X-Forwarded-For", "192.0.2.7", "X-Forwarded-Proto", "https"}
@@ -412,7 +412,7 @@ func TestPortsCheck(t *testing.T) {
 	if !slices.Equal(got.Hosts.Aliases, []int{1}) || !slices.Equal(got.OpsHosts.Setting, []int{0}) || !slices.Equal(got.Proxies.Positions, []int{0}) {
 		t.Errorf("the refused entries: %+v", got)
 	}
-	if got := p.Check(t.Context(), nil, &next); got.LosesName || got.LosesProxy || len(got.Hosts.Aliases) != 1 {
+	if got := p.Check(t.Context(), &next); got.LosesName || got.LosesProxy || len(got.Hosts.Aliases) != 1 {
 		t.Errorf("Check without a request: %+v", got)
 	}
 	if got := app.send(t, http.MethodGet, app.plain("/"), "app.example", throughProxy...).StatusCode; got != http.StatusOK {

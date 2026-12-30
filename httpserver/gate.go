@@ -59,6 +59,7 @@ type GateConfig struct {
 // context.
 type gateRequest struct {
 	next  http.Handler
+	from  *http.Request // as it came to the gate
 	entry string
 	cover crossOriginCover
 	https bool
@@ -311,7 +312,7 @@ func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) 
 // readers. ServeMux records the matched pattern on that clone, so it is copied
 // back to r, which Logging above reads, also when the chain panics.
 func (g *gate) pass(w http.ResponseWriter, r *http.Request, a admitted, https bool) {
-	clone := r.WithContext(context.WithValue(r.Context(), gateKey{}, &gateRequest{next: a.next, entry: a.entry, https: https}))
+	clone := r.WithContext(context.WithValue(r.Context(), gateKey{}, &gateRequest{next: a.next, entry: a.entry, https: https, from: r}))
 	defer func() { r.Pattern = clone.Pattern }()
 	a.gen.gate(g.index).ServeHTTP(w, clone)
 }
