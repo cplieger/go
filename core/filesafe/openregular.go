@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -73,14 +72,22 @@ func brokenLink(path string, err error) error {
 	}
 	_, walk := filepath.EvalSymlinks(path)
 	missing, ok := errors.AsType[*fs.PathError](walk)
-	if !ok || !errors.Is(walk, fs.ErrNotExist) || strings.HasPrefix(path+"/", missing.Path+"/") {
+	if !ok || !errors.Is(walk, fs.ErrNotExist) {
 		return err
 	}
-	// A plain name that is missing in a folder behind a link is no broken link.
-	if dir, dirErr := filepath.EvalSymlinks(filepath.Dir(path)); dirErr == nil && filepath.Join(dir, filepath.Base(path)) == missing.Path {
+	gone := filepath.Clean(missing.Path)
+	// The first name of path whose folder is there: when that name itself is what is
+	// missing, no link is broken, whatever links lead to its folder.
+	name := path
+	dir, dirErr := filepath.EvalSymlinks(filepath.Dir(name))
+	for dirErr != nil && name != filepath.Dir(name) {
+		name = filepath.Dir(name)
+		dir, dirErr = filepath.EvalSymlinks(filepath.Dir(name))
+	}
+	if filepath.Join(dir, filepath.Base(name)) == gone {
 		return err
 	}
-	return &BrokenLinkError{name: new(path), target: new(missing.Path), cause: holdCause(ReduceOSError(err))}
+	return &BrokenLinkError{name: new(path), target: new(gone), cause: holdCause(ReduceOSError(err))}
 }
 
 // OpenRegularNoFollow opens the absolute path read-only and returns the open

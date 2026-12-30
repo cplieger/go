@@ -91,9 +91,9 @@ func TestOpenRegular_links(t *testing.T) {
 
 func TestOpenRegular_refusals(t *testing.T) {
 	t.Parallel()
-	dir := tree(t, [2]string{"loop", "-> loop"}, [2]string{"folder/x", "x"}, [2]string{"to-folder", "-> folder"})
+	dir := tree(t, [2]string{"loop", "-> loop"}, [2]string{"folder/x", "x"}, [2]string{"to-folder", "-> folder"}, [2]string{"up", "-> folder/../folder"})
 
-	for name, want := range map[string]error{"loop": nil, "folder": filesafe.ErrNotRegular, "to-folder": filesafe.ErrNotRegular, "nothing": fs.ErrNotExist, "to-folder/nothing": fs.ErrNotExist, "folder/no/thing": fs.ErrNotExist} {
+	for name, want := range map[string]error{"loop": nil, "folder": filesafe.ErrNotRegular, "to-folder": filesafe.ErrNotRegular, "nothing": fs.ErrNotExist, "to-folder/nothing": fs.ErrNotExist, "folder/no/thing": fs.ErrNotExist, "to-folder/no/thing": fs.ErrNotExist, "up/nothing": fs.ErrNotExist} {
 		_, _, err := filesafe.OpenRegular(filepath.Join(dir, name))
 		if err == nil || want != nil && !errors.Is(err, want) {
 			t.Errorf("OpenRegular(%s) = %v, want %v", name, err, want)
@@ -104,5 +104,20 @@ func TestOpenRegular_refusals(t *testing.T) {
 	}
 	if _, _, err := filesafe.OpenRegular("relative"); !errors.Is(err, filesafe.ErrUnsafePath) {
 		t.Errorf("OpenRegular of a relative path = %v, want ErrUnsafePath", err)
+	}
+}
+
+// A link in the first folder below "/" that leads up is the one that EvalSymlinks gives
+// back with its "..".
+func TestOpenRegular_aLinkBelowTheRoot(t *testing.T) {
+	dir := tree(t, [2]string{"x", "x"})
+	link := "/filesafe-link-" + filepath.Base(filepath.Dir(dir))
+	if err := os.Symlink("../"+strings.TrimPrefix(dir, "/"), link); err != nil {
+		t.Skip("this user cannot write to /")
+	}
+	t.Cleanup(func() { _ = os.Remove(link) })
+	_, _, err := filesafe.OpenRegular(link + "/nothing")
+	if _, broken := errors.AsType[*filesafe.BrokenLinkError](err); broken || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing file behind a link that works = %v, want a plain fs.ErrNotExist", err)
 	}
 }

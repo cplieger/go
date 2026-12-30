@@ -232,7 +232,7 @@ func (s Source) openSecretFile(r secretRead, path string) (f fs.File, err error)
 		// The setting named a link that exists, so it holds a path and no secret.
 		return nil, r.fail(ErrSecretFileUnreadable,
 			"secret file could not be read: it is a link, and "+strconv.Quote(link.Target())+" on its way is not there",
-			"mount that too", reasonsIn(err)...)
+			"mount or restore it", reasonsIn(err)...)
 	case errors.Is(err, filesafe.ErrNotRegular):
 		return nil, r.notRegular()
 	case err != nil:

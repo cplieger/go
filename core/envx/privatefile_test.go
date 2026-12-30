@@ -178,7 +178,7 @@ func TestSecret_followsALink(t *testing.T) {
 		if evalErr != nil {
 			t.Fatal(evalErr)
 		}
-		want := "secret ENVX_PF from ENVX_PF_FILE: secret file could not be read: it is a link, and " + strconv.Quote(filepath.Join(where, stamp, "token")) + " on its way is not there; mount that too"
+		want := "secret ENVX_PF from ENVX_PF_FILE: secret file could not be read: it is a link, and " + strconv.Quote(filepath.Join(where, stamp, "token")) + " on its way is not there; mount or restore it"
 		if err == nil || err.Error() != want || !errors.Is(err, fs.ErrNotExist) || !v.IsZero() {
 			t.Errorf("Secret() = %q, %v, want the zero Secret and %q", v.Reveal(), err, want)
 		}
