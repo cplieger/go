@@ -23,16 +23,16 @@ func TestSecretNamed_agreesWithJSON(t *testing.T) {
 		"an unexported field": struct {
 			token string //nolint:unused // encoding/json leaves it out, and so must SecretNamed
 		}{text},
-		"an unexported struct, embedded": struct{ unexported }{unexported{text}},
+		"an unexported struct, embedded": struct{ unexported }{unexported{APIKey: text}},
 		"an unexported struct, embedded with a name": struct {
 			unexported `json:"in"`
-		}{unexported{text}},
+		}{unexported{APIKey: text}},
 		"an unexported string, embedded with a name": struct {
 			word `json:"token"`
 		}{text},
 		"left out": struct {
 			unexported `json:"-"`
-		}{unexported{text}},
+		}{unexported{APIKey: text}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := json.Marshal(v)
