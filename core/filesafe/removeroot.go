@@ -120,15 +120,12 @@ func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error 
 }
 
 // racedLookup classifies an open of name that failed after an Lstat proved a
-// directory or a regular file and no symlink, looking name up again by lookup.
-// ENOTDIR (a directory is opened through name/.), ELOOP, ENXIO and os.Root's
-// own errors mean the name changed. Any other failure is a race when name is
-// now gone or not the file the Lstat saw, or is present after an open that found
-// nothing: EOPNOTSUPP is a socket's answer off Linux and a FUSE filesystem's
-// for an unchanged file. A race is ErrRaced, holding fs.ErrNotExist for a name
-// now gone, and a retry gives a clear answer. A second look that fails says
-// nothing about the name: its error is named beside the open's. Every other
-// failure comes back as it is.
+// directory or a regular file and no symlink. A race is ErrRaced, which a retry
+// can cure: by the open's error (nameChangedUnderOpen, rootOwnRefusal), or when
+// name, looked up again by lookup, is gone, is not the file the Lstat saw, or is
+// there although the open found nothing. EOPNOTSUPP is no race, since a FUSE
+// filesystem answers it for an unchanged file. A lookup that fails says nothing
+// about name, and its error is named beside the open's.
 func racedLookup(lookup func() (os.FileInfo, error), name string, before os.FileInfo, err error) error {
 	changed := nameChangedUnderOpen(err) || rootOwnRefusal(err)
 	if !changed {

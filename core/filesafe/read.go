@@ -57,13 +57,11 @@ func checkReadCap(maxBytes int64) error {
 }
 
 // ReadBoundedFile is ReadBounded for a file the caller opened itself, an
-// *os.File or one of any fs.FS: it reads at most maxBytes from f and returns
-// ErrFileTooLarge if the file exceeds maxBytes. FileTooLargeError.Grew is set
-// when only the read showed that. It does not judge the kind of file. ctx is
-// checked before the size stat and before the read. The caller owns f;
-// ReadBoundedFile does not close it. A nil f returns ErrUnsafePath, and
-// maxBytes follows ReadBounded's rule. FailedName gives f's own Name, and none
-// for a file without that method.
+// *os.File or one of any fs.FS, and closes itself. A file over maxBytes is
+// ErrFileTooLarge, with FileTooLargeError.Grew where only the read showed it.
+// The kind of file is not judged. ctx is checked before the size stat and
+// before the read. A nil f returns ErrUnsafePath. FailedName gives f's own
+// Name, and none for a file without that method.
 func ReadBoundedFile(ctx context.Context, f fs.File, maxBytes int64) ([]byte, error) {
 	if osFile, ok := f.(*os.File); f == nil || ok && osFile == nil {
 		return nil, fmt.Errorf("%w: nil file", ErrUnsafePath)
