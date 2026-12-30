@@ -51,6 +51,8 @@ defer stop()
 
 What stands in no database, such as a queue, calls `Moved` where it changes. A kind no read names is ignored.
 
+The listeners of a store run beside each other. If your app keeps a copy of a setting in memory and a list is built from it, call `Moved` where that copy is new, and not from the store's listener. Otherwise a page can read the old value under the new version.
+
 A list is one person's when its reads are `Personal`. Then `Moved` takes the persons who may see the change, and nobody else hears that something happened. Without persons, everybody hears of it. The key of a row in place of a person reaches nobody, and that page stays as it was. On any other list the names say nothing.
 
 Versions are counted in memory and start under a new random name with each process. After a restart each open page reads its lists once.
