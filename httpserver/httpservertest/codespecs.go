@@ -247,12 +247,12 @@ func paramOf(sig *types.Signature, i int, spread bool) (types.Type, bool) {
 	return nil, false
 }
 
-// isStatus reports whether p is an HTTP status by its type and its name: an int
-// with a name of its own, such as seconds, counts something else.
+// isStatus reports whether p can be an HTTP status: an int whose name does not say
+// that it counts a time.
 func isStatus(p *types.Var) bool {
 	b, ok := p.Type().Underlying().(*types.Basic)
 	name := strings.ToLower(p.Name())
-	return ok && b.Kind() == types.Int && (name == "" || name == "_" || name == "code" || strings.Contains(name, "status"))
+	return ok && b.Kind() == types.Int && !strings.Contains(name, "sec") && !strings.Contains(name, "after")
 }
 
 // recordStatus keeps the status a call writes the code e names with, when
@@ -263,8 +263,8 @@ func (s *codeScan) recordStatus(status, e ast.Expr) {
 		return
 	}
 	n, exact := constant.Int64Val(sv)
-	if !exact {
-		return
+	if !exact || n < 100 || n > 599 {
+		return // no status
 	}
 	s.statuses = append(s.statuses, statusWrite{
 		code: errcode.Code(constant.StringVal(cv)), status: int(n), at: s.fset.Position(e.Pos()).String(),

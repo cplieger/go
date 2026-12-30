@@ -271,7 +271,7 @@ func checkServed(served []Served) {
 // stops only after every product Run has returned, within its own 1 s grace.
 // Either side may be empty; with neither it returns nil. It owns every
 // listener given, and closes those it will not serve: when ListenOps's context
-// ended first (an error only while ctx is live, else nil with a Warn line) and
+// ended first (an error only while ctx is live, else nil with an Info line) and
 // on a second call for an Ops already served. It panics on a Served with a nil
 // Server or Listener. docs/server.md has the rest.
 func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
