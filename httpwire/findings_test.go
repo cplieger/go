@@ -520,8 +520,8 @@ func TestARuleKnowsWhetherTheFormIsFinished(t *testing.T) {
 	}
 }
 
-// Work that goes on after the answer judges a value of its own, which has other fields than
-// the request that began it.
+// Work that goes on after the answer judges a value of its own. It has other fields than the
+// request that began it, and its codes are none of that row's.
 func TestARuleAfterTheAnswer(t *testing.T) {
 	type begin struct {
 		Run label `json:"run"`
@@ -546,9 +546,12 @@ func TestARuleAfterTheAnswer(t *testing.T) {
 	if end(); after == nil || after.Err() != nil {
 		t.Fatalf("the work ends with the request: %v", after)
 	}
-	f := httpwire.FindingsOf(after, nil, site{Address: "a", Port: 1}, func(f *httpwire.Findings, _ site) { f.Refuse("address", "unknown") })
+	f := httpwire.FindingsOf(after, nil, site{Address: "a", Port: 1}, func(f *httpwire.Findings, _ site) {
+		f.Warn("site_in_the_open")
+		f.Refuse("address", "site_closed")
+	})
 	e, _ := errors.AsType[*httpwire.Error](f.Refusal())
-	if e == nil || len(e.Fields) != 1 || e.Fields[0].Path != "address" {
+	if e == nil || len(e.Fields) != 1 || e.Fields[0].Path != "address" || e.Fields[0].Code != "site_closed" {
 		t.Errorf("the rule says %v, want the address refused", f.Refusal())
 	}
 	if ctx := httpwire.Detached(t.Context()); httpwire.PrincipalOf(ctx).Credential() != "" {
