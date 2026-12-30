@@ -85,7 +85,8 @@ func (s *Sender) Check(ctx context.Context, t *Template, v Values, r Reach) erro
 }
 
 // Send sends m once and says what came of it. It follows no redirect and reads
-// nothing of the answer but its status and how long to wait. Which address is
+// nothing of the answer but its status, how long to wait and the codes of an error.
+// Which address is
 // reached is judged when the connection is made, for the address the name leads
 // to: never a link's own addresses, a public one by https alone, one at home as
 // r allows, and this machine only when r.Servers names it. Of a name that
@@ -112,8 +113,8 @@ func (s *Sender) Send(ctx context.Context, t *Template, v Values, m Message, r R
 	if err != nil {
 		return failed(ctx, err, host, left.Load(), byName)
 	}
-	_ = resp.Body.Close() // its connection is used for nothing else
-	return answered(resp, host)
+	defer func() { _ = resp.Body.Close() }() // its connection is used for nothing else
+	return answered(resp, host, v)
 }
 
 // build makes the request. It answers false when a value or the template does
@@ -210,8 +211,8 @@ func refused(why SendReason, host string) Result {
 	return Result{Outcome: Never, Reason: why, Host: host, Err: &Error{Reason: why, Host: host}}
 }
 
-// answered judges a status.
-func answered(resp *http.Response, host string) Result {
+// answered judges a status. Only what an error says is read of the body, for v's sender.
+func answered(resp *http.Response, host string, v Values) Result {
 	r := Result{Status: resp.StatusCode, Host: host, Outcome: Never}
 	switch code := resp.StatusCode; {
 	case code >= 200 && code < 300:
@@ -231,7 +232,8 @@ func answered(resp *http.Response, host string) Result {
 	default:
 		r.Reason = ReasonRejected
 	}
-	r.Err = &Error{Reason: r.Reason, Host: host, Status: r.Status}
+	r.Cause = causeOf(resp, v)
+	r.Err = &Error{Reason: r.Reason, Host: host, Status: r.Status, Cause: r.Cause}
 	return r
 }
 
@@ -261,6 +263,9 @@ func failed(ctx context.Context, err error, host string, left, byName bool) Resu
 	default:
 		r.Reason = ReasonUnreachable
 	}
-	r.Err = &Error{Reason: r.Reason, Host: host}
+	if r.Reason != ReasonCanceled {
+		r.Cause = httpclient.Describe(err)
+	}
+	r.Err = &Error{Reason: r.Reason, Host: host, Cause: r.Cause}
 	return r
 }

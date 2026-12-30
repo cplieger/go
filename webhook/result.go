@@ -62,6 +62,12 @@ type Result struct {
 	Reason SendReason
 	// Host is the server, with its port when it has one.
 	Host string
+	// Cause says more exactly what Reason sums up, "" when nothing more is known. Of an
+	// answer it holds the service's own error code and the fields that it blames, such
+	// as "50035, embeds.0.title BASE_TYPE_MAX_LENGTH", and never its sentences. Without
+	// an answer it is a fixed sentence, such as "The proxy refused to connect to the
+	// server." It holds no value, so it is safe to log and to show.
+	Cause string
 	// After is how long the service asked to wait, 0 when it did not say. It is
 	// not capped.
 	After time.Duration
@@ -72,15 +78,18 @@ type Result struct {
 	Unsure bool
 }
 
-// Error is why a message was not accepted. It holds no value, no path and
-// nothing the service wrote, so it is safe to log.
+// Error is why a message was not accepted. It holds no value, no path and nothing the
+// service wrote but the codes in Cause, so it is safe to log.
 type Error struct {
 	Reason SendReason
 	Host   string
+	// Cause is that of the [Result].
+	Cause  string
 	Status int
 }
 
-// Error returns the reason, with the status and the server when there are any.
+// Error returns the reason, with the status, the server and the cause when there are
+// any.
 func (e *Error) Error() string {
 	s := "webhook: " + string(e.Reason)
 	if e.Status != 0 {
@@ -88,6 +97,9 @@ func (e *Error) Error() string {
 	}
 	if e.Host != "" {
 		s += " at " + e.Host
+	}
+	if e.Cause != "" {
+		s += ": " + e.Cause
 	}
 	return s
 }
