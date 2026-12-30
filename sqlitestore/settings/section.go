@@ -276,20 +276,27 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in
 	if err != nil {
 		return old, err
 	}
-	if bad = append(s.refused(in.Value, old, diff), bad...); len(bad) > 0 {
+	if bad = append(s.refused(in.Value, old, append(slices.Clone(diff), old.lost...)), bad...); len(bad) > 0 {
 		return old, bad
 	}
 	next := row{tag: newTag(), was: r.tag, mark: in.Mark, who: who, at: now()}
 	if !news(r, diff, todo) {
 		next.who, next.at = r.who, r.at
 	}
-	return s.write(ctx, tx, who, r, next, old, in.Value, diff, todo)
+	body, err := json.Marshal(in.Value)
+	if err != nil {
+		return old, err
+	}
+	return s.write(ctx, tx, who, r, next, old, in.Value, body, diff, todo)
 }
 
 // Change changes one thing in the section as it is now, for a switch that saves
 // by itself: two people with two switches never get in each other's way. When it
-// changes nothing, the tag stays.
-func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error) (Stored[T], error) {
+// changes nothing, the tag stays. What this version cannot read stays as it is stored, and
+// in [Stored.Invalid], unless do has changed it or it lies in seen: the paths that a
+// person has had on the page, such as "[a]" for one machine of a map. There the value that
+// was shown counts from now on, also when it is the default.
+func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string, do func(*T) error, seen ...string) (Stored[T], error) {
 	r, err := s.stored(ctx, tx)
 	if err != nil {
 		return Stored[T]{}, err
@@ -309,17 +316,27 @@ func (s *Section[T]) Change(ctx context.Context, tx *sqlitestore.Tx, who string,
 	if err != nil {
 		return old, err
 	}
+	for _, at := range old.lost {
+		if slices.ContainsFunc(seen, func(p string) bool { return touches(p, at) }) {
+			diff = append(diff, at)
+		}
+	}
 	if bad := s.refused(next, old, diff); len(bad) > 0 {
 		return old, bad
 	}
-	return s.replace(ctx, tx, who, r, old, next, diff, nil)
+	body, err := json.Marshal(next)
+	if err != nil {
+		return old, err
+	}
+	body = asStored(reflect.TypeFor[T](), body, []byte(r.body), "", old.lost, diff)
+	return s.replace(ctx, tx, who, r, old, next, body, diff, nil)
 }
 
 // refused is what Check has against a value, but for what was wrong before and is
 // not touched. A stricter version must not keep a person from saving another field,
-// nor from repairing one wrong value beside the next.
+// nor from repairing one wrong value beside the next. diff has the fields of another type
+// too when they have their default from here on.
 func (s *Section[T]) refused(v T, old Stored[T], diff []string) errcode.FieldErrors {
-	diff = append(slices.Clone(diff), old.lost...) // from here on they have their default
 	return slices.DeleteFunc(s.check(v), func(f finding) bool {
 		return !old.isNew && len(f.restsOn) > 0 && !slices.ContainsFunc(f.restsOn, func(on string) bool {
 			return !has(reflect.TypeFor[T](), on) || slices.ContainsFunc(diff, func(d string) bool { return touches(d, on) })
@@ -333,23 +350,24 @@ func news(r row, diff []string, todo []secretRow) bool {
 }
 
 // replace is for a save that no page has sent, so it needs no tag when it has nothing.
-func (s *Section[T]) replace(ctx context.Context, tx *sqlitestore.Tx, who string, r row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
+func (s *Section[T]) replace(ctx context.Context, tx *sqlitestore.Tx, who string, r row, old Stored[T], v T, body []byte, diff []string, todo []secretRow) (Stored[T], error) {
 	if !news(r, diff, todo) {
 		return old, nil
 	}
-	return s.write(ctx, tx, who, r, row{tag: newTag(), was: r.tag, who: who, at: now()}, old, v, diff, todo)
+	return s.write(ctx, tx, who, r, row{tag: newTag(), was: r.tag, who: who, at: now()}, old, v, body, diff, todo)
 }
 
-// write puts v into next and saves that in the place of r.
-func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who string, r, next row, old Stored[T], v T, diff []string, todo []secretRow) (Stored[T], error) {
-	for _, at := range old.lost { // from here on it has its default, and nothing else says so
-		if !slices.ContainsFunc(diff, func(d string) bool { return touches(d, at) }) {
-			diff = append(diff, at)
-		}
-	}
-	body, err := json.Marshal(v)
+// write saves next in the place of r, with body, which reads as v.
+func (s *Section[T]) write(ctx context.Context, tx *sqlitestore.Tx, who string, r, next row, old Stored[T], v T, body []byte, diff []string, todo []secretRow) (Stored[T], error) {
+	_, still, err := s.decode(string(body))
 	if err != nil {
 		return old, err
+	}
+	for _, at := range old.lost {
+		// From here on it has its default, and nothing else says so.
+		if !slices.ContainsFunc(still, func(f errcode.Field) bool { return f.Path == at }) && !slices.ContainsFunc(diff, func(d string) bool { return touches(d, at) }) {
+			diff = append(diff, at)
+		}
 	}
 	next.body = string(body)
 	diff, err = s.put(ctx, tx, who, r, next, old.Secrets, diff, todo)
@@ -497,7 +515,7 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	}
 	// As with a Set, what was wrong before and is not touched keeps nobody.
 	bad = slices.DeleteFunc(bad, func(f errcode.Field) bool { return slices.Contains(old.lost, f.Path) })
-	if bad = append(bad, s.refused(v, old, diff)...); len(bad) > 0 {
+	if bad = append(bad, s.refused(v, old, append(slices.Clone(diff), old.lost...))...); len(bad) > 0 {
 		for i := range bad {
 			bad[i].Path = Join(s.Name, bad[i].Path)
 		}
@@ -511,7 +529,11 @@ func (s *Section[T]) take(ctx context.Context, tx *sqlitestore.Tx, who string, b
 		return t, err
 	}
 	t.again = again
-	st, err := s.replace(ctx, tx, who, r, old, v, diff, todo)
+	own, err := json.Marshal(v)
+	if err != nil {
+		return t, err
+	}
+	st, err := s.replace(ctx, tx, who, r, old, v, own, diff, todo)
 	t.changed = st.Changed
 	return t, err
 }

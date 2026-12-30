@@ -13,7 +13,7 @@ A backup holds all tables. Two lists of a `Part` say what stays out:
 
 `Open` refuses a list that cannot work: a table or column that is not there, a column that must have a value, or a table left out that another one points at.
 
-The index of an FTS5 search table is left out as well when its text lies in another table.
+The index of an FTS5 search table is left out as well when its text lies in another table. One with `content=''` has only an index, and the store cannot fill it again. To keep it out of your backups, name it in `NoBackup` and fill it after `Part.Restored`.
 
 Put your backups beside the live folder, never into it. While a backup is made, the disk of the live folder holds up to two more copies of the file. The first one still has the secrets, so it never lies in the folder of the backups. That folder can be on a network share: only the finished file goes there.
 
@@ -31,6 +31,6 @@ Put your backups beside the live folder, never into it. While a backup is made, 
 
 Use `Part.Restored` for what only today's file has: keys to other services, or what your app has made elsewhere since the backup.
 
-When the file of today is damaged, has not gone through the steps of this version, or is gone while its log is still there, `Restore` returns `ErrToday` and changes nothing. Ask a person, and set `WithoutToday` when they want to go on. A part whose own steps are the same still gets that file, if it can be read.
+When the file of today is damaged, has not gone through the steps of this version, or is gone while its log is still there, `Restore` returns `ErrToday` and changes nothing. `FileOf` names the file. Ask a person, and set `WithoutToday` when they want to go on. A part whose own steps are the same still gets that file, if it can be read.
 
 When `Restore` returns an error, the old files are in place. A power cut during `Restore` leaves the old files or the new ones, never one of each. If the disk also fails while the old files are put back, the next start leaves all files old or all files new.

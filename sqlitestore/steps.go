@@ -38,8 +38,9 @@ type Part struct {
 	// what hangs on it.
 	Restored func(ctx context.Context, today, tx *Tx) error
 	// WentBack runs after [Back] in the same way, for what must not come back,
-	// such as the sign-ins of a person who was locked out since. today is nil
-	// after an update that has changed this part.
+	// such as the sign-ins of a person who was locked out since. today is nil when a
+	// person has agreed to go on without it, as after an update that has changed this
+	// part.
 	WentBack func(ctx context.Context, today, tx *Tx) error
 }
 

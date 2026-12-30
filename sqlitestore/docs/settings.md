@@ -96,7 +96,7 @@ A list of things that each have a secret, such as connections, is a table of you
 - A new field of a struct has its default. A list or a map is taken as it was stored, so a new field in its entries is empty.
 - A field that is gone is dropped at the next save.
 - A value that `Check` no longer takes stays, and `Stored.Invalid` names it. Stop what depends on it until a person has looked. An app that deletes by such a setting would otherwise delete by a value nobody has chosen.
-- A field that has another type now has its default, and `Stored.Invalid` names it. So does an entry of a list or a map, but it is empty. The next save of the section keeps these values, and `Changed` and the history name them.
+- A field that has another type now has its default, and `Stored.Invalid` names it. So does an entry of a list or a map, but it is empty. The next `Set` keeps these values, since a person has seen them on the page, and `Changed` and the history name them. `Change` leaves them as they are stored, so a switch or one machine of a list never settles what belongs to another. Name the paths a person had on the page, such as `"[a]"`, and what they saw there counts from then on, also when they changed nothing.
 - A field that changes its meaning, or a section or secret with a new name, needs a step of your own on `settings_sections` and `settings_secrets`. A secret stays usable under its new name.
 
 ## After a restore

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
-	"syscall"
+	"slices"
+	"time"
 
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 )
 
@@ -24,35 +24,74 @@ type Choice struct {
 	Names []string
 	// Trusted goes on after [ErrOthersCanChange].
 	Trusted bool
-	// WithoutToday goes on after [sqlitestore.ErrToday], without what only a file of
-	// today has that cannot be read. Of the others it is kept.
-	WithoutToday bool
+	// WithoutToday are the files for which a person has agreed after
+	// [sqlitestore.ErrToday] to lose what only the one of today has.
+	// [sqlitestore.FileOf] names the file, and so does [Change.File].
+	WithoutToday []string
+	// Back is a state from [sqlitestore.Earlier] in place of backups, or [Newest].
+	Back string
+	// Who asks for it stands in [Change] afterwards.
+	Who string
 }
 
-// Restore puts backups in the place of the store's files, all of them or none. The
-// store has to be closed. Its errors are those of [sqlitestore.Restore],
-// [ErrNotOurs] and [ErrOthersCanChange]. [sqlitestore.Back] returns to what was
-// there before.
+// Newest is the newest earlier state that this version of the app can open.
+const Newest = "newest"
+
+// Restore puts backups in the place of the store's files, all of them or none, or goes
+// back to an earlier state. The store has to be closed. Its errors are those of
+// [sqlitestore.Restore] and [sqlitestore.Back], [ErrNotOurs] and [ErrOthersCanChange].
+// [Backups.Last] says afterwards that it was done. A refusal is only returned, and leaves
+// what waits for the next start.
 func (b *Backups) Restore(ctx context.Context, c Choice) error {
-	dir, err := b.folder(false)
+	return b.alone(ctx, func() error {
+		now := time.Now()
+		err := b.bringBack(ctx, c)
+		if err == nil {
+			b.end(ctx, &wish{Choice: c, Asked: now, Begun: now}, time.Now(), "", nil)
+		}
+		return err
+	})
+}
+
+func (b *Backups) bringBack(ctx context.Context, c Choice) error {
+	switch c.Back {
+	case "":
+	case Newest:
+		return sqlitestore.Back(ctx, b.c.Store, "", c.WithoutToday...)
+	default:
+		return sqlitestore.Back(ctx, b.c.Store, c.Back, c.WithoutToday...)
+	}
+	all, err := b.chosen(ctx, c)
 	if err != nil {
 		return err
+	}
+	return sqlitestore.Restore(ctx, b.c.Store, all...)
+}
+
+// chosen looks the names up, and refuses what can be seen before the store is touched.
+func (b *Backups) chosen(ctx context.Context, c Choice) ([]sqlitestore.Restoring, error) {
+	if len(c.Names) == 0 {
+		return nil, ErrNotOurs
+	}
+	dir, err := b.folder(false)
+	if err != nil {
+		return nil, err
 	}
 	all := make([]sqlitestore.Restoring, len(c.Names))
 	for i, name := range c.Names {
 		x, err := b.find(ctx, dir, name)
 		if err != nil {
-			return fmt.Errorf("backup: %q: %w", name, err)
+			return nil, fmt.Errorf("backup: %q: %w", name, err)
 		}
-		if x.Fits == StoreDamaged {
-			return fmt.Errorf("backup: %q: %w", name, sqlitestore.ErrDamaged)
+		if why := map[Fit]error{StoreDamaged: sqlitestore.ErrDamaged, StoreNewer: sqlitestore.ErrNewer, StoreOtherApp: sqlitestore.ErrOther}[x.Fits]; why != nil {
+			return nil, fmt.Errorf("backup: %q: %w", name, why)
 		}
 		if x.OthersCanChange && !c.Trusted {
-			return ErrOthersCanChange
+			return nil, ErrOthersCanChange
 		}
-		all[i] = sqlitestore.Restoring{File: x.File, Backup: filepath.Join(dir, name), WithoutToday: c.WithoutToday}
+		all[i] = sqlitestore.Restoring{File: x.File, Backup: filepath.Join(dir, name), WithoutToday: slices.Contains(c.WithoutToday, x.File)}
 	}
-	return sqlitestore.Restore(ctx, b.c.Store, all...)
+	return all, nil
 }
 
 // find looks up a name of the list. No caller can hand in a path.
@@ -63,20 +102,9 @@ func (b *Backups) find(ctx context.Context, dir, name string) (Backup, error) {
 	return b.look(ctx, dir, name)
 }
 
-// othersCanChange judges by the rights of the file and of its folder. In a folder
-// that others can write to they can put another file in its place, unless it is
-// one like /tmp, where everybody keeps their own.
-func othersCanChange(dir string, st fs.FileInfo) bool {
-	const others = 0o022
-	folder, err := os.Stat(dir)
-	if err != nil {
-		return true
-	}
-	for _, x := range []fs.FileInfo{st, folder} {
-		sys, is := x.Sys().(*syscall.Stat_t)
-		if !is || sys.Uid != 0 && int(sys.Uid) != os.Geteuid() {
-			return true
-		}
-	}
-	return st.Mode()&others != 0 || folder.Mode()&others != 0 && folder.Mode()&fs.ModeSticky == 0
+// othersCanChange asks for the folder, all those above it and the file. In one like /tmp
+// everybody keeps their own.
+func othersCanChange(dir, name string) bool {
+	var nobody filesafe.Trust
+	return nobody.CheckCustody(dir, false) != nil || nobody.CheckCustodyEntry(filepath.Join(dir, name)) != nil
 }

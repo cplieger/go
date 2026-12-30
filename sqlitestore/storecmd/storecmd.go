@@ -69,6 +69,7 @@ type run struct {
 	verb  string
 	names []string
 	flags []string
+	today []string // the files for which a person has agreed to go on without that of today
 	from  string
 	dir   string // where the backups are
 }
@@ -77,12 +78,15 @@ type run struct {
 func (r *run) take(v verb, words []string) (unknown string) {
 	for _, a := range words {
 		dir, is := strings.CutPrefix(a, from)
+		file, yes := strings.CutPrefix(a, withoutToday)
 		switch {
 		case !strings.HasPrefix(a, "-"):
 			r.names = append(r.names, a)
 		case is && dir != "" && slices.Contains(v.flags, from):
 			r.from = dir
-		case a != from && slices.Contains(v.flags, a):
+		case yes && slices.Contains(v.flags, withoutToday) && slices.ContainsFunc(r.c.Store.Files, func(f sqlitestore.File) bool { return f.Name == file }):
+			r.today = append(r.today, file)
+		case !strings.HasSuffix(a, "=") && slices.Contains(v.flags, a):
 			r.flags = append(r.flags, a)
 		default:
 			return a
@@ -105,8 +109,11 @@ func (v verb) usage() string {
 		all = append(all, v.args)
 	}
 	for _, f := range v.flags {
-		if f == from {
+		switch f {
+		case from:
 			f += "FOLDER"
+		case withoutToday:
+			f += "FILE"
 		}
 		all = append(all, "["+f+"]")
 	}
@@ -115,12 +122,13 @@ func (v verb) usage() string {
 
 const (
 	trusted      = "--trusted"
-	withoutToday = "--without-today"
+	withoutToday = "--without-today="
 	withoutLog   = "--without-log"
 	from         = "--from="
 	many         = 99
 
 	restoring = "restore"
+	goingBack = "back"
 )
 
 var verbs = []verb{
@@ -128,7 +136,7 @@ var verbs = []verb{
 	{name: "backup", says: "makes a backup of every file.", do: (*run).backup},
 	{name: "backups", flags: []string{from}, says: "lists the backups, the newest first, and what was replaced and can come back.", do: (*run).list},
 	{name: restoring, args: "NAME...", least: 1, most: many, flags: []string{from, trusted, withoutToday}, says: "takes backups of the list back, one for each file, all of them or none. What was saved since is no longer in the store. It is set aside, and \"back\" returns to it.", do: (*run).restore},
-	{name: "back", args: "[NAME]", most: 1, says: "returns to how the store was before the last update, restore or reset, or to an older one that \"backups\" lists.", do: (*run).back},
+	{name: goingBack, args: "[NAME]", most: 1, flags: []string{withoutToday}, says: "returns to how the store was before the last update, restore or reset, or to an older one that \"backups\" lists.", do: (*run).back},
 	{name: "confirm", args: "FILE", least: 1, most: 1, flags: []string{withoutLog}, says: "takes a file that you have moved here together with its log. With " + withoutLog + " it takes one that you have opened with another SQLite program.", do: (*run).confirm},
 	{name: "reset", args: "FILE...", least: 1, most: many, says: "puts new, empty files in the place of these. What was in them is set aside, and \"back\" returns to it.", do: (*run).reset},
 }
@@ -229,11 +237,17 @@ func (r *run) list(ctx context.Context) error {
 	if err == nil && len(f.Backups) == 0 {
 		r.say("There is no backup in %s.", f.Dir)
 	}
-	past, e := sqlitestore.Earlier(r.c.Store)
+	past, e := sqlitestore.Earlier(ctx, r.c.Store)
 	for _, x := range past {
 		until := x.Until.Format(time.DateOnly)
 		if x.By == "update" {
 			until += ", or until the room is needed"
+		}
+		switch {
+		case errors.Is(x.Fits, sqlitestore.ErrOlder):
+			until += "  only the version from before that update goes back to it"
+		case x.Fits != nil:
+			until += "  this version cannot go back to it"
 		}
 		r.say("%s  replaced at %s by: %s  %s  stays until %s", x.Name, x.At.Format(time.DateTime+" MST"), x.By, strings.Join(x.Files, ", "), until)
 	}
@@ -253,16 +267,16 @@ func (r *run) restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := b.Restore(ctx, backup.Choice{Names: r.names, Trusted: slices.Contains(r.flags, trusted), WithoutToday: slices.Contains(r.flags, withoutToday)}); err != nil {
+	if err := b.Restore(ctx, backup.Choice{Names: r.names, Trusted: slices.Contains(r.flags, trusted), WithoutToday: r.today}); err != nil {
 		return err
 	}
-	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %s", r.c.App, r.setAside())
+	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %s", r.c.App, r.setAside(ctx))
 	return nil
 }
 
 // setAside says where what was replaced is now.
-func (r *run) setAside() string {
-	past, err := sqlitestore.Earlier(r.c.Store)
+func (r *run) setAside(ctx context.Context) string {
+	past, err := sqlitestore.Earlier(ctx, r.c.Store)
 	if err != nil || len(past) == 0 {
 		return ""
 	}
@@ -270,10 +284,18 @@ func (r *run) setAside() string {
 }
 
 func (r *run) back(ctx context.Context) error {
-	if err := sqlitestore.Back(ctx, r.c.Store, strings.Join(r.names, "")); err != nil {
+	b, err := r.backups()
+	if err != nil {
 		return err
 	}
-	r.say("Done. %s A newer version has to do that itself if it has updated the store.", r.setAside())
+	to := backup.Newest
+	if len(r.names) > 0 {
+		to = r.names[0]
+	}
+	if err := b.Restore(ctx, backup.Choice{Back: to, WithoutToday: r.today}); err != nil {
+		return err
+	}
+	r.say("Done. %s A newer version has to do that itself if it has updated the store.", r.setAside(ctx))
 	return nil
 }
 
@@ -293,7 +315,7 @@ func (r *run) reset(ctx context.Context) error {
 	if err := sqlitestore.Reset(ctx, r.c.Store, r.names...); err != nil {
 		return err
 	}
-	r.say("%s: new and empty. %s", strings.Join(r.names, ", "), r.setAside())
+	r.say("%s: new and empty. %s", strings.Join(r.names, ", "), r.setAside(ctx))
 	return nil
 }
 
@@ -306,12 +328,14 @@ type sentence struct {
 // words says what a person can do about an error of this command.
 func (r *run) words(err error) string {
 	app := r.c.App
-	today := errors.Is(err, sqlitestore.ErrToday)
+	today, file := errors.Is(err, sqlitestore.ErrToday), sqlitestore.FileOf(err)
 	switch {
 	case today && errors.Is(err, sqlitestore.ErrLogAlone):
 		return Explain(app, sqlitestore.ErrLogAlone)
+	case today && r.verb == goingBack:
+		return "this version cannot read all of today's file " + file + ". Who or what was removed since, such as a person or an API key, would be there again. If that is fine: add " + withoutToday + file + ", and look through them afterwards."
 	case today: // why today's file cannot be read is not the question here
-		return "this version cannot read today's file. What only that has would be lost, such as passwords for other services. If that is fine: add " + withoutToday + "."
+		return "this version cannot read today's file " + file + ". What only that has would be lost, such as passwords for other services. If that is fine: add " + withoutToday + file + "."
 	case r.verb == restoring && errors.Is(err, sqlitestore.ErrNewer):
 		return "a newer version of " + app + " made this backup. Install that version, then take it back."
 	case r.verb == restoring && errors.Is(err, sqlitestore.ErrDamaged):
