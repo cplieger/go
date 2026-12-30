@@ -119,6 +119,8 @@ export interface RefuseOptions {
   readonly upstream?: ErrorEnvelope["upstream"];
   /** The envelope's `detail`. */
   readonly detail?: ErrorEnvelope["detail"];
+  /** The refusal's `WWW-Authenticate`; a 401 with none carries a made-up one, as no server of httpwire's sends it without. */
+  readonly challenge?: string;
   /** Refuse only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
 }
@@ -677,7 +679,7 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
           ? o.errorCodes[code]
           : undefined;
       const status = r.status ?? spec?.status;
-      if (status === undefined || status < 400 || status > 599) {
+      if (status === undefined || !Number.isInteger(status) || status < 400 || status > 599) {
         throw new Error(`fake server: ${code} needs a status from 400 to 599`);
       }
       if (spec !== undefined && spec.status !== status) {
@@ -718,14 +720,21 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (decodeEnvelope(new TextEncoder().encode(probe)) === undefined) {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);
       }
-      // RFC 9110 section 10.2.3: delay-seconds, rounded up as the Go writer rounds.
-      const retry: Record<string, string> =
-        wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) };
+      const challenge = r.challenge ?? (status === 401 ? 'Cookie realm="fake"' : undefined);
+      if (challenge?.trim() === "") {
+        throw new Error(`fake server: ${code} has a blank challenge`);
+      }
+      const more = {
+        // RFC 9110 section 10.2.3: delay-seconds, rounded up as the Go writer rounds.
+        ...(wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) }),
+        ...(challenge === undefined ? {} : { "WWW-Authenticate": challenge }),
+      };
+      new Headers(more); // it throws here, and not at the request, for what no header can hold
       register(ep.name, {
         params: r.params,
         respond: (id, hint) => {
           const env: ErrorEnvelope = { ...base, request_id: id, ...extra };
-          const h = headers(id, hint, { "Content-Type": "application/json", ...retry });
+          const h = headers(id, hint, { "Content-Type": "application/json", ...more });
           return new Response(JSON.stringify(env), { status, headers: h });
         },
       });

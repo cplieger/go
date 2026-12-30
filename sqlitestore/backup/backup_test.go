@@ -347,7 +347,7 @@ func TestRun_oneFileFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	made := 0
-	for range 3 { // every hour again
+	for range 3 { // again and again
 		a.save(t, "accounts", "insert into notes(body) values('a')")
 		a.next(t)
 		x, err := a.b.Run(t.Context(), backup.Nightly, "")
@@ -408,11 +408,12 @@ func TestNights_threeDays(t *testing.T) {
 		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
 		ctx, stop := context.WithCancel(t.Context())
 		var hour atomic.Int64
+		var zone atomic.Pointer[time.Location]
 		hour.Store(2)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			a.b.Nights(ctx, func() int { return int(hour.Load()) })
+			a.b.Nights(ctx, func() (int, *time.Location) { return int(hour.Load()), zone.Load() })
 		}()
 		made := func(want ...string) {
 			t.Helper()
@@ -435,7 +436,7 @@ func TestNights_threeDays(t *testing.T) {
 		done = make(chan struct{})
 		go func() {
 			defer close(done)
-			a.b.Nights(ctx, func() int { return int(hour.Load()) })
+			a.b.Nights(ctx, func() (int, *time.Location) { return int(hour.Load()), zone.Load() })
 		}()
 		change()
 		until(1, 12, 1)
@@ -449,6 +450,13 @@ func TestNights_threeDays(t *testing.T) {
 		made("02 05:00", "02 02:00", "01 12:00")
 		until(3, 5, 30)
 		made("03 05:00", "02 02:00", "01 12:00") // nothing has changed since the night before
+		change()
+		_, off := time.Date(2000, 2, 3, 0, 0, 0, 0, time.Local).Zone()
+		zone.Store(time.FixedZone("nine hours ahead", off+9*60*60))
+		until(3, 19, 30)
+		made("03 05:00", "02 02:00", "01 12:00")
+		until(3, 20, 30) // five in the morning there
+		made("03 20:00", "03 05:00", "02 02:00", "01 12:00")
 		stop()
 		<-done
 	})
@@ -515,8 +523,11 @@ func TestNights_silentShare(t *testing.T) {
 	defer func(d time.Duration) { silent.Grace = d }(silent.Grace)
 	silent.Grace = 50 * time.Millisecond
 	for name, do := range map[string]func(context.Context) error{
-		"Nights": func(ctx context.Context) error { a.b.Nights(ctx, func() int { return 2 }); return ctx.Err() },
-		"Run":    func(ctx context.Context) error { _, err := a.b.Run(ctx, backup.ByHand, "Ann"); return err },
+		"Nights": func(ctx context.Context) error {
+			a.b.Nights(ctx, func() (int, *time.Location) { return 2, nil })
+			return ctx.Err()
+		},
+		"Run": func(ctx context.Context) error { _, err := a.b.Run(ctx, backup.ByHand, "Ann"); return err },
 	} {
 		ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		ended := make(chan error, 1)
@@ -577,7 +588,7 @@ func TestSetKeep_switchedOff(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			a.b.Nights(ctx, func() int { return at(1, 2).Local().Hour() })
+			a.b.Nights(ctx, func() (int, *time.Location) { return at(1, 2).Local().Hour(), nil })
 		}()
 		before := len(a.list(t))
 		time.Sleep(time.Until(at(3, 12)))
@@ -761,8 +772,8 @@ func TestRun_failures(t *testing.T) {
 	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFolderGone+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
-	if next := a.next(t); next.Before(start.Add(59*time.Minute)) || next.After(time.Now().Add(time.Hour)) {
-		t.Errorf("after a failure Next() = %v, want an hour later", next)
+	if next := a.next(t); next.Before(start.Add(14*time.Minute)) || next.After(time.Now().Add(15*time.Minute)) {
+		t.Errorf("after a failure Next() = %v, want a quarter of an hour later", next)
 	}
 	own, e1 := os.ReadDir(a.c.Dir)
 	empty, e2 := os.ReadDir(there)

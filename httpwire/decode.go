@@ -161,12 +161,14 @@ func rangeOf(t reflect.Type) (lo, hi int64) {
 }
 
 // refusalAt is f at path, under the field code t names for its refused
-// values, which carries no range.
+// values, which carries f's range only when it is range.
 func refusalAt(t reflect.Type, path string, f *errcode.Field) errcode.Field {
 	out := *f
 	out.Path = path
 	if r, ok := methodOf[refuser](t); ok {
-		out.Code, out.Range = errcode.Code(r.Refusal()), nil
+		if out.Code = errcode.Code(r.Refusal()); out.Code != errcode.FieldRange {
+			out.Range = nil
+		}
 	}
 	return out
 }
@@ -290,8 +292,9 @@ func textValue(v reflect.Value, in string, f *textField, given []string) *errcod
 }
 
 // queryList parses every occurrence of a list field, in order, naming each
-// refused element by its index as sent. A set counts its distinct values
-// and binds them sorted.
+// refused element by its index as sent. A list that is missing or too short is
+// refused under the code its type names, as in a body. A set counts its
+// distinct values and binds them sorted.
 func queryList(qv reflect.Value, f *textField, given []string) []errcode.Field {
 	var c checker
 	m, _ := methodOf[counted](f.typ)
@@ -305,10 +308,10 @@ func queryList(qv reflect.Value, f *textField, given []string) []errcode.Field {
 	case len(given) == 0 && f.optional:
 		return nil
 	case len(given) == 0:
-		c.add(f.name, errcode.FieldRequired)
+		c.addField(refusalAt(f.typ, f.name, &errcode.Field{Code: errcode.FieldRequired}))
 		return c.out
 	case n < lo:
-		c.addRange(f.name, span(int64(lo), int64(hi), errcode.RangeItems))
+		c.addField(refusalAt(f.typ, f.name, &errcode.Field{Code: errcode.FieldRange, Range: span(int64(lo), int64(hi), errcode.RangeItems)}))
 		return c.out
 	case n > hi:
 		// The envelope keeps the first maxFields entries.

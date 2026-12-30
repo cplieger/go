@@ -47,7 +47,7 @@ const (
 // one flag with its type and default, and no argument the caller passed.
 const wantUsage = "usage: probe [-timeout d] url [url ...]\n" +
 	"  -timeout duration\n" +
-	"    \ttotal wall-clock budget for all probes (default 5s)\n"
+	"    \ttotal wall-clock budget for all probes (default 4s)\n"
 
 // TestMain re-executes the test binary as probe itself when the re-exec
 // variable is set, so main()'s argument handling — which ends in os.Exit on

@@ -66,7 +66,7 @@ func TestSettings_ofABackupAlone(t *testing.T) {
 	for _, x := range made {
 		name[x.File] = x.Name
 	}
-	text, err := a.b.Settings(t.Context(), name["notes"], all)
+	text, err := a.b.Settings(t.Context(), name["notes"], all, nil)
 	if err != nil || strings.Contains(string(text), "last night") {
 		t.Fatalf("Settings() = %s, %v, want them without the secret", text, err)
 	}
@@ -100,7 +100,7 @@ func TestSettings_ofABackupAlone(t *testing.T) {
 		t.Errorf("%d notes, %v, want the one of today", n, err)
 	}
 	for bad, want := range map[string]error{"notes-20200101T000000Z.db": backup.ErrNotOurs, "../" + name["notes"]: backup.ErrNotOurs, name["accounts"]: backup.ErrNotOurs} {
-		if _, err := a.b.Settings(t.Context(), bad, all); !errors.Is(err, want) {
+		if _, err := a.b.Settings(t.Context(), bad, all, nil); !errors.Is(err, want) {
 			t.Errorf("Settings(%q) error = %v, want %v", bad, err, want)
 		}
 	}

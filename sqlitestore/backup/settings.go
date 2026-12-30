@@ -15,7 +15,7 @@ import (
 // [Backups.CarryOut]: [ErrNotOurs], [ErrFolderGone], [sqlitestore.ErrNewer],
 // [sqlitestore.ErrDamaged] and the others. Beside a run it is [ErrRunning]. No backup has a
 // secret, so a person gives those again where today's do not fit.
-func (b *Backups) Settings(ctx context.Context, name string, s *settings.Settings, tables ...string) ([]byte, error) {
+func (b *Backups) Settings(ctx context.Context, name string, s *settings.Settings, tables map[string]settings.GiveRows) ([]byte, error) {
 	// It needs as much room beside the store as a backup does.
 	if err := b.take(ctx, ByHand); err != nil {
 		return nil, err
@@ -38,5 +38,5 @@ func (b *Backups) Settings(ctx context.Context, name string, s *settings.Setting
 	if err != nil {
 		return nil, err
 	}
-	return s.Export(ctx, file, tables...)
+	return s.Export(ctx, file, tables)
 }
