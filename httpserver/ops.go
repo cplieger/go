@@ -557,7 +557,7 @@ func stopError(setting string, cause error) error {
 
 // closedBeforeServing answers an ops listener whose context ended before
 // RunWithOps took it. A stop that ended ctx too is a requested stop, so it
-// warns the listen context's own fixed reason and answers nil: every RunWithOps
+// logs the listen context's own fixed reason and answers nil: every RunWithOps
 // caller that passes one signal context to both calls has that window, so no
 // caller should have to tell a stop from a failure with an errors.Is arm. A
 // live ctx means ListenOps's context alone ended, which is what the error is
@@ -566,7 +566,7 @@ func (o *Ops) closedBeforeServing(ctx context.Context) error {
 	stop := o.listenErr()
 	reason := closedReason(stop)
 	if ctxStop(ctx) != nil {
-		orDefault(o.logger).Warn("httpserver: the ops listener closed before it was served; the run context has ended",
+		orDefault(o.logger).Info("httpserver: the ops listener closed before it was served; the run context has ended",
 			"setting", o.setting, "reason", reason)
 		return nil
 	}

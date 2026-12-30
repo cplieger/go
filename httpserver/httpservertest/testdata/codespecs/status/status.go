@@ -19,6 +19,9 @@ func later(_ http.ResponseWriter, _ errcode.Code, _ int) {}
 // several takes its codes variadically, so none is status-checked.
 func several(_ int, _ ...errcode.Code) {}
 
+// wait takes seconds before the code, which are no status.
+func wait(_ http.ResponseWriter, seconds int, code errcode.Code) { _, _ = seconds, code }
+
 func serve(w http.ResponseWriter, r *http.Request, status int) {
 	hs.WriteError(w, r, http.StatusNotFound, "matched_code", "m")
 	refuse(w, r, http.StatusConflict, "wrapped_code", "m")
@@ -28,6 +31,7 @@ func serve(w http.ResponseWriter, r *http.Request, status int) {
 	hs.WriteError(w, r, http.StatusTeapot, "unset_code", "m")
 	later(w, "after_code", http.StatusTeapot)
 	several(http.StatusTeapot, "variadic_code")
+	wait(w, 30, "wait_code")
 }
 
 var _ = serve

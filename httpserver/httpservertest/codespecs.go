@@ -22,6 +22,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/core/errcode"
@@ -223,7 +224,7 @@ func (s *codeScan) collectCall(call *ast.CallExpr) {
 			continue
 		}
 		s.record(arg)
-		if !packed && i > 0 && isInt(sig.Params().At(i-1).Type()) {
+		if !packed && i > 0 && isStatus(sig.Params().At(i-1)) {
 			s.recordStatus(call.Args[i-1], arg)
 		}
 	}
@@ -246,10 +247,12 @@ func paramOf(sig *types.Signature, i int, spread bool) (types.Type, bool) {
 	return nil, false
 }
 
-// isInt reports whether t's underlying type is int.
-func isInt(t types.Type) bool {
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Kind() == types.Int
+// isStatus reports whether p is an HTTP status by its type and its name: an int
+// with a name of its own, such as seconds, counts something else.
+func isStatus(p *types.Var) bool {
+	b, ok := p.Type().Underlying().(*types.Basic)
+	name := strings.ToLower(p.Name())
+	return ok && b.Kind() == types.Int && (name == "" || name == "_" || name == "code" || strings.Contains(name, "status"))
 }
 
 // recordStatus keeps the status a call writes the code e names with, when

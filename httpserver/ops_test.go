@@ -575,14 +575,14 @@ func TestRunWithOpsOneSignalContextStopsCleanly(t *testing.T) {
 	}
 	var warned bool
 	for _, r := range h.snapshot() {
-		if r.Level == slog.LevelWarn && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" && attrsOf(r)["reason"] == "its context was cancelled" {
+		if r.Level == slog.LevelInfo && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" && attrsOf(r)["reason"] == "its context was cancelled" {
 			warned = true
-			refusesTheBoundAddress(t, "the clean-stop WARN", recordText(r), opsAddr)
-			warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+			refusesTheBoundAddress(t, "the clean-stop INFO", recordText(r), opsAddr)
+			warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
 		}
 	}
 	if !warned {
-		t.Error("no WARN naming OPS_LISTEN_ADDR and the reason its listener closed before serving")
+		t.Error("no INFO naming OPS_LISTEN_ADDR and the reason its listener closed before serving")
 	}
 	for _, a := range []string{opsAddr, productAddr} {
 		if conn, err := net.DialTimeout("tcp", a, time.Second); err == nil {
@@ -1140,24 +1140,24 @@ func TestRunWithOpsClosedBeforeServingLeaksNoCause(t *testing.T) {
 				} else if err != nil {
 					t.Errorf("RunWithOps = %v, want nil for the stop that ended its own context too", err)
 				}
-				warns := 0
+				lines := 0
 				for _, r := range h.snapshot() {
 					if strings.Contains(recordText(r), opsMarker) {
 						t.Errorf("a log record carries the planted cause: %q", recordText(r))
 					}
 					rendersWithout(t, r, opsMarker)
-					if r.Level != slog.LevelWarn {
+					if r.Level != slog.LevelInfo {
 						continue
 					}
-					warns++
-					warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+					lines++
+					warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
 					if got := attrsOf(r)["reason"]; got != stop.reason {
-						t.Errorf("the clean-stop WARN reason = %v, want %q", got, stop.reason)
+						t.Errorf("the clean-stop INFO reason = %v, want %q", got, stop.reason)
 					}
-					refusesTheBoundAddress(t, "the clean-stop WARN", recordText(r), opsAddr)
+					refusesTheBoundAddress(t, "the clean-stop INFO", recordText(r), opsAddr)
 				}
-				if want := map[bool]int{true: 0, false: 1}[liveRun]; warns != want {
-					t.Errorf("%d WARN records, want %d", warns, want)
+				if want := map[bool]int{true: 0, false: 1}[liveRun]; lines != want {
+					t.Errorf("%d INFO records, want %d", lines, want)
 				}
 			})
 		}
@@ -1245,20 +1245,20 @@ func TestRunWithOpsRefusesAnEndedListenContextThatWonTheRace(t *testing.T) {
 			if served.Load() {
 				t.Error("the ops listener answered a request after its context had ended")
 			}
-			warns := 0
+			lines := 0
 			for _, r := range h.snapshot() {
 				refusesTheBoundAddress(t, "a log record", recordText(r), opsAddr)
-				if r.Level != slog.LevelWarn {
+				if r.Level != slog.LevelInfo {
 					continue
 				}
-				warns++
-				warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+				lines++
+				warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
 				if got := attrsOf(r)["reason"]; got != "its context was cancelled" {
-					t.Errorf("the clean-stop WARN reason = %v, want %q, what the listen context itself observed", got, "its context was cancelled")
+					t.Errorf("the clean-stop INFO reason = %v, want %q, what the listen context itself observed", got, "its context was cancelled")
 				}
 			}
-			if want := map[bool]int{true: 0, false: 1}[liveRun]; warns != want {
-				t.Errorf("%d WARN records, want %d: a stop that ends the run context too is reported at WARN and nowhere else", warns, want)
+			if want := map[bool]int{true: 0, false: 1}[liveRun]; lines != want {
+				t.Errorf("%d INFO records, want %d: a stop that ends the run context too is reported at INFO and nowhere else", lines, want)
 			}
 		})
 	}
@@ -1434,7 +1434,7 @@ func TestRunWithOpsKeepsAProductCloseErrorOpaque(t *testing.T) {
 	}
 }
 
-// TestRunWithOpsCleanStopWarnsWithoutClaimingACommonCause pins the WARN against
+// TestRunWithOpsCleanStopWarnsWithoutClaimingACommonCause pins the INFO against
 // a claim the two observations do not support: two contexts can end from
 // unrelated events, so the line reports what each one observed and nothing
 // about a shared cause.
@@ -1484,30 +1484,30 @@ func TestRunWithOpsCleanStopWarnsWithoutClaimingACommonCause(t *testing.T) {
 			if err := httpserver.RunWithOps(runCtx, o); err != nil {
 				t.Errorf("RunWithOps = %v, want nil once the run context has ended", err)
 			}
-			warns := 0
+			lines := 0
 			for _, r := range h.snapshot() {
 				if strings.Contains(recordText(r), opsMarker) {
 					t.Errorf("a log record carries a planted cause: %q", recordText(r))
 				}
 				rendersWithout(t, r, opsMarker)
-				if r.Level != slog.LevelWarn {
+				if r.Level != slog.LevelInfo {
 					continue
 				}
-				warns++
-				warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+				lines++
+				warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
 				if got := attrsOf(r)["setting"]; got != "OPS_LISTEN_ADDR" {
-					t.Errorf("the clean-stop WARN setting = %v, want the operator's own name for the address", got)
+					t.Errorf("the clean-stop INFO setting = %v, want the operator's own name for the address", got)
 				}
 				if got := attrsOf(r)["reason"]; got != stop.reason {
-					t.Errorf("the clean-stop WARN reason = %v, want %q, what the listen context itself observed", got, stop.reason)
+					t.Errorf("the clean-stop INFO reason = %v, want %q, what the listen context itself observed", got, stop.reason)
 				}
 				if strings.Contains(r.Message, "stopped by") {
-					t.Errorf("the clean-stop WARN %q claims a common cause", r.Message)
+					t.Errorf("the clean-stop INFO %q claims a common cause", r.Message)
 				}
-				refusesTheBoundAddress(t, "the clean-stop WARN", recordText(r), opsAddr)
+				refusesTheBoundAddress(t, "the clean-stop INFO", recordText(r), opsAddr)
 			}
-			if warns != 1 {
-				t.Errorf("%d WARN records, want exactly one clean-stop WARN", warns)
+			if lines != 1 {
+				t.Errorf("%d INFO records, want exactly one clean-stop INFO", lines)
 			}
 		})
 	}

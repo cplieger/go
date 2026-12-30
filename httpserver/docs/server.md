@@ -92,6 +92,10 @@ A cancellation cause whose value cannot be compared never matches by direct equa
 
 A true answer is ordering, never causation. Two contexts cancelled the same way are indistinguishable, because `ctx.Err()` is a package-level sentinel, so what to do with a true answer stays your own policy.
 
+### Closing a store
+
+A handler can still run when the hook does: the grace may have run out, and `Shutdown` does not wait for a WebSocket. So close a store that waits for the work that is on it and refuses new work, such as [sqlitestore](../../sqlitestore/README.md), whose `Close(ctx)` answers `ErrBusy` and leaves the files open when `ctx` ends first.
+
 ### Waiting in a teardown
 
 `AwaitDone(ctx, done)` waits until `done` closes or `ctx` expires, and reports whether `done` closed in time. It creates no timeout of its own and logs nothing. The `WithTeardown` hook already receives what is left of the grace, so a fresh deadline would be a budget the shutdown does not have.
@@ -195,7 +199,7 @@ return httpserver.RunWithOps(ctx, ops, httpserver.Served{
   - A product listener's accept and close errors name it as `the listener of Served 0`, and so on by index, and carry no address either.
   - Never log a cause taken out of these errors, because net's own accept error quotes the bound address. The Warn line for a request cut at the grace's end names the setting and the grace, not the address.
 - A stop that ends `ctx` can close the ops listener before `RunWithOps` claims it. Every app that passes one signal context to both `ListenOps` and `RunWithOps` has that window, which runs from the moment `ListenOps` returns to the moment `RunWithOps` claims the listener. A signal that arrives before the product `Listen` above takes that call's error return instead.
-  - A requested stop is a clean stop: every listener given closes and `RunWithOps` returns nil, or the close failure above when one of them would not close. A Warn line names the setting and one fixed reason for what the listen context observed, so the stop is not lost. The reasons are `its context was cancelled`, `its context's deadline passed` and `its context ended`.
+  - A requested stop is a clean stop: every listener given closes and `RunWithOps` returns nil, or the close failure above when one of them would not close. An Info line names the setting and one fixed reason for what the listen context observed, so the stop is not lost. The reasons are `its context was cancelled`, `its context's deadline passed` and `its context ended`.
   - That line says the run context has ended and claims no shared cause, because two contexts can end from unrelated events and the call observes only that both ended. No caller needs an `errors.Is` arm for it.
   - With `ctx` still live there, `ListenOps`'s context alone ended, and the error is `httpserver: OPS_LISTEN_ADDR closed before serving: its context was cancelled`, built from that same set of reasons.
   - The return is a join, so `errors.Unwrap` on it answers nil. The cancellation cause stays reachable with `errors.Is` and `errors.As` on the returned error, dropped on the same typed-nil rule as `Listen`'s. The listen context's own sentinel is not joined there, so `errors.Is(err, context.Canceled)` can be false on it where it holds on an interrupted bind. Read this error with `CausedByCancellation` given the context you passed `ListenOps`, which reads the recorded interruption and answers true. Given the `RunWithOps` context, which is still live, it answers false, as it does for the nil return above whatever context it is given.
