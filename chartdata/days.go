@@ -9,8 +9,9 @@ import (
 // zone at now, today among them, and then of tomorrow: n+1 instants, each
 // later than the one before. A day lasts from its instant to the next one,
 // which is 23 or 25 hours where the clocks change. It begins at its first
-// instant also where that is not midnight, or where midnight comes twice. A
-// date that zone left out is no day of it.
+// instant also where that is not midnight, or where midnight comes twice: an
+// hour the clocks repeat across midnight is the later day's. A date that zone
+// left out is no day of it.
 //
 // The first instant is a start [NewCalendarFrame] takes, and each pair is a
 // bin for [NewBinsFrame].
@@ -40,13 +41,14 @@ func appendDay(days []time.Time, y int, m time.Month, d int, zone *time.Location
 		since, until := at.ZoneBounds()
 		_, offset := at.Zone()
 		start := time.Date(y, m, d, 0, 0, -offset, 0, time.UTC).In(zone)
-		if since.After(start) {
+		if !since.IsZero() && since.After(start) {
 			start = since
 		}
 		if start.Day() == noon.Day() && (until.IsZero() || start.Before(until)) {
 			first = start
 		}
-		if since.IsZero() || noon.Sub(since) > 36*time.Hour {
+		// A bound that lies after its own instant would go on for ever.
+		if since.IsZero() || since.After(at) || noon.Sub(since) > 36*time.Hour {
 			return append(days, first)
 		}
 		at = since.Add(-1)

@@ -1,6 +1,7 @@
 package chartdata_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -86,21 +87,21 @@ func TestLastDays_everyDayOfAYear(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			zone := zoneOf(t, name)
-			first := map[string]time.Time{}
+			// The first instant of each date, in the order they come.
+			var all []time.Time
+			seen := map[string]bool{}
 			end := time.Date(year+1, 1, 3, 0, 0, 0, 0, time.UTC)
 			for at := time.Date(year-1, 12, 30, 0, 0, 0, 0, time.UTC); at.Before(end); at = at.Add(time.Minute) {
-				if day := at.In(zone).Format(time.DateOnly); first[day].IsZero() {
-					first[day] = at
+				if day := at.In(zone).Format(time.DateOnly); !seen[day] {
+					seen[day] = true
+					all = append(all, at)
 				}
 			}
-			days := chartdata.LastDays(time.Date(year, 12, 31, 12, 0, 0, 0, zone), zone, 360)
-			for i, at := range days {
-				if want := first[at.Format(time.DateOnly)]; !at.Equal(want) {
-					t.Errorf("%v begins its day, want %v", at, want.In(zone))
-				}
-				if i > 0 && !at.After(days[i-1]) {
-					t.Errorf("%v comes after %v", at, days[i-1])
-				}
+			now := time.Date(year, 12, 31, 12, 0, 0, 0, zone)
+			tomorrow := slices.IndexFunc(all, now.Before)
+			want := all[tomorrow-360 : tomorrow+1]
+			if got := chartdata.LastDays(now, zone, 360); !slices.EqualFunc(got, want, time.Time.Equal) {
+				t.Errorf("got %v\nwant %v", got, want)
 			}
 		})
 	}
