@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -89,20 +89,32 @@ func (u *update) leaveOut(before, after *file) {
 	}
 }
 
-// inEach reports that new files have these rows too. A value that differs between two of them,
-// such as a random id or the time, says nothing.
+// inEach reports that new files have these rows too, in any order. A column that differs
+// between two of them, such as a random id or the time, says nothing.
 func inEach(rows, before, after []map[string]any) bool {
-	if len(rows) != len(before) || len(before) != len(after) {
+	if len(rows) != len(before) {
 		return false
 	}
-	for i, row := range rows {
-		for name, v := range row {
-			if x := before[i][name]; !reflect.DeepEqual(v, x) && reflect.DeepEqual(x, after[i][name]) {
-				return false
-			}
+	same := map[string]bool{}
+	for _, row := range before {
+		for name := range row {
+			one := map[string]bool{name: true}
+			same[name] = slices.Equal(sorted(before, one), sorted(after, one))
 		}
 	}
-	return true
+	return slices.Equal(sorted(rows, same), sorted(before, same))
+}
+
+// sorted are the values of some columns, a text for each row.
+func sorted(rows []map[string]any, of map[string]bool) []string {
+	all := make([]string, len(rows))
+	for i, row := range rows {
+		row = maps.Clone(row)
+		maps.DeleteFunc(row, func(name string, _ any) bool { return !of[name] })
+		all[i] = fmt.Sprintf("%#v", row)
+	}
+	slices.Sort(all)
+	return all
 }
 
 // fields is a section as one row, and no row when there is none.
@@ -147,12 +159,11 @@ func (u *update) fill(ctx context.Context, tx *sqlitestore.Tx) error {
 	if !agree(u.in.Steps, then.Steps) {
 		return fmt.Errorf("%w: %w", u.other, sqlitestore.ErrEdited)
 	}
-	// The text has all there was, also what a step has put into a new file.
-	if _, err := tx.ExecContext(ctx, "delete from settings_sections; delete from settings_secrets"); err != nil {
+	if _, err := tx.ExecContext(ctx, "delete from settings_secrets"); err != nil {
 		return err
 	}
 	for name, body := range u.in.Sections {
-		if _, err := tx.ExecContext(ctx, "insert into settings_sections(name, body, tag, was, mark, who, at) values(?, ?, ?, '', '', '', 0)", name, string(body), newTag()); err != nil {
+		if _, err := tx.ExecContext(ctx, "insert or replace into settings_sections(name, body, tag, was, mark, who, at) values(?, ?, ?, '', '', '', 0)", name, string(body), newTag()); err != nil {
 			return err
 		}
 	}
@@ -247,10 +258,7 @@ func (u *update) read(ctx context.Context, tx *sqlitestore.Tx) error {
 			continue
 		}
 		// A step can have moved something into a table that the text does not know.
-		var rows []map[string]any
-		if rows, err = rowsOf(ctx, tx, u.db, name, give); len(rows) > 0 {
-			u.out.Tables[name] = rows
-		}
+		u.out.Tables[name], err = rowsOf(ctx, tx, u.db, name, give)
 	}
 	return err
 }

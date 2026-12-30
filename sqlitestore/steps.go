@@ -338,7 +338,7 @@ func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 
 // asRule is [ErrRule] for what a table does not take.
 func asRule(err error) error {
-	if _, broken := Conflict(err); broken || code(err) == lib.SQLITE_MISMATCH {
+	if _, broken := Conflict(err); !errors.Is(err, ErrRule) && (broken || code(err) == lib.SQLITE_MISMATCH) {
 		return fmt.Errorf("%w: %w", ErrRule, err)
 	}
 	return err

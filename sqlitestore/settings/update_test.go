@@ -206,26 +206,30 @@ func TestUpdate_tablesOfThen(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := []sqlitestore.Step{
-		{SQL: "create table hosts(name text primary key) strict; create table looks(name text primary key) strict; insert into hosts values('mine')"},
+		{SQL: `create table hosts(name text primary key) strict; create table looks(name text primary key) strict; insert into hosts values('mine');
+			create table tags(name text primary key) strict; insert into tags values('new');
+			insert into settings_sections(name, body, tag, was, mark, who, at) values('look', json_object('dark', 1), 't', '', '', '', 0)`},
 		{SQL: `create table machines(name text primary key) strict; insert into machines select name || '.local' from hosts; drop table hosts;
-			create table profiles(id text primary key, name text not null, at int not null) strict;
-			insert into profiles values(hex(randomblob(8)), 'default', unixepoch());
+			create table labels(name text primary key) strict; insert into labels select name from tags; drop table tags;
+			create table palette(name text) strict; insert into palette select coalesce((select body ->> 'dark' from settings_sections where name = 'look'), 'none');
+			create table profiles(id text primary key, name text not null, at int not null) strict, without rowid;
+			insert into profiles values(hex(randomblob(8)), 'first', unixepoch()), (hex(randomblob(8)), 'second', unixepoch()), (hex(randomblob(8)), 'third', unixepoch());
 			insert into settings_sections(name, body, tag, was, mark, who, at) values('theme', json_object('dark', 1, 'id', hex(randomblob(8))), 't', '', '', '', 0)`},
 	}
 	then := appWith(t, all, sqlitestore.Part{Name: "app", Steps: steps[:1]})
 	if err := then.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, "insert into hosts values('second')")
+		_, err := tx.ExecContext(ctx, "insert into hosts values('second'); delete from tags")
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	text, err := all.Export(t.Context(), then, map[string]settings.GiveRows{"hosts": nil, "looks": func(context.Context, *sqlitestore.Tx) ([]map[string]any, error) {
+	text, err := all.Export(t.Context(), then, map[string]settings.GiveRows{"hosts": nil, "tags": nil, "looks": func(context.Context, *sqlitestore.Tx) ([]map[string]any, error) {
 		return []map[string]any{{"any": "form"}}, nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := all.Update(t.Context(), appWith(t, all, sqlitestore.Part{Name: "app", Steps: steps}), text, map[string]settings.GiveRows{"machines": nil, "profiles": nil})
+	out, err := all.Update(t.Context(), appWith(t, all, sqlitestore.Part{Name: "app", Steps: steps}), text, map[string]settings.GiveRows{"machines": nil, "labels": nil, "palette": nil, "profiles": nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +240,8 @@ func TestUpdate_tablesOfThen(t *testing.T) {
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)
 	}
-	// hosts has moved on, looks is for Import to name, and profiles is in every new file.
-	want := map[string][]map[string]any{"machines": {{"name": "mine.local"}, {"name": "second.local"}}, "looks": {{"any": "form"}}}
+	// hosts and tags have moved on, looks is for Import to name, and palette and profiles are in every new file.
+	want := map[string][]map[string]any{"machines": {{"name": "mine.local"}, {"name": "second.local"}}, "labels": nil, "looks": {{"any": "form"}}}
 	if !reflect.DeepEqual(got.Tables, want) {
 		t.Errorf("Update() has the tables %v, want %v", got.Tables, want)
 	}
