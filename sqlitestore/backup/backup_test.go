@@ -454,6 +454,52 @@ func TestNights_threeDays(t *testing.T) {
 	})
 }
 
+// A disk has changed some bytes of an index. The app has to say so, also when it makes no
+// backup in the night.
+func TestRun_theNightChecksTheLiveFile(t *testing.T) {
+	for name, keep := range map[string]map[string]backup.Keep{"every night": nil, "never": {"notes": none, "accounts": none}} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t, func(c *backup.Config) { c.Keep = keep })
+			a.save(t, "notes", "with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000) insert into doors(id, url) select i * 1000000007, 'x' from n")
+			if err := a.set.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			a.set = nil
+			p := filepath.Join(a.c.Store.Dir, "notes.db")
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const page, leafOfAnIndex = 4096, 0x0a
+			for at := page; at < len(b); at += page {
+				if b[at] == leafOfAnIndex { // a small one is empty in the middle, such as the store's own
+					copy(b[at+page/2:], "zzzzzzzz")
+				}
+			}
+			if err := os.WriteFile(p, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.restart(t); err != nil {
+				t.Fatal(err)
+			}
+			_, err = a.b.Run(t.Context(), backup.Nightly, "")
+			if errors.Is(err, sqlitestore.ErrDamaged) != (keep == nil) {
+				t.Errorf("Run() error = %v", err)
+			}
+			for file, want := range map[string]bool{"notes": true, "accounts": false} {
+				d, err := a.set.DB(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, err := d.State(t.Context())
+				if got := slices.Contains(s.Conditions(), sqlitestore.CondDamaged); err != nil || got != want {
+					t.Errorf("%s is damaged: %t, %v, want %t", file, got, err, want)
+				}
+			}
+		})
+	}
+}
+
 // The app ends while the share is silent: at the look for what is due, or in a run.
 func TestNights_silentShare(t *testing.T) {
 	there := t.TempDir()

@@ -37,6 +37,7 @@ type DB struct {
 	n       counts
 	trial   *time.Timer // the store's own try, while the disk refuses saves
 	max     int64       // the limit of the file
+	damaged time.Time   // since when, by the last check
 
 	epoch     string
 	listeners []*listener
@@ -152,6 +153,7 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 	if !judge { // it is only made whole
 		return nil
 	}
+	d.damaged = damagedSince(d.path, own)
 	// The goroutine of each belongs to whoever opens the store. That of the first read can
 	// be in a bubble of testing/synctest, which could not end then.
 	for range readerCount {
