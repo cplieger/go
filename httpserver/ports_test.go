@@ -37,13 +37,17 @@ func portsOf(t *testing.T) *httpserver.PortsConfig {
 	}
 }
 
-// openPorts opens c and serves it until the test ends, or until stop is called.
-func openPorts(t *testing.T, c *httpserver.PortsConfig) (p *httpserver.Ports, client *running, stop func() error) {
+// openPorts opens c and serves it until the test ends, or until stop is called. first is
+// done between the two.
+func openPorts(t *testing.T, c *httpserver.PortsConfig, first ...func(*httpserver.Ports)) (p *httpserver.Ports, client *running, stop func() error) {
 	t.Helper()
 	before := libraryGoroutines()
 	p, err := httpserver.OpenPorts(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range first {
+		f(p)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
@@ -256,8 +260,7 @@ func TestPorts_aHandlerThatOutlivesTheStop(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		over = true
 	})
-	p, app, stop := openPorts(t, c)
-	httpserver.SetPortsGrace(p, 100*time.Millisecond)
+	_, app, stop := openPorts(t, c, func(p *httpserver.Ports) { httpserver.SetPortsGrace(p, 100*time.Millisecond) })
 	conn, err := tls.Dial("tcp", c.Addrs.HTTPS, &tls.Config{RootCAs: app.pool, ServerName: "localhost"})
 	if err != nil {
 		t.Fatal(err)
@@ -372,6 +375,12 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 	}
 	if p.Check(t.Context(), by("app.example"), &next).LosesCertificate || p.Check(t.Context(), by("app.internal"), &httpserver.PortSettings{}).LosesCertificate {
 		t.Error("Check warns of a certificate that stays, or of a name that never had it")
+	}
+	if err := os.Remove(next.Files.Key); err != nil {
+		t.Fatal(err)
+	}
+	if p.Check(t.Context(), by("app.example"), &next).LosesCertificate {
+		t.Error("Check blames a save that leaves the files as they are for a file that is gone")
 	}
 }
 
