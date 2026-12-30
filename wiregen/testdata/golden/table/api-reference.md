@@ -13,7 +13,7 @@ Client version header\: `Client-Version`
   - [Idempotency keys](#idempotency-keys)
   - [Sending a write again](#sending-a-write-again)
   - [Conditional reads](#conditional-reads)
-  - [Streams and the change feed](#streams-and-the-change-feed)
+  - [Streams and live lists](#streams-and-live-lists)
   - [Caching, waits and HTTP versions](#caching-waits-and-http-versions)
   - [How the TypeScript client reads an answer](#how-the-typescript-client-reads-an-answer)
 - [Area `auth`](#area-auth)
@@ -28,6 +28,9 @@ Client version header\: `Client-Version`
   - [`GET /api/files/{name}` files.get](#get-apifilesname-filesget)
 - [Area `jobs`](#area-jobs)
   - [`POST /api/jobs` jobs.start](#post-apijobs-jobsstart)
+- [Area `lists`](#area-lists)
+  - [`GET /api/lists/live` lists.live](#get-apilistslive-listslive)
+  - [`GET /api/lists/now` lists.now](#get-apilistsnow-listsnow)
 - [Area `notes`](#area-notes)
   - [`GET /api/notes/{id}` notes.get](#get-apinotesid-notesget)
 - [Area `users`](#area-users)
@@ -42,6 +45,7 @@ Client version header\: `Client-Version`
   - [Shape `EnvelopeRange`](#shape-enveloperange)
   - [Shape `Job`](#shape-job)
   - [Shape `JobStart`](#shape-jobstart)
+  - [Shape `ListsWord`](#shape-listsword)
   - [Shape `Note`](#shape-note)
   - [Shape `NoteChanged`](#shape-notechanged)
   - [Shape `RangeUnit`](#shape-rangeunit)
@@ -136,11 +140,11 @@ A write that ended without a success, or whose time is over, did nothing only if
 
 A `Conditional` row is a GET whose 200 carries an `ETag`, a required header of its 200 in the document. A request whose `If-None-Match` matches the current entity-tag is answered `304 Not Modified` with no body ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) sections 13.1.2 and 15.4.5). The match is the weak comparison over every field line, and `*` matches only as the whole field. A 304 carries the `ETag`, `Cache-Control`, `Vary` and `Expires` its 200 would carry.
 
-### Streams and the change feed
+### Streams and live lists
 
 A `Stream` row answers `text/event-stream`, the [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) format. Its operation's 200 lists each event it sends under `x-events`, with the event's name and the schema of its `data`, one JSON value. httpwire does not write or check an event\: the server's publisher keeps each event's `data` within its schema's bounds and writes its sets sorted by wire text, repeats dropped.
 
-The change feed is the one stream whose operation carries `x-feed`, naming the version of its frame format, the source of each kind and the sources that keep a log; [feedwire](https://github.com/cplieger/go/tree/dev/sse/feedwire) describes its `changed` and `listening` frames. Every 2xx of a row with `Changes` carries `Feed-Position`, the feed's position taken before the read\: an [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651) dictionary with one member per source, such as `store=1234;epoch="9f2c4e1a7b3d5f60819a2b3c4d5e6f70"`.
+A page learns that a list changed by the list's version. Every 2xx of a read that names lists (`x-changes`) carries `List-Version`, an [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651) dictionary with the version of each, such as `tasks="7KQ2M9XW4RTB.41"`, taken before the rows were read. `lists.live` says at which version each list the client asks for is\: when the stream opens, after each change, and at least every 15 seconds. `lists.now` answers the same once. A client compares the two versions, and reads the list again when they differ. A version says nothing else, and the higher of two is not the newer one. A list missing from what they say may not be read by the caller.
 
 ### Caching, waits and HTTP versions
 
@@ -150,7 +154,7 @@ A refusal that carries a wait carries `Retry-After` in whole seconds, rounded up
 
 A row may also take request headers of its own, each an `in: header` parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers `bad_header` (400) with no `fields`, since a header name is never a field path. A header the server's sign-in check reads is an `in: header` parameter too, and that check refuses it with a code of its own in the operation's `x-error-codes`. Where only some callers send it, `x-principal-kinds` names them\: a sign-in session, an API key, or both. No row takes `Wire-Version`, `Wire-Passive`, `Account-Expect`, `X-Request-Id`, `Idempotency-Key`, `If-Match`, `If-None-Match`, a credential, body framing or connection header, or `Client-Version` as its own.
 
-A client sends `Wire-Passive: ?1` on a read it starts on its own, such as the change feed's re-read after a `changed` frame or its catch-up, so the server counts the read as a poll, not as the person's activity. The first read when a view opens and a read the person asks for carry none. Only `?1` marks a read passive; the app's guard decides what counts as activity. Every row accepts it, and it changes nothing in the answer.
+A client sends `Wire-Passive: ?1` on a read it starts on its own, such as reading a list again because it changed, so the server counts the read as a poll, not as the person's activity. The first read when a view opens and a read the person asks for carry none. Only `?1` marks a read passive; the app's guard decides what counts as activity. Every row accepts it, and it changes nothing in the answer.
 
 A `Raw` row answers over HTTP/1.1 or HTTP/2 only\: an HTTP/1.0 request to one answers `http11_required` (426, `no_effect` and `pre_lookup`) with `Upgrade: HTTP/1.1` and `Connection: Upgrade, close`, since HTTP/1.0 reads a closed connection as the answer's end and a cut download would read as whole. Every other row serves HTTP/1.0.
 
@@ -319,8 +323,6 @@ Access\: a signed-in session
 
 Credentials\: `session` (cookie `fixture_session`)
 
-Change feed\: version `2`
-
 Parameters of events.stream
 
 | Name | In | Required | Type | Constraints | Description |
@@ -448,6 +450,89 @@ Errors of jobs.start
 | 502 Bad Gateway | [`arr_failure`](#errors), [`outcome_unknown`](#errors) |
 | 503 Service Unavailable | [`idempotency_store_full`](#errors), [`store_unavailable`](#errors) |
 
+## Area `lists`
+
+Tells a page when a list it shows has changed, so that it reads the list again.
+
+### `GET /api/lists/live` lists.live
+
+Hear when a list changes
+
+Says at which version each of the lists is\: when the stream opens, after each change, and at least every 15 seconds. A list shown at another version than the one said is read again. A list that is missing may not be read by the caller.
+
+Access\: a signed-in session, not counted as session activity
+
+Credentials\: `session` (cookie `fixture_session`)
+
+Parameters of lists.live
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `kind` | query | yes | array of string | `1` to `64` items; one name=value per element | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of lists.live
+
+| Status | Answer |
+| --- | --- |
+| 200 OK | an event stream (`text/event-stream`) of the events below |
+
+Events of lists.live
+
+| Event | Data |
+| --- | --- |
+| `lists` | [`ListsWord`](#shape-listsword) |
+
+Errors of lists.live
+
+| Status | Codes |
+| --- | --- |
+| 400 Bad Request | [`bad_query`](#errors), [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 401 Unauthorized | [`auth_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 409 Conflict | [`account_mismatch`](#errors) |
+| 429 Too Many Requests | [`held_limit`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
+| 503 Service Unavailable | [`accounts_unavailable`](#errors) |
+
+### `GET /api/lists/now` lists.now
+
+Ask at which version lists are
+
+Answers once what lists.live says, for a client that cannot hold a stream open.
+
+Access\: a signed-in session, not counted as session activity
+
+Credentials\: `session` (cookie `fixture_session`)
+
+Parameters of lists.now
+
+| Name | In | Required | Type | Constraints | Description |
+| --- | --- | --- | --- | --- | --- |
+| `kind` | query | yes | array of string | `1` to `64` items; one name=value per element | |
+| `Client-Version` | header | no | string | pattern `"^[\\x20-\\x7E]*$"` | |
+
+Answers of lists.now
+
+| Status | Answer |
+| --- | --- |
+| 200 OK | JSON [`ListsWord`](#shape-listsword) |
+
+Errors of lists.now
+
+| Status | Codes |
+| --- | --- |
+| 400 Bad Request | [`bad_query`](#errors), [`idempotency_key_unsupported`](#errors), [`upgrade_required`](#errors), [`non_canonical_path`](#errors), [`forwarded_proto_required`](#errors) |
+| 401 Unauthorized | [`auth_required`](#errors) |
+| 403 Forbidden | [`host_not_allowed`](#errors), [`loopback_only`](#errors), [`auth_https_required`](#errors), [`cross_origin_refused`](#errors) |
+| 404 Not Found | [`not_found`](#errors) |
+| 405 Method Not Allowed | [`method_not_allowed`](#errors) |
+| 409 Conflict | [`account_mismatch`](#errors) |
+| 500 Internal Server Error | [`internal_error`](#errors), [`internal_not_run`](#errors) |
+| 503 Service Unavailable | [`accounts_unavailable`](#errors) |
+
 ## Area `notes`
 
 Notes, each read by its id.
@@ -538,11 +623,13 @@ Every error code
 | Code | Status | No effect | Before lookup | Adapter | Body | Remediation |
 | --- | --- | --- | --- | --- | --- | --- |
 | `account_mismatch` | 409 | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
+| `accounts_unavailable` | 503 | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the server's account store to open, then retry. |
 | `arr_failure` | 502 | yes | no | | [`Envelope.arr_failure`](#shape-envelopearr_failure) | Check the media server the detail names, then retry. |
 | `auth_forbidden` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Use a key with the scope this needs. |
 | `auth_https_required` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Resend the request over HTTPS. |
 | `auth_required` | 401 | yes | yes | | [the error envelope](#the-error-envelope) | Sign in, then retry. |
 | `bad_body` | 400 | yes | yes | | [the error envelope](#the-error-envelope) | Fix the request body as the fields describe, then resend it. |
+| `bad_query` | 400 | yes | no | | [the error envelope](#the-error-envelope) | Fix the query parameters as the fields describe, then resend the request. |
 | `body_too_large` | 413 | yes | yes | | [the error envelope](#the-error-envelope) | Send a smaller request body. |
 | `cross_origin_refused` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Send the request from a page served by this server's own origin. |
 | `forwarded_proto_required` | 400 | yes | yes | | [the error envelope](#the-error-envelope) | Set the proxy to replace X-Forwarded-Proto with the scheme its client used, as exactly one field, and to take credentials only over its client's HTTPS. |
@@ -685,6 +772,16 @@ Members of JobStart
 | Member | Type | Required | Constraints |
 | --- | --- | --- | --- |
 | `kind` | string | yes | |
+
+### Shape `ListsWord`
+
+An answer may carry members not listed here; a client ignores them.
+
+Members of ListsWord
+
+| Member | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `at` | map of string to string or null | yes | |
 
 ### Shape `Note`
 

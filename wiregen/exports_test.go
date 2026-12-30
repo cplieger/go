@@ -4,19 +4,16 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
-	"slices"
 	"testing"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v3/feedwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/base"
 )
 
 // The expected values here come from the fixture table, its catalog's
-// Lookup, httpwire.WireVersion and feedwire.Version, never from wiregen's
-// output.
+// Lookup and httpwire.WireVersion, never from wiregen's output.
 
 // docTable is a one-row table answering resp, its row's code carrying
 // remediation.
@@ -75,33 +72,5 @@ func TestWireVersionIsTheTables(t *testing.T) {
 	}
 	if got := of(func(d *httpwire.Table) { d.Version = httpwire.APIVersion{Major: 3, Minor: 4} }); got != "3.4" {
 		t.Errorf("a table of version 3.4 has %s", got)
-	}
-}
-
-func TestFeedExtension(t *testing.T) {
-	d := derivedTable(t)
-	doc := tableDoc(t, d)
-	kinds := map[string]string{}
-	for _, k := range d.Kinds {
-		kinds[k.Name] = k.Source
-	}
-	logged := []string{}
-	for _, s := range d.Sources {
-		if s.Log {
-			logged = append(logged, s.Name)
-		}
-	}
-	slices.Sort(logged)
-	want := jsonOf(t, map[string]any{"version": feedwire.Version, "kinds": kinds, "logged": logged})
-	for _, ep := range tableRows(d) {
-		t.Run(ep.Name, func(t *testing.T) {
-			feed, has := operationOf(doc, &ep)["x-feed"]
-			switch {
-			case ep.Feed && jsonOf(t, feed) != want:
-				t.Errorf("x-feed = %v, want %s", feed, want)
-			case !ep.Feed && has:
-				t.Errorf("a row without the Feed mark has x-feed %v", feed)
-			}
-		})
 	}
 }

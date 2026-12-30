@@ -68,6 +68,14 @@ export interface JobStart {
   kind: string;
 }
 
+/**
+ * ListsWord says at which version each list is that the caller asked for. One
+ * that is missing the caller may not read, or the server does not have.
+ */
+export interface ListsWord {
+  at: { [key: string]: string };
+}
+
 /** Note is a note as a read answers it, with the tag a save names. */
 export interface Note {
   id: string;
@@ -108,5 +116,10 @@ export interface Upstream {
 export interface User {
   id: string;
   name: string;
+}
+
+export interface listsQuery {
+  /** Kind is the kinds to tell of, as x-changes and List-Version name them. */
+  kind: string[];
 }
 
