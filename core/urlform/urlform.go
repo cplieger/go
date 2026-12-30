@@ -2,6 +2,7 @@ package urlform
 
 import (
 	"iter"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -72,6 +73,9 @@ func (c Class) String() string {
 	}
 	return "Class(" + strconv.Itoa(int(c)) + ")"
 }
+
+// LogValue is String, so that a JSON log line has the word too.
+func (c Class) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
 // Form is the structural classification of one raw, untrusted URL string
 // (an upstream API field, a scraped link, operator input). It names the

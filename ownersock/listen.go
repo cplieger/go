@@ -267,7 +267,7 @@ func removeDeadSocket(path string) error {
 	case err == nil:
 		_ = conn.Close()
 		return ErrServerRunning
-	case errors.Is(err, syscall.EAGAIN): // its queue is full
+	case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.EPROTOTYPE): // its queue is full, or it serves another kind of socket
 		return ErrServerRunning
 	case errors.Is(err, syscall.ENOENT):
 		return nil
@@ -527,7 +527,8 @@ type Cred struct{ PID, UID, GID int }
 // PeerCred returns the peer's numbers and true when ctx carries [ConnContext]'s
 // mark. Use them to say in a log or on a page which program called, and give no
 // rights by PID: the kernel gives a number again once its program has ended, and a
-// program outside this container's processes has the number 0.
+// program outside this container's processes has the number 0. GID is the effective
+// group, and one that is unknown here reads as the kernel's overflow number.
 func PeerCred(ctx context.Context) (Cred, bool) {
 	cred, ok := ctx.Value(peerKey{}).(Cred)
 	return cred, ok

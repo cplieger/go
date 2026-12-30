@@ -403,8 +403,9 @@ func TestListen_whatTheProbeFinds(t *testing.T) {
 		cause, want error
 		says        string
 	}{
-		"a full backlog": {os.NewSyscallError("connect", syscall.EAGAIN), ErrServerRunning, "ownersock: a server is already listening"},
-		"a timeout":      {os.ErrDeadlineExceeded, os.ErrDeadlineExceeded, "ownersock: probing the socket"},
+		"a full backlog":           {os.NewSyscallError("connect", syscall.EAGAIN), ErrServerRunning, "ownersock: a server is already listening"},
+		"a socket of another kind": {os.NewSyscallError("connect", syscall.EPROTOTYPE), ErrServerRunning, "ownersock: a server is already listening"},
+		"a timeout":                {os.ErrDeadlineExceeded, os.ErrDeadlineExceeded, "ownersock: probing the socket"},
 	} {
 		t.Run(name+" refuses start and removes nothing", func(t *testing.T) {
 			dir, path := sockPaths(t)
