@@ -300,13 +300,12 @@ func TestLogPathFree_SweepDebugLines(t *testing.T) {
 		{name: "CleanupStaleTemps"},
 		{name: "CleanupStaleTempsInRoot", inRoot: true},
 	} {
-		const prefix = "filesafe.CleanupStaleTempsInRoot: "
 		t.Run(form.name+"_remove_failed", func(t *testing.T) {
 			dir := canaryDir(t)
 			writeAgedTemp(t, dir, temp)
 			sealDir(t, dir, 0o500)
 			h := sweep(t, form.inRoot, dir)
-			assertLogLine(t, h, slog.LevelDebug, prefix+"remove failed", temp, `reason="`+removeReason(t, filepath.Join(dir, temp))+`"`)
+			assertLogLine(t, h, slog.LevelDebug, "filesafe.cleanup.remove_failed", temp, `reason="`+removeReason(t, filepath.Join(dir, temp))+`"`)
 		})
 		t.Run(form.name+"_unreadable", func(t *testing.T) {
 			dir := canaryDir(t)
@@ -316,7 +315,7 @@ func TestLogPathFree_SweepDebugLines(t *testing.T) {
 			}
 			sealDir(t, sub, 0)
 			h := sweep(t, form.inRoot, dir, WithRecursive(true))
-			assertLogLine(t, h, slog.LevelDebug, prefix+"skipping unreadable path", "path=sub", `reason="permission denied"`)
+			assertLogLine(t, h, slog.LevelDebug, "filesafe.cleanup.read_failed", "path=sub", `reason="permission denied"`)
 		})
 	}
 }
