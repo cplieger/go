@@ -290,7 +290,7 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		return known(err)
 	}
 	d.w.app.Store(true)
-	err := fn(context.WithValue(context.WithValue(ctx, saving{}, true), insideR{d}, true), tx)
+	err := fn(context.WithValue(context.WithValue(ctx, saving{}, true), insideR{d}, tx), tx)
 	if e := tx.end(); err == nil {
 		err = e
 	}
@@ -371,7 +371,7 @@ func (d *DB) Read(ctx context.Context, fn func(context.Context, *Tx) error) erro
 		return known(e)
 	}
 	r.app.Store(true)
-	err = fn(context.WithValue(ctx, insideR{d}, true), tx)
+	err = fn(context.WithValue(ctx, insideR{d}, tx), tx)
 	if e := tx.end(); err == nil {
 		err = e
 	}

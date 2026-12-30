@@ -196,22 +196,46 @@ func TestRewrite_whileTheStoreCloses(t *testing.T) {
 	closed(t, open(t, c))
 }
 
+// What a read or a save asks of its own file must not wait for a rewrite that waits for it.
+func TestRewrite_whileAReadAsks(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", sqlitestore.Step{SQL: notes}))), "app")
+	asks := func(ctx context.Context, name string, backup error) {
+		t.Helper()
+		s, err := d.State(ctx)
+		if err != nil || s.Bytes == 0 {
+			t.Errorf("State() in %s = %+v, %v", name, s, err)
+		}
+		if _, _, err := d.From(ctx); err != nil {
+			t.Errorf("From() in %s error = %v", name, err)
+		}
+		if err := d.Backup(ctx, filepath.Join(t.TempDir(), "b.db")); !errors.Is(err, backup) {
+			t.Errorf("Backup() in %s error = %v, want %v", name, err, backup)
+		}
+	}
+	saveIn(t, d, "insert into notes(body) values(hex(randomblob(100000)))")
+	saveIn(t, d, "delete from notes")
+	rewritten := make(chan error, 1)
+	if err := errors.Join(
+		d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { asks(ctx, "a read", nil); return nil }),
+		d.Save(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { asks(ctx, "a save", nil); return nil }),
+		d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+			go func() { rewritten <- d.Rewrite(t.Context()) }()
+			onlyTheLogIsLeft(t, d)
+			asks(ctx, "a read that a rewrite waits for", sqlitestore.ErrBusy)
+			return ctx.Err()
+		}),
+	); err != nil {
+		t.Error(err)
+	}
+	if err := <-rewritten; err != nil {
+		t.Errorf("Rewrite() error = %v", err)
+	}
+}
+
 func TestRewrite_refuses(t *testing.T) {
 	d := db(t, create(t, config(t, file("app", sqlitestore.Step{SQL: notes}))), "app")
 	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { return d.Rewrite(ctx) }); !errors.Is(err, sqlitestore.ErrNested) {
 		t.Errorf("Rewrite() in a read: error = %v, want %v", err, sqlitestore.ErrNested)
-	}
-	// Each of these would wait for a rewrite that waits for this read.
-	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
-		_, stated := d.State(ctx)
-		for name, err := range map[string]error{"State": stated, "Backup": d.Backup(ctx, filepath.Join(t.TempDir(), "b.db"))} {
-			if !errors.Is(err, sqlitestore.ErrNested) {
-				t.Errorf("%s() in a read: error = %v, want %v", name, err, sqlitestore.ErrNested)
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Error(err)
 	}
 	if err := d.Save(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { return d.Rewrite(ctx) }); !errors.Is(err, sqlitestore.ErrNested) {
 		t.Errorf("Rewrite() in a save: error = %v, want %v", err, sqlitestore.ErrNested)

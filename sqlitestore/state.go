@@ -106,9 +106,11 @@ func (d *DB) State(ctx context.Context) (State, error) {
 }
 
 // asStore runs do on a reading connection, for the store itself.
+// Inside a read or a save it takes that one's: a rewrite can hold all others, and wait for
+// this one.
 func (d *DB) asStore(ctx context.Context, do func(*conn) error) error {
-	if ctx.Value(insideR{d}) != nil {
-		return ErrNested
+	if tx, in := ctx.Value(insideR{d}).(*Tx); in {
+		return tx.own(func() error { return do(tx.c) })
 	}
 	if err := d.enter(); err != nil {
 		return err

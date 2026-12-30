@@ -39,9 +39,6 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	if here, e := exists(to); e != nil || here {
 		return errors.Join(e, ErrExists)
 	}
-	if ctx.Value(insideR{d}) != nil {
-		return ErrNested
-	}
 	if e := d.enter(); e != nil {
 		return e
 	}
@@ -84,11 +81,21 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	)
 }
 
-// noBackup waits until no backup runs, and lets none begin before done.
+// noBackup waits until no backup runs, and lets none begin before done. Inside a read or a
+// save it does not wait: a rewrite may be what it would wait for, and that for the read.
 func (d *DB) noBackup(ctx context.Context) (done func(), err error) {
+	done = func() { <-d.backing }
+	if ctx.Value(insideR{d}) != nil {
+		select {
+		case d.backing <- struct{}{}:
+			return done, nil
+		default:
+			return nil, ErrBusy
+		}
+	}
 	select {
 	case d.backing <- struct{}{}:
-		return func() { <-d.backing }, nil
+		return done, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
