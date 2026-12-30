@@ -95,7 +95,7 @@
       "name": "embedded tab in the host is removed",
       "input": "https://anime\tbytes.tv/x",
       "class": "absolute", "host": "animebytes.tv", "scheme": "https", "hasTabOrNewline": true,
-      "wpt": "preprocessing: remove all ASCII tab or newline", "source": "hand",
+      "wpt": "hostname=animebytes.tv (preprocessing: remove all ASCII tab or newline)", "source": "hand",
       "note": "the tab-smuggling divergence that motivated the preprocessing; net/url alone rejects the control byte"
     },
     {
@@ -108,7 +108,7 @@
       "name": "newline-split scheme reassembles",
       "input": "ht\ntps://anime\rbytes.tv/x",
       "class": "absolute", "host": "animebytes.tv", "scheme": "https", "hasTabOrNewline": true,
-      "wpt": "preprocessing precedes scheme reading", "source": "hand",
+      "wpt": "hostname=animebytes.tv (preprocessing precedes scheme reading)", "source": "hand",
       "note": "removal runs before the parse in the spec's basic parser, so a newline split anywhere - even inside the scheme - reassembles; a string-level scheme allowlist on the raw input would have been bypassed"
     },
     {

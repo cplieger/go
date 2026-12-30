@@ -86,6 +86,11 @@ func TestPreflightRejectsEachBound(t *testing.T) {
 			want: xmlx.KindCDATA,
 		},
 		{
+			name: "cdata section that never ends",
+			doc:  "<a><![CDATA[" + strings.Repeat("x", lim.MaxTextRunBytes+1),
+			want: xmlx.KindCDATA,
+		},
+		{
 			name: "comment",
 			doc:  "<a><!--" + strings.Repeat("x", lim.MaxTokenBytes+1) + "--></a>",
 			want: xmlx.KindComment,
