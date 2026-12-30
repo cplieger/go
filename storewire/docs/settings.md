@@ -138,7 +138,16 @@ One of each group is enough. The names are sections and tables of the set. For s
 
 ## A file of settings
 
-The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. The version of your app that wrote it takes it, and so does every newer one: the file goes through the steps of your tables that came since, as the store itself does in an update. A file of a newer version is refused with `settings_file_newer`, and the person updates the app first. One from before the oldest step you still have is `settings_file_too_old`, and one of another app `settings_file_foreign`.
+The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. The version of your app that wrote it takes it, and so does every newer one: the file goes through the steps of your tables that came since, as the store itself does in an update. Nothing of a file is saved when it is refused:
+
+| Code | The file | What the person does |
+| --- | --- | --- |
+| `settings_file_newer` | is of a newer version | updates the app first |
+| `settings_file_too_old` | has gone through a step that reads differently now | brings it into a version that still reads it, and takes a new one from there |
+| `settings_file_breaks_rule` | has something that breaks a rule of a table, which the message names | changes it in the app that has written the file, and takes a new one |
+| `settings_file_foreign` | is of another app, or no file of settings | chooses another one |
+
+A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
 
 An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
 

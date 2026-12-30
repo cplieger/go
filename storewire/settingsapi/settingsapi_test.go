@@ -606,19 +606,28 @@ func TestAFileOfAnOlderVersionComesIn(t *testing.T) {
 		t.Errorf("the table has %d rows as the newer version has them, %v", rows, err)
 	}
 
-	for name, tc := range map[string]struct{ from, to string }{
-		"a row that the table never took":       {`"name": "one.example.org"`, `"name": null`},
-		"a row that breaks a rule of the newer": {`"name": "one.example.org"`, `"name": "` + strings.Repeat("a", 50) + `"`},
-		"a column that never was":               {`"name": "one.example.org"`, `"nobody": "one.example.org"`},
+	for name, tc := range map[string]struct {
+		from, to string
+		code     errcode.Code
+		says     string
+	}{
+		"a row that the table never took":       {`"name": "one.example.org"`, `"name": null`, settingsapi.CodeRuleFile, "hosts.name"},
+		"a row that breaks a rule of the newer": {`"name": "one.example.org"`, `"name": "` + strings.Repeat("a", 50) + `"`, settingsapi.CodeRuleFile, "length(name)"},
+		"a column that never was":               {`"name": "one.example.org"`, `"nobody": "one.example.org"`, settingsapi.CodeOtherFile, ""},
+		"a step that reads differently now":     {`"app": "1 `, `"app": "1 0`, settingsapi.CodeOldFile, ""},
 	} {
 		if !strings.Contains(file, tc.from) {
 			t.Fatalf("%s: the file has no %s: %s", name, tc.from, file)
 		}
-		if got := other.call(t, http.MethodPost, "import", "", strings.Replace(file, tc.from, tc.to, 1)); got.code != settingsapi.CodeOtherFile {
-			t.Errorf("%s: %d %s, want %s", name, got.status, got.body, settingsapi.CodeOtherFile)
+		crafted := strings.NewReplacer(tc.from, tc.to, "one.example.org", "two.example.org").Replace(file)
+		if got := other.call(t, http.MethodPost, "import", "", crafted); got.code != tc.code || !strings.Contains(got.body, tc.says) {
+			t.Errorf("%s: %d %s, want %s about %q", name, got.status, got.body, tc.code, tc.says)
 		}
 	}
 	newer := other.call(t, http.MethodGet, "export", "", "").body
+	if strings.Contains(newer, "two.example.org") {
+		t.Errorf("a refused file has left something: %s", newer)
+	}
 	if got := a.call(t, http.MethodPost, "import", "", newer); got.code != settingsapi.CodeNewerFile {
 		t.Errorf("a file of a newer version: %d %s", got.status, got.body)
 	}

@@ -111,7 +111,7 @@ const history = 1000
 func (s *Set) whole() part {
 	row, path := s.Name+".", "/"+s.Name+"/"
 	owners := []*httpwire.Owner{Owner(), storewire.Owner()}
-	inFile := both([]errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, CodeNewerFile, CodeOldFile, settings.FieldOpenSecret}, s.Codes)
+	inFile := both([]errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, CodeNewerFile, CodeOldFile, CodeRuleFile, settings.FieldOpenSecret}, s.Codes)
 	fromApp := both(owners, s.Owners)
 	for _, p := range s.sections {
 		inFile, fromApp = both(inFile, p.codes), both(fromApp, p.owners)
@@ -368,9 +368,13 @@ func (s *Set) ofToday(ctx context.Context, b []byte) ([]byte, error) {
 	case errors.Is(err, sqlitestore.ErrNewer):
 		return nil, &httpwire.Error{Code: CodeNewerFile, Message: "a newer version of this app has written the file"}
 	case errors.Is(err, sqlitestore.ErrEdited):
-		return nil, &httpwire.Error{Code: CodeOldFile, Message: "the version of this app that has written the file is too old for this one"}
+		return nil, &httpwire.Error{Code: CodeOldFile, Message: "this version of the app can no longer read a file from the version that has written it"}
 	case errors.Is(err, sqlitestore.ErrRule):
-		return nil, &httpwire.Error{Code: CodeOtherFile, Message: "something in the file breaks a rule of this app's tables"}
+		says := "something in the file breaks a rule of this app's tables"
+		if rule, _ := sqlitestore.Conflict(err); rule != "" {
+			says += fmt.Sprintf(": %.100q", rule)
+		}
+		return nil, &httpwire.Error{Code: CodeRuleFile, Message: says}
 	}
 	return nil, err
 }

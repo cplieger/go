@@ -4,9 +4,9 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 ## A settings file of an older version comes in
 
-`settings.import` takes a file that an older version of your app has written. It has two codes more, `settings_file_newer` and `settings_file_too_old`, where all three cases were `settings_file_foreign`.
+`settings.import` takes a file that an older version of your app has written. Three cases that were `settings_file_foreign` have a code of their own now: `settings_file_newer`, `settings_file_too_old` and `settings_file_breaks_rule`.
 
-1. If your page or your program looks for `settings_file_foreign`, give the two new codes words of their own: update the app first, or bring the file into a version in between and take it from there.
+1. If your page or your program looks for `settings_file_foreign`, give the three new codes words of their own. [A file of settings](settings.md#a-file-of-settings) says what a person does in each case.
 2. If a table has `Give`, let its `Take` read what your version before has given.
 
 ## A table says what its rows look like in a settings file

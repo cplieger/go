@@ -35,7 +35,8 @@ type Set struct {
 	// also one that changes nothing. Its error takes the write back. It is for
 	// what has to be true in the moment of the write, such as that the caller is
 	// still an owner. It reads with tx and writes nothing. A check does not ask
-	// it, and the app's own calls for a section with OwnCalls ask it themselves.
+	// it, nor does a file that this version cannot read, and the app's own calls
+	// for a section with OwnCalls ask it themselves.
 	Saving func(ctx context.Context, tx *sqlitestore.Tx) error
 	// Landed runs after each save and each file that is on the disk, before it is
 	// answered, so that the app goes by the new values when the page hears of

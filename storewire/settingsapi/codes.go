@@ -14,9 +14,12 @@ const (
 	CodeOtherFile errcode.Code = "settings_file_foreign"
 	// CodeNewerFile: a newer version of the app has written the file.
 	CodeNewerFile errcode.Code = "settings_file_newer"
-	// CodeOldFile: the version that has written the file is one whose steps this
-	// one no longer has.
+	// CodeOldFile: a step that the file has gone through reads differently in this
+	// version.
 	CodeOldFile errcode.Code = "settings_file_too_old"
+	// CodeRuleFile: something in the file breaks a rule of the app's tables, such as one
+	// that is newer than the file.
+	CodeRuleFile errcode.Code = "settings_file_breaks_rule"
 	// CodeRightMissing: a file of settings holds something for which the caller
 	// lacks a right.
 	CodeRightMissing errcode.Code = "right_missing"
@@ -35,7 +38,11 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		},
 		CodeOldFile: {
 			Status: http.StatusUnprocessableEntity, NoEffect: true,
-			Remediation: "Bring the file into a version of the app between the two, and take it away from there as a new file.",
+			Remediation: "Bring the file into a version of this app that can still read it, and take it away from there as a new file.",
+		},
+		CodeRuleFile: {
+			Status: http.StatusUnprocessableEntity, NoEffect: true,
+			Remediation: "Change what the message names in the app that has written the file, and take a new file from there.",
 		},
 		CodeRightMissing: {
 			Status: http.StatusForbidden, NoEffect: true,
