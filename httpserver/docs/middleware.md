@@ -105,7 +105,7 @@ The JSON relabelling keys on the status alone. A downstream 503 that reaches the
 
 `http.TimeoutHandler` buffers the entire response. So `RouteTimeout` cannot wrap SSE, WebSocket upgrades or any other streaming or hijacking handler. For those, set per-request deadlines with `http.ResponseController.SetWriteDeadline`.
 
-The handler begins with an empty set of headers. It does not see one that a middleware outside `RouteTimeout` has set, such as `Content-Security-Policy`, and deleting that header changes nothing. A header that both set reaches the client with the handler's value.
+The handler begins with an empty set of headers. It does not see one that a middleware outside `RouteTimeout` has set, such as `Content-Security-Policy`, and deleting that header changes nothing. A header that both set reaches the client with the handler's value. The 503 at the deadline carries the headers set outside and none of the handler's.
 
 That buffering writer cannot be unwrapped either. Under it, `LimitBody` still fails an over-limit read, but it cannot ask `net/http` to close the connection.
 
