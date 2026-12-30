@@ -600,7 +600,7 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			return err
 		}
 		return inOrder(
-			func() error { return s.asMade(ctx, c, f, h) },
+			func() error { return s.asMade(ctx, c, f, h, s.in(scratchName)) },
 			func() error { return sound(ctx, c) },
 			func() error { return raise(ctx, c, before) }, // a step can add rows
 			func() error { return keepAbout(ctx, c) },
