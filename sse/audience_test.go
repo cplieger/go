@@ -219,14 +219,18 @@ func TestAudience_marksCarryTheAudienceHead(t *testing.T) {
 		publishOn(t, h, "b", "b1")
 		publishOn(t, h, "c", "c1")
 		publishOn(t, h, "", "broadcast")
-		if f := nextFrame(t, s.sc); f.data != "broadcast" || cursorOf(t, f.id).Offset != 2 {
+		f := nextFrame(t, s.sc)
+		for f.mark { // one can be due between two of the sends
+			f = nextFrame(t, s.sc)
+		}
+		if f.data != "broadcast" || cursorOf(t, f.id).Offset != 2 {
 			t.Fatalf("first frame = %+v, want the broadcast at offset 2", f)
 		}
 		publishOn(t, h, "b", "b2")
 		publishOn(t, h, "c", "c2")
 		publishOn(t, h, "c", "c3")
 		time.Sleep(2 * scopeMarkInterval)
-		f := nextFrame(t, s.sc)
+		f = nextFrame(t, s.sc)
 		if !f.mark || cursorOf(t, f.id).Offset != 3 {
 			t.Fatalf("block after b, c, c = %+v, want a mark at offset 3", f)
 		}
