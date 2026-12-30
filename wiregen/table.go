@@ -314,6 +314,13 @@ func accessValue(a httpwire.Access) map[string]any {
 	return m
 }
 
+// addSearches names the fields that the row's q looks into, in the app's order.
+func addSearches(ext map[string]any, row *httpwire.Endpoint) {
+	if len(row.Searches) > 0 {
+		ext["x-searches"] = slices.Clone(row.Searches)
+	}
+}
+
 // rowExtensions are the operation's x- members a row's fields give it.
 func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	ext := map[string]any{"x-access": accessValue(row.Access)}
@@ -348,6 +355,7 @@ func rowExtensions(t *httpwire.Table, row *httpwire.Endpoint) map[string]any {
 	if len(row.Reasons) > 0 {
 		ext["x-reasons"] = reasonsValue(row)
 	}
+	addSearches(ext, row)
 	return ext
 }
 

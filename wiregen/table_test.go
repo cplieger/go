@@ -67,6 +67,9 @@ func tableRegistry(t testing.TB, d *httpwire.Table) *testRegistry {
 	r := newTestRegistry(wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")), refFiles(dir))
 	r.Table = d
 	r.OpenAPI = fixtureInfo()
+	if d != nil && slices.ContainsFunc(d.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.list" }) {
+		r.Enums = append(r.Enums, wiregen.StringEnum[table.NoteSort]())
+	}
 	return r
 }
 
