@@ -61,16 +61,17 @@ func (b *InBackup) Read(ctx context.Context, do func(ctx context.Context, tx *Tx
 	return inOrder(
 		func() error { return b.fetch(ctx, room, p) },
 		func() error { return with(ctx, p, scratch, func(c *conn) error { return b.catchUp(ctx, c) }) },
-		func() error {
-			return with(ctx, p, looking, func(c *conn) error {
-				tx := &Tx{c: c}
-				c.app.Store(true)
-				defer c.app.Store(false)
-				e := do(ctx, tx)
-				return cmp.Or(e, tx.end())
-			})
-		},
+		func() error { return with(ctx, p, looking, func(c *conn) error { return c.runOver(ctx, do) }) },
 	)
+}
+
+// runOver runs a function of the app over a file that is none of its own.
+func (c *conn) runOver(ctx context.Context, do func(ctx context.Context, tx *Tx) error) error {
+	tx := &Tx{c: c}
+	c.app.Store(true)
+	defer c.app.Store(false)
+	err := do(ctx, tx)
+	return cmp.Or(err, tx.end())
 }
 
 // fetch copies the backup, which can lie on a share that is gone.
