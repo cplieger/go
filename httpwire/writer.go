@@ -315,9 +315,6 @@ func (w *wireWriter) send() {
 		return
 	}
 	w.sent = true
-	if w.lifted > 0 {
-		_ = w.SetWriteDeadline(time.Now().Add(w.lifted))
-	}
 	if f := w.refusal; f != nil {
 		w.refusal = nil
 		f.hand()
@@ -351,6 +348,9 @@ func (w *wireWriter) send() {
 	}
 	dropTrailers(h)
 	takeMark(h)
+	if w.lifted > 0 {
+		_ = w.SetWriteDeadline(time.Now().Add(w.lifted))
+	}
 	w.w.WriteHeader(w.status)
 }
 

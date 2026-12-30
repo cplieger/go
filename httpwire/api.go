@@ -552,6 +552,9 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	}
 	if ep.Held {
 		aw.lift()
+		ctx, done := a.sockets.open(r.Context())
+		defer done()
+		r = r.WithContext(ctx)
 	}
 	if ep.Keyed {
 		d.result = b.result
