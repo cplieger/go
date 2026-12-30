@@ -26,16 +26,17 @@ import (
 type Config struct {
 	// Logger gets the lines; nil means slog.Default at the time of each.
 	Logger *slog.Logger
-	// Beside is what the app needs beside Go's memory, in bytes, such as for programs it
-	// starts in the same container.
+	// Beside is what programs need that the app starts in the same container, in bytes. Leave
+	// it at 0 when nobody can say.
 	Beside int64
 }
 
 // variable is Go's own setting, which stands above the container's limit.
 const variable = "GOMEMLIMIT"
 
-// Set gives Go nine tenths of the memory of the app's container, less c.Beside, as its soft
-// limit, and returns it in bytes. It returns 0 and changes nothing when the container has no
+// Set gives Go the memory of the app's container as its soft limit, less a tenth or 32 MiB for
+// what is not Go's, whichever is more, and less c.Beside. Go keeps a quarter at least. Set
+// returns the limit in bytes. It returns 0 and changes nothing when the container has no
 // limit, or when GOMEMLIMIT is set. Call it once, first thing in main.
 //
 // A soft limit never stops the app. When what it has in use comes close to the limit, Go
@@ -54,13 +55,13 @@ func Set(c Config) int64 {
 	return limit
 }
 
-// goal is Go's part of a container's memory, 0 for a container without a limit or one that
-// Beside fills.
+// notGos is what an app needs at least that Go does not count: its own program, and what
+// SQLite maps.
+const notGos = 32 << 20
+
+// goal is Go's part of a container's memory, 0 for a container without a limit.
 func goal(memory, beside int64) int64 {
-	if memory == 0 {
-		return 0
-	}
-	return max(memory-memory/10-beside, 0)
+	return max(memory-max(memory/10, notGos)-max(beside, 0), memory/4)
 }
 
 // noLimit is where version 1 of the control groups begins to mean none: the largest number

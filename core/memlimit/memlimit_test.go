@@ -47,11 +47,17 @@ func TestOfContainer(t *testing.T) {
 }
 
 func TestGoal(t *testing.T) {
-	for _, c := range []struct{ memory, beside, want int64 }{
-		{1000, 0, 900}, {1000, 100, 800}, {1000, 5000, 0}, {0, 0, 0}, {0, -5, 0},
+	for _, c := range []struct{ memory, beside, want int64 }{ // in MiB
+		{1000, 0, 900},
+		{1000, 100, 800},
+		{1000, -5, 900},
+		{256, 0, 224},
+		{256, 200, 64},
+		{40, 0, 10},
+		{0, 0, 0},
 	} {
-		if got := goal(c.memory, c.beside); got != c.want {
-			t.Errorf("goal(%d, %d) = %d, want %d", c.memory, c.beside, got, c.want)
+		if got := goal(c.memory<<20, c.beside<<20) >> 20; got != c.want {
+			t.Errorf("of %d MiB with %d beside Go gets %d, want %d", c.memory, c.beside, got, c.want)
 		}
 	}
 }
