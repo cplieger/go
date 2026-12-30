@@ -360,15 +360,19 @@ func (w *wireWriter) send() {
 	}
 	dropTrailers(h)
 	takeMark(h)
-	if w.outer != nil && (w.status == http.StatusUnauthorized || w.status == http.StatusForbidden && w.audits) {
-		// Judged here, so the outer row's writer takes it as it is.
-		w.outer.mark(h, markedRefusal{status: w.status, passed: true})
-		w.passed = h[refusalMark]
-	}
+	w.passOn(h)
 	if w.lifted > 0 {
 		_ = w.SetWriteDeadline(time.Now().Add(w.lifted))
 	}
 	w.w.WriteHeader(w.status)
+}
+
+// passOn marks a refusal that was judged here, so the outer row's writer takes it as it is.
+func (w *wireWriter) passOn(h http.Header) {
+	if w.outer != nil && (w.status == http.StatusUnauthorized || w.status == http.StatusForbidden && w.audits) {
+		w.outer.mark(h, markedRefusal{status: w.status, passed: true})
+		w.passed = h[refusalMark]
+	}
 }
 
 // onEnd has f run once the row's handler has returned, or the request ended
