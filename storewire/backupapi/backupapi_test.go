@@ -937,7 +937,11 @@ func TestTheSetupTakesABackup(t *testing.T) {
 		}
 	}
 	code := []string{"X-Setup", "made-up", "Account-Expect", ""}
-	if a.made(t); a.calls.Found(t.Context()) {
+	if !a.calls.Found(t.Context()) {
+		t.Error("a backup in a folder that nobody has chosen yet is not found")
+	}
+	fresh := newApp(t)
+	if fresh.made(t); fresh.calls.Found(t.Context()) {
 		t.Error("the first backup of a new app counts as one to begin with")
 	}
 	for name, got := range map[string]answer{

@@ -23,7 +23,7 @@ backups, err := backup.New(backup.Config{
 calls, err = backupapi.New(backupapi.Config{
 	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
 	Section: section, SettingsFile: "app",
-	Dir:     "/data/backups", Place: "/backups",      // people choose a folder below Place
+	Place:   "/backups",                              // people choose a folder below Place
 	Read:    readAccess, Make: makeAccess, Restore: adminAccess,
 	Who:     func(ctx context.Context) string { return account.Name(ctx) },
 	Restart: app.Restart,
@@ -141,11 +141,11 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
 6. If that `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
-An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It says yes too while the folder does not answer, and leaves out the backups of the app's own new store, whose first one is made at once.
+An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It looks into the folder for the backups and into each one that is mounted below `Place`, also when nobody has chosen it yet. It says yes too while the folder does not answer, and leaves out the backups of the app's own new store, whose first one is made at once.
 
 ## The folder
 
-A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, `others_can_change` and `others_can_read` beside the list say that somebody else than the app can do that with one of the backups, or that this cannot be told. Show them as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
+A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`, which is `backups` beside the live folder of the store when you leave it out. When the list has no folder of a person's own, let the page say in one line how to mount one: `-v /mnt/nas/backups:/backups/nas`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, `others_can_change` and `others_can_read` beside the list say that somebody else than the app can do that with one of the backups, or that this cannot be told. Show them as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
 
 The folder is not among the settings, because the store remembers it itself, beside `Dir`. So your app still knows its share after it has lost its data. A folder that the app cannot write into is refused with `backup_folder_closed`, and the backups go on where they were.
 

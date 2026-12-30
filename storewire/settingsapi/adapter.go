@@ -77,6 +77,9 @@ type Table struct {
 	// Take puts the rows of a file into the table.
 	Take settings.TakeRows
 	Name string
+	// IsSet says for [Set.Needs] whether the table has what the app needs, where that is
+	// not simply a row. It is optional, and reads only.
+	IsSet func(ctx context.Context, tx *sqlitestore.Tx) (bool, error)
 	// ReadRight and SaveRight are the rights that the app's own calls for the
 	// table ask for, empty for the set's.
 	ReadRight, SaveRight string
@@ -160,12 +163,19 @@ func (s *Set) needs() error {
 			errs = append(errs, errors.New("one group of Needs is empty"))
 		}
 		for _, n := range group {
-			if s.section(n) == nil && !slices.ContainsFunc(s.Tables, func(t Table) bool { return t.Name == n }) {
+			if s.section(n) == nil && s.table(n) == nil {
 				errs = append(errs, fmt.Errorf("there is no section and no table %q, which Needs names", n))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Set) table(name string) *Table {
+	if i := slices.IndexFunc(s.Tables, func(t Table) bool { return t.Name == name }); i >= 0 {
+		return &s.Tables[i]
+	}
+	return nil
 }
 
 // asks is a with right in place of its own, where right is not empty.

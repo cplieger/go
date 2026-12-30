@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -49,9 +50,9 @@ type Config struct {
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
 	Counts map[string]Table
-	// Dir is the app's own folder for backups, as in the [backup.Config], and Place the
-	// one below which a person chooses another, "/backups". Without Place there is only
-	// Dir.
+	// Dir is the app's own folder for backups, as in the [backup.Config]. Leave it out for
+	// "backups" beside the live folder of the store. Place is the one below which a person
+	// chooses another, "/backups". Without Place there is only Dir.
 	Dir, Place   string
 	SettingsFile string
 	// Changes is the name of the list that a page shows, for the live lists. It is
@@ -124,6 +125,9 @@ func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
 	if err := c.check(); err != nil {
 		return nil, err
 	}
+	if c.Dir == "" {
+		c.Dir = filepath.Join(filepath.Dir(c.Store.Dir), "backups")
+	}
 	for word, t := range c.Counts {
 		if !slices.ContainsFunc(c.Store.Files, func(f sqlitestore.File) bool { return f.Name == t.File }) || t.Table == "" {
 			return nil, fmt.Errorf("backupapi: Counts of %q names no file of the store or no table", word)
@@ -134,8 +138,8 @@ func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
 
 func (c *Config) check() error {
 	switch r := c.Restore; {
-	case c.Backups == nil || c.Open == nil || c.Section == nil || c.SettingsFile == "" || c.Dir == "" || c.Who == nil || c.Restart == nil:
-		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Dir, Who and Restart")
+	case c.Backups == nil || c.Open == nil || c.Section == nil || c.SettingsFile == "" || c.Who == nil || c.Restart == nil:
+		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Who and Restart")
 	case r.Class != httpwire.Session || !r.PersonOnly || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
 		return errors.New("backupapi: Restore replaces all data, so it is a Session with PersonOnly, RecentFullSignIn and a Scope")
 	case c.Setup.Class != 0 && (c.Setup.Class != httpwire.Key || slices.ContainsFunc(c.Setup.Schemes, func(s string) bool {
@@ -166,12 +170,33 @@ func (c *Calls) Changed() {
 	}
 }
 
-// Found reports whether there is a backup of another store to begin with, or the folder
-// does not answer. An app that asks for no code at home while it is empty asks for one
-// then. The backups of the store that is open do not count: a new app makes one at once.
+// Found reports whether there is a backup of another store to begin with: in the folder
+// for the backups, or in one that is mounted at the place and not chosen yet. A folder
+// that does not answer counts as one. An app that asks for no code at home while it is
+// empty asks for one then. The backups of the store that is open do not count, since a
+// new app makes one at once.
 func (c *Calls) Found(ctx context.Context) bool {
-	all, _, err := c.parts(ctx)
-	return err != nil || slices.ContainsFunc(all, func(p *part) bool { return slices.Contains(p.Asks, otherStore) })
+	ours := c.identities()
+	other := func(f backup.Folder) bool {
+		return slices.ContainsFunc(f.Backups, func(b backup.Backup) bool { return b.File != "" && b.Store != ours[b.File] })
+	}
+	if f, err := c.list(ctx); err != nil || other(f) {
+		return true
+	}
+	if c.c.Place == "" {
+		return false
+	}
+	names, err := c.places()
+	for _, n := range names {
+		// One that the app may not read holds nothing for it.
+		f, e := soon(&c.hung, readTime, func() (backup.Folder, error) {
+			return c.c.Backups.From(filepath.Join(c.c.Place, n)).List(ctx)
+		})
+		if errors.Is(e, errSlow) || e == nil && other(f) {
+			return true
+		}
+	}
+	return errors.Is(err, errSlow)
 }
 
 // Adapter answers the calls, for the Adapters of a table.

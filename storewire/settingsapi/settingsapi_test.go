@@ -559,6 +559,13 @@ func TestWhatTheAppLacks(t *testing.T) {
 	lacks("one of two is enough", `[["hosts"],["mail"]]`)
 	save("mail", `{"value":{"headers":{},"host":"one.example.org","user":"","port":25}}`)
 	lacks("the save has put a host into the table", `[]`)
+	all := newApp(t, func(s *settingsapi.Set) {
+		s.Needs = [][]string{{"hosts"}}
+		s.Tables[0].IsSet = func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil }
+	})
+	if got := all.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[]}`) {
+		t.Errorf("a table that says itself that it is set: %s", got.body)
+	}
 
 	for name, needs := range map[string][][]string{"a name of nothing": {{"scan", "sonar"}}, "an empty group": {{}}} {
 		var set settingsapi.Set

@@ -126,7 +126,7 @@ Some apps can do nothing until somebody has told them something, such as the add
 Needs: [][]string{{"sonarr", "radarr"}, {"languages"}},
 ```
 
-One of each group is enough. The names are sections and tables of the set. `settings.sections` answers in `missing` the groups that nobody has set yet, and `[]` once the app can work. A section is set when somebody has saved it, all of it is still valid and no secret has to be typed again. A table is set with its first row. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
+One of each group is enough. The names are sections and tables of the set. `settings.sections` answers in `missing` the groups that nobody has set yet, and `[]` once the app can work. A section is set when somebody has saved it, all of it is still valid and no secret has to be typed again. A table is set with its first row, or when its `IsSet` says so, such as for a tick "all repositories" that needs no row. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
 
 ## A file of settings
 
