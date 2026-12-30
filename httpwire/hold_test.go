@@ -146,7 +146,8 @@ func TestHoldReturnsAValue(t *testing.T) {
 
 // A hold's code the row may not answer from it is replaced: by
 // internal_not_run, which says that nothing ran, only where the catalog says
-// the code leaves everything as it was, else by internal_error.
+// the code leaves everything as it was, else by internal_error, also for a
+// code the catalog does not hold and for internal_error itself.
 func TestHoldRefusalMembership(t *testing.T) {
 	for name, c := range map[string]struct {
 		req    func() *http.Request
@@ -159,6 +160,8 @@ func TestHoldRefusalMembership(t *testing.T) {
 		"an app's 503 its guard lists, at the hold's wait":     {waitRequest, "app_busy", "app_busy", http.StatusServiceUnavailable, "3"},
 		"a PreLookup code without NoEffect":                    {waitRequest, "app_counting", "internal_error", http.StatusInternalServerError, ""},
 		"httpserver's code in the union":                       {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "cross_origin_refused", "cross_origin_refused", http.StatusForbidden, "3"},
+		"a code no catalog holds":                              {waitRequest, "app_bsuy", "internal_error", http.StatusInternalServerError, ""},
+		"internal_error itself":                                {waitRequest, "internal_error", "internal_error", http.StatusInternalServerError, ""},
 		"a code outside the union":                             {waitRequest, "rate_limited", "internal_not_run", http.StatusInternalServerError, ""},
 		"the row's code with neither flag":                     {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_running", "internal_error", http.StatusInternalServerError, ""},
 		"a NoEffect code without PreLookup":                    {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "invalid_body", "internal_not_run", http.StatusInternalServerError, ""},
@@ -189,8 +192,8 @@ func TestHoldRefusalMembership(t *testing.T) {
 			if f.runs != 0 || f.releases != 0 {
 				t.Errorf("%d handler entries and %d releases, want none", f.runs, f.releases)
 			}
-			if logged := f.log.has("ERROR", "hold"); logged != (c.want != c.code) {
-				t.Errorf("logged the hold's refusal %v, want %v: %q", logged, c.want != c.code, f.log.all())
+			if logged := f.log.has("ERROR", "hold"); logged != (c.want != c.code || c.code == "internal_error") {
+				t.Errorf("logged the hold's refusal %v, want %v: %q", logged, c.want != c.code || c.code == "internal_error", f.log.all())
 			}
 		})
 	}

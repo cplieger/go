@@ -8,7 +8,7 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 2. A `Raw`, `Stream` or `Redirect` handler that writes the status 401 itself, such as for a wrong password, now answers `internal_error`, logged. Answer a 403 code of your own through `Catalog.WriteError`. The rows of an adapter that admits its callers itself keep their 401.
 3. A `RefusalAuditor` also gets each 403 that such a handler writes as a bare status. Its `Error` has no code, so record the row and the principal.
 4. A 429 that such a handler writes with no `Retry-After` goes out as before, and is logged at ERROR. Set the header, or answer through the catalog, which always says a wait.
-5. A `WithHold` that refuses with a code the row may not answer from it answers `internal_error` where the catalog holds that code without `NoEffect`. Until now it answered `internal_not_run`, which says that nothing ran. The line in the log no longer names the answer.
+5. A `WithHold` that refuses with a code the row may not answer from it answers `internal_error` unless the catalog holds that code with `NoEffect`. Until now it answered `internal_not_run`, which says that nothing ran. The line in the log no longer names the answer.
 6. `New` asks a guard's `Codes` once for each `Access`. A guard whose list can change is held to the list it gave then.
 
 ## A page learns by its version that a list changed

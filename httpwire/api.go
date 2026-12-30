@@ -731,7 +731,7 @@ func (a *API) followed(r *http.Request) bool {
 
 // hold runs next under the app's hold, writing the hold's refusal, or a
 // failure in its place when the row may not answer it from the hold, which
-// says that nothing ran unless the refused code may have acted (failBefore).
+// says that nothing ran only where the catalog holds the code with NoEffect.
 // The refusal resolves before its code is judged, so an issued one is judged
 // by its issued code.
 func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
@@ -743,6 +743,11 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 			if !a.holdMayAnswer(ep, refused) {
 				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(refused)...)...)
 				e = &Error{Code: CodeInternalError}
+				if !a.noEffect(refused) {
+					// What the hold did is unknown, also for a code no catalog
+					// holds, which failBefore reads as nothing ran.
+					refused = CodeOutcomeUnknown
+				}
 			}
 			a.table.Catalog.writeError(w, r, e, refused)
 			return
