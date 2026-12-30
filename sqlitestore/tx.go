@@ -108,6 +108,7 @@ type cursor struct {
 	cancel  context.CancelFunc
 	rows    *sql.Rows // nil for a Row
 	atEnd   bool
+	of      *prepared // nil when it runs from its text
 	closing sync.Once
 }
 
@@ -133,6 +134,9 @@ func (c *cursor) NextRow() error {
 func (c *cursor) Close() (err error) {
 	c.closing.Do(func() {
 		err = c.driverRows.Close()
+		if c.of != nil {
+			c.of.inUse = false
+		}
 		if err == nil && !c.atEnd {
 			err = c.ctx.Err() // read in part, and the caller may not know
 		}
@@ -147,7 +151,7 @@ func (c *cursor) Close() (err error) {
 }
 
 // QueryContext ties the rows to the transaction they are read in.
-func (d driverConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+func (d *driverConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c, ok := ctx.Value(cursorKey{}).(*cursor)
 	if !ok {
 		return d.rawConn.QueryContext(ctx, query, args)
@@ -155,7 +159,15 @@ func (d driverConn) QueryContext(ctx context.Context, query string, args []drive
 	if err := c.t.stands(); err != nil {
 		return nil, err
 	}
-	rows, err := d.rawConn.QueryContext(ctx, query, args)
+	var rows driver.Rows
+	var err error
+	if s := d.statement(ctx, query); s != nil {
+		if rows, err = s.QueryContext(ctx, args); err == nil {
+			s.inUse, c.of = true, s
+		}
+	} else {
+		rows, err = d.rawConn.QueryContext(ctx, query, args)
+	}
 	if err != nil {
 		return nil, err
 	}
