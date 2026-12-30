@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -111,7 +112,7 @@ func (o connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err := o.prepare(ctx, raw); err != nil {
 		return nil, errors.Join(err, d.Close())
 	}
-	return driverConn{raw}, nil
+	return &driverConn{rawConn: raw, c: o.c, prepared: map[string]*prepared{}}, nil
 }
 
 var errDriver = errors.New("sqlitestore: this version of the driver lacks what the store needs")
@@ -119,6 +120,7 @@ var errDriver = errors.New("sqlitestore: this version of the driver lacks what t
 // rawConn is what the store needs of the driver.
 type rawConn interface {
 	driver.Conn
+	driver.ConnPrepareContext
 	driver.ExecerContext
 	driver.QueryerContext
 	driver.SessionResetter
@@ -127,7 +129,77 @@ type rawConn interface {
 	sqlite.AuthorizerRegisterer
 }
 
-type driverConn struct{ rawConn }
+// driverConn keeps the statements of the app prepared, by their text: SQLite takes
+// longer to read a small one than to run it.
+type driverConn struct {
+	rawConn
+	c        *conn
+	prepared map[string]*prepared
+}
+
+type prepared struct {
+	rawStmt
+	inUse bool // its rows are still being read
+}
+
+type rawStmt interface {
+	driver.Stmt
+	driver.StmtExecContext
+	driver.StmtQueryContext
+}
+
+// mostPrepared is for an app that writes values into the text of its SQL.
+const mostPrepared = 100
+
+// statement returns the prepared form of a query, or nil for one that has to run from
+// its text. The store's own do: whoever may run a statement is asked when it is prepared.
+// One that cannot be prepared says so when it runs.
+func (d *driverConn) statement(ctx context.Context, query string) *prepared {
+	if !d.c.app.Load() {
+		return nil
+	}
+	if s := d.prepared[query]; s != nil {
+		if s.inUse {
+			return nil
+		}
+		return s
+	}
+	if len(d.prepared) >= mostPrepared {
+		maps.DeleteFunc(d.prepared, func(_ string, s *prepared) bool { return !s.inUse && s.Close() == nil })
+	}
+	if len(d.prepared) >= mostPrepared {
+		return nil
+	}
+	st, err := d.PrepareContext(ctx, query)
+	if err != nil {
+		return nil
+	}
+	raw, is := st.(rawStmt)
+	if !is {
+		_ = st.Close()
+		return nil
+	}
+	s := &prepared{rawStmt: raw}
+	d.prepared[query] = s
+	return s
+}
+
+// ExecContext runs a statement that returns no rows.
+func (d *driverConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if s := d.statement(ctx, query); s != nil {
+		return s.ExecContext(ctx, args)
+	}
+	return d.rawConn.ExecContext(ctx, query, args)
+}
+
+// Close closes the statements before the connection.
+func (d *driverConn) Close() error {
+	var errs []error
+	for _, s := range d.prepared {
+		errs = append(errs, s.Close())
+	}
+	return errors.Join(append(errs, d.rawConn.Close())...)
+}
 
 // driverRows is everything the driver's rows can do for database/sql.
 type driverRows interface {
