@@ -102,6 +102,35 @@ While a list keeps changing, the page waits longer from one read to the next, fr
 
 Where a proxy holds a stream back, or a browser has no shared worker, the page asks `lists.now` every 3 seconds instead.
 
+## In a script
+
+A script can wait for a change in the same way, with an API key where `Lists` and the read take one. It hears that the list has changed, never which entry, so it asks:
+
+```sh
+#!/bin/sh
+# Runs ./deploy once pull request 45 is merged.
+key="Authorization: Bearer $APP_KEY"
+while sleep 1; do
+  curl -sN --speed-limit 1 --speed-time 40 -H "$key" "$APP_URL/api/lists/live?kind=pulls" |
+    grep --line-buffered '^data:' |
+    while read -r versions; do
+      [ "$versions" = "$last" ] && continue
+      last=$versions
+      curl -s -H "$key" "$APP_URL/api/pulls/45" | grep -q '"state":"merged"' || continue
+      ./deploy
+      exit 3
+    done
+  [ $? = 3 ] && exit
+done
+```
+
+- The line says every 15 seconds at which version the list is, also when nothing has changed. So the script asks only when the version is another one.
+- After a lost connection the line opens again and says the version at once. The script asks then, so it misses nothing that happened in between.
+- `--speed-time` ends a line that has gone silent.
+- `./deploy` runs at once. The script itself ends with the line's next word, up to half a minute later.
+
+A script that follows every entry reads the whole list each time, and remembers which entries it has seen.
+
 ## When the server stops
 
 Call `API.Shutdown` beside the server's own `Shutdown`. It ends the open lines, which that would wait for.
