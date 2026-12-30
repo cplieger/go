@@ -96,6 +96,9 @@ func (c *Calls) move(ctx context.Context, call httpwire.Call[httpwire.None, http
 		}
 		dir = filepath.Join(c.c.Place, string(name))
 	}
+	if err := c.before(ctx, Act{Does: DeedMove, Folder: call.Body.Folder}); err != nil {
+		return none, err
+	}
 	_, err := soon(hung, readTime, func() (none httpwire.None, err error) {
 		// The page can go: a folder that is half told would be a stranger's.
 		return none, c.c.Backups.MoveTo(context.WithoutCancel(ctx), dir)

@@ -33,6 +33,14 @@ func (Number) Range() (lo, hi int64) { return 0, 1<<53 - 1 }
 // Bytes bounds a name.
 func (Name) Bytes() (lo, hi int) { return 1, 255 }
 
+// Wish is a name that a page makes up for what it asks, before it sends it. The app
+// starts again right after its answer, so a page often never hears that: by its name
+// it finds what became of it in the state, and what it sends again runs once.
+type Wish string
+
+// Bytes bounds a wish: a random name, and no number that two pages count up.
+func (Wish) Bytes() (lo, hi int) { return 16, 64 }
+
 // Bytes bounds a name.
 func (FolderName) Bytes() (lo, hi int) { return 0, 255 }
 
@@ -83,6 +91,9 @@ type Runs struct {
 	// SameDisk says that they lie on the disk of the data, so one broken disk takes
 	// both.
 	SameDisk bool `json:"same_disk"`
+	// OthersCanChange says that somebody else than the app can change one of them, or
+	// that this cannot be told. It stops nothing: who may do that is the owner's choice.
+	OthersCanChange bool `json:"others_can_change"`
 }
 
 // Run is one backup of the app: the files that were made together.
@@ -120,8 +131,7 @@ type File struct {
 	Bytes Number `json:"bytes"`
 }
 
-// Agreement is something a person has agreed to: others_can_change, that somebody
-// else than the app could have changed the backup; other_store, that it is of
+// Agreement is something a person has agreed to: other_store, that the backup is of
 // another server with the same folder, or of a store that is gone; or
 // today_unreadable:<file>, that what only the file of today has is lost.
 type Agreement string
@@ -130,7 +140,6 @@ type Agreement string
 func (Agreement) Bytes() (lo, hi int) { return 1, 300 }
 
 const (
-	othersCanChange = Agreement("others_can_change")
 	otherStore      = Agreement("other_store")
 	todayUnreadable = "today_unreadable:"
 )
@@ -182,6 +191,8 @@ type Change struct {
 	Refused Outcome `json:"refused,omitempty"`
 	// File is the file that a refusal is about, where it is about one.
 	File string `json:"file,omitempty"`
+	// Wish is the name that came with it, if one did.
+	Wish Wish `json:"wish,omitempty"`
 }
 
 // Attempt is a backup that somebody has asked for. The app knows the last twenty
@@ -211,6 +222,7 @@ type Restore struct {
 	Files FileNames `json:"files,omitempty"`
 	// Agreed is what the person has agreed to.
 	Agreed []Agreement `json:"agreed,omitempty"`
+	Wish   Wish        `json:"wish,omitempty"`
 }
 
 // FileNames are files of the app, at least one.
@@ -223,6 +235,12 @@ func (FileNames) Count() (lo, hi int) { return 1, 100 }
 type Back struct {
 	State  Name        `json:"state"`
 	Agreed []Agreement `json:"agreed,omitempty"`
+	Wish   Wish        `json:"wish,omitempty"`
+}
+
+// Withdraw names what is taken back, by the time that the call answered.
+type Withdraw struct {
+	Asked time.Time `json:"asked"`
 }
 
 // Asked is the answer to a wish. The app starts again now, and the change with
