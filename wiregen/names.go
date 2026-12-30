@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/types"
 	"maps"
 	"regexp"
 	"slices"
@@ -370,4 +371,16 @@ func spellingRefusal(name string) string {
 		return why
 	}
 	return why + "; write " + right
+}
+
+// foreignNames reports whether t itself says, by a method
+// ForeignNames() string, that another standard gives its fields their names.
+// One that an embedded type brings speaks of that type's fields alone.
+func foreignNames(t types.Type) bool {
+	sel := types.NewMethodSet(t).Lookup(nil, "ForeignNames")
+	if sel == nil || len(sel.Index()) > 1 {
+		return false
+	}
+	sig, ok := sel.Type().(*types.Signature)
+	return ok && sig.Params().Len() == 0 && sig.Results().Len() == 1 && types.Identical(sig.Results().At(0).Type(), types.Typ[types.String])
 }

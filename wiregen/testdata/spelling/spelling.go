@@ -77,4 +77,25 @@ type Names struct {
 	Letter     string `json:"x"`
 	Digits     string `json:"sha256_2b_64"`
 	Hidden     string `json:"-"`
+	SignIn     SignIn `json:"sign_in"`
+}
+
+// Passkey has the names that a browser gives it, and says so.
+type Passkey struct {
+	RawID    string          `json:"rawId"`
+	Response PasskeyResponse `json:"response"`
+}
+
+// ForeignNames names the standard.
+func (Passkey) ForeignNames() string { return "WebAuthn Level 3, section 5.1.8" }
+
+// PasskeyResponse has such names too, and does not say so.
+type PasskeyResponse struct {
+	ClientData string `json:"clientDataJSON"`
+}
+
+// SignIn embeds a type with the names of a standard beside a name of its own.
+type SignIn struct {
+	Passkey
+	KeepMe bool `json:"keepMe"`
 }

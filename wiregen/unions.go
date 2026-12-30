@@ -557,7 +557,7 @@ func (e *astEngine) planCaseMember(ct reflect.Type, m jsonshape.Member) (plan *f
 		return nil, fmt.Sprintf("%v is not the package-level type of its name, which wiregen reads; declare the case struct at package scope", ct)
 	}
 	e.drawing = true
-	planned := e.resolveMember(st, m, pkg, e.pkgs)
+	planned := e.resolveMember(nil, st, m, pkg, e.pkgs) // the union has the names, and answers for them
 	e.drawing = false
 	switch {
 	case len(planned.Refusals) > 0:

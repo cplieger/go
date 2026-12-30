@@ -45,6 +45,8 @@ func TestATablesNamesAreSnakeCase(t *testing.T) {
 		{"Names.DigitFirst", "2fa", ""},
 		{"Names.Accent", "größe", ""},
 		{"Names.Untagged", "Untagged", "untagged"},
+		{"PasskeyResponse.ClientData", "clientDataJSON", "client_data_json"},
+		{"SignIn.KeepMe", "keepMe", "keep_me"},
 	} {
 		why := pkg + c.field + `: has the wire name "` + c.name + `", which is not snake_case`
 		if c.right != "" {

@@ -12,6 +12,8 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 The keys of a map and the names of headers stay as they are. A registry with no `Table` is not checked.
 
+A type whose names another standard gives, such as what a browser answers for a passkey, says so with a method and keeps them: `func (Passkey) ForeignNames() string { return "WebAuthn Level 3, section 5.1.8" }`. It speaks of the fields of that type alone, so each type inside it has its own.
+
 ## The reference begins with an index of the calls
 
 You have to do nothing but generate again. In the contents list of `api-reference.md` and `api-reference.html`, the line of each call now ends with its `Summary`, so a reader finds a call without reading the page.

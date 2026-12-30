@@ -1053,15 +1053,15 @@ func (e *astEngine) resolveStructFields(t types.Type, st *types.Struct, pkg *pac
 	members, _ := jsonshape.Select(e.typeKey(t), e.jsonFields)
 	fields := make([]fieldInfo, 0, len(members))
 	for _, m := range members {
-		fields = append(fields, e.resolveMember(st, m, pkg, allPkgs))
+		fields = append(fields, e.resolveMember(t, st, m, pkg, allPkgs))
 	}
 	return fields
 }
 
-// resolveMember plans member m of struct st: the field at the end of m's
-// path, then each embedded field on the path that promotes it, innermost
+// resolveMember plans member m of t, whose struct is st: the field at the end
+// of m's path, then each embedded field on the path that promotes it, innermost
 // first.
-func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
+func (e *astEngine) resolveMember(t types.Type, st *types.Struct, m jsonshape.Member, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
 	type embed struct {
 		f   *types.Var
 		tag string
@@ -1076,12 +1076,16 @@ func (e *astEngine) resolveMember(st *types.Struct, m jsonshape.Member, pkg *pac
 		embeds = append(embeds, embed{f, st.Tag(i)})
 		// jsonshape.Select flattens a field only when it names a struct, as
 		// itself or through an unnamed pointer.
+		t = target
 		st, _ = target.Underlying().(*types.Struct)
 	}
 	leaf := m.Path[len(m.Path)-1]
 	f := st.Field(leaf)
 	fi := e.resolveNamedField(f, m, st.Tag(leaf), pkg, allPkgs)
 	fi.ViaEmbedPtr = m.ViaPointer
+	if why := spellingRefusal(m.Name); why != "" && e.gen.Table != nil && !foreignNames(t) {
+		fi.Refusals = append(fi.Refusals, why)
+	}
 	for _, em := range slices.Backward(embeds) {
 		_, viaPtr := types.Unalias(em.f.Type()).(*types.Pointer)
 		_, tagged := reflect.StructTag(em.tag).Lookup("wiregen")
@@ -1215,11 +1219,6 @@ func (e *astEngine) resolveNamedField(f *types.Var, m jsonshape.Member, tag stri
 	}
 	if m.StringOption && !quoted {
 		fi.Refusals = append(fi.Refusals, "the ,string option applies only to a boolean, number or string with no marshaler, under at most one pointer; encoding/json ignores it here")
-	}
-	if e.gen.Table != nil {
-		if why := spellingRefusal(m.Name); why != "" {
-			fi.Refusals = append(fi.Refusals, why)
-		}
 	}
 	if !m.Tagged && e.gen.o.requireJSONTags {
 		fi.Refusals = append(fi.Refusals, "no json tag names it")
