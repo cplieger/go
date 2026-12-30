@@ -2,6 +2,12 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A test can prove that a refusal does nothing and that no row is forgotten
+
+Nothing changes for a test that does not use it. New in `httpwiretest` are the field `Refused` of a `Case`, `WithSecrets` and `WithEveryRow` for `Contract`, `AccessEnded`, `AccessDocument`, and the credential kind `SessionInvalid` ([Testing an API](testing.md)).
+
+If you own a guard and ship an `Expect` for it, add `SessionInvalid`: name the code your guard refuses an ended session with. An app that gives `AccessMatrix` such a session fails until you do.
+
 ## A page learns by its version that a list changed
 
 [Live lists](live-lists.md) take the place of the change feed of `@cplieger/sse`.

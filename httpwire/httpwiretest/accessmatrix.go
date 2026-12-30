@@ -23,12 +23,13 @@ type CredentialKind uint8
 
 // The credential kinds.
 const (
-	None          CredentialKind = iota + 1 // no credential
-	Session                                 // a session past its recent-authentication window
-	SessionRecent                           // a session that signed in in full recently
-	Key                                     // a valid API key
-	KeyInvalid                              // a revoked or expired key
-	SessionStepUp                           // a session that stepped up recently by a code only
+	None           CredentialKind = iota + 1 // no credential
+	Session                                  // a session past its recent-authentication window
+	SessionRecent                            // a session that signed in in full recently
+	Key                                      // a valid API key
+	KeyInvalid                               // a revoked or expired key
+	SessionStepUp                            // a session that stepped up recently by a code only
+	SessionInvalid                           // a revoked or expired session
 )
 
 // Credential is one principal AccessMatrix serves every row as.
@@ -45,9 +46,9 @@ type Credential struct {
 // Expect answers the code guard refuses c with on row, or "" where the
 // guard admits c. It gets the derived row, its Access and PersonActions
 // among them. The guard's owner writes it from the
-// guard's own policy, so the matrix holds no copy of it. It refuses None
-// and KeyInvalid on every row that is not Public: the matrix has no
-// principal to hold such an admission to.
+// guard's own policy, so the matrix holds no copy of it. It refuses None,
+// KeyInvalid and SessionInvalid on every row that is not Public: the matrix
+// has no principal to hold such an admission to.
 type Expect func(row *httpwire.Endpoint, c Credential) errcode.Code
 
 // AccessMatrix builds an API of table with guard, which must be a
@@ -73,7 +74,7 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 		return
 	}
 	for _, c := range creds {
-		if c.Apply == nil || c.Kind < None || c.Kind > SessionStepUp {
+		if c.Apply == nil || c.Kind < None || c.Kind > SessionInvalid {
 			t.Fatalf("httpwiretest: AccessMatrix: credential %q has no Apply or no Kind", c.Name)
 			return
 		}
@@ -240,6 +241,11 @@ func isShapeGuard(g httpwire.Guard) bool {
 	return ok
 }
 
+// signedIn reports whether a credential of kind k is one a guard may admit.
+func signedIn(k CredentialKind) bool {
+	return k != None && k != KeyInvalid && k != SessionInvalid
+}
+
 var wildcard = regexp.MustCompile(`\{[^}]*\}`)
 
 func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
@@ -255,7 +261,7 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	row.Access.Schemes = slices.Clone(ep.Access.Schemes)
 	row.PersonActions = slices.Clone(ep.PersonActions)
 	want := m.want(&row, c)
-	if want == "" && ep.Access.Class != httpwire.Public && (c.Kind == None || c.Kind == KeyInvalid) {
+	if want == "" && ep.Access.Class != httpwire.Public && !signedIn(c.Kind) {
 		m.t.Errorf("%s: Expect admits it on a row that is not Public; the matrix has no principal for it", at)
 		return
 	}
@@ -349,7 +355,7 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 // sameShape reports whether s holds c's principal on ep: any shape on a
 // Public row, whose anonymous kind the binder and the kind check already
 // hold, else a session or a key holding exactly c's scopes. cell sends a
-// None or KeyInvalid credential here only on a Public row.
+// credential that signs nobody in here only on a Public row.
 func sameShape(s httpwire.Shape, ep *httpwire.Endpoint, c Credential) bool {
 	if ep.Access.Class == httpwire.Public {
 		return true

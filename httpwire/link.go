@@ -26,7 +26,7 @@ func endUnserved(v any) {
 func init() {
 	wirelink.Inspect = func(v any) wirelink.Built {
 		a, _ := v.(*API)
-		return wirelink.Built{Guard: a.o.guard, Version: a.version.String()}
+		return wirelink.Built{Guard: a.o.guard, Version: a.version.String(), Schema: a.o.schema}
 	}
 	wirelink.OwnerProblems = func(v any) []error {
 		o, _ := v.(*Owner)
@@ -81,6 +81,10 @@ func init() {
 	wirelink.Admitted = func(v any) (any, bool) {
 		adm, _ := v.(Admission)
 		return adm.p, adm.refusal == nil
+	}
+	wirelink.SchemeOf = func(v any) string {
+		adm, _ := v.(Admission)
+		return adm.scheme
 	}
 	wirelink.End = endUnserved
 	wirelink.Script = func(v any, h http.Handler, rows ...string) {

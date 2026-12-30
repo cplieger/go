@@ -596,14 +596,20 @@ func (c *checker) sameAdmission(ep *httpwire.Endpoint, ra, rb *http.Request) boo
 // admitted runs g's admission of a bodiless copy of r on ep, answering the
 // principal it admits or refuses, and ok false for a refusal.
 func admitted(g httpwire.Guard, ep *httpwire.Endpoint, r *http.Request) (httpwire.Principal, bool) {
+	p, _, ok := decided(g, ep, r)
+	return p, ok
+}
+
+// decided is admitted with the scheme g admits the principal by.
+func decided(g httpwire.Guard, ep *httpwire.Endpoint, r *http.Request) (p httpwire.Principal, scheme string, ok bool) {
 	c := r.Clone(r.Context())
 	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
 	row, holds := wirelink.Heard(ep)
 	adm := g.Admit(c, row, ep.Access, holds)
 	defer wirelink.End(adm)
 	v, ok := wirelink.Admitted(adm)
-	p, _ := v.(httpwire.Principal)
-	return p, ok
+	p, _ = v.(httpwire.Principal)
+	return p, wirelink.SchemeOf(adm), ok
 }
 
 // sameBody compares two bodies as JSON values, a List answer's sealed
