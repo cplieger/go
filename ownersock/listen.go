@@ -79,7 +79,7 @@ var (
 	clientDial    = (&net.Dialer{}).DialUnix
 	chmod         = (*os.Root).Chmod
 	// leaseWait bounds the wait for the socket's lease, which a start holds
-	// only across its reach check, the probe (probeTimeout at most) and the bind.
+	// only across the probe (probeTimeout at most) and the bind.
 	leaseWait = 10 * time.Second
 )
 
