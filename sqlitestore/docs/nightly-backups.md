@@ -9,10 +9,11 @@ backups, err := backup.New(backup.Config{
     Store: config, // the one you open the store with
     Open:  func() *sqlitestore.Set { return app.store() },
     App:   "notes",
-    Dir:   "/data/backups",
     Keep:  map[string]backup.Keep{"archive": {Nightly: 2, ByHand: 2, ByKey: backup.None}},
 })
 ```
+
+The backups go into the folder `backups` beside the one of the store, until a person chooses another. If yours lies elsewhere, name it in `Dir`.
 
 A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
 
@@ -20,7 +21,7 @@ How many stay is a setting for your users too. Call `SetKeep` at your start and 
 
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
-Then start it beside your app. It ends with the context:
+Then start it beside your app. It ends with the context. If a share no longer answers, that takes a few seconds:
 
 ```go
 go backups.Nights(ctx, func() int { return 2 }) // the hour, from your settings

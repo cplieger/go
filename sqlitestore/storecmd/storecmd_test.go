@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"
@@ -275,6 +278,12 @@ func TestExplain(t *testing.T) {
 	forgotten := fmt.Errorf("%w: /data/live is a part of the container", sqlitestore.ErrNotMounted)
 	if got := storecmd.Explain("notes", forgotten); !strings.Contains(got, "what notes saves would be gone") || !strings.Contains(got, "/data/live") {
 		t.Errorf("Explain(%v) = %q", forgotten, got)
+	}
+	// The app is no command that somebody could run as another user.
+	for _, err := range []error{filesafe.ErrNotOwned, fs.ErrPermission} {
+		if got := storecmd.Explain("notes", err); strings.Contains(got, "command") || !strings.Contains(got, strconv.Itoa(os.Getuid())) {
+			t.Errorf("Explain(%v) = %q", err, got)
+		}
 	}
 	other := errors.New("of somebody else")
 	if got := storecmd.Explain("notes", other); got != other.Error() {

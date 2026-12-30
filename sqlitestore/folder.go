@@ -177,10 +177,13 @@ func publish(from, to string) error {
 		if errors.Is(e, fs.ErrExist) {
 			return ErrExists
 		}
-		if e == nil {
-			e = errors.Join(f.Close(), os.Rename(from, to))
+		if e != nil {
+			return plain(e)
 		}
-		return plain(e)
+		if e = errors.Join(f.Close(), os.Rename(from, to)); e != nil {
+			e = errors.Join(plain(e), remove(to))
+		}
+		return e
 	}
 	return plain(err)
 }
