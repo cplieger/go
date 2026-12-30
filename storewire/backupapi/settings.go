@@ -201,7 +201,10 @@ func (c *Calls) Apply(ctx context.Context) error {
 		keep[f.Name] = backup.Keep{Nightly: number(now.Nightly), ByHand: number(now.ByHand), ByKey: number(now.ByKey)}
 	}
 	c.hour.Store(int64(now.Hour))
-	return c.c.Backups.SetKeep(keep)
+	if err = c.c.Backups.SetKeep(keep); err == nil {
+		c.Changed() // the state names the time zone, which can be another one now
+	}
+	return err
 }
 
 // Night is the hour of the nightly backup and the time zone it is in, for

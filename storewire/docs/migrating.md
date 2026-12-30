@@ -4,7 +4,7 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 ## A table says what its rows look like in a settings file
 
-`settingsapi.Table` has the new field `Give`. Without it a table goes out as before, so there is nothing to do for it. `Importer.Import` gives its function a map of the tables in place of their names, as `Settings.Export` of sqlitestore takes them.
+`settingsapi.Table` has the new field `Give`. Without it a table goes out as before, so there is nothing to do for it. With it, a file from before still has the table's own columns: let `Take` take both, or refuse a row without the fields it needs. `Importer.Import` gives its function a map of the tables in place of their names, as `Settings.Export` of sqlitestore takes them.
 
 1. If you call `Importer.Import` yourself, change the function you give it: its last argument is `tables map[string]settings.GiveRows`, and you pass it on as it is.
 

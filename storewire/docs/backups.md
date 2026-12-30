@@ -104,7 +104,7 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 
 A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". `without` names what no backup holds, and `missing` a file of your app that this one does not have.
 
-The hour of the nightly backup is one in your app's own time zone, which `Zone` gives. Without it the hour follows the clock of the container, and that is UTC unless somebody has set `TZ`. The state names the zone in `time_zone`, such as `Europe/Paris`, so show it beside the hour. Embed `time/tzdata` in your app when its image has no time zones.
+The hour of the nightly backup is one in your app's own time zone, which `Zone` gives. Without it the hour follows the clock of the container, which is UTC in most images. A change of the zone or the hour holds within an hour, and on the days when the clocks change one backup is made as on every other day. The state names the zone in `time_zone`, such as `Europe/Paris`, so show it beside the hour. Embed `time/tzdata` in your app when its image has no time zones.
 
 `last_good` is since when every file of your app has a good backup. It is left out while one has none.
 

@@ -468,6 +468,10 @@ func TestTheNightIsInTheAppsTimeZone(t *testing.T) {
 			t.Errorf("the night is at %d in %v, and the state says %q; want 2 in %v", hour, in, a.state(t).TimeZone, zone)
 		}
 	}
+	heard := a.heard.Load()
+	if err := a.calls.Apply(t.Context()); err != nil || a.heard.Load() == heard {
+		t.Errorf("no open page hears of another time zone: %v", err)
+	}
 	was := time.Local
 	t.Cleanup(func() { time.Local = was })
 	none := newApp(t)
