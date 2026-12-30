@@ -183,7 +183,8 @@ func (w *wireWriter) take(code int) {
 	w.status = code
 	h := w.w.Header()
 	field.Canonicalize(h)
-	if w.versions != "" && code/100 == 2 {
+	// What is not there can come back, so whoever asked hears of that too.
+	if w.versions != "" && (code/100 == 2 || code == http.StatusNotFound || code == http.StatusGone) {
 		put(h, fieldValue{headerListVersion, w.versions})
 	}
 	if w.own {

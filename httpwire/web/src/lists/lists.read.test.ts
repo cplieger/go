@@ -447,6 +447,23 @@ describe("a list that may not be read", () => {
     expect(tasks.state().is).toBe("current");
   });
 
+  it.each([404, 410])(
+    "is read when it comes back, also when it began with a %i",
+    async (status) => {
+      const w = world("tasks");
+      w.server.reads.set("tasks", status);
+      const list = w.show(w.tab(), "tasks");
+      await pass(120_000, 250);
+      expect(w.server.calls.filter((c) => c.what === "read")).toHaveLength(1);
+      expect(list.state().is).toBe("refused");
+
+      w.server.reads.delete("tasks");
+      w.server.change("tasks", "a.2");
+      await pass(1000);
+      expect(list.drawn).toEqual([null, "a.2"]);
+      expect(list.state().is).toBe("current");
+    },
+  );
   it("stays when a proxy answers for an app that is away", async () => {
     const w = world("tasks");
     const list = w.show(w.tab(), "tasks");
