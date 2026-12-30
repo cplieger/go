@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -123,6 +124,138 @@ func TestRewrite_besideSavesAndReads_Concurrent(t *testing.T) {
 	wg.Wait()
 	if got := ask(t, d, "select count(*) from notes"); got != "120" {
 		t.Errorf("%s notes, want 120", got)
+	}
+}
+
+// onlyTheLogIsLeft waits until a rewrite has written the file anew and waits for the reads.
+// It may have taken the connections of all others by then, so the question has little time.
+func onlyTheLogIsLeft(t *testing.T, d *sqlitestore.DB) {
+	t.Helper()
+	for {
+		soon, cancel := context.WithTimeout(t.Context(), time.Second)
+		s, err := d.State(soon)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) || err == nil && s.FreeBytes == 0 {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A read that saves something itself would wait for the rewrite, and that for the read.
+func TestRewrite_besideAReadThatSaves(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", sqlitestore.Step{SQL: notes}))), "app")
+	saveIn(t, d, "with recursive c(n) as (select 1 union all select n + 1 from c where n < 2000) insert into notes(body) select hex(randomblob(500)) from c")
+	saveIn(t, d, "delete from notes")
+	rewritten := make(chan error, 1)
+	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		go func() { rewritten <- d.Rewrite(t.Context()) }()
+		onlyTheLogIsLeft(t, d)
+		soon, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		return d.Save(soon, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "insert into notes(body) values('beside')")
+			return err
+		})
+	}); err != nil {
+		t.Errorf("a save inside the read error = %v", err)
+	}
+	if err := <-rewritten; err != nil {
+		t.Errorf("Rewrite() error = %v", err)
+	}
+	if got := ask(t, d, "select group_concat(body) from notes"); got != "beside" {
+		t.Errorf("stored = %q, want what was saved beside", got)
+	}
+}
+
+// The store begins to close while a rewrite waits for the last read.
+func TestRewrite_whileTheStoreCloses(t *testing.T) {
+	c := config(t, file("app", sqlitestore.Step{SQL: notes}))
+	s := create(t, c)
+	d := db(t, s, "app")
+	saveIn(t, d, "insert into notes(body) values(hex(randomblob(100000)))")
+	saveIn(t, d, "delete from notes")
+	rewritten, over := make(chan error, 1), make(chan error, 1)
+	if err := d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+		go func() { rewritten <- d.Rewrite(t.Context()) }()
+		onlyTheLogIsLeft(t, d)
+		go func() { over <- s.Close(t.Context()) }()
+		for !errors.Is(d.Save(ctx, func(context.Context, *sqlitestore.Tx) error { return nil }), sqlitestore.ErrClosed) && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		return ctx.Err()
+	}); err != nil {
+		t.Errorf("Read() error = %v", err)
+	}
+	if r, o := <-rewritten, <-over; r != nil || o != nil {
+		t.Errorf("Rewrite() error = %v and Close() error = %v, want both to come to their end", r, o)
+	}
+	closed(t, open(t, c))
+}
+
+// What a read or a save asks of its own file must not wait for a rewrite that waits for it.
+func TestRewrite_whileAReadAsks(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", sqlitestore.Step{SQL: notes}))), "app")
+	asks := func(ctx context.Context, name string, backup error) {
+		t.Helper()
+		s, err := d.State(ctx)
+		if err != nil || s.Bytes == 0 {
+			t.Errorf("State() in %s = %+v, %v", name, s, err)
+		}
+		if _, _, err := d.From(ctx); err != nil {
+			t.Errorf("From() in %s error = %v", name, err)
+		}
+		if err := d.Backup(ctx, filepath.Join(t.TempDir(), "b.db")); !errors.Is(err, backup) {
+			t.Errorf("Backup() in %s error = %v, want %v", name, err, backup)
+		}
+	}
+	saveIn(t, d, "insert into notes(body) values(hex(randomblob(100000)))")
+	saveIn(t, d, "delete from notes")
+	// One who asks too late is told so, and the save goes on.
+	saveIn(t, d, "insert into notes(body) values('kept')")
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if _, err := tx.ExecContext(ctx, "update notes set body = 'saved'"); err != nil {
+			return err
+		}
+		gone, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := d.State(gone); !errors.Is(err, context.Canceled) {
+			t.Errorf("State() that was given up error = %v, want %v", err, context.Canceled)
+		}
+		if _, err := tx.ExecContext(ctx, "select page_size from pragma_page_size(8192)"); err == nil {
+			t.Error("a save has changed the size of the pages")
+		}
+		return nil
+	}); err == nil {
+		t.Error("Save() after a refused statement error = nil")
+	}
+	if err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update notes set body = 'saved'")
+		gone, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _ = d.State(gone)
+		return err
+	}); err != nil || ask(t, d, "select body from notes") != "saved" {
+		t.Errorf("Save() beside a question that was given up: %v", err)
+	}
+	rewritten := make(chan error, 1)
+	if err := errors.Join(
+		d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { asks(ctx, "a read", nil); return nil }),
+		d.Save(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error { asks(ctx, "a save", nil); return nil }),
+		d.Read(t.Context(), func(ctx context.Context, _ *sqlitestore.Tx) error {
+			go func() { rewritten <- d.Rewrite(t.Context()) }()
+			onlyTheLogIsLeft(t, d)
+			asks(ctx, "a read that a rewrite waits for", sqlitestore.ErrBusy)
+			return ctx.Err()
+		}),
+	); err != nil {
+		t.Error(err)
+	}
+	if err := <-rewritten; err != nil {
+		t.Errorf("Rewrite() error = %v", err)
 	}
 }
 

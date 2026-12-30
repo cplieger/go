@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/sqlitestore/storetest"
 )
 
 type mail struct {
@@ -545,6 +546,74 @@ func TestChange_besideWhatIsWrong(t *testing.T) {
 	}
 }
 
+// Each machine is changed by itself. What this version cannot read of one must not get its
+// default because somebody has saved another: a list of closed addresses would be empty.
+func TestChange_leavesWhatItCannotRead(t *testing.T) {
+	type machine struct {
+		Slots  int      `json:"slots"`
+		Closed []string `json:"closed"`
+	}
+	all := &settings.Section[map[string]machine]{Name: "machines", Check: func(f settings.Findings, v map[string]machine) {
+		for name, m := range v {
+			if len(m.Closed) == 0 {
+				f.Refuse("["+name+"].closed", errcode.FieldRequired, "["+name+"].closed")
+			}
+		}
+	}}
+	set, err := settings.New("notes", nil, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := storetest.DB(t, set.Part())
+	in := func(do func(context.Context, *sqlitestore.Tx) error) {
+		t.Helper()
+		if err := d.Save(t.Context(), do); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in(func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := all.Change(ctx, tx, alice, func(m *map[string]machine) error {
+			*m = map[string]machine{"a": {1, []string{"x"}}, "b": {1, []string{"x"}}, "c": {1, []string{"x"}}}
+			return nil
+		})
+		return err
+	})
+	in(func(ctx context.Context, tx *sqlitestore.Tx) error { // as a version before has written it
+		_, err := tx.ExecContext(ctx, `update settings_sections set body = '{"a":{"slots":1,"closed":"10.0.0.0/8"},"b":{"slots":1,"closed":["x"]},"c":7}' where name = 'machines'`)
+		return err
+	})
+	change := func(do func(map[string]machine)) (st settings.Stored[map[string]machine]) {
+		t.Helper()
+		in(func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			st, err = all.Change(ctx, tx, alice, func(m *map[string]machine) error { do(*m); return nil })
+			return err
+		})
+		return st
+	}
+	wrong := func(st settings.Stored[map[string]machine]) string {
+		var at []string
+		for _, f := range st.Invalid {
+			if f.Code == errcode.FieldMalformed {
+				at = append(at, f.Path)
+			}
+		}
+		return strings.Join(at, " ")
+	}
+	st := change(func(m map[string]machine) { m["b"] = machine{2, []string{"y"}} })
+	before := wrong(st)
+	if len(st.Changed) == 0 || slices.ContainsFunc(st.Changed, func(p string) bool { return !strings.HasPrefix(p, "[b]") }) || !strings.Contains(before, "a") || !strings.Contains(before, "c") {
+		t.Errorf("after a change of b: changed = %v, unreadable = %q", st.Changed, before)
+	}
+	st = change(func(m map[string]machine) { m["a"] = machine{3, []string{"z"}} })
+	if at := wrong(st); strings.Contains(at, "a") || !strings.Contains(at, "c") || fmt.Sprint(st.Value["a"], st.Value["b"]) != "{3 [z]} {2 [y]}" {
+		t.Errorf("after a change of a: unreadable = %q, value = %v", at, st.Value)
+	}
+	st = change(func(m map[string]machine) { delete(m, "a"); delete(m, "b"); m["c"] = machine{4, []string{"w"}} })
+	if at := wrong(st); at != "" || fmt.Sprint(st.Value) != "map[c:{4 [w]}]" {
+		t.Errorf("after two are gone and the last is right: unreadable = %q, value = %v", at, st.Value)
+	}
+}
+
 func TestSet_besideWhatIsWrong(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	stored(t, a, `{"port":0}`)
@@ -713,6 +782,8 @@ func TestSet_noListIsAnEmptyOne(t *testing.T) {
 		"empty ones":       {form{Jobs: []job{{Name: "a", Words: []string{}, Env: map[string]string{}}}, Free: map[string]any{"list": []any{}}}, "[]"},
 		"an entry more":    {form{Jobs: []job{{Name: "a", Words: []string{""}}}, Free: map[string]any{"list": nil}}, "[jobs]"},
 		"chosen: none":     {form{Jobs: []job{{Name: "a"}}, Chosen: &[]string{}, Free: map[string]any{"list": nil}}, "[chosen]"},
+		"a name more":      {form{Jobs: []job{{Name: "a"}}, Free: map[string]any{"list": nil, "more": nil}}, "[free[more]]"},
+		"a name less":      {form{Jobs: []job{{Name: "a"}}, Free: map[string]any{}}, "[free[list]]"},
 		"another name":     {form{Jobs: []job{{Name: "b"}}, Free: map[string]any{"list": nil}}, "[jobs]"},
 		"no job at all":    {form{Free: map[string]any{"list": nil}}, "[jobs]"},
 		"the order counts": {form{Jobs: []job{{Name: "b"}, {Name: "a"}}, Free: map[string]any{"list": nil}}, "[jobs]"},
@@ -1032,15 +1103,32 @@ func TestSection_moreFieldsOfAnotherType(t *testing.T) {
 	if v := got.Value; v.Host != "a" || v.Port != 587 || v.Retry != (retry{Times: 3, Wait: 5}) || v.Headers["B"] != "b" {
 		t.Errorf("value = %+v, want the defaults in their places and the rest as stored", v)
 	}
-	// A save of something else puts the defaults there for good, and says so.
-	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		got, err = a.mail.Change(ctx, tx, alice, func(m *mail) error { m.Host = "b"; return nil })
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	change := func(do func(*mail) error, seen ...string) {
+		t.Helper()
+		if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			got, err = a.mail.Change(ctx, tx, alice, do, seen...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if fmt.Sprint(got.Changed) != "[host headers[A] port retry.times]" || len(got.Invalid) != 0 {
-		t.Errorf("changed = %v, invalid = %v", got.Changed, got.Invalid)
+	nothing := func(*mail) error { return nil }
+	change(func(m *mail) error { m.Host = "b"; return nil })
+	if fmt.Sprint(got.Changed) != "[host]" || len(got.Invalid) != 3 {
+		t.Errorf("a switch beside them: changed = %v, invalid = %v, want all three as they were", got.Changed, got.Invalid)
+	}
+	change(nothing, "port", "retry")
+	if fmt.Sprint(got.Changed) != "[port retry.times]" || fmt.Sprint(got.Invalid) != fmt.Sprint(errcode.FieldErrors{{Path: "headers[A]", Code: errcode.FieldMalformed}}) {
+		t.Errorf("two that a person has seen: changed = %v, invalid = %v", got.Changed, got.Invalid)
+	}
+	tag := got.Tag
+	if change(nothing, "port", "from"); got.Tag != tag || len(got.Changed) != 0 {
+		t.Errorf("nothing is left to settle there: changed = %v", got.Changed)
+	}
+	// A page shows the section whole, so its save settles the rest.
+	st, err := set(t, a, a.mail, alice, settings.Input[mail]{Tag: got.Tag, Value: got.Value})
+	if err != nil || fmt.Sprint(st.Changed) != "[headers[A]]" || len(st.Invalid) != 0 {
+		t.Errorf("Set() = %v, %v, %v", st.Changed, st.Invalid, err)
 	}
 }
 

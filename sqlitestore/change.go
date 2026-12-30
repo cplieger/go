@@ -352,7 +352,7 @@ func (s *Set) place(from string, f changed, link bool) error {
 func (s *Set) tidy() error {
 	all, failed := s.c.states()
 	for _, x := range all {
-		if x.list != nil && !x.nothing && time.Until(s.c.until(x)) > 0 {
+		if x.list != nil && (!x.nothing || x.log) && time.Until(s.c.until(x)) > 0 {
 			failed = errors.Join(failed, s.date(x))
 			continue
 		}
@@ -378,6 +378,9 @@ type state struct {
 	list fs.FileInfo // nil when the change was undone or never came to its end
 	// nothing was replaced, as by a birth.
 	nothing bool
+	// log says that the log of a lost file is in it, which can hold the newest saves. It
+	// stays as long as any state, and is none to go back to.
+	log bool
 	// spare makes room when it has to: what an update before the last one has replaced.
 	spare bool
 }
@@ -401,6 +404,10 @@ func (c *Config) states() (all []state, failed error) {
 		}
 		if x.list != nil {
 			x.nothing = x.By != byUpdate && !slices.ContainsFunc(x.Files, func(f changed) bool { return !f.New })
+			x.log = slices.ContainsFunc(x.Files, func(f changed) bool {
+				here, err := exists(walOf(filepath.Join(c.Dir, name, f.Name+".db")))
+				return f.New && (here || err != nil)
+			})
 			x.spare = x.By == byUpdate && updated
 			updated = updated || x.By == byUpdate
 		}
@@ -447,12 +454,17 @@ type Past struct {
 	// At is when it was replaced. It goes at the first start or change after Until;
 	// what an older update has replaced goes before when the room is needed.
 	At, Until time.Time
+	// Fits is nil when this version can go back to it. Otherwise it is what [Back] would
+	// say: [ErrOlder] for the state before an update, to which only the version that wrote
+	// it goes, or [ErrNewer]. It is about the state alone: when a newer version has changed
+	// a file since that the state has not, Back says so.
+	Fits error
 }
 
 // Earlier lists what changes have replaced and [Back] can bring back, the newest
 // first. The store may be open. One that cannot be read is left out, and the error
 // says so.
-func Earlier(c Config) (all []Past, err error) {
+func Earlier(ctx context.Context, c Config) (all []Past, err error) {
 	states, err := c.states()
 	// Without a start since a power cut, a change can still be undone.
 	cut, _ := readList(filepath.Join(c.Dir, markName))
@@ -460,13 +472,42 @@ func Earlier(c Config) (all []Past, err error) {
 		if x.list == nil || x.nothing || x.name == cut.In || time.Until(c.until(x)) <= 0 { // the next start removes it
 			continue
 		}
-		e := Past{Name: x.name, By: x.By, At: x.list.ModTime(), Until: c.until(x)}
+		e := Past{Name: x.name, By: x.By, At: x.list.ModTime(), Until: c.until(x), Fits: c.fits(ctx, x.name, x.change)}
 		for _, f := range x.Files {
 			e.Files = append(e.Files, f.Name)
 		}
 		all = append(all, e)
 	}
 	return all, err
+}
+
+// fits opens no file of today, which the app may have open.
+func (c *Config) fits(ctx context.Context, name string, x change) error {
+	s := &Set{c: *c}
+	for _, f := range x.Files {
+		if f.New || f.Bad {
+			continue
+		}
+		i := slices.IndexFunc(c.Files, func(o File) bool { return o.Name == f.Name })
+		if i < 0 {
+			return ErrNewer
+		}
+		behind := false
+		err := with(ctx, filepath.Join(c.Dir, name, f.Name+".db"), looking, func(q *conn) error {
+			h, in, err := readParts(ctx, q)
+			if err == nil {
+				behind, err = s.judge(h, in, c.Files[i])
+			}
+			return err
+		})
+		if err == nil && behind && x.By == byUpdate { // the next start would only update it again
+			err = ErrOlder
+		}
+		if err != nil {
+			return &fileError{f.Name, err}
+		}
+	}
+	return nil
 }
 
 // readList reads a mark that holds, or the list of a finished change.
@@ -501,13 +542,18 @@ func inOrder(steps ...func() error) error {
 // Any other goes through the steps it lacks. Every [Part.WentBack] runs, and no number
 // is given a second time. The store is closed while Back runs. The state it leaves is
 // kept in turn, so a second Back undoes the first.
-func Back(ctx context.Context, c Config, name string) error {
+//
+// It is [ErrToday] when a part with WentBack would not get the file of today, which is
+// damaged or has gone through other steps of that part: what was removed since, such as a
+// person or a key, would be there again. withoutToday names the files for which a person
+// has agreed to that.
+func Back(ctx context.Context, c Config, name string, withoutToday ...string) error {
 	s, err := take(ctx, c, false)
 	if err != nil {
 		return err
 	}
 	defer s.release()
-	all, failed := Earlier(s.c)
+	all, failed := Earlier(ctx, s.c)
 	name, past, err := s.choose(ctx, all, name)
 	if err != nil {
 		return errors.Join(err, failed)
@@ -515,13 +561,29 @@ func Back(ctx context.Context, c Config, name string) error {
 	x := change{By: byBack}
 	for _, f := range past.Files {
 		here, bad, err := s.settled(ctx, f.Name)
+		agreed := slices.Contains(withoutToday, f.Name)
+		switch {
+		case errors.Is(err, ErrLogAlone) && agreed: // the log is set aside with the rest
+			err = nil
+		case errors.Is(err, ErrLogAlone):
+			err = &fileError{f.Name, fmt.Errorf("%w: %w", ErrToday, err)}
+		case err == nil && bad != nil && !agreed && s.c.watches(f.Name):
+			err = &fileError{f.Name, fmt.Errorf("%w: %w", ErrToday, bad)}
+		}
 		if err != nil {
 			return err
 		}
 		x.Files = append(x.Files, changed{Name: f.Name, New: !here, Bad: bad != nil})
 		s.goes[f.Name] = f.New
 	}
-	return s.change(x, func(copies string) error { return s.bring(ctx, name, past, x, copies) })
+	return s.change(x, func(copies string) error { return s.bring(ctx, name, past, x, copies, withoutToday) })
+}
+
+// watches says whether a part of a file looks at what must not come back.
+func (c *Config) watches(name string) bool {
+	return slices.ContainsFunc(c.Files, func(f File) bool {
+		return f.Name == name && slices.ContainsFunc(f.Parts, func(p Part) bool { return p.WentBack != nil })
+	})
 }
 
 // choose finds the state of a name, or without one the newest that is of no newer
@@ -532,9 +594,16 @@ func (s *Set) choose(ctx context.Context, all []Past, name string) (string, chan
 		if name != "" && name != p.Name {
 			continue
 		}
+		if name == "" && errors.Is(p.Fits, ErrNewer) {
+			none = p.Fits
+			continue
+		}
+		if p.Fits != nil {
+			return p.Name, change{}, p.Fits
+		}
 		x, err := readList(s.in(p.Name, listName))
 		if err == nil {
-			err = inOrder(func() error { return s.notNewer(ctx, p.Name, x.Files) }, func() error { return s.othersFit(ctx, x.Files) })
+			err = s.othersFit(ctx, x.Files)
 		}
 		if name == "" && errors.Is(err, ErrNewer) {
 			none = err
@@ -543,22 +612,6 @@ func (s *Set) choose(ctx context.Context, all []Past, name string) (string, chan
 		return p.Name, x, err
 	}
 	return "", change{}, none
-}
-
-func (s *Set) notNewer(ctx context.Context, name string, files []changed) error {
-	for _, f := range files {
-		if f.New || f.Bad {
-			continue
-		}
-		i := slices.IndexFunc(s.c.Files, func(o File) bool { return o.Name == f.Name })
-		if i < 0 {
-			return ErrNewer
-		}
-		if _, _, err := s.current(ctx, s.in(name, f.Name+".db"), s.c.Files[i]); errors.Is(err, ErrNewer) {
-			return err
-		}
-	}
-	return nil
 }
 
 // othersFit looks at the files that stay as they are: with one of another version
@@ -575,7 +628,7 @@ func (s *Set) othersFit(ctx context.Context, come []changed) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("sqlitestore: %s: %w", f.Name, err)
+			return &fileError{f.Name, err}
 		}
 	}
 	return nil
@@ -583,7 +636,7 @@ func (s *Set) othersFit(ctx context.Context, come []changed) error {
 
 // bring puts the files of the state before in their places. x has those of today in
 // the same order.
-func (s *Set) bring(ctx context.Context, from string, past, x change, copies string) error {
+func (s *Set) bring(ctx context.Context, from string, past, x change, copies string, agreed []string) error {
 	for n, f := range past.Files {
 		// The state stays as it is, so it shares no file with the app. Only what nobody
 		// can read has to be shared.
@@ -599,8 +652,8 @@ func (s *Set) bring(ctx context.Context, from string, past, x change, copies str
 		if i < 0 {
 			return ErrNewer
 		}
-		if err := s.bringOne(ctx, s.c.Files[i], x.Files[n].readable(copies), past.By == byUpdate); err != nil {
-			return err
+		if err := s.bringOne(ctx, s.c.Files[i], x.Files[n].readable(copies), past.By == byUpdate, slices.Contains(agreed, f.Name)); err != nil {
+			return &fileError{f.Name, err}
 		}
 	}
 	return nil
@@ -614,7 +667,7 @@ func (f changed) readable(copies string) string {
 	return filepath.Join(copies, f.Name+".db")
 }
 
-func (s *Set) bringOne(ctx context.Context, f File, today string, updated bool) error {
+func (s *Set) bringOne(ctx context.Context, f File, today string, updated, agreed bool) error {
 	p := s.path(f.Name)
 	_, whole, err := s.current(ctx, p, f)
 	if err != nil {
@@ -641,9 +694,9 @@ func (s *Set) bringOne(ctx context.Context, f File, today string, updated bool) 
 			func() error { return s.run(ctx, c, f, h, false) },
 			func() error { return raise(ctx, c, before) }, // and tables
 			func() error {
-				err := s.hooks(ctx, c, f, today, of)
-				if errors.Is(err, ErrToday) { // damaged further in
-					err = s.hooks(ctx, c, f, "", of)
+				err := s.hooks(ctx, c, f, today, of, !agreed)
+				if agreed && errors.Is(err, ErrToday) { // damaged further in
+					err = s.hooks(ctx, c, f, "", of, false)
 				}
 				return err
 			},

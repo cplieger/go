@@ -81,11 +81,21 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 	)
 }
 
-// noBackup waits until no backup runs, and lets none begin before done.
+// noBackup waits until no backup runs, and lets none begin before done. Inside a read or a
+// save it does not wait: a rewrite may be what it would wait for, and that for the read.
 func (d *DB) noBackup(ctx context.Context) (done func(), err error) {
+	done = func() { <-d.backing }
+	if ctx.Value(insideR{d}) != nil {
+		select {
+		case d.backing <- struct{}{}:
+			return done, nil
+		default:
+			return nil, ErrBusy
+		}
+	}
 	select {
 	case d.backing <- struct{}{}:
-		return func() { <-d.backing }, nil
+		return done, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -439,7 +449,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 		}
 		x, err := s.receive(ctx, r)
 		if err != nil {
-			return fmt.Errorf("sqlitestore: %s: %w", r.File, err)
+			return &fileError{r.File, err}
 		}
 		in, files, need = append(in, x), append(files, x.as), need+x.need
 	}
@@ -449,7 +459,7 @@ func Restore(ctx context.Context, c Config, all ...Restoring) error {
 	return s.change(change{By: byRestore, Files: files}, func(copies string) error {
 		for _, x := range in {
 			if err := s.bringIn(ctx, x, x.as.readable(copies)); err != nil {
-				return fmt.Errorf("sqlitestore: %s: %w", x.file.Name, err)
+				return &fileError{x.file.Name, err}
 			}
 		}
 		return nil
@@ -568,9 +578,9 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			func() error { return stayWith(ctx, c, today, x.as.New) },
 			func() error {
 				of := func(p Part) hook { return p.Restored }
-				err := s.hooks(ctx, c, f, today, of)
+				err := s.hooks(ctx, c, f, today, of, false)
 				if x.goOn && errors.Is(err, ErrToday) { // damaged further in
-					err = s.hooks(ctx, c, f, "", of)
+					err = s.hooks(ctx, c, f, "", of, false)
 				}
 				return err
 			},
@@ -665,8 +675,9 @@ func (s *Set) numbers(ctx context.Context, today string, known bool) (n map[stri
 }
 
 // hooks lets every part take over what it has to, before the app runs. A part gets
-// today's file when that has gone through just the steps the part has now.
-func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, of func(Part) hook) error {
+// today's file when that has gone through just the steps the part has now. With all it is
+// [ErrToday] when one does not.
+func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, of func(Part) hook, all bool) error {
 	if today == "" {
 		return s.runHooks(ctx, c, nil, nil, f, of)
 	}
@@ -674,6 +685,9 @@ func (s *Set) hooks(ctx context.Context, c *conn, f File, today string, of func(
 		h, _, err := readParts(ctx, old)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrToday, err)
+		}
+		if all && slices.ContainsFunc(f.Parts, func(p Part) bool { return of(p) != nil && !h.knows(p) }) {
+			return ErrToday
 		}
 		return s.runHooks(ctx, c, old, h, f, of)
 	})

@@ -50,7 +50,11 @@ func newApp(t *testing.T, change func(*backup.Config)) *app {
 	if a.set, err = sqlitestore.Create(t.Context(), store); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { a.set.Close(context.Background()) })
+	t.Cleanup(func() {
+		if a.set != nil {
+			a.set.Close(context.Background())
+		}
+	})
 	a.start(t)
 	return a
 }
@@ -453,17 +457,123 @@ func TestNext_whenTheClocksChange(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": none, "accounts": none} })
-	for _, tt := range []struct {
-		now  time.Time
-		want []string // either is right
-	}{
-		{time.Date(2027, 3, 27, 12, 0, 0, 0, paris), []string{"2027-03-28T01:00:00+01:00", "2027-03-28T03:00:00+02:00"}},  // 02:00 is not there that night
-		{time.Date(2027, 10, 30, 12, 0, 0, 0, paris), []string{"2027-10-31T02:00:00+02:00", "2027-10-31T02:00:00+01:00"}}, // it is there twice
-	} {
-		if got := a.b.Next(t.Context(), tt.now, 2).Format(time.RFC3339); !slices.Contains(tt.want, got) {
-			t.Errorf("Next(%v) = %s, want one of %v", tt.now, got, tt.want)
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, nil)
+		for _, tt := range []struct {
+			now  time.Time
+			want []string // either is right
+		}{
+			{time.Date(2027, 3, 27, 12, 0, 0, 0, paris), []string{"2027-03-28T01:00:00+01:00", "2027-03-28T03:00:00+02:00"}},  // 02:00 is not there that night
+			{time.Date(2027, 10, 30, 12, 0, 0, 0, paris), []string{"2027-10-31T02:00:00+02:00", "2027-10-31T02:00:00+01:00"}}, // it is there twice
+		} {
+			time.Sleep(time.Until(tt.now))
+			a.run(t, backup.Nightly)
+			if got := a.b.Next(t.Context(), tt.now, 2).Format(time.RFC3339); !slices.Contains(tt.want, got) {
+				t.Errorf("Next(%v) = %s, want one of %v", tt.now, got, tt.want)
+			}
 		}
+	})
+}
+
+// A person has switched the nightly backups off. The room of what was deleted comes back
+// at night all the same.
+func TestSetKeep_switchedOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, nil)
+		at := func(day, h int) time.Time { return time.Date(2001, 5, day, h, 0, 0, 0, time.UTC) }
+		time.Sleep(time.Until(at(1, 12)))
+		if err := a.b.SetKeep(map[string]backup.Keep{"notes": {Nightly: backup.None}, "accounts": {Nightly: backup.None}}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.b.Nights(ctx, func() int { return at(1, 2).Local().Hour() })
+		}()
+		before := len(a.list(t))
+		time.Sleep(time.Until(at(3, 12)))
+		if n := len(a.list(t)); n != before {
+			t.Errorf("%d backups after two nights without, want the %d there were", n, before)
+		}
+		if s := a.b.State(time.Now()); len(s.Conditions) != 0 {
+			t.Errorf("conditions = %v, want none", s.Conditions)
+		}
+		if made := a.run(t, backup.ByHand); len(made) != 2 {
+			t.Errorf("by hand there are %d, want 2", len(made))
+		}
+		if err := a.b.SetKeep(nil); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Until(at(3, 14)))
+		if n := len(a.list(t)); n != before+4 {
+			t.Errorf("%d backups after it was switched on again, want %d", n, before+4)
+		}
+		stop()
+		<-done
+
+		if err := a.b.SetKeep(map[string]backup.Keep{"notes": none, "accounts": none}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Until(at(4, 12)))
+		now, hour := time.Now().UTC(), 2
+		if got := a.b.Next(t.Context(), now, hour); !got.Equal(now) {
+			t.Errorf("nobody has looked for room that night: Next() = %v, want now", got)
+		}
+		if made, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil || len(made) != 0 {
+			t.Errorf("Run() = %v, %v, want none", made, err)
+		}
+		if got := a.b.Next(t.Context(), now, hour); !got.Equal(at(5, 2)) {
+			t.Errorf("after that Next() = %v, want %v", got, at(5, 2))
+		}
+	})
+}
+
+// Switching the backups off while one is made must not take the others away.
+func TestSetKeep_duringARun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var a *app
+		off := false
+		a = newApp(t, func(c *backup.Config) {
+			c.Keep = map[string]backup.Keep{"accounts": none}
+			c.Before = func(context.Context) error {
+				if !off {
+					return nil
+				}
+				return a.b.SetKeep(map[string]backup.Keep{"notes": none, "accounts": none})
+			}
+		})
+		for night := range 3 {
+			off = night == 2
+			a.save(t, "notes", "insert into notes(body) values('more')")
+			a.run(t, backup.Nightly)
+			time.Sleep(24 * time.Hour)
+		}
+		if n := len(a.list(t)); n != 3 {
+			t.Errorf("%d backups are left, want all 3", n)
+		}
+	})
+}
+
+func TestSetKeep_forgetsWhatHasFailed(t *testing.T) {
+	a := newApp(t, func(c *backup.Config) { c.Before = func(context.Context) error { return errors.New("no") } })
+	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err == nil {
+		t.Fatal("Run() error = nil")
+	}
+	if err := a.b.SetKeep(map[string]backup.Keep{"notes": {Nightly: backup.None}}); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+		t.Errorf("one file still has nightly ones: %v, want %s", s.Conditions, backup.CondFailed)
+	}
+	if err := a.b.SetKeep(map[string]backup.Keep{"notes": none, "accounts": none}); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.b.State(time.Now()); len(s.Conditions) != 0 {
+		t.Errorf("conditions = %v after they were switched off, want none", s.Conditions)
+	}
+	if err := a.b.SetKeep(map[string]backup.Keep{"nobody": none}); !errors.Is(err, backup.ErrConfig) {
+		t.Errorf("SetKeep() of a file nobody has: error = %v, want %v", err, backup.ErrConfig)
 	}
 }
 
@@ -850,6 +960,18 @@ func TestRestore_whatOthersCanChange(t *testing.T) {
 	}
 }
 
+// Whoever can write above the folder can put another one in its place.
+func TestRestore_folderAboveOthersCanChange(t *testing.T) {
+	a := newApp(t, nil)
+	name := a.run(t, backup.ByHand)[0].Name
+	if err := errors.Join(a.set.Close(t.Context()), os.Chmod(filepath.Dir(a.c.Dir), 0o777)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{name}}); !errors.Is(err, backup.ErrOthersCanChange) {
+		t.Errorf("Restore() error = %v, want %v", err, backup.ErrOthersCanChange)
+	}
+}
+
 func TestNew_refuses(t *testing.T) {
 	for name, change := range map[string]func(*backup.Config){
 		"no name":               func(c *backup.Config) { c.App = "" },
@@ -870,6 +992,21 @@ func TestNew_refuses(t *testing.T) {
 
 // The folder is a share, and somebody else puts files into it. A list of what is there
 // must not run or end the app.
+func TestList_sameDisk(t *testing.T) {
+	a := newApp(t, nil)
+	if f, err := a.b.List(t.Context()); err != nil || !f.SameDisk {
+		t.Errorf("List() beside the live folder = %+v, %v", f, err)
+	}
+	memory, err := os.MkdirTemp("/dev/shm", "backups-")
+	if err != nil {
+		t.Skip("no second file system here:", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(memory) })
+	if f, err := a.b.From(memory).List(t.Context()); err != nil || f.SameDisk {
+		t.Errorf("List() of a folder in memory = %+v, %v", f, err)
+	}
+}
+
 func TestList_filesOfAStranger(t *testing.T) {
 	a := newApp(t, nil)
 	good := a.run(t, backup.ByHand)[0]
@@ -945,6 +1082,13 @@ func TestRun_givesRoomBack(t *testing.T) {
 	}
 	if !strings.Contains(a.log.String(), "backup.room_given_back file=notes") {
 		t.Errorf("nothing says so:\n%s", a.log.String())
+	}
+	freed(70)
+	if err := a.b.SetKeep(map[string]backup.Keep{"notes": none, "accounts": none}); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil || len(made) != 0 || free() != 0 {
+		t.Errorf("with nightly backups switched off: %d made, %v, %d bytes are free", len(made), err, free())
 	}
 }
 

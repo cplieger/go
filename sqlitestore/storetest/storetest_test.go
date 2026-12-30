@@ -294,6 +294,7 @@ func TestRules(t *testing.T) {
 			create table codes(id integer primary key, n int) strict, without rowid;
 			create table roles(user int not null references users(id), role text not null, primary key(user, role)) strict, without rowid;
 			create virtual table words using fts5(name, content='titles', content_rowid='tmdb');
+			create virtual table lines using fts5(text, content = '', contentless_delete=1);
 			create view named as select name from users`))
 	})
 	for want, parts := range map[string][]sqlitestore.Part{

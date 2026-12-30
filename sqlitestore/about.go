@@ -43,7 +43,7 @@ func Look(ctx context.Context, c Config, path string) (a About, err error) {
 // restored, or from a backup that said nothing. Another restore and [Back] change it.
 func (d *DB) From(ctx context.Context) (text string, at time.Time, err error) {
 	var ms int64
-	err = d.asStore(ctx, func(c *conn) error {
+	err = d.asStore(ctx, func(c asks) error {
 		there, e := texts(ctx, c, "select name from sqlite_schema where name = 'sqlitestore_from'")
 		if e != nil || len(there) == 0 {
 			return e
