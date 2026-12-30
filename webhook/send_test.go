@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/core/errcode"
 )
 
 func sender() *Sender { return NewSender(Config{UserAgent: "test"}) }
@@ -105,6 +107,98 @@ func TestSend_redirect(t *testing.T) {
 			t.Errorf("Location %q: Send = %+v, want never, redirected", to, r)
 		}
 		srv.Close()
+	}
+}
+
+// TestSenderCheck_connectsToNothing holds that a check is no visit, and that a
+// name nobody can look up now is no fault.
+func TestSenderCheck_connectsToNothing(t *testing.T) {
+	var visits atomic.Int32
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			visits.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	x := get(t, "home-assistant")
+	for address, r := range map[string]Reach{srv.URL + "/x": named(srv), "http://" + nameOfTheProxy + "/x": {Home: true}} {
+		if err := sender().Check(t.Context(), x, set(values(x), "address", address), r); err != nil {
+			t.Errorf("%s: Check = %v, want nil", address, err)
+		}
+	}
+	// Connections are taken in their order, so an earlier one is counted by now.
+	resp, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if n := visits.Load(); n != 1 {
+		t.Errorf("the server saw %d connections, want only the test's own", n)
+	}
+	if err := sender().Check(t.Context(), x, set(values(x), "address", "not one"), Reach{Home: true}); codeAt(err, "values.address") != errcode.FieldMalformed {
+		t.Errorf("Check = %v, want malformed", err)
+	}
+}
+
+type names map[string][]netip.Addr
+
+func (n names) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
+	if a, ok := n[host]; ok {
+		return a, nil
+	}
+	return nil, &net.DNSError{Name: host, IsNotFound: true}
+}
+
+// TestSenderCheck_whereANameLeads holds that a name is judged by its address, unless
+// a proxy gets the name.
+func TestSenderCheck_whereANameLeads(t *testing.T) {
+	x := get(t, "home-assistant")
+	for name, c := range map[string]struct {
+		address string
+		reach   Reach
+		proxied string
+		refused bool
+	}{
+		"a public server without https":           {"http://push.example.com/x", Reach{Home: true}, "", true},
+		"a public server with https":              {"https://push.example.com/x", Reach{Home: true}, "", false},
+		"a server at home without https":          {"http://ha.example.com/x", Reach{Home: true}, "", false},
+		"home behind a public name, not an admin": {"https://ha.example.com/x", Reach{}, "", true},
+		"one address of two is public":            {"http://both.example.com/x", Reach{Home: true}, "", true},
+		"a name the proxy gets":                   {"http://push.example.com/x", Reach{Home: true}, "http://127.0.0.1:1", false},
+		"a name a proxy without a use would get":  {"http://push.example.com/x", Reach{Home: true}, "ftp://127.0.0.1:1", false},
+		"a name, and no proxy for it":             {"http://push.example.com/x", Reach{Home: true}, "none", true},
+		"a name, and the function fails":          {"http://push.example.com/x", Reach{Home: true}, "fails", false},
+		"a name the proxy does not get":           {"https://ha.example.com/x", Reach{}, "http://127.0.0.1:1", true},
+	} {
+		s := sender()
+		public, home := netip.MustParseAddr("93.184.215.14"), netip.MustParseAddr("192.168.1.9")
+		s.names = names{"push.example.com": {public}, "ha.example.com": {home}, "both.example.com": {home, public}}
+		if c.proxied != "" {
+			s.cfg.Proxy = func(*http.Request) (*url.URL, error) {
+				switch c.proxied {
+				case "none":
+					return nil, nil
+				case "fails":
+					return nil, http.ErrUseLastResponse
+				}
+				return url.Parse(c.proxied)
+			}
+		}
+		err := s.Check(t.Context(), x, set(values(x), "address", c.address), c.reach)
+		if got := codeAt(err, "values.address") == CodeNotAllowed; got != c.refused || !got && err != nil {
+			t.Errorf("%s: Check = %v, refused %v, want %v", name, err, got, c.refused)
+		}
+	}
+}
+
+// TestNewSender_timeout holds the time that docs/results.md states and callers plan with.
+func TestNewSender_timeout(t *testing.T) {
+	for name, d := range map[string]time.Duration{"SendTimeout": SendTimeout, "a sender's": NewSender(Config{}).tryTime} {
+		if d != 10*time.Second {
+			t.Errorf("%s = %v, want 10s", name, d)
+		}
 	}
 }
 
@@ -228,9 +322,14 @@ func TestSend_reach(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			x := get(t, "home-assistant")
-			r := NewSender(Config{}).Send(t.Context(), x, set(values(x), "address", c.address), nasty(), c.reach)
+			s, v := NewSender(Config{}), set(values(x), "address", c.address)
+			r := s.Send(t.Context(), x, v, nasty(), c.reach)
 			if got := r.Reason == ReasonNotAllowed && r.Outcome == Never; got != c.refused {
 				t.Errorf("Send = %+v, refused %v, want %v", r, got, c.refused)
+			}
+			err := s.Check(t.Context(), x, v, c.reach)
+			if got := codeAt(err, "values.address") == CodeNotAllowed; got != c.refused {
+				t.Errorf("Check = %v, refused %v, want %v", err, got, c.refused)
 			}
 		})
 	}

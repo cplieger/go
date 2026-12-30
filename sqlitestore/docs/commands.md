@@ -27,7 +27,7 @@ As another user the command changes nothing and says so. Files it made could not
 | `store restore NAME...` | takes backups back, one for each file, all of them or none |
 | `store back [NAME]` | returns to how the store was before the last update, restore or reset, or to an older state from the list |
 | `store confirm FILE` | takes a file that a person has moved here together with its log |
-| `store reset FILE...` | puts new, empty files in the place of these |
+| `store reset FILE...` | puts new, empty files in the place of these, and takes back a restore that waits for the next start |
 | `store help` | lists the commands and the names of the files |
 
 What `restore`, `back` and `reset` replace stays for 30 days, and `store back` returns to it. Your app reads in `Backups.Last` that a `restore` or `back` was done.

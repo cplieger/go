@@ -1,9 +1,9 @@
 POST https://hooks.example.com/hook/PATHSECRET?wait=true
 Content-Type: application/json
 
-{"content":"**Backup \"my\\_big\\_job\" is late**","embeds":[{"description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\nSilent for: 2h\nSeen by: node\\_1 @​here\nhttps://app.example.com/m/7?a=1&b=2","color":15548997,"timestamp":"2026-12-26T12:00:00Z","footer":{"text":"knell on node_1"}}],"allowed_mentions":{"parse":[]}}
+{"content":"**Backup \"my\\_big\\_job\" is late**","embeds":[{"description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\n\\# \\*b\\* \\~\\~s\\~\\~ \\|\\|p\\|\\| \\`c\\`\nSilent for: 2h\nSeen by: node\\_1 @​here\nhttps://app.example.com/m/7?a=1&b=2","color":15548997,"timestamp":"2026-12-26T12:00:00Z","footer":{"text":"knell on node_1"}}],"allowed_mentions":{"parse":[]}}
 ---
 POST https://hooks.example.com/hook/PATHSECRET?wait=true
 Content-Type: application/json
 
-{"content":"**Backup \"my\\_big\\_job\" is late**","embeds":[{"description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more","color":5763719,"timestamp":"2026-12-26T12:00:00Z","footer":{"text":"knell on node_1"}}],"allowed_mentions":{"parse":[]}}
+{"content":"**Backup \"my\\_big\\_job\" is late**","embeds":[{"description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\n\\# \\*b\\* \\~\\~s\\~\\~ \\|\\|p\\|\\| \\`c\\`","color":5763719,"timestamp":"2026-12-26T12:00:00Z","footer":{"text":"knell on node_1"}}],"allowed_mentions":{"parse":[]}}

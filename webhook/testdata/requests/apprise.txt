@@ -2,10 +2,10 @@ POST https://hooks.example.com/hook/PATHSECRET
 Authorization: KEY/1+secret
 Content-Type: application/json
 
-{"title":"Backup \"my_big_job\" is late","body":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\nSilent for: 2h\nSeen by: node_1 @here\nhttps://app.example.com/m/7?a=1&b=2","type":"failure","format":"text"}
+{"title":"Backup \"my_big_job\" is late","body":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`\nSilent for: 2h\nSeen by: node_1 @here\nhttps://app.example.com/m/7?a=1&b=2","type":"failure","format":"text"}
 ---
 POST https://hooks.example.com/hook/PATHSECRET
 Authorization: KEY/1+secret
 Content-Type: application/json
 
-{"title":"Backup \"my_big_job\" is late","body":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more","type":"success","format":"text"}
+{"title":"Backup \"my_big_job\" is late","body":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`","type":"success","format":"text"}

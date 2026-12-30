@@ -188,6 +188,10 @@ type Backup struct {
 	// Store is the identity of the store. One that was made anew has another, and
 	// neither counts nor removes the backups of the old one.
 	Store string
+	// Run is a random word, equal for all files of one run, which belong together. Another
+	// server can have its run in the same folder in the same second. It is empty in a
+	// backup by an older version.
+	Run string
 	// Made is when it was made, equal for all files of one run. Nothing in it has
 	// changed since Since: the nights between made the same one.
 	Made, Since time.Time
@@ -198,7 +202,8 @@ type Backup struct {
 	Version     string // of the app that made it
 	KeyID       string
 	// OtherKey says that the app seals with another key now. The backup can be
-	// taken back, and every sealed secret has to be given again.
+	// taken back, and every sealed secret has to be given again. One without a KeyID, as
+	// the command on the server makes them, does not say it.
 	OtherKey bool
 	// OthersCanChange says that the rights of the file or its folder let somebody
 	// else than the app change it. [Backups.Restore] asks once then.
@@ -326,8 +331,8 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 // described is what a backup says of itself.
 func (b *Backups) described(r *record) Backup {
 	return Backup{
-		Made: r.Run, Since: r.Since, Took: r.Took, Why: r.Why, Who: r.Who, Version: r.Version, KeyID: r.KeyID,
-		OtherKey: b.c.KeyID != nil && r.KeyID != b.c.KeyID(), Without: r.Without, Rows: r.Rows, digest: r.Digest,
+		Run: r.RunID, Made: r.Run, Since: r.Since, Took: r.Took, Why: r.Why, Who: r.Who, Version: r.Version, KeyID: r.KeyID,
+		OtherKey: b.c.KeyID != nil && r.KeyID != "" && r.KeyID != b.c.KeyID(), Without: r.Without, Rows: r.Rows, digest: r.Digest,
 	}
 }
 
