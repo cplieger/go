@@ -36,7 +36,7 @@ To retry as well, put httpclient's `RetryRoundTripper` beneath the cache, as its
 
 ## API
 
-- On a client: `NewRoundTripper` and the `RoundTripper` it returns, configured by `Config` with its `HeldField` entries, reporting a `State`.
+- On a client: `NewRoundTripper` and the `RoundTripper` it returns, configured by `Config` with its `HeldField` entries, reporting a `State` and emptied by `Clear`.
 - For code that reads its own answers: `New` returns a `Cache`, whose `Begin` returns one `Read` configured by `ReadConfig`, sent through a `Guard`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpcache/v2).

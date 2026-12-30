@@ -173,22 +173,30 @@ func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (strin
 // decoding, and ErrNoKey from a Sealer holding none; current is false
 // whenever err is non-nil. The payload is a new slice.
 func (s *Sealer) Open(purpose Purpose, value string) (payload []byte, current bool, err error) {
+	payload, _, current, err = s.OpenExpiring(purpose, value)
+	return payload, current, err
+}
+
+// OpenExpiring is Open, and says when the value ends. A client cannot read that
+// from the value, so do not tell it: keep the end on the server. It is the zero
+// time whenever err is non-nil.
+func (s *Sealer) OpenExpiring(purpose Purpose, value string) (payload []byte, end time.Time, current bool, err error) {
 	r := s.load()
 	if r == nil {
-		return nil, false, ErrNoKey
+		return nil, time.Time{}, false, ErrNoKey
 	}
 	if len(value) > ExpiringLen(MaxPayload) {
-		return nil, false, ErrInvalid
+		return nil, time.Time{}, false, ErrInvalid
 	}
 	plain, current, err := r.open(useExpiring, purpose, value, expiringOverhead)
 	if err != nil {
-		return nil, false, err
+		return nil, time.Time{}, false, err
 	}
-	expiry := time.Unix(int64(binary.BigEndian.Uint64(plain)), 0) //nolint:gosec // G115: docs/format.md's expiry is two's complement
-	if !time.Now().Before(expiry) {
-		return nil, false, ErrExpired
+	end = time.Unix(int64(binary.BigEndian.Uint64(plain)), 0) //nolint:gosec // G115: docs/format.md's expiry is two's complement
+	if !time.Now().Before(end) {
+		return nil, time.Time{}, false, ErrExpired
 	}
-	return plain[expiryLen:], current, nil
+	return plain[expiryLen:], end, current, nil
 }
 
 // SealAtRest returns a value that OpenAtRest, with purpose, opens to

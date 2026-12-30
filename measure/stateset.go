@@ -130,6 +130,15 @@ func (s *StateSet) Set(state string, labelVals ...string) {
 	}
 }
 
+// Reset removes every state set, those that were there from the start too. One
+// comes back with its next Set. A family that is empty for a moment ends the alerts
+// on it, so remove single sets with Delete.
+func (s *StateSet) Reset() {
+	s.mu.Lock()
+	clear(s.vals)
+	s.mu.Unlock()
+}
+
 // Delete removes every state of the state set that labelVals identify. It
 // panics on a label-arity mismatch or a value outside its label's
 // [WithValues] list. Values are sanitized as Set sanitizes them. A state set
