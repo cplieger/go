@@ -59,7 +59,8 @@ type Config struct {
 	// Setup lets whoever sets the app up bring a backup back before there is anybody
 	// with a right, such as by the code from the server's log. Its calls are the
 	// backups.setup ones, and without it there are none. It is a Key with a scheme that
-	// neither Read nor Make nor Restore has, so nobody's own key or sign-in opens them.
+	// only the setup of the app has: New can compare it with Read, Make and Restore
+	// alone. The guard has to refuse that scheme as soon as the app has an owner.
 	Setup httpwire.Access
 	// Store is what the app opens its store with.
 	Store sqlitestore.Config

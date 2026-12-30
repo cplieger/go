@@ -878,18 +878,30 @@ func TestWhoMayDoWhat(t *testing.T) {
 		}
 	}
 	for name, of := range map[string]httpwire.Access{
-		"anybody":           {Class: httpwire.Public},
-		"who may read":      mayRead,
-		"a key of somebody": {Class: httpwire.Key, Schemes: []string{"setup", "key"}},
-		"an administrator":  admin,
+		"anybody":          {Class: httpwire.Public},
+		"a scoped one":     {Class: httpwire.Scoped, Schemes: []string{"setup"}, Scope: "read"},
+		"a session":        {Class: httpwire.Session, Schemes: []string{"setup"}},
+		"who may read":     {Class: httpwire.Key, Schemes: []string{"setup", "reads"}},
+		"who may make one": {Class: httpwire.Key, Schemes: []string{"makes"}},
+		"an administrator": {Class: httpwire.Key, Schemes: []string{"restores"}},
 	} {
 		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Restore: admin, Setup: setup}
+		c.Read.Schemes, c.Make.Schemes, c.Restore.Schemes = []string{"reads"}, []string{"makes"}, []string{"restores"}
 		if _, err := backupapi.New(c); err != nil {
 			t.Fatal(err)
 		}
 		c.Setup = of
 		if _, err := backupapi.New(c); err == nil {
 			t.Errorf("New lets %s bring a backup back as if there was nobody yet", name)
+		}
+	}
+	calls, err := backupapi.New(backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Restore: admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range calls.Adapter().Endpoints {
+		if strings.Contains(ep.Name, "setup") {
+			t.Errorf("an app without a Setup has the call %s", ep.Name)
 		}
 	}
 }
