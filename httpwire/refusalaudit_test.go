@@ -606,6 +606,67 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 	}
 }
 
+// A producer that writes a 401, 403 or 429 itself, past the catalog, meets
+// the rules of a refusal written through it: a 401 answers internal_error,
+// a 403 reaches the auditor, with no code since it has none, and a 429 goes
+// out as written, logged when it says no time to come back.
+func TestAStatusAProducerWritesItselfMeetsTheRulesOfARefusal(t *testing.T) {
+	writes := func(code int, header ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			for i := 0; i < len(header); i += 2 {
+				w.Header().Set(header[i], header[i+1])
+			}
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte("by hand"))
+		}
+	}
+	const unchallenged, noWait = "a 401 was written after admission", "a 429 with no Retry-After"
+	for name, tc := range map[string]struct {
+		row     string
+		produce http.HandlerFunc
+		status  int
+		body    string
+		log     string // part of the one ERROR line, "" for none
+		want    []refusalCall
+	}{
+		"a 401 on a Raw row": {
+			"archive.export", writes(http.StatusUnauthorized, "WWW-Authenticate", "Basic"), http.StatusInternalServerError, `"code":"internal_error"`, unchallenged, nil,
+		},
+		"a 401 on a Stream row": {
+			"live.stream", writes(http.StatusUnauthorized), http.StatusInternalServerError, `"code":"internal_error"`, unchallenged, nil,
+		},
+		"a 403 on a Raw row": {
+			"archive.export", writes(http.StatusForbidden), http.StatusForbidden, "by hand", "", []refusalCall{{row: "archive.export", kind: httpwire.ShapeSession}},
+		},
+		"a 403 on a Stream row": {
+			"live.stream", writes(http.StatusForbidden), http.StatusForbidden, "by hand", "", []refusalCall{{row: "live.stream", kind: httpwire.ShapeSession}},
+		},
+		"a 429 that says no time": {"archive.export", writes(http.StatusTooManyRequests), http.StatusTooManyRequests, "by hand", noWait, nil},
+		"a 429 that says one":     {"archive.export", writes(http.StatusTooManyRequests, "Retry-After", "7"), http.StatusTooManyRequests, "by hand", "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, calls, rec := auditCase(t, session, notOwned)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			r := request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1")
+			if tc.row == "live.stream" {
+				c.binds[tc.row] = httpwire.BindStream(tc.row, tc.produce)
+				r = request(http.MethodGet, "/api/stream", "", "Cookie", "sid=s1")
+			} else {
+				c.binds[tc.row] = bindHandler(tc.row, tc.produce)
+			}
+			c.mustBuild(t).ServeHTTP(rec, r)
+			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.body) || rec.Header().Get("WWW-Authenticate") != "" || !slices.EqualFunc(*calls, tc.want, equalCall) {
+				t.Errorf("answered %d %q with %q; Refused saw %+v, want %d holding %q, no challenge and %+v", rec.Code, rec.Body, rec.Header(), *calls, tc.status, tc.body, tc.want)
+			}
+			if sink.has("ERROR") != (tc.log != "") || tc.log != "" && !sink.has("ERROR", tc.log, "row="+tc.row) {
+				t.Errorf("logged %q, want an ERROR line holding %q (none for \"\")", sink.all(), tc.log)
+			}
+		})
+	}
+}
+
 // A guardless API admits its Public rows as Anonymous, so a 401 its
 // producer writes through the catalog is refused too.
 func TestAGuardlessAPIRefusesA401(t *testing.T) {

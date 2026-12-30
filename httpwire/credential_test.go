@@ -208,8 +208,8 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 		"a report, a flush, then an error":    {do: "report-flush-error", status: http.StatusInternalServerError, hint: admitted},
 		"a report, a flush, then a panic":     {do: "report-flush-panic", status: http.StatusInternalServerError, hint: admitted},
 		"a success with no report":            {do: "cookie", status: http.StatusOK, cookie: true, hint: admitted},
-		"a wrong password's 401, no report":   {do: "401", status: http.StatusUnauthorized, hint: admitted},
-		"a report beside a 401":               {do: "report-401", status: http.StatusUnauthorized, hint: admitted},
+		"a wrong password's 403, no report":   {do: "403", status: http.StatusForbidden, hint: admitted},
+		"a report beside a 403":               {do: "report-403", status: http.StatusForbidden, hint: admitted},
 		"a report after the producer returns": {do: "late", status: http.StatusOK, cookie: true, hint: admitted, logged: true},
 		"a report from the guard": {
 			edit: func(c *apiCase) { c.opts["guard"] = httpwire.WithGuard(reportingGuard{}) },
@@ -233,9 +233,9 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 				if strings.HasPrefix(do, "report") {
 					httpwire.SetAccountHint(r.Context(), newHint)
 				}
-				if strings.HasSuffix(do, "401") {
+				if strings.HasSuffix(do, "403") {
 					w.Header().Set("Content-Type", "text/plain")
-					w.WriteHeader(http.StatusUnauthorized)
+					w.WriteHeader(http.StatusForbidden)
 					_, err := io.WriteString(w, "wrong password")
 					return err
 				}
@@ -283,8 +283,8 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 				if resp.StatusCode != tc.status || (h.Get("Set-Cookie") != "") != tc.cookie || h.Get("Account-Hint") != tc.hint {
 					t.Errorf("answered %d Set-Cookie %q Account-Hint %q (%s), want %d, cookie %v, hint %s", resp.StatusCode, h.Get("Set-Cookie"), h.Get("Account-Hint"), body, tc.status, tc.cookie, tc.hint)
 				}
-				if tc.status == http.StatusUnauthorized && string(body) != "wrong password" {
-					t.Errorf("the 401 answered %q, want it as written", body)
+				if tc.status == http.StatusForbidden && string(body) != "wrong password" {
+					t.Errorf("the 403 answered %q, want it as written", body)
 				}
 				if got := sink.has("ERROR", "SetAccountHint"); got != tc.logged {
 					t.Errorf("logged SetAccountHint at ERROR: %v, want %v; log %v", got, tc.logged, sink.all())

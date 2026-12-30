@@ -201,6 +201,9 @@ func (m *handlerMark) resolve(e *Error) (answer *Error, issued, decided bool) {
 	return e, false, false
 }
 
+// msgUnchallenged is the log line of a 401 unchallenged refuses.
+const msgUnchallenged = "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused"
+
 // unchallenged reports whether status is a 401 written after admission:
 // only the guard's Admit answers a 401, with its challenge (RFC 9110
 // section 15.5.2), and it answers before admission.

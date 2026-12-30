@@ -150,8 +150,10 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // A final status judges the mark the header holds (refusalMark), on the
 // writer's own goroutine: a late refusal fails the row, and one that
 // arrives with its own status is the answer, whose auditor record send
-// hands. A status with no mark is no refusal, whatever its code. An upload
-// read past its cap is the answer while nothing went out (capped).
+// hands. A producer's first final status with no mark meets the rules of a
+// refusal by its code: a 401 after admission fails the row (unchallenged),
+// and a 403 owes the auditor a refusal with no code. An upload read past
+// its cap is the answer while nothing went out (capped).
 func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
@@ -168,8 +170,13 @@ func (w *wireWriter) WriteHeader(code int) {
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
+	case w.own && w.mark.unchallenged(code):
+		w.a.failRow(w, msgUnchallenged)
 	default:
 		w.refusal, w.answered, w.code = f.owed, f.token, f.code
+		if w.own && !refused {
+			w.refusal = w.mark.owed(w.r, code, "", &Error{}, false)
+		}
 		w.take(code)
 	}
 }
@@ -530,12 +537,16 @@ func (w *wireWriter) untouched() bool {
 }
 
 // checkStatus logs a status a Raw, Stream or Redirect producer writes off
-// its row: off the conditional rule, else undeclared.
+// its row, off the conditional rule or undeclared, and a 429 that says no
+// time to come back.
 func (w *wireWriter) checkStatus(code int) {
 	ctx := w.r.Context()
 	if p := w.conditionalProblem(code); p != "" {
 		w.a.log().ErrorContext(ctx, "httpwire: a handler's answer breaks its row's conditional rule", "row", w.ep.Name, "status", code, "problem", p)
 		return
+	}
+	if code == http.StatusTooManyRequests && w.Header().Get(headerRetryAfter) == "" {
+		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a 429 with no Retry-After, so its caller cannot tell when to come back", "row", w.ep.Name)
 	}
 	if w.undeclared(code) {
 		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a success status its row does not declare", "row", w.ep.Name, "status", code)

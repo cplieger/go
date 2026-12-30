@@ -5,6 +5,9 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 ## A refusal is held to the rules of the API that sends it
 
 1. A handler that writes a refusal through a catalog other than its own API's gets the status, the remediation and the rules of its own API's catalog. A code that only the other catalog holds answers `internal_error`, logged. Give `NewCatalog` each code your handlers write.
+2. A `Raw`, `Stream` or `Redirect` handler that writes the status 401 itself, such as for a wrong password, now answers `internal_error`, logged. Answer a 403 code of your own through `Catalog.WriteError`. The rows of an adapter that admits its callers itself keep their 401.
+3. A `RefusalAuditor` also gets each 403 that such a handler writes as a bare status. Its `Error` has no code, so record the row and the principal.
+4. A 429 that such a handler writes with no `Retry-After` goes out as before, and is logged at ERROR. Set the header, or answer through the catalog, which always says a wait.
 
 ## A page learns by its version that a list changed
 

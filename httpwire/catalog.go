@@ -478,7 +478,7 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	takeOver(h)
 	env, status := c.envelope(r, ep, e)
 	if m.unchallenged(status) {
-		logError(r, "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused", "code", env.Code)
+		logError(r, msgUnchallenged, "code", env.Code)
 		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
 	}
 	if m.mayHaveRun(c, env.Code, issued && env.Code == e.Code) {
