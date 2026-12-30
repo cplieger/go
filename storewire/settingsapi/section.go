@@ -57,6 +57,9 @@ type Section[T, S any] struct {
 	Removes      func(was, now T) []string
 	RemoveRight  string
 	RemoveAction string
+	// RemoveByKey lets an API key with RemoveRight do it as well. A person is still asked for
+	// the RemoveAction, so a page that somebody has left open deletes nothing.
+	RemoveByKey bool
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
@@ -183,7 +186,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "", action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, person: save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "" && !s.RemoveByKey, action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Get(ctx, q)
 				return stateOf(name, title, st), err
@@ -218,10 +221,12 @@ func (s *Section[T, S]) saveCodes(set *Set) []errcode.Code {
 // removing is the actions of the save's row, once what Removes asks for makes sense.
 func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, error) {
 	switch {
-	case s.Removes == nil && s.RemoveRight == "" && s.RemoveAction == "":
+	case s.Removes == nil && s.RemoveRight == "" && s.RemoveAction == "" && !s.RemoveByKey:
 		return nil, nil
 	case s.Removes == nil || s.RemoveRight == "" && s.RemoveAction == "":
 		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these need Removes")
+	case s.RemoveByKey && (s.RemoveRight == "" || s.RemoveAction == ""):
+		return nil, errors.New("its RemoveByKey is for a RemoveAction that a key with the RemoveRight need not take")
 	}
 	if _, err := set.asks(saver, s.RemoveRight); err != nil {
 		return nil, fmt.Errorf("its RemoveRight: %w", err)
@@ -263,12 +268,14 @@ func below(at string, fields []string) []string {
 
 // lacks is why the caller may delete nothing by this section, nil when they may.
 func (s *Section[T, S]) lacks(ctx context.Context, set *Set, ask askPerson) error {
-	// To a key it says first that this takes a person, whatever its rights are.
-	key := s.RemoveAction != "" && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey
-	if !key && s.RemoveRight != "" && !set.may(ctx, s.RemoveRight) {
+	person, key := s.RemoveAction != "", isKey(ctx)
+	if person && key && !s.RemoveByKey { // whatever its rights are
+		return ask(ctx, s.RemoveAction)
+	}
+	if s.RemoveRight != "" && !set.may(ctx, s.RemoveRight) {
 		return &httpwire.Error{Code: CodeRightMissing, Message: "this deletes something, for which you need the right " + strconv.Quote(s.RemoveRight)}
 	}
-	if s.RemoveAction == "" {
+	if !person || key {
 		return nil
 	}
 	return ask(ctx, s.RemoveAction)

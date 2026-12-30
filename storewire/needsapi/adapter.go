@@ -154,8 +154,8 @@ func (n *Needs) callMute(ctx context.Context, c httpwire.Call[none, none, muteRe
 			}
 		}
 	}
-	_, by := n.c.Caller(ctx)
-	refused, err := n.mute(ctx, c.Body.Needs, until, by)
+	person, by := n.c.Caller(ctx)
+	refused, err := n.mute(ctx, c.Body.Needs, until, person, by)
 	if err == nil && len(refused) < len(c.Body.Needs) {
 		n.moved()
 	}
@@ -163,7 +163,8 @@ func (n *Needs) callMute(ctx context.Context, c httpwire.Call[none, none, muteRe
 }
 
 func (n *Needs) callUnmute(ctx context.Context, c httpwire.Call[none, none, unmuteRequest, none]) (none, error) {
-	err := n.unmute(ctx, c.Body.Needs)
+	person, _ := n.c.Caller(ctx)
+	err := n.unmute(ctx, c.Body.Needs, person)
 	if err == nil {
 		n.moved()
 	}

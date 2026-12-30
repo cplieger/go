@@ -110,6 +110,8 @@ func TestWhatRemovesAsksFor(t *testing.T) {
 	for name, row := range map[string]settingsapi.Row{
 		"nothing to ask for":          &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
 		"a right and nobody who asks": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
+		"a key and no right for it":   &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes, RemoveAction: "move", RemoveByKey: true},
+		"a key and nothing deleted":   &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveByKey: true},
 	} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
@@ -239,6 +241,53 @@ func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
 	if _, err := importer.Import(httpwire.Detached(a.last), read); err != nil || hours() != 30 {
 		t.Errorf("a person by an Importer: %v", err)
 	}
+}
+
+// "Delete the history" takes a key with the right, or a person who has just signed in. A
+// shorter time for it asks for the same.
+func TestAKeyWithTheRightDeletesByASaveToo(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.RemoveAction, r.RemoveByKey = fewerHours, "history.delete", "shorten_history", true
+			}
+		}
+	})
+	file := func(hours string) string {
+		t.Helper()
+		b := a.call(t, http.MethodGet, "export", "", "").body
+		was := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Value.Hours
+		return strings.Replace(b, `"hours": `+strconv.Itoa(int(was)), `"hours": `+hours, 1)
+	}
+	save := func(hours string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+hours+`,"report":false}}`)
+	}
+	view[scan](t, save("40"))
+	for name, tc := range map[string]struct {
+		key, old bool
+		lacks    string
+		code     errcode.Code
+	}{
+		"a key without the right":           {key: true, lacks: "history.delete", code: settingsapi.CodeRightMissing},
+		"a person without the right":        {lacks: "history.delete", code: settingsapi.CodeRightMissing},
+		"a person who has signed in before": {old: true, code: "auth_forbidden"},
+	} {
+		a.key, a.old, a.lacks = tc.key, tc.old, tc.lacks
+		if got := save("30"); got.code != tc.code || got.fields["value.hours"] != tc.code {
+			t.Errorf("%s: %d %s", name, got.status, got.body)
+		}
+		if got := a.call(t, http.MethodPost, "import", "", file("30")); got.code != tc.code || got.fields["scan.hours"] != tc.code {
+			t.Errorf("%s, by a file: %d %s", name, got.status, got.body)
+		}
+	}
+	a.key, a.old, a.lacks = true, false, "nothing"
+	view[scan](t, save("30"))
+	if got := a.call(t, http.MethodPost, "import", "", file("20")); got.status != http.StatusOK {
+		t.Errorf("a key with the right, by a file: %d %s", got.status, got.body)
+	}
+	a.key = false
+	view[scan](t, save("10"))
 }
 
 // What comes in by an Importer asks for every right that a file asks for.
@@ -981,9 +1030,9 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 		Token string `json:"token"`
 	}
 	for want, edit := range map[string]func(*settingsapi.Set){
-		"it needs Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
-		"the section \"extra\" has no row":        func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
-		"the row \"mail\" has no section":         func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
+		"it needs Settings, File and Who":  func(s *settingsapi.Set) { s.Who = nil },
+		"the section \"extra\" has no row": func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
+		"the row \"mail\" has no section":  func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
 		"cannot be named \"import\"": func(s *settingsapi.Set) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("import")})
 		},

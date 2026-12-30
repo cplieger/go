@@ -2,6 +2,30 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A save that deletes names its fields
+
+`Section.Removes` answers the names of the fields that delete something, in place of a yes or no. A refusal stands at these fields. A file of settings is asked by the same rule now, so a section with a `RemoveAction` need not be `Local` any more.
+
+1. If you have a `Removes`, answer the fields as they are named in JSON: `[]string{"days"}`.
+2. If a key with the right may delete as well, and a person only after a recent sign-in, set `RemoveByKey`.
+
+## The settings are at one address in every app
+
+`Set.Name` is `settings`, also when you leave it out, or `signin` for the set of the sign-in. `Adapter` refuses any other.
+
+1. If your set has another name, take it out. The calls are at `/settings/` then, so change your page and your programs.
+
+## The time zone comes with the library
+
+`settingsapi.General` is a section `general` with the field `time_zone`, and `settingsapi.TimeZone` the type for a section of your own. If you have written one by hand, you can use this one. The names stay as they are, and a wrong name is refused with `malformed`.
+
+## An entry can wait for one person alone
+
+`needsapi.Entry` has the new field `Person`. An app with one person has nothing to do.
+
+1. If an entry is for one person alone, name them there. Nobody else can mute it then.
+2. `needsapi.Rename`, which was in v1.0.0-dev.19 alone, is gone. A mute belongs to the `ID`, so give an entry one that does not change.
+
 ## A table says what its rows look like in a settings file
 
 `settingsapi.Table` has the new field `Give`. Without it a table goes out as before, so there is nothing to do for it. With it, a file from before still has the table's own columns: let `Take` take both, or refuse a row without the fields it needs. `Importer.Import` gives its function a map of the tables in place of their names, as `Settings.Export` of sqlitestore takes them.
