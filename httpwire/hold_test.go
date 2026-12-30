@@ -144,6 +144,9 @@ func TestHoldReturnsAValue(t *testing.T) {
 	})
 }
 
+// A hold's code the row may not answer from it is replaced: by
+// internal_not_run, which says that nothing ran, only where the catalog says
+// the code leaves everything as it was, else by internal_error.
 func TestHoldRefusalMembership(t *testing.T) {
 	for name, c := range map[string]struct {
 		req    func() *http.Request
@@ -154,10 +157,10 @@ func TestHoldRefusalMembership(t *testing.T) {
 	}{
 		"held_limit": {waitRequest, "held_limit", "held_limit", http.StatusTooManyRequests, "3"},
 		"an app's 503 its guard lists, at the hold's wait":     {waitRequest, "app_busy", "app_busy", http.StatusServiceUnavailable, "3"},
-		"a PreLookup code without NoEffect":                    {waitRequest, "app_counting", "internal_not_run", http.StatusInternalServerError, ""},
+		"a PreLookup code without NoEffect":                    {waitRequest, "app_counting", "internal_error", http.StatusInternalServerError, ""},
 		"httpserver's code in the union":                       {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "cross_origin_refused", "cross_origin_refused", http.StatusForbidden, "3"},
 		"a code outside the union":                             {waitRequest, "rate_limited", "internal_not_run", http.StatusInternalServerError, ""},
-		"the row's code with neither flag":                     {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_running", "internal_not_run", http.StatusInternalServerError, ""},
+		"the row's code with neither flag":                     {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_running", "internal_error", http.StatusInternalServerError, ""},
 		"a NoEffect code without PreLookup":                    {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "invalid_body", "internal_not_run", http.StatusInternalServerError, ""},
 		"wire_mismatch on a write":                             {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "wire_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
 		"account_mismatch":                                     {waitRequest, "account_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
@@ -186,8 +189,8 @@ func TestHoldRefusalMembership(t *testing.T) {
 			if f.runs != 0 || f.releases != 0 {
 				t.Errorf("%d handler entries and %d releases, want none", f.runs, f.releases)
 			}
-			if logged := f.log.has("ERROR", "hold"); logged != (c.want == "internal_not_run") {
-				t.Errorf("logged the hold's refusal %v, want %v: %q", logged, c.want == "internal_not_run", f.log.all())
+			if logged := f.log.has("ERROR", "hold"); logged != (c.want != c.code) {
+				t.Errorf("logged the hold's refusal %v, want %v: %q", logged, c.want != c.code, f.log.all())
 			}
 		})
 	}
@@ -209,7 +212,7 @@ func TestTheHoldJudgesAnIssuedRefusalByItsIssuedCode(t *testing.T) {
 		code    errcode.Code
 		message string
 	}{
-		"an issued code the hold may not answer": {&httpwire.Error{Code: "app_counting", Message: "counted"}, "held_limit", http.StatusInternalServerError, "internal_not_run", ""},
+		"an issued code the hold may not answer": {&httpwire.Error{Code: "app_counting", Message: "counted"}, "held_limit", http.StatusInternalServerError, "internal_error", ""},
 		"an issued code the hold may answer":     {&httpwire.Error{Code: "app_busy", Message: "busy"}, "app_counting", http.StatusServiceUnavailable, "app_busy", "busy"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -245,8 +248,8 @@ func TestTheHoldJudgesAnIssuedRefusalByItsIssuedCode(t *testing.T) {
 			if rec.Code != tc.status || env.Code != tc.code || tc.message != "" && env.Message != tc.message {
 				t.Errorf("answered %d %s, want %d %s %q", rec.Code, rec.Body, tc.status, tc.code, tc.message)
 			}
-			if logged := f.log.has("ERROR", "hold"); f.runs != 0 || f.releases != 0 || logged != (tc.code == "internal_not_run") {
-				t.Errorf("%d handler entries, %d releases, the hold's ERROR line %v: %q; want none, none and %v", f.runs, f.releases, logged, f.log.all(), tc.code == "internal_not_run")
+			if logged := f.log.has("ERROR", "hold"); f.runs != 0 || f.releases != 0 || logged != (tc.code == "internal_error") {
+				t.Errorf("%d handler entries, %d releases, the hold's ERROR line %v: %q; want none, none and %v", f.runs, f.releases, logged, f.log.all(), tc.code == "internal_error")
 			}
 		})
 	}

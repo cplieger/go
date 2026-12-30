@@ -59,11 +59,10 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 			opt(&o)
 		}
 	}
-	var guardCodes func(Access) []errcode.Code
 	if o.guard != nil {
-		guardCodes = o.guard.Codes
+		o.guardCodes = readOnce(o.guard.Codes)
 	}
-	d, errs := derive(t, guardCodes)
+	d, errs := derive(t, o.guardCodes)
 	c := &newChecker{t: d, o: &o, errs: errs}
 	bound := c.bindings(bs)
 	c.options()
@@ -723,20 +722,22 @@ func (a *API) followed(r *http.Request) bool {
 	return ok && (rt.ep.Kind == Redirect || rt.ep.Kind == Socket || isWellKnown(rt.ep.Path))
 }
 
-// hold runs next under the app's hold, writing the hold's refusal, or
-// internal_not_run when the row may not answer it from the hold. The
-// refusal resolves before its code is judged, so an issued one is judged
+// hold runs next under the app's hold, writing the hold's refusal, or a
+// failure in its place when the row may not answer it from the hold, which
+// says that nothing ran unless the refused code may have acted (failBefore).
+// The refusal resolves before its code is judged, so an issued one is judged
 // by its issued code.
 func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release, e := a.o.hold(bodiless(r))
 		if e != nil {
 			e, _, _ = markFor(w, r).resolve(e)
-			if !a.holdMayAnswer(ep, e.Code) {
-				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
-				e = &Error{Code: CodeInternalNotRun}
+			refused := e.Code
+			if !a.holdMayAnswer(ep, refused) {
+				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(refused)...)...)
+				e = &Error{Code: CodeInternalError}
 			}
-			a.table.Catalog.writeError(w, r, e, e.Code)
+			a.table.Catalog.writeError(w, r, e, refused)
 			return
 		}
 		rowWriter(w).onEnd(release)
@@ -1010,7 +1011,7 @@ func (c *newChecker) guardCodes() {
 		if c.t.AdmittedBy(&c.t.Endpoints[i]) != "" {
 			continue
 		}
-		for _, code := range rowGuardCodes(&c.t.Endpoints[i], c.o.guard.Codes) {
+		for _, code := range rowGuardCodes(&c.t.Endpoints[i], c.o.guardCodes) {
 			switch {
 			case named[code]:
 			case binderOnly(code):

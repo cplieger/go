@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -195,6 +196,43 @@ func TestNewChecksTheGuardCodesOfEachPersonForm(t *testing.T) {
 				t.Errorf("New = %v; want a refusal naming %s", err, tc.code)
 			}
 		})
+	}
+}
+
+// changingGuard is the fixture guard whose Codes drop auth_required from the
+// second time on that they are asked for an Access.
+type changingGuard struct {
+	fixtureGuard
+	asked map[string]int
+}
+
+func (g changingGuard) Codes(a httpwire.Access) []errcode.Code {
+	key := fmt.Sprintf("%#v", a)
+	if g.asked[key]++; g.asked[key] == 1 {
+		return guardCodes(a)
+	}
+	return slices.DeleteFunc(guardCodes(a), func(c errcode.Code) bool { return c == "auth_required" })
+}
+
+// New asks a guard once for its codes on each Access, so the union a row
+// publishes, the check of the codes and the refusals the row may answer
+// hold one list, also for a guard whose answer changes.
+func TestNewReadsTheGuardsCodesOnce(t *testing.T) {
+	c := newCase(t)
+	g := changingGuard{asked: map[string]int{}}
+	c.opts["guard"] = httpwire.WithGuard(g)
+	api := c.mustBuild(t)
+	for a, n := range g.asked {
+		if n != 1 {
+			t.Errorf("New asked the guard %d times for its codes on %s, want once", n, a)
+		}
+	}
+	if u := row(api.Table(), "job.get").Errors; !slices.Contains(u, "auth_required") {
+		t.Fatalf("job.get publishes %v, want auth_required among them", u)
+	}
+	rec := answer(api, request(http.MethodGet, "/api/jobs/one", "", "Refuse", "1"))
+	if env := envelopeOf(t, rec); rec.Code != http.StatusUnauthorized || env.Code != "auth_required" {
+		t.Errorf("answered %d %s, want the 401 auth_required the row publishes", rec.Code, rec.Body)
 	}
 }
 

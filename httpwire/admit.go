@@ -15,7 +15,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	if g == nil {
 		return a.anonymous(ep, next)
 	}
-	codes := slices.Clone(g.Codes(cloneAccess(ep.Access)))
+	codes := slices.Clone(a.o.guardCodes(cloneAccess(ep.Access)))
 	public, holds := ep.Access.Class == Public, rowHolds(ep)
 	if holds {
 		codes = append(codes, CodeHeldLimit)
