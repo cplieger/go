@@ -53,7 +53,7 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.get` | `GET /settings/mail` | The section, its tag, and how each secret is |
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
-| `settings.sections` | `GET /settings/sections` | Every section without its values: never saved, no longer valid, a secret is missing. And what the app still lacks to work |
+| `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing. And what the app lacks to work |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
@@ -126,7 +126,7 @@ Some apps can do nothing until somebody has told them something, such as the add
 Needs: [][]string{{"sonarr", "radarr"}, {"languages"}},
 ```
 
-One of each group is enough. The names are sections and tables of the set. `settings.sections` answers in `missing` the groups that nobody has set yet, and `[]` once the app can work. A section is set when somebody has saved it, all of it is still valid and no secret has to be typed again. A table is set with its first row, or when its `IsSet` says so, such as for a tick "all repositories" that needs no row. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
+One of each group is enough. The names are sections and tables of the set. `settings.sections` answers in `missing` the groups of which nothing is set, and `[]` when this set has all it needs. It names a section also for somebody who may not read it. A section is set when somebody has saved it, all of it is still valid and no secret has to be typed again, so a restored backup can bring it back into `missing`. A table is set with its first row, or when its `IsSet` says so, such as for a tick "all repositories" that needs no row. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
 
 ## A file of settings
 

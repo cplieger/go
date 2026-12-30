@@ -24,8 +24,10 @@ import (
 // Sections is what the list of the sections answers.
 type Sections struct {
 	Sections []SectionState `json:"sections"`
-	// Missing is what the app cannot work without and nobody has set yet: groups of
-	// sections and tables, of which one each is enough. It is empty once the app can work.
+	// Missing is what the app cannot work without and is not set now: groups of sections
+	// and tables, of which one each is enough. A section that somebody has saved is in it
+	// again while something of it is not valid or a secret has to be typed again. It names
+	// sections that the caller may not read, too.
 	Missing [][]string `json:"missing"`
 }
 
@@ -118,7 +120,7 @@ func (s *Set) whole() part {
 			{
 				Name: row + "sections", Method: http.MethodGet, Path: path + "sections", Access: s.Read, Adapter: adapterName, Owners: owners,
 				Summary:     "List the sections of the settings",
-				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and nobody has set yet.",
+				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and is not set now.",
 				Response:    reflect.TypeFor[Sections](),
 			},
 			{
@@ -154,12 +156,16 @@ func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 	err := s.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		set := map[string]bool{}
 		for _, p := range s.sections {
+			may, needed := s.mayRead(ctx, p), slices.Contains(slices.Concat(s.Needs...), p.name)
+			if !may && !needed {
+				continue
+			}
 			state, e := p.state(ctx, tx)
 			if e != nil {
 				return e
 			}
 			set[p.name] = state.Saved != nil && !state.Invalid && !state.SecretMissing
-			if s.mayRead(ctx, p) {
+			if may {
 				out.Sections = append(out.Sections, state)
 			}
 		}

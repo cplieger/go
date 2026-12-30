@@ -53,7 +53,7 @@ type Set struct {
 	Rows   []Row
 	// Needs is what the app cannot work without, as groups of sections and tables:
 	// one of each group is enough, such as {"sonarr", "radarr"}. The list of the
-	// sections says which groups nobody has set yet, for a first start.
+	// sections says of which groups nothing is set, for a first start.
 	Needs [][]string
 	// Codes and Owners are what Saving refuses with: codes of its own, and how the
 	// app's errors become codes. Every call that writes publishes them, and a
@@ -163,8 +163,8 @@ func (s *Set) needs() error {
 			errs = append(errs, errors.New("one group of Needs is empty"))
 		}
 		for _, n := range group {
-			if s.section(n) == nil && s.table(n) == nil {
-				errs = append(errs, fmt.Errorf("there is no section and no table %q, which Needs names", n))
+			if (s.section(n) == nil) == (s.table(n) == nil) {
+				errs = append(errs, fmt.Errorf("one section or one table has to have the name %q, which Needs names", n))
 			}
 		}
 	}

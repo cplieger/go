@@ -567,6 +567,22 @@ func TestWhatTheAppLacks(t *testing.T) {
 		t.Errorf("a table that says itself that it is set: %s", got.body)
 	}
 
+	// A file has no secret, so the section that comes in with it is not whole. Who may not
+	// read it hears its name all the same.
+	view[mail](t, a.call(t, http.MethodPut, "mail", view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"headers":{},"host":"one.example.org","user":"ada","port":25},"secrets":{"password":"geheim"}}`))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	other := newApp(t, func(s *settingsapi.Set) {
+		s.Needs = [][]string{{"mail"}}
+		s.Rows[0].(*settingsapi.Section[mail, mailSecrets]).ReadRight = "secrets"
+	})
+	if got := other.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	other.lacks = "secrets"
+	if got := other.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[["mail"]]}`) || strings.Contains(got.body, `"name":"mail"`) {
+		t.Errorf("a section whose secret has to be typed again: %s", got.body)
+	}
+
 	for name, needs := range map[string][][]string{"a name of nothing": {{"scan", "sonar"}}, "an empty group": {{}}} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
