@@ -25,7 +25,8 @@ const utf8 = new TextEncoder();
 /** What a generated client's read answers. */
 type ClientAnswer =
   | { ok: true; status: 200; data: string; headers: Headers }
-  | { ok: false; failure: "http"; status: number; headers: Headers }
+  | { ok: false; failure: "http"; status: number; code: string; headers: Headers }
+  | { ok: false; failure: "unexpected"; status: number; headers: Headers }
   | { ok: false; failure: "network"; status: 0 };
 
 /**
@@ -48,6 +49,8 @@ export class Server {
   late = 0;
   /** What a read of a list answers, by list. */
   readonly reads = new Map<string, "held" | number>();
+  /** Whether a refused read is answered by a proxy, with a status alone. */
+  bare = false;
   /** How long a read takes. */
   slow = 0;
   /** Lists the caller may not read. */
@@ -143,7 +146,9 @@ export class Server {
       const { status, headers } = res;
       return res.ok
         ? { ok: true, status: 200, data: await res.text(), headers }
-        : { ok: false, failure: "http", status, headers };
+        : this.bare
+          ? { ok: false, failure: "unexpected", status, headers }
+          : { ok: false, failure: "http", status, code: "refused", headers };
     } catch {
       return { ok: false, failure: "network", status: 0 };
     }

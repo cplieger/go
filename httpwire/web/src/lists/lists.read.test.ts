@@ -414,6 +414,20 @@ describe("a list that may not be read", () => {
     expect(tasks.state().is).toBe("current");
   });
 
+  it("stays when a proxy answers for an app that is away", async () => {
+    const w = world("tasks");
+    const list = w.show(w.tab(), "tasks");
+    await pass(3000);
+    w.server.bare = true;
+    for (const status of [401, 403, 404, 410]) {
+      w.server.reads.set("tasks", status);
+      const [r] = await Promise.all([list.now(), pass(3000)]);
+      expect(r).toEqual({ ok: false, why: "failed" });
+    }
+    w.server.reads.clear();
+    await Promise.all([list.now(), pass(3000)]);
+    expect(list.drawn).toEqual(["a.1", "a.1"]);
+  });
   it("is tried again when somebody looks, also when it was never read", async () => {
     const w = world("tasks");
     w.server.reads.set("tasks", 403);

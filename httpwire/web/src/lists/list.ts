@@ -12,7 +12,16 @@ export interface ReadOptions {
 /** What a read answers, which a generated client's result fits. */
 export type ReadAnswer<T> =
   | { readonly ok: true; readonly data: T; readonly headers: Headers }
-  | { readonly ok: false; readonly status?: number; readonly headers?: Headers };
+  | {
+      readonly ok: false;
+      readonly status?: number;
+      /**
+       * The code of the app's refusal. An answer without one is not from the app but from what
+       * stands before it, such as a proxy while the app is away, and refuses nothing.
+       */
+      readonly code?: string;
+      readonly headers?: Headers;
+    };
 
 /** Whether a list is right, and since when. */
 export interface ListState {
@@ -243,7 +252,7 @@ export function runList<T>(list: LiveList<T>, page: Page): Running {
       if (said) {
         heed();
       }
-    } else if (!a.ok && REFUSED.has(a.status)) {
+    } else if (!a.ok && a.code !== undefined && REFUSED.has(a.status)) {
       refuse();
     } else {
       if (a.ok && fails === 0) {
