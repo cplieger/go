@@ -103,7 +103,7 @@ The trigger client never logs an event kind the daemon sent.
 - Overlap guard: `TryLock`, `Lock` and `ReadHolder`, and `Error`, the lock, slot and stamp file failure.
 - Run coalescing: `Exclusive` with `WithLogger`, `WithQueueCapacity` and `WithGate`, `Outcome`, and `SlotFile`.
 - Subprocesses: `CommandRunner`, `NewCommandRunner`, `Command`, `ErrGroupSurvived` and `DefaultGrace`.
-- Package `trigger`: `Queue`, `Job` with its `Result`, `Execute`, `Server` and its blocking `Serve`, `Submit`, `Event` with its `EventKind`, `Error`, `PanicError` and their error values.
+- Package `trigger`: `Queue`, `Job` with its `Result`, `Execute`, `Server` and its blocking `Serve`, `Submit`, `Event` with its `EventKind` and `Refusal`, `Error`, `PanicError` and their error values.
 - Package `admit`: `Queue` with `New` and its `Config`, `Reserve`, `Publish`, `Release`, `Enqueue`, `Cancel`, `Touch`, `Wait` and `Snapshot`. The queue runs its own jobs with `Run`, or the app runs them with `Take`. Each job has a `View` with its `ID`, `State` and `Cause`. The package also exports `PanicError` and the error values. The [admission queue guide](docs/admit.md) walks through it.
 - Cadence: `Cadence` with `Scheduled`, `Daily` and `Every`.
 

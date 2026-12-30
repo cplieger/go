@@ -123,17 +123,15 @@ func socketReason(err error) string {
 
 const noOSReason = "no operating system reason"
 
-// rejectReason is what a refused submission logs: the queue's own fixed
-// reason. The rejected error's text is not the server's to publish, since
-// Queue.Submit's errors are the queue's.
-func rejectReason(err error) string {
-	switch {
-	case errors.Is(err, ErrFull):
-		return "queue full"
-	case errors.Is(err, ErrClosed):
-		return "shutting down"
+// refusal is what a refused submission sends and logs, both from fixed text: an
+// error's own goes neither over the socket nor into the log.
+func refusal(err error) (ev Event, logged string) {
+	ev = Event{Kind: EventDone, Reason: ErrFull.Error(), Refusal: RefusalQueueFull}
+	if !errors.Is(err, ErrFull) { // Submit knows ErrClosed alone beside it
+		ev.Reason, ev.Refusal = ErrClosed.Error(), RefusalShuttingDown
+		return ev, "shutting down"
 	}
-	return "submission refused"
+	return ev, "queue full"
 }
 
 // serve accepts connections until the listener is closed.
@@ -203,17 +201,18 @@ func (s *Server[P]) handle(conn net.Conn) {
 			return
 		}
 		s.log().Warn("trigger request rejected: undecodable")
-		writeEvent(s.log(), conn, Event{Kind: EventDone, OK: false, Reason: "undecodable request"})
+		writeEvent(s.log(), conn, Event{Kind: EventDone, Reason: "undecodable request", Refusal: RefusalUndecodable})
 		return
 	}
 	j := NewJob(External, payload)
 	if err := s.Queue.Submit(j); err != nil {
+		ev, reason := refusal(err)
 		if s.OnRejected != nil {
 			s.OnRejected(payload, err)
 		} else {
-			s.log().Warn("trigger request rejected", "reason", rejectReason(err))
+			s.log().Warn("trigger request rejected", "reason", reason)
 		}
-		writeEvent(s.log(), conn, Event{Kind: EventDone, OK: false, Reason: err.Error()})
+		writeEvent(s.log(), conn, ev)
 		return
 	}
 	if s.OnAccepted != nil {
