@@ -4,6 +4,8 @@
 
 sse keeps browser tabs in step with your Go server's Server-Sent Events through sleep, reconnects and restarts, with a Go hub and a matching TypeScript browser client.
 
+This page is about version 2, which gets no new releases. The code of the last one is in the tag [`sse/v2.2.1`](https://github.com/cplieger/go/tree/sse/v2.2.1/sse). Version 3 is on the [`dev` branch](https://github.com/cplieger/go/tree/dev/sse).
+
 A native `EventSource` cannot tell a silent stream from a dead one, so a tab that slept can silently stop updating. The sse hub and client replace the cursors, heartbeats and resync code you would write around that. The Go module depends on [httpserver](https://github.com/cplieger/go/tree/main/httpserver) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) from the same repository. httpserver brings that repository's [ssrf](https://github.com/cplieger/go/tree/main/ssrf) and [urlform](https://github.com/cplieger/go/tree/main/urlform), and all four otherwise use only the standard library. The TypeScript package has no runtime dependencies. Both are Apache-2.0.
 
 ## Why use it
