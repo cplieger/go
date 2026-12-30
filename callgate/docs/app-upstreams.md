@@ -98,7 +98,7 @@ In code, a counted quota per window is [`Config.WriteCap`](https://pkg.go.dev/gi
 
 ## Retries and writes
 
-### 7. No retry below a gate
+### 7. No retry below a gate, three tries of a read above it
 
 A call through a gate MUST be sent once by every layer below the gate, except for a vendor client that cannot be built with zero retries (the last item below). After a hold, the gate decides when the next call may go, and callgate adds no retry of its own ([Writes are sent once](https://github.com/cplieger/go/blob/dev/callgate/README.md#writes-are-sent-once)). Each client spells this differently.
 
@@ -107,6 +107,22 @@ A call through a gate MUST be sent once by every layer below the gate, except fo
 - A forgeapi client MUST get [`forgeapi.WithRetries(0)`](https://pkg.go.dev/github.com/cplieger/forgeapi/v3#WithRetries). Its default retries a read twice, and it never retries a write. A credential source built with options, such as `creds.NewAppSource`, MUST get the same option, since it sends mint requests of its own.
 - forgeapi resends a request answered 401 when the credential source has a `Discard` method and it answers true ([`forgeapi.CredentialSource`](https://pkg.go.dev/github.com/cplieger/forgeapi/v3#CredentialSource)), writes included. A gated forgeapi client whose source has one, such as [`creds.AppSource`](https://pkg.go.dev/github.com/cplieger/forgeapi/v3/creds#AppSource), MUST wrap that source in one whose `Discard` calls the inner source's, so the refused token is still dropped, and then answers false. The 401 then reaches the switch, which rule 9 answers as transient for a rotating credential, so the gate's next call carries whichever token the source then hands out: the same one after the forge's short delay in accepting a new token, or a fresh one. A source with no `Discard` method is never resent on a 401 and needs no wrapper.
 - A vendor client kept inside its adapter (rule 1) MUST be built with its retries off where it offers that. GitHub's [scale set client](https://pkg.go.dev/github.com/actions/scaleset) does: "A zero RetryConfig.Max disables retries" (`WithRetry`), its token exchange included, and the app retries above the gate as it does for every other client. A message session from `Client.MessageSessionClient` inherits the client's retry configuration unless its own options replace it, so a `WithRetry` passed there MUST also carry a zero `Max`. Its `AcquireJobs`, `GetMessage` and `DeleteMessage` still send once more after refreshing an expired session token, outside `Max`; that resend stays, since the refused first attempt did not run. The admin connection's one 401 or 403 resend after it mints a fresh registration token is the same class and MUST stay too: one re-authentication resend per admitted attempt, where the first send was refused before any effect. A 401 or 403 that still reaches the gate after that resend is the credential's refusal under rule 9. The adapter never repeats that resend above the gate, which would admit one token refresh as two attempts against the pool. Where the client ties that resend to its retry budget, as scaleset does (a zero `RetryConfig.Max` removes it), the adapter builds it with `RetryConfig{Max: 1}` plus a `ShouldRetry` that refuses every retry and an `OnRateLimit` that always declines. The client's own 401/403 check then allows only the admin connection's one re-authentication resend, every other request is sent once, and every rate limit reaches the gate. The adapter's test counts physical sends: the admin connection answering 401 then 200 is two sends, and any other request answering a 5xx, 429 or 403 is one. Only a vendor client that cannot be built with zero retries MAY keep its own retry of a read, and of a write in rule 8's repeat-safe class, after a transport error or a 5xx. Such a client MUST hand every rate-limit answer back to the caller at once, send through [`Gate.Wrap`](https://pkg.go.dev/github.com/cplieger/go/callgate#Gate.Wrap), which admits each retry as an attempt of its own so a held pool refuses it, and run the call under `Binding.Call`, never `Binding.Act`, which reads one write per call ([Writes and their outcome](https://github.com/cplieger/go/blob/dev/callgate/docs/actions.md#act-sends-a-write-once)).
+
+**A read MUST be tried again above the gate.** With every client below sending once, one lost answer would otherwise count as an outage until the app's next round. `httpclient.Do` around `Binding.Call` does it, with its usual three tries and about 1 and 2 seconds between them:
+
+```go
+series, err := httpclient.Do(ctx, func(ctx context.Context) (list []Series, err error) {
+	err = binding.Call(ctx, callgate.Background, func(ctx context.Context) error {
+		list, err = client.Series(ctx) // the client itself sends once
+		return err
+	})
+	return list, err
+})
+```
+
+- The gate admits each try anew, and its slot is free between them. `Do` tries again only after a passing fault, so a refusal of the gate, a refused credential or a context that ended is the end.
+- Each failed try counts towards the cooldown of background calls, five within ten minutes. So a service that is down is left alone after two reads.
+- A write MUST NOT go through it. It is sent once, by `Act` (rule 8).
 
 Two layers that both retry multiply the load on an upstream that is already refusing. The AWS Builders' Library computes 243 times the load for five layers and says "retry at a single point in the stack". Google's SRE book says requests "should only be retried at the layer immediately above the layer that is rejecting them". The vendor client's exception is a design choice: where the app cannot turn that client's retry loop off, the rule bounds it instead of banning the client. Its retries add load during an outage, bounded by its attempt count and the call's deadline, and the gate learns the failure once, at the call's end, instead of once per attempt.
 
