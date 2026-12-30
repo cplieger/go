@@ -42,7 +42,7 @@ type FileState struct {
 // Running is the file that is being saved. How far it is SQLite does not say:
 // [FileState.Took] is how long the last one took.
 type Running struct {
-	File  string
+	File  string // empty before the first one, while [Config.Before] runs
 	Since time.Time
 }
 
@@ -50,6 +50,10 @@ type Running struct {
 type State struct {
 	Files   map[string]FileState
 	Running *Running // nil when none is
+	// Reach is who else can read the folder of the backups, as at the last look, and nil
+	// when only the app can or nobody has looked. On a share it is often everybody, so
+	// the app decides whether to say it.
+	Reach *filesafe.Reach
 	// Conditions are what is wrong, the one that says most first.
 	Conditions []string
 }
@@ -59,6 +63,9 @@ func (b *Backups) State(now time.Time) State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := State{Files: maps.Clone(b.files), Running: b.now}
+	if b.reach != nil {
+		s.Reach = new(*b.reach)
+	}
 	add := func(is bool, code string) {
 		if is {
 			s.Conditions = append(s.Conditions, code)
@@ -79,18 +86,18 @@ func (b *Backups) State(now time.Time) State {
 // can have removed some, or brought others.
 func (b *Backups) refresh(ctx context.Context) error {
 	f, err := b.List(ctx)
+	var reach *filesafe.Reach
 	if err == nil {
 		b.stand(f.Backups)
+		reach, _ = filesafe.CheckDataDir(f.Dir) // of a folder it refuses, the next backup says more
 	}
 	b.mu.Lock()
-	b.gone = errors.Is(err, ErrFolderGone)
+	b.gone, b.reach = errors.Is(err, ErrFolderGone), reach
 	first := err == nil && !b.looked
 	b.looked = b.looked || first
 	b.mu.Unlock()
-	if first {
-		if reach, e := filesafe.CheckDataDir(f.Dir); e == nil && reach != nil {
-			b.c.log().Warn("backup.folder.reach_wide", "reach", reach.String())
-		}
+	if first && reach != nil {
+		b.c.log().Warn("backup.folder.reach_wide", "reach", reach.String())
 	}
 	return err
 }
@@ -106,6 +113,18 @@ func (b *Backups) stand(all []Backup) {
 		files[name] = x
 	}
 	b.files = files
+	if b.plan == nil {
+		return
+	}
+	last, _ := b.plan(time.Now())
+	for name := range b.night {
+		if !b.lacks(name, last) { // the share was away by day, and the night was good
+			s := b.files[name]
+			s.LastFailed = time.Time{}
+			b.files[name] = s
+			delete(b.night, name)
+		}
+	}
 }
 
 // standing is how each file stands by the backups of its own store.
@@ -142,7 +161,7 @@ func (b *Backups) running(r *Running) {
 
 // note keeps how a try of these files ended. A person who has stopped it needs no word
 // about a failure.
-func (b *Backups) note(ctx context.Context, files []string, made Backup, err error) {
+func (b *Backups) note(ctx context.Context, why Reason, files []string, made Backup, err error) {
 	defer b.changed()
 	if err != nil && ctx.Err() != nil {
 		return
@@ -164,6 +183,10 @@ func (b *Backups) note(ctx context.Context, files []string, made Backup, err err
 	}
 	for _, name := range files {
 		s := b.files[name]
+		delete(b.night, name)
+		if err != nil && why == Nightly {
+			b.night[name] = true
+		}
 		if err != nil {
 			s.LastFailed = now
 		} else {

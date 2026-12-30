@@ -365,7 +365,7 @@ func TestSave_rowsReadInPart(t *testing.T) {
 	err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 		part, cancel := context.WithCancel(ctx)
 		defer cancel()
-		rows, err := tx.QueryContext(part, "select 'x' union all select 'y' union all select 'z'")
+		rows, err := tx.QueryContext(part, "with recursive n(i) as (select 1 union all select i+1 from n) select i from n") // without an end
 		if err != nil {
 			return err
 		}
@@ -377,6 +377,31 @@ func TestSave_rowsReadInPart(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Save() error = %v, want %v", err, context.Canceled)
+	}
+}
+
+// SQLite finds an error in the second row, and the app does not ask rows.Err().
+func TestSave_rowsThatFailInTheMiddle(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", people...))), "app")
+	err := d.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if _, err := tx.ExecContext(ctx, "insert into people(mail) values('a')"); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, "select abs(n) from (select 1 as n union all select -9223372036854775807 - 1)")
+		if err != nil {
+			return err
+		}
+		read := 0
+		for rows.Next() {
+			read++
+		}
+		if read != 1 {
+			t.Errorf("%d rows were read, want the one before the error", read)
+		}
+		return nil
+	})
+	if got := mails(t, d); err == nil || len(got) != 0 {
+		t.Errorf("Save() error = %v, and %v is saved, want an error and nothing", err, got)
 	}
 }
 
@@ -443,6 +468,38 @@ func TestClose_whenTheTimeIsOver(t *testing.T) {
 	if _, err := s.DB("app"); !errors.Is(err, sqlitestore.ErrClosed) {
 		t.Errorf("DB() after Close() error = %v, want %v", err, sqlitestore.ErrClosed)
 	}
+}
+
+// One file is busy for longer than the app can wait. The others must not go on alone.
+func TestClose_oneFileIsBusy(t *testing.T) {
+	names := []string{"accounts", "app", "chats", "logs"}
+	var files []sqlitestore.File
+	for _, name := range names {
+		files = append(files, file(name, people...))
+	}
+	s := create(t, config(t, files...))
+	var all []*sqlitestore.DB
+	for _, name := range names {
+		all = append(all, db(t, s, name))
+	}
+	nothing := func(context.Context, *sqlitestore.Tx) error { return nil }
+	err := all[0].Read(t.Context(), func(context.Context, *sqlitestore.Tx) error {
+		over, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := s.Close(over); !errors.Is(err, sqlitestore.ErrBusy) {
+			t.Errorf("Close() beside a read error = %v, want %v", err, sqlitestore.ErrBusy)
+		}
+		for i, d := range all[1:] {
+			if err := d.Save(context.Background(), nothing); !errors.Is(err, sqlitestore.ErrClosed) {
+				t.Errorf("Save() in %s after that error = %v, want %v", names[i+1], err, sqlitestore.ErrClosed)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Errorf("Read() that was there before error = %v", err)
+	}
+	closed(t, s)
 }
 
 func TestSet_closeBesideDB_Concurrent(t *testing.T) {

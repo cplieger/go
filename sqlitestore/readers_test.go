@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
@@ -106,6 +107,18 @@ func TestRead_givenUpWhileItOpens(t *testing.T) {
 	if err := d.Rewrite(t.Context()); err != nil { // it waits for all of them
 		t.Errorf("Rewrite() after that error = %v", err)
 	}
+}
+
+// An app opens its store once for a test, and has a part of it run on a clock of its own.
+func TestRead_firstInABubble(t *testing.T) {
+	s := create(t, config(t, file("app", people...)))
+	d := db(t, s, "app")
+	synctest.Test(t, func(t *testing.T) {
+		if err := d.Read(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); err != nil {
+			t.Errorf("Read() error = %v", err)
+		}
+	})
+	closed(t, s)
 }
 
 func BenchmarkOpen(b *testing.B) {

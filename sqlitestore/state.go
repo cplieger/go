@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -53,8 +54,8 @@ type State struct {
 	Saves, NotSaved, Long uint64
 	SaveTime              time.Duration
 	// Failed are those of NotSaved that SQLite or the disk has refused, and FailingSince is
-	// when the first of them was since the last save that is on the disk, or zero. What the
-	// app itself refuses, a rule of a table or a caller who gives up is none.
+	// when the first of them was since the last save that has changed a row on the disk, or
+	// zero. What the app itself refuses, a rule of a table or a caller who gives up is none.
 	Failed       uint64
 	FailingSince time.Time
 	// Waiting is how many saves wait for their turn.
@@ -68,6 +69,22 @@ type counts struct {
 	failingSince                  time.Time
 	took                          time.Duration
 	waiting                       int
+}
+
+// ended counts a save. Only one that has written shows that the disk takes something again.
+func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) {
+	if saved {
+		n.saves++
+		if wrote {
+			n.failingSince = time.Time{}
+		}
+		return
+	}
+	n.notSaved++
+	if refused(refusal) {
+		n.failed++
+		n.failingSince = cmp.Or(n.failingSince, start)
+	}
 }
 
 // Conditions are the codes that hold now.

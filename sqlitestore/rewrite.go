@@ -82,22 +82,21 @@ func (d *DB) vacuum(ctx context.Context) error {
 // empty log means a loss, so for that moment the file is marked as it is after an
 // orderly close. It waits for the reads before its turn: one can wait for a save of its own.
 func (d *DB) logAnew(ctx context.Context) error {
-	var all []*conn
-	unmade := 0
+	var all, unmade []*conn
 	defer func() {
 		for _, r := range all {
 			d.readers <- r
 		}
-		for range unmade {
-			d.unmade <- struct{}{}
+		for _, r := range unmade {
+			d.unmade <- r
 		}
 	}()
 	for range readerCount { // nobody reads, and nobody begins to
 		select {
 		case r := <-d.readers:
 			all = append(all, r)
-		case <-d.unmade:
-			unmade++
+		case r := <-d.unmade:
+			unmade = append(unmade, r)
 		case <-ctx.Done():
 			return ctx.Err()
 		}
