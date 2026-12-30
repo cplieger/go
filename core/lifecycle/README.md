@@ -44,7 +44,9 @@ if err != nil {
 }
 ```
 
-A part works until its context ends and then returns. It can end the app itself, for example to be started anew: it returns an error of yours, and `errors.Is` finds it in what `Run` returns.
+A part works until its context ends and then returns. To finish what it has begun, it has three quarters of the time.
+
+An app that ends on purpose, for example to bring a backup back at the next start, ends the context it gave to `Run`. Then `Run` returns nil. A part that returns an error of yours ends the app as well, and `errors.Is` finds that error in what `Run` returns.
 
 ## The order of a stop
 
@@ -53,7 +55,7 @@ A part works until its context ends and then returns. It can end the app itself,
 3. When they have ended, the parts with `Last` are told. They get at least a quarter of the time, however late the others are.
 4. When all parts have ended, the functions in `Close` are called, the last one first.
 
-`Within` changes the eight seconds. Set `stop_grace_period` in your compose file to at least two seconds more. When the time is over, `Run` returns a `*LateError` with the names of the parts that still run, and calls nothing in `Close`. End the process then.
+`Within` changes the eight seconds. Set `stop_grace_period` in your compose file to at least two seconds more. When the time is over, `Run` returns a `*LateError` with the names of the parts that still run, and calls nothing in `Close`. The name is `close` when a function in `Close` was late. End the process then.
 
 ## Log events
 

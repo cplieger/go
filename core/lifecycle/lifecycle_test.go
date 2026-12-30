@@ -164,6 +164,19 @@ func TestRun_aStopThatTakesTooLong(t *testing.T) {
 	})
 }
 
+func TestRun_aCloseThatHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		began, over := time.Now(), make(chan struct{})
+		err := lifecycle.Run(ctx, lifecycle.Config{Logger: quiet(), Close: []func(context.Context) error{func(context.Context) error { <-over; return nil }}})
+		if late, ok := errors.AsType[*lifecycle.LateError](err); !ok || !reflect.DeepEqual(late.Parts, []string{"close"}) || time.Since(began) != lifecycle.DefaultWithin {
+			t.Errorf("Run = %v after %v, want close to be late after %v", err, time.Since(began), lifecycle.DefaultWithin)
+		}
+		close(over)
+	})
+}
+
 func TestRun_whatGoesWrongWhileItStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())

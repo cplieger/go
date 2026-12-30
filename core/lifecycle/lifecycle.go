@@ -43,7 +43,7 @@ type Config struct {
 	// slog.Default at the time of each.
 	Logger *slog.Logger
 	// Drain is called once as the stop begins, before a part hears of it: the place to
-	// have /healthz and /readyz say so. nil for nothing.
+	// have /healthz and /readyz say so. It returns at once. nil for nothing.
 	Drain func()
 	// Parts run side by side.
 	Parts []Part
@@ -72,8 +72,8 @@ func (e *EndedError) Error() string {
 // Unwrap returns Err.
 func (e *EndedError) Unwrap() error { return e.Err }
 
-// LateError tells which parts still ran when the time for the stop was over. Nothing was
-// closed under them, so the app has to end now.
+// LateError tells which parts still ran when the time for the stop was over, or "close" for a
+// function of Close. Nothing was closed under them, so the app has to end now.
 type LateError struct {
 	Parts []string
 }
@@ -147,9 +147,21 @@ func Run(ctx context.Context, c Config) error {
 	if len(late) > 0 {
 		return errors.Join(append(errs, &LateError{Parts: late.names()})...)
 	}
+	closed := make(chan error, 1)
+	go func() { closed <- c.closeAll(stop) }()
+	select {
+	case err := <-closed:
+		return errors.Join(append(errs, err)...)
+	case <-stop.Done():
+		return errors.Join(append(errs, &LateError{Parts: []string{"close"}})...)
+	}
+}
+
+func (c *Config) closeAll(ctx context.Context) error {
+	var errs []error
 	for _, f := range slices.Backward(c.Close) {
 		if f != nil {
-			errs = append(errs, f(stop))
+			errs = append(errs, f(ctx))
 		}
 	}
 	return errors.Join(errs...)
