@@ -550,6 +550,9 @@ func (a *API) runJSON(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 			a.writeAnswer(w, r, ep, d, rep)
 		}
 	}
+	if ep.Held {
+		aw.lift()
+	}
 	if ep.Keyed {
 		d.result = b.result
 		a.keyed(aw, r, ep, d, run)
