@@ -3,8 +3,9 @@ package urlform
 import (
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
-	"unicode/utf8"
+	"unicode"
 )
 
 // withheld stands in a log line for an address that could show a password.
@@ -52,17 +53,21 @@ func loggable(raw string) (u *url.URL, instead string) {
 	return u, ""
 }
 
-// oddHost reports an ASCII character in u's host that stands in no name, such as the '&'
-// of http://nas.example&token=secret, where somebody forgot the "/?" and every parser
-// takes the token for a part of the host. A comma parts the hosts of a database's
-// address, which no web address has more than one of.
+// oddHost reports a host that no address has, such as nas.example&token=secret of
+// http://nas.example&token=secret, where somebody forgot the "/?" and net/url takes the
+// token for a part of the host: one with a sign that stands in no name, or with a port
+// over 65535. A comma parts the hosts of a database's address, and no web address has
+// more than one.
 func oddHost(u *url.URL) bool {
-	if strings.HasPrefix(u.Host, "[") {
-		return false
+	if port, err := strconv.Atoi(u.Port()); err == nil && port > 65535 {
+		return true
 	}
 	return strings.ContainsFunc(u.Host, func(r rune) bool {
-		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r >= utf8.RuneSelf
-		return !letter && !strings.ContainsRune("-._:", r) && (r != ',' || isAuthorityScheme(u.Scheme))
+		switch {
+		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r), strings.ContainsRune("-._:[]%", r):
+			return false
+		}
+		return r != ',' || isAuthorityScheme(u.Scheme)
 	})
 }
 
