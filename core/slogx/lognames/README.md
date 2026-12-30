@@ -41,13 +41,22 @@ slog.Error("store.export.failed", "detail", err.Error()) // the text of an error
 ```
 
 - A name has at least two words, lower case, with a dot between them: `<area>.<object>.<event>`.
-- The sentence for a person stands in `detail`, where the name does not say it by itself.
-- A helper of your own that passes a message on is followed to its callers in the same package.
-- Tests, a file that imports `testing`, `testdata` and `vendor` are left out.
-- A message in a variable is refused when a field follows it. Without one, `log.Info(x)` can be a method of anything, and is left alone.
-- So is a method of a parameter whose type has no `Log` in its name, such as `f.Warn(code)` for a `f *Finding`.
-- A name that comes out of a table is seen when the row calls a small helper with it, such as `told("auth.passkey.added")`.
+- The sentence for a person stands in `detail`, where the name does not say it by itself. A function of your own can make it, as in `adviceFor(err)`.
+- Tests, a file that imports `testing`, and the folders `testdata`, `vendor` and `node_modules` are left out.
 - A folder without a single log line fails the test, since the path is wrong then.
+
+### What it takes for a log line
+
+- **A logger is known by its type or its name:** a parameter, a field or a variable of a type such as `*slog.Logger`, and else anything called `log`, `logger`, `slog` or `...Log`. So `s.toasts.Error("could not save")` is none.
+- **Anything else counts by the form of the call:** `InfoContext` and its like, or a constant message with the name of a field after it.
+
+### Where the name may come from
+
+- A constant, also of another package of the program, or several put together.
+- A parameter. The check then looks at the callers in the same package, for a function, a function in a variable or a field, and a method. Of a method it has to know the type it is called on, unless the method is lower case and the only one of its name.
+- The field of a struct, as in `for _, w := range warnings { log.Warn(w.event) }`. The check then looks at each `warning{event: "store.opened"}` of the program. It has to know the type of `w`, or `event` has to be a field of one struct alone.
+
+Any other message is refused, such as one in a local variable, since nobody can tell its name from the source. Write the log line where the name is, or hand the name to a helper.
 
 ## API
 
