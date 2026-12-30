@@ -60,6 +60,7 @@ var known = []struct {
 	{name: "ErrNested", err: sqlitestore.ErrNested, why: "a save inside a save is the handler's mistake"},
 	{name: "ErrOther", err: sqlitestore.ErrOther, why: "only restoring a backup meets it, and the call that restores says it in its own words"},
 	{name: "ErrForeign", err: sqlitestore.ErrForeign, why: "only restoring a backup meets it, and the call that restores says it in its own words"},
+	{name: "ErrSilent", err: sqlitestore.ErrSilent, why: "only a backup's folder is silent, and the calls over backups say it in their own words"},
 	{name: "ErrToday", err: sqlitestore.ErrToday, why: "only restoring a backup meets it, and the call that restores asks the person"},
 	{name: "ErrNothingBefore", err: sqlitestore.ErrNothingBefore, why: "the app asks for the earlier states before it offers one"},
 }

@@ -71,6 +71,7 @@ func Owner() *httpwire.Owner {
 		{"ErrNotKept", backup.ErrNotKept, ""},
 		{"ErrConfig", backup.ErrConfig, ""},
 		// What the store says of a backup or an earlier state, not of the app's own file.
+		{"ErrSilent", sqlitestore.ErrSilent, CodeFolderGone},
 		{"ErrNothingBefore", sqlitestore.ErrNothingBefore, CodeUnknown},
 		{"ErrNewer", sqlitestore.ErrNewer, CodeNewer},
 		{"ErrOlder", sqlitestore.ErrOlder, CodeOlder},
