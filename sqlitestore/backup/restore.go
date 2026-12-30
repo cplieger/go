@@ -32,6 +32,10 @@ type Choice struct {
 	Back string
 	// Who asks for it stands in [Change] afterwards.
 	Who string
+	// Wish is a name that the asker makes up, and stands in [Change] as well. The app
+	// often ends before a page has heard the answer to [Backups.Ask], and by it the page
+	// knows its own wish again and does not ask twice.
+	Wish string
 }
 
 // Newest is the newest earlier state that this version of the app can open.
@@ -43,11 +47,27 @@ const Newest = "newest"
 // [Backups.Last] says afterwards that it was done. A refusal is only returned, and leaves
 // what waits for the next start.
 func (b *Backups) Restore(ctx context.Context, c Choice) error {
-	return b.alone(ctx, func() error {
+	return b.instead(ctx, func() error {
 		now := time.Now()
 		err := b.bringBack(ctx, c)
 		if err == nil {
 			b.end(ctx, &wish{Choice: c, Asked: now, Begun: now}, time.Now(), "", nil)
+		}
+		return err
+	})
+}
+
+// instead changes the store in place of what waits for the next start. That is taken back
+// before, or a power cut right after the change would let the next start undo it. When do
+// fails it waits again.
+func (b *Backups) instead(ctx context.Context, do func() error) error {
+	return b.alone(ctx, func() error {
+		w, waited, err := b.withdraw(ctx)
+		if err != nil {
+			return err
+		}
+		if err = do(); err != nil && waited {
+			return errors.Join(err, b.write(context.WithoutCancel(ctx), w))
 		}
 		return err
 	})
@@ -116,14 +136,5 @@ func (b *Backups) Reset(ctx context.Context, files ...string) error {
 	if len(files) == 0 {
 		return nil
 	}
-	return b.alone(ctx, func() error {
-		w, waited, err := b.withdraw(ctx)
-		if err != nil {
-			return err
-		}
-		if err = sqlitestore.Reset(ctx, b.c.Store, files...); err != nil && waited { // nothing has changed
-			return errors.Join(err, b.write(context.WithoutCancel(ctx), w))
-		}
-		return err
-	})
+	return b.instead(ctx, func() error { return sqlitestore.Reset(ctx, b.c.Store, files...) })
 }

@@ -16,7 +16,7 @@ var (
 	directiveOpen = []byte("<!")
 )
 
-// Preflight scans body once, allocation-free, and rejects a document outside
+// Preflight scans body once, without an allocation when it accepts, and rejects a document outside
 // lim, or carrying an XML directive, before any decoder allocates a token from
 // it. A zero field of lim takes its DefaultLimits value, and a negative one is
 // a ConfigError. Each rejection is a *LimitError naming the bound and byte
@@ -185,7 +185,8 @@ func delimited(body []byte, openLen int, closeDelim []byte, maxContent, reported
 	if j := bytes.Index(window[:bound], closeDelim); j >= 0 {
 		return openLen + j + len(closeDelim), nil
 	}
-	if len(window) > bound {
+	// Without its closing mark, all of a CDATA section is content.
+	if len(window) > bound || kind == KindCDATA && len(window) > maxContent {
 		return 0, limitErr(kind, reportedLimit)
 	}
 	return len(body), nil

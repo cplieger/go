@@ -29,5 +29,10 @@ func ParseLevel(raw string, def slog.Level) (level slog.Level, ok bool) {
 	if err := parsed.UnmarshalText([]byte(s)); err != nil {
 		return def, false
 	}
+	// slog adds the offset without a check, so one that overflows turns a high level
+	// into the lowest one.
+	if strings.Contains(s, "+") && parsed < slog.LevelDebug || strings.Contains(s, "-") && parsed > slog.LevelError {
+		return def, false
+	}
 	return parsed, true
 }

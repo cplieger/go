@@ -104,8 +104,9 @@ func (a *About) read(ctx context.Context, q *conn, c Config) error {
 	return nil
 }
 
-// Identity is given to a file at its birth and stays through every update and
-// restore. A new store in the place of a lost one has another.
+// Identity is given to a file at its birth and stays through every update. A restored file
+// has that of the one whose place it takes, or a new one where there was none. Only in the
+// place of a damaged file it has that of the backup.
 func (d *DB) Identity() string { return d.in.id }
 
 // Optimize lets SQLite look at how the rows are spread, where that has changed, so
