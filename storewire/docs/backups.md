@@ -121,7 +121,7 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 5. The page asks `backups.setup.state` with the code it has until `change` has an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
 6. If `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
-Somebody who has moved stops the old app first, or gives it another folder. A store keeps its identity through a restore, so in one folder each of the two takes the backups of the other for its own and removes them by its own numbers.
+An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It says yes too while the folder does not answer.
 
 ## The folder
 

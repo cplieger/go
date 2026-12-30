@@ -697,6 +697,9 @@ func TestADeadShare(t *testing.T) {
 	a.made(t)
 	answer := backupapi.Hang(a.calls)
 	began := time.Now()
+	if !a.calls.Found(t.Context()) {
+		t.Error("a folder that does not answer counts as one without backups")
+	}
 	if got := a.call(t, http.MethodGet, "backups/runs", ""); got.code != backupapi.CodeFolderGone {
 		t.Errorf("the list: %d %s", got.status, got.body)
 	}
@@ -796,6 +799,9 @@ func TestTheSetupTakesABackup(t *testing.T) {
 		}
 	}
 	code := []string{"X-Setup", "made-up", "Account-Expect", ""}
+	if a.calls.Found(t.Context()) {
+		t.Error("an app with no backup has found one")
+	}
 	for name, got := range map[string]answer{
 		"the list":       a.call(t, http.MethodGet, "backups/setup/runs", ""),
 		"the state":      a.call(t, http.MethodGet, "backups/setup/state", ""),
@@ -812,6 +818,9 @@ func TestTheSetupTakesABackup(t *testing.T) {
 	}
 	if f := as[backupapi.Folders](t, http.StatusOK, a.call(t, http.MethodGet, "backups/setup/folders", "", code...)); f.Chosen == nil || *f.Chosen != "nas" || f.Gone {
 		t.Errorf("the folders: %+v", f)
+	}
+	if !a.calls.Found(t.Context()) {
+		t.Error("the app does not find the backup")
 	}
 	runs := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/setup/runs", "", code...)).Runs
 	if len(runs) != 1 || runs[0].Counts["notes"] != 1 {

@@ -126,6 +126,13 @@ func (c *Calls) Changed() {
 	}
 }
 
+// Found reports whether there is a backup to begin with, or the folder does not
+// answer. An app that asks for no code at home while it is empty asks for one then.
+func (c *Calls) Found(ctx context.Context) bool {
+	all, _, err := c.parts(ctx)
+	return err != nil || len(all) > 0
+}
+
 // Adapter answers the calls, for the Adapters of a table.
 func (c *Calls) Adapter() *httpwire.Adapter {
 	a := &httpwire.Adapter{
