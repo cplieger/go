@@ -65,6 +65,7 @@ The package has 18 runnable examples on pkg.go.dev, and `go test` keeps them tru
 ## API
 
 - `Sanitize` and `SanitizeSingleLine` sanitize a whole string, keeping or replacing CR and LF.
+- `ReadCapped` reads an answer up to a cap and gives back what `SanitizeCapped` gives for all of it, so that a limit never leaves half a key.
 - `SanitizeCapped` and `SanitizeSingleLineCapped` cut the raw value to the cap before sanitizing, so a huge value costs no more work than a short one. They return whether they cut, and the marker you pass counts toward the cap. A `Budget`, created with `NewBudget` or `NewSingleLineBudget`, does the same for several values that share one cap.
 - `SanitizeBounded` and `SanitizeSingleLineBounded` are the same with `...` as the marker, for a caller that does not ask whether something was cut.
 - Each of these, and `CapBytes`, `CapBytesTail` and `SanitizeError`, takes the secrets you know as its last arguments and writes `[redacted]` in the place of every one, also where JSON or a URL has escaped it.
