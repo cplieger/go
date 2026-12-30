@@ -14,7 +14,7 @@ url := base.JoinPath("api", "v3", "series").String()
 
 These spellings of one address come back the same, so you can store and compare the answer:
 
-- The scheme and the host are in lowercase. A name outside ASCII is written as Go sends it, so `http://sönarr` is `http://xn--snarr-jua`.
+- The scheme and the host are in lowercase. A name outside ASCII is written as a browser sends it, so `http://sönarr` is `http://xn--snarr-jua`.
 - Port 443 of `https` and port 80 of `http` are left out. A zero in front of a port is dropped, and so is a colon with no port behind it.
 - Slashes at the end are dropped, and several in a row become one, as `JoinPath` makes them anyway. `https://nas.example/` and `https://nas.example` are one address.
 - A character in the path that a request cannot hold is escaped, such as the space in `/tv shows`.
@@ -34,7 +34,7 @@ The error is a `*BaseURLError`. Its text says what to change and never holds the
 | `scheme` | has a scheme other than `https` and `http`, as `sonarr:8989` has |
 | `plaintext` | begins with `http://`, and you did not pass `AllowPlaintext` |
 | `user_info` | holds an `@`. Ask for a user name and a password in their own setting, and send them in a header. An `@` in a path is written as `%40` |
-| `host` | has a host that is neither a name nor an IP address. A name with an underscore, such as `my_sonarr`, is fine |
+| `host` | has a host that is neither a name nor an IP address. A name with an underscore, such as `my_sonarr`, is fine. One that ends in a number, such as `sonarr.1`, is not, since a browser takes it for an IP address |
 | `port` | has a port outside 1 to 65535 |
 | `query` | holds a `?` or a `#` |
 | `path` | has a path with `..`, a backslash or an encoded slash, which servers read in more than one way |

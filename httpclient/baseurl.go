@@ -146,7 +146,7 @@ func baseOrigin(u *url.URL) (string, BaseURLReason) {
 	name, dot := strings.CutSuffix(host, ".")
 	if !urlform.IsASCIIHost(name) {
 		var err error
-		if name, err = idna.Lookup.ToASCII(name); err != nil { // the name net/http sends
+		if name, err = idna.Lookup.ToASCII(name); err != nil { // the name net/http dials
 			return "", BaseURLHost
 		}
 	}
