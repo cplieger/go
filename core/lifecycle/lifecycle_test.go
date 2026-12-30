@@ -169,11 +169,36 @@ func TestRun_aCloseThatHangs(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		stop()
 		began, over := time.Now(), make(chan struct{})
-		err := lifecycle.Run(ctx, lifecycle.Config{Logger: quiet(), Close: []func(context.Context) error{func(context.Context) error { <-over; return nil }}})
+		full := errors.New("the disk is full")
+		err := lifecycle.Run(ctx, lifecycle.Config{Logger: quiet(), Close: []func(context.Context) error{
+			func(context.Context) error { <-over; return nil }, func(context.Context) error { return full },
+		}})
+		if !errors.Is(err, full) {
+			t.Errorf("Run = %v without what the first function of Close returned", err)
+		}
 		if late, ok := errors.AsType[*lifecycle.LateError](err); !ok || !reflect.DeepEqual(late.Parts, []string{"close"}) || time.Since(began) != lifecycle.DefaultWithin {
 			t.Errorf("Run = %v after %v, want close to be late after %v", err, time.Since(began), lifecycle.DefaultWithin)
 		}
 		close(over)
+	})
+}
+
+// What a part had to stop in the middle of is told, and is no failed stop.
+func TestRun_aCallThatTheStopCut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log, rec := capture.New()
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		err := lifecycle.Run(ctx, lifecycle.Config{Logger: log, Parts: []lifecycle.Part{
+			{Name: "ports", Run: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }},
+			{Name: "history", Run: func(ctx context.Context) error { <-ctx.Done(); return fmt.Errorf("write the last line: %w", ctx.Err()) }},
+		}})
+		if err != nil {
+			t.Errorf("Run = %v", err)
+		}
+		if got := rec.Messages(); !slices.Equal(got, []string{"lifecycle.part.cut"}) || !rec.HasAttr("lifecycle.part.cut", "stage", "history") {
+			t.Errorf("the log says %q, want one line for history", got)
+		}
 	})
 }
 

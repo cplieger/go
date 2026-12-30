@@ -39,8 +39,8 @@ type Part struct {
 
 // Config is what [Run] runs and how it stops.
 type Config struct {
-	// Logger gets a line for the end of a part that is Optional and for a panic; nil means
-	// slog.Default at the time of each.
+	// Logger gets the lines of the README's table; nil means slog.Default at the time of
+	// each.
 	Logger *slog.Logger
 	// Drain is called once as the stop begins, before a part hears of it: the place to
 	// have /healthz and /readyz say so. It returns at once. nil for nothing.
@@ -147,24 +147,26 @@ func Run(ctx context.Context, c Config) error {
 	if len(late) > 0 {
 		return errors.Join(append(errs, &LateError{Parts: late.names()})...)
 	}
-	closed := make(chan error, 1)
-	go func() { closed <- c.closeAll(stop) }()
-	select {
-	case err := <-closed:
-		return errors.Join(append(errs, err)...)
-	case <-stop.Done():
-		return errors.Join(append(errs, &LateError{Parts: []string{"close"}})...)
-	}
-}
-
-func (c *Config) closeAll(ctx context.Context) error {
-	var errs []error
-	for _, f := range slices.Backward(c.Close) {
-		if f != nil {
-			errs = append(errs, f(ctx))
+	closed := make(chan error, len(c.Close))
+	go func() {
+		defer close(closed)
+		for _, f := range slices.Backward(c.Close) {
+			if f != nil {
+				closed <- f(stop)
+			}
+		}
+	}()
+	for {
+		select {
+		case err, more := <-closed:
+			if !more {
+				return errors.Join(errs...)
+			}
+			errs = append(errs, err)
+		case <-stop.Done():
+			return errors.Join(append(errs, &LateError{Parts: []string{"close"}})...)
 		}
 	}
-	return errors.Join(errs...)
 }
 
 type runner struct {
@@ -254,6 +256,9 @@ func (r *runner) start(app context.Context, last bool) (stop context.CancelFunc,
 				r.ended <- &EndedError{Part: p.Name, Err: err}
 			case !errors.Is(err, context.Canceled):
 				run.err = err
+			case err != context.Canceled: //nolint:errorlint // that alone is what a context's end answers
+				// Most often a call that the stop cut, and sometimes a last line that was not written.
+				r.logger().Warn("lifecycle.part.cut", "stage", p.Name, "error", err)
 			}
 		}()
 	}

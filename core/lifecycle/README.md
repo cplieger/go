@@ -59,11 +59,12 @@ An app that ends on purpose, for example to bring a backup back at the next star
 
 ## Log events
 
-`Run` returns what ended the app and does not log it, so the app has one line for it. These two lines come from the package itself:
+`Run` returns what ended the app and does not log it, so the app has one line for it. These lines come from the package itself:
 
 | Event | Level | Fields |
 | --- | --- | --- |
 | `lifecycle.part.ended` | WARN, for a part with `Optional` | `stage`, `error` |
+| `lifecycle.part.cut` | WARN, for a part that the stop interrupted in a call, such as a last write | `stage`, `error` |
 | `lifecycle.part.panicked` | ERROR | `stage`, `panic_type`, `stack`, never the value |
 
 ## API
