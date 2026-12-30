@@ -1,9 +1,11 @@
 package callgate_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -155,13 +157,15 @@ func TestRecordsPerCredential(t *testing.T) {
 		}
 	})
 	inBubble(t, "second_refusal_during_save", func(t *testing.T) {
+		var logs bytes.Buffer
 		st := newStore()
 		bs := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
-		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bs })
+		g := newGate(t, st, func(c *callgate.Config) { c.Disables, c.Logger = bs, slog.New(slog.NewTextHandler(&logs, nil)) })
 		b := g.Bind(t.Context(), secret("tok-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		release := make(chan struct{})
 		second := blocked(t, b, callgate.Person, release, refused())
+		synctest.Wait() // it is under way before the first is refused
 		callgate.LastTry(b)
 		bs.block.Store(true)
 		now := make(chan struct{})
@@ -169,6 +173,7 @@ func TestRecordsPerCredential(t *testing.T) {
 		first := blocked(t, b, callgate.Person, now, refused())
 		<-bs.entered
 		bs.block.Store(false)
+		callgate.LastTry(b)
 		close(release)
 		synctest.Wait()
 		close(bs.release)
@@ -176,6 +181,9 @@ func TestRecordsPerCredential(t *testing.T) {
 		<-second
 		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
 			t.Errorf("records = %v, want one for the one credential", fps)
+		}
+		if n := strings.Count(logs.String(), "callgate.credential.disabled"); n != 1 {
+			t.Errorf("%d lines say that the credential went off, want 1: %q", n, logs.String())
 		}
 	})
 	inBubble(t, "old_token", func(t *testing.T) {

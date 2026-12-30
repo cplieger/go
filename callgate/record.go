@@ -349,7 +349,7 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 		deleted = true
 	}
 	if c := g.lookup(key); c != nil {
-		c.authUntil = time.Time{}
+		c.authUntil, c.fresh = time.Time{}, time.Now()
 	}
 	g.succeeded(key)
 	return deleted, false, nil
@@ -393,7 +393,7 @@ func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	key := credential.Key()
 	g.clearMemory(key)
 	if c := g.lookup(key); c != nil {
-		c.failures, c.authUntil, c.waitStatus = 0, time.Time{}, 0
+		c.failures, c.authUntil, c.waitStatus, c.fresh = 0, time.Time{}, 0, time.Now()
 	}
 	g.publish(time.Now())
 	return nil

@@ -359,7 +359,7 @@ func TestTeach_aContextEndedUnderTheLockAppliesNothing(t *testing.T) {
 	b := g.Bind(t.Context(), masked.NewSecret("key-a"))
 	for _, a := range []Answer{{Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Transient}, {Kind: Refused}} {
 		ctx := newEndsUnderLock(t, &g.mu)
-		if g.teach(ctx, b, a) {
+		if g.teach(ctx, b, a, time.Now()) {
 			t.Fatalf("teach applied %+v on a context that ended under the lock", a)
 		}
 	}

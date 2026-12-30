@@ -116,6 +116,65 @@ func TestRefusedSideBySide(t *testing.T) {
 	})
 }
 
+// TestLateRefusal: a refusal of a call that began before a wait ended, or before a passed
+// connection test or Forget, counts for nothing when it arrives after it.
+func TestLateRefusal(t *testing.T) {
+	late := func(t *testing.T, g *callgate.Gate, b *callgate.Binding, meanwhile func()) callgate.State {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error {
+				time.Sleep(6 * time.Minute)
+				return refusedWith(http.StatusUnauthorized)
+			})
+		}()
+		synctest.Wait()
+		meanwhile()
+		<-done
+		return g.State()
+	}
+	inBubble(t, "after_the_wait", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(t.Context(), secret("key-a"))
+		s := late(t, g, b, func() { _ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusUnauthorized))) })
+		if s.Code != "" {
+			t.Errorf("State = %+v, want none of a second refusal", s)
+		}
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusUnauthorized)))
+		if s := g.State(); s.Until.Sub(start) != 30*time.Minute {
+			t.Errorf("State after the next refusal = %+v, want the second wait, 30 minutes", s)
+		}
+	})
+	inBubble(t, "after_a_passed_test", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(t.Context(), secret("key-a"))
+		s := late(t, g, b, func() {
+			time.Sleep(time.Second)
+			if _, err := g.Probe(t.Context(), secret("key-a"), returns(nil)); err != nil {
+				t.Fatalf("Probe: %v", err)
+			}
+		})
+		if s.Code != "" {
+			t.Errorf("State = %+v, want ok: the key was tested good after that call began", s)
+		}
+	})
+	inBubble(t, "after_Forget", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(t.Context(), secret("key-a"))
+		s := late(t, g, b, func() {
+			time.Sleep(time.Second)
+			if err := g.Forget(t.Context(), secret("key-a")); err != nil {
+				t.Fatalf("Forget: %v", err)
+			}
+		})
+		if s.Code != "" {
+			t.Errorf("State = %+v, want ok", s)
+		}
+	})
+}
+
 // TestDisableIsLogged: one line at ERROR when the credential goes off, none for the waits
 // before it nor for a gate that reads the record later.
 func TestDisableIsLogged(t *testing.T) {

@@ -51,7 +51,8 @@ type Config struct {
 	// Inside a call or not, net/http following such an attempt or a write it
 	// names with another method is refused write_redirect.
 	WriteOf func(*http.Request) (write, known bool)
-	// Logger receives the gate's own failures, such as a disable record it
+	// Logger receives one line at ERROR when a credential goes off, and the
+	// gate's own failures, such as a disable record it
 	// could not write, a store's named by its error's class (context
 	// canceled, deadline exceeded or store error) and never its text; nil is
 	// slog.Default(). An attempt logs on the Logger of the Config its call was

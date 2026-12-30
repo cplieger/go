@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -526,15 +527,36 @@ func TestCancelledCallsTeachNoFailure(t *testing.T) {
 }
 
 func TestCredentialLRU(t *testing.T) {
-	inBubble(t, "fifth_evicts_oldest", func(t *testing.T) {
+	inBubble(t, "a_refused_one_stays", func(t *testing.T) {
 		g := newGate(t, newStore())
 		a := g.Bind(t.Context(), secret("key-a"))
-		_ = a.Call(t.Context(), callgate.Background, returns(refused()))
-		for _, k := range []string{"key-b", "key-c", "key-d", "key-e"} {
-			g.Bind(t.Context(), secret(k))
+		others := func() {
+			for _, k := range []string{"key-b", "key-c", "key-d", "key-e", "key-f"} {
+				_ = g.Bind(t.Context(), secret(k)).Call(t.Context(), callgate.Background, returns(nil))
+			}
 		}
-		if called, err := ran(t, a, callgate.Background); !called || err != nil {
-			t.Errorf("the least recently used key kept its wait: ran %v, err %v", called, err)
+		for range 2 {
+			_ = a.Call(t.Context(), callgate.Person, returns(refused()))
+			others()
+			_, err := ran(t, a, callgate.Person)
+			refusal(t, err, "upstream_credential_wait")
+			time.Sleep(time.Hour)
+			others()
+		}
+		_ = a.Call(t.Context(), callgate.Person, returns(refused()))
+		if s := a.State(); s.Code != callgate.StateCredentialDisabled {
+			t.Errorf("after three refusals among five other keys: State = %+v, want credential_disabled", s)
+		}
+	})
+	inBubble(t, "past_64_the_oldest_goes", func(t *testing.T) {
+		g := newGate(t, newStore())
+		first := g.Bind(t.Context(), secret("key-0"))
+		_ = first.Call(t.Context(), callgate.Person, returns(refused()))
+		for i := range 64 {
+			_ = g.Bind(t.Context(), secret("key-"+strconv.Itoa(i+1))).Call(t.Context(), callgate.Person, returns(refused()))
+		}
+		if called, err := ran(t, first, callgate.Person); !called || err != nil {
+			t.Errorf("the oldest of 65 refused keys is still remembered: ran %v, err %v", called, err)
 		}
 	})
 	inBubble(t, "four_kept", func(t *testing.T) {
