@@ -3,7 +3,9 @@ package urlform
 import (
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // withheld stands in a log line for an address that could show a password.
@@ -13,8 +15,9 @@ const withheld = "[url withheld]"
 // port that the scheme of a web address means anyway. It never shows a user name,
 // a password, a path, a query or a fragment, so it is the one for an address a
 // person entered, such as a webhook's, whose path can be the key. It answers
-// "[url withheld]" for a text without a scheme and a host, and for one that may
-// hide a password (see [Form].HasHiddenUserInfo), and "" for an empty one.
+// "[url withheld]" for a text without a scheme and a host, for one that may hide a
+// password (see [Form].HasHiddenUserInfo), and for one with a line break inside or a host
+// that no address has, since a key can stand there. It answers "" for an empty one.
 func LogOrigin(raw string) string {
 	u, instead := loggable(raw)
 	if u == nil {
@@ -44,10 +47,42 @@ func loggable(raw string) (u *url.URL, instead string) {
 	switch {
 	case f.Class == ClassEmpty:
 		return nil, ""
-	case f.Class != ClassAbsolute || f.HasHiddenUserInfo:
+	case f.Class != ClassAbsolute || f.HasHiddenUserInfo || strings.ContainsAny(trimEdges(raw), "\t\r\n") || oddHost(u):
 		return nil, withheld
 	}
 	return u, ""
+}
+
+// oddHost reports a host that no address has, such as nas.example&token=secret of
+// http://nas.example&token=secret, where somebody forgot the "/?" and net/url takes the
+// token for a part of the host: one with a sign that stands in no name, or with more
+// behind a colon than a port. A comma parts the hosts of a database's address, and no web
+// address has more than one.
+func oddHost(u *url.URL) bool {
+	if strings.HasPrefix(u.Host, "[") { // an IPv6 address, with a zone
+		return !isPort(u.Port()) || strings.ContainsFunc(u.Host, func(r rune) bool { return !inName(r) && !strings.ContainsRune("[]:%", r) })
+	}
+	if isAuthorityScheme(u.Scheme) && strings.Contains(u.Host, ",") {
+		return true
+	}
+	for host := range strings.SplitSeq(u.Host, ",") {
+		name, port, _ := strings.Cut(host, ":")
+		if !isPort(port) || strings.ContainsFunc(name, func(r rune) bool { return !inName(r) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPort(s string) bool {
+	_, err := strconv.ParseUint(s, 10, 16)
+	return s == "" || err == nil
+}
+
+// inName reports a character that can stand in a host's name, the middle dots of Catalan
+// and Japanese and the two joiners of Persian and Indian scripts included.
+func inName(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsDigit(r) || strings.ContainsRune("-._\u00b7\u30fb\u200c\u200d", r)
 }
 
 func logOrigin(u *url.URL) string {
