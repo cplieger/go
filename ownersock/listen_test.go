@@ -455,7 +455,7 @@ func TestListen_chmodStaysInTheDirectory(t *testing.T) {
 	if err := os.Chmod(outside, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	old := chmod
+	old, swapped := chmod, false
 	chmod = func(root *os.Root, name string, mode os.FileMode) error {
 		if err := os.Remove(path); err != nil {
 			return err
@@ -463,12 +463,16 @@ func TestListen_chmodStaysInTheDirectory(t *testing.T) {
 		if err := os.Symlink(outside, path); err != nil {
 			return err
 		}
+		swapped = true
 		return old(root, name, mode)
 	}
 	t.Cleanup(func() { chmod = old })
 	if ln, err := Listen(Config{Path: path}); err == nil {
 		_ = ln.Close()
 		t.Error("Listen succeeded with the socket's name swapped for a symlink out of its directory, want the chmod refused")
+	}
+	if !swapped {
+		t.Fatal("Listen ended before the swap")
 	}
 	fi, err := os.Stat(outside)
 	if err != nil {
