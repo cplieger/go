@@ -318,6 +318,10 @@ type markedRefusal struct {
 	status int
 	token  int
 	poison bool
+	// passed says that an inner API's writer sent it (send): it counts only
+	// beside its own status, since the row may answer something else over
+	// the header it copied.
+	passed bool
 }
 
 // late reports whether f, a refusal whose mark arrived with final status
@@ -346,7 +350,7 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 		return
 	}
 	m.mu.Lock()
-	if _, ok := m.named(held); ok {
+	if was, ok := m.named(held); ok && !was.passed {
 		f = markedRefusal{poison: true}
 	}
 	f.token = len(m.refusals) + 1
@@ -355,14 +359,20 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 	h[refusalMark] = []string{strconv.Itoa(f.token)}
 }
 
-func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
+// unmark takes the mark off h, about to go out with the final status code,
+// and answers the refusal it names.
+func (m *handlerMark) unmark(h http.Header, code int) (markedRefusal, bool) {
 	held := takeMark(h)
 	if m == nil || len(held) == 0 {
 		return markedRefusal{}, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.named(held)
+	f, ok := m.named(held)
+	if f.passed && f.status != code {
+		return markedRefusal{}, false
+	}
+	return f, ok
 }
 
 // named is the refusal held, a mark's values, names: m's refusal for one

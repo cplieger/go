@@ -74,7 +74,7 @@ func (b *answerBuffer) WriteHeader(code int) {
 	if code < http.StatusOK {
 		return
 	}
-	f, refused := markIn(b.ctx).unmark(b.header)
+	f, refused := markIn(b.ctx).unmark(b.header, code)
 	switch {
 	case refused && f.late(b.status, b.answered, code):
 		b.failed = true

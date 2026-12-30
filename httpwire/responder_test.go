@@ -470,6 +470,57 @@ func TestAnInnerAPIsRefusalPassesTheRowThatDispatchedIt(t *testing.T) {
 	}
 }
 
+// A row that keeps an inner API's 401 to itself, copies its header and
+// answers something else is judged by what it answers: the inner refusal's
+// mark on that header is spent.
+func TestARowTranslatesAnInnerAPIsRefusal(t *testing.T) {
+	bare := func(code int) func(*httpwire.Catalog, http.ResponseWriter, *http.Request) {
+		return func(_ *httpwire.Catalog, w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(code)
+			_, _ = io.WriteString(w, "translated")
+		}
+	}
+	for name, tc := range map[string]struct {
+		translate func(*httpwire.Catalog, http.ResponseWriter, *http.Request)
+		status    int
+		body      string
+		want      []refusalCall
+	}{
+		"a bare 502": {bare(http.StatusBadGateway), http.StatusBadGateway, "translated", nil},
+		"a body and a 200": {func(_ *httpwire.Catalog, w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "translated")
+		}, http.StatusOK, "translated", nil},
+		"a bare 403": {bare(http.StatusForbidden), http.StatusForbidden, "translated", []refusalCall{{row: "archive.export", kind: httpwire.ShapeSession}}},
+		"a catalog refusal": {func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) {
+			c.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "translated"})
+		}, http.StatusForbidden, `"code":"fixture_not_owned"`, []refusalCall{{row: "archive.export", code: codeNotOwned, message: "translated", kind: httpwire.ShapeSession}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ic, _, _ := auditCase(t, session, notOwned)
+			inner := ic.mustBuild(t)
+			oc, calls, rec := auditCase(t, session, notOwned)
+			catalog := oc.tb.Catalog
+			oc.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				kept := httptest.NewRecorder()
+				inner.ServeHTTP(kept, request(http.MethodPost, "/api/archive/export", "", "Refuse", "1").WithContext(r.Context()))
+				if kept.Code != http.StatusUnauthorized {
+					t.Errorf("the inner API answered %d, want 401", kept.Code)
+				}
+				maps.Copy(w.Header(), kept.Header())
+				w.Header().Del("WWW-Authenticate")
+				tc.translate(catalog, w, r)
+			}))
+			oc.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
+			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.body) || !slices.EqualFunc(*calls, tc.want, equalCall) {
+				t.Errorf("answered %d %s; Refused saw %+v, want %d holding %q and %+v", rec.Code, rec.Body, *calls, tc.status, tc.body, tc.want)
+			}
+			if got := rec.Result().Header["Httpwire-Refusal"]; got != nil {
+				t.Errorf("the answer carries the refusal's mark %q", got)
+			}
+		})
+	}
+}
+
 // A listener refusal a row's handler writes to a writer of the listener's
 // own, with no httpserver.Logging of its own, names its code on the
 // dispatching request's access line. Its id is its context's (outer-1, or

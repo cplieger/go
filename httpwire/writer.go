@@ -166,7 +166,7 @@ func (w *wireWriter) WriteHeader(code int) {
 		}
 		return
 	}
-	f, refused := w.mark.unmark(w.w.Header())
+	f, refused := w.mark.unmark(w.w.Header(), code)
 	switch {
 	case w.replaced != "":
 	case w.capped():
@@ -360,7 +360,7 @@ func (w *wireWriter) send() {
 	takeMark(h)
 	if w.outer != nil && (w.status == http.StatusUnauthorized || w.status == http.StatusForbidden && w.audits) {
 		// Judged here, so the outer row's writer takes it as it is.
-		w.outer.mark(h, markedRefusal{status: w.status})
+		w.outer.mark(h, markedRefusal{status: w.status, passed: true})
 		w.passed = h[refusalMark]
 	}
 	w.w.WriteHeader(w.status)
