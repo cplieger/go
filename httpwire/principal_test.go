@@ -265,6 +265,7 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 		"a 401 with its challenge":             {admit: refuse(httpwire.Anonymous(), "auth_required", `Cookie realm="app"`), path: "/api/jobs", status: 401, code: "auth_required", challenge: `Cookie realm="app"`, hint: `""`},
 		"a refused session keeps its hint":     {admit: refuse(session, "auth_required", `Cookie realm="app"`), path: "/api/jobs", status: 401, code: "auth_required", challenge: `Cookie realm="app"`, hint: `"` + hintA + `"`},
 		"a 403 with insufficient_scope":        {admit: refuse(key, "auth_scope_required", `Bearer error="insufficient_scope"`), path: "/api/jobs/x", status: 403, code: "auth_scope_required", challenge: `Bearer error="insufficient_scope"`, hint: `""`},
+		"a 401 with a blank challenge":         {admit: refuse(httpwire.Anonymous(), "auth_required", " \t"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
 		"a 401 with no challenge":              {admit: refuse(httpwire.Anonymous(), "auth_required", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
 		"a code off the row's Codes":           {admit: refuse(httpwire.Anonymous(), "auth_forbidden", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
 		"a code no catalog row holds":          {admit: refuse(httpwire.Anonymous(), "no_such_code", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
