@@ -106,7 +106,7 @@ type SignIn struct {
 // Answer is a union with the names of a standard.
 type Answer struct {
 	Kind  string          `json:"kind"`
-	RawID json.RawMessage `json:"rawId,omitempty"`
+	RawID json.RawMessage `json:"rawId"`
 }
 
 // ForeignNames names the standard.
