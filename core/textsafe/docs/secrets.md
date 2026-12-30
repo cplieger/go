@@ -7,7 +7,7 @@ reason, cut := textsafe.SanitizeSingleLineCapped(body, maxReasonBytes, "...", ap
 slog.Warn("upstream refused", "reason", reason, "reason_truncated", cut)
 ```
 
-`Sanitize`, `SanitizeSingleLine`, their `Capped` and `Bounded` forms, `CapBytes`, `CapBytesTail`, `SanitizeError`, `NewBudget`, `NewSingleLineBudget` and `Untrusted.SingleLine` all take them. Without a secret nothing is searched.
+`Sanitize`, `SanitizeSingleLine`, their `Capped` and `Bounded` forms, `ReadCapped`, `CapBytes`, `CapBytesTail`, `SanitizeError`, `NewBudget`, `NewSingleLineBudget` and `Untrusted.SingleLine` all take them. Without a secret nothing is searched.
 
 The other forms of an `Untrusted` take none, since an interface fixes how they are called. For a text that can quote your key, use `Sanitize(u.Raw(), apiKey)` in their place. `Raw` and `BearerCredential` give back the exact bytes, which is what they are for.
 

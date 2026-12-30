@@ -8,7 +8,8 @@ import (
 // ReadCapped reads a text of at most n bytes, marker included, from r. It is what
 // SanitizeCapped gives for all that r holds: a secret that begins within the cap is
 // taken out whole, however it is spelled, and cut reports that the text goes on. It
-// reads past n only as far as such a secret can end, so an endless r costs no more.
+// reads past n at most twice as far as a secret can reach, and one byte, so an endless
+// r costs no more.
 //
 // Use it in place of an io.LimitReader before one of the other functions. The limit of
 // that reader can cut a secret in two, and half a secret is not found.
