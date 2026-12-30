@@ -85,6 +85,8 @@ func TestAnAddressInALogLine(t *testing.T) {
 		{"http://[fe80::1%25eth0&token=secret]", withheld, withheld},
 		{"https://plex.example\uff06token\uff1dsecret", withheld, withheld},
 		{"https://plex.example:123456", withheld, withheld},
+		{"https://plex.example:123456789012345678901234567890", withheld, withheld},
+		{"https://plex.example]secret", withheld, withheld},
 		{"https://plex.example:65535/x", "https://plex.example:65535", "https://plex.example:65535/x"},
 		{"https://\u0939\u093f\u0928\u094d\u0926\u0940.example", "https://%E0%A4%B9%E0%A4%BF%E0%A4%A8%E0%A5%8D%E0%A4%A6%E0%A5%80.example", "https://%E0%A4%B9%E0%A4%BF%E0%A4%A8%E0%A5%8D%E0%A4%A6%E0%A5%80.example"},
 		{"http://plex_server:32400/x", "http://plex_server:32400", "http://plex_server:32400/x"},

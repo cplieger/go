@@ -59,12 +59,18 @@ func loggable(raw string) (u *url.URL, instead string) {
 // over 65535. A comma parts the hosts of a database's address, and no web address has
 // more than one.
 func oddHost(u *url.URL) bool {
-	if port, err := strconv.Atoi(u.Port()); err == nil && port > 65535 {
-		return true
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return true
+		}
+	}
+	signs := "-._:"
+	if strings.HasPrefix(u.Host, "[") {
+		signs += "[]%" // an IPv6 address, with a zone
 	}
 	return strings.ContainsFunc(u.Host, func(r rune) bool {
 		switch {
-		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r), strings.ContainsRune("-._:[]%", r):
+		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r), strings.ContainsRune(signs, r):
 			return false
 		}
 		return r != ',' || isAuthorityScheme(u.Scheme)
