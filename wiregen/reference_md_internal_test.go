@@ -374,3 +374,41 @@ func TestReferenceParity(t *testing.T) {
 		t.Errorf("the page is too thin to compare: %d headings, %d codes, %d links", len(s.headings), len(s.codes), len(s.links))
 	}
 }
+
+// The contents list has one line for each call, in the order of the calls
+// below it: the call's heading as a link to it, then its summary.
+func TestReferenceIndex(t *testing.T) {
+	d := refDoc(t)
+	calls := 0
+	for _, methods := range d["paths"].(map[string]any) {
+		calls += len(methods.(map[string]any))
+	}
+	doc := refEncode(t, d)
+	page, err := refHTML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := refMD(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlLine := regexp.MustCompile(`(?m)^<li><a href="#(op[^"]+)">(<code>.+</code> .+)</a> - (.+)</li>$`)
+	htmlCall := regexp.MustCompile(`(?m)^<h3 id="(op[^"]+)">(<code>.+</code> .+)</h3>\n<p>(.+)</p>$`)
+	if got, want := rowsOf(htmlLine, page), rowsOf(htmlCall, page); len(got) != calls || !slices.Equal(got, want) {
+		t.Errorf("the HTML index of %d calls is\n%s\nwant\n%s", calls, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	mdLine := regexp.MustCompile("(?m)^  - \\[(`[A-Z]+ .+` .+)\\]\\(#[^)]+\\) - (.+)$")
+	mdCall := regexp.MustCompile("(?m)^### (`[A-Z]+ .+` .+)\n\n(.+)$")
+	if got, want := rowsOf(mdLine, md), rowsOf(mdCall, md); len(got) != calls || !slices.Equal(got, want) {
+		t.Errorf("the Markdown index of %d calls is\n%s\nwant\n%s", calls, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// rowsOf is each match of re in s, its groups joined.
+func rowsOf(re *regexp.Regexp, s string) []string {
+	var out []string
+	for _, m := range re.FindAllStringSubmatch(s, -1) {
+		out = append(out, strings.Join(m[1:], " | "))
+	}
+	return out
+}

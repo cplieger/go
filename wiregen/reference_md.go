@@ -44,6 +44,14 @@ func opTitle(op *refOp) []refInline {
 	return []refInline{code(op.Method + " " + op.Path), text(" " + op.Name)}
 }
 
+// opAbout is what op's line in the contents list says after its link.
+func opAbout(op *refOp) []refInline {
+	if op.Summary == "" {
+		return nil
+	}
+	return []refInline{text(" - " + op.Summary)}
+}
+
 func shapeTitle(s *refShape) []refInline { return []refInline{text("Shape "), code(s.Name)} }
 
 func (w *mdWriter) page(p *refPage) {
@@ -85,12 +93,12 @@ func (w *mdWriter) page(p *refPage) {
 
 func (w *mdWriter) contents(p *refPage) {
 	type entry struct {
-		link   refInline
+		runs   []refInline
 		nested bool
 	}
 	var items []entry
-	add := func(title []refInline, anchor string, nested bool) {
-		items = append(items, entry{anchorLink(anchor, title...), nested})
+	add := func(title []refInline, anchor string, nested bool, about ...refInline) {
+		items = append(items, entry{append([]refInline{anchorLink(anchor, title...)}, about...), nested})
 	}
 	if len(p.Overview) > 0 {
 		add([]refInline{text("Overview")}, "overview", false)
@@ -105,7 +113,7 @@ func (w *mdWriter) contents(p *refPage) {
 		a := &p.Areas[i]
 		add(areaTitle(a), a.Anchor, false)
 		for j := range a.Ops {
-			add(opTitle(&a.Ops[j]), a.Ops[j].Anchor, true)
+			add(opTitle(&a.Ops[j]), a.Ops[j].Anchor, true, opAbout(&a.Ops[j])...)
 		}
 	}
 	if len(p.Errors) > 0 {
@@ -128,7 +136,7 @@ func (w *mdWriter) contents(p *refPage) {
 		}
 		w.b.WriteString(marker)
 		w.bol = true
-		w.inlineIn([]refInline{it.link}, mdFlow, "")
+		w.inlineIn(it.runs, mdFlow, "")
 		w.b.WriteByte('\n')
 	}
 }
