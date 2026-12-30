@@ -43,7 +43,7 @@ func TestDescribe_errors(t *testing.T) {
 	for want, err := range map[string]error{
 		"The name server did not answer in time.":                      dns(net.DNSError{IsTimeout: true, IsTemporary: true}),
 		"The server's name leads to no address.":                       dns(net.DNSError{IsNotFound: true}),
-		"The server's name could not be looked up at the moment.":      dns(net.DNSError{IsTemporary: true}),
+		"The name server could not look up the server's name.":         dns(net.DNSError{IsTemporary: true}),
 		"The server's name could not be looked up.":                    ssrf.NewError(ssrf.KindDNSFailed, "SECRET", nil),
 		"The address is not public, and only public ones are allowed.": ssrf.NewError(ssrf.KindNonPublicIP, "SECRET", &net.DNSError{IsTimeout: true}),
 		"The proxy did not answer in time.":                            &ssrf.ProxyError{Reason: ssrf.ProxyTimeout},

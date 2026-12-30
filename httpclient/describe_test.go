@@ -53,16 +53,16 @@ func TestDescribe(t *testing.T) {
 		return &net.OpError{Op: op, Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(10, 9, 8, 6), Port: 3128}, Err: err}
 	}
 	for want, errs := range map[string][]error{
-		"The name server did not answer in time.":                 {dns(net.DNSError{IsTimeout: true, IsTemporary: true})},
-		"The server's name could not be looked up at the moment.": {dns(net.DNSError{IsTemporary: true})},
-		"The server's name leads to no address.":                  {dns(net.DNSError{IsNotFound: true})},
-		"The server's name could not be looked up.":               {dns(net.DNSError{})},
-		"Nothing answers at the server's address and port.":       {dial(os.NewSyscallError("connect", syscall.ECONNREFUSED))},
+		"The name server did not answer in time.":              {dns(net.DNSError{IsTimeout: true, IsTemporary: true})},
+		"The name server could not look up the server's name.": {dns(net.DNSError{IsTemporary: true})},
+		"The server's name leads to no address.":               {dns(net.DNSError{IsNotFound: true})},
+		"The server's name could not be looked up.":            {dns(net.DNSError{})},
+		"Nothing answers at the server's address and port.":    {dial(os.NewSyscallError("connect", syscall.ECONNREFUSED))},
 		"The server's machine cannot be reached over the network.": {
 			dial(os.NewSyscallError("connect", syscall.EHOSTUNREACH)), dial(os.NewSyscallError("connect", syscall.ENETUNREACH)),
 		},
 		"The connection ended before the answer was complete.": {
-			dial(os.NewSyscallError("read", syscall.ECONNRESET)), io.ErrUnexpectedEOF, dial(net.ErrClosed), io.ErrClosedPipe, io.EOF, &url.Error{Op: "Get", URL: "https://nas", Err: io.EOF},
+			dial(os.NewSyscallError("read", syscall.ECONNRESET)), io.ErrUnexpectedEOF, dial(net.ErrClosed), io.ErrClosedPipe, dial(io.EOF), errors.New("http2: client connection lost"), &url.Error{Op: "Get", URL: "https://nas", Err: io.EOF},
 		},
 		"No answer came in time.": {
 			dial(os.ErrDeadlineExceeded), context.DeadlineExceeded, httpclient.AttemptTimeout(errors.New("SECRET")),
@@ -70,10 +70,13 @@ func TestDescribe(t *testing.T) {
 		"The server's certificate comes from an authority that this app does not trust.": {
 			dial(&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}),
 		},
-		"The server's certificate is for another name.":              {dial(&tls.CertificateVerificationError{Err: x509.HostnameError{Host: "nas", Certificate: &x509.Certificate{}}})},
-		"The server's certificate has expired, or is not valid yet.": {dial(x509.CertificateInvalidError{Reason: x509.Expired, Detail: "SECRET"})},
-		"The server's certificate is not valid.":                     {dial(x509.CertificateInvalidError{Reason: x509.NotAuthorizedToSign})},
-		"The server answers in plain HTTP where HTTPS is expected.":  {dial(tls.RecordHeaderError{RecordHeader: [5]byte([]byte("HTTP/"))}), http.ErrSchemeMismatch},
+		"The server's certificate is for another name.":                       {dial(&tls.CertificateVerificationError{Err: x509.HostnameError{Host: "nas", Certificate: &x509.Certificate{DNSNames: []string{"tv"}}}}), dial(x509.HostnameError{Host: "nas"})},
+		"The server's certificate has no list of names (SAN), and needs one.": {dial(x509.HostnameError{Host: "nas", Certificate: &x509.Certificate{}})},
+		"The answer is empty, or it broke off.":                               {io.EOF},
+		"The proxy wants a login, or did not accept the one it got.":          {httpclient.NewStatusError(407, 0)},
+		"The server's certificate has expired, or is not valid yet.":          {dial(x509.CertificateInvalidError{Reason: x509.Expired, Detail: "SECRET"})},
+		"The server's certificate is not valid.":                              {dial(x509.CertificateInvalidError{Reason: x509.NotAuthorizedToSign})},
+		"The server answers in plain HTTP where HTTPS is expected.":           {dial(tls.RecordHeaderError{RecordHeader: [5]byte([]byte("HTTP/"))}), http.ErrSchemeMismatch},
 		"The secure connection to the server failed.": {
 			dial(tls.RecordHeaderError{}), &tls.CertificateVerificationError{Err: errors.New("SECRET")},
 			&net.OpError{Op: "remote error", Err: errors.New("SECRET")},
@@ -150,6 +153,32 @@ func TestDescribe_everyReason(t *testing.T) {
 		if d.Describe() == "" {
 			t.Errorf("a nil *%s has no words", name)
 		}
+	}
+}
+
+// A stream of HTTP/2 that a server ends in the middle of its answer.
+func TestDescribe_brokenStream(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "half")
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, err = io.ReadAll(resp.Body)
+	if got, want := httpclient.Describe(err), httpclient.CauseReset.Describe(); resp.ProtoMajor != 2 || got != want {
+		t.Errorf("HTTP/%d: Describe(%v) = %q, want HTTP/2 and %q", resp.ProtoMajor, err, got, want)
 	}
 }
 

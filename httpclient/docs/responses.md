@@ -64,7 +64,7 @@ if err != nil {
 - It says more than a cause. A name that leads nowhere reads differently from a name server that keeps silent, and an unknown certificate authority differently from an expired certificate. An alert keeps the name TLS gives it, such as "certificate required".
 - A failure at the proxy is told as the proxy's, for a transport of httpclient or ssrf. An error of net/http's own transport no longer knows where a silence or a break came from.
 - An error of [ssrf](../../ssrf) brings its own sentence, and so can one of yours. Give its type a method `Describe() string`, and `Describe` prefers it to everything below it. Keep names and addresses out of that sentence yourself.
-- A cancelled call reads "The call was stopped before it ended.", whatever failed beside it.
+- A call that you cancel reads "The call was stopped before it ended." net/http can hand back the reason you gave for the cancelling in its place, so look at `ctx.Err()` first.
 - The words can get better in any version. Compare `CauseOf` or a reason, never a sentence.
 
 `Cause`, `StatusError`, `RedirectReason` and `ProxyConnectReason` have the method too, for code that holds only the reason.

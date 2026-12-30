@@ -45,7 +45,7 @@ func (e *Error) Describe() string {
 		case d.IsNotFound:
 			return "The server's name leads to no address."
 		case d.IsTemporary:
-			return "The server's name could not be looked up at the moment."
+			return "The name server could not look up the server's name."
 		}
 	}
 	return e.Kind.Describe()

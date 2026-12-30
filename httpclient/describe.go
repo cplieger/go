@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -26,32 +28,37 @@ func Describe(err error) string {
 	if f.has(canceledBit) {
 		return "The call was stopped before it ended."
 	}
-	rec := c.record()
+	rec, trip := c.record(), false
 	for at := range rec.places {
-		if words := rec.wordsAt(at); words != "" {
+		s := rec.placed(at)
+		if s == nil {
+			continue
+		}
+		if words := rec.wordsAt(at, s); words != "" {
 			return words
 		}
+		trip = trip || s.kind == kURL
 	}
-	cause := f.cause()
-	switch {
-	case cause == CauseUnknown && f.has(noRouteBits):
+	switch cause := f.cause(); {
+	case cause != CauseUnknown:
+		return cause.Describe()
+	case f.has(noRouteBits):
 		return "The server's machine cannot be reached over the network."
-	case cause == CauseUnknown && f.has(closedBits):
-		cause = CauseReset
+	case f.has(closedBits), trip && f.has(eofBit):
+		return CauseReset.Describe()
+	case f.has(eofBit): // of who read the body
+		return "The answer is empty, or it broke off."
 	}
-	return cause.Describe()
+	return CauseUnknown.Describe()
 }
 
 // closedBits are a connection that is closed already, which [CauseOf] gives no name.
-var closedBits = sentinelBits(io.EOF, io.ErrClosedPipe, net.ErrClosed)
+var closedBits = sentinelBits(io.ErrClosedPipe, net.ErrClosed)
 
-// wordsAt is what the value at place at says of the failure by itself, "" for
+// wordsAt is what s, the value at place at, says of the failure by itself, "" for
 // nothing.
-func (r *record) wordsAt(at int) string {
-	s := r.placed(at)
+func (r *record) wordsAt(at int, s *sample) string {
 	switch {
-	case s == nil:
-		return ""
 	case s.kind == kOp && s.reason.ok:
 		return r.tunnelError(at).Describe()
 	case s.kind == kOp && s.label == opRemoteError:
@@ -60,12 +67,31 @@ func (r *record) wordsAt(at int) string {
 		return dnsWords(s.dns)
 	case s.kind == kTLS, s.v == http.ErrSchemeMismatch: //nolint:errorlint // identity: each value of the tree has a place of its own
 		return tlsWords(s.v)
+	case s.kind == kForeign && brokeOff(s.v):
+		return CauseReset.Describe()
 	}
 	var words string
 	if d, ok := s.v.(interface{ Describe() string }); ok {
 		_, _ = asked(func() bool { words = d.Describe(); return true })
 	}
 	return words
+}
+
+// brokeOffTexts are net/http's errors for a connection that ended under a call. It
+// exports neither the values nor the HTTP/2 types brokeOff knows by their names.
+var brokeOffTexts = []string{"http: server closed idle connection", "http2: client connection lost", "http2: client conn is closed"}
+
+func brokeOff(err error) bool {
+	t := reflect.TypeOf(err)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.PkgPath() == http2Pkg && (t.Name() == "StreamError" || t.Name() == "GoAwayError") {
+		return true
+	}
+	var text string
+	_, _ = asked(func() bool { text = err.Error(); return true })
+	return slices.Contains(brokeOffTexts, text)
 }
 
 // dnsWords tells the name that is wrong from the name server that is away. The
@@ -77,7 +103,7 @@ func dnsWords(is [3]bool) string {
 	case is[2]:
 		return "The server's name leads to no address."
 	case is[1]:
-		return "The server's name could not be looked up at the moment."
+		return "The name server could not look up the server's name."
 	}
 	return CauseDNS.Describe()
 }
@@ -89,6 +115,9 @@ func tlsWords(err error) string {
 	case x509.UnknownAuthorityError:
 		return "The server's certificate comes from an authority that this app does not trust."
 	case x509.HostnameError:
+		if c := e.Certificate; c != nil && len(c.DNSNames)+len(c.IPAddresses) == 0 {
+			return "The server's certificate has no list of names (SAN), and needs one."
+		}
 		return "The server's certificate is for another name."
 	case x509.CertificateInvalidError:
 		if e.Reason == x509.Expired {
@@ -154,6 +183,8 @@ func (e *StatusError) Describe() string {
 		return "The server does not allow this."
 	case code == http.StatusNotFound, code == http.StatusGone:
 		return "The server does not have what was asked for."
+	case code == http.StatusProxyAuthRequired: // of a proxy, for a call by plain HTTP
+		return ProxyAuthRequired.Describe()
 	case code == http.StatusTooManyRequests:
 		return "The server asks for a pause, because too many requests came."
 	case code == http.StatusBadGateway, code == http.StatusServiceUnavailable, code == http.StatusGatewayTimeout:
