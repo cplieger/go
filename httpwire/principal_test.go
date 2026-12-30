@@ -362,12 +362,17 @@ func TestAGuardsUnwritableRefusalKeepsItsEffect(t *testing.T) {
 		"a NoEffect code off the row's Codes":                 {&httpwire.Error{Code: "auth_forbidden"}, "internal_not_run", "outside Guard.Codes"},
 		"an effectful 401 with no challenge":                  {&httpwire.Error{Code: "auth_counted"}, "internal_error", "a 401 and no challenge"},
 		"a NoEffect 401 with no challenge":                    {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
+		"a NoEffect 401 with a blank challenge":               {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var admits atomic.Int64
 			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
 				admits.Add(1)
-				return httpwire.Refuse(httpwire.Anonymous(), tc.e, "")
+				challenge := ""
+				if strings.Contains(name, "blank") {
+					challenge = " \t"
+				}
+				return httpwire.Refuse(httpwire.Anonymous(), tc.e, challenge)
 			}, more: []errcode.Code{"auth_scope_required", "app_counting", "app_quiet", "auth_counted", "app_bulky", "app_bulky_counting"}}
 			c, runs, _ := principalCase(t, g)
 			c.tb.Catalog = fixtureCatalog(t, specs)

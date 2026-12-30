@@ -5630,6 +5630,7 @@
             "kind": "raw",
             "status": 401,
             "headers": {
+              "WWW-Authenticate": "Cookie realm=\"app\"",
               "Content-Type": "application/json",
               "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
@@ -5681,6 +5682,7 @@
             "kind": "raw",
             "status": 401,
             "headers": {
+              "WWW-Authenticate": "Cookie realm=\"app\"",
               "Content-Type": "application/json",
               "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
@@ -5730,6 +5732,7 @@
             "kind": "raw",
             "status": 401,
             "headers": {
+              "WWW-Authenticate": "Cookie realm=\"app\"",
               "Content-Type": "application/json",
               "Wire-Version": "3.4",
               "X-Request-Id": "req-1"
