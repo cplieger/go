@@ -54,7 +54,7 @@ func (n *attempts) released() bool {
 // trail is the attempts of a call: the last one sent, the last write let through,
 // whether another attempt came to g after that write or was still under way beside it,
 // the least sure outcome of the writes another attempt followed, and whether the last
-// attempt that came was not let through.
+// attempt that came was not let through while no other was under way.
 type trail struct {
 	last, write sent
 	followed    Outcome
@@ -90,7 +90,7 @@ func (n *attempts) arrive(rewritten bool) {
 		n.tr.write.outcome = OutcomeUnknown
 	}
 	n.tr.follow()
-	n.tr.stopped = true
+	n.tr.stopped = n.open == 0
 }
 
 // follow keeps what is known of the last write when another attempt comes after it.

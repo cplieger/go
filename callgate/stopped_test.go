@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // late sends one attempt whose own time is over before it comes to the gate.
@@ -63,14 +64,20 @@ func TestCall_anAttemptThatNeverLeftTeachesNothing(t *testing.T) {
 				return late(rt, http.MethodGet, "")(ctx)
 			}
 		}, true},
+		"never left, and the app tells of another fault": {nil, func(rt http.RoundTripper) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_ = late(rt, http.MethodGet, "")(ctx)
+				return transient(httpclient.CauseReset)
+			}
+		}, true},
 	} {
 		inBubble(t, name, func(t *testing.T) {
 			g := newGate(t, newStore(), c.mods...)
 			b := g.Bind(t.Context(), secret("key-a"))
 			fn := c.fn(g.Wrap(silent))
 			for range 5 {
-				if err := b.Call(t.Context(), callgate.Person, fn); !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("Call = %v, want the attempt's own deadline", err)
+				if err := b.Call(t.Context(), callgate.Person, fn); err == nil {
+					t.Fatal("Call = nil, want fn's error")
 				}
 			}
 			called, err := ran(t, b, callgate.Background)
@@ -80,6 +87,47 @@ func TestCall_anAttemptThatNeverLeftTeachesNothing(t *testing.T) {
 		})
 	}
 }
+
+// A read whose answer broke off in time is a failure of the service, also when another
+// attempt beside it never left.
+func TestCall_aBrokenAnswerBesideAnAttemptThatNeverLeft(t *testing.T) {
+	inBubble(t, "in parallel", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(t.Context(), secret("key-a"))
+		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: &hangingBody{r.Context()}, Request: r}, nil
+		}))
+		for range 5 {
+			_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+				read := make(chan error)
+				go func() {
+					ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					defer cancel()
+					req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://upstream.test/", http.NoBody)
+					if err != nil {
+						t.Error(err)
+					}
+					resp, err := rt.RoundTrip(req)
+					if err == nil {
+						_, err = io.ReadAll(resp.Body)
+						_ = resp.Body.Close()
+					}
+					read <- err
+				}()
+				_ = late(rt, http.MethodGet, "")(ctx)
+				return <-read
+			})
+		}
+		_, err := ran(t, b, callgate.Background)
+		refusal(t, err, callgate.CodeCooling)
+	})
+}
+
+// hangingBody gives nothing until its request's context ends.
+type hangingBody struct{ ctx context.Context } //nolint:containedctx // it is the request's
+
+func (b *hangingBody) Read([]byte) (int, error) { <-b.ctx.Done(); return 0, b.ctx.Err() }
+func (*hangingBody) Close() error               { return nil }
 
 // A limit that the service told is learned, also beside an attempt that never left.
 func TestCall_aLimitBesideAnAttemptThatNeverLeft(t *testing.T) {
@@ -204,9 +252,11 @@ func TestDisable_atTheLimitLosesNoRecord(t *testing.T) {
 	}
 }
 
-// asking is a log handler that asks the gate how it is for each line.
+// asking is a log handler that asks the gate for its state and forgets a key, which
+// takes the lock of the records, for each line.
 type asking struct {
 	slog.Handler
+	t *testing.T
 	g *callgate.Gate
 	n int
 }
@@ -214,13 +264,18 @@ type asking struct {
 func (h *asking) Handle(ctx context.Context, r slog.Record) error {
 	h.n++
 	_ = h.g.State()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := h.g.Forget(ctx, secret("key-z")); errors.Is(err, context.DeadlineExceeded) {
+		h.t.Errorf("the lock of the records is held while this line is logged: %s", r.Message)
+	}
 	return h.Handler.Handle(ctx, r)
 }
 
 // A line is logged with no lock held, so what reads it may ask the gate.
 func TestLines_areLoggedWithoutALock(t *testing.T) {
 	st := newStore()
-	h := &asking{Handler: slog.NewTextHandler(io.Discard, nil)}
+	h := &asking{Handler: slog.NewTextHandler(io.Discard, nil), t: t}
 	g := newGate(t, st, func(c *callgate.Config) { c.Logger = slog.New(h) })
 	h.g = g
 	b := g.Bind(t.Context(), secret("key-a"))
