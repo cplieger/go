@@ -290,8 +290,9 @@ func textValue(v reflect.Value, in string, f *textField, given []string) *errcod
 }
 
 // queryList parses every occurrence of a list field, in order, naming each
-// refused element by its index as sent. A set counts its distinct values
-// and binds them sorted.
+// refused element by its index as sent. A list that is missing or too short is
+// refused under the code its type names, as in a body. A set counts its
+// distinct values and binds them sorted.
 func queryList(qv reflect.Value, f *textField, given []string) []errcode.Field {
 	var c checker
 	m, _ := methodOf[counted](f.typ)
@@ -305,10 +306,10 @@ func queryList(qv reflect.Value, f *textField, given []string) []errcode.Field {
 	case len(given) == 0 && f.optional:
 		return nil
 	case len(given) == 0:
-		c.add(f.name, errcode.FieldRequired)
+		c.addField(refusalAt(f.typ, f.name, &errcode.Field{Code: errcode.FieldRequired}))
 		return c.out
 	case n < lo:
-		c.addRange(f.name, span(int64(lo), int64(hi), errcode.RangeItems))
+		c.addField(refusalAt(f.typ, f.name, &errcode.Field{Code: errcode.FieldRange, Range: span(int64(lo), int64(hi), errcode.RangeItems)}))
 		return c.out
 	case n > hi:
 		// The envelope keeps the first maxFields entries.
