@@ -9,6 +9,7 @@ A `Refused` answer that was `Attributed` disabled the credential at once. Now ev
 1. `DisableRefused` is gone. `DisableRepeated` keeps its value 2, and a stored record with the value 1 still disables its credential. Delete your branch for `DisableRefused`.
 2. Leave `Attributed` out of a `Refused` answer. It counts only for a `Transient` one, where it says that a write did not run.
 3. A page that shows the state of a key shows `credential_wait` with `Until` for up to 35 minutes, before it shows `credential_disabled`.
+4. The gate logs `callgate.credential.disabled` at ERROR once when a credential goes off. If your app writes such a line from `Observer.State`, delete it.
 
 ## A write that provably never left did not run
 

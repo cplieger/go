@@ -249,10 +249,14 @@ func (g *Gate) transient(a Answer) {
 }
 
 // refused is a Refused answer for a live binding's credential, returning
-// the save a disable needs; g.mu is held.
+// the save a disable needs; g.mu is held. One during a wait belongs to a call sent
+// before it, so calls refused side by side count once.
 func (g *Gate) refused(b *Binding, a Answer) *disableSave {
 	c := g.credential(b.key)
 	now := time.Now()
+	if c.authUntil.After(now) {
+		return nil
+	}
 	n := c.failures + 1
 	var s *disableSave
 	if n < maxAuthFailures {

@@ -342,8 +342,8 @@ func TestLines_areLoggedWithoutALock(t *testing.T) {
 	_ = b.Call(t.Context(), callgate.Person, third(b))
 	st.fault(&st.readErr, errBusy)
 	_ = g.Bind(t.Context(), secret("key-b"))
-	if h.n != 2 {
-		t.Errorf("%d lines, want the failed save and the failed read", h.n)
+	if h.n != 3 {
+		t.Errorf("%d lines, want the credential that went off, the failed save and the failed read", h.n)
 	}
 }
 

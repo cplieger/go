@@ -1,8 +1,12 @@
 package callgate_test
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -74,6 +78,69 @@ func TestDisableCause(t *testing.T) {
 		want := "the credential was refused 3 times: answered 401 (not stored)"
 		if s := g.State(); s.Disable != callgate.DisableRepeated || s.Status != http.StatusUnauthorized || s.Reason != want {
 			t.Errorf("State = %+v, want Disable repeated, Status 401 and Reason %q", s, want)
+		}
+	})
+}
+
+// TestRefusedSideBySide: calls that are under way together and are all refused count as one
+// refusal, whenever they end, so the two waits come in any case.
+func TestRefusedSideBySide(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(t.Context(), secret("key-a"))
+		together := func() {
+			var all sync.WaitGroup
+			for i := range 2 {
+				all.Go(func() {
+					_ = b.Call(t.Context(), callgate.Person, func(context.Context) error {
+						time.Sleep(time.Duration(i+1) * 10 * time.Second)
+						return refusedWith(http.StatusUnauthorized)
+					})
+				})
+			}
+			all.Wait()
+		}
+		for n, wait := range []time.Duration{5 * time.Minute, 30 * time.Minute} {
+			start := time.Now()
+			together()
+			s := g.State()
+			if s.Code != callgate.StateCredentialWait || s.Until.Sub(start) != 10*time.Second+wait {
+				t.Fatalf("round %d: State = %+v, want a wait of %v from the first refusal", n+1, s, wait)
+			}
+			time.Sleep(time.Until(s.Until))
+		}
+		together()
+		if s := g.State(); s.Code != callgate.StateCredentialDisabled {
+			t.Errorf("round 3: State = %+v, want credential_disabled", s)
+		}
+	})
+}
+
+// TestDisableIsLogged: one line at ERROR when the credential goes off, none for the waits
+// before it nor for a gate that reads the record later.
+func TestDisableIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&buf, nil))
+		st := newStore()
+		logs := func(c *callgate.Config) { c.Logger = logger }
+		b := newGate(t, st, logs).Bind(t.Context(), secret("key-a"))
+		for range 2 {
+			_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden)))
+			time.Sleep(time.Hour)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("after two refusals the log has %q, want nothing", buf.String())
+		}
+		_ = b.Call(t.Context(), callgate.Person, returns(refusedWith(http.StatusForbidden)))
+		_ = b.Call(t.Context(), callgate.Person, returns(nil))
+		newGate(t, st, logs).Bind(t.Context(), secret("key-a"))
+		got := buf.String()
+		if strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=ERROR msg=callgate.credential.disabled gate=") || !strings.Contains(got, "status=403") {
+			t.Errorf("log = %q, want one ERROR line with the status", got)
+		}
+		if strings.Contains(got, "key-a") {
+			t.Errorf("log = %q, names the key", got)
 		}
 	})
 }
