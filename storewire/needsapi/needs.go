@@ -190,6 +190,19 @@ func Forget(ctx context.Context, tx *sqlitestore.Tx, code string, ids ...string)
 	return nil
 }
 
+// Rename has the mute of an entry go along when the entry gets another ID, in the save in
+// which the app changes it. Nothing new has happened there, so the entry stays muted. A mute
+// that the new ID has already stays, and the other one ends.
+func Rename(ctx context.Context, tx *sqlitestore.Tx, code, from, to string) error {
+	if from == to {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "update or ignore needs_mutes set id = ?3 where code = ?1 and id = ?2", code, from, to); err != nil {
+		return err
+	}
+	return Forget(ctx, tx, code, from)
+}
+
 func (n *Needs) db() (*sqlitestore.DB, error) {
 	set := n.c.Open()
 	if set == nil {
