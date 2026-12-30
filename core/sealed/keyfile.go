@@ -62,7 +62,7 @@ func logNoRoom(l *slog.Logger, err error) {
 		l = slog.Default()
 	}
 	l.Warn("sealed.file.no_room", "file", reachKeyFile, "error", reasonOf(err),
-		"fix", "free space or raise the quota on the key file's disk, no key can be made or changed until then")
+		"detail", "free space or raise the quota on the key file's disk, no key can be made or changed until then")
 }
 
 // logReach warns of a file or directory everybody can reach, or whose reach
@@ -75,7 +75,7 @@ func logReach(l *slog.Logger, file string, reach *filesafe.Reach) {
 		l = slog.Default()
 	}
 	l.Warn("sealed.file.reachable", "file", file, "reach", reach.String(),
-		"fix", "run chmod go= on it, or move it to a disk that keeps file modes")
+		"detail", "run chmod go= on it, or move it to a disk that keeps file modes")
 }
 
 func sameReach(a, b *filesafe.Reach) bool { return a == b || a != nil && b != nil && *a == *b }

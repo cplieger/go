@@ -21,10 +21,11 @@ func TestLook(t *testing.T) {
 		"capitals":           {`log.Info("Store.Export.Failed")`, []string{"is no name"}, 1},
 		"a constant":         {`log.Info(started); log.Info(sentence)`, []string{`"it has started" is no name`}, 2},
 		"put together":       {`log.Info("store." + event); log.Info(fmt.Sprintf("store.%s", event))`, []string{"put together", "put together"}, 2},
+		"a variable":         {`log.InfoContext(ctx, why); log.Warn(why, "n", 1)`, []string{"put together", "put together"}, 2},
 		"through a helper":   {`tell("store.export.failed", 1); tell("it failed", 2)`, []string{`"it failed" is no name`}, 2},
 		"detail":             {`log.Warn("store.export.failed", "error", err, "detail", "make room on the disk")`, nil, 1},
 		"an error as detail": {`log.Warn("store.export.failed", "detail", err.Error()); log.Warn("store.export.failed", "detail", why.Error())`, []string{"text of an error", "text of an error"}, 2},
-		"no log line":        {`http.Error(w, "no", 400); t.Log("x", 1); p.Error(5)`, nil, 0},
+		"no log line":        {`http.Error(w, "no", 400); t.Log("x", 1); p.Error(5); p.Info(x); p.Error(x, y)`, nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -60,6 +61,9 @@ func TestLook(t *testing.T) {
 		})
 	}
 }
+
+// The lines of this module's own packages have names too.
+func TestCore(t *testing.T) { Check(t, "../..") }
 
 // Nothing to check is no pass: the folder is wrong then.
 func TestCheck_noLines(t *testing.T) {

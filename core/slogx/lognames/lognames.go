@@ -158,7 +158,7 @@ func (p *folder) check() {
 	}
 	p.each(func(in *ast.FuncDecl, call *ast.CallExpr, called string) {
 		i, logs := at[called]
-		if _, method := call.Fun.(*ast.SelectorExpr); !logs || !method || len(call.Args) <= i || !p.isLine(in, call.Args[i]) {
+		if _, method := call.Fun.(*ast.SelectorExpr); !logs || !method || len(call.Args) <= i || !p.isLine(in, call.Args[i]) && !variable(call, called, i) {
 			return
 		}
 		p.lines++
@@ -244,6 +244,22 @@ func (p *folder) isLine(in *ast.FuncDecl, message ast.Expr) bool {
 		return ok && strings.HasPrefix(s.Sel.Name, "Sprint")
 	}
 	return false
+}
+
+// variable tells a log line whose message is a variable from another method of the name: slog's
+// own names end in Context or Attrs, and the others have the name of a field after the message.
+func variable(call *ast.CallExpr, called string, i int) bool {
+	if _, ok := call.Args[i].(*ast.Ident); !ok {
+		return false
+	}
+	if strings.HasSuffix(called, "Context") || strings.HasSuffix(called, "Attrs") {
+		return true
+	}
+	if of, ok := call.Fun.(*ast.SelectorExpr).X.(*ast.Ident); len(call.Args) == i+1 || ok && of.Name == "http" {
+		return false // of http.Error, whose text stands there
+	}
+	_, field := literal(call.Args[i+1])
+	return field
 }
 
 func (p *folder) message(in *ast.FuncDecl, e ast.Expr) {

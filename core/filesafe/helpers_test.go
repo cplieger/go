@@ -22,7 +22,7 @@ import (
 // msgStaleRemoved and msgStaleRemoveFail pin the ABSENCE of two lines
 // CleanupStaleTemps must not emit (SweepResult carries the counts).
 const (
-	msgRemoveTempFailed = "filesafe: temp file cleanup failed"
+	msgRemoveTempFailed = "filesafe.temp.remove_failed"
 	msgStaleRemoved     = "filesafe.CleanupStaleTemps: removed stale temps"
 	msgStaleRemoveFail  = "filesafe.CleanupStaleTemps: some stale temps could not be removed"
 )
@@ -367,7 +367,7 @@ func captureDefault(t *testing.T) *captureHandler {
 }
 
 // warnPrivateFile is the warning of a WithMode write or probe.
-const warnPrivateFile = "filesafe: private file is not shown owner-only"
+const warnPrivateFile = "filesafe.file.reachable"
 
 // assertOnlyReachWarn is assertWarnedReach for a call whose reach warning is
 // its only warning.
