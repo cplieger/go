@@ -111,7 +111,7 @@ func brokeOff(err error) bool {
 }
 
 // badLocation begins net/http's error for a redirect whose address it cannot parse.
-const badLocation = "failed to parse Location header "
+const badLocation = `failed to parse Location header "`
 
 // headersTooLarge begins net/http's error for an answer whose header is over the
 // transport's limit.
