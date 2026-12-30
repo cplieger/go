@@ -74,12 +74,12 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c.table()
 	c.adapters()
 	c.checks()
+	c.listRows()
 	c.needsGuard()
 	for _, o := range d.Owners {
 		c.checkOwner(o, "Table.Owners")
 	}
 	c.offered = c.schemes()
-	c.feed()
 	refs := c.rows()
 	c.names(refs)
 	for _, ep := range refs {
@@ -88,7 +88,6 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c.areas(refs)
 	c.patterns(refs)
 	c.wellKnownOnce(refs)
-	c.feedRow(refs)
 	c.usedSchemes(refs)
 	c.guardHeaders(refs)
 	d.Window = cmp.Or(d.Window, defaultWindow)
@@ -212,6 +211,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []e
 	if guardCodes != nil {
 		u.add(rowGuardCodes(ep, guardCodes)...)
 	}
+	u.addIf(t.isListRow(ep) && ep.Access.Class != Public, CodeAccountsUnavailable) // ListGuard.MayRead's error
 	u.add(everyRowUnion...)
 	// A Public row reads no account, so it never answers account_mismatch.
 	u.addIf(ep.Access.Class != Public, CodeAccountMismatch)
@@ -237,8 +237,7 @@ func cloneTable(t *Table) *Table {
 	d.Areas = slices.Clone(t.Areas)
 	d.Owners = cloneOwners(t.Owners, owners)
 	d.Adapters = cloneUses(t.Adapters, owners)
-	d.Sources = slices.Clone(t.Sources)
-	d.Kinds = slices.Clone(t.Kinds)
+	d.Lists = cloneAccess(t.Lists)
 	d.Schemes = slices.Clone(t.Schemes)
 	d.GuardHeaders = slices.Clone(t.GuardHeaders)
 	for i := range d.GuardHeaders {
@@ -267,7 +266,6 @@ func cloneUses(in []AdapterUse, owners map[*Owner]*Owner) []AdapterUse {
 		a.Owners = cloneOwners(a.Owners, owners)
 		a.Bindings, a.Topics, a.Events = slices.Clone(a.Bindings), slices.Clone(a.Topics), slices.Clone(a.Events)
 		a.Areas = slices.Clone(a.Areas)
-		a.Sources, a.Kinds = slices.Clone(a.Sources), slices.Clone(a.Kinds)
 		u.Adapter = &a
 	}
 	return out
@@ -329,7 +327,6 @@ type tableChecker struct {
 	t      *Table
 	guard  func(Access) []errcode.Code
 	owners map[*Owner]bool
-	kinds  map[string]bool
 	// offered are the table's scheme names.
 	offered map[string]bool
 	// eventAdapters names each folded event's adapter.
@@ -390,51 +387,6 @@ func rowAt(ep *Endpoint) string {
 		return fmt.Sprintf("row %q (adapter %q)", ep.Name, ep.Adapter)
 	}
 	return fmt.Sprintf("row %q", ep.Name)
-}
-
-func (c *tableChecker) feed() {
-	sources := map[string]bool{}
-	for _, s := range c.t.Sources {
-		switch {
-		case !isSourceName(s.Name):
-			c.fail("source %q is not ^[a-z][a-z0-9_]{0,31}$", s.Name)
-		case sources[s.Name]:
-			c.fail("source %q is declared twice", s.Name)
-		}
-		sources[s.Name] = true
-	}
-	c.kinds = map[string]bool{}
-	for _, k := range c.t.Kinds {
-		switch {
-		case !isCode(k.Name) || len(k.Name) > maxKindName:
-			c.fail("kind %q is not in the code grammar of at most %d bytes", k.Name, maxKindName)
-		case c.kinds[k.Name]:
-			c.fail("kind %q is declared twice", k.Name)
-		case !sources[k.Source]:
-			c.fail("kind %q names source %q, which is not in Sources", k.Name, k.Source)
-		}
-		c.kinds[k.Name] = true
-	}
-}
-
-// feedRow refuses a Feed mark anywhere but on one Stream row of a table
-// with Sources.
-func (c *tableChecker) feedRow(refs []*Endpoint) {
-	var feed *Endpoint
-	for _, ep := range refs {
-		switch {
-		case !ep.Feed:
-			continue
-		case ep.Kind != Stream:
-			c.fail("row %q: only a Stream row is the Feed", ep.Name)
-		case len(c.t.Sources) == 0:
-			c.fail("row %q: Feed is set on a table with no Sources", ep.Name)
-		}
-		if feed != nil {
-			c.fail("more than one row is the Feed: %q and %q", feed.Name, ep.Name)
-		}
-		feed = ep
-	}
 }
 
 func (c *tableChecker) rows() []*Endpoint {
@@ -1181,16 +1133,16 @@ func (c *tableChecker) changes(ep *Endpoint, at string) {
 	if isWrite(ep.Method) {
 		c.fail("%s: a write names no Changes", at)
 	}
-	if ep.Personal && !c.t.OnePerson {
-		c.fail("%s: a Personal row names Changes only in a OnePerson table, since a kind is shared by every principal of a shape", at)
+	if ep.Personal && ep.Access.Class == Public {
+		c.fail("%s: a Public row names no list that is one person's, since it knows no person", at)
 	}
 	seen := map[string]bool{}
 	for _, k := range ep.Changes {
 		switch {
 		case seen[k]:
 			c.fail("%s: Changes names %q twice", at, k)
-		case !c.kinds[k]:
-			c.fail("%s: Changes names %q, which is not in Kinds", at, k)
+		case !isCode(k) || len(k) > maxKindName:
+			c.fail("%s: Changes names %q, which is not in the code grammar of at most %d bytes", at, k, maxKindName)
 		}
 		seen[k] = true
 	}

@@ -26,7 +26,7 @@ import (
 // ownedFields are the fields a write path owns, as binder.md lists them.
 var ownedFields = []string{
 	"Wire-Version", "X-Request-Id", "Account-Hint", "Cache-Control", "Content-Type", "X-Content-Type-Options", "Location", "ETag",
-	"Content-Length", "Transfer-Encoding", "Retry-After", "Allow", "Upgrade", "Connection", "Sec-WebSocket-Version", "WWW-Authenticate", "Feed-Position",
+	"Content-Length", "Transfer-Encoding", "Retry-After", "Allow", "Upgrade", "Connection", "Sec-WebSocket-Version", "WWW-Authenticate", "List-Version",
 	"Content-Security-Policy",
 }
 
@@ -498,7 +498,7 @@ func answerPaths() map[string]answerPath {
 		},
 		"a Changes row's answer": {
 			serve: func(t *testing.T) http.Handler { return newCase(t).mustBuild(t) }, request: session(http.MethodGet, "/api/jobs", ""),
-			status: http.StatusOK, body: bodyHolds(`"a"`), fields: stamped(with(json, map[string]string{"Feed-Position": `store=1;epoch="a"`, "ETag": "", "Location": ""})),
+			status: http.StatusOK, body: bodyHolds(`"a"`), fields: stamped(with(json, map[string]string{"List-Version": once, "ETag": "", "Location": ""})),
 		},
 		"a Raw answer": {
 			serve: raw(func(w http.ResponseWriter, _ *http.Request) {

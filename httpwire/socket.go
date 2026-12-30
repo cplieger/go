@@ -194,7 +194,8 @@ func (s *socketWriter) end(a *API, aw *wireWriter) {
 	}
 }
 
-// sockets are the open connections of an API's Socket rows, by what ends each.
+// sockets are the open connections of an API's Socket rows and the open lines of
+// its live lists, by what ends each.
 type sockets struct {
 	ends   map[int]context.CancelCauseFunc
 	empty  chan struct{} // closed once stopped and the last has returned
@@ -231,9 +232,10 @@ func (s *sockets) open(ctx context.Context) (sub context.Context, done func()) {
 }
 
 // Shutdown ends the connections of the Socket rows, which the server's own
-// Shutdown leaves open: the context of each ends with http.ErrServerClosed as
-// its cause. It waits until their functions have returned, or until ctx ends.
-// Call it beside the server's.
+// Shutdown leaves open, and the lines of the live lists, for which it would
+// wait: the context of each ends with http.ErrServerClosed as its cause. It
+// waits until their functions have returned and each Adapter.Watch has ended, or
+// until ctx ends. Call it beside the server's, not after it.
 func (a *API) Shutdown(ctx context.Context) error {
 	s := &a.sockets
 	s.mu.Lock()
@@ -243,11 +245,24 @@ func (a *API) Shutdown(ctx context.Context) error {
 	}
 	left, empty := len(s.ends), s.empty
 	s.mu.Unlock()
-	if left == 0 {
-		return nil
+	if left > 0 {
+		if err := ended(ctx, empty); err != nil {
+			return err
+		}
 	}
+	// An adapter may wait for its last page, so it stops after the lines.
+	unwatched := make(chan struct{})
+	go func() {
+		defer close(unwatched)
+		a.unwatch()
+	}()
+	return ended(ctx, unwatched)
+}
+
+// ended waits for done, or answers why ctx ended first.
+func ended(ctx context.Context, done <-chan struct{}) error {
 	select {
-	case <-empty:
+	case <-done:
 		return nil
 	case <-ctx.Done():
 		return context.Cause(ctx)

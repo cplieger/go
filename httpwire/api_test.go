@@ -56,7 +56,7 @@ func TestNewPublicTableNeedsNoPrincipalOptions(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
 	c.tb.ClientVersion = false
-	c.tb.Schemes = nil
+	c.tb.Schemes, c.tb.Lists = nil, httpwire.Access{}
 	c.binds = map[string]httpwire.Binding{"auth.sso": c.binds["auth.sso"]}
 	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(publicDoc(t))}
 	if _, err := c.build(); err != nil {
@@ -239,9 +239,12 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"a client floor with a Message past the envelope's bound": {func(_ *testing.T, c *apiCase) {
 			c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{Below: func(string) bool { return true }, Message: strings.Repeat("x", 4097)})
 		}, []string{"WithClientFloor: Message of 4097 bytes, over 4096"}},
-		"no feed": {func(_ *testing.T, c *apiCase) { delete(c.opts, "feed") }, []string{
-			`row "jobs.list": a row with Changes needs WithFeed`,
-		}},
+		"a guard that cannot say who hears of a list": {func(_ *testing.T, c *apiCase) {
+			c.opts["guard"] = httpwire.WithGuard(struct{ httpwire.Guard }{fixtureGuard{}})
+		}, []string{`row "jobs.list": a read that names Changes and is not Public needs a guard that says who may hear of them (ListGuard)`}},
+		"a binding of a row of the live lists": {func(_ *testing.T, c *apiCase) {
+			c.extra = append(c.extra, httpwire.BindStream("lists.live", http.NotFoundHandler()))
+		}, []string{`binding "lists.live": httpwire binds the rows of the live lists itself`}},
 	})
 }
 
@@ -261,6 +264,8 @@ func TestWithHoldIsForHeldRows(t *testing.T) {
 			if !tc.held {
 				c.tb.Endpoints = slices.DeleteFunc(c.tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Kind == httpwire.Stream })
 				delete(c.binds, "live.stream")
+				c.tb.Lists = httpwire.Access{}
+				row(c.tb, "jobs.list").Changes, row(c.tb, "job.get").Changes = nil, nil
 			}
 			if !row(c.tb, "jobs.start").Keyed {
 				t.Fatal("the fixture's jobs.start is not Keyed")

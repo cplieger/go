@@ -19,7 +19,7 @@ import (
 
 const (
 	headerWireVersion   = "Wire-Version"
-	headerFeedPosition  = "Feed-Position"
+	headerListVersion   = "List-Version"
 	headerAccountExpect = "Account-Expect"
 	headerAccountHint   = "Account-Hint"
 	headerAuthorization = "Authorization"
@@ -77,7 +77,7 @@ type wireWriter struct {
 	version  string
 	link     string // added at the final status, never set
 	id       string
-	position string
+	versions string // List-Version's value, on a read that names lists
 	// replaced is the code of the answer replace wrote in place of the
 	// row's, "" while the row's stands: what the handler writes after it
 	// goes nowhere, and a later exit reads why the answer was replaced.
@@ -183,8 +183,8 @@ func (w *wireWriter) take(code int) {
 	w.status = code
 	h := w.w.Header()
 	field.Canonicalize(h)
-	if w.feed() {
-		put(h, fieldValue{headerFeedPosition, w.position})
+	if w.versions != "" && code/100 == 2 {
+		put(h, fieldValue{headerListVersion, w.versions})
 	}
 	if w.own {
 		w.checkStatus(code)
@@ -502,8 +502,6 @@ func (w *wireWriter) end() {
 	w.returned()
 	dropTrailers(w.w.Header())
 }
-
-func (w *wireWriter) feed() bool { return w.position != "" && w.status/100 == 2 }
 
 // replace answers e in place of the row's answer, from the header the row
 // started with; e's status is at least 400, so a producer's hint report

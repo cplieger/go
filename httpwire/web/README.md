@@ -2,7 +2,7 @@
 
 > Typed error envelope and request headers for the cplieger web APIs. The TypeScript half of httpwire.
 
-The TypeScript half of [github.com/cplieger/go/httpwire](https://github.com/cplieger/go/tree/dev/httpwire). It reads the wire a Go `httpwire` API answers: the error envelope every refusal carries and the instants in a body. It writes the `If-Match` value a conditional write sends; a Keyed write's `Idempotency-Key` is the caller's own key, quoted as an RFC 9651 String. The `./testing` entry holds the fixtures both halves are tested against and a fake server that answers only what a generated endpoint list can answer. It has no runtime dependencies.
+The TypeScript half of [github.com/cplieger/go/httpwire](https://github.com/cplieger/go/tree/dev/httpwire). It reads the wire a Go `httpwire` API answers: the error envelope every refusal carries and the instants in a body. It writes the `If-Match` value a conditional write sends; a Keyed write's `Idempotency-Key` is the caller's own key, quoted as an RFC 9651 String. The `./lists` entry keeps the lists on a page the same as on the server. The `./testing` entry holds the fixtures both halves are tested against and a fake server that answers only what a generated endpoint list can answer. It has no runtime dependencies.
 
 ## Install
 
@@ -44,6 +44,61 @@ addRow(item.name, parseInstant(item.created_at));
 
 The package calls no member a non-secure context lacks (`crypto.randomUUID`, `crypto.subtle`, `navigator.locks`, `navigator.clipboard`), and a test over its published sources fails on one.
 
+## Live lists (`@cplieger/httpwire/lists`)
+
+A list on the page changes as soon as it changes on the server, in a background tab too. The server says at which version each list is, and the page reads a list again when that is another version than the one it shows. After sleep, a lost connection or a restart of the server the page compares versions again, so nothing has to be caught up on.
+
+```ts
+import { liveLists } from "@cplieger/httpwire/lists";
+
+const live = liveLists({
+  live: PATHS.listsLive,
+  now: PATHS.listsNow,
+  worker: BUNDLE_URLS.lists_worker,
+  onAccount: () => location.reload(),
+});
+
+const tasks = live.show({
+  read: (o) => api.tasksList({ limit: 50 }, o),
+  draw: (data) => render(data.items),
+  clear: () => render([]),
+  onState: (s) => header.asOf(s),
+});
+await tasks.now();
+```
+
+- `live` and `now` are the paths of the API's `lists.live` and `lists.now`. `worker` is the served address of `@cplieger/httpwire/lists/worker`, a script that all tabs of the browser share, so that they use one connection. List it as an entry of your bundle and serve it under a name that changes with its content. A page that cannot start it asks every 3 seconds.
+- `read` makes one call of a generated client and passes `o` on, which holds a `signal` and, on a read the page makes by itself, `passive`. Its answer names the lists it shows in the header `List-Version`. An answer without that header is reported as an error and counts as failed.
+- `draw` gets the data of a read that still counts. A read that was stopped, took over 10 seconds or was made for another account is never drawn.
+- `clear` is called when the server refuses the list with 401, 403, 404 or 410, when the caller may no longer read it, and when the account changes.
+- `onState` is called with `{ is, since }` when a list goes from one state to another, and when `since` changes while it is not `current`. `current` means that the page shows what the server has. `behind` means that the page has not been able to say so for 5 seconds, and `since` is when it last could. `refused` means that the list was cleared because it may not be read. `state()` gives the same at any time.
+- `now()` reads the list at once. It resolves to `{ ok: true }` when that read is drawn, or to `{ ok: false, why }` with `refused`, `failed` or `stopped`. It never rejects.
+- `stop()` ends one list, and `close()` ends all of them.
+- `onAccount` is called once when another account signs in or somebody signs out, in any tab. Every list is cleared and stopped by then, so start the page again.
+
+A list with "Load more" reads through `pages(n, one)`. `n()` says how many pages are open. `one` reads the page after `last`, or answers `undefined` when `last` was the end. `draw` then gets all pages. When the list changes between two pages, the read begins again, twice at most.
+
+```ts
+import { pages } from "@cplieger/httpwire/lists";
+
+let open = 1;
+const tasks = live.show({
+  read: pages(
+    () => open,
+    (last, o) => {
+      if (last !== undefined && last.next_cursor === undefined) return undefined;
+      return api.tasksList({ limit: 50, cursor: last?.next_cursor }, o);
+    },
+  ),
+  draw: (all) => render(all.flatMap((page) => page.items)),
+  clear: () => render([]),
+});
+more.onclick = () => {
+  open++;
+  void tasks.now();
+};
+```
+
 ## Testing a client (`@cplieger/httpwire/testing`)
 
 - `ENVELOPE_FIXTURES` holds the envelopes both decoders accept or refuse, each `{ name, body, valid }`.
@@ -77,8 +132,8 @@ for (const c of TRANSPORT_FIXTURE.cases) {
 
 The package ships TypeScript source and calls only web-platform APIs, so it runs wherever that source is compiled or read as TypeScript:
 
-- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older.
-- **Node.js**: both entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both entries in Node.js with no DOM. It needs Node.js 22, the first release with all of ES2024. The source uses only syntax Node.js's type stripping erases (`erasableSyntaxOnly`), and a test loads both entries that way with a resolve hook mapping each `.js` specifier to its `.ts` file. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
+- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older. The `./lists` entry runs in a page, and uses a shared worker with a module script where the browser has one (Chrome 80, Chrome for Android 148, Firefox 114, Safari 16).
+- **Node.js**: the main and `./testing` entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both in Node.js with no DOM. It needs Node.js 22, the first release with all of ES2024. The source uses only syntax Node.js's type stripping erases (`erasableSyntaxOnly`), and a test loads every entry but the worker script that way with a resolve hook mapping each `.js` specifier to its `.ts` file. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
 - **Deno**: install from JSR, which rewrites the source's `.js` import specifiers to its `.ts` files at publish.
 - **Bun**: reads the source from either registry as it is.
 - **Cloudflare Workers**: not tested, and listed as unsupported on JSR.

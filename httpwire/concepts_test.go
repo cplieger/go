@@ -34,7 +34,7 @@ func conceptTable(t *testing.T, schemes []httpwire.Scheme, feed bool, rows ...ht
 		}}, rows...),
 	}
 	if feed {
-		tb.Sources, tb.Kinds = []httpwire.FeedSource{{Name: "store", Log: true}}, []httpwire.FeedKind{{Name: "items", Source: "store"}}
+		tb.Lists = public
 	}
 	d, err := httpwire.Derive(described(tb), guardCodes)
 	if err != nil {

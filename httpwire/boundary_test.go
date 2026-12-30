@@ -195,7 +195,7 @@ func trailerRows() map[string]trailerRow {
 			}))
 			return c.mustBuild(t)
 		}, method: http.MethodGet, path: "/api/sso", status: http.StatusFound},
-		"set on a Changes row, Feed-Position among them": {build: func(t *testing.T) http.Handler {
+		"set on a Changes row, List-Version among them": {build: func(t *testing.T) http.Handler {
 			c := newCase(t)
 			ep := row(c.tb, "archive.export")
 			ep.Method, ep.Changes, ep.PersonActions = http.MethodGet, []string{"jobs"}, nil
@@ -207,10 +207,10 @@ func trailerRows() map[string]trailerRow {
 			c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				h := w.Header()
 				trailing(h, "early")
-				h["trailer"] = append(h["trailer"], "feed-position")
+				h["trailer"] = append(h["trailer"], "list-version")
 				_, _ = w.Write([]byte("PK"))
 				_ = http.NewResponseController(w).Flush()
-				h[http.TrailerPrefix+"feed-position"] = []string{"late"}
+				h[http.TrailerPrefix+"list-version"] = []string{"late"}
 			}))
 			return c.mustBuild(t)
 		}, method: http.MethodGet, path: "/api/archive/export", status: http.StatusOK, body: "PK"},
