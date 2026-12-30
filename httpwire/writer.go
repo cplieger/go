@@ -60,6 +60,10 @@ type wireWriter struct {
 	hint      *hintCell
 	report    *hintReport  // a SetsCredential producer's, nil elsewhere
 	mark      *handlerMark // the request's
+	// outer is the mark of an outer API's request whose handler dispatched
+	// this one, nil for none, and passed what send named there.
+	outer  *handlerMark
+	passed []string
 	// refusal is the RefusalAuditor's record of the refusal the answer is,
 	// handed when the answer is sent.
 	refusal *owedRefusal
@@ -87,6 +91,7 @@ type wireWriter struct {
 	left     int64 // bytes to the declared length
 	status   int
 	answered int  // the token of the refusal the answer is, 0 for none
+	audits   bool // the API's guard is a RefusalAuditor
 	own      bool // a producer writes the status
 	hold     bool // a Raw or Redirect producer's answer
 	head     bool // a HEAD: the final headers wait for finish
@@ -170,7 +175,7 @@ func (w *wireWriter) WriteHeader(code int) {
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
-	case w.own && w.mark.unchallenged(code):
+	case w.own && !refused && w.mark.unchallenged(code):
 		w.a.failRow(w, msgUnchallenged)
 	default:
 		w.refusal, w.answered, w.code = f.owed, f.token, f.code
@@ -353,6 +358,11 @@ func (w *wireWriter) send() {
 	}
 	dropTrailers(h)
 	takeMark(h)
+	if w.outer != nil && (w.status == http.StatusUnauthorized || w.status == http.StatusForbidden && w.audits) {
+		// Judged here, so the outer row's writer takes it as it is.
+		w.outer.mark(h, markedRefusal{status: w.status})
+		w.passed = h[refusalMark]
+	}
 	w.w.WriteHeader(w.status)
 }
 

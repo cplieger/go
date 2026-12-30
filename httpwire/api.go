@@ -109,15 +109,22 @@ type route struct {
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	takeOver(w.Header())
 	takeMark(w.Header())
-	front := w
-	defer func() { takeMark(front.Header()) }()
+	front, outer := w, markFor(w, r)
 	// The copies below carry their own Pattern; a logger or metric outside
 	// the API reads the caller's, also when a row panics.
 	caller, pattern := r, ""
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
 	r = withMark(r, a.table.Catalog)
-	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r}
+	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r, outer: outer}
+	_, cw.audits = a.o.guard.(RefusalAuditor)
+	defer func() {
+		takeMark(front.Header())
+		if cw.passed != nil {
+			// For a buffering wrapper, which copies the header only now.
+			front.Header()[refusalMark] = cw.passed
+		}
+	}()
 	cw.log = func(msg string, args ...any) { a.log().ErrorContext(r.Context(), msg, args...) }
 	defer cw.free()
 	w = cw

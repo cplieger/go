@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpserver/v3"
@@ -421,6 +422,51 @@ func TestAListenerRefusalInsideARowIsTheListenersOwn(t *testing.T) {
 				t.Errorf("the listener's access line names code %v, want %s", got, tc.code)
 			}
 		})
+	}
+}
+
+// A Raw row that hands its request to a second API sends that API's refusal
+// as it is, also through a buffering wrapper: the inner guard's 401 with its
+// challenge, and a 403 that one auditor hears once, the outer guard's only
+// where the inner API has none.
+func TestAnInnerAPIsRefusalPassesTheRowThatDispatchedIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header       []string
+		status       int
+		audits       bool // the inner guard records refusals
+		inner, outer int  // calls of each auditor
+	}{
+		"the inner guard's 401":                          {header: []string{"Refuse", "1"}, status: http.StatusUnauthorized, audits: true},
+		"an inner row's 403":                             {status: http.StatusForbidden, audits: true, inner: 1},
+		"an inner row's 403 that no inner auditor hears": {status: http.StatusForbidden, outer: 1},
+	} {
+		for wrapper, wrap := range map[string]func(http.Handler) http.Handler{
+			"straight": func(h http.Handler) http.Handler { return h },
+			"buffered": func(h http.Handler) http.Handler { return http.TimeoutHandler(h, time.Minute, "timed out") },
+		} {
+			t.Run(name+", "+wrapper, func(t *testing.T) {
+				ic, innerCalls, _ := auditCase(t, session, notOwned)
+				if !tc.audits {
+					ic.opts["guard"] = httpwire.WithGuard(fixtureGuard{})
+				}
+				inner := wrap(ic.mustBuild(t))
+				oc, outerCalls, rec := auditCase(t, session, notOwned)
+				oc.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					in := request(http.MethodPost, "/api/archive/export", "", append([]string{"Cookie", "sid=s1"}, tc.header...)...)
+					inner.ServeHTTP(w, in.WithContext(r.Context()))
+				}))
+				oc.mustBuild(t).ServeHTTP(rec, request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1"))
+				if rec.Code != tc.status || (rec.Header().Get("WWW-Authenticate") != "") != (tc.status == http.StatusUnauthorized) {
+					t.Errorf("answered %d %s with %q, want the inner API's %d, a 401 with its challenge", rec.Code, rec.Body, rec.Header(), tc.status)
+				}
+				if len(*innerCalls) != tc.inner || len(*outerCalls) != tc.outer {
+					t.Errorf("the inner auditor heard %+v and the outer %+v, want %d and %d calls", *innerCalls, *outerCalls, tc.inner, tc.outer)
+				}
+				if got := rec.Result().Header["Httpwire-Refusal"]; got != nil {
+					t.Errorf("the answer carries the refusal's mark %q", got)
+				}
+			})
+		}
 	}
 }
 
