@@ -26,6 +26,11 @@ func TestCheckDetail(t *testing.T) {
 	if want := []string{"the condition export_failed has no sentence for the log"}; !slices.Equal(got.said, want) {
 		t.Errorf("said %q, want %q", got.said, want)
 	}
+	got.said = nil
+	healthtest.CheckDetail(got, codes, nil)
+	if len(got.said) != 2 {
+		t.Errorf("without a function said %q, want each code once", got.said)
+	}
 	some["export_failed"] = "The newest export failed."
 	healthtest.CheckDetail(t, codes, func(code string) string { return some[code] })
 }

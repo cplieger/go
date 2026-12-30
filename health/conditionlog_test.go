@@ -2,7 +2,6 @@ package health
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -172,6 +171,27 @@ func TestConditionLogRepeats(t *testing.T) {
 	}
 }
 
+// An alert over the log must not end because nobody could ask for longer than its range.
+func TestConditionLogRepeatsWhatNobodyCouldAsk(t *testing.T) {
+	c := useClock(t)
+	l, log := newConditionLog(t, ConditionLogOptions{Repeat: 5 * time.Minute})
+	l.Record([]Condition{refusedKey("home", "expired")})
+	lines(t, log)
+	stands := 0
+	for range 20 {
+		c.advance(time.Minute)
+		l.Record(nil, "key_refused")
+		for _, line := range lines(t, log) {
+			if stands++; line["msg"] != "condition.state.stands" || line["id"] != "home" || line["standing"] != 1.0 || line["stood_seconds"] != float64(stands*300) {
+				t.Errorf("wrote %v, want that the key stands since %d minutes", line, stands*5)
+			}
+		}
+	}
+	if stands != 4 {
+		t.Errorf("%d repeats in 20 minutes, want 4", stands)
+	}
+}
+
 func TestConditionLogLeavesOutWhatIsNoCondition(t *testing.T) {
 	useClock(t)
 	l, log := newConditionLog(t, ConditionLogOptions{})
@@ -182,6 +202,22 @@ func TestConditionLogLeavesOutWhatIsNoCondition(t *testing.T) {
 	}
 	if reason := got[0]["facts"].(map[string]any)["reason"].(string); strings.Contains(reason, "\u202e") {
 		t.Errorf("the fact %q can turn the line around", reason)
+	}
+}
+
+// A code without instances is one condition, whatever id its condition carries.
+func TestConditionLogTakesNoIDForACodeWithoutInstances(t *testing.T) {
+	useClock(t)
+	l, log := newConditionLog(t, ConditionLogOptions{})
+	c := full(9, 10)
+	c.ID = "home"
+	l.Record([]Condition{c})
+	if got := lines(t, log); len(got) != 1 || got[0]["id"] != "" {
+		t.Errorf("wrote %v, want one line with no id", got)
+	}
+	l.Record([]Condition{full(9, 10)})
+	if got := lines(t, log); len(got) != 0 {
+		t.Errorf("wrote %v, want nothing new", got)
 	}
 }
 
@@ -199,23 +235,7 @@ func TestConditionLogKeepsFactsOfItsOwn(t *testing.T) {
 	}
 }
 
-// unlocked is a handler that finds the log's lock free while it writes.
-type unlocked struct {
-	slog.Handler
-	t *testing.T
-	l *ConditionLog
-}
-
-func (h *unlocked) Handle(context.Context, slog.Record) error {
-	if !h.l.mu.TryLock() {
-		h.t.Error("the lock is held while a line is written")
-		return nil
-	}
-	h.l.mu.Unlock()
-	return nil
-}
-
-// The app may set its logger after it has made the log, and that logger may do as it likes.
+// The app may set its logger after it has made the log.
 func TestConditionLogWritesToTheLoggerOfTheMoment(t *testing.T) {
 	useClock(t)
 	l, err := NewConditionLog(logCodes, ConditionLogOptions{})
@@ -230,8 +250,6 @@ func TestConditionLogWritesToTheLoggerOfTheMoment(t *testing.T) {
 	if got := lines(t, &log); len(got) != 1 {
 		t.Errorf("wrote %v to the logger that was set later, want one line", got)
 	}
-	slog.SetDefault(slog.New(&unlocked{Handler: slog.NewTextHandler(io.Discard, nil), t: t, l: l}))
-	l.Record(nil)
 }
 
 func TestNewConditionLogRefusesANegativeRepeat(t *testing.T) {

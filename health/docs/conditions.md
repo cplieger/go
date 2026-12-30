@@ -208,7 +208,7 @@ if err != nil {
 said.Record(active)
 ```
 
-It writes a line only for what is new since the call before:
+Call `Record` from the one loop that derives your conditions, since two calls at once could write an end before its begin. It writes a line only for what is new since the call before:
 
 | Line | Level | When |
 |---|---|---|
@@ -219,7 +219,7 @@ It writes a line only for what is new since the call before:
 
 Each line has the same fields:
 
-- `code` and `id`, as in the wire shape. An id that is not a `ValidID` is written as `INVALID`.
+- `code` and `id`, the same two as the labels of the metric family, so an alert reads alike over both. A code with no subject has an empty `id`, and an id that is not a `ValidID` is written as `INVALID`.
 - `condition_level`, which is `problem` or `warning`. The line's own level says it only for a begin and a change.
 - `standing`, which is 1, and 0 in the line of an end.
 - `stood_seconds`, counted from the condition's `since`. A condition with a zero `since` counts from the first call that had it, so after a restart from there.
@@ -228,7 +228,7 @@ Each line has the same fields:
 
 ### What could not be asked
 
-A code that nobody could ask this time is not over. When a store cannot be read, its own conditions are missing from your list, and without a word the log would say that all is well in the worst moment. Name such codes after the list. A condition of theirs that is not in the list then stays as it was, with no line. One that is in the list counts as usual.
+A code that nobody could ask this time is not over. When a store cannot be read, its own conditions are missing from your list, and without a word the log would say that all is well in the worst moment. Name such codes after the list. A condition of theirs that is not in the list then stays as it was. With a `Repeat` it is still repeated, or an alert over the log would end while nobody can ask. One that is in the list counts as usual.
 
 ### A sentence for each code
 
@@ -253,6 +253,12 @@ last_over_time(
 ```
 
 `Repeat` and the range belong together. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
+
+The rule needs three things to be so:
+
+- The app logs at `info`. Above it the repeats and the ends are missing.
+- The lines are text. For JSON, the filter is `"msg":"condition.state.` and `json` takes the place of `logfmt`.
+- One copy of the app writes them. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
 
 ## Publishing the code list
 

@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/cplieger/go/core/textsafe"
@@ -28,14 +26,15 @@ const (
 // begins, when it changes and when it ends. docs/conditions.md, "The log",
 // has the lines and the alert rule that reads them. It keeps what it has
 // written in memory, so after a restart each condition that stands begins once
-// more. A ConditionLog is safe for concurrent use; the zero one is not usable.
+// more. It belongs to the one loop that derives the conditions: two calls of
+// Record must not overlap, or a begin could reach the log after its end. The
+// zero ConditionLog is not usable.
 type ConditionLog struct {
 	logger   *slog.Logger
 	detail   func(code string) string
 	codes    map[string]Code
 	standing map[conditionKey]standing
 	repeat   time.Duration
-	mu       sync.Mutex
 }
 
 // ConditionLogOptions configures NewConditionLog.
@@ -102,12 +101,14 @@ func NewConditionLog(codes Codes, o ConditionLogOptions) (*ConditionLog, error) 
 //
 // unknown names the codes that could not be asked this time, such as those of a
 // store that cannot be read. A condition of such a code that is not in active
-// stays as it was, without a line: that nobody could ask does not say that it is
-// over.
+// stays as it was: that nobody could ask does not say that it is over. Its only
+// line is the repeat, or an alert rule over the log would end during a long
+// outage.
 //
-// A condition whose code is not in the list is left out, as Series does, and an
-// id that is not a ValidID is written as "INVALID". A condition with a zero
-// Since began at the first call that had it.
+// Codes and ids are taken as Series takes them: a condition whose code is not in
+// the list is left out, one of a code with no Subject has the id "", and an id
+// that is not a ValidID is written as "INVALID". A condition with a zero Since
+// began at the first call that had it.
 func (l *ConditionLog) Record(active []Condition, unknown ...string) {
 	for _, line := range l.compare(active, unknown) {
 		l.write(&line)
@@ -117,16 +118,17 @@ func (l *ConditionLog) Record(active []Condition, unknown ...string) {
 // compare takes active as what stands now, and answers the lines that this
 // gives, by code and id.
 func (l *ConditionLog) compare(active []Condition, unknown []string) []conditionLine {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	at, seen := now(), make(map[conditionKey]bool, len(active))
 	var lines []conditionLine
 	for i := range active {
-		key := conditionKey{active[i].Code, active[i].ID}
-		if key.id != "" && !ValidID(key.id) {
-			key.id = invalidID
+		code, listed := l.codes[active[i].Code]
+		key := conditionKey{code: code.Name}
+		if code.Subject != "" {
+			if key.id = active[i].ID; !ValidID(key.id) {
+				key.id = invalidID
+			}
 		}
-		if _, listed := l.codes[key.code]; !listed || seen[key] {
+		if !listed || seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -135,10 +137,19 @@ func (l *ConditionLog) compare(active []Condition, unknown []string) []condition
 		}
 	}
 	for key, was := range l.standing {
-		if !seen[key] && !slices.Contains(unknown, key.code) {
+		line := conditionLine{conditionKey: key, facts: was.facts, stood: at.Sub(was.since), step: stepEnded}
+		switch {
+		case seen[key]:
+			continue
+		case !slices.Contains(unknown, key.code):
 			delete(l.standing, key)
-			lines = append(lines, conditionLine{conditionKey: key, facts: was.facts, stood: at.Sub(was.since), step: stepEnded})
+		case l.due(&was, at):
+			line.step, was.written = stepStands, at
+			l.standing[key] = was
+		default:
+			continue
 		}
+		lines = append(lines, line)
 	}
 	slices.SortFunc(lines, func(a, b conditionLine) int {
 		return cmp.Or(cmp.Compare(a.code, b.code), cmp.Compare(a.id, b.id))
@@ -146,8 +157,12 @@ func (l *ConditionLog) compare(active []Condition, unknown []string) []condition
 	return lines
 }
 
-// take keeps c, which stands at at, and answers its line where it has one. mu is
-// held.
+// due reports that a condition that stands is to be written again at at.
+func (l *ConditionLog) due(was *standing, at time.Time) bool {
+	return l.repeat > 0 && at.Sub(was.written) >= l.repeat
+}
+
+// take keeps c, which stands at at, and answers its line where it has one.
 func (l *ConditionLog) take(key conditionKey, c *Condition, at time.Time) (line conditionLine, says bool) {
 	was, stood := l.standing[key]
 	is := standing{since: c.Since, written: at, facts: maps.Clone(c.Facts)}
@@ -163,7 +178,7 @@ func (l *ConditionLog) take(key conditionKey, c *Condition, at time.Time) (line 
 		line.step = stepBegan
 	case !code.sameState(is.facts, was.facts):
 		line.step = stepChanged
-	case l.repeat > 0 && at.Sub(was.written) >= l.repeat:
+	case l.due(&was, at):
 		line.step = stepStands
 	default:
 		is.written, says = was.written, false
@@ -175,19 +190,10 @@ func (l *ConditionLog) take(key conditionKey, c *Condition, at time.Time) (line 
 // sameState reports that the facts of a condition say the same in a and b. A
 // Reading moves by itself, so a change in one says nothing new.
 func (c *Code) sameState(a, b Facts) bool {
-	stays := func(f Facts) Facts {
-		f = maps.Clone(f)
-		for i := range c.Facts {
-			if c.Facts[i].Reading {
-				delete(f, c.Facts[i].Name)
-			}
-		}
-		return f
-	}
-	return maps.EqualFunc(stays(a), stays(b), func(x, y json.RawMessage) bool { return bytes.Equal(x, y) })
+	return !slices.ContainsFunc(c.Facts, func(s FactSpec) bool { return !s.Reading && !bytes.Equal(a[s.Name], b[s.Name]) })
 }
 
-// write writes one line, with no lock held.
+// write writes one line.
 func (l *ConditionLog) write(line *conditionLine) {
 	logger, bad, stands := l.logger, l.codes[line.code].Level, 1
 	if logger == nil {
