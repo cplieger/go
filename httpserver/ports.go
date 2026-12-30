@@ -1,0 +1,438 @@
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/cplieger/go/health/v2"
+)
+
+// The limits of both product ports, the same in every app. A handler that needs longer,
+// for an upload or an open line, moves its own deadline with http.ResponseController.
+const (
+	portsReadTimeout    = 30 * time.Second
+	portsWriteTimeout   = 60 * time.Second
+	portsMaxHeaderBytes = 64 << 10
+	portsHSTSMaxAge     = 365 * 24 * time.Hour
+
+	// noPagePolicy is for an app that answers with data alone.
+	noPagePolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	// opsHostsSetting is what a refusal of the operations port tells to look for.
+	opsHostsSetting = "the host names for monitoring in the app's settings"
+)
+
+// ErrPortsCertificates is in the error of [OpenPorts] when the app's own certificates do not
+// open, for an app that goes on without its ports then. Its cause has the reason.
+var ErrPortsCertificates = errors.New("httpserver: the certificates in the data folder do not open")
+
+// PortAddrs are the addresses an app listens on, the values of LISTEN_ADDR,
+// PLAIN_LISTEN_ADDR and OPS_LISTEN_ADDR, by which an error names them.
+type PortAddrs struct {
+	HTTPS string
+	Plain string
+	Ops   string // "" for no operations port
+}
+
+// PortSettings are what a person sets about the way into an app. [Ports.Apply] puts them in
+// force while the app runs.
+type PortSettings struct {
+	// Files is a certificate from outside, which another program renews.
+	Files CertFiles
+	// PublicURLs and Aliases are the app's addresses, as for [NewAuthorities].
+	PublicURLs, Aliases []string
+	// TrustedProxies are the reverse proxies before the app, as for [NewTrustedProxies].
+	TrustedProxies []string
+	// OpsHosts are the names a monitoring program calls the operations port by. An address
+	// in numbers needs none.
+	OpsHosts []string
+}
+
+// PortsConfig is what [OpenPorts] opens.
+type PortsConfig struct {
+	// Handler answers every request a product port lets through. Required.
+	Handler http.Handler
+	// Metrics, Healthz and Readyz answer on the operations port, as in [OpsConfig]. An app
+	// without one needs none of them.
+	Metrics, Healthz, Readyz http.Handler
+	// CredentialNames and Surfaces are as in [GateConfig]; the first is required.
+	CredentialNames func() CredentialNames
+	// Errors writes every refusal of a product port; nil means WriteError.
+	Errors ErrorResponder
+	// Logger gets every line; nil means slog.Default.
+	Logger *slog.Logger
+	// Drain is called once as the stop begins, while the ports still answer, to end what
+	// the stop would wait for: held requests and open lines.
+	Drain func(ctx context.Context)
+	// Addrs are where the ports listen.
+	Addrs PortAddrs
+	// Name is the app's, such as "forge-scout". Every certificate carries Name.internal.
+	Name string
+	// DataDir is the app's data folder. The keys are in its tls folder, and the public
+	// trust bundle is tls-public/bundle.pem.
+	DataDir string
+	// PagePolicy is the Content-Security-Policy of an app with a page, which [SPAPolicy]
+	// builds. "" is for an app without one.
+	PagePolicy string
+	// Outer runs before the access log, such as what resolves a client's address, and
+	// Inner between the gate and Handler, such as [Gzip].
+	Outer, Inner []Middleware
+	// Log and Recover are added to those of the ports' own [Logging] and [Recoverer].
+	Log      []LogOption
+	Recover  []RecoverOption
+	Surfaces []ProtocolSurface
+	// Settings are those in force at the start. What is wrong in them is a condition and
+	// never stops the start.
+	Settings PortSettings
+}
+
+func (c *PortsConfig) validate() error {
+	switch {
+	case c.Handler == nil || c.CredentialNames == nil:
+		return errors.New("httpserver: PortsConfig needs a Handler and CredentialNames")
+	case !filepath.IsAbs(c.DataDir):
+		return fmt.Errorf("httpserver: PortsConfig.DataDir %q is not an absolute path", c.DataDir)
+	}
+	return nil
+}
+
+// Ports are an app's open ports: HTTPS, the plain one that leads there, and the one for
+// monitoring.
+type Ports struct {
+	certs     *Certs
+	trusted   *TrustedProxies
+	ops       *Ops
+	logger    *slog.Logger
+	inForce   atomic.Pointer[portsInForce]
+	letGo     context.CancelFunc
+	drainOnce func()
+	https     Served
+	plain     Served
+	applying  sync.Mutex
+	served    atomic.Bool
+}
+
+// portsInForce is what the start or the last Apply put in force.
+type portsInForce struct {
+	opsHosts     *HostPolicy
+	settings     PortSettings
+	hostsRefused AuthorityRefusals
+	opsRefused   HostSettingRefusals
+}
+
+// noHostLeft reports that a person entered addresses and none of them counts.
+func (f *portsInForce) noHostLeft() bool {
+	refused := len(f.hostsRefused.PublicURLs) + len(f.hostsRefused.Aliases)
+	return refused > 0 && refused == len(f.settings.PublicURLs)+len(f.settings.Aliases)
+}
+
+func (p *Ports) judged(s *PortSettings) (*Authorities, *portsInForce) {
+	a, hosts := NewAuthorities(s.PublicURLs, s.Aliases)
+	policy, ops := ParseHostSetting(opsHostsSetting, s.OpsHosts, WithDirectHosts(true), WithHostAllowlistLogger(p.logger))
+	kept := *s
+	kept.PublicURLs, kept.Aliases = slices.Clone(s.PublicURLs), slices.Clone(s.Aliases)
+	return a, &portsInForce{opsHosts: policy, settings: kept, hostsRefused: hosts, opsRefused: ops}
+}
+
+// OpenPorts opens an app's ports in the one order that works: it reads the settings, checks
+// the addresses, opens the certificates, binds the ports and builds their gates. A step that
+// fails closes what the steps before it opened. ctx bounds the opening alone: the ports stay
+// open until [Ports.Run] or [Ports.Close] is over.
+func OpenPorts(ctx context.Context, c *PortsConfig) (*Ports, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	p := &Ports{logger: c.Logger}
+	// What the ports keep running outlives ctx, so that /healthz answers while the app stops.
+	run, letGo := context.WithCancel(context.WithoutCancel(ctx))
+	p.letGo = letGo
+	opening := context.AfterFunc(ctx, letGo)
+	err := p.open(run, c)
+	if !opening() && err == nil {
+		err = context.Cause(ctx)
+	}
+	if err != nil {
+		return nil, errors.Join(err, p.Close())
+	}
+	return p, nil
+}
+
+func (p *Ports) open(ctx context.Context, c *PortsConfig) error {
+	https := ListenSetting{Name: "LISTEN_ADDR", Addr: c.Addrs.HTTPS}
+	plain := ListenSetting{Name: "PLAIN_LISTEN_ADDR", Addr: c.Addrs.Plain}
+	ops := ListenSetting{Name: "OPS_LISTEN_ADDR", Addr: c.Addrs.Ops}
+	if err := CheckListenAddrs(https, plain, ops); err != nil {
+		return err
+	}
+	hosts, now := p.judged(&c.Settings)
+	p.inForce.Store(now)
+	var proxies []int
+	p.trusted, proxies = NewTrustedProxies(ctx, c.Settings.TrustedProxies, c.Logger)
+	p.tellRefused(now, proxies)
+	var err error
+	if p.certs, err = OpenCerts(ctx, CertConfig{
+		Dir: filepath.Join(c.DataDir, "tls"), TrustBundleFile: filepath.Join(c.DataDir, "tls-public", "bundle.pem"),
+		FixedName: c.Name + ".internal", Files: c.Settings.Files, Logger: c.Logger,
+	}, hosts); err != nil {
+		if ctx.Err() != nil {
+			return err // the start was given up, which says nothing about the files
+		}
+		return fmt.Errorf("%w: %w", ErrPortsCertificates, err)
+	}
+	if p.https.Listener, err = ListenTLS(ctx, https, p.certs); err != nil {
+		return err
+	}
+	if p.plain.Listener, err = Listen(ctx, plain); err != nil {
+		return err
+	}
+	if c.Addrs.Ops != "" {
+		if p.ops, err = ListenOps(ctx, OpsConfig{
+			Metrics: c.Metrics, Healthz: c.Healthz, Readyz: c.Readyz, Logger: c.Logger, Setting: ops.Name, Addr: ops.Addr, HostPolicy: p.OpsHosts,
+		}); err != nil {
+			return err
+		}
+	}
+	return p.serveWith(c)
+}
+
+// tellRefused writes one line for the entries that count for nothing, by their places from 1.
+func (p *Ports) tellRefused(f *portsInForce, proxies []int) {
+	if len(f.hostsRefused.PublicURLs)+len(f.hostsRefused.Aliases)+len(f.opsRefused.Setting)+len(proxies) == 0 {
+		return
+	}
+	orDefault(p.logger).Warn("httpserver: some addresses or names in the settings count for nothing",
+		"public_urls", fromOne(f.hostsRefused.PublicURLs), "aliases", fromOne(f.hostsRefused.Aliases),
+		"monitoring_names", fromOne(f.opsRefused.Setting), "trusted_proxies", fromOne(proxies))
+}
+
+func fromOne(positions []int) []int {
+	places := make([]int, len(positions))
+	for i, n := range positions {
+		places[i] = n + 1
+	}
+	return places
+}
+
+// serveWith builds both product servers.
+func (p *Ports) serveWith(c *PortsConfig) error {
+	policy := c.PagePolicy
+	if policy == "" {
+		policy = noPagePolicy
+	}
+	gates := GateConfig{
+		Certs: p.certs, Trusted: p.trusted, CredentialNames: c.CredentialNames, Errors: c.Errors, Logger: c.Logger,
+		Security: []SecurityOption{WithCSP(policy), WithReferrerPolicy("no-referrer")}, Surfaces: c.Surfaces,
+		HSTS: HSTS{MaxAge: portsHSTSMaxAge},
+	}
+	port := p.https.Listener.Addr().(*net.TCPAddr).Port //nolint:errcheck,forcetypeassert // Listen binds TCP alone
+	https, err1 := HTTPSGate(gates)
+	plain, err2 := HTTPGate(gates, port)
+	if err := errors.Join(err1, err2); err != nil {
+		return err
+	}
+	p.drainOnce = sync.OnceFunc(func() {
+		if c.Drain != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), defaultShutdownGrace)
+			defer cancel()
+			c.Drain(ctx)
+		}
+	})
+	p.https.Server, p.plain.Server = p.server(c, https), p.server(c, plain)
+	return nil
+}
+
+func (p *Ports) server(c *PortsConfig, gate Middleware) *http.Server {
+	chain := append([]Middleware{}, c.Outer...)
+	chain = append(chain,
+		Logging(append([]LogOption{WithLogger(c.Logger)}, c.Log...)...),
+		Recoverer(append([]RecoverOption{WithRecoverLogger(c.Logger), WithRecoverResponder(c.Errors)}, c.Recover...)...),
+		gate)
+	s := New(Chain(c.Handler, append(chain, c.Inner...)...), WithSlogErrorLog(slog.LevelWarn))
+	s.ReadTimeout, s.WriteTimeout, s.MaxHeaderBytes = portsReadTimeout, portsWriteTimeout, portsMaxHeaderBytes
+	s.RegisterOnShutdown(p.drainOnce)
+	return s
+}
+
+// Run serves the ports until ctx ends or one of them fails, which stops the others, and
+// closes everything OpenPorts opened. The operations port answers until the others are done.
+// A stop takes six seconds at most. Run serves once.
+func (p *Ports) Run(ctx context.Context) error {
+	if !p.served.CompareAndSwap(false, true) {
+		return errors.New("httpserver: Ports.Run or Ports.Close was called before")
+	}
+	err := RunWithOps(ctx, p.ops, p.https, p.plain)
+	p.drainOnce() // it waits for the end of Drain
+	return errors.Join(err, p.release())
+}
+
+// Close closes the ports of an app whose start fails after OpenPorts. After Run it does
+// nothing.
+func (p *Ports) Close() error {
+	if !p.served.CompareAndSwap(false, true) {
+		return nil
+	}
+	var errs []error
+	for _, s := range []Served{p.https, p.plain} {
+		if s.Listener != nil {
+			errs = append(errs, s.Listener.Close())
+		}
+	}
+	return errors.Join(append(errs, p.release())...)
+}
+
+func (p *Ports) release() error {
+	p.letGo() // the operations port closes with it, when it was never served
+	var errs []error
+	if p.certs != nil {
+		errs = append(errs, p.certs.Close())
+	}
+	if p.trusted != nil {
+		errs = append(errs, p.trusted.Close())
+	}
+	return errors.Join(errs...)
+}
+
+// Addrs are the addresses the ports are bound to, Ops "" without an operations port.
+func (p *Ports) Addrs() PortAddrs {
+	a := PortAddrs{HTTPS: p.https.Listener.Addr().String(), Plain: p.plain.Listener.Addr().String()}
+	if p.ops != nil {
+		a.Ops = p.ops.Addr().String()
+	}
+	return a
+}
+
+// Certs is the store of the app's certificates, for its commands about the local root.
+func (p *Ports) Certs() *Certs { return p.certs }
+
+// TrustedProxies is the live set, for what resolves a client's address.
+func (p *Ports) TrustedProxies() *TrustedProxies { return p.trusted }
+
+// OpsHosts is the live check of a Host on the operations port, for an app that opens that
+// port itself before its store, with [ListenOps].
+func (p *Ports) OpsHosts() *HostPolicy { return p.inForce.Load().opsHosts }
+
+// PortsCheck tells what is wrong with some [PortSettings].
+type PortsCheck struct {
+	// Files is why the certificate from outside cannot be used, nil when it can or when
+	// there is none. It tells which files the machine has, so it is for an owner alone.
+	Files *CertFilesError
+	// Hosts, OpsHosts and Proxies are the entries that would count for nothing, by position.
+	Hosts    AuthorityRefusals
+	OpsHosts HostSettingRefusals
+	Proxies  ProxyRefusals
+	// LosesName is set when the person who asks came by a name the app would no longer
+	// answer to, and LosesProxy when they came through a proxy it would no longer trust.
+	LosesName, LosesProxy bool
+}
+
+// Check judges s for the person who sent r and changes nothing. Ask it before the settings
+// are saved, so that nobody shuts themselves out. A nil r asks for the settings alone.
+func (p *Ports) Check(ctx context.Context, r *http.Request, s *PortSettings) PortsCheck {
+	hosts, judged := p.judged(s)
+	proxies, admits := p.trusted.Check(r, s.TrustedProxies)
+	return PortsCheck{
+		Files: p.certs.judgeFiles(ctx, s.Files), Hosts: judged.hostsRefused, OpsHosts: judged.opsRefused, Proxies: proxies,
+		LosesName: r != nil && !hosts.Admits(r), LosesProxy: !admits,
+	}
+}
+
+// Apply puts settings in force that the app has saved, on every port and from the next
+// connection on. What is wrong in them counts for nothing and is a condition, as at the
+// start. An error means that no certificate could be issued for the new names, and that
+// nothing changed.
+func (p *Ports) Apply(ctx context.Context, s *PortSettings) error {
+	p.applying.Lock()
+	defer p.applying.Unlock()
+	hosts, next := p.judged(s)
+	old, taken := p.inForce.Load(), false
+	take := func() error {
+		proxies, _ := p.trusted.Replace(s.TrustedProxies) // it fails only once the ports are closed
+		p.inForce.Store(next)
+		p.tellRefused(next, proxies)
+		taken = true
+		return nil
+	}
+	if slices.Equal(s.PublicURLs, old.settings.PublicURLs) && slices.Equal(s.Aliases, old.settings.Aliases) {
+		next.hostsRefused = old.hostsRefused // since when they are refused
+		_ = take()
+	} else if err := p.certs.Save(hosts, take); !taken {
+		return err
+	} // an error after take is the certificate's file, which tls_leaf_file_unwritten tells
+	if s.Files != old.settings.Files {
+		p.certs.setFiles(ctx, s.Files)
+	}
+	return nil
+}
+
+// Conditions are what is wrong with the certificates, the names and the proxies now, for the
+// app's one list. Their codes are [ConditionCodes].
+func (p *Ports) Conditions() []health.Condition {
+	var l conditionList
+	f := p.certs.Facts()
+	l.add("tls_root_expiring", "", f.RootFinalWindowSince, func(s *health.Facts) {
+		s.SetInstant("not_after_at", f.RootNotAfter)
+		s.SetText("root_fingerprint", health.Text(fmt.Sprintf("%x", f.RootFingerprint)))
+	})
+	l.add("tls_reissue_failed", "", f.ReissueFailedSince, nil)
+	l.add("tls_leaf_file_unwritten", "", f.LeafFileUnwrittenSince, nil)
+	l.add("tls_candidate_root_invalid", "", f.CandidateInvalidSince, nil)
+	l.add("tls_files_failing", "", f.FilesFailedSince, func(s *health.Facts) {
+		s.SetText("file", health.Text(f.FilesError.File))
+		s.SetText("reason", health.Text(f.FilesError.Reason))
+	})
+	l.add("tls_files_expiring", "", f.FilesExpiringSince, func(s *health.Facts) {
+		s.SetInstant("not_after_at", f.FilesNotAfter)
+	})
+
+	proxies := p.trusted.Refused()
+	l.each("trusted_proxies_refused", "", proxies.Positions, proxies.RefusedSince)
+	l.add("trusted_proxies_unverifiable", "", proxies.UnreadableSince, nil)
+
+	now := p.inForce.Load()
+	if now.noHostLeft() {
+		l.add("host_list_empty", "", now.hostsRefused.Since, nil)
+	}
+	l.each("host_list_refused", "public_url.", now.hostsRefused.PublicURLs, now.hostsRefused.Since)
+	l.each("host_list_refused", "alias.", now.hostsRefused.Aliases, now.hostsRefused.Since)
+	l.each("host_setting_refused", "setting.", now.opsRefused.Setting, now.opsRefused.Since)
+	return l
+}
+
+type conditionList []health.Condition
+
+// add adds the condition code when it has begun.
+func (l *conditionList) add(code, id string, since time.Time, facts func(*health.Facts)) {
+	if since.IsZero() {
+		return
+	}
+	c := health.Condition{Code: code, ID: id, Since: since, Level: conditionLevel(code)}
+	if facts != nil {
+		facts(&c.Facts)
+	}
+	*l = append(*l, c)
+}
+
+// each adds code once for every position.
+func (l *conditionList) each(code, prefix string, positions []int, since time.Time) {
+	for _, n := range positions {
+		l.add(code, prefix+strconv.Itoa(n), since, nil)
+	}
+}
+
+func conditionLevel(code string) health.Level {
+	for _, c := range ConditionCodes() {
+		if c.Name == code {
+			return c.Level
+		}
+	}
+	return health.LevelProblem
+}
