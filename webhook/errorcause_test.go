@@ -21,8 +21,8 @@ func TestError_theWordForTheLog(t *testing.T) {
 	v := set(values(x), "address", srv.URL+"/"+key)
 
 	r := sender().Send(t.Context(), x, v, nasty(), named(srv))
-	if errors.Unwrap(r.Err) != nil || httpclient.CauseWord(r.Err) != "" {
-		t.Errorf("an answer has the cause %v", errors.Unwrap(r.Err))
+	if r.Status != http.StatusNotFound || r.Err == nil || errors.Unwrap(r.Err) != nil || httpclient.CauseWord(r.Err) != "" {
+		t.Errorf("an answer of 404 gives %+v with the cause %v", r, errors.Unwrap(r.Err))
 	}
 	srv.Close()
 	r = sender().Send(t.Context(), x, v, nasty(), named(srv))
