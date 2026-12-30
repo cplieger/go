@@ -3,8 +3,6 @@ package wiregen_test
 import (
 	"strings"
 	"testing"
-
-	"github.com/cplieger/go/httpwire"
 )
 
 // The rows of the live lists reach the document and the client like any row: a
