@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -35,7 +36,7 @@ func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err erro
 		return v, nil, err
 	}
 	var next T // decoding into the default would bring back deleted entries of its maps
-	if !json.Valid([]byte(body)) || json.Unmarshal(overlay(reflect.TypeFor[T](), def, []byte(body), "", &bad), &next) != nil {
+	if !json.Valid([]byte(body)) || read(overlay(reflect.TypeFor[T](), def, []byte(body), "", &bad), &next) != nil {
 		return v, nil, fmt.Errorf("settings: section %q is no valid JSON", s.Name)
 	}
 	return next, bad, nil
@@ -112,7 +113,12 @@ func asStored(t reflect.Type, next, stored json.RawMessage, at string, lost, dif
 	return joined(n, next)
 }
 
-func fits(t reflect.Type, b []byte) bool { return json.Unmarshal(b, reflect.New(t).Interface()) == nil }
+func fits(t reflect.Type, b []byte) bool { return read(b, reflect.New(t).Interface()) == nil }
+
+// read is json.Unmarshal with names as they are written: that one takes "Host" for "host".
+func read(b []byte, v any) error {
+	return jsonv2.Unmarshal(b, v, json.DefaultOptionsV1(), jsonv2.MatchCaseInsensitiveNames(false))
+}
 
 // entries goes through a list or a map of which some entry does not fit. One that
 // cannot even be empty goes. It is nil for whatever is neither.

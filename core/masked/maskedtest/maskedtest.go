@@ -450,9 +450,12 @@ func KeyForms(key string) []string {
 // query, path, userinfo and fragment escaping, html.EscapeString, or
 // html/template in HTML text or a URL attribute writes it, a quoted or
 // bracketed form also bare. Leak checks these forms only. For any other
-// encoding, call Leak with the encoded text, such as base32's. text must not be
-// empty, and a text of a few bytes can match by chance.
+// encoding, call Leak with the encoded text, such as base32's. It panics on an empty
+// text, which every output holds, and a text of a few bytes can match by chance.
 func Leak(got, text string) bool {
+	if text == "" {
+		panic("maskedtest: Leak got an empty text")
+	}
 	for _, f := range KeyForms(text) {
 		if strings.Contains(got, f) {
 			return true

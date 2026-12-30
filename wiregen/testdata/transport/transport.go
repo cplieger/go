@@ -98,7 +98,7 @@ func Table() *httpwire.Table {
 	}
 	return &httpwire.Table{
 		Version: httpwire.APIVersion{Major: 3, Minor: 4}, // the fixture's wireVersion
-		Catalog: emptyCatalog(),
+		Catalog: catalog(),
 		Prefix:  "/api",
 		Schemes: []httpwire.Scheme{
 			{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "transport_session"},
@@ -134,7 +134,7 @@ func Table() *httpwire.Table {
 			},
 			{
 				Name: "session.change", Method: http.MethodPost, Path: "/session/change", Summary: "Change the session", Description: "Signs in or out as the named account.",
-				Request: reflect.TypeFor[Hint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
+				Request: reflect.TypeFor[Hint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true, Codes: []errcode.Code{"attempts_spent"},
 			},
 			{
 				Name: "files.get", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
@@ -148,9 +148,11 @@ func Table() *httpwire.Table {
 // only the codes TRANSPORT_FIXTURE lists for it.
 func GuardCodes(httpwire.Access) []errcode.Code { return nil }
 
-// emptyCatalog is httpwire's built-in catalog, which never fails to build.
-func emptyCatalog() *httpwire.Catalog {
-	c, err := httpwire.NewCatalog()
+// catalog is httpwire's built-in catalog with the fixture's own code.
+func catalog() *httpwire.Catalog {
+	c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
+		"attempts_spent": {Status: http.StatusForbidden, PreLookup: true, Remediation: "Wait a day, then sign in again."},
+	})
 	if err != nil {
 		panic(err)
 	}

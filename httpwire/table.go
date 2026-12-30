@@ -79,6 +79,10 @@ type Endpoint struct {
 	// version they are (List-Version), so the handler reads its rows after it
 	// began. Empty on a write.
 	Changes []string
+	// Searches names the fields that the row's q finds words in, for the document.
+	// A row with a q that finds in another way leaves it empty, and its Description
+	// says how.
+	Searches []string
 	// Events are a Stream row's events.
 	Events []Event
 	// PersonActions names the row's person-only actions, each in the code

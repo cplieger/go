@@ -44,9 +44,13 @@ import (
 	"unicode"
 )
 
-// DefaultTimeout is the default total budget for one probe run, all URLs
-// together. Five seconds sits below Docker's default HEALTHCHECK --timeout,
-// so a hung endpoint fails with a written reason instead of a kill.
+// Budget is the time for one probe run, all URLs together, in a HEALTHCHECK with
+// --timeout=5s. It leaves a second, so a hung endpoint fails with a written reason
+// instead of a kill.
+const Budget = 4 * time.Second
+
+// DefaultTimeout is as long as Docker waits with --timeout=5s, so Docker can stop
+// the probe before it has written its reason. Use [Budget].
 const DefaultTimeout = 5 * time.Second
 
 // The two schemes the probe sends to. It builds a URL with http itself; an

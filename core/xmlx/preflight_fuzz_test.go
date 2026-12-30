@@ -37,6 +37,19 @@ var fuzzSeeds = []string{
 	"<>",
 	"</>",
 	`<a/>trailing`,
+	// One document at each bound of FuzzPreflightThenDecode, and one past it.
+	"<a>" + strings.Repeat("t", 32) + "</a>",
+	"<a>" + strings.Repeat("t", 33) + "</a>",
+	"<a><![CDATA[" + strings.Repeat("t", 32) + "]]></a>",
+	"<a><![CDATA[" + strings.Repeat("t", 33) + "]]></a>",
+	"<a" + strings.Repeat(" ", 61) + "/>",
+	"<a" + strings.Repeat(" ", 60) + "/>",
+	`<a b="" c="" d=""/>`,
+	`<a b="" c="" d="" e=""/>`,
+	strings.Repeat("<a>", 16) + strings.Repeat("</a>", 16),
+	strings.Repeat("<a>", 17) + strings.Repeat("</a>", 17),
+	"<a>" + strings.Repeat("<b/>", 63) + "</a>",
+	"<a>" + strings.Repeat("<b/>", 64) + "</a>",
 }
 
 // FuzzPreflight drives arbitrary bytes through the lexical gate. Invariants, none
@@ -122,9 +135,9 @@ func FuzzPreflightThenDecode(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, body []byte) {
 		lim := xmlx.Limits{
-			MaxTextRunBytes: 1 << 20,
-			MaxTokenBytes:   1 << 20,
-			MaxTagAttrs:     1 << 20,
+			MaxTextRunBytes: 32,
+			MaxTokenBytes:   64,
+			MaxTagAttrs:     3,
 			MaxDepth:        16,
 			MaxElements:     64,
 		}
@@ -148,22 +161,31 @@ func FuzzPreflightThenDecode(f *testing.F) {
 			if shape.directives > 0 {
 				t.Fatalf("Preflight accepted a body carrying %d directives: %q", shape.directives, body)
 			}
+			if shape.text > lim.MaxTextRunBytes || shape.token > lim.MaxTokenBytes || shape.attrs > lim.MaxTagAttrs {
+				t.Fatalf("Preflight accepted a text of %d bytes, a tag of %d and %d attributes, over %+v: %q",
+					shape.text, shape.token, shape.attrs, lim, body)
+			}
 			return
 		}
 
-		if shape.directives == 0 && shape.peakDepth <= lim.MaxDepth && shape.elements <= lim.MaxElements {
-			t.Fatalf("Preflight rejected a decodable in-bounds document: %v (depth %d, elements %d, body %q)",
-				err, shape.peakDepth, shape.elements, body)
+		if shape.directives == 0 && shape.peakDepth <= lim.MaxDepth && shape.elements <= lim.MaxElements &&
+			shape.text <= lim.MaxTextRunBytes && shape.token <= lim.MaxTokenBytes && shape.attrs <= lim.MaxTagAttrs {
+			t.Fatalf("Preflight rejected a decodable in-bounds document: %v (%+v, body %q)", err, shape, body)
 		}
 	})
 }
 
 // docShape is what encoding/xml reports about a body, used as the oracle: peak
-// open-element count, how many elements it carries, and how many directives.
+// open-element count, how many elements and directives it carries, the most
+// attributes of a tag, and the longest text and the longest other token, in bytes of the
+// body, where the content of a CDATA section is a text.
 type docShape struct {
 	peakDepth  int
 	elements   int
 	directives int
+	attrs      int
+	text       int
+	token      int
 }
 
 // decoderShape measures body with encoding/xml, reporting ok=false if the decoder
@@ -173,6 +195,7 @@ func decoderShape(body []byte) (docShape, bool) {
 	var shape docShape
 	depth := 0
 	for {
+		start := d.InputOffset()
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
 			return shape, true
@@ -180,8 +203,18 @@ func decoderShape(body []byte) (docShape, bool) {
 		if err != nil {
 			return shape, false
 		}
-		switch tok.(type) {
+		span := int(d.InputOffset() - start)
+		if _, ok := tok.(xml.CharData); ok {
+			if bytes.HasPrefix(body[start:], []byte("<![CDATA[")) {
+				span -= len("<![CDATA[]]>")
+			}
+			shape.text = max(shape.text, span)
+			continue
+		}
+		shape.token = max(shape.token, span)
+		switch tok := tok.(type) {
 		case xml.StartElement:
+			shape.attrs = max(shape.attrs, len(tok.Attr))
 			depth++
 			shape.elements++
 			shape.peakDepth = max(shape.peakDepth, depth)

@@ -88,7 +88,8 @@ type wireWriter struct {
 	replaced errcode.Code
 	last     []byte // a declared length's last byte, once written
 	held     bytes.Buffer
-	left     int64 // bytes to the declared length
+	left     int64         // bytes to the declared length
+	lifted   time.Duration // the server's WriteTimeout, which a Held row's wait has not
 	status   int
 	answered int  // the token of the refusal the answer is, 0 for none
 	audits   bool // the API's guard is a RefusalAuditor
@@ -364,6 +365,9 @@ func (w *wireWriter) send() {
 		w.outer.mark(h, markedRefusal{status: w.status, passed: true})
 		w.passed = h[refusalMark]
 	}
+	if w.lifted > 0 {
+		_ = w.SetWriteDeadline(time.Now().Add(w.lifted))
+	}
 	w.w.WriteHeader(w.status)
 }
 
@@ -465,6 +469,15 @@ func (w *wireWriter) SetReadDeadline(t time.Time) error {
 
 func (w *wireWriter) SetWriteDeadline(t time.Time) error {
 	return http.NewResponseController(w.w).SetWriteDeadline(t)
+}
+
+// lift takes the server's WriteTimeout away for as long as a Held row waits.
+// It runs from the request's start, so it would cut a wait that is longer. The
+// answer gets it whole (send), so a slow reader keeps no connection.
+func (w *wireWriter) lift() {
+	if srv, ok := w.in.Context().Value(http.ServerContextKey).(*http.Server); ok && srv.WriteTimeout > 0 && w.SetWriteDeadline(time.Time{}) == nil {
+		w.lifted = srv.WriteTimeout
+	}
 }
 
 func (w *wireWriter) EnableFullDuplex() error {

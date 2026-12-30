@@ -474,8 +474,8 @@ func setMembersRefusal(elem types.Type) string {
 
 // checkedBounds is the bounds the schema and the decoder check: a
 // time.Time's instant text, and an integer's declared Range narrowed to its
-// IntRange, or that range when it declares none. Every other field's Bounds
-// is returned as is.
+// IntRange, or, as httpwire's binder reads one with none, that range within
+// ±(2^53 - 1). Every other field's Bounds is returned as is.
 func (fi *fieldInfo) checkedBounds() *bounds {
 	if fi.Kind == kindTime {
 		return &bounds{instant: true}
@@ -488,21 +488,29 @@ func (fi *fieldInfo) checkedBounds() *bounds {
 	if fi.Bounds != nil {
 		c = *fi.Bounds
 	}
-	lo, hi := r[0], r[1]
-	if c.hasRange {
-		lo, hi = max(lo, c.min), min(hi, c.max)
+	if !c.hasRange {
+		c.min, c.max = -jsonx.MaxSafeInteger, jsonx.MaxSafeInteger
 	}
-	c.hasRange, c.min, c.max = true, lo, hi
+	c.hasRange, c.min, c.max = true, max(r[0], c.min), min(r[1], c.max)
 	return &c
 }
 
-// wideRefusal is why an integer whose checked range passes ±(2^53 - 1), the
+// textRange is the range of an integer that crosses as decimal text, which is
+// exact past ±(2^53 - 1): b's Range, else kind, its kind's.
+func (b *bounds) textRange(kind *[2]int64) *[2]int64 {
+	if b != nil && b.hasRange {
+		return &[2]int64{b.min, b.max}
+	}
+	return kind
+}
+
+// wideRefusal is why an integer whose Range passes ±(2^53 - 1), the
 // maximum safe integer of a JavaScript number, cannot cross: past it, a
 // number no longer holds every integer exactly
 // (https://tc39.es/ecma262/#sec-number.max_safe_integer).
 const wideRefusal = "can pass ±(2^53 - 1), the maximum safe integer of a JavaScript number, past which not every integer is exact; give its type a Range within that, or send the field as decimal text with ,string"
 
-// refuseWide refuses fi when it is an integer whose checked range passes
+// refuseWide refuses fi when it is an integer whose Range passes
 // ±(2^53 - 1).
 func (fi *fieldInfo) refuseWide() {
 	if fi.Kind != kindInt && fi.Kind != kindUint {

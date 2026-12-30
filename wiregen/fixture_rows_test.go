@@ -21,7 +21,7 @@ func extraRows() []httpwire.Endpoint {
 	return []httpwire.Endpoint{
 		{
 			Name: "notes.list", Method: http.MethodGet, Path: "/notes", Summary: "List notes", Description: "Lists the notes, a page at a time.",
-			Query: reflect.TypeFor[table.NotesQuery](), Response: reflect.TypeFor[httpwire.List[table.Note]](), List: true, Access: fixtureSession, Changes: []string{"notes"},
+			Query: reflect.TypeFor[table.NotesQuery](), Response: reflect.TypeFor[httpwire.List[table.Note]](), List: true, Access: fixtureSession, Changes: []string{"notes"}, Searches: []string{"text", "label"},
 		},
 		{
 			Name: "notes.audit", Method: http.MethodGet, Path: "/notes/{id}/audit", Summary: "Audit a note", Description: "Reads a note as another person.",

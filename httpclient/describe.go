@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // Describe says why a call failed in one sentence for a person, such as "Nothing
@@ -42,14 +43,65 @@ func Describe(err error) string {
 	switch cause := f.cause(); {
 	case cause != CauseUnknown:
 		return cause.Describe()
-	case f.has(noRouteBits):
-		return "The server's machine cannot be reached over the network."
+	case f.errno.ok, f.has(noRouteBits):
+		return systemSentence(f)
 	case f.has(closedBits), trip && f.has(eofBit):
 		return CauseReset.Describe()
 	case f.has(eofBit): // of who read the body
 		return "The answer is empty, or it broke off."
 	}
 	return CauseUnknown.Describe()
+}
+
+var (
+	noWay  = [2]string{"unreachable", noRoute}
+	noRoom = "This machine has no room for one more connection."
+)
+
+// systemSays are the words and the sentences for what the system answers to a call, where no
+// Cause has them.
+var systemSays = map[syscall.Errno][2]string{
+	syscall.EHOSTUNREACH:    noWay,
+	syscall.ENETUNREACH:     noWay,
+	syscall.EHOSTDOWN:       noWay,
+	syscall.ENETDOWN:        noWay,
+	syscall.EPERM:           {"not_permitted", "This machine does not allow the connection. A firewall on it can be the reason."},
+	syscall.EACCES:          {"permission_denied", "This machine does not allow the connection. A security rule for the app can be the reason."},
+	syscall.EADDRNOTAVAIL:   {"no_local_address", "This machine has no address or port left to call the server from. An IPv6 server needs a machine with IPv6."},
+	syscall.EAFNOSUPPORT:    {"address_family", "This machine cannot use the server's kind of address."},
+	syscall.EPROTONOSUPPORT: {"address_family", "This machine cannot use the server's kind of address."},
+	syscall.EMFILE:          {"too_many_open_files", noRoom},
+	syscall.ENFILE:          {"too_many_open_files", noRoom},
+	syscall.ENOBUFS:         {"no_buffer_space", noRoom},
+	syscall.ENOMEM:          {"no_buffer_space", noRoom},
+	syscall.ECONNABORTED:    {"aborted", causeSentences[CauseReset]},
+}
+
+const noRoute = "The server's machine cannot be reached over the network."
+
+// systemWord is the word for the log, "system" for an errno without one of its own.
+func systemWord(f facts) string {
+	switch says, ok := systemSays[f.errno.v]; {
+	case f.has(noRouteBits):
+		return noWay[0]
+	case !f.errno.ok:
+		return ""
+	case ok:
+		return says[0]
+	}
+	return "system"
+}
+
+// systemSentence is the sentence for a person. Of an errno without one of its own it has the
+// system's words, which name nothing.
+func systemSentence(f facts) string {
+	switch says, ok := systemSays[f.errno.v]; {
+	case f.has(noRouteBits): // before an errno that stands beside it
+		return noRoute
+	case ok:
+		return says[1]
+	}
+	return "The request failed: " + f.errno.v.Error() + "."
 }
 
 // closedBits are a connection that is closed already, which [CauseOf] gives no name.
@@ -67,18 +119,32 @@ func (r *record) wordsAt(at int, s *sample) string {
 		return dnsWords(s.dns)
 	case s.kind == kTLS, s.v == http.ErrSchemeMismatch: //nolint:errorlint // identity: each value of the tree has a place of its own
 		return tlsWords(s.v)
-	case s.kind == kForeign && brokeOff(s.v):
-		return CauseReset.Describe()
-	case s.kind == kForeign && notHTTP(s.v):
-		return "The server's answer is not valid HTTP."
-	case s.kind == kForeign && strings.HasPrefix(textOf(s.v), headersTooLarge):
-		return CauseTooLarge.Describe()
+	case s.kind == kForeign:
+		if words := foreignWords(s.v); words != "" {
+			return words
+		}
 	}
 	var words string
 	if d, ok := s.v.(interface{ Describe() string }); ok {
 		_, _ = asked(func() bool { words = d.Describe(); return true })
 	}
 	return words
+}
+
+// foreignWords is what err says when it is one of net/http's that have no type of their
+// own, and "" for any other.
+func foreignWords(err error) string {
+	switch text := textOf(err); {
+	case brokeOff(err):
+		return CauseReset.Describe()
+	case strings.HasPrefix(text, badLocation):
+		return "The server points to an address that is not valid."
+	case notHTTP(err):
+		return "The server's answer is not valid HTTP."
+	case strings.HasPrefix(text, headersTooLarge):
+		return CauseTooLarge.Describe()
+	}
+	return ""
 }
 
 // brokeOffTexts are net/http's errors for a connection that ended under a call. It
@@ -95,6 +161,9 @@ func brokeOff(err error) bool {
 	}
 	return slices.Contains(brokeOffTexts, textOf(err))
 }
+
+// badLocation begins net/http's error for a redirect whose address it cannot parse.
+const badLocation = `failed to parse Location header "`
 
 // headersTooLarge begins net/http's error for an answer whose header is over the
 // transport's limit.

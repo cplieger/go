@@ -1,0 +1,395 @@
+package needsapi
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"maps"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/cplieger/go/health/v2"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
+)
+
+// Part is the two tables, for one file of the app's store.
+func Part() sqlitestore.Part {
+	return sqlitestore.Part{Name: "needsapi", Steps: []sqlitestore.Step{{SQL: `
+create table needs_mutes(
+  code text not null,
+  id text not null,
+  mark text not null,
+  muted_at integer not null,
+  muted_by text not null,
+  until_at integer,
+  gone_at integer,
+  primary key(code, id)
+) strict, without rowid;
+create table needs_seen(
+  person text not null primary key,
+  seen_at integer not null
+) strict, without rowid;`}}}
+}
+
+// Entry is something that waits.
+type Entry struct {
+	// Since is when it began, by the facts of where it is, zero where nobody can say.
+	Since time.Time
+	// Up is when the app first knew of it. What came up after a person's last look is new
+	// to them.
+	Up time.Time
+	// Code is what waits, a word of the app's own for each kind, and ID which one: the same
+	// for as long as it is the same thing.
+	Code, ID string
+	// Mark is what happened there last, such as the newest commit. A mute holds for as long
+	// as it is the same, so no mark comes back.
+	Mark  string
+	Level Level
+}
+
+// OfCondition makes an entry of a condition, for an app with a list of its own that has them
+// in it. It is another one when it begins anew, and when a warning becomes a problem.
+func OfCondition(c *health.Condition) Entry {
+	e := Entry{Since: c.Since, Code: c.Code, ID: c.ID, Level: Stale}
+	if c.Level == health.LevelProblem {
+		e.Level = Broken
+	}
+	e.Mark = string(e.Level) + " " + strconv.FormatInt(c.Since.Unix(), 10)
+	// It has whole seconds, and may have come up at the end of this one.
+	e.Up = c.Since.Truncate(time.Second).Add(time.Second - time.Millisecond)
+	return e
+}
+
+// Config is what an app says about what waits.
+type Config struct {
+	// Open returns the store as it is open now, or nil, and File is the file of it that has
+	// [Part].
+	Open func() *sqlitestore.Set
+	// Conditions is the one function behind the app's status: what is wrong now. A mute of
+	// one holds as long as its Since is the same, so also after a restart where the app keeps
+	// that.
+	Conditions func(ctx context.Context) ([]health.Condition, error)
+	// Entries is what waits besides, for an app that has a list of its own: it then serves
+	// needs.list itself, over [Needs.Judge], and the call here is left out. It runs in the
+	// save of a mute, so read File through tx. It answers the entries that the settings leave
+	// out, too, or their mutes end some time.
+	Entries func(ctx context.Context, tx *sqlitestore.Tx) ([]Entry, error)
+	// Caller is the person behind a call, as the app's guard names them for the live lists,
+	// and the name that stands beside a mute, which a key has too.
+	Caller func(ctx context.Context) (person, name string)
+	File   string
+	// Changes is the name of the list that a page shows, for the live lists. It is
+	// optional.
+	Changes string
+	// Read says who may see the list, and Mute who may mute for everybody. See is for a person
+	// who has seen it: a Session with PersonOnly, since an agent with a key would take the
+	// "new" away from its person.
+	Read, Mute, See httpwire.Access
+}
+
+// Needs is what people did with what waits.
+type Needs struct {
+	tell    map[int]func(kind string, persons ...string)
+	timer   *time.Timer
+	ends    time.Time // when timer tells the open pages that a mute is over
+	c       Config
+	telling int
+	mu      sync.Mutex // but for c
+}
+
+// New refuses a Config that cannot work.
+func New(c Config) (*Needs, error) { //nolint:gocritic // once, at the start
+	if c.Open == nil || c.File == "" || c.Conditions == nil || c.Caller == nil {
+		return nil, errors.New("needsapi: Config needs Open, File, Conditions and Caller")
+	}
+	if c.See.Class != httpwire.Session || !c.See.PersonOnly {
+		return nil, errors.New("needsapi: See is a Session with PersonOnly, or a key could say what its person has seen")
+	}
+	return &Needs{c: c, tell: map[int]func(string, ...string){}}, nil
+}
+
+type key struct{ code, id string }
+
+type mute struct {
+	at, until, gone time.Time
+	key             key
+	mark, by        string
+}
+
+// over reports a mute whose time has come.
+func (m *mute) over(now time.Time) bool { return !m.until.IsZero() && !now.Before(m.until) }
+
+func mutes(ctx context.Context, tx *sqlitestore.Tx) ([]mute, error) {
+	return sqlitestore.All(ctx, tx, func(r *sql.Rows) (m mute, err error) {
+		var at, until, gone sql.NullInt64
+		err = r.Scan(&m.key.code, &m.key.id, &m.mark, &at, &m.by, &until, &gone)
+		m.at, m.until, m.gone = timeOf(at), timeOf(until), timeOf(gone)
+		return m, err
+	}, "select code, id, mark, muted_at, muted_by, until_at, gone_at from needs_mutes")
+}
+
+// Judge says of each entry whether it is muted, and whether it is new to a person. The
+// answer has the order of all.
+func (n *Needs) Judge(ctx context.Context, person string, all []Entry) ([]Need, error) {
+	db, err := n.db()
+	if err != nil {
+		return nil, err
+	}
+	muted, last := map[key]mute{}, int64(0)
+	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		rows, e := mutes(ctx, tx)
+		for _, m := range rows {
+			muted[m.key] = m
+		}
+		if e != nil {
+			return e
+		}
+		return tx.QueryRowContext(ctx, "select coalesce(max(seen_at), 0) from needs_seen where person = ?", person).Scan(&last)
+	})
+	if err != nil {
+		return nil, err
+	}
+	now, out := time.Now(), make([]Need, len(all))
+	last = min(last, now.UnixMilli()) // the clock can have been ahead
+	var back []key
+	for i := range all {
+		e := &all[i]
+		up, x := e.Up, &out[i]
+		*x = Need{Since: when(e.Since), Code: Code(e.Code), ID: ID(e.ID), Mark: Mark(e.Mark), Level: e.Level}
+		m, is := muted[key{e.Code, e.ID}]
+		switch {
+		case !is || m.mark != e.Mark:
+		case m.over(now): // whoever has looked meanwhile has not seen it
+			up = later(up, m.until)
+		default:
+			x.MutedAt, x.MutedUntil, x.MutedBy = &m.at, when(m.until), m.by
+			n.tellAt(m.until)
+		}
+		if is && !m.gone.IsZero() {
+			back = append(back, m.key)
+		}
+		x.New = !up.IsZero() && up.UnixMilli() >= last
+	}
+	n.areBack(ctx, back)
+	return out, nil
+}
+
+// Forget ends the mutes of entries that have ended for certain, in the save in which the
+// app learns it: a review that nobody asks for any more. When the same comes up once more,
+// it is news. The mute of an entry that is only away for a while, as when a site does not
+// answer, needs no word.
+func Forget(ctx context.Context, tx *sqlitestore.Tx, code string, ids ...string) error {
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, "delete from needs_mutes where code = ? and id = ?", code, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Rename has the mute of an entry go along when the entry gets another ID, in the save in
+// which the app changes it. Nothing new has happened there, so the entry stays muted. A mute
+// that the new ID has already stays, and the other one ends.
+func Rename(ctx context.Context, tx *sqlitestore.Tx, code, from, to string) error {
+	if from == to {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "update or ignore needs_mutes set id = ?3 where code = ?1 and id = ?2", code, from, to); err != nil {
+		return err
+	}
+	return Forget(ctx, tx, code, from)
+}
+
+func (n *Needs) db() (*sqlitestore.DB, error) {
+	set := n.c.Open()
+	if set == nil {
+		return nil, sqlitestore.ErrClosed
+	}
+	return set.DB(n.c.File)
+}
+
+// muteLife is how long a mute outlives its entry at least.
+const muteLife = 30 * 24 * time.Hour
+
+// mute mutes what is still as the person saw it, and answers what is not.
+func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, by string) (refused []Which, _ error) {
+	found, err := n.c.Conditions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		there, now := map[key]Entry{}, time.Now()
+		if e := n.waits(ctx, tx, found, there); e != nil {
+			return e
+		}
+		if e := settle(ctx, tx, there, now); e != nil {
+			return e
+		}
+		refused = []Which{}
+		for _, w := range want {
+			if x, is := there[key{string(w.Code), string(w.ID)}]; !is || x.Mark != string(w.Mark) {
+				refused = append(refused, Which{Code: w.Code, ID: w.ID})
+				continue
+			}
+			// The same mute sent once more changes nothing.
+			_, e := tx.ExecContext(ctx, `insert into needs_mutes(code, id, mark, muted_at, muted_by, until_at) values(?, ?, ?, ?, ?, ?)
+				on conflict do update set mark = excluded.mark, muted_at = excluded.muted_at, muted_by = excluded.muted_by, until_at = excluded.until_at
+				where mark <> excluded.mark or until_at is not excluded.until_at`,
+				w.Code, w.ID, w.Mark, now.UnixMilli(), by, sql.NullInt64{Int64: until.UnixMilli(), Valid: !until.IsZero()})
+			if e != nil {
+				return e
+			}
+		}
+		return nil
+	})
+	return refused, err
+}
+
+// waits puts into there all that waits. It runs in the save of a mute: an entry that ended a
+// moment ago has to be gone here, since a mute after its [Forget] would hold for the next one.
+func (n *Needs) waits(ctx context.Context, tx *sqlitestore.Tx, found []health.Condition, there map[key]Entry) error {
+	if n.c.Entries != nil {
+		all, err := n.c.Entries(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for i := range all {
+			there[key{all[i].Code, all[i].ID}] = all[i]
+		}
+	}
+	for i := range found {
+		there[key{found[i].Code, found[i].ID}] = OfCondition(&found[i])
+	}
+	return nil
+}
+
+// settle removes the mutes that hold for nothing any more. It runs when somebody mutes, so
+// the table grows by nothing else and no job is needed. One whose time is over stays with its
+// entry: it says that this one is new to whoever has looked meanwhile.
+func settle(ctx context.Context, tx *sqlitestore.Tx, there map[key]Entry, now time.Time) error {
+	all, err := mutes(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		m := &all[i]
+		switch e, is := there[m.key]; {
+		case is && m.mark != e.Mark, !is && !m.gone.IsZero() && now.Sub(m.gone) > muteLife:
+			err = Forget(ctx, tx, m.key.code, m.key.id)
+		case is != m.gone.IsZero():
+			_, err = tx.ExecContext(ctx, "update needs_mutes set gone_at = iif(gone_at is null, ?, null) where code = ? and id = ?", now.UnixMilli(), m.key.code, m.key.id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (n *Needs) unmute(ctx context.Context, which []Which) error {
+	return n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		for _, w := range which {
+			if err := Forget(ctx, tx, string(w.Code), string(w.ID)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// areBack writes down that entries which were gone are there again, or a short absence weeks
+// later would count from the first one. Where the disk takes nothing, the next reading does it.
+func (n *Needs) areBack(ctx context.Context, all []key) {
+	if len(all) == 0 {
+		return
+	}
+	_ = n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		for _, k := range all {
+			if _, err := tx.ExecContext(ctx, "update needs_mutes set gone_at = null where code = ? and id = ?", k.code, k.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// seen keeps that a person saw at at what waited. The time never goes back, but for one from
+// a clock that was ahead, and one that has not come yet is now.
+func (n *Needs) seen(ctx context.Context, person string, at time.Time) error {
+	if person == "" {
+		return errors.New("needsapi: the app does not say who makes this call")
+	}
+	now := time.Now()
+	if at.After(now) {
+		at = now
+	}
+	return n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into needs_seen(person, seen_at) values(?1, ?2) on conflict do update set seen_at = iif(seen_at > ?3, ?2, max(seen_at, ?2))", person, at.UnixMilli(), now.UnixMilli())
+		return err
+	})
+}
+
+func (n *Needs) save(ctx context.Context, do func(ctx context.Context, tx *sqlitestore.Tx) error) error {
+	db, err := n.db()
+	if err != nil {
+		return err
+	}
+	return db.Save(ctx, do)
+}
+
+// Changed tells the open pages that something else waits than before. The app calls it when
+// its conditions or its entries have changed. A mute tells them by itself.
+func (n *Needs) Changed() { n.moved() }
+
+// moved tells the open pages, those of persons alone where there are any.
+func (n *Needs) moved(persons ...string) {
+	n.mu.Lock()
+	all := slices.Collect(maps.Values(n.tell))
+	n.mu.Unlock()
+	for _, f := range all {
+		f(n.c.Changes, persons...)
+	}
+}
+
+// tellAt sees to it that the open pages read the list again when a mute is over.
+func (n *Needs) tellAt(until time.Time) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if until.IsZero() || !n.ends.IsZero() && !until.Before(n.ends) {
+		return
+	}
+	if n.timer != nil {
+		n.timer.Stop()
+	}
+	n.ends = until
+	n.timer = time.AfterFunc(time.Until(until), func() {
+		n.mu.Lock()
+		n.ends = time.Time{} // whoever reads now names the next one
+		n.mu.Unlock()
+		n.moved()
+	})
+}
+
+func later(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return b
+	}
+	return a
+}
+
+func timeOf(ms sql.NullInt64) (t time.Time) {
+	if ms.Valid {
+		t = time.UnixMilli(ms.Int64).UTC()
+	}
+	return t
+}
+
+func when(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return new(t.UTC())
+}

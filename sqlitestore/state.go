@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -15,6 +16,8 @@ import (
 const (
 	// CondUnknown: nobody knows how a save ended, and the file takes no more.
 	CondUnknown = "store_end_unknown"
+	// CondDamaged: the last [DB.Check] has found damage. A backup brings the data back.
+	CondDamaged = "store_damaged"
 	// CondFailing: for two minutes SQLite or the disk has refused every save.
 	CondFailing = "store_saves_failing"
 	// CondFull: the file has reached its limit.
@@ -31,7 +34,7 @@ const (
 
 // Conditions are all codes there are, for a program that starts each at zero.
 func Conditions() []string {
-	return []string{CondUnknown, CondFailing, CondFull, CondNearFull, CondDiskLow, CondLogLong}
+	return []string{CondUnknown, CondDamaged, CondFailing, CondFull, CondNearFull, CondDiskLow, CondLogLong}
 }
 
 const (
@@ -56,12 +59,17 @@ type State struct {
 	// Failed are those of NotSaved that SQLite or the disk has refused, and FailingSince is
 	// when the first of them was since the last save that has changed a row on the disk, or
 	// zero. What the app itself refuses, a rule of a table or a caller who gives up is none.
+	// When nobody saves after a refusal, the store tries a small write itself every minute,
+	// and FailingSince is zero again once that is on the disk.
 	Failed       uint64
 	FailingSince time.Time
 	// Waiting is how many saves wait for their turn.
 	Waiting int
 	// Unknown is set after a save whose end nobody knows.
 	Unknown bool
+	// DamagedSince is when [DB.Check] has first found the damage that the last one found
+	// too, also before a restart, and zero without any.
+	DamagedSince time.Time
 }
 
 type counts struct {
@@ -71,20 +79,77 @@ type counts struct {
 	waiting                       int
 }
 
-// ended counts a save. Only one that has written shows that the disk takes something again.
-func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) {
+// ended counts a save, and says whether SQLite or the disk has refused it. Only one that
+// has written shows that the disk takes something again.
+func (n *counts) ended(start time.Time, saved, wrote bool, refusal error) (byDisk bool) {
 	if saved {
 		n.saves++
 		if wrote {
 			n.failingSince = time.Time{}
 		}
-		return
+		return false
 	}
 	n.notSaved++
 	if refused(refusal) {
 		n.failed++
 		n.failingSince = cmp.Or(n.failingSince, start)
+		return true
 	}
+	return false
+}
+
+// quiet is for how long nobody has been refused when the store tries the disk itself.
+const quiet = time.Minute
+
+// tryLater has the store try the disk after a while. In a file with few saves one refusal
+// would otherwise say for days that the disk takes nothing. d.mu is held.
+func (d *DB) tryLater() {
+	if d.trial != nil {
+		d.trial.Stop()
+	}
+	if !d.over && d.failed == nil {
+		d.trial = time.AfterFunc(quiet, d.tryDisk)
+	}
+}
+
+func (d *DB) tryDisk() {
+	ctx, cancel := context.WithTimeout(context.Background(), quiet)
+	defer cancel()
+	s, err := d.State(ctx)
+	if err == nil && s.FailingSince.IsZero() { // somebody has saved meanwhile
+		return
+	}
+	// Where the room is short, something small would fit and what the app saves would not.
+	if err == nil && s.short() {
+		err = ErrFull
+	}
+	if err == nil {
+		err = d.inTurn(ctx, func() error {
+			e := d.save(ctx, func(ctx context.Context, tx *Tx) error {
+				// SQLite writes no row that stays the same, but one that changes and comes back.
+				return tx.own(func() error {
+					return inOrder(
+						func() error { return d.w.do(ctx, "update sqlitestore_store set id = id || '.'") },
+						func() error { return d.w.do(ctx, "update sqlitestore_store set id = rtrim(id, '.')") },
+					)
+				})
+			})
+			if e == nil { // before another save can be refused
+				d.count(func(n *counts) { n.failingSince = time.Time{} })
+			}
+			return e
+		})
+	}
+	if err != nil {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.tryLater()
+	}
+}
+
+// short says that a save may not find room.
+func (s State) short() bool {
+	return slices.ContainsFunc(s.Conditions(), func(c string) bool { return c == CondFull || c == CondNearFull || c == CondDiskLow })
 }
 
 // Conditions are the codes that hold now.
@@ -97,6 +162,7 @@ func (s State) Conditions() []string {
 	}
 	used := s.Bytes - s.FreeBytes
 	add(s.Unknown, CondUnknown)
+	add(!s.DamagedSince.IsZero(), CondDamaged)
 	add(!s.FailingSince.IsZero() && time.Since(s.FailingSince) >= failing, CondFailing)
 	add(s.MaxBytes > 0 && used >= s.MaxBytes-s.MaxBytes/100, CondFull)
 	add(s.MaxBytes > 0 && used >= s.MaxBytes/5*4 && used < s.MaxBytes-s.MaxBytes/100, CondNearFull)
@@ -108,7 +174,7 @@ func (s State) Conditions() []string {
 // State reads how the file is. It asks SQLite for two numbers and is cheap.
 func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
-	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max}
+	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max, DamagedSince: d.damaged}
 	d.mu.Unlock()
 	err := inOrder(
 		func() (err error) { s.DiskBytes, err = room(d.dir); return err },

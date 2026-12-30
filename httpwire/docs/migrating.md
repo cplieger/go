@@ -15,6 +15,23 @@ Nothing to do. When a later version keeps the answers of `Keyed` rows in another
 5. A `WithHold` that refuses with a code the row may not answer from it answers `internal_error` unless the catalog holds that code with `NoEffect`. Until now it answered `internal_not_run`, which says that nothing ran. The line in the log no longer names the answer. A guard's `Admit` or `Person` that refuses with a code the catalog does not hold answers `internal_error` too.
 6. `New` asks a guard's `Codes` once for each `Access`. A guard whose list can change is held to the list it gave then.
 
+## A whole number needs no Range of its own
+
+You have to do nothing, unless a type of yours carries larger numbers. A generated client could send those only inside a case of a union whose member is raw JSON. An `int`, `int64`, `uint`, `uint64` or `uintptr` with no `Range` now has the limits of a JavaScript number: -(2^53 - 1) to 2^53 - 1, or 0 to 2^53 - 1 for an unsigned one.
+
+- You can delete a type that exists only to declare exactly these limits, and use the plain Go type. A `Range` you keep counts as before.
+- Every integer type also works as a path, query or header value with no `Range`. A smaller one, such as an `int32`, has the limits of its kind there.
+- A request with a number past the limit is refused with `range` and the limits. An answer with one breaks its type, as it does past a `Range`. Send a number that can be larger with `,string`, which keeps the whole range of its kind, as a map key does.
+
+## A list is searched, sorted and counted in one form
+
+`Search`, `Orders`, `OrderOf`, `AskCounts`, `Counted` and `Endpoint.Searches` are new ([A list that is searched, sorted and counted](binder.md#a-list-that-is-searched-sorted-and-counted)). `Derive` holds two names to them, so a table that has these changes:
+
+1. A query parameter `q` is an `httpwire.Search`. It finds every word that is typed, without case and accents, where an app of yours may have looked for the text as it stands. No other parameter is a `Search`.
+2. A query parameter `sort` has a type whose `Values` are those of `httpwire.Orders`. Each order but `match` has both directions, so sort by it both ways.
+3. Name the numbers behind your filters `counts` by embedding `AskCounts` and `Counted`, and count only when they are asked for.
+4. Name the ends of a span `<field>_from` and `<field>_to`, both included.
+
 ## A test can prove that a refusal does nothing and that no row is forgotten
 
 Nothing changes for a test that does not use it. New in `httpwiretest` are the field `Refused` of a `Case`, `WithSecrets` and `WithEveryRow` for `Contract`, `AccessEnded`, `AccessDocument`, and the credential kind `SessionInvalid` ([Testing an API](testing.md)).

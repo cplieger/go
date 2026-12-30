@@ -163,7 +163,7 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 		return fmt.Sprintf("Headers field %q is a list; a header takes one value", tf.name)
 	case !inBinderSet(tf.typ):
 		return fmt.Sprintf("Headers field %q is %s, outside the types a header value parses into: "+
-			"a TextUnmarshaler, a string type with Bytes, an integer type with Range or a bool", tf.name, t)
+			"a TextUnmarshaler, a string type with Bytes, an integer type or a bool", tf.name, t)
 	}
 	return unsafeRangeProblem(fmt.Sprintf("Headers field %q", tf.name), tf.typ)
 }

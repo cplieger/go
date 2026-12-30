@@ -76,8 +76,9 @@ func send(t *testing.T, h http.Handler, method, path, body string) *httptest.Res
 
 // TestWideIntegers: past ±(2^53 - 1), the maximum safe integer (ECMA-262
 // Number.MAX_SAFE_INTEGER), a JavaScript number no longer holds every
-// integer exactly, so an integer member whose range can pass it is refused
-// unless ,string sends it as decimal text.
+// integer exactly, so an integer member whose Range passes it is refused
+// unless ,string sends it as decimal text, and one with no Range is held
+// to it.
 func TestWideIntegers(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		// int, uint and uintptr are 64 bits here (https://go.dev/ref/spec#Numeric_types).
@@ -90,8 +91,9 @@ func TestWideIntegers(t *testing.T) {
 		}
 		for _, path := range []string{"I64", "U64", "I", "U", "P", "Ptr", "List: element", "Values: map value", "Wide"} {
 			t.Run(strings.ReplaceAll(path, ": ", "-"), func(t *testing.T) {
-				if want := widePkg + ".Unbounded." + path + ": can pass ±(2^53 - 1)"; !strings.Contains(err.Error(), want) {
-					t.Errorf("error does not contain %q:\n%v", want, err)
+				reason := widePkg + ".Unbounded." + path + ": can pass ±(2^53 - 1)"
+				if got, want := strings.Contains(err.Error(), reason), path == "Wide"; got != want {
+					t.Errorf("error contains %q: %v, want %v:\n%v", reason, got, want, err)
 				}
 			})
 		}
@@ -179,20 +181,28 @@ func TestWideIntegers(t *testing.T) {
 	}
 }
 
-// TestWideURLArguments: httpwire refuses a path or query integer past
-// 2^53 - 1, so a full-width id crosses a URL as decimal text, a string type
+// TestWideURLArguments: httpwire holds a path or query integer to
+// ±(2^53 - 1), so a full-width id crosses a URL as decimal text, a string type
 // with Bytes, which the document states and the binder reads as sent.
 func TestWideURLArguments(t *testing.T) {
-	t.Run("Derive refuses a uint64 path value", func(t *testing.T) {
+	t.Run("a uint64 path value ends at 2^53 - 1", func(t *testing.T) {
 		tbl := wide.Table()
 		for i := range tbl.Endpoints {
 			if tbl.Endpoints[i].Name == "counter.get" {
 				tbl.Endpoints[i].Params, tbl.Endpoints[i].Query = reflect.TypeFor[wide.WideKey](), nil
 			}
 		}
-		_, err := httpwire.Derive(tbl, nil)
-		if want := `row "counter.get": Params field "id" is uint64`; err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("Derive = %v, want an error naming %q", err, want)
+		d, err := httpwire.Derive(tbl, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := tableRegistry(t, d)
+		if got := paramSchema(t, mustGen(t, r.openapiFile), "path id"); got != wholeUnsigned {
+			t.Errorf("id schema = %s, want %s", got, wholeUnsigned)
+		}
+		want := `id: fc.bigInt({ min: globalThis.BigInt("0"), max: globalThis.BigInt("` + maxSafe + `") }).map(globalThis.String),`
+		if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, want) {
+			t.Errorf("arbitraries.gen.ts has no %s", want)
 		}
 	})
 	doc := mustGen(t, wideRegistry(t).openapiFile)

@@ -17,24 +17,24 @@ Client version header\: `Client-Version`
   - [Caching, waits and HTTP versions](#caching-waits-and-http-versions)
   - [How the TypeScript client reads an answer](#how-the-typescript-client-reads-an-answer)
 - [Area `auth`](#area-auth)
-  - [`GET /api/auth/sso` auth.sso](#get-apiauthsso-authsso)
+  - [`GET /api/auth/sso` auth.sso](#get-apiauthsso-authsso) - Sign in elsewhere
 - [Area `covers`](#area-covers)
-  - [`GET /api/covers/{id}` covers.get](#get-apicoversid-coversget)
+  - [`GET /api/covers/{id}` covers.get](#get-apicoversid-coversget) - Read a cover
 - [Area `document`](#area-document)
-  - [`GET /.well-known/api-catalog` document.api\_catalog](#get-well-knownapi-catalog-documentapi_catalog)
+  - [`GET /.well-known/api-catalog` document.api\_catalog](#get-well-knownapi-catalog-documentapi_catalog) - Read the API catalog
 - [Area `events`](#area-events)
-  - [`GET /api/events` events.stream](#get-apievents-eventsstream)
+  - [`GET /api/events` events.stream](#get-apievents-eventsstream) - Events
 - [Area `files`](#area-files)
-  - [`GET /api/files/{name}` files.get](#get-apifilesname-filesget)
+  - [`GET /api/files/{name}` files.get](#get-apifilesname-filesget) - Read a file
 - [Area `jobs`](#area-jobs)
-  - [`POST /api/jobs` jobs.start](#post-apijobs-jobsstart)
+  - [`POST /api/jobs` jobs.start](#post-apijobs-jobsstart) - Start a job
 - [Area `lists`](#area-lists)
-  - [`GET /api/lists/live` lists.live](#get-apilistslive-listslive)
-  - [`GET /api/lists/now` lists.now](#get-apilistsnow-listsnow)
+  - [`GET /api/lists/live` lists.live](#get-apilistslive-listslive) - Hear when a list changes
+  - [`GET /api/lists/now` lists.now](#get-apilistsnow-listsnow) - Ask at which version lists are
 - [Area `notes`](#area-notes)
-  - [`GET /api/notes/{id}` notes.get](#get-apinotesid-notesget)
+  - [`GET /api/notes/{id}` notes.get](#get-apinotesid-notesget) - Read a note
 - [Area `users`](#area-users)
-  - [`POST /api/users/register` users.register](#post-apiusersregister-usersregister)
+  - [`POST /api/users/register` users.register](#post-apiusersregister-usersregister) - Register
 - [Errors](#errors)
 - [Shapes](#shapes)
   - [Shape `ArrFailure`](#shape-arrfailure)
@@ -144,7 +144,7 @@ A `Conditional` row is a GET whose 200 carries an `ETag`, a required header of i
 
 A `Stream` row answers `text/event-stream`, the [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) format. Its operation's 200 lists each event it sends under `x-events`, with the event's name and the schema of its `data`, one JSON value. httpwire does not write or check an event\: the server's publisher keeps each event's `data` within its schema's bounds and writes its sets sorted by wire text, repeats dropped.
 
-A page learns that a list changed by the list's version. Every 2xx of a read that names lists (`x-changes`) carries `List-Version`, an [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651) dictionary with the version of each, such as `tasks="7KQ2M9XW4RTB.41"`, taken before the rows were read. `lists.live` says at which version each list the client asks for is\: when the stream opens, after each change, and at least every 15 seconds. `lists.now` answers the same once. A client compares the two versions, and reads the list again when they differ. A version says nothing else, and the higher of two is not the newer one. A list missing from what they say may not be read by the caller.
+A page learns that a list changed by the list's version. Every 2xx, 404 and 410 of a read that names lists (`x-changes`) carries `List-Version`, an [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651) dictionary with the version of each, such as `tasks="7KQ2M9XW4RTB.41"`, taken before the rows were read. `lists.live` says at which version each list the client asks for is\: when the stream opens, after each change, and at least every 15 seconds. `lists.now` answers the same once. A client compares the two versions, and reads the list again when they differ. The part of a version before the first dot names the run of the server. When a read has another one than the last word of the stream, that stream leads to a server that is gone, and the client opens a new one. A version says nothing else, and the higher of two is not the newer one. A list missing from what they say may not be read by the caller.
 
 ### Caching, waits and HTTP versions
 

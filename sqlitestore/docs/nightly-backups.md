@@ -9,10 +9,11 @@ backups, err := backup.New(backup.Config{
     Store: config, // the one you open the store with
     Open:  func() *sqlitestore.Set { return app.store() },
     App:   "notes",
-    Dir:   "/data/backups",
     Keep:  map[string]backup.Keep{"archive": {Nightly: 2, ByHand: 2, ByKey: backup.None}},
 })
 ```
+
+The backups go into the folder `backups` beside the one of the store, until a person chooses another. If yours lies elsewhere, name it in `Dir`.
 
 A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
 
@@ -20,15 +21,15 @@ How many stay is a setting for your users too. Call `SetKeep` at your start and 
 
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
-Then start it beside your app. It ends with the context:
+Then start it beside your app. It ends with the context. If a share no longer answers, that takes a few seconds:
 
 ```go
-go backups.Nights(ctx, func() int { return 2 }) // the hour, from your settings
+go backups.Nights(ctx, func() (int, *time.Location) { return 2, zone }) // both from your settings
 ```
 
-The hour is that of the container's clock, `TZ`. An app with a schedule of its own asks `Next` when a backup is due, at least once an hour, and calls `Run`.
+With a `nil` zone the hour is that of the container, `TZ`. A time zone such as `Europe/Paris` needs the list of time zones, which a small image may not have. Import `time/tzdata` then. An app with a schedule of its own asks `Next` when a backup is due, at least once an hour, and calls `Run`.
 
-A night that was missed is due at once after the next start. After a failure the next try is due an hour later. A file that has its backup of this night is left out of such a try.
+A night that was missed is due at once after the next start. After a failure the next try is due 15 minutes later. A file that has its backup of this night is left out of such a try.
 
 ## What a run does
 
@@ -36,8 +37,10 @@ A night that was missed is due at once after the next start. After a failure the
 - It writes under a name that begins with `.partial-`. Tell your users to leave such names out of their own backup program.
 - It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that. So after a restore on an empty server the older backups stay until a person removes them.
 - It reads what it has written back and compares it. A backup that does not come back as it was written, or that cannot be read, counts as a failure and removes no other one.
+- One date has one nightly backup, by the date in the name of the file. When a person moves the hour, the second one of a date takes the place of the first. So neither a new hour nor another time zone pushes out older ones.
 - When nothing has changed since the night before, the new backup takes the place of that one. So the ones you keep reach further back. `Backup.Since` says since when nothing has changed.
-- After a nightly run it gives the room of deleted rows back to the disk, when at least half of a file is free and that is 64 MB or more. It writes the file anew for that with `DB.Rewrite`, and saves wait for 2 or 3 seconds for each 100 MB that stay.
+- After a nightly run it reads each file of your app and checks it with `DB.Check`, also when the nightly backups are off. If something is wrong, `DB.State` has the condition `store_damaged` until a later check finds nothing, also after a restart. Tell a person to bring back a backup. No good backup is lost meanwhile, because a damaged file makes no new one.
+- Before that it gives the room of deleted rows back to the disk, when at least half of a file is free and that is 64 MB or more. It writes the file anew for that with `DB.Rewrite`, and saves wait for 2 or 3 seconds for each 100 MB that stay.
 - It makes no backup when the room is short, and says how much is missing. The disk of the live folder needs room for up to two more copies of the largest file.
 
 ## The list and a restore
@@ -47,6 +50,8 @@ A night that was missed is due at once after the next start. After a failure the
 `SameDisk` says that the backups lie on the same file system as the live files. One broken disk takes both then, so tell the person to choose another folder.
 
 A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
+
+`OthersCanChange` and `OthersCanRead` say what the rights of the file and its folders let other people do. Show it in one line, and leave the rest to the person: how they keep their backups is theirs to decide, and no restore is refused because of it. A backup in which somebody has added a table or a trigger is refused, as `foreign`.
 
 `Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again. A backup that names no key does not say it, such as one by the command.
 
@@ -62,11 +67,12 @@ err := backups.CarryOut(ctx) // without a wish it does nothing
 store, err := sqlitestore.Open(ctx, config) // whatever CarryOut has returned
 ```
 
-`Last` says afterwards what was asked for, by whom, when, and how it went. `Refused` is empty when it was done. Otherwise it has a code, and nothing has changed.
+`Last` says afterwards what was asked for, by whom, when, and how it went. Your app often ends before its page has heard the answer to `Ask`: give each wish a name of its own in `Choice.Wish`, and the page finds it in `Last`. `Refused` is empty when it was done. Otherwise it has a code, and nothing has changed.
 
 - A wish counts for one hour. A server that was off for days does not replace its data by surprise.
 - When the store is still open, `CarryOut` returns `sqlitestore.ErrLocked`, and the wish waits for the next start.
 - When the context ends in the middle, as at a stop, `CarryOut` puts everything back, and the next start tries once more.
+- A share that no longer answers holds up no start: after a minute without an answer, or 2 minutes for 1 MB of a backup, everything is put back and `Refused` is `folder_gone`.
 - Otherwise a wish that was begun is never tried again by itself. After a power cut in the middle `Last` looks into the store: either it was done, or `Refused` is `cut_short`, and a person can ask again.
 - `Choice.Back` names a state from before an update or a restore, from `sqlitestore.Earlier`, or is `backup.Newest`.
 - `Change.File` names the file a refusal is about: losing today's notes and losing today's people are two questions.
@@ -80,7 +86,6 @@ Backups of one run have the same `Run` and belong together. Show them as one lin
 
 | Error | Code | What it means | What your app does |
 | --- | --- | --- | --- |
-| `backup.ErrOthersCanChange` | `others_can_change` | the rights of the file, its folder or one above it let somebody else change it | asks a person, and sets `Trusted` |
 | `sqlitestore.ErrToday` | `today_unreadable` | what only today's file has would be lost, such as keys, and with `Back` what was removed since is there again | asks a person, and names the file in `WithoutToday` |
 | `sqlitestore.ErrNewer` | `newer` | a newer version of your app made it | says which version |
 | `sqlitestore.ErrOlder` | `older` | it is the state before an update, and only the version from before goes back to it | does not offer it: `Past.Fits` says so |
@@ -88,6 +93,7 @@ Backups of one run have the same `Run` and belong together. Show them as one lin
 | `sqlitestore.ErrForeign` | `foreign` | somebody has changed the backup: it has tables or triggers your app does not make | says so, and names another one |
 | `sqlitestore.ErrNoRoom` | `no_room` | the disk is too full | says so |
 | `backup.ErrNotOurs`, `sqlitestore.ErrNothingBefore` | `unknown` | it is no longer there | shows the list again |
+| `backup.ErrFolderGone`, `sqlitestore.ErrSilent` | `folder_gone` | the folder of the backups is not there, or a share no longer answers | says so, and that nothing has changed |
 | any other | `failed` | the log has it | says so |
 
 Look for `ErrToday` first. It can hold one of the last two, and then that is about the file of today.
@@ -97,6 +103,18 @@ A restore replaces everything since the backup. Let only an admin start it, say 
 `Source` says from which backup a file was restored and when, also when that was done by the command on the server. Use it to tell the person once what they see now.
 
 Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
+
+## The settings of a backup alone
+
+A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:
+
+```go
+text, err := backups.Settings(ctx, name, settings, "connections") // as for Export
+```
+
+`name` is the backup of the file that has your settings. `Settings` copies that file to the disk of your app, takes the copy through the steps it lacks, and removes it again. With some gigabytes that takes minutes, and no backup is made meanwhile. What cannot be brought back is refused with the same errors as a restore. A backup has no secrets, so `Import` says which ones a person has to give again.
+
+To read something else out of a backup, use `Set.InBackup`.
 
 ## Another folder
 

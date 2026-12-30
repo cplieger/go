@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -87,7 +88,9 @@ type facts struct {
 	limit   answer[time.Duration] // the longest 429 Retry-After
 	is      uint64                // bit i: probeSentinels[i] matches, as errors.Is would report
 	found   finding
-	verdict answer[bool] // a Transient's IsTransient
+	verdict answer[bool]          // a Transient's IsTransient
+	word    answer[string]        // what an error's CauseWord says
+	errno   answer[syscall.Errno] // the outermost errno
 }
 
 // statusFact is a *StatusError's code and raw Retry-After, kept as values.
@@ -153,6 +156,7 @@ func (f facts) join(g facts) facts {
 	f.hint = longest(f.hint, g.hint)
 	f.limit = longest(f.limit, g.limit)
 	f.status = decides(f.status, g.status)
+	f.word, f.errno = f.word.or(g.word), f.errno.or(g.errno) // f is above g, or before it
 	return f
 }
 
@@ -429,3 +433,43 @@ var (
 // that stood, in ETIMEDOUT's place (Linux net/ipv4/tcp_timer.c,
 // tcp_write_err), and CauseRefused is read as a request that never left.
 var noRouteErrnos = []error{syscall.EHOSTUNREACH, syscall.ENETUNREACH}
+
+// CauseWord is one short word for why a call failed, such as "refused", and "" where nothing
+// is known or the call was stopped. It stands in a log line beside a sentence for a person, and
+// has the form that slogx.Options.Cause takes, so that an app sets it once.
+//
+// It is the name of [CauseOf]'s answer, or a word for what the system or a proxy said, such as
+// "not_permitted" or "proxy_auth_required". An error in the tree that has a method
+// CauseWord() string says its own word, the outermost first, as those of ssrf do. It has at
+// most 40 lower case letters, digits and underscores, or it is no answer. Let it be one of a
+// fixed set of your own, never a code that the other side sent. The word decides nothing about
+// a second try.
+func CauseWord(err error) string {
+	if err == nil {
+		return ""
+	}
+	c := newCapture(false)
+	c.words = true
+	f := c.read(err).f
+	cause := f.cause()
+	switch {
+	case f.word.ok:
+		return f.word.v
+	case cause != CauseUnknown:
+		return cause.String()
+	case f.has(canceledBit):
+		return ""
+	}
+	if tunnel, _ := ProxyConnectErrorOf(err); tunnel != nil {
+		return tunnel.ProxyConnectReason().String()
+	}
+	return systemWord(f)
+}
+
+// isWord reports whether s has the form of a word for the log.
+func isWord(s string) bool {
+	if s == "" || len(s) > 40 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	return strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789_") == ""
+}

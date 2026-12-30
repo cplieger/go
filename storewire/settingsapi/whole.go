@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
@@ -23,6 +24,11 @@ import (
 // Sections is what the list of the sections answers.
 type Sections struct {
 	Sections []SectionState `json:"sections"`
+	// Missing is what the app cannot work without and is not set now: groups of sections
+	// and tables, of which one each is enough. A section that somebody has saved is in it
+	// again while something of it is not valid or a secret has to be typed again. It names
+	// sections that the caller may not read, too.
+	Missing [][]string `json:"missing"`
 }
 
 // SectionState is a section without its values.
@@ -74,10 +80,12 @@ type Imported struct {
 	// Sections were taken in.
 	Sections []string `json:"sections"`
 	// Kept belong to this installation and stay as they were. The values of the
-	// file are offered.
+	// file are offered where the caller has the right of the section, but for a key where a
+	// person has to save some of it.
 	Kept []string `json:"kept"`
 	// Absent are sections that the file does not hold, since nobody had saved them
-	// where it was written. They stay as they are.
+	// where it was written, or whoever wrote it may not read them there. They stay as
+	// they are.
 	Absent []string `json:"absent"`
 	// SecretsMissing are the secrets that a person has to type, such as
 	// mail.password.
@@ -113,7 +121,7 @@ func (s *Set) whole() part {
 			{
 				Name: row + "sections", Method: http.MethodGet, Path: path + "sections", Access: s.Read, Adapter: adapterName, Owners: owners,
 				Summary:     "List the sections of the settings",
-				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again.",
+				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and is not set now.",
 				Response:    reflect.TypeFor[Sections](),
 			},
 			{
@@ -125,13 +133,13 @@ func (s *Set) whole() part {
 			{
 				Name: row + "export", Method: http.MethodGet, Path: path + "export", Access: s.Read, Adapter: adapterName, Owners: owners, Kind: httpwire.Raw, ContentTypes: []string{mediaJSON},
 				Summary:     "Take the settings away as a file",
-				Description: "Answers one JSON file with every section, and the tables of the app that belong to its settings. No secret is in it, only which ones there were. It asks for the right of each section.",
+				Description: "Answers one JSON file with every section, and the tables of the app that belong to its settings. No secret is in it, only which ones there were. It asks for the right of each section, and leaves out one that belongs to this installation when the caller may not read it.",
 				Codes:       []errcode.Code{CodeRightMissing},
 			},
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered. A field that is refused is named by its section, such as mail.port. It asks for the right of each section.",
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section.",
 				Response:    reflect.TypeFor[Imported](), Codes: inFile,
 			},
 		},
@@ -146,20 +154,62 @@ func (s *Set) whole() part {
 
 func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 	out := Sections{Sections: []SectionState{}}
-	err := s.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	err := s.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		set := map[string]bool{}
 		for _, p := range s.sections {
-			if !s.mayRead(ctx, p) {
+			may, needed := s.mayRead(ctx, p), slices.Contains(slices.Concat(s.Needs...), p.name)
+			if !may && !needed {
 				continue
 			}
-			state, err := p.state(ctx, tx)
-			if err != nil {
-				return err
+			state, e := p.state(ctx, tx)
+			if e != nil {
+				return e
 			}
-			out.Sections = append(out.Sections, state)
+			set[p.name] = state.Saved != nil && !state.Invalid && !state.SecretMissing
+			if may {
+				out.Sections = append(out.Sections, state)
+			}
 		}
-		return nil
+		out.Missing, err = s.missing(ctx, tx, set)
+		return err
 	})
 	return out, err
+}
+
+// missing are the groups of Needs of which nothing is set.
+func (s *Set) missing(ctx context.Context, tx *sqlitestore.Tx, sections map[string]bool) ([][]string, error) {
+	groups := [][]string{}
+	for _, group := range s.Needs {
+		is, err := s.oneIsSet(ctx, tx, group, sections)
+		if err != nil {
+			return groups, err
+		}
+		if !is {
+			groups = append(groups, group)
+		}
+	}
+	return groups, nil
+}
+
+// oneIsSet reports whether one of group is set: a section by sections, a table by its
+// IsSet or with its first row, and another name by Has.
+func (s *Set) oneIsSet(ctx context.Context, tx *sqlitestore.Tx, group []string, sections map[string]bool) (is bool, err error) {
+	for _, n := range group {
+		switch t, has := s.table(n), s.Has[n]; {
+		case has != nil:
+			is, err = has(ctx, tx)
+		case t == nil:
+			is = sections[n]
+		case t.IsSet != nil:
+			is, err = t.IsSet(ctx, tx)
+		default:
+			err = tx.QueryRowContext(ctx, `select exists(select 1 from "`+strings.ReplaceAll(n, `"`, `""`)+`")`).Scan(&is)
+		}
+		if is || err != nil {
+			return is, err
+		}
+	}
+	return false, nil
 }
 
 // changes pages through the history in memory: the store keeps a thousand lines
@@ -228,18 +278,14 @@ func pageStart(all []settings.ChangeRow, pos []byte, back bool, limit int) (int,
 
 func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts) error {
 	ctx := r.Context()
-	if err := s.hasAll(ctx, s.readAll); err != nil {
+	if err := s.hasAll(ctx, s.readFile); err != nil {
 		return err
 	}
 	db, err := s.File()
 	if err != nil {
 		return err
 	}
-	tables := make([]string, len(s.Tables))
-	for i, t := range s.Tables {
-		tables[i] = t.Name
-	}
-	b, err := s.Settings.Export(ctx, db, tables...)
+	b, err := s.without(ctx, s.mayRead).Export(ctx, db, s.gives())
 	if err != nil {
 		return err
 	}
@@ -249,18 +295,44 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 	return err
 }
 
-func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
-	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
-	if err := s.hasAll(ctx, s.saveAll); err != nil {
-		return out, err
+// gives are the tables of a file, as [settings.Settings.Export] takes them.
+func (s *Set) gives() map[string]settings.GiveRows {
+	all := make(map[string]settings.GiveRows, len(s.Tables))
+	for _, t := range s.Tables {
+		all[t.Name] = t.Give
+	}
+	return all
+}
+
+func (s *Set) tableNames() []string {
+	names := make([]string, len(s.Tables))
+	for i, t := range s.Tables {
+		names[i] = t.Name
+	}
+	return names
+}
+
+func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err error) {
+	if e := s.hasAll(ctx, s.saveFile); e != nil {
+		return out, e
 	}
 	b, err := io.ReadAll(c.Upload)
 	if err != nil {
 		return out, err
 	}
+	if out, err = s.bringIn(ctx, b); err == nil {
+		err = s.land(ctx)
+	}
+	return out, err
+}
+
+// bringIn saves the file b. The app does not go by it before land.
+func (s *Set) bringIn(ctx context.Context, b []byte) (Imported, error) {
+	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
 	var rep settings.Report
-	err = s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		rep, err = s.takeFile(ctx, tx, b)
+	mine := s.without(ctx, s.maySave) // May is the app's, and can read the store
+	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		rep, err = s.takeFile(ctx, tx, mine, b)
 		return err
 	})
 	if err != nil {
@@ -280,7 +352,7 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
 }
 
 // takeFile brings the file b in, and holds each section it takes to its Rule.
-func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, b []byte) (rep settings.Report, err error) {
+func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte) (rep settings.Report, err error) {
 	rows := map[string]settings.TakeRows{}
 	for _, t := range s.Tables {
 		rows[t.Name] = t.Take
@@ -291,7 +363,7 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, b []byte) (rep s
 			return rep, err
 		}
 	}
-	rep, err = s.Settings.Import(ctx, tx, s.Who(ctx), b, rows)
+	rep, err = mine.Import(ctx, tx, s.Who(ctx), b, rows)
 	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
 		return rep, &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
 	}

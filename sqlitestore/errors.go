@@ -6,19 +6,26 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 	"golang.org/x/sys/unix"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
 
-// Errors of opening a store. No text of this package holds a path or a stored
-// value.
+// Errors of opening a store. No text of this package holds a stored value or a path, but
+// that of [ErrNotMounted], for a person has to know which folder to mount.
 var (
 	// ErrConfig: the program names its files, parts or secrets in a way that cannot
 	// work. No person can help there.
 	ErrConfig = errors.New("sqlitestore: the configuration is wrong")
 	// ErrLocked: another program has the store open.
 	ErrLocked = errors.New("sqlitestore: another program has this store open")
+	// ErrNotMounted: a new store would lie in the container itself, and be gone with that at
+	// the next update. No store was made.
+	ErrNotMounted = errors.New("sqlitestore: the data folder is not mounted")
+	// ErrSilent: the folder of a backup no longer answers, as a network share that is gone.
+	// Nothing has changed.
+	ErrSilent = silent.Err
 	// ErrNetworkFolder: the folder lies on NFS or SMB, where SQLite's log does
 	// not work.
 	ErrNetworkFolder = errors.New("sqlitestore: the folder is on a network share, move it to a local disk")
@@ -107,6 +114,9 @@ func known(err error) error {
 		return fmt.Errorf("sqlitestore: BEGIN, COMMIT, ATTACH, PRAGMA and the like, and the store's own tables, are not for a save or a read: %w", err)
 	case lib.SQLITE_CORRUPT, lib.SQLITE_NOTADB:
 		return fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
+	if cannotRead(err) {
+		return fmt.Errorf("%w: the disk cannot give back a part of it: %w", ErrDamaged, err)
 	}
 	return err
 }

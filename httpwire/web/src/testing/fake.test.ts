@@ -385,6 +385,39 @@ describe("refuse", () => {
     expect(decodeEnvelope(await r.arrayBuffer())?.remediation).toBe("");
   });
 
+  it("refuses a status that is no whole number", () => {
+    expect(() => {
+      fake().refuse(jobsSave, "stale_version", { status: 429.5 });
+    }).toThrow(/stale_version needs a status/);
+  });
+
+  // RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate, and httpwire's guard never sends
+  // one without.
+  it("gives a 401 its challenge, or a made-up one", async () => {
+    const me = row("me.get", "GET", "/api/me", (v) => v, [200], ["session_ended", "me_hidden"]);
+    const f = createFakeServer({ endpoints: { "me.get": me }, wireVersion: WIRE });
+    const sent = async (
+      code: string,
+      status: number,
+      challenge?: string,
+    ): Promise<string | null> => {
+      f.refuse(me, code, { status, ...(challenge === undefined ? {} : { challenge }) });
+      return (await f.fetch("https://x.invalid/api/me")).headers.get("WWW-Authenticate");
+    };
+    expect(await sent("session_ended", 401, 'Bearer realm="app"')).toBe('Bearer realm="app"');
+    expect(await sent("session_ended", 401)).toBe('Cookie realm="fake"');
+    expect(await sent("me_hidden", 403, 'Bearer error="insufficient_scope"')).toBe(
+      'Bearer error="insufficient_scope"',
+    );
+    expect(await sent("me_hidden", 403)).toBeNull();
+    expect(() => {
+      f.refuse(me, "session_ended", { status: 401, challenge: " " });
+    }).toThrow(/blank challenge/);
+    expect(() => {
+      f.refuse(me, "session_ended", { status: 401, challenge: "a\nb" });
+    }).toThrow();
+  });
+
   // Every 429 carries a wait: an app's own 429, whose default the document does not publish,
   // needs the caller's.
   it("refuses an app's 429 with no wait", () => {

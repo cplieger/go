@@ -23,6 +23,7 @@ func TestDescribe_anAnswerThatIsNotHTTP(t *testing.T) {
 		"an unknown encoding":    {"HTTP/1.1 200 OK\r\nTransfer-Encoding: SECRET\r\n\r\n", notHTTP},
 		"a broken chunk":         {"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nSECRET\r\n", notHTTP},
 		"a chunk without an end": {"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nabcd", notHTTP},
+		"a redirect to nowhere":  {"HTTP/1.1 302 Found\r\nLocation: http://[SECRET\r\nContent-Length: 0\r\n\r\n", "The server points to an address that is not valid."},
 		"a header over the limit": {
 			"HTTP/1.1 200 OK\r\nX: " + strings.Repeat("SECRET", 2000) + "\r\n\r\n",
 			httpclient.CauseTooLarge.Describe(),

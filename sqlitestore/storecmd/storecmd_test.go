@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"
@@ -111,7 +115,7 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	store(t, c, storecmd.Done, "There is no backup in", "backups")
 	store(t, c, storecmd.Usage, "no command", "repair")
 	store(t, c, storecmd.Usage, "takes no --force", "check", "--force")
-	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--trusted] [--without-today=FILE]", "restore")
+	store(t, c, storecmd.Usage, "restore NAME... [--from=FOLDER] [--without-today=FILE]", "restore")
 	store(t, c, storecmd.Failed, "no file", "reset", "nobody")
 	store(t, c, storecmd.Done, "The files of the store are: notes, accounts.")
 
@@ -148,8 +152,7 @@ func TestRun_whatAPersonHasToKnow(t *testing.T) {
 	if err := os.Chmod(filepath.Join(c.Dir, name), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	store(t, c, storecmd.Failed, "add --trusted", "restore", name, "--without-today=notes")
-	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today=notes", "--trusted")
+	store(t, c, storecmd.Done, "Taken back", "restore", name, "--without-today=notes")
 	store(t, c, storecmd.Done, "notes: in order.", "check")
 }
 
@@ -267,10 +270,33 @@ func TestRun_resetWithoutAFolder(t *testing.T) {
 	}
 }
 
+// The program on the server has another name than the app.
+func TestRun_namesTheProgram(t *testing.T) {
+	c := config(t)
+	c.Program = "notesd"
+	for _, args := range [][]string{{"help"}, {"nonsense"}, {"restore"}, {"restore", "none.db"}} {
+		var out, errs bytes.Buffer
+		storecmd.Run(t.Context(), c, args, &out, &errs)
+		if said := out.String() + errs.String(); !strings.Contains(said, "notesd store") || strings.Contains(said, "notes store") {
+			t.Errorf("store %s says %q", strings.Join(args, " "), said)
+		}
+	}
+}
+
 func TestExplain(t *testing.T) {
 	_, err := sqlitestore.Open(t.Context(), config(t).Store)
 	if got := storecmd.Explain("notes", err); !strings.Contains(got, "notes store backups lists them") {
 		t.Errorf("Explain(%v) = %q", err, got)
+	}
+	forgotten := fmt.Errorf("%w: /data/live is a part of the container", sqlitestore.ErrNotMounted)
+	if got := storecmd.Explain("notes", forgotten); !strings.Contains(got, "what notes saves would be gone") || !strings.Contains(got, "/data/live") {
+		t.Errorf("Explain(%v) = %q", forgotten, got)
+	}
+	// The app is no command that somebody could run as another user.
+	for _, err := range []error{filesafe.ErrNotOwned, fs.ErrPermission} {
+		if got := storecmd.Explain("notes", err); strings.Contains(got, "command") || !strings.Contains(got, strconv.Itoa(os.Getuid())) {
+			t.Errorf("Explain(%v) = %q", err, got)
+		}
 	}
 	other := errors.New("of somebody else")
 	if got := storecmd.Explain("notes", other); got != other.Error() {

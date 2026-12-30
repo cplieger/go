@@ -53,9 +53,9 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.get` | `GET /settings/mail` | The section, its tag, and how each secret is |
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
-| `settings.sections` | `GET /settings/sections` | Every section without its values: never saved, no longer valid, a secret is missing |
+| `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing. And what the app lacks to work |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
-| `settings.export` | `GET /settings/export` | One JSON file with every section and the tables that belong to them. No secret |
+| `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
 | `settings.all` | `GET /settings/all` | Every section with its values. Only with a `settingsapi.All` among the rows |
 
@@ -113,21 +113,48 @@ Two functions of the `Set` stand around every write:
 ## Who may do what
 
 `Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
+**A save that deletes something asks for what the deletion asks for.** A shorter time for a history is such a save. Say which ones they are in `Removes`, and what they need in `RemoveRight`, in `RemoveAction`, or in both:
 
-The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. The list of the sections and the history leave out what the caller may not read.
+```go
+Removes:     func(was, now History) bool { return now.Days < was.Days },
+RemoveRight: "history.delete",
+```
+
+With a `RemoveAction` the save takes a person, and your guard's `Person` says whether their sign-in is recent enough. All other saves need the section's own right alone. Every file of settings asks for the `RemoveRight` of each section it could change, as it asks for the other rights.
+
+The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
 Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
 
+## What the app cannot work without
+
+Some apps can do nothing until somebody has told them something, such as the address of Sonarr or of Radarr. Say it once, in the set:
+
+```go
+Needs: [][]string{{"sonarr", "radarr"}, {"languages"}},
+```
+
+One of each group is enough. The names are sections and tables of the set. For something that is neither, such as a first machine that joins by itself, name it in `Needs` and say in `Has` whether your app has it. `settings.sections` answers in `missing` the groups of which nothing is set, and `[]` when this set has all it needs. It names a section or a table also for somebody who may not read it. A section is set when somebody has saved it, its values still pass their types and the section's own `Check`, and no secret has to be typed again, so a restored backup can bring it back into `missing`. A table is set with its first row. One with an `IsSet` goes by that alone, such as for a tick "all repositories" that needs no row, so it looks at the rows too. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
+
 ## A file of settings
 
-The file has every section that somebody has saved, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
+The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
 
-An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type.
+An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
 
 ## Calls of your own
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
 - **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing. Its error can be an `errcode.FieldErrors`, whose paths stand inside the section: answer `invalid_body` with `value.` in front of each.
+- **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. [`backupapi`](backups.md) does this for the settings of a backup.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
+
+**A table that points into another one** says itself what its rows look like in a file. The number of a row means nothing on another machine, so give the thing itself in `Give`, and take it in the same form in `Take`:
+
+```go
+settingsapi.Table{Name: "connections", Give: app.giveConnections, Take: app.takeConnections}
+```
+
+`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a `string`, an `int`, an `int64`, a `float64`, a `bool`, `nil`, a `[]byte`, or a `[]string` or `[]any` of these. The name of a column that a backup leaves out is refused. Never give what stands in it under another name: a file has no secret. Say in a field of your own that there was one, such as `"secret": true`. A file from before you had `Give` has the table's own columns, so let `Take` refuse a row without the fields it needs.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

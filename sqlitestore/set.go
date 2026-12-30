@@ -84,17 +84,17 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 		return nil, err
 	}
 	if birth {
-		if err := makeDir(c.Dir); err != nil {
+		if err := inOrder(func() error { return mounted(c.Dir) }, func() error { return makeDir(c.Dir) }); err != nil {
 			return nil, err
 		}
 	} else if here, err := exists(c.Dir); err != nil {
-		return nil, err
+		return nil, orNotMounted(c.Dir, err)
 	} else if !here {
 		return nil, ErrMissing
 	}
 	fuse, err := c.judgeDir()
 	if err != nil {
-		return nil, err
+		return nil, orNotMounted(c.Dir, err)
 	}
 	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
@@ -112,6 +112,13 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	}
 	s.clean()
 	return s, nil
+}
+
+// storeIn lists what a folder holds of a store.
+func storeIn(dir string) ([]string, error) {
+	return list(dir, func(name string) bool {
+		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
+	})
 }
 
 // judgeDir finds where the folder really is, and says in the log who else can read it or
@@ -191,15 +198,14 @@ func (f *File) valid() error {
 
 // Create makes the files of a new store and opens them. A folder that holds
 // anything of a store already is [ErrExists]: a file, a log whose file is lost, a
-// file from before an update.
+// file from before an update. In a folder that is gone with its container it is
+// [ErrNotMounted], and so are [Restore] and [Reset] where no store is yet.
 func Create(ctx context.Context, c Config) (*Set, error) {
 	s, err := take(ctx, c, true)
 	if err != nil {
 		return nil, err
 	}
-	left, err := list(c.Dir, func(name string) bool {
-		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
-	})
+	left, err := storeIn(c.Dir)
 	if err != nil || len(left) > 0 {
 		s.release()
 		return nil, cmp.Or(err, ErrExists)
@@ -219,7 +225,8 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 // Its error is one of the folder, the lock or the update. A single file that
 // does not open leaves the others usable, and [Set.DB] says why. With no file
 // there at all the error is [ErrMissing]: the app decides whether that is a
-// first start.
+// first start. A folder of the container that the app cannot enter is
+// [ErrNotMounted].
 func Open(ctx context.Context, c Config) (*Set, error) {
 	s, err := take(ctx, c, false)
 	if err != nil {
@@ -435,6 +442,7 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 	p := s.path(f.Name)
 	if isNew {
 		if err := inOrder(
+			func() error { return remove(noteOf(p)) },
 			func() error { return put(eof{}, p) },
 			func() error { return emptyLog(walOf(p)) },
 			func() error { return syncPath(s.c.Dir) },

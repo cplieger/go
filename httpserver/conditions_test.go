@@ -26,6 +26,10 @@ var wantCodes = []wantCode{
 	{name: "tls_reissue_failed", level: health.LevelProblem},
 	{name: "tls_leaf_file_unwritten", level: health.LevelWarning},
 	{name: "tls_candidate_root_invalid", level: health.LevelWarning},
+	{name: "tls_files_failing", level: health.LevelProblem, facts: []health.FactSpec{
+		{Name: "file", Kind: health.FactText}, {Name: "reason", Kind: health.FactText},
+	}},
+	{name: "tls_files_expiring", level: health.LevelProblem, facts: []health.FactSpec{{Name: "not_after_at", Kind: health.FactInstant}}},
 	{name: "trusted_proxies_refused", subject: "trusted_proxy", level: health.LevelProblem},
 	{name: "trusted_proxies_unverifiable", level: health.LevelProblem},
 	{name: "host_list_refused", subject: "host_entry", level: health.LevelWarning},

@@ -67,6 +67,9 @@ func tableRegistry(t testing.TB, d *httpwire.Table) *testRegistry {
 	r := newTestRegistry(wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")), refFiles(dir))
 	r.Table = d
 	r.OpenAPI = fixtureInfo()
+	if d != nil && slices.ContainsFunc(d.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.list" }) {
+		r.Enums = append(r.Enums, wiregen.StringEnum[table.NoteSort]())
+	}
 	return r
 }
 
@@ -678,7 +681,7 @@ func TestRowHeaders(t *testing.T) {
 		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
 		refusal{name: "no TS argument", want: `header "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
 		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
-		refusal{name: "a uint64 header", want: `Headers field "X-Count" is uint64, outside the types a header value parses into`, edit: typedHeader(reflect.TypeFor[uint64](), `header:"X-Count"`)},
+		refusal{name: "a float header", want: `Headers field "X-Count" is float64, outside the types a header value parses into`, edit: typedHeader(reflect.TypeFor[float64](), `header:"X-Count"`)},
 		refusal{name: "a wide integer header", want: `Headers field "X-Wide" is integers.Wide, whose Range 0 to 9223372036854775807 passes the ±(2^53 - 1)`, edit: typedHeader(reflect.TypeFor[integers.Wide](), `header:"X-Wide"`)},
 	)
 	// The Fetch standard's forbidden request-header names and prefixes
