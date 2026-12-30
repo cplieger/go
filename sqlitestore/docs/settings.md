@@ -122,7 +122,7 @@ A section or a field that your app no longer has stays out. The file says which 
 text, err = all.Update(ctx, db, text, map[string]settings.GiveRows{"connections": nil})
 ```
 
-It takes a file of an older version of your app through the steps that came since, in an empty file of its own, and answers it in the form of today. A file of today comes back as it is. A library that your app no longer uses is left out. A file that cannot come in is `ErrOtherForm`, and often a second error says what a person can do:
+It takes a file of an older version of your app through the steps that came since, in an empty file of its own, and answers it in the form of today. A file of today comes back as it is. Rows of a table that a step has replaced move along, as in an update. What a step puts into every new file stays out, unless the file says something of it: it would take the place of what a person has today. A library that your app no longer uses is left out too. A file that cannot come in is `ErrOtherForm`, and often a second error says what a person can do:
 
 | Also | What it means | What a person can do |
 | --- | --- | --- |
