@@ -1335,14 +1335,15 @@ type CheckRedirect = func(req *http.Request, via []*http.Request) error
 // dialTimeout is a variable so that a test need not wait for it.
 var dialTimeout = 30 * time.Second
 
-// markOwnTimeout marks the end of dial's own time as one failed attempt. The net
-// package tells it with the same value as the end of the caller's, so it is told
-// apart here, where ctx is.
+// markOwnTimeout marks the end of dial's own dialTimeout as one failed attempt. The
+// net package tells it with the same value as the end of the caller's time, so it is
+// told apart here: a caller that has less than dialTimeout left ends the dial.
 func markOwnTimeout(dial func(ctx context.Context, network, addr string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := dial(ctx, network, addr)
 		end, bounded := ctx.Deadline()
-		if err == nil || !isTimeout(err) || ctx.Err() != nil || bounded && !time.Now().Before(end) {
+		callers := bounded && time.Until(end) <= dialTimeout
+		c, err := dial(ctx, network, addr)
+		if err == nil || !isTimeout(err) || callers || ctx.Err() != nil {
 			return c, err
 		}
 		return c, AttemptTimeout(err)

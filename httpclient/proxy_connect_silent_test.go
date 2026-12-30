@@ -27,7 +27,7 @@ func TestProxyConnect_aSilentProxyIsNamed(t *testing.T) {
 		} {
 			t.Run(scheme+" "+name, func(t *testing.T) {
 				addr := rawProxy(t, func(c net.Conn) {
-					_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+					_ = c.SetDeadline(time.Now().Add(time.Minute))
 					if scheme == "https" {
 						c = tls.Server(c, cert.TLS)
 					}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +25,8 @@ func TestMarkOwnTimeout(t *testing.T) {
 	stop()
 	later, cancelLater := context.WithTimeout(t.Context(), time.Hour)
 	defer cancelLater()
+	soon, cancelSoon := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelSoon()
 	for name, c := range map[string]struct {
 		ctx    context.Context //nolint:containedctx // a row of the table
 		err    error
@@ -32,6 +35,7 @@ func TestMarkOwnTimeout(t *testing.T) {
 		"the dialer's time":                      {t.Context(), expired, true},
 		"the dialer's time, the caller has more": {later, expired, true},
 		"the caller's time":                      {past, expired, false},
+		"a part of the caller's short time":      {soon, expired, false},
 		"a call that was stopped":                {stopped, expired, false},
 		"another fault":                          {t.Context(), &net.OpError{Op: "dial", Err: errors.New("no")}, false},
 	} {
@@ -60,6 +64,22 @@ func TestTransport_countsItsOwnTimeToConnect(t *testing.T) {
 			if got, want := httpclient.IsAttemptTimeout(err), of == "its dialer"; got != want || httpclient.IsTransient(err) != want {
 				t.Errorf("%s, %s: marked %v, want %v: %v", name, of, got, want, err)
 			}
+		}
+	}
+}
+
+// The retry loop goes on after such an attempt, and ends with the caller's time. Not
+// parallel: it shortens the time to connect.
+func TestGetBytes_triesASwallowedConnectionAgain(t *testing.T) {
+	httpclient.SetDialTimeout(t, time.Nanosecond)
+	for tries, d := range map[int]time.Duration{3: time.Hour, 1: 200 * time.Millisecond} {
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		var seen int
+		_, err := httpclient.GetBytes(ctx, httpclient.New(0), "http://192.0.2.1/", httpclient.WithMaxAttempts(3), httpclient.WithLogger(slog.New(slog.DiscardHandler)),
+			httpclient.WithBaseDelay(map[int]time.Duration{3: time.Millisecond, 1: time.Hour}[tries]), httpclient.WithObserver(httpclient.Observer{Attempt: func(httpclient.Attempt) { seen++ }}))
+		cancel()
+		if err == nil || seen != tries {
+			t.Errorf("with %v left: %d tries (%v), want %d", d, seen, err, tries)
 		}
 	}
 }
