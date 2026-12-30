@@ -11,7 +11,7 @@ import (
 )
 
 // Adapter is everything an HTTP adapter library hands an app: its rows
-// with their bindings, the codes and owners they answer, its feed parts and
+// with their bindings, the codes and owners they answer, what moves and
 // events, and the stream topic families it grants. The app lists it in
 // each table that serves its rows; Derive folds it into that table.
 type Adapter struct {
@@ -40,14 +40,19 @@ type Adapter struct {
 	// SessionTopics or any other grant it makes; each Name is unique in a
 	// table across its adapters.
 	Topics []Topic
-	// Events are app events, folded into the Feed row of each table
-	// listing the adapter, else into its one Stream row; a table with no
-	// Stream row leaves them out, and a table with several Stream rows and
-	// no Feed row is refused.
+	// Events are app events, folded into the table's one Stream row. A table
+	// with no Stream row of its own leaves them out, and one with several is
+	// refused.
 	Events []Event
-	// Sources and Kinds are added to the table's change feed.
-	Sources []FeedSource
-	Kinds   []FeedKind
+	// Watch hands the adapter API.Moved, for the lists its reads name, and
+	// answers how to end that. New calls it once and API.Shutdown ends it. nil is
+	// none.
+	Watch func(moved func(kind string, persons ...string)) (stop func())
+	// PageOpen is called when a page opens the line of the live lists, and what
+	// it answers when that ends. A page that can hold no line asks every few
+	// seconds, and each time both come at once. person is what
+	// ListGuard.PersonOf gives, "" where nobody signs in. A key is no page.
+	PageOpen func(person string) (end func())
 }
 
 // AdapterUse lists one adapter in a table, naming every one of its rows as
@@ -178,7 +183,7 @@ type adapterChecker struct {
 }
 
 // adapters checks every AdapterUse of c.t and folds the valid ones: rows,
-// owners, feed parts, then events, and the catalog. It refuses a catalog
+// owners, then events, and the catalog. It refuses a catalog
 // that already holds a fold, since a second fold would double every part.
 func (c *tableChecker) adapters() {
 	c.adapterRows()
@@ -360,7 +365,7 @@ func (ac *adapterChecker) topics(a *Adapter, owner map[string]string) {
 	}
 }
 
-// fold appends each adapter's mounted rows, owners and feed parts to the
+// fold appends each adapter's mounted rows and owners to the
 // table in Adapters order, then its events.
 func (ac *adapterChecker) fold() {
 	t := ac.t
@@ -379,41 +384,30 @@ func (ac *adapterChecker) fold() {
 				t.Owners = append(t.Owners, o)
 			}
 		}
-		t.Sources = append(t.Sources, a.Sources...)
-		t.Kinds = append(t.Kinds, a.Kinds...)
 	}
 	ac.foldEvents()
 }
 
-// foldEvents appends every adapter's Events to the table's Feed row, else
-// to its one Stream row, since a Stream row's Events are that row's own;
-// several Stream rows and no Feed row leave no row to send them.
+// foldEvents appends every adapter's Events to the table's one Stream row but
+// lists.live, which listRows adds later; several leave no row to send them.
 func (ac *adapterChecker) foldEvents() {
 	t := ac.t
-	var feed *Endpoint
 	var streams []*Endpoint
 	for i := range t.Endpoints {
-		ep := &t.Endpoints[i]
-		if ep.Feed && feed == nil {
-			feed = ep
-		}
-		if ep.Kind == Stream {
+		if ep := &t.Endpoints[i]; ep.Kind == Stream {
 			streams = append(streams, ep)
 		}
-	}
-	if feed == nil && len(streams) == 1 {
-		feed = streams[0]
 	}
 	for _, u := range t.Adapters {
 		switch a := u.Adapter; {
 		case a == nil || len(a.Events) == 0:
-		case feed != nil:
+		case len(streams) == 1:
 			for i := range a.Events {
-				ac.eventAdapters[eventAt{feed, len(feed.Events) + i}] = a.Name
+				ac.eventAdapters[eventAt{streams[0], len(streams[0].Events) + i}] = a.Name
 			}
-			feed.Events = append(feed.Events, a.Events...)
+			streams[0].Events = append(streams[0].Events, a.Events...)
 		case len(streams) > 1:
-			ac.fail("adapter %q declares Events, and the table has several Stream rows and no Feed row to send them", a.Name)
+			ac.fail("adapter %q declares Events, and the table has several Stream rows that could send them", a.Name)
 			return
 		}
 	}

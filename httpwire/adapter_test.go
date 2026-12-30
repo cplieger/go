@@ -409,14 +409,14 @@ func eventRows(tb *httpwire.Table) []string {
 	return out
 }
 
-// An adapter's Events fold into the Feed row, else the table's one Stream
-// row; several Stream rows and no Feed row is refused, and a table with no
-// Stream row leaves them out.
+// An adapter's Events fold into the table's one Stream row, which the row of the
+// live lists is not; several Stream rows are refused, and a table with none
+// leaves them out.
 func TestAdapterEvents(t *testing.T) {
 	toastStream := func(a *httpwire.Adapter) {
 		a.Endpoints = append(a.Endpoints, httpwire.Endpoint{
 			Name: "toasts.stream", Method: http.MethodGet, Path: "/toasts/stream", Summary: "Stream", Description: "Streams toasts.",
-			Kind: httpwire.Stream, Access: session, Feed: true, Adapter: a.Name,
+			Kind: httpwire.Stream, Access: session, Adapter: a.Name,
 		})
 		a.Bindings = append(a.Bindings, httpwire.BindStream("toasts.stream", http.NotFoundHandler()))
 	}
@@ -426,23 +426,15 @@ func TestAdapterEvents(t *testing.T) {
 		rows  []string
 		want  string
 	}{
-		"a product table's Feed row": {
-			table: func(t *testing.T) *httpwire.Table {
-				tb := fixtureTable(t)
-				row(tb, "live.stream").Feed = true
-				return tb
-			},
-			rows: []string{"live.stream"},
+		"a product table with live lists": {
+			table: fixtureTable,
+			rows:  []string{"live.stream"},
 		},
-		"a feedless admin table mounting plain rows": {
+		"an admin table with no stream": {
 			table: func(t *testing.T) *httpwire.Table { return eventsTable(t) },
 		},
-		"the adapter's own Stream row as the Feed": {
-			table: func(t *testing.T) *httpwire.Table {
-				tb := eventsTable(t, "live.stream")
-				tb.Sources = []httpwire.FeedSource{{Name: "toasts"}}
-				return tb
-			},
+		"the adapter's own Stream row": {
+			table: func(t *testing.T) *httpwire.Table { return eventsTable(t) },
 			use: func(a *httpwire.Adapter) httpwire.AdapterUse {
 				toastStream(a)
 				return httpwire.AdapterUse{Adapter: a, Mount: []string{"toasts.all", "toasts.mark_seen", "toasts.stream"}}
@@ -453,9 +445,9 @@ func TestAdapterEvents(t *testing.T) {
 			table: func(t *testing.T) *httpwire.Table { return eventsTable(t, "events.stream") },
 			rows:  []string{"events.stream"},
 		},
-		"two Stream rows and no Feed row": {
+		"two Stream rows": {
 			table: func(t *testing.T) *httpwire.Table { return eventsTable(t, "events.stream", "live.stream") },
-			want:  `adapter "toasthttp" declares Events, and the table has several Stream rows and no Feed row to send them`,
+			want:  `adapter "toasthttp" declares Events, and the table has several Stream rows that could send them`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

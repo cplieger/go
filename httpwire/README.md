@@ -86,6 +86,7 @@ Every answer the API writes carries `Wire-Version` ([Wire version](docs/concepts
 - [The version of an API](docs/api-version.md) says which change raises which number of `Wire-Version`, for whoever changes an API.
 - [Testing an API](docs/testing.md) covers `httpwiretest` and the TypeScript fixtures, for anyone writing handler tests.
 - [The app API layer](docs/app-api-layer.md) is the guide for an app built on httpwire: the one route table, errors and codes, keys and replay, the two ports, surfaces outside the table, and tests.
+- [Live lists](docs/live-lists.md) is for an app whose pages show at once what somebody else changed.
 - [Jobs over the API](docs/jobs.md) is for an app that has long work to start, watch and stop.
 - [Coverage of an app's API](docs/testing-coverage.md) covers how an app proves every feature its API serves is tested from outside, on both ports.
 - [Migrating](docs/migrating.md) lists the upgrade steps for each dev tag, for anyone moving an app to a newer httpwire.

@@ -77,6 +77,12 @@ func retryOf(code errcode.Code) time.Duration {
 
 type driveGuard struct{ f *driveFixture }
 
+func (driveGuard) MayRead(ctx context.Context, p httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	return fixtureGuard{}.MayRead(ctx, p, reads)
+}
+
+func (driveGuard) PersonOf(p httpwire.Principal) string { return p.Credential() }
+
 func (driveGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
 	if code := r.Header.Get(hGuard); code != "" {
 		e := &httpwire.Error{Code: errcode.Code(code), Reason: reasonOf[errcode.Code(code)], RetryAfter: retryOf(errcode.Code(code))}
@@ -345,6 +351,12 @@ func TestEveryRefusalPathAnswersInsideTheRowsUnion(t *testing.T) {
 	})
 }
 
+// ownRows are tb's rows but those of its live lists, whose handlers are
+// httpwire's and take no script.
+func ownRows(tb *httpwire.Table) []httpwire.Endpoint {
+	return slices.DeleteFunc(slices.Clone(tb.Endpoints), func(ep httpwire.Endpoint) bool { return strings.HasPrefix(ep.Name, "lists.") })
+}
+
 // driveAll sends every scripted refusal to every row of a fresh drive,
 // answering what each row answered and the rows.
 func driveAll(t *testing.T) (*drove, []httpwire.Endpoint) {
@@ -352,7 +364,7 @@ func driveAll(t *testing.T) (*drove, []httpwire.Endpoint) {
 	f := newDrive(t)
 	tb := f.api.Table()
 	d := &drove{t: t, f: f, union: map[string][]errcode.Code{}, seen: map[string]map[errcode.Code]bool{}}
-	rows := tb.Endpoints
+	rows := ownRows(tb)
 	for _, ep := range rows {
 		d.union[ep.Name] = ep.Errors
 	}

@@ -43,6 +43,8 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		return e
 	}
 	defer d.leave()
+	ctx, ended := d.long(ctx)
+	defer ended(&err)
 	done, err := d.noBackup(ctx)
 	if err != nil {
 		return err
@@ -74,8 +76,8 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		func() error { return putAbout(ctx, wanted, about) },
 		func() error { return whole(ctx, wanted, scratch) },
 		func() error { return enoughFor(filepath.Dir(to), wanted) },
-		func() error { return copyFile(wanted, there) },
-		func() error { return sameBytes(wanted, there) },
+		func() error { return copyUntil(ctx, wanted, there) },
+		func() error { return sameBytes(ctx, wanted, there) },
 		func() error { return publish(there, to) },
 		func() error { return syncFolder(filepath.Dir(to)) },
 	)
@@ -389,13 +391,14 @@ func check(ctx context.Context, c *conn) ([]string, error) {
 // Check reads the whole file and returns what is wrong with it: damage SQLite
 // finds, and links to rows that are not there. No problem is an empty list. It
 // takes as long as reading the file does, and saves go on beside it.
-func (d *DB) Check(ctx context.Context) ([]string, error) {
-	if err := d.enter(); err != nil {
-		return nil, err
+func (d *DB) Check(ctx context.Context) (problems []string, err error) {
+	if e := d.enter(); e != nil {
+		return nil, e
 	}
 	defer d.leave()
-	var problems []string
-	err := with(ctx, d.path, reading, func(c *conn) (err error) {
+	ctx, ended := d.long(ctx)
+	defer ended(&err)
+	err = with(ctx, d.path, reading, func(c *conn) (err error) {
 		problems, err = check(ctx, c)
 		return err
 	})

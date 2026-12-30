@@ -262,9 +262,8 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 	})
 }
 
-// A Stream row declaring events is served on a table with no Sources and no
-// WithFeed: the change feed is not part of a stream.
-func TestStreamWithoutFeed(t *testing.T) {
+// A Stream row declaring events is served on a table with no live lists.
+func TestStreamWithoutLists(t *testing.T) {
 	const doc = `{"openapi": "3.1.0", "info": {"title": "stream fixture", "version": "1"}, "paths": {
   "/api/watch": {"get": {"operationId": "agents.watch", "summary": "Watch the agent", "description": "Streams the agent's events.",
     "responses": {"200": {"description": "OK", "content": {"text/event-stream": {"schema": {}}}}}}}}}`
@@ -278,7 +277,7 @@ func TestStreamWithoutFeed(t *testing.T) {
 		_, _ = io.WriteString(w, stream)
 	}))}, httpwire.WithSchema([]byte(doc)), httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }))
 	if err != nil {
-		t.Fatalf("New of a Stream row with events and no Sources: %v", err)
+		t.Fatalf("New of a Stream row with events and no Lists: %v", err)
 	}
 	if rec := serveSession(api, http.MethodGet, "/api/watch", ""); rec.Code != http.StatusOK || rec.Body.String() != stream {
 		t.Errorf("GET /api/watch = %d %q, want 200 and the handler's stream", rec.Code, rec.Body)

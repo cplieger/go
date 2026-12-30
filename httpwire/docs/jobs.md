@@ -50,7 +50,7 @@ Work that the end of your app cut off is shown as `interrupted`, with the time. 
 
 ## Watching one
 
-Name one kind of your change feed in the `Changes` of `jobs.list` and `jobs.get`, and bump it when a job begins, ends or changes its state. Progress changes far more often: give it a kind of its own in a source without a log, and bump that at most once a second. A page then reads the job again.
+Name one [live list](live-lists.md) in the `Changes` of `jobs.list` and `jobs.get`, and call `Moved` for it when a job begins, ends or changes its state. Progress changes far more often: call it for progress at most once a second. A page then reads the job again.
 
 ## The codes
 
