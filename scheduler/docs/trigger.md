@@ -69,10 +69,10 @@ A request is one line holding one JSON value in valid UTF-8, at most 8 MiB with 
 
 ## Client errors
 
-`Submit` blocks for the whole queue wait plus the run, and has no read deadline. Cancel its context to stop waiting. A non-nil error is the context's own error, or an `*Error` that wraps one of these values. Its message names the operation and the operating system's reason, or ownersock's hint for a refused server, never the socket path. `errors.As` reaches the dial's `*ownersock.Error` and, for a failed connect, the `*net.OpError` below it, which names no address:
+The daemon sends its first event, queued or refused, before the run waits in line, and `Submit` waits at most 10 seconds for it. After that it blocks for the whole queue wait plus the run, with no limit of its own. Cancel its context to stop waiting. A non-nil error is the context's own error, or an `*Error` that wraps one of these values. Its message names the operation and the operating system's reason, or ownersock's hint for a refused server, never the socket path. `errors.As` reaches the dial's `*ownersock.Error` and, for a failed connect, the `*net.OpError` below it, which names no address:
 
 - `ErrUnreachable` means no daemon accepted within 5 seconds, or the server could not be shown to run as the client's user, and nothing was sent. The container may be down, the exec user cannot open the socket's private directory, or another user bound the socket.
 - `ErrSend` means the request could not be written.
-- `ErrConnectionLost` means the event stream ended before the final `done` event, because the daemon died or was stopped mid-run.
+- `ErrConnectionLost` means the event stream ended before the final `done` event, because the daemon died or was stopped mid-run, or the daemon sent no event within 10 seconds. The request was sent, so the run may still happen.
 
 A client running as a user other than the daemon's, root included, is refused: run `docker exec` (or the client) as the daemon's user. `Submit` dials with `ownersock.Dial` and the client's effective uid, so it sends the payload only to a server running as that uid. When root reaches the socket, since it can open the private directory, its `Submit` reports `ErrUnreachable` with ownersock's `admin_peer_refused`, having sent nothing.
