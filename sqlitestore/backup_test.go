@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
 )
 
 // every kind of table SQLite has, with a search table over one of them.
@@ -267,6 +269,37 @@ func TestRestore_checksWhatAPartTookOver(t *testing.T) {
 		t.Errorf("Restore() with a link to nobody error = %v, want %v", err, sqlitestore.ErrRule)
 	}
 	want(t, db(t, open(t, c), "app"), "a") // nothing has changed
+}
+
+// The share takes the backup no more, and says nothing either.
+func TestBackup_silentShareWhenTheStoreCloses(t *testing.T) {
+	c := config(t, file("app", people...))
+	s := create(t, c)
+	to := filepath.Join(t.TempDir(), "b.db")
+	begun, hold, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	asked := 0
+	room := func() int64 {
+		if asked++; asked == 3 { // twice of the app's own disk
+			close(begun)
+			<-hold
+		}
+		return 1 << 40
+	}
+	testhook.FreeRoom.Store(&room)
+	defer testhook.FreeRoom.Store(nil)
+	defer close(hold)
+	defer func(d time.Duration) { silent.Grace = d }(silent.Grace)
+	silent.Grace = 50 * time.Millisecond
+	go func() { ended <- db(t, s, "app").Backup(t.Context(), to) }()
+	<-begun
+	soon, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.Close(soon); err != nil {
+		t.Errorf("Close() beside a silent share error = %v", err)
+	}
+	if err := <-ended; !errors.Is(err, sqlitestore.ErrClosed) {
+		t.Errorf("Backup() error = %v, want %v", err, sqlitestore.ErrClosed)
+	}
 }
 
 // An app that opens its store anew cannot wait for a backup of some gigabytes.

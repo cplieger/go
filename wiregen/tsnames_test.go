@@ -290,7 +290,7 @@ func TestTSNamesCollisionOrder(t *testing.T) {
 func TestTSNamesCollisionWithoutTS(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.list")))
 	r.Types = []wiregen.Type{wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]()}
-	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[b.Outcome]()}
+	r.Enums = append(r.Enums, wiregen.StringEnum[b.Outcome]())
 	want := "type " + enumsPkg + "/a.Thing and type " + enumsPkg + "/b.Thing both emit the TS identifier Thing"
 	if err := r.Generate(t.Context(), r.opts...); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want it to contain %q", err, want)

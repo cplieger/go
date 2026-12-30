@@ -46,6 +46,7 @@ var known = []struct {
 	{name: "ErrBusy", err: sqlitestore.ErrBusy, code: httpwire.CodeStoreUnavailable},
 	{name: "ErrLocked", err: sqlitestore.ErrLocked, code: httpwire.CodeStoreUnavailable},
 	{name: "ErrNetworkFolder", err: sqlitestore.ErrNetworkFolder, code: httpwire.CodeStoreUnavailable},
+	{name: "ErrNotMounted", err: sqlitestore.ErrNotMounted, why: "only the first start of an app gets it, before there is an API"},
 	{name: "ErrMissing", err: sqlitestore.ErrMissing, code: httpwire.CodeStoreUnavailable},
 	{name: "ErrLogAlone", err: sqlitestore.ErrLogAlone, code: httpwire.CodeStoreUnavailable},
 	{name: "ErrCopied", err: sqlitestore.ErrCopied, code: httpwire.CodeStoreUnavailable},

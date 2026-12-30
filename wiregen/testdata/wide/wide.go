@@ -1,6 +1,6 @@
 // Package wide holds a table whose bodies carry wide integers and types
-// that cross one way or both, and Unbounded, whose integers no JavaScript
-// number holds exactly.
+// that cross one way or both, and Unbounded, whose integers' kinds no
+// JavaScript number holds exactly.
 package wide
 
 import (
@@ -72,7 +72,7 @@ type Day int64
 func (Day) Range() (lo, hi int64) { return -1 << 60, 1 << 60 }
 
 // CounterID is a full-width counter id as decimal text: a path or query
-// integer past 2^53 - 1 is a string type.
+// value past 2^53 - 1 is a string type.
 type CounterID string
 
 // Bytes bounds a CounterID to the 20 digits a uint64 takes.
@@ -88,7 +88,7 @@ type CounterSince struct {
 	After CounterID `json:"after"`
 }
 
-// WideKey names a counter by a uint64 path value, which Derive refuses.
+// WideKey names a counter by a uint64 path value, which ends at 2^53 - 1.
 type WideKey struct {
 	ID uint64 `json:"id,string"`
 }
@@ -99,8 +99,8 @@ type Wide int64
 // Range bounds a Wide.
 func (Wide) Range() (lo, hi int64) { return 0, 1<<63 - 1 }
 
-// Unbounded holds an integer of each shape whose range passes ±(2^53 - 1)
-// on a 64-bit target.
+// Unbounded holds an integer of each shape whose kind passes ±(2^53 - 1) on
+// a 64-bit target, and a Wide, whose Range does.
 type Unbounded struct {
 	Ptr    *int64            `json:"ptr"`
 	Values map[string]uint64 `json:"values"`

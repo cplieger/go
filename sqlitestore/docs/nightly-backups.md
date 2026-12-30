@@ -9,10 +9,11 @@ backups, err := backup.New(backup.Config{
     Store: config, // the one you open the store with
     Open:  func() *sqlitestore.Set { return app.store() },
     App:   "notes",
-    Dir:   "/data/backups",
     Keep:  map[string]backup.Keep{"archive": {Nightly: 2, ByHand: 2, ByKey: backup.None}},
 })
 ```
+
+The backups go into the folder `backups` beside the one of the store, until a person chooses another. If yours lies elsewhere, name it in `Dir`.
 
 A file keeps 7 nightly backups, 7 by hand and 3 by an API key. `Keep` names what is different, and `backup.None` makes none of a kind.
 
@@ -20,7 +21,7 @@ How many stay is a setting for your users too. Call `SetKeep` at your start and 
 
 When your app needs something in the store that another program keeps in a file, `Before` puts it there before each run that has a backup to make. An error in it makes the run a failed one. It must not call `Run`.
 
-Then start it beside your app. It ends with the context:
+Then start it beside your app. It ends with the context. If a share no longer answers, that takes a few seconds:
 
 ```go
 go backups.Nights(ctx, func() int { return 2 }) // the hour, from your settings
@@ -48,6 +49,8 @@ A night that was missed is due at once after the next start. After a failure the
 
 A file with the name of a backup that cannot be read is in the list as `store_damaged`. No run removes it. Damage further in shows only at a restore, which then changes nothing.
 
+`OthersCanChange` and `OthersCanRead` say what the rights of the file and its folders let other people do. Show it in one line, and leave the rest to the person: how they keep their backups is theirs to decide, and no restore is refused because of it. A backup in which somebody has added a table or a trigger is refused, as `foreign`.
+
 `Fits` is empty when this version can take a backup back. `OtherKey` says that your app seals with another key now, so a person has to give every sealed secret again. A backup that names no key does not say it, such as one by the command.
 
 A store that is open cannot be replaced. So your app writes down what a person wants, starts again, and carries it out before it opens the store:
@@ -67,6 +70,7 @@ store, err := sqlitestore.Open(ctx, config) // whatever CarryOut has returned
 - A wish counts for one hour. A server that was off for days does not replace its data by surprise.
 - When the store is still open, `CarryOut` returns `sqlitestore.ErrLocked`, and the wish waits for the next start.
 - When the context ends in the middle, as at a stop, `CarryOut` puts everything back, and the next start tries once more.
+- A share that no longer answers holds up no start: after a minute without an answer, or 2 minutes for 1 MB of a backup, everything is put back and `Refused` is `folder_gone`.
 - Otherwise a wish that was begun is never tried again by itself. After a power cut in the middle `Last` looks into the store: either it was done, or `Refused` is `cut_short`, and a person can ask again.
 - `Choice.Back` names a state from before an update or a restore, from `sqlitestore.Earlier`, or is `backup.Newest`.
 - `Change.File` names the file a refusal is about: losing today's notes and losing today's people are two questions.
@@ -80,7 +84,6 @@ Backups of one run have the same `Run` and belong together. Show them as one lin
 
 | Error | Code | What it means | What your app does |
 | --- | --- | --- | --- |
-| `backup.ErrOthersCanChange` | `others_can_change` | the rights of the file, its folder or one above it let somebody else change it | asks a person, and sets `Trusted` |
 | `sqlitestore.ErrToday` | `today_unreadable` | what only today's file has would be lost, such as keys, and with `Back` what was removed since is there again | asks a person, and names the file in `WithoutToday` |
 | `sqlitestore.ErrNewer` | `newer` | a newer version of your app made it | says which version |
 | `sqlitestore.ErrOlder` | `older` | it is the state before an update, and only the version from before goes back to it | does not offer it: `Past.Fits` says so |
@@ -88,6 +91,7 @@ Backups of one run have the same `Run` and belong together. Show them as one lin
 | `sqlitestore.ErrForeign` | `foreign` | somebody has changed the backup: it has tables or triggers your app does not make | says so, and names another one |
 | `sqlitestore.ErrNoRoom` | `no_room` | the disk is too full | says so |
 | `backup.ErrNotOurs`, `sqlitestore.ErrNothingBefore` | `unknown` | it is no longer there | shows the list again |
+| `backup.ErrFolderGone`, `sqlitestore.ErrSilent` | `folder_gone` | the folder of the backups is not there, or a share no longer answers | says so, and that nothing has changed |
 | any other | `failed` | the log has it | says so |
 
 Look for `ErrToday` first. It can hold one of the last two, and then that is about the file of today.

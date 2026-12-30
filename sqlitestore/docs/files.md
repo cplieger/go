@@ -19,6 +19,8 @@ SQLite puts its temporary files here too, for a large sort or a large change. So
 
 The folder can be a link, for data on another disk. When somebody else than your app or root can change that link, sqlitestore warns with `sqlitestore.folder.link_not_safe`: your app could open another store then.
 
+In a container, a new store needs a data folder that somebody has mounted. When that was forgotten, `Create` returns `ErrNotMounted`, also when your image brings an empty `/data` along or declares a volume that has no name then. Without this check your app would work until its next update, and then all data would be gone. End the start with it, and log `storecmd.Explain`. A store that is there already opens wherever it lies. Whoever only wants to try your app mounts a tmpfs: `docker run --tmpfs /data`.
+
 Give the folder nothing else to hold. Whoever backs up the machine leaves it out and saves your app's own backups.
 
 While your app runs, the file says so in its header, with the number the file has on the disk, and the log is never empty. After an orderly close the header says that the file is whole. That is how sqlitestore tells a lost log and a copied file from a good one.
@@ -35,6 +37,7 @@ A backup that a person copies over a file counts as it is. A log of the old file
 | --- | --- | --- |
 | `ErrConfig` | your program names a file, a part or a secret in a way that cannot work | is a mistake of the developer |
 | `ErrLocked` | another program has the folder open | stops, and says so |
+| `ErrNotMounted` | the data folder is a part of the container | stops, and says so with `storecmd.Explain` |
 | `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
 | `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
 | `ErrLogAlone`, with `ErrMissing` | the file is not there, and its log is | asks for the file, which belongs back beside the log. Nothing removes the log unless a person restores with `WithoutToday` |

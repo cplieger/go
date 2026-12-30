@@ -27,6 +27,7 @@ const released = `{
         "operationId": "jobs.get", "summary": "Words", "description": "Words.", "tags": ["jobs"],
         "x-adapter": "jobhttp", "x-access": {"class": "scoped", "scope": "read"}, "security": [{"session": ["read"]}, {"key": ["read"]}],
         "x-changes": ["jobs"],
+        "x-searches": ["name", "id"],
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "maxLength": 8, "x-max-bytes": 8}},
           {"name": "state", "in": "query", "required": false, "schema": {"type": "string", "enum": ["done", "failed"]}}
@@ -243,6 +244,8 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		}, ""}, none, false},
 		"a smaller body":                {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 1024 }, inPost + "the limit x-max-body-bytes of the request's body is now 1024, before 65536"}, first, false},
 		"a larger body":                 {change{func(t *testing.T, d object) { post(t, d)["x-max-body-bytes"] = 99999 }, inPost + "the limit x-max-body-bytes of the request's body is now 99999, before 65536"}, second, false},
+		"a search looks into less":      {change{func(t *testing.T, d object) { get(t, d)["x-searches"] = []any{"name"} }, inGet + `its search no longer looks into "id"`}, first, false},
+		"a search looks into more":      {change{func(t *testing.T, d object) { get(t, d)["x-searches"] = []any{"name"} }, inGet + `its search looks into "id" too`}, second, true},
 		"a read names a list no longer": {change{func(t *testing.T, d object) { delete(get(t, d), "x-changes") }, inGet + `it no longer names the list "jobs", so an open page misses its changes`}, first, false},
 
 		"a search term is gone":      {change{func(t *testing.T, d object) { get(t, d)["parameters"] = []any{at(t, get(t, d), "parameters", 0)} }, inGet + "the query state is gone"}, first, false},
