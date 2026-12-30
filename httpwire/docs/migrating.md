@@ -2,6 +2,14 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A whole number needs no Range of its own
+
+You have to do nothing. An `int`, `int64`, `uint`, `uint64` or `uintptr` with no `Range` now has the limits of a JavaScript number: -(2^53 - 1) to 2^53 - 1, or 0 to 2^53 - 1 for an unsigned one.
+
+- You can delete a type that exists only to declare exactly these limits, and use the plain Go type. A `Range` you keep counts as before.
+- Every integer type also works as a path, query or header value with no `Range`. A smaller one, such as an `int32`, has the limits of its kind there.
+- A request with a number past the limit is refused with `range` and the limits. An answer with one breaks its type, as it does past a `Range`. Send a number that can be larger with `,string`, which keeps the whole range of its kind, as a map key does.
+
 ## A list is searched, sorted and counted in one form
 
 `Search`, `Orders`, `OrderOf`, `AskCounts`, `Counted` and `Endpoint.Searches` are new ([A list that is searched, sorted and counted](binder.md#a-list-that-is-searched-sorted-and-counted)). `Derive` holds two names to them, so a table that has these changes:

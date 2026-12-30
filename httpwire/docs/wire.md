@@ -35,7 +35,7 @@ wiregen writes the OpenAPI 3.1 document from the table and its Go types. The ser
 - `$ref`, `anyOf`, `oneOf`, `discriminator`
 - the annotations `description`, `format`, `contentEncoding` and `default`
 
-Each comes from a Go method or kind: `minimum` and `maximum` from `Range` or the integer kind, `x-min-bytes`, `x-max-bytes` and `maxLength` from `Bytes`, `minItems` and `maxItems` from `Count`, `enum` from `Values`, and `oneOf` with its `discriminator` from `Cases`. A `pattern` is one of the six `Pattern*` constants, which both halves match with one verdict.
+Each comes from a Go method or kind: `minimum` and `maximum` from `Range` or the integer kind, which ends at ±(2^53 - 1), `x-min-bytes`, `x-max-bytes` and `maxLength` from `Bytes`, `minItems` and `maxItems` from `Count`, `enum` from `Values`, and `oneOf` with its `discriminator` from `Cases`. A `pattern` is one of the six `Pattern*` constants, which both halves match with one verdict.
 
 A success declared with no body, a 204 or a JSON operation's 202 for work not done when it answers (RFC 9110 section 15.3.3), has no `content` in the document and is sent with no `Content-Type`.
 

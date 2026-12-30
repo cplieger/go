@@ -331,7 +331,8 @@ func docInt(s map[string]any, k string) (int64, bool) {
 	return i, true
 }
 
-// intBounds is integer type t's Range, else the bounds of its kind.
+// intBounds is integer type t's Range, else the bounds of its kind within
+// ±(2^53 - 1).
 func intBounds(t reflect.Type) (lo, hi int64, ok bool) {
 	if m := reflect.Zero(t).MethodByName("Range"); m.IsValid() {
 		out := m.Call(nil)
@@ -339,9 +340,9 @@ func intBounds(t reflect.Type) (lo, hi int64, ok bool) {
 	}
 	switch t.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return -1 << (t.Bits() - 1), 1<<(t.Bits()-1) - 1, true
+		return max(int64(-1)<<(t.Bits()-1), -(1<<53 - 1)), min(int64(1)<<(t.Bits()-1)-1, 1<<53-1), true
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return 0, math.MaxInt64, true
+		return 0, 1<<min(t.Bits(), 53) - 1, true
 	default:
 		return 0, 0, false
 	}

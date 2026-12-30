@@ -228,24 +228,16 @@ func ownsMethod(t reflect.Type, name string) bool {
 func isTextType(t reflect.Type) bool { return reflect.PointerTo(t).Implements(textUnmarshalerType) }
 
 // inBinderSet reports whether a path or query value of type t parses from
-// text: a TextUnmarshaler, a string type with Bytes, a signed integer type
-// with Range or a bool.
+// text: a TextUnmarshaler, a string type with Bytes, an integer type, which
+// rangeOf bounds, or a bool.
 func inBinderSet(t reflect.Type) bool {
 	if isTextType(t) {
 		return true
 	}
-	switch t.Kind() {
-	case reflect.String:
-		_, ok := methodOf[byteBound](t)
-		return ok
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		_, ok := methodOf[ranged](t)
-		return ok
-	case reflect.Bool:
-		return true
-	default:
-		return false
+	if t.Kind() == reflect.String {
+		return hasMethod[byteBound](t)
 	}
+	return t.Kind() == reflect.Bool || isIntegerKind(t) || isUnsignedKind(t)
 }
 
 // unsafeRangeProblem says why integer type t cannot be a URL or header
@@ -327,13 +319,13 @@ func fieldTypeProblem(tf *textField, t reflect.Type) string {
 			return unsafeRangeProblem(fmt.Sprintf("field %q", tf.name), tf.typ)
 		}
 		return fmt.Sprintf("field %q is %s, outside the types a path or query value parses into: "+
-			"a TextUnmarshaler, a string type with Bytes, an integer type with Range or a bool, "+
+			"a TextUnmarshaler, a string type with Bytes, an integer type or a bool, "+
 			"or in a query a slice of one of them with Count", tf.name, t)
 	}
 	switch elem := tf.typ.Elem(); {
 	case tf.pointer:
 		return fmt.Sprintf("field %q is a query list behind a pointer; omitempty makes it optional", tf.name)
-	case !inBinderSet(elem) || elem == cursorType:
+	case !inBinderSet(elem) || elem == cursorType || isBytes(tf.typ, jsonshape.SideRead):
 		return fmt.Sprintf("field %q is a list of %s, outside the types a query value parses into", tf.name, elem)
 	}
 	return unsafeRangeProblem(fmt.Sprintf("field %q", tf.name), tf.typ.Elem())
