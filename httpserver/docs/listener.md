@@ -201,7 +201,8 @@ The set watches the host's routes and interfaces and reads the relay addresses a
 Before a page saves trusted proxies, ask `Check(r, entries)` with the request that saves them. It judges the entries as `Replace` would and changes nothing:
 
 - **`refused.Positions`** are the malformed entries. Refuse the save.
-- **`refused.Relays`** are the default gateways and the host's own addresses. Refuse the save there too: through such an entry, whoever reaches a published port may name any client.
+- **`refused.Relays`** are the default gateways and the host's own addresses. Only a proxy that runs on the host itself needs such an entry, and through it, whoever reaches a published port may name any client. Say so and ask the person before you save it.
+- **`refused.RoutesUnreadable`** means that the host's addresses cannot be read now, so nobody can tell whether an entry is one of them. Refuse the save, and say that it can be tried again.
 - **`admits`** is false when the request that saves would be refused with the new entries, such as when the proxy it came through is taken away. Refuse the save, or the person shuts themselves out.
 
 ## Conditions

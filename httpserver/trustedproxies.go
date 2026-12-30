@@ -53,13 +53,14 @@ type TrustedProxies struct {
 }
 
 // ProxyRefusals is what a TrustedProxies refuses, for the app's conditions. An
-// entry in Relays is trusted all the same: through it, whoever reaches a
-// published port may name any client, so a settings page refuses to save it.
+// entry in Relays is trusted all the same, since a proxy on the host needs one.
+// Through it whoever reaches a published port may name any client, so a settings
+// page asks before it saves one.
 type ProxyRefusals struct {
 	RefusedSince     time.Time // when the current refusal began; zero when Positions is empty
 	UnreadableSince  time.Time // when RoutesUnreadable began; zero when it is false
 	Positions        []int     // the refused entries' zero-based positions, ascending
-	Relays           []int     // the positions of trusted entries that are a relay address of the host, ascending
+	Relays           []int     // the positions of trusted entries that are a relay address of the host, ascending; unknown while RoutesUnreadable
 	RoutesUnreadable bool      // the relay addresses unreadable, or the route watch lost
 }
 
@@ -185,6 +186,9 @@ func (t *TrustedProxies) Check(r *http.Request, entries []string) (refused Proxy
 		return s.refusals, true
 	}
 	_, _, now := t.live.Load().transport(r)
+	if v, ok := r.Context().Value(gateKey{}).(*gateRequest); ok {
+		now = v.https // what let r in, whatever the routes have done since
+	}
 	_, forwarded, https := s.transport(r)
 	return s.refusals, https || !forwarded && !now
 }

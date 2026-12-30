@@ -190,7 +190,7 @@ The default shell answered with 404 evaluates none of them (RFC 9110 section 13.
 
 ## Unbuilt
 
-With no `bundle.json`, `SPA` logs one Warn at start naming `go generate ./...`, every page path answers `ui_unbuilt` (503), and every other path answers `not_found`. If `Pages` is empty too, every path outside the API answers `ui_unbuilt`, since the table may be in the missing bundle. Each answer has `Cache-Control: no-store`, so the browser asks again once the bundle is built. So `go test` and a backend-only build run without the bundler's toolchain.
+With no `bundle.json`, `SPA` logs one Warn at start naming `go generate ./...`, every page path answers `ui_unbuilt` (503), and every other path answers `not_found`. If `Pages` is empty too, a `GET` for any path outside the API answers `ui_unbuilt`, since the table may be in the missing bundle. Each answer has `Cache-Control: no-store`, so the browser asks again once the bundle is built. So `go test` and a backend-only build run without the bundler's toolchain.
 
 ## A build with no web UI
 

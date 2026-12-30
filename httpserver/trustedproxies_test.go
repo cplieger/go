@@ -847,6 +847,23 @@ func TestTrustedProxiesCheckSaysWhetherASaveLocksOut(t *testing.T) {
 	}
 }
 
+// The gate let r in as HTTPS before the routes became unreadable. With the proxy's network taken away it would be refused,
+// so the save still locks out.
+func TestTrustedProxiesCheckTakesTheGatesDecision(t *testing.T) {
+	routes := &fakeRoutes{}
+	routes.set(nil, "172.18.0.1")
+	tp, _ := newTrustedProxies(t.Context(), []string{"172.18.0.0/16"}, trustOptions{src: routes.read})
+	r := httptest.NewRequest(http.MethodPut, "/", http.NoBody)
+	r.RemoteAddr = "172.18.0.9:4000"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r = r.WithContext(context.WithValue(r.Context(), gateKey{}, &gateRequest{https: true}))
+	routes.set(errors.New("no route file"))
+	tp.recheck()
+	if refused, admits := tp.Check(r, nil); admits || !refused.RoutesUnreadable {
+		t.Errorf("Check = %+v, %v; want unreadable routes and false", refused, admits)
+	}
+}
+
 // Check answers for the routes as they are now and leaves the set, its refusals
 // and its log as they were.
 func TestTrustedProxiesCheckChangesNothing(t *testing.T) {
