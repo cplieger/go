@@ -26,17 +26,21 @@ import (
 type Config struct {
 	// Logger gets the lines; nil means slog.Default at the time of each.
 	Logger *slog.Logger
-	// Beside is what programs need that the app starts in the same container, in bytes. Leave
-	// it at 0 when nobody can say.
+	// Share is the part of the container's memory that is for this program's Go, such as 0.25
+	// for an app that starts large programs beside itself. 0 is all of it, less a tenth or
+	// 32 MiB for what is not Go's, whichever is more.
+	Share float64
+	// Beside is what else in this container needs its own memory, in bytes and as measured, such
+	// as a small program that the app starts, or SQLite, whose memory Go does not see. 0 when
+	// nobody can say.
 	Beside int64
 }
 
 // variable is Go's own setting, which stands above the container's limit.
 const variable = "GOMEMLIMIT"
 
-// Set gives Go the memory of the app's container as its soft limit, less a tenth or 32 MiB for
-// what is not Go's, whichever is more, and less c.Beside. Go keeps a quarter at least. Set
-// returns the limit in bytes. It returns 0 and changes nothing when the container has no
+// Set gives Go its part of the memory of the app's container as a soft limit, c.Share of it less
+// c.Beside, and a quarter of its share at least. It returns the limit in bytes. It returns 0 and changes nothing when the container has no
 // limit, or when GOMEMLIMIT is set. Call it once, first thing in main.
 //
 // A soft limit never stops the app. When what it has in use comes close to the limit, Go
@@ -46,7 +50,7 @@ func Set(c Config) int64 {
 	if os.Getenv(variable) != "" {
 		return 0
 	}
-	limit := goal(ofContainer(os.DirFS("/")), c.Beside)
+	limit := goal(Container(), c.Share, c.Beside)
 	if limit == 0 {
 		return 0
 	}
@@ -60,9 +64,16 @@ func Set(c Config) int64 {
 const notGos = 32 << 20
 
 // goal is Go's part of a container's memory, 0 for a container without a limit.
-func goal(memory, beside int64) int64 {
-	return max(memory-max(memory/10, notGos)-max(beside, 0), memory/4)
+func goal(memory int64, share float64, beside int64) int64 {
+	part := max(memory-max(memory/10, notGos), 0)
+	if share > 0 && share < 1 {
+		part = int64(float64(memory) * share)
+	}
+	return max(part-max(beside, 0), part/4)
 }
+
+// Container is the memory limit of the app's container in bytes, 0 for none.
+func Container() int64 { return ofContainer(os.DirFS("/")) }
 
 // noLimit is where version 1 of the control groups begins to mean none: the largest number
 // of whole pages.

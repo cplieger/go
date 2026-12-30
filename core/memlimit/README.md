@@ -32,7 +32,8 @@ func main() {
 Go gets the container's memory, less a tenth of it for what is not Go's, such as the program itself and what SQLite maps, and at least 32 MiB. So it is 224 MiB of 256, and 900 of 1000.
 
 - A container without a limit changes nothing, and neither does a program whose `GOMEMLIMIT` is set.
-- An app that starts other programs in its container says in `Beside` how many bytes they need, as measured. Leave it at 0 when nobody can say. Go keeps a quarter of the container in any case.
+- **An app that starts large programs beside itself** says in `Share` which part of the container is for its own Go, such as `0.25`.
+- **`Beside`** takes off what else needs memory of its own, in bytes and as measured: a small program that the app starts, or SQLite, whose memory Go does not see. Leave it at 0 when nobody can say. Go keeps a quarter of its share in any case.
 - A program that starts itself again as a helper calls `Set` in the first one alone, and gives the helper a limit of its own with [`debug.SetMemoryLimit`](https://pkg.go.dev/runtime/debug#SetMemoryLimit).
 - The limit is soft. An app that needs more gets it from Go and becomes slow, since Go cleans up all the time.
 
@@ -47,7 +48,8 @@ It is written when more than four fifths of the limit are in use after a cleanup
 ## API
 
 - `Set` sets the limit and returns it in bytes, 0 when it changed nothing.
-- `Config` has the `Logger` and `Beside`.
+- `Config` has `Share`, `Beside` and the `Logger`.
+- `Container` is the limit of the container in bytes, 0 for none.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/core/memlimit).
 
