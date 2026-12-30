@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -91,21 +92,9 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	} else if !here {
 		return nil, ErrMissing
 	}
-	dir, err := filepath.EvalSymlinks(c.Dir) // a person may have put it on another disk
-	if err != nil {
-		return nil, plain(err)
-	}
-	c.Dir = dir
-	fuse, err := kind(c.Dir)
+	fuse, err := c.judgeDir()
 	if err != nil {
 		return nil, err
-	}
-	reach, err := filesafe.CheckDataDir(c.Dir)
-	if err != nil {
-		return nil, plain(err)
-	}
-	if reach != nil {
-		c.log().Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
 	}
 	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
@@ -123,6 +112,46 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	}
 	s.clean()
 	return s, nil
+}
+
+// judgeDir finds where the folder really is, and says in the log who else can read it or
+// can change a link to it. fuse is as [kind] says.
+func (c *Config) judgeDir() (fuse bool, err error) {
+	dir, err := filepath.EvalSymlinks(c.Dir) // a person may have put it on another disk
+	if err != nil {
+		return false, plain(err)
+	}
+	if e := linksOf(c.Dir); e != nil {
+		c.log().Warn("sqlitestore.folder.link_not_safe", "error", e)
+	}
+	c.Dir = dir
+	if fuse, err = kind(dir); err != nil {
+		return false, err
+	}
+	reach, err := filesafe.CheckDataDir(dir)
+	if err != nil {
+		return false, plain(err)
+	}
+	if reach != nil {
+		c.log().Warn("sqlitestore.folder.reach_wide", "reach", reach.String())
+	}
+	return fuse, nil
+}
+
+// linksOf says why somebody else could change a link on the way to a folder. What the link
+// leads to is another question: others may well write beside the data on a large disk.
+func linksOf(dir string) error {
+	var nobody filesafe.Trust
+	for p := filepath.Clean(dir); p != filepath.Dir(p); p = filepath.Dir(p) {
+		st, err := os.Lstat(p)
+		if err == nil && st.Mode()&fs.ModeSymlink != 0 {
+			err = nobody.CheckCustody(filepath.Dir(p), false)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // release gives the lock back. The kernel has it back in any case when the file

@@ -597,14 +597,19 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 	return err
 }
 
-// lookAgain forgets those that could not be removed and are gone now.
+// lookAgain forgets those that could not be removed and are gone now. A share can hang
+// here, and [Backups.State] must not wait for it.
 func (b *Backups) lookAgain(dir string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	maps.DeleteFunc(b.stay, func(name string, _ bool) bool {
-		_, err := os.Lstat(filepath.Join(dir, name))
-		return errors.Is(err, fs.ErrNotExist)
-	})
+	names := slices.Collect(maps.Keys(b.stay))
+	b.mu.Unlock()
+	for _, name := range names {
+		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
+			b.mu.Lock()
+			delete(b.stay, name)
+			b.mu.Unlock()
+		}
+	}
 }
 
 // inOrder puts those from the future last: the clock was wrong when they were made,
