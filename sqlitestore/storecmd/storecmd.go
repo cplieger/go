@@ -6,6 +6,7 @@
 package storecmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ const (
 // backups with, and has the store in it. Answers go to out, whatever went wrong to
 // errs.
 func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Writer) int {
-	r := &run{c: c, out: out}
+	r := &run{c: c, out: out, app: cmp.Or(c.Program, c.App)}
 	r.c.Open = func() *sqlitestore.Set { return r.set }
 	if len(args) == 0 || args[0] == "help" {
 		r.help()
@@ -40,7 +41,7 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 	}
 	i := slices.IndexFunc(verbs, func(v verb) bool { return v.name == args[0] })
 	if i < 0 {
-		fmt.Fprintf(errs, "store: there is no command %q. %s store help lists them.\n", args[0], c.App)
+		fmt.Fprintf(errs, "store: there is no command %q. %s store help lists them.\n", args[0], r.app)
 		return Usage
 	}
 	v := verbs[i]
@@ -50,7 +51,7 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 		return Usage
 	}
 	if len(r.names) < v.least || len(r.names) > v.most {
-		fmt.Fprintf(errs, "store: write it as: %s store %s\n", c.App, v.usage())
+		fmt.Fprintf(errs, "store: write it as: %s store %s\n", r.app, v.usage())
 		return Usage
 	}
 	if err := v.do(r, ctx); err != nil {
@@ -65,6 +66,7 @@ func Run(ctx context.Context, c backup.Config, args []string, out, errs io.Write
 
 type run struct {
 	c     backup.Config
+	app   string // what a person types before "store"
 	set   *sqlitestore.Set
 	out   io.Writer
 	verb  string
@@ -144,9 +146,9 @@ var verbs = []verb{
 func (r *run) say(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", args...) }
 
 func (r *run) help() {
-	r.say("Stop %s before you use these commands.\n", r.c.App)
+	r.say("Stop %s before you use these commands.\n", r.app)
 	for _, v := range verbs {
-		r.say("%s store %s\n    %s", r.c.App, v.usage(), v.says)
+		r.say("%s store %s\n    %s", r.app, v.usage(), v.says)
 	}
 	names := make([]string, len(r.c.Store.Files))
 	for i, f := range r.c.Store.Files {
@@ -168,7 +170,7 @@ func (r *run) check(ctx context.Context) error {
 		case x.Err != nil:
 			r.say("%s: %s", x.File, r.words(x.Err))
 		case len(x.Problems) > 0:
-			r.say("%s: damaged. Take a backup back: %s store backups lists them.", x.File, r.c.App)
+			r.say("%s: damaged. Take a backup back: %s store backups lists them.", x.File, r.app)
 			for _, p := range x.Problems {
 				r.say("    %s", p)
 			}
@@ -272,7 +274,7 @@ func (r *run) restore(ctx context.Context) error {
 	if err := b.Restore(ctx, backup.Choice{Names: r.names, WithoutToday: r.today}); err != nil {
 		return err
 	}
-	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %s", r.c.App, r.setAside(ctx))
+	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %s", r.app, r.setAside(ctx))
 	return nil
 }
 
@@ -282,7 +284,7 @@ func (r *run) setAside(ctx context.Context) string {
 	if err != nil || len(past) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("What was there before stays until %s, and %s store back returns to it.", past[0].Until.Format(time.DateOnly), r.c.App)
+	return fmt.Sprintf("What was there before stays until %s, and %s store back returns to it.", past[0].Until.Format(time.DateOnly), r.app)
 }
 
 func (r *run) back(ctx context.Context) error {
@@ -333,7 +335,7 @@ type sentence struct {
 
 // words says what a person can do about an error of this command.
 func (r *run) words(err error) string {
-	app := r.c.App
+	app := r.app
 	today, file := errors.Is(err, sqlitestore.ErrToday), sqlitestore.FileOf(err)
 	switch {
 	case today && errors.Is(err, sqlitestore.ErrLogAlone):
