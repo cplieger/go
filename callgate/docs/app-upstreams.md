@@ -121,7 +121,7 @@ series, err := httpclient.Do(ctx, func(ctx context.Context) (list []Series, err 
 ```
 
 - The gate admits each try anew, and its slot is free between them. `Do` tries again only after a passing fault, so a refusal of the gate, a refused credential or a context that ended is the end.
-- Each failed try counts towards the cooldown of background calls, five within ten minutes. So a service that is down is left alone after two reads.
+- Each failed try counts towards the cooldown of background calls, five within ten minutes with no success between them. So a service that is down is left alone after two reads.
 - A write MUST NOT go through it. It is sent once, by `Act` (rule 8).
 
 Two layers that both retry multiply the load on an upstream that is already refusing. The AWS Builders' Library computes 243 times the load for five layers and says "retry at a single point in the stack". Google's SRE book says requests "should only be retried at the layer immediately above the layer that is rejecting them". The vendor client's exception is a design choice: where the app cannot turn that client's retry loop off, the rule bounds it instead of banning the client. Its retries add load during an outage, bounded by its attempt count and the call's deadline, and the gate learns the failure once, at the call's end, instead of once per attempt.

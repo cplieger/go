@@ -17,7 +17,8 @@ const (
 	// https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 	curveFirst = time.Minute
 	curveMax   = 15 * time.Minute
-	// coolThreshold Transient failures inside coolWindow start a cooldown.
+	// coolThreshold Transient failures inside coolWindow, with no success between
+	// them, start a cooldown.
 	coolThreshold = 5
 	coolWindow    = 10 * time.Minute
 )
@@ -69,14 +70,15 @@ func (c *cooling) reason(service string) string {
 }
 
 // succeeded is a success under key: the upstream answered, so the
-// credential's count, the cooldown and both curves start over, and the gate
+// credential's count, the failures counted towards a cooldown, the cooldown and
+// both curves start over, and the gate
 // owes no trial read unless a curve hold another call started still runs;
 // g.mu is held.
 func (g *Gate) succeeded(key [32]byte) {
 	if c := g.lookup(key); c != nil {
 		c.failures = 0
 	}
-	g.cool.until, g.cool.step = time.Time{}, 0
+	g.cool.until, g.cool.step, g.cool.window = time.Time{}, 0, g.cool.window[:0]
 	g.holdStep = 0
 	now := time.Now()
 	if !g.trial.after.After(now) {
