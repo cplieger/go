@@ -1,9 +1,9 @@
 POST https://hooks.example.com/hook/PATHSECRET
 Content-Type: application/json
 
-{"text":"**Backup \"my\\_big\\_job\" is late**\nLine one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\nSilent for: 2h\nSeen by: node\\_1 @​here\nhttps://app.example.com/m/7?a=1&b=2"}
+{"text":"**Backup \"my\\_big\\_job\" is late**\nLine one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\n\\# \\*b\\* \\~\\~s\\~\\~ \\|\\|p\\|\\| \\`c\\`\nSilent for: 2h\nSeen by: node\\_1 @​here\nhttps://app.example.com/m/7?a=1&b=2"}
 ---
 POST https://hooks.example.com/hook/PATHSECRET
 Content-Type: application/json
 
-{"text":"**Backup \"my\\_big\\_job\" is late**\nLine one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more"}
+{"text":"**Backup \"my\\_big\\_job\" is late**\nLine one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\n\\# \\*b\\* \\~\\~s\\~\\~ \\|\\|p\\|\\| \\`c\\`"}

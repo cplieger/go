@@ -57,7 +57,7 @@ result := webhook.NewSender(webhook.Config{}).Send(ctx, &discord, values, webhoo
 
 - Templates: `Load`, `Templates` with `All` and `Get`, `Template` with its `Fields` method, and `Problem` for a file that is left out.
 - A person's input: `Values`, `Template.Check`, `Template.Shown`, `Template.Preview` and `Template.Opened`, the same template with every part of the request as a field.
-- Sending: `NewSender`, `Sender.Send`, `Message`, `Result`, and `Reach` with `CheckServer`, which say how far a webhook may go.
+- Sending: `NewSender`, `Sender.Send`, `Message`, `Result`, `SendTimeout`, `Sender.Check`, which finds an address that may not be reached and sends nothing, and `Reach` with `CheckServer`, which say how far a webhook may go.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/webhook).
 

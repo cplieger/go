@@ -7,10 +7,12 @@ import (
 	"crypto/x509"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,8 +23,8 @@ import (
 	"github.com/cplieger/go/ssrf/v2"
 )
 
-// tryTime bounds one send, from the look-up of the name to the answer.
-const tryTime = 10 * time.Second
+// SendTimeout bounds one send, from the look-up of the name to the answer.
+const SendTimeout = 10 * time.Second
 
 const maxAnswerHeaders = 64 << 10
 
@@ -31,7 +33,8 @@ type Config struct {
 	// Proxy names the proxy for a request, or nil for none. It sees the scheme
 	// and the host of an address and no more. A proxy never decides which address
 	// is reached, the target is checked first, but for a name under [Reach.Home]:
-	// the proxy gets the name as it is.
+	// the proxy gets the name as it is. It has to return when the context of its
+	// request ends, or a send takes longer than [SendTimeout].
 	Proxy func(*http.Request) (*url.URL, error)
 	// RootCAs judge a server's certificate, and that of an https proxy which gets
 	// a name as it is; nil means the system's.
@@ -44,14 +47,41 @@ type Config struct {
 // nothing open between two sends.
 type Sender struct {
 	cfg Config
-	// tryTime is the constant, but for a test.
+	// tryTime is [SendTimeout], but for a test.
 	tryTime time.Duration
+	// names looks a name up for Check, and is nil but for a test.
+	names ssrf.Resolver
 }
 
 // NewSender returns a sender.
 func NewSender(c Config) *Sender {
 	c.UserAgent = cmp.Or(c.UserAgent, "webhook")
-	return &Sender{cfg: c, tryTime: tryTime}
+	return &Sender{cfg: c, tryTime: SendTimeout}
+}
+
+// Check judges v as [Template.Check] does, then looks up where the address leads,
+// so that an app finds early what [Sender.Send] would refuse for every message.
+// Nothing reaches the server. A name that cannot be looked up now is no fault, nor
+// is one that is left to [Config.Proxy], even to a proxy that fails. It takes up to
+// [SendTimeout], and its answer holds for the moment of the call: a name may lead
+// elsewhere later, so warn with it and do not switch a service off.
+func (s *Sender) Check(ctx context.Context, t *Template, v Values, r Reach) error {
+	u, err := t.check(v, r)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.tryTime)
+	defer cancel()
+	if _, byName, failed := s.route(ctx, u, r); byName || failed {
+		return nil
+	}
+	// The dialer's time is over, so the address is judged and nothing is dialed.
+	judge := guarded(u, r, nil, ssrf.WithDialer(&net.Dialer{Deadline: time.Unix(1, 0)}), ssrf.WithResolver(s.names))
+	_, err = judge.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(int(port(u)))))
+	if notAllowed(err) {
+		return t.addressRefused(CodeNotAllowed)
+	}
+	return nil
 }
 
 // Send sends m once and says what came of it. It follows no redirect and reads
@@ -112,19 +142,9 @@ func (t *Template) build(v Values, m *Message) (*http.Request, bool) {
 }
 
 // transport reaches one server with one connection, so none is left over from
-// an older permission and net/http has nothing to send a request on twice. byName says
-// that a proxy gets the name of u as it is. Under Home the address is the operator's own,
-// so there is nobody to guard against, and in some networks the proxy alone can look a
-// name up. An address and this machine's own name are judged here all the same.
+// an older permission and net/http has nothing to send a request on twice.
 func (s *Sender) transport(ctx context.Context, u *url.URL, r Reach) (t *http.Transport, byName bool) {
-	choose := s.cfg.Proxy
-	if choose != nil && r.Home && isName(u.Hostname()) {
-		ask := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}, Host: u.Host, Header: http.Header{}}
-		proxy, err := choose(ask.WithContext(ctx))
-		choose = func(*http.Request) (*url.URL, error) { return proxy, err }
-		// The guarded way has the words for a proxy that cannot be used.
-		byName = err == nil && proxy != nil && proxyrule.CheckURL(proxy) == nil
-	}
+	choose, byName, _ := s.route(ctx, u, r)
 	if byName {
 		t = httpclient.Transport(httpclient.WithProxy(choose))
 	} else {
@@ -136,6 +156,23 @@ func (s *Sender) transport(ctx context.Context, u *url.URL, r Reach) (t *http.Tr
 	return t, byName
 }
 
+// route is the proxy function for u. byName says that its proxy gets the name of u as
+// it is, failed that it would, if the function or its proxy were any good. Under Home the address is the operator's own, so there is nobody to guard
+// against, and in some networks the proxy alone can look a name up. An address and this
+// machine's own name are judged here all the same.
+func (s *Sender) route(ctx context.Context, u *url.URL, r Reach) (choose func(*http.Request) (*url.URL, error), byName, failed bool) {
+	choose = s.cfg.Proxy
+	if choose != nil && r.Home && isName(u.Hostname()) {
+		ask := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}, Host: u.Host, Header: http.Header{}}
+		proxy, err := choose(ask.WithContext(ctx))
+		choose = func(*http.Request) (*url.URL, error) { return proxy, err }
+		// The guarded way has the words for a proxy that cannot be used.
+		byName = err == nil && proxy != nil && proxyrule.CheckURL(proxy) == nil
+		failed = !byName && (err != nil || proxy != nil)
+	}
+	return choose, byName, failed
+}
+
 // isName reports a name other than this machine's own.
 func isName(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
@@ -143,12 +180,12 @@ func isName(host string) bool {
 }
 
 // guarded judges each address that the name of u leads to when it connects.
-func guarded(u *url.URL, r Reach, proxy func(*http.Request) (*url.URL, error)) *http.Transport {
-	opts := []ssrf.TransportOption{
+func guarded(u *url.URL, r Reach, proxy func(*http.Request) (*url.URL, error), more ...ssrf.TransportOption) *http.Transport {
+	opts := append([]ssrf.TransportOption{
 		ssrf.WithAllowedPorts(port(u)),
 		ssrf.WithLogger(slog.New(slog.DiscardHandler)),
 		ssrf.WithProxy(proxy),
-	}
+	}, more...)
 	if r.atHome(u) {
 		encrypted, named := u.Scheme == secure, r.names(u)
 		opts = append(opts, ssrf.WithAddressPolicy(func(a netip.Addr) bool {
@@ -161,6 +198,12 @@ func guarded(u *url.URL, r Reach, proxy func(*http.Request) (*url.URL, error)) *
 		opts = append(opts, ssrf.WithURLPolicy(ssrf.NewURLPolicy()))
 	}
 	return ssrf.SafeTransport(opts...)
+}
+
+// notAllowed reports whether err is the guard's refusal of an address.
+func notAllowed(err error) bool {
+	guard, ok := errors.AsType[*ssrf.Error](err)
+	return ok && guard.Kind != ssrf.KindDNSFailed
 }
 
 func refused(why SendReason, host string) Result {
@@ -196,13 +239,12 @@ func answered(resp *http.Response, host string) Result {
 // to leave, byName that a proxy was to connect it.
 func failed(ctx context.Context, err error, host string, left, byName bool) Result {
 	r := Result{Outcome: Again, Unsure: left, Host: host}
-	guard, guarded := errors.AsType[*ssrf.Error](err)
 	proxy, proxied := errors.AsType[*ssrf.ProxyError](err)
 	tunnel, _ := httpclient.ProxyConnectErrorOf(err)
 	switch {
 	case ctx.Err() != nil:
 		r.Reason = ReasonCanceled
-	case guarded && guard.Kind != ssrf.KindDNSFailed:
+	case notAllowed(err):
 		r.Outcome, r.Reason, r.Unsure = Never, ReasonNotAllowed, false
 	case proxied:
 		r.Reason = ReasonProxy

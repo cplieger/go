@@ -2,10 +2,10 @@ POST https://hooks.example.com/hook/PATHSECRET/message
 Content-Type: application/json
 X-Gotify-Key: KEY/1+secret
 
-{"title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\nSilent for: 2h\nSeen by: node_1 @here\nhttps://app.example.com/m/7?a=1&b=2","priority":8}
+{"title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`\nSilent for: 2h\nSeen by: node_1 @here\nhttps://app.example.com/m/7?a=1&b=2","priority":8}
 ---
 POST https://hooks.example.com/hook/PATHSECRET/message
 Content-Type: application/json
 X-Gotify-Key: KEY/1+secret
 
-{"title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more","priority":2}
+{"title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`","priority":2}
