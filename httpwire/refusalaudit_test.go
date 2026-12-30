@@ -613,6 +613,9 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 			if rec.Code != tc.status || env.Code != tc.code || len(*calls) != 0 || rec.Header().Get("WWW-Authenticate") != "" {
 				t.Errorf("answered %d %s, challenge %q; Refused saw %+v, want %d %s and no call", rec.Code, rec.Body, rec.Header().Get("WWW-Authenticate"), *calls, tc.status, tc.code)
 			}
+			if id := rec.Header().Get("X-Request-Id"); id == "" || env.RequestID != id {
+				t.Errorf("the refusal in its place holds the request id %q, want the header's %q", env.RequestID, id)
+			}
 			if !sink.has("ERROR", tc.log) {
 				t.Errorf("logged %q, want a line holding %q", sink.all(), tc.log)
 			}
