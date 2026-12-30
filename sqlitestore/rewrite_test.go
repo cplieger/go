@@ -190,8 +190,8 @@ func TestRewrite_whileTheStoreCloses(t *testing.T) {
 	}); err != nil {
 		t.Errorf("Read() error = %v", err)
 	}
-	if r, o := <-rewritten, <-over; r != nil || o != nil {
-		t.Errorf("Rewrite() error = %v and Close() error = %v, want both to come to their end", r, o)
+	if r, o := <-rewritten, <-over; !errors.Is(r, sqlitestore.ErrClosed) || o != nil {
+		t.Errorf("Rewrite() error = %v and Close() error = %v, want %v and none", r, o, sqlitestore.ErrClosed)
 	}
 	closed(t, open(t, c))
 }

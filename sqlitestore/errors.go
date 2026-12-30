@@ -111,6 +111,16 @@ func known(err error) error {
 	return err
 }
 
+// refused says that a save has failed because of SQLite or the disk.
+func refused(err error) bool {
+	for _, is := range []error{ErrFull, ErrBusy, ErrDamaged, ErrUnknown} {
+		if errors.Is(err, is) {
+			return true
+		}
+	}
+	return slices.Contains([]int{lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN, lib.SQLITE_READONLY, lib.SQLITE_NOMEM, lib.SQLITE_PROTOCOL}, code(err))
+}
+
 // cannotRead says that the disk did not give back a part of a file.
 func cannotRead(err error) bool {
 	e, is := errors.AsType[*sqlite.Error](err)

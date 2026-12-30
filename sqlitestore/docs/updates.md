@@ -47,7 +47,7 @@ A person or a key that was removed since would be there again. `Part.WentBack` r
 
 ## What a change has replaced
 
-The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name. `Past.Fits` is nil for those this version can go back to, so your page offers no other.
+The files that a change replaces stay in the live folder, in `before-1`, `before-2` and so on. A name never changes and is never given twice while the state is there. `Earlier` lists them, the newest first, and `Back` returns to one by its name. `Past.Fits` is nil for those this version can go back to, so your page offers no other. With `ErrDamaged` a file in it was damaged already when it was replaced. `Back` still returns to it, for a person who wants to rescue that file, but your app cannot open it.
 
 - They stay for 30 days, or for `Config.KeepOld`, and go at the first start or change after that. So a person who took back the wrong backup, and then another one, still gets to where they began.
 - An update that damages something, and the one that repairs it the next day, leave you both states from before.

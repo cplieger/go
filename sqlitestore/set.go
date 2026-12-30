@@ -454,8 +454,8 @@ func (s *Set) DB(name string) (*DB, error) {
 	return nil, fmt.Errorf("sqlitestore: no file %q in this store", name)
 }
 
-// Close lets nobody in, waits until every save and read has ended, and closes
-// the files. When the context ends first it returns [ErrBusy], the folder stays
+// Close lets nobody in, ends a backup, a check and a rewrite with [ErrClosed], waits until
+// every save and read has ended, and closes the files. When the context ends first it returns [ErrBusy], the folder stays
 // locked, and Close may be called again.
 func (s *Set) Close(ctx context.Context) error {
 	s.one.Lock()
@@ -466,6 +466,9 @@ func (s *Set) Close(ctx context.Context) error {
 	s.mu.Lock()
 	s.closing = true
 	s.mu.Unlock()
+	for _, d := range s.dbs { // one can wait for a save while a backup of the next goes on
+		d.endLong()
+	}
 	var all error
 	for name, d := range s.dbs { // nobody else reads or changes it now
 		err := d.close(ctx)
