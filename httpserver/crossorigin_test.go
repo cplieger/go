@@ -355,8 +355,8 @@ func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
 	const proxy, list = "let the proxy pass Host on", "list the page's address"
 	unreadable := socket("Origin", "https://app.example:8443")
 	unreadable.Host = "KEY=made up"
-	if seen := line(t, unreadable); len(seen) == 0 || seen["host"] != "" {
-		t.Errorf("a Host that is none: the line is %v, want one without it", seen)
+	if seen := line(t, unreadable); seen["reason"] != "the Host cannot be read" || seen["host"] != "" {
+		t.Errorf("a Host that is none: the line is %v, want one that says so and does not show it", seen)
 	}
 	if seen := line(t, socket("Origin", "https://app.example:8443")); seen["host"] != "app.example" {
 		t.Errorf("host = %q, want app.example", seen["host"])

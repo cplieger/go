@@ -193,6 +193,9 @@ func socketRefusal(r *http.Request) (reason string, setting bool) {
 	if err != nil || len(sent) > 1 {
 		return "the Origin cannot be read", false
 	}
+	if wireAuthority(r.Host) == "" {
+		return "the Host cannot be read", true
+	}
 	own, err := urlform.ParseOrigin(page.Scheme() + "://" + r.Host)
 	switch {
 	case err != nil || own.Host() != page.Host():
