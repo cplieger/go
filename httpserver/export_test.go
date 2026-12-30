@@ -82,3 +82,9 @@ var PEMPair = pemPair
 
 // FromOutside reports whether a browser that asks for a name gets the certificate from outside.
 var FromOutside = outside
+
+// SetPortsGrace shortens what a stop gives the open requests.
+func SetPortsGrace(p *Ports, d time.Duration) {
+	p.https.Options = []RunOption{WithShutdownGrace(d)}
+	p.plain.Options = p.https.Options
+}

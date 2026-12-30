@@ -304,14 +304,21 @@ func (c *Certs) setFiles(ctx context.Context, f CertFiles) {
 	}
 }
 
-// judgeFiles is why f cannot be used, nil when it can or is empty.
-func (c *Certs) judgeFiles(ctx context.Context, f CertFiles) *CertFilesError {
+// judgeFiles is f's pair, or why it cannot be used. An empty f has neither.
+func (c *Certs) judgeFiles(ctx context.Context, f CertFiles) (*tls.Certificate, *CertFilesError) {
 	if f == (CertFiles{}) {
-		return nil
+		return nil, nil
 	}
 	found, _ := waitRead(ctx, c.startRead(ctx, f))
 	e, _ := errors.AsType[*CertFilesError](found.err)
-	return e
+	return found.pair, e
+}
+
+// loses reports whether browsers get the certificate from outside for name now, and would
+// not with next in its place.
+func (c *Certs) loses(name string, next *tls.Certificate) bool {
+	has := func(pair *tls.Certificate) bool { return pair != nil && pair.Leaf.VerifyHostname(name) == nil }
+	return has(c.files.Load()) && !has(next)
 }
 
 // look is the renewal loop's look at the files.

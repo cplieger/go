@@ -2,6 +2,7 @@ package httpserver_test
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"io"
@@ -243,6 +244,43 @@ func TestPorts_theStopWaitsForDrain(t *testing.T) {
 	}
 }
 
+// A handler that outlives the stop loses its connection, and Run waits for it: the app
+// closes its store after Run.
+func TestPorts_aHandlerThatOutlivesTheStop(t *testing.T) {
+	c := portsOf(t)
+	begun, cut, over := make(chan struct{}), make(chan struct{}), false
+	c.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(begun)
+		<-r.Context().Done()
+		close(cut)
+		time.Sleep(50 * time.Millisecond)
+		over = true
+	})
+	p, app, stop := openPorts(t, c)
+	httpserver.SetPortsGrace(p, 100*time.Millisecond)
+	conn, err := tls.Dial("tcp", c.Addrs.HTTPS, &tls.Config{RootCAs: app.pool, ServerName: "localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-begun
+	err = stop()
+	if !errors.Is(err, httpserver.ErrShutdownGraceExpired) {
+		t.Errorf("Run = %v, want ErrShutdownGraceExpired", err)
+	}
+	select {
+	case <-cut:
+	default:
+		t.Error("the request's context did not end")
+	}
+	if !over {
+		t.Error("Run returned under a running handler")
+	}
+}
+
 func TestPorts_theLimits(t *testing.T) {
 	c := portsOf(t)
 	p, app, _ := openPorts(t, c)
@@ -322,6 +360,18 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 	}
 	if !httpserver.FromOutside(t, p.Certs(), "app.example") {
 		t.Error("app.example does not get the certificate from outside")
+	}
+
+	by := func(name string) *http.Request {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "https://"+name+"/", http.NoBody)
+		r.TLS.ServerName = name
+		return r
+	}
+	if !p.Check(t.Context(), by("app.example"), &httpserver.PortSettings{}).LosesCertificate {
+		t.Error("a browser that remembers app.example is shut out, and Check does not say so")
+	}
+	if p.Check(t.Context(), by("app.example"), &next).LosesCertificate || p.Check(t.Context(), by("app.internal"), &httpserver.PortSettings{}).LosesCertificate {
+		t.Error("Check warns of a certificate that stays, or of a name that never had it")
 	}
 }
 

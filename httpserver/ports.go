@@ -115,6 +115,7 @@ type Ports struct {
 	inForce   atomic.Pointer[portsInForce]
 	letGo     context.CancelFunc
 	drainOnce func()
+	handlers  handlers
 	https     Served
 	plain     Served
 	applying  sync.Mutex
@@ -251,7 +252,7 @@ func (p *Ports) serveWith(c *PortsConfig) error {
 }
 
 func (p *Ports) server(c *PortsConfig, gate Middleware) *http.Server {
-	chain := append([]Middleware{}, c.Outer...)
+	chain := append([]Middleware{p.handlers.count}, c.Outer...)
 	chain = append(chain,
 		Logging(append([]LogOption{WithLogger(c.Logger)}, c.Log...)...),
 		Recoverer(append([]RecoverOption{WithRecoverLogger(c.Logger), WithRecoverResponder(c.Errors)}, c.Recover...)...),
@@ -262,15 +263,50 @@ func (p *Ports) server(c *PortsConfig, gate Middleware) *http.Server {
 	return s
 }
 
+// handlers are those that run now, also when their connection is gone.
+type handlers struct {
+	running sync.WaitGroup
+	mu      sync.Mutex
+	over    bool
+}
+
+func (h *handlers) count(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		if h.over {
+			h.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		h.running.Add(1)
+		h.mu.Unlock()
+		defer h.running.Done()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// end lets no other begin and waits for those that run.
+func (h *handlers) end() {
+	h.mu.Lock()
+	h.over = true
+	h.mu.Unlock()
+	h.running.Wait()
+}
+
 // Run serves the ports until ctx ends or one of them fails, which stops the others, and
 // closes everything OpenPorts opened. The operations port answers until the others are done.
-// A stop takes six seconds at most. Run serves once.
+// A stop gives the open requests five seconds and then cuts their connections. Run returns
+// when no handler runs any more, so that nothing is closed under one. It serves once.
 func (p *Ports) Run(ctx context.Context) error {
 	if !p.served.CompareAndSwap(false, true) {
 		return errors.New("httpserver: Ports.Run or Ports.Close was called before")
 	}
 	err := RunWithOps(ctx, p.ops, p.https, p.plain)
+	for _, s := range []Served{p.https, p.plain} {
+		_ = s.Server.Close() // a request that outlived the stop, whose context ends with its connection
+	}
 	p.drainOnce() // it waits for the end of Drain
+	p.handlers.end()
 	return errors.Join(err, p.release())
 }
 
@@ -332,6 +368,10 @@ type PortsCheck struct {
 	// LosesName is set when the person who asks came by a name the app would no longer
 	// answer to, and LosesProxy when they came through a proxy it would no longer trust.
 	LosesName, LosesProxy bool
+	// LosesCertificate is set when they came by a name the certificate from outside has now
+	// and would not have any more. Their browser refuses the app's own there, since it
+	// remembers that the name needs a good one. The address of the machine still works.
+	LosesCertificate bool
 }
 
 // Check judges s for the person who sent r and changes nothing. Ask it before the settings
@@ -339,9 +379,11 @@ type PortsCheck struct {
 func (p *Ports) Check(ctx context.Context, r *http.Request, s *PortSettings) PortsCheck {
 	hosts, judged := p.judged(s)
 	proxies, admits := p.trusted.Check(r, s.TrustedProxies)
+	pair, wrong := p.certs.judgeFiles(ctx, s.Files)
 	return PortsCheck{
-		Files: p.certs.judgeFiles(ctx, s.Files), Hosts: judged.hostsRefused, OpsHosts: judged.opsRefused, Proxies: proxies,
+		Files: wrong, Hosts: judged.hostsRefused, OpsHosts: judged.opsRefused, Proxies: proxies,
 		LosesName: r != nil && !hosts.Admits(r), LosesProxy: !admits,
+		LosesCertificate: r != nil && r.TLS != nil && s.Files != p.inForce.Load().settings.Files && p.certs.loses(r.TLS.ServerName, pair),
 	}
 }
 
@@ -353,20 +395,19 @@ func (p *Ports) Apply(ctx context.Context, s *PortSettings) error {
 	p.applying.Lock()
 	defer p.applying.Unlock()
 	hosts, next := p.judged(s)
-	old, taken := p.inForce.Load(), false
-	take := func() error {
-		proxies, _ := p.trusted.Replace(s.TrustedProxies) // it fails only once the ports are closed
-		p.inForce.Store(next)
-		p.tellRefused(next, proxies)
-		taken = true
-		return nil
-	}
+	old := p.inForce.Load()
 	if slices.Equal(s.PublicURLs, old.settings.PublicURLs) && slices.Equal(s.Aliases, old.settings.Aliases) {
 		next.hostsRefused = old.hostsRefused // since when they are refused
-		_ = take()
-	} else if err := p.certs.Save(hosts, take); !taken {
-		return err
-	} // an error after take is the certificate's file, which tls_leaf_file_unwritten tells
+	} else {
+		issued := false
+		// An error after that is the certificate's file, which tls_leaf_file_unwritten tells.
+		if err := p.certs.Save(hosts, func() error { issued = true; return nil }); !issued {
+			return err
+		}
+	}
+	proxies, _ := p.trusted.Replace(s.TrustedProxies) // it fails only once the ports are closed
+	p.inForce.Store(next)
+	p.tellRefused(next, proxies)
 	if s.Files != old.settings.Files {
 		p.certs.setFiles(ctx, s.Files)
 	}
