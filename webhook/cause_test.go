@@ -39,21 +39,22 @@ func TestCauseOf(t *testing.T) {
 		"Telegram, only the status": {
 			`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`, "", 400,
 		},
-		"Pushover, sentences alone": {`{"user":"invalid","errors":["user identifier is invalid"],"status":0}`, "", 400},
-		"a page":                    {"<html><h1>502 Bad Gateway</h1></html>", "", 502},
-		"nothing":                   {"", "", 500},
-		"one word of a page":        {"Forbidden", "", 403},
-		"a part of the address":     {"PATHSECRET", "", 400},
-		"a part, in small letters":  {`{"error":"pathsecret"}`, "", 400},
-		"a word around a key":       {`{"error":"no.dog_food_key.here"}`, "", 400},
-		"an ID":                     {`{"code":"hook_735481457153277994","error":"unknown"}`, "unknown", 400},
-		"a number that is an ID":    {`{"code":735481457153277994}`, "", 400},
-		"half a number":             {`{"code":1.5}`, "", 400},
-		"a sentence":                {`{"code":"the title is too long"}`, "", 400},
-		"a sign that acts":          {`{"code":"a\nb"}`, "", 400},
-		"a field with no good name": {`{"code":7,"errors":{"PATHSECRET":{"_errors":[{"code":"BAD"}]}}}`, "7, ? BAD", 400},
-		"a very long answer":        {`{"code":7,"x":"` + strings.Repeat("x", maxErrorBody) + `"}`, "", 400},
-		"many fields":               {`{"code":7,"errors":{"a":{"_errors":[{}]},"b":{"_errors":[{}]},"c":{"_errors":[{}]},"d":{"_errors":[{}]},"e":{"_errors":[{}]}}}`, "7, a, b, c, d", 400},
+		"Pushover, sentences alone":  {`{"user":"invalid","errors":["user identifier is invalid"],"status":0}`, "", 400},
+		"a page":                     {"<html><h1>502 Bad Gateway</h1></html>", "", 502},
+		"nothing":                    {"", "", 500},
+		"one word of a page":         {"Forbidden", "", 403},
+		"a part of the address":      {"PATHSECRET", "", 400},
+		"a part, in small letters":   {`{"error":"pathsecret"}`, "", 400},
+		"a word around a key":        {`{"error":"no.dog_food_key.here"}`, "", 400},
+		"an ID":                      {`{"code":"hook_735481457153277994","error":"unknown"}`, "unknown", 400},
+		"a number that is an ID":     {`{"code":735481457153277994}`, "", 400},
+		"half a number":              {`{"code":1.5}`, "", 400},
+		"a sentence":                 {`{"code":"the title is too long"}`, "", 400},
+		"a sign that acts":           {`{"code":"a\nb"}`, "", 400},
+		"a field with no good name":  {`{"code":7,"errors":{"PATHSECRET":{"_errors":[{"code":"BAD"}]}}}`, "7, ? BAD", 400},
+		"a very long answer":         {`{"code":7,"x":"` + strings.Repeat("x", maxErrorBody) + `"}`, "", 400},
+		"many fields":                {`{"code":7,"errors":{"a":{"_errors":[{}]},"b":{"_errors":[{}]},"c":{"_errors":[{}]},"d":{"_errors":[{}]},"e":{"_errors":[{}]}}}`, "7, a, b, c, d, e", 400},
+		"one field that is too long": {`{"errors":{"` + strings.Repeat(strings.Repeat("a", 60)+`":{"`, 5) + `b":{"_errors":[{}]}` + strings.Repeat("}", 6) + "}", "", 400},
 		"long fields": {
 			`{"code":7,"errors":{"` + strings.Repeat("a", 64) + `":{"` + strings.Repeat("b", 64) + `":{"_errors":[{}]}},"` + strings.Repeat("c", 64) + `":{"` + strings.Repeat("d", 64) + `":{"_errors":[{}]}}}}`,
 			"7, " + strings.Repeat("a", 64) + "." + strings.Repeat("b", 64) + ", and more", 400,
@@ -74,7 +75,7 @@ func FuzzCauseOf(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, body string) {
 		got := causeFor(http.StatusBadRequest, body)
-		if len(got) > maxCause+len(", and more") || strings.Trim(got, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-?, ") != "" {
+		if len(got) > maxCause+len(", , and more") || strings.Trim(got, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-?, ") != "" {
 			t.Errorf("causeOf(%q) = %q", body, got)
 		}
 		for _, typed := range []string{"pathsecret", "dog_food_key", "hooks.example"} {

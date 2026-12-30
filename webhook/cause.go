@@ -12,11 +12,10 @@ import (
 )
 
 const (
-	// maxErrorBody is more than a service's error takes; a longer answer says nothing.
+	// maxErrorBody is more than a service's error takes; a longer one is cut and says
+	// nothing.
 	maxErrorBody = 4 << 10
 	maxCause     = 240
-	maxBlamed    = 4
-	maxBlameDeep = 8
 	maxWord      = 64
 )
 
@@ -25,8 +24,8 @@ const (
 // BASE_TYPE_MAX_LENGTH". The service's sentences stay out, since one can repeat the
 // address or a key.
 func causeOf(resp *http.Response, v Values) string {
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
-	if err != nil || len(b) > maxErrorBody {
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	if err != nil {
 		return ""
 	}
 	c := causes{v: v}
@@ -40,28 +39,35 @@ func causeOf(resp *http.Response, v Values) string {
 	}
 	for _, key := range []string{"code", "error_code", "errorCode", "id", "error"} {
 		if code := c.code(answer[key]); code != "" && code != strconv.Itoa(resp.StatusCode) {
-			c.parts = append(c.parts, code)
+			c.add(code)
 			break
 		}
 	}
 	c.blame(answer["errors"], nil)
-	return c.String()
+	if c.more && c.text != "" {
+		c.text += ", and more"
+	}
+	return c.text
 }
 
 // causes collects the codes of one answer to a message sent with v.
 type causes struct {
-	v     Values
-	parts []string
+	v    Values
+	text string
+	more bool // something did not fit
 }
 
-// String joins the parts that fit, and says when some do not.
-func (c *causes) String() string {
-	s := strings.Join(c.parts, ", ")
-	for more := len(c.parts); len(s) > maxCause; {
-		more--
-		s = strings.Join(c.parts[:more], ", ") + ", and more"
+// add puts s behind what is there while it fits, and nothing after the first that does
+// not.
+func (c *causes) add(s string) {
+	c.more = c.more || len(c.text)+len(s) > maxCause
+	if s == "" || c.more {
+		return
 	}
-	return s
+	if c.text != "" {
+		c.text += ", "
+	}
+	c.text += s
 }
 
 // blame adds each field that Discord's tree of errors names, with its code. Every step
@@ -69,9 +75,6 @@ func (c *causes) String() string {
 func (c *causes) blame(tree any, path []string) {
 	fields, _ := tree.(map[string]any)
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		if len(c.parts) > maxBlamed || len(path) == maxBlameDeep {
-			return
-		}
 		list, ok := fields[key].([]any)
 		if key != "_errors" || !ok || len(list) == 0 {
 			step := c.word(key)
@@ -82,9 +85,7 @@ func (c *causes) blame(tree any, path []string) {
 			continue
 		}
 		first, _ := list[0].(map[string]any)
-		if s := strings.TrimSpace(strings.Join(path, ".") + " " + c.code(first["code"])); s != "" {
-			c.parts = append(c.parts, s)
-		}
+		c.add(strings.TrimSpace(strings.Join(path, ".") + " " + c.code(first["code"])))
 	}
 }
 
