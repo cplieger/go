@@ -8,7 +8,8 @@
 // nothing.
 //
 // The verdict lines this package writes hold no part of the probed URL and no
-// text an answering peer chose beyond a validated status code from 300 to 599.
+// text an answering peer chose beyond a validated status code from 300 to 599
+// and the short names of failing parts that health.CheckHandler lists.
 // A native build refuses what it cannot validate: any informational (1xx)
 // response, a status not written as three digits, and a redirect to another
 // origin. A js/wasm build using the browser's Fetch API gets only the parsed
@@ -24,6 +25,7 @@ package probe
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +36,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -208,8 +211,8 @@ func asciiLowerHost(host string) string {
 
 // get probes target and returns why the probe failed, empty when the final
 // response, after redirects, is 2xx. No reason holds a part of target or any
-// text the answering peer chose beyond a validated status code, since a reason
-// reaches a Docker health log.
+// text the answering peer chose beyond a validated status code and the names
+// failing lets through, since a reason reaches a Docker health log.
 func get(ctx context.Context, timeout time.Duration, target string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 	if err != nil || !probeable(req.URL) {
@@ -236,10 +239,11 @@ func get(ctx context.Context, timeout time.Duration, target string) string {
 	if code := resp.StatusCode; code > 299 {
 		// resp.Status carries the reason phrase the peer wrote, so the status
 		// is named from this process's own table.
-		if text := http.StatusText(code); text != "" {
-			return fmt.Sprintf("answered %d %s", code, text)
+		reason := strings.TrimSpace(fmt.Sprintf("answered %d %s", code, http.StatusText(code)))
+		if parts := failing(resp.Body); parts != "" {
+			reason += ": " + parts
 		}
-		return fmt.Sprintf("answered %d", code)
+		return reason
 	}
 	// A transport may hand back a ready response after the budget expired
 	// (net/http's cancellation path and js/wasm's Fetch both select it), and
@@ -248,6 +252,35 @@ func get(ctx context.Context, timeout time.Duration, target string) string {
 		return failure(ctx, ctx.Err(), timeout)
 	}
 	return ""
+}
+
+const (
+	maxBody  = 4 << 10
+	maxParts = 5
+	maxName  = 64
+)
+
+// failing is the names in the "failing" list of a health body, as
+// health.CheckHandler writes it, and "" for any other body. A name that is not of
+// that grammar's plain signs is left out, so nothing else a peer writes gets by.
+func failing(body io.Reader) string {
+	b, err := io.ReadAll(io.LimitReader(body, maxBody))
+	if err != nil {
+		return ""
+	}
+	var answer struct {
+		Failing []string `json:"failing"`
+	}
+	if json.Unmarshal(b, &answer) != nil {
+		return ""
+	}
+	names := slices.DeleteFunc(answer.Failing, func(s string) bool {
+		return s == "" || len(s) > maxName || strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789._:-") != ""
+	})
+	if more := len(names) - maxParts; more > 0 {
+		return strings.Join(names[:maxParts], ", ") + " and " + strconv.Itoa(more) + " more"
+	}
+	return strings.Join(names, ", ")
 }
 
 // probeable reports whether u names a listener this probe sends a request to:

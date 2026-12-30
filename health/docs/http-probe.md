@@ -130,12 +130,13 @@ The reasons are fixed text, apart from the operating system's own message for a 
 | the operating system's message for a failed socket operation | A dial, read or write on the connection failed. The text is the operating system's own, such as `connection refused`, `no route to host` or `permission denied`, so it differs by platform. A message spanning several lines is joined into one |
 | `the connection failed` | A socket operation failed with an empty message, or one holding a character that is not printable, such as a control byte or a zero-width space |
 | `answered 503 Service Unavailable` | The endpoint answered with a status outside 2xx |
+| `answered 503 Service Unavailable: store, scan` | The same, and the answer names the parts that failed |
 | `answered an invalid status code` | The status code of the final response or of a redirect was outside 100 to 599. A status of another length than three bytes, such as `20` or `2000`, is Go's own parse failure and reads as `the request failed`, while `+20` is three bytes that parse as 20 and reads here |
 | `answered an informational status code` | The server sent a `1xx` response before the final response, or ended the response at `101`. [What it checks](#what-it-checks) names when a malformed one reads as `the request failed` instead |
 | `redirected to another origin` | A redirect named another scheme, host or port than the URL the probe started from. The origin is compared before the hop limit, so a tenth redirect to another origin reads here |
 | `the request failed` | Any other failure, such as a TLS error, an unreadable certificate store, a redirect the probe cannot follow, a response Go's own decoder rejects, or a tenth redirect within the origin |
 
-The status code is the one value the answering server chooses, and only a validated one reaches the line. That is three digits from 300 to 599, since a `2xx` passes and a `1xx` is refused.
+The answering server chooses two values of the line, and each reaches it only in a fixed shape. One is the list of the parts that failed. `health.CheckHandler` writes the `Name` of each failing check into the field `failing` of its answer, and the probe prints up to five of them. A name is 1 to 64 characters of `a-z`, `0-9`, `.`, `_`, `:` and `-`, and the probe leaves out every other text. The other is the status code, and only a validated one reaches the line. That is three digits from 300 to 599, since a `2xx` passes and a `1xx` is refused.
 
 A redirect with an invalid code is not followed and reads as `answered an invalid status code`, whatever its `Location` holds. A `js/wasm` build gets only the number the browser parsed, so there the probe checks the range alone. The status text comes from this process's own table of HTTP codes.
 

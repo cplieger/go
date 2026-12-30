@@ -28,6 +28,8 @@ The handler answers 200 while every check is healthy, and 503 otherwise, listing
 {"status":"unhealthy","reasons":["the store is not writable"]}
 ```
 
+Give a check a `Name` too, a short word such as `store`. The body lists the names of the failing checks under `failing`, and the [HTTP probe](http-probe.md) prints them. So `docker inspect` names the part that is down: `unhealthy: LISTEN_ADDR: answered 503 Service Unavailable: store`. A name follows the rule of `ValidID`, and one that does not is left out.
+
 Each response loads the state of this package's own signals once each: a `*Status`'s verdict, the verdict behind the `Signal` that `Fresh` returns, and a `*Loop`'s last beat. Then it reads the clock once. So a Status and its `Fresh` answer from one verdict, and every lease is measured at one time. Two different Status or Loop values are loaded one after the other, not at one instant. Any other signal, including a type of yours that embeds a `*Status`, is read through its own `Healthy`, once per check.
 
 Both carry `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and no timestamp: the `Date` header carries the time. Registered as `GET /healthz`, the route also answers `HEAD`, and 405 to every other method. A nil `Signal` is unhealthy, and an empty `Reason` reads as "the app reports itself unhealthy".

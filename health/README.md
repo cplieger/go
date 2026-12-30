@@ -16,7 +16,7 @@ health is built for container images with no shell, whether the main process is 
 - Conditions share one shape. `Condition` is the problem or warning your API serves, and `Codes` is your closed code list. `Check` holds each derived condition to its code in your tests, and `Series` gives the seeded `<prefix>_condition{code, id}` series.
 - A work loop that stops is caught. One lease, passed to `Fresh` and `WithMaxAge`, fails both `/healthz` and the healthcheck once the loop stops refreshing its verdict. With several event-driven loops, `Loops` gives each its own lease and names the one that stopped.
 - A read-only root filesystem needs no extra mount. A service with no port keeps its marker file in `/dev/shm`, which stays writable.
-- `CheckHandler` serves `GET /healthz`: 200 with `{"status":"ok"}`, or 503 listing one plain reason for each failing check.
+- `CheckHandler` serves `GET /healthz`: 200 with `{"status":"ok"}`, or 503 listing one plain reason for each failing check, and its short name for Docker's health log.
 - The `probe` binary checks a server you did not write. It passes only when every URL answers 2xx within one shared timeout, and it writes each failure to stderr.
 
 Consider [alexliesenfeld/health](https://github.com/alexliesenfeld/health) if you want an HTTP health endpoint that runs checks against your database and other dependencies. It has caching, periodic checks and a status for each component.

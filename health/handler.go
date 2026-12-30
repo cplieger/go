@@ -26,17 +26,23 @@ type Check struct {
 	// error text: the endpoint answers without authentication. An empty Reason
 	// reads as "the app reports itself unhealthy".
 	Reason string
+	// Name is a short word for the part this check watches, such as "store", that
+	// "failing" lists beside the reasons and the probe package prints, so that
+	// Docker's health log names the part. One that is no [ValidID] is left out.
+	Name string
 }
 
 // body is the JSON a health endpoint writes.
 type body struct {
 	Status  string   `json:"status"`
 	Reasons []string `json:"reasons,omitempty"`
+	Failing []string `json:"failing,omitempty"`
 }
 
 // CheckHandler returns a handler that answers 200 {"status":"ok"} while every
 // check is healthy, and 503 {"status":"unhealthy","reasons":[...]} listing the
-// Reason of each failing check in order, with Content-Type: application/json,
+// Reason of each failing check in order, and "failing":[...] the Name of each that
+// has one, with Content-Type: application/json,
 // Cache-Control: no-store and X-Content-Type-Options: nosniff. It reads every
 // Signal on each request; a Status and its Fresh answer from one verdict
 // (docs/status.md, "Serving it"). With no checks it answers 200. Register it as
@@ -49,15 +55,18 @@ func CheckHandler(checks ...Check) http.Handler {
 			r.load(c.Signal)
 		}
 		r.at = now()
-		var reasons []string
+		var reasons, failing []string
 		for _, c := range checks {
 			if !r.healthy(c.Signal) {
 				reasons = append(reasons, cmp.Or(c.Reason, reasonUnhealthy))
+				if ValidID(c.Name) {
+					failing = append(failing, c.Name)
+				}
 			}
 		}
 		b, code := body{Status: statusOK}, http.StatusOK
 		if len(reasons) > 0 {
-			b, code = body{Status: statusUnhealthy, Reasons: reasons}, http.StatusServiceUnavailable
+			b, code = body{Status: statusUnhealthy, Reasons: reasons, Failing: failing}, http.StatusServiceUnavailable
 		}
 		h := w.Header()
 		h.Set("Content-Type", "application/json")
