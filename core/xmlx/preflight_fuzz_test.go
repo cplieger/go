@@ -37,6 +37,19 @@ var fuzzSeeds = []string{
 	"<>",
 	"</>",
 	`<a/>trailing`,
+	// One document at each bound of FuzzPreflightThenDecode, and one past it.
+	"<a>" + strings.Repeat("t", 32) + "</a>",
+	"<a>" + strings.Repeat("t", 33) + "</a>",
+	"<a><![CDATA[" + strings.Repeat("t", 32) + "]]></a>",
+	"<a><![CDATA[" + strings.Repeat("t", 33) + "]]></a>",
+	"<a" + strings.Repeat(" ", 61) + "/>",
+	"<a" + strings.Repeat(" ", 60) + "/>",
+	`<a b="" c="" d=""/>`,
+	`<a b="" c="" d="" e=""/>`,
+	strings.Repeat("<a>", 16) + strings.Repeat("</a>", 16),
+	strings.Repeat("<a>", 17) + strings.Repeat("</a>", 17),
+	"<a>" + strings.Repeat("<b/>", 63) + "</a>",
+	"<a>" + strings.Repeat("<b/>", 64) + "</a>",
 }
 
 // FuzzPreflight drives arbitrary bytes through the lexical gate. Invariants, none

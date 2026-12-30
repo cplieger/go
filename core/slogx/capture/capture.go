@@ -70,8 +70,8 @@ func Default(tb testing.TB) *Recorder {
 // testing panics on a test that does both.
 func SwapDefault(tb testing.TB, l *slog.Logger) {
 	tb.Helper()
-	// The variable means nothing. Setenv is the one public way to have testing refuse
-	// t.Parallel, before this call and after it.
+	// The variable means nothing. Setenv has testing refuse t.Parallel, before this call
+	// and after it.
 	tb.Setenv("SLOGX_CAPTURE", "1")
 	_ = os.Unsetenv("SLOGX_CAPTURE")
 	// slog.SetDefault also points the log package at the installed handler

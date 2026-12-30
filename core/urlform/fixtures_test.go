@@ -61,6 +61,9 @@ func TestClassifyWHATWGFixtures(t *testing.T) {
 	}
 	browser := 0
 	for _, tc := range corpus.Cases {
+		if strings.HasPrefix(tc.WPT, "hostname=") || strings.HasPrefix(tc.WPT, "FAIL") {
+			browser++
+		}
 		t.Run(tc.Name, func(t *testing.T) {
 			wantClass, ok := fixtureClasses[tc.Class]
 			if !ok {
@@ -76,12 +79,10 @@ func TestClassifyWHATWGFixtures(t *testing.T) {
 			// The browser's result is "hostname=" with the host, empty before a remark in
 			// brackets, or "FAIL". Any other text says that it has none for this input.
 			if want, ok := strings.CutPrefix(tc.WPT, "hostname="); ok {
-				browser++
 				if want, _, _ = strings.Cut(want, " "); f.Host != want {
 					t.Errorf("Host = %q, but a browser opens %q", f.Host, want)
 				}
 			} else if strings.HasPrefix(tc.WPT, "FAIL") {
-				browser++
 				if f.IsHTTPLink() {
 					t.Error("IsHTTPLink = true, but a browser refuses the address")
 				}

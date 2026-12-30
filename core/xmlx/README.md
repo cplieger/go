@@ -75,7 +75,7 @@ fmt.Println(title, guid, budget.Total())
 
 For a value the decoder has already handed you whole, such as an attribute value, call `budget.Charge(a.Value)` before you store it. In custom `UnmarshalXML` methods, give every element's decoder the same `*Budget`, and use `d.Skip()` for children you do not model. A value from `DecodeText` is already charged, so charge each value once. After any error from `DecodeText`, abandon the document. [How xmlx bounds a document](docs/design.md#how-decodetext-differs-from-decodeelement) has the detail.
 
-To add the gate to a working integration, measure your bounds first. Save some real documents, run `Preflight` over them in a test and raise each bound that refuses one. Never decode a document that `Preflight` refused, because the decoder would then run without a gate. A document in another encoding has to become UTF-8 before the scan. Convert it under a byte limit and take `encoding` out of its XML declaration. Then scan the result and decode it without a `CharsetReader`.
+To add the gate to a working integration, measure your bounds first. Save some real documents, run `Preflight` over them in a test and raise each bound that refuses one. Do not decode a document that a bound refused, because the decoder would then run without a gate. A document in another encoding has to become UTF-8 before the scan. Convert it under a byte limit and take `encoding` out of its XML declaration. Then scan the result and decode it without a `CharsetReader`.
 
 The package examples on pkg.go.dev show the gate, a rejection, a refused directive, the `Budget` loop and a value split across CDATA sections, and `go test` keeps them true.
 
