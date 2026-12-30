@@ -81,6 +81,10 @@ func (s *Settings) Export(ctx context.Context, from Source, tables map[string]Gi
 	if err != nil {
 		return nil, err
 	}
+	return f.text()
+}
+
+func (f *file) text() ([]byte, error) {
 	b, err := json.MarshalIndent(f, "", "  ")
 	if len(b) > largest {
 		return nil, fmt.Errorf("%w: the settings are larger than %d MB, which no import takes", ErrConfig, largest>>20)

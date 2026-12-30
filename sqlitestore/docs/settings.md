@@ -116,7 +116,13 @@ Going back with `sqlitestore.Back` brings the secrets of then, each with the add
 text, err := all.Export(ctx, db, map[string]settings.GiveRows{"connections": nil})
 ```
 
-A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
+A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next. So call `Update` first, with the same tables as for `Export`:
+
+```go
+text, err = all.Update(ctx, db, text, map[string]settings.GiveRows{"connections": nil})
+```
+
+It takes a file of an older version of your app through the steps that came since, in an empty file of its own, and answers it in the form of today. A file of today comes back as it is. One of a newer version is `ErrOtherForm`. No step reaches rows that a function of yours has given, so your `TakeRows` also has to read the form of the version before.
 
 When the person who moves the settings may not see or save some sections, use `all.Without("address")` for both calls. The export leaves them out. The import leaves them as they are and offers nothing of the file for them.
 
