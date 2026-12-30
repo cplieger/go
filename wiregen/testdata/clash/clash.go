@@ -17,11 +17,6 @@ type ENUM_VALUES struct {
 	A string `json:"a"`
 }
 
-// KINDS takes the client module's feed kinds name.
-type KINDS struct {
-	A string `json:"a"`
-}
-
 // decodeAddress takes the decoder name of a type named Address.
 type decodeAddress struct {
 	A string `json:"a"`

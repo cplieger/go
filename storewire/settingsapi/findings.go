@@ -87,6 +87,14 @@ func (f *Findings) Warn(code errcode.Code) {
 	}
 }
 
+// WarnCount is Warn of something that concerns n things, such as the passkeys
+// that stop working. None is no warning.
+func (f *Findings) WarnCount(code errcode.Code, n int) {
+	if !f.file {
+		f.of.WarnCount(code, n)
+	}
+}
+
 // Secret is how a secret is after the save.
 func (f *Findings) Secret(name string) settings.SecretState { return f.secrets[name] }
 

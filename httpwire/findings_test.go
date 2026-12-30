@@ -182,6 +182,10 @@ func TestAMistakeOfARuleFailsTheRequest(t *testing.T) {
 
 // machines is an API whose save and check run machineRule over stored.
 func machines(t *testing.T, stored *machine, log *[]string) *httpwire.API {
+	return machinesUnder(t, machineRule, stored, log)
+}
+
+func machinesUnder(t *testing.T, rule func(*httpwire.Findings, machine), stored *machine, log *[]string) *httpwire.API {
 	t.Helper()
 	specs := map[errcode.Code]httpwire.Spec{}
 	for _, c := range []errcode.Code{"over_host", "in_the_open", "needs_a_list"} {
@@ -208,7 +212,7 @@ func machines(t *testing.T, stored *machine, log *[]string) *httpwire.API {
 			if err := find(c.Params.ID); err != nil {
 				return httpwire.None{}, err
 			}
-			if err := httpwire.FindingsOf(ctx, stored, c.Body, machineRule).Refusal(); err != nil {
+			if err := httpwire.FindingsOf(ctx, stored, c.Body, rule).Refusal(); err != nil {
 				return httpwire.None{}, err
 			}
 			*log = append(*log, string(c.Body.Name))
@@ -218,7 +222,7 @@ func machines(t *testing.T, stored *machine, log *[]string) *httpwire.API {
 			if err := find(c.Params.ID); err != nil {
 				return httpwire.Checked{}, err
 			}
-			return httpwire.FindingsOf(ctx, stored, c.Body, machineRule).Answer()
+			return httpwire.FindingsOf(ctx, stored, c.Body, rule).Answer()
 		}),
 	}, httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))
 	if err != nil {
@@ -541,5 +545,37 @@ func TestARuleSaysItsLimit(t *testing.T) {
 	})
 	if err := wrong.Refusal(); err == nil || fieldsHeld(err) {
 		t.Errorf("a limit whose ends are swapped: %v, want the request to fail", err)
+	}
+}
+
+// A form can say how many things a save concerns, such as passkeys that stop
+// working.
+func TestAWarningSaysHowMany(t *testing.T) {
+	const body = `{"name":"a","host":"big","memory":8}`
+	for name, tc := range map[string]struct {
+		code        errcode.Code
+		check       string
+		n           int
+		status      int
+		checkStatus int
+	}{
+		"some":                    {"reaches_outside", `{"fields":{},"warnings":[{"code":"reaches_outside","count":3}]}`, 3, http.StatusNoContent, http.StatusOK},
+		"none":                    {"reaches_outside", `{"fields":{},"warnings":[]}`, 0, http.StatusNoContent, http.StatusOK},
+		"fewer than none":         {"reaches_outside", `{"fields":{},"warnings":[]}`, -1, http.StatusNoContent, http.StatusOK},
+		"a code outside of Warns": {"over_host", "", 3, http.StatusInternalServerError, http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := machinesUnder(t, func(f *httpwire.Findings, _ machine) { f.WarnCount(tc.code, tc.n) }, nil, new([]string))
+			rec := httptest.NewRecorder()
+			api.ServeHTTP(rec, request(http.MethodPost, "/api/machines/m/set/check", body))
+			if got := strings.TrimSpace(rec.Body.String()); rec.Code != tc.checkStatus || tc.check != "" && got != tc.check {
+				t.Errorf("the check: %d %s, want %d %s", rec.Code, got, tc.checkStatus, tc.check)
+			}
+			rec = httptest.NewRecorder()
+			api.ServeHTTP(rec, request(http.MethodPost, "/api/machines/m/set", body))
+			if rec.Code != tc.status {
+				t.Errorf("the save: %d %s, want %d", rec.Code, rec.Body, tc.status)
+			}
+		})
 	}
 }

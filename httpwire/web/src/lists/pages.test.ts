@@ -82,7 +82,7 @@ describe("pages", () => {
   });
 
   it("answers what a page that failed answers", async () => {
-    const no: ReadAnswer<Part> = { ok: false, status: 403 };
+    const no: ReadAnswer<Part> = { ok: false, status: 403, code: "auth_forbidden" };
     const l = list(3, ["a.1"]);
     const read = pages(
       () => 3,

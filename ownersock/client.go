@@ -92,7 +92,8 @@ func (e *Error) Unwrap() error { return e.cause }
 // caller's effective uid, read after that credential. Errors match
 // [*Error]: [CodePeerRefused] when the caller's uid is not the server's,
 // [CodeUnavailable] when no server listens, [CodeDenied] when the caller may
-// not reach the socket, [CodeDialFailed] for any other failure.
+// not reach the socket, [CodeDialFailed] for any other failure. A path that no
+// socket can have fails before the dial with [ErrPathTooLong] or [ErrBadPath].
 // It sets no timeout: bound a call with its request's context or Timeout.
 func Client(path string) *http.Client {
 	d := newDialer(clientHints)
@@ -113,8 +114,8 @@ func Client(path string) *http.Client {
 // uid SO_PEERCRED recorded at the server's listen(2), as this user namespace
 // reads it, is serverUID. Otherwise it closes having written nothing, with an
 // [*Error]: [CodePeerRefused] for another or unreadable uid, [CodeUnavailable],
-// [CodeDenied] or [CodeDialFailed] as for [Client]. A path over 107 bytes
-// fails before the dial with no code.
+// [CodeDenied] or [CodeDialFailed] as for [Client]. A path that no
+// socket can have fails before the dial with [ErrPathTooLong] or [ErrBadPath].
 func Dial(ctx context.Context, path string, serverUID int) (net.Conn, error) {
 	return newDialer(dialHints).dial(ctx, path, func() int { return serverUID })
 }
@@ -134,7 +135,7 @@ func newDialer(h hints) *dialer {
 // dial connects to path and closes the connection, having written nothing,
 // unless the server's uid reads as want(), called after that read.
 func (d *dialer) dial(ctx context.Context, path string, want func() int) (net.Conn, error) {
-	if err := checkPathLen(path); err != nil {
+	if err := checkPath(path); err != nil {
 		return nil, err
 	}
 	c, err := d.connect(ctx, "unix", nil, &net.UnixAddr{Name: path, Net: "unix"})

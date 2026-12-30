@@ -1,9 +1,9 @@
 POST https://notifiarr.com/api/v1/notification/passthrough/KEY%2F1+secret
 Content-Type: application/json
 
-{"notification":{"update":false,"name":"knell on node_1","event":"k7"},"discord":{"color":"ED4245","text":{"content":"**Backup \"my\\_big\\_job\" is late**","description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\nSilent for: 2h\nSeen by: node\\_1 @​here\nhttps://app.example.com/m/7?a=1&b=2","footer":"knell on node_1"},"ids":{"channel":735481457153277994}}}
+{"notification":{"update":false,"name":"knell on node_1","event":"k7"},"discord":{"color":"ED4245","text":{"content":"**Backup \"my\\_big\\_job\" is late**","description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\n\\# \\*b\\* \\~\\~s\\~\\~ \\|\\|p\\|\\| \\`c\\`\nSilent for: 2h\nSeen by: node\\_1 @​here\nhttps://app.example.com/m/7?a=1&b=2","footer":"knell on node_1"},"ids":{"channel":735481457153277994}}}
 ---
 POST https://notifiarr.com/api/v1/notification/passthrough/KEY%2F1+secret
 Content-Type: application/json
 
-{"notification":{"update":false,"name":"knell on node_1","event":"k7"},"discord":{"color":"57F287","text":{"content":"**Backup \"my\\_big\\_job\" is late**","description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more","footer":"knell on node_1"},"ids":{"channel":735481457153277994}}}
+{"notification":{"update":false,"name":"knell on node_1","event":"k7"},"discord":{"color":"57F287","text":{"content":"**Backup \"my\\_big\\_job\" is late**","description":"Line one\nLine two \\\\ @​everyone \\<!channel\\> \\[x\\](http://evil.example) & more\n\\# \\*b\\* \\~\\~s\\~\\~ \\|\\|p\\|\\| \\`c\\`","footer":"knell on node_1"},"ids":{"channel":735481457153277994}}}

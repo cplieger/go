@@ -14,7 +14,6 @@ import (
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 // tableKinds maps an httpwire row kind to the endpoint kind it generates as.
@@ -203,9 +202,6 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		sessionOnly: row.Access.Class == httpwire.Session,
 		admittedBy:  t.AdmittedBy(row),
 	}
-	if row.Feed {
-		e.Extensions["x-feed"] = feedValue(t)
-	}
 	for _, s := range row.Successes {
 		e.Successes = append(e.Successes, tableSuccess(s.Status, s.Response))
 	}
@@ -246,12 +242,6 @@ func tableErrorRef(c *httpwire.Catalog, code errcode.Code) (errorRef, bool) {
 func windowMs(row *httpwire.Endpoint) int64 {
 	p, _ := httpwire.PolicyOf(row)
 	return p.WindowS * int64(time.Second/time.Millisecond)
-}
-
-// hasFeed reports whether g's table serves a change feed its client reads,
-// so the client exports FEED_VERSION.
-func (g *generator) hasFeed() bool {
-	return g.Table != nil && slices.ContainsFunc(g.Table.Endpoints, func(e httpwire.Endpoint) bool { return e.Feed })
 }
 
 // tableSuccess is one success of a row: a slice body is an array of its
@@ -393,22 +383,6 @@ func reasonsValue(row *httpwire.Endpoint) map[string]any {
 		reasons[string(code)] = r
 	}
 	return reasons
-}
-
-// feedValue is what a page holds of t's change feed: the frame format, each
-// kind's source, and the sources that keep a log.
-func feedValue(t *httpwire.Table) map[string]any {
-	kinds, logged := map[string]any{}, []string{}
-	for _, k := range t.Kinds {
-		kinds[k.Name] = k.Source
-	}
-	for _, s := range t.Sources {
-		if s.Log {
-			logged = append(logged, s.Name)
-		}
-	}
-	slices.Sort(logged)
-	return map[string]any{"version": feedwire.Version, "kinds": kinds, "logged": logged}
 }
 
 // policyValue is p as the JSON object its tags spell, so every member name

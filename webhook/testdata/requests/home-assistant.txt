@@ -1,9 +1,9 @@
 POST https://hooks.example.com/hook/PATHSECRET
 Content-Type: application/json
 
-{"app":"knell on node_1","kind":"backup_late","level":"critical","state":"new","title":"Backup \"my_big_job\" is late","text":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more","link":"https://app.example.com/m/7?a=1&b=2","time":"2026-12-26T12:00:00Z","id":"k7","details":"Silent for: 2h\nSeen by: node_1 @here"}
+{"app":"knell on node_1","kind":"backup_late","level":"critical","state":"new","title":"Backup \"my_big_job\" is late","text":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`","link":"https://app.example.com/m/7?a=1&b=2","time":"2026-12-26T12:00:00Z","id":"k7","details":"Silent for: 2h\nSeen by: node_1 @here"}
 ---
 POST https://hooks.example.com/hook/PATHSECRET
 Content-Type: application/json
 
-{"app":"knell on node_1","kind":"backup_late","level":"critical","state":"over","title":"Backup \"my_big_job\" is late","text":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more","time":"2026-12-26T12:00:00Z","id":"k7"}
+{"app":"knell on node_1","kind":"backup_late","level":"critical","state":"over","title":"Backup \"my_big_job\" is late","text":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`","time":"2026-12-26T12:00:00Z","id":"k7"}

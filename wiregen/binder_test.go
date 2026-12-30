@@ -50,9 +50,11 @@ func (binderGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) h
 func (binderGuard) Codes(a httpwire.Access) []errcode.Code { return table.GuardCodes(a) }
 func (binderGuard) Person(context.Context, string) error   { return nil }
 
-type binderFeed struct{}
+func (binderGuard) MayRead(_ context.Context, _ httpwire.Principal, reads []httpwire.Access) ([]bool, error) {
+	return slices.Repeat([]bool{true}, len(reads)), nil
+}
 
-func (binderFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
+func (binderGuard) PersonOf(httpwire.Principal) string { return "fixture" }
 
 // notFound is the producer the Raw rows bind: the binder tests never call it.
 func notFound[P any](w http.ResponseWriter, r *http.Request, _ httpwire.Call[P, none, none, none]) error {
@@ -123,7 +125,6 @@ func (p *product) options(t *testing.T) []httpwire.Option {
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "fixture" }),
 		httpwire.WithSealer(sealed.New([32]byte{1})),
 		httpwire.WithKeyRate(l),
-		httpwire.WithFeed(binderFeed{}),
 		anyHold(),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: p.store}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
@@ -226,7 +227,7 @@ func TestTablesGenerateApart(t *testing.T) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string
-		for _, ep := range tableRows(table.Table()) {
+		for _, ep := range tableRows(derivedTable(t)) {
 			rows = append(rows, ep.Name)
 		}
 		slices.Sort(rows)

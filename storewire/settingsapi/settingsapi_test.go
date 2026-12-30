@@ -1005,6 +1005,27 @@ func TestTheAppTakesASaveOver(t *testing.T) {
 	}
 }
 
+// A form says how many things a save concerns, and a file that is taken in warns
+// of nothing.
+func TestAWarningOfTheSettingsSaysHowMany(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		r, _ := s.Rows[0].(*settingsapi.Section[mail, mailSecrets])
+		r.Rule = func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, m mail) error {
+			f.WarnCount("mail_in_the_open", int(m.Port)-25)
+			return nil
+		}
+	})
+	for port, want := range map[string]string{"28": `"warnings":[{"code":"mail_in_the_open","count":3}]`, "25": `"warnings":[]`} {
+		got := a.call(t, http.MethodPost, "mail/check", "", `{"value":{"headers":{},"host":"m","user":"","port":`+port+`}}`)
+		if got.status != http.StatusOK || !strings.Contains(got.body, want) {
+			t.Errorf("port %s: %d %s, want %s", port, got.status, got.body, want)
+		}
+	}
+	if got := a.call(t, http.MethodPost, "import", "", a.call(t, http.MethodGet, "export", "", "").body); got.status != http.StatusOK {
+		t.Errorf("a file: %d %s", got.status, got.body)
+	}
+}
+
 // A section of the installation can ask for more than the others: only its own
 // save does, and no file of settings gets past it.
 func TestASectionWithAnAccessOfItsOwn(t *testing.T) {

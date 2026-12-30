@@ -15,9 +15,12 @@ This page is for a developer deciding where to put a timeout on a call that http
 | One attempt on the client or transport | `http.Client.Timeout` or `Transport.ResponseHeaderTimeout` | yes |
 | A pause in the middle of an answer | `StallTimeout(next, d)` around the transport | yes |
 | A bound you derive inside your own function | mark its error with `AttemptTimeout(err)` | only once marked |
-| A `net.Dialer` timeout | mark its error with `AttemptTimeout(err)` | only once marked |
+| The time to connect to the server or its proxy, 30 seconds | nothing to set: every transport httpclient builds has it | yes |
+| A `net.Dialer` of your own, in `WithDialContext` | mark its error with `AttemptTimeout(err)` | only once marked |
 
 ### Total budget
+
+Set one on every call. A server that swallows connections takes 30 seconds for each try, so three tries last a minute and a half.
 
 A context deadline spans every attempt and every backoff sleep: a sleep stops when it expires, and the context is read again after every wait, a zero wait included, so a retry starts only after a check that finds it live.
 
@@ -48,7 +51,7 @@ Put it beneath `NewRetryRoundTripper`, as its base, so that it also bounds the a
 
 ### Bounds httpclient cannot recognize
 
-A `context.WithTimeout` you derive inside your function carries the real deadline value, so it looks like the caller's own. A `net.Dialer` timeout looks the same as a caller deadline after the `net` package reports it. Both stay final until you wrap the error in `AttemptTimeout`, which is what `WithAttemptTimeout` does for you. Mark the error yourself when you own a bound httpclient cannot see: one that covers part of an attempt, such as one step inside your function, or a whole-attempt timer you set without `WithAttemptTimeout`.
+A `context.WithTimeout` you derive inside your function carries the real deadline value, so it looks like the caller's own. The timeout of a `net.Dialer` of yours looks the same as a caller deadline after the `net` package reports it. Both stay final until you wrap the error in `AttemptTimeout`, which is what `WithAttemptTimeout` does for you. Mark the error yourself when you own a bound httpclient cannot see: one that covers part of an attempt, such as one step inside your function, or a whole-attempt timer you set without `WithAttemptTimeout`.
 
 ### GetBytes
 

@@ -16,6 +16,9 @@ type Event struct {
 	// full, cancelled by shutdown), or annotates an OK outcome that carries a
 	// caveat (an app-defined skip tolerance).
 	Reason string `json:"reason,omitempty"`
+	// Refusal names why the daemon took no job, with EventDone; Reason then says it
+	// in words. It is empty for a run that was accepted, however it ended.
+	Refusal Refusal `json:"refusal,omitempty"`
 	// DurationMs is the elapsed execution time on EventDone. Zero when the
 	// request was rejected or cancelled before running.
 	DurationMs int64 `json:"duration_ms,omitempty"`
@@ -23,6 +26,20 @@ type Event struct {
 	// so a failed run is explicit on the wire).
 	OK bool `json:"ok"`
 }
+
+// Refusal names why a request made no job, one of the constants below. The set
+// only grows.
+type Refusal string
+
+// The refusals.
+const (
+	// RefusalQueueFull means that the queue holds as many runs as it may.
+	RefusalQueueFull Refusal = "queue_full"
+	// RefusalShuttingDown means that the daemon is stopping.
+	RefusalShuttingDown Refusal = "shutting_down"
+	// RefusalUndecodable means that the request could not be read.
+	RefusalUndecodable Refusal = "undecodable_request"
+)
 
 // EventKind names one event on the wire, one of the constants below.
 type EventKind string

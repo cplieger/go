@@ -2,7 +2,9 @@ package urlform
 
 import (
 	"iter"
+	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,6 +59,23 @@ const (
 	// ClassRelative is a rooted, host-free relative path ("/x").
 	ClassRelative
 )
+
+var classNames = [...]string{
+	ClassEmpty: "empty", ClassMalformed: "malformed", ClassAbsolute: "absolute", ClassHiddenHost: "hidden_host",
+	ClassProtocolRelative: "protocol_relative", ClassSchemelessHost: "schemeless_host", ClassRelative: "relative",
+}
+
+// String returns the class as a log line shows it, such as "hidden_host", and
+// Class(n) for any other number.
+func (c Class) String() string {
+	if c >= 0 && int(c) < len(classNames) {
+		return classNames[c]
+	}
+	return "Class(" + strconv.Itoa(int(c)) + ")"
+}
+
+// LogValue is String, so that a JSON log line has the word too.
+func (c Class) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
 // Form is the structural classification of one raw, untrusted URL string
 // (an upstream API field, a scraped link, operator input). It names the

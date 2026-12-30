@@ -94,6 +94,10 @@ const tasks = live.show({
 
 [The package's README](../web/README.md) has the rest: a list with more than one page, reading at once after a save, and saying since when a list may be out of date.
 
+A read that your app refuses clears the list. An answer that has no `code` is not from your app but from a proxy, for example while the app starts again, and the list stays as it is. A read that you write without the generated client hands the `code` on.
+
+While a list keeps changing, the page waits longer from one read to the next, from a quarter of a second up to 4 seconds. The last change is always read.
+
 Where a proxy holds a stream back, or a browser has no shared worker, the page asks `lists.now` every 3 seconds instead.
 
 ## When the server stops

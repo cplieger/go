@@ -51,7 +51,11 @@ func TestSend_handsANameToTheProxy(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, asked := proxied(t, c.status)
-			r := s.Send(t.Context(), x, set(values(x), "address", c.address), nasty(), c.reach)
+			v := set(values(x), "address", c.address)
+			if got := codeAt(s.Check(t.Context(), x, v, c.reach), "values.address") == CodeNotAllowed; got != (c.reason == ReasonNotAllowed) {
+				t.Errorf("Check refuses: %v, and Send ends with %q", got, c.reason)
+			}
+			r := s.Send(t.Context(), x, v, nasty(), c.reach)
 			if r.Outcome != c.outcome || r.Reason != c.reason || r.Unsure != c.unsure {
 				t.Errorf("Send = %+v, want %v, %q, unsure %v", r, c.outcome, c.reason, c.unsure)
 			}

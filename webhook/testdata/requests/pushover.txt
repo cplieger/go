@@ -1,9 +1,9 @@
 POST https://api.pushover.net/1/messages.json
 Content-Type: application/json
 
-{"token":"KEY/1+secret","user":"USER1","title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\nSilent for: 2h\nSeen by: node_1 @here","url":"https://app.example.com/m/7?a=1&b=2","priority":1}
+{"token":"KEY/1+secret","user":"USER1","title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`\nSilent for: 2h\nSeen by: node_1 @here","url":"https://app.example.com/m/7?a=1&b=2","priority":1}
 ---
 POST https://api.pushover.net/1/messages.json
 Content-Type: application/json
 
-{"token":"KEY/1+secret","user":"USER1","title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more","priority":-1}
+{"token":"KEY/1+secret","user":"USER1","title":"Backup \"my_big_job\" is late","message":"Line one\nLine two \\ @everyone <!channel> [x](http://evil.example) & more\n# *b* ~~s~~ ||p|| `c`","priority":-1}
