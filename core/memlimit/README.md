@@ -41,7 +41,7 @@ Go gets the container's memory, less a tenth of it for what is not Go's, such as
 
 | Event | Level | Fields |
 | --- | --- | --- |
-| `memlimit.limit.near` | WARN, once for each start | `used_bytes`, `limit_bytes`, `fix` |
+| `memlimit.limit.near` | WARN, once for each start | `used_bytes`, `limit_bytes`, `detail` |
 
 It is written when more than four fifths of the limit are in use after a cleanup.
 
