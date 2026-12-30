@@ -39,7 +39,7 @@ type Config struct {
 	// "restart: unless-stopped" in its compose file.
 	Restart func()
 	// RestartNote is the app's own sentence on what a restart cuts now, such as jobs
-	// that run, or empty. It is optional.
+	// that run, or empty. It is optional, and nobody asks for it during the setup.
 	RestartNote func(ctx context.Context) (string, error)
 	// Counts are the tables whose number of rows means something to a person, by the
 	// word for them, "notes".
@@ -58,8 +58,8 @@ type Config struct {
 	Read, Make, Restore httpwire.Access
 	// Setup lets whoever sets the app up bring a backup back before there is anybody
 	// with a right, such as by the code from the server's log. Its calls are the
-	// backups.setup ones, and without it there are none. It is never Public, since a
-	// backup holds people and what they have made.
+	// backups.setup ones, and without it there are none. It is a Key with a scheme that
+	// neither Read nor Make nor Restore has, so nobody's own key or sign-in opens them.
 	Setup httpwire.Access
 	// Store is what the app opens its store with.
 	Store sqlitestore.Config
@@ -107,8 +107,10 @@ func (c *Config) check() error {
 		return errors.New("backupapi: Config needs Backups, Open, Section, SettingsFile, Dir, Who and Restart")
 	case r.Class != httpwire.Session || !r.PersonOnly || r.RecentAuth != httpwire.RecentFullSignIn || r.Scope == "":
 		return errors.New("backupapi: Restore replaces all data, so it is a Session with PersonOnly, RecentFullSignIn and a Scope")
-	case c.Setup.Class == httpwire.Public:
-		return errors.New("backupapi: Setup is Public, and a backup holds people and what they have made; ask for the code of the setup")
+	case c.Setup.Class != 0 && (c.Setup.Class != httpwire.Key || slices.ContainsFunc(c.Setup.Schemes, func(s string) bool {
+		return slices.Contains(slices.Concat(c.Read.Schemes, c.Make.Schemes, r.Schemes), s)
+	})):
+		return errors.New("backupapi: Setup brings a backup back without a sign-in, so it is a Key with a scheme of its own, such as the code of the setup")
 	default:
 		return nil
 	}
@@ -164,7 +166,11 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 		Name: "state", Method: http.MethodGet, Path: "/backups/state", Access: c.c.Read, Response: reflect.TypeFor[State](),
 		Summary:     "Read how the backups stand",
 		Description: "Answers when the last good one was made, whether one is being made, what is wrong, how many of each thing there are now, and how the last way back went.",
-	}, bound(c.state))
+	}, func(name string) httpwire.Binding {
+		return httpwire.Bind(name, func(ctx context.Context, _ httpwire.NoParts) (State, error) {
+			return c.state(ctx, name == area+".state")
+		})
+	})
 	add(false, httpwire.Endpoint{
 		Name: "make", Method: http.MethodPost, Path: "/backups/make", Access: c.c.Make, Status: http.StatusAccepted, Response: reflect.TypeFor[Attempt](),
 		Summary:     "Make a backup now",
@@ -257,7 +263,8 @@ func when(t time.Time) *time.Time {
 	return &t
 }
 
-func (c *Calls) state(ctx context.Context, _ httpwire.NoParts) (State, error) {
+// state leaves the RestartNote out unless noted says that somebody is signed in.
+func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
 	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions))}
 	out.LastGood, out.LastFailed = c.ends(s)
@@ -278,7 +285,7 @@ func (c *Calls) state(ctx context.Context, _ httpwire.NoParts) (State, error) {
 	if out.Change, err = c.change(ctx); err != nil {
 		return out, err
 	}
-	if err = c.today(ctx, out.Counts); err == nil && c.c.RestartNote != nil {
+	if err = c.today(ctx, out.Counts); err == nil && noted && c.c.RestartNote != nil {
 		out.RestartNote, err = c.c.RestartNote(ctx)
 	}
 	return out, err

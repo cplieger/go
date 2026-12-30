@@ -40,7 +40,7 @@ store, err := sqlitestore.Open(ctx, config)
 if errors.Is(err, sqlitestore.ErrMissing) {
 	found, e := backups.List(ctx)
 	if e != nil || len(found.Backups) > 0 {
-		return errors.New("the data is gone and backups are there: use the command store restore") // or offer them in your setup
+		return errors.New("the data is gone and backups are there: use the command store restore") // or see "At the first start"
 	}
 	store, err = sqlitestore.Create(ctx, config)      // a new app
 }
@@ -103,9 +103,15 @@ While a backup is made or a wish waits, a second one, a backup and a deletion ar
 
 Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as the code from the server's log.
 
-Give that as `Setup` in the `Config`, an access of its own. Then the adapter has five more calls, `backups.setup.runs`, `.state`, `.folders`, `.move` and `.restore`, under `/backups/setup/`, which do what those without `setup` do. `New` refuses a `Setup` that is `Public`: a backup holds people and what they have made. Your guard has to refuse these calls once the app is set up.
+Give that as `Setup` in the `Config`. Then the adapter has five more calls, `backups.setup.runs`, `.state`, `.folders`, `.move` and `.restore`, under `/backups/setup/`, which do what those without `setup` do:
 
-1. The app makes its new, empty store as always, and shows its setup.
+```go
+Setup: httpwire.Access{Class: httpwire.Key, Schemes: []string{"setup"}},
+```
+
+The scheme stands among the `Schemes` of your table, with the header that carries the code. `New` refuses a `Setup` that is open to everybody, or that shares a scheme with `Read`, `Make` or `Restore`: somebody's own key or sign-in must not open these calls. Your guard refuses them once the app is set up.
+
+1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too, and the setup says first that they are there.
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
 4. The app starts again with the data of the backup. If your setup keeps its code in the store, there is a new one in the log now. Say so before the person presses the button.

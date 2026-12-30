@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -140,9 +142,14 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 			}
 			return "ada"
 		},
-		Restart:     func() { a.restart.Add(1) },
-		RestartNote: func(context.Context) (string, error) { return a.note, nil },
-		Counts:      map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}, "people": {File: "people", Table: "people"}},
+		Restart: func() { a.restart.Add(1) },
+		RestartNote: func(ctx context.Context) (string, error) {
+			if httpwire.PrincipalOf(ctx).Credential() == "setup" {
+				return "", errors.New("nobody is signed in")
+			}
+			return a.note, nil
+		},
+		Counts: map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}, "people": {File: "people", Table: "people"}},
 	}
 	for _, e := range edit {
 		e(&config)
@@ -790,11 +797,11 @@ func TestTheSetupTakesABackup(t *testing.T) {
 	}
 	code := []string{"X-Setup", "made-up", "Account-Expect", ""}
 	for name, got := range map[string]answer{
-		"the list":    a.call(t, http.MethodGet, "backups/setup/runs", ""),
-		"the state":   a.call(t, http.MethodGet, "backups/setup/state", ""),
-		"the folders": a.call(t, http.MethodGet, "backups/setup/folders", ""),
-		"another one": a.call(t, http.MethodPost, "backups/setup/move", `{"folder":"nas"}`, "Account-Expect", ""),
-		"a restore":   a.call(t, http.MethodPost, "backups/setup/restore", `{"run":"x"}`, "Account-Expect", ""),
+		"the list":       a.call(t, http.MethodGet, "backups/setup/runs", ""),
+		"the state":      a.call(t, http.MethodGet, "backups/setup/state", ""),
+		"the folders":    a.call(t, http.MethodGet, "backups/setup/folders", ""),
+		"another folder": a.call(t, http.MethodPost, "backups/setup/move", `{"folder":"nas"}`, "Account-Expect", ""),
+		"a restore":      a.call(t, http.MethodPost, "backups/setup/restore", `{"run":"x"}`, "Account-Expect", ""),
 	} {
 		if got.code != "auth_forbidden" {
 			t.Errorf("%s without the code: %d %s", name, got.status, got.body)
@@ -802,6 +809,9 @@ func TestTheSetupTakesABackup(t *testing.T) {
 	}
 	if got := a.call(t, http.MethodPost, "backups/setup/move", `{"folder":"nas"}`, code...); got.status != http.StatusNoContent {
 		t.Fatalf("the folder: %d %s", got.status, got.body)
+	}
+	if f := as[backupapi.Folders](t, http.StatusOK, a.call(t, http.MethodGet, "backups/setup/folders", "", code...)); f.Chosen == nil || *f.Chosen != "nas" || f.Gone {
+		t.Errorf("the folders: %+v", f)
 	}
 	runs := as[backupapi.Runs](t, http.StatusOK, a.call(t, http.MethodGet, "backups/setup/runs", "", code...)).Runs
 	if len(runs) != 1 || runs[0].Counts["notes"] != 1 {
@@ -830,17 +840,22 @@ func TestNoMoveWhileARestoreWaits(t *testing.T) {
 func TestWhoMayDoWhat(t *testing.T) {
 	a := newApp(t)
 	run := string(a.made(t).Run)
+	var early []string
 	for _, ep := range a.api.Table().Endpoints {
 		if strings.HasPrefix(ep.Name, "backups.setup.") {
-			if !slices.Equal(ep.Access.Schemes, setup.Schemes) {
+			if !reflect.DeepEqual(ep.Access, setup) {
 				t.Errorf("%s admits %+v", ep.Name, ep.Access)
 			}
+			early = append(early, strings.TrimPrefix(ep.Name, "backups.setup."))
 			continue
 		}
 		danger := ep.Method != http.MethodGet && ep.Name != "backups.make" && ep.Name != "settings.import" && ep.Checks == "" || ep.Name == "backups.folders"
 		if is := ep.Access.PersonOnly && ep.Access.RecentAuth == httpwire.RecentFullSignIn && ep.Access.Scope == "admin"; is != danger {
 			t.Errorf("%s admits %+v", ep.Name, ep.Access)
 		}
+	}
+	if want := []string{"folders", "move", "restore", "runs", "state"}; !slices.Equal(slices.Sorted(slices.Values(early)), want) {
+		t.Errorf("the calls of the setup are %v, want %v", early, want)
 	}
 	a.lacks = "admin"
 	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`); got.code != "auth_forbidden" {
@@ -861,9 +876,20 @@ func TestWhoMayDoWhat(t *testing.T) {
 		if _, err := backupapi.New(c); err == nil {
 			t.Errorf("New lets %s bring a backup back", name)
 		}
-		c.Restore, c.Setup = admin, httpwire.Access{Class: httpwire.Public}
+	}
+	for name, of := range map[string]httpwire.Access{
+		"anybody":           {Class: httpwire.Public},
+		"who may read":      mayRead,
+		"a key of somebody": {Class: httpwire.Key, Schemes: []string{"setup", "key"}},
+		"an administrator":  admin,
+	} {
+		c := backupapi.Config{Backups: a.b, Open: func() *sqlitestore.Set { return a.set }, Section: backupapi.Section(), SettingsFile: "app", Dir: "/x", Who: func(context.Context) string { return "" }, Restart: func() {}, Read: mayRead, Make: mayMake, Restore: admin, Setup: setup}
+		if _, err := backupapi.New(c); err != nil {
+			t.Fatal(err)
+		}
+		c.Setup = of
 		if _, err := backupapi.New(c); err == nil {
-			t.Error("New lets anybody bring a backup back during the setup")
+			t.Errorf("New lets %s bring a backup back as if there was nobody yet", name)
 		}
 	}
 }
