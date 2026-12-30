@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // withheld stands in a log line for an address that could show a password.
@@ -13,8 +14,9 @@ const withheld = "[url withheld]"
 // port that the scheme of a web address means anyway. It never shows a user name,
 // a password, a path, a query or a fragment, so it is the one for an address a
 // person entered, such as a webhook's, whose path can be the key. It answers
-// "[url withheld]" for a text without a scheme and a host, and for one that may
-// hide a password (see [Form].HasHiddenUserInfo), and "" for an empty one.
+// "[url withheld]" for a text without a scheme and a host, for one that may hide a
+// password (see [Form].HasHiddenUserInfo), and for one whose host has a character that
+// no name has, since a key can stand there. It answers "" for an empty one.
 func LogOrigin(raw string) string {
 	u, instead := loggable(raw)
 	if u == nil {
@@ -44,10 +46,24 @@ func loggable(raw string) (u *url.URL, instead string) {
 	switch {
 	case f.Class == ClassEmpty:
 		return nil, ""
-	case f.Class != ClassAbsolute || f.HasHiddenUserInfo:
+	case f.Class != ClassAbsolute || f.HasHiddenUserInfo || oddHost(u):
 		return nil, withheld
 	}
 	return u, ""
+}
+
+// oddHost reports an ASCII character in u's host that stands in no name, such as the '&'
+// of http://nas.example&token=secret, where somebody forgot the "/?" and every parser
+// takes the token for a part of the host. A comma parts the hosts of a database's
+// address, which no web address has more than one of.
+func oddHost(u *url.URL) bool {
+	if strings.HasPrefix(u.Host, "[") {
+		return false
+	}
+	return strings.ContainsFunc(u.Host, func(r rune) bool {
+		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r >= utf8.RuneSelf
+		return !letter && !strings.ContainsRune("-._:", r) && (r != ',' || isAuthorityScheme(u.Scheme))
+	})
 }
 
 func logOrigin(u *url.URL) string {

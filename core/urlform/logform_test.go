@@ -70,6 +70,20 @@ func TestAnAddressInALogLine(t *testing.T) {
 		{"mongodb://bob:secret@a:27017,b:27017/db", "mongodb://a:27017,b:27017", "mongodb://a:27017,b:27017/db"},
 		{"https://nas.example:/x", "https://nas.example", "https://nas.example/x"},
 
+		// A key behind the host, where the "/?" was forgotten.
+		{"https://plex.example&X-Plex-Token=secret", withheld, withheld},
+		{"https://plex.example;secret", withheld, withheld},
+		{"https://plex.example,secret/x", withheld, withheld},
+		{"https://plex.example=secret", withheld, withheld},
+		{"https://plex.example$secret", withheld, withheld},
+		{"https://plex.example~secret", withheld, withheld},
+		{`https://plex.example"secret`, withheld, withheld},
+		{"http://192.0.2.5&X-Plex-Token=secret", withheld, withheld},
+		{"http://192.0.2.5:32400&X-Plex-Token=secret", withheld, withheld},
+		{"wss://plex.example&token=secret", withheld, withheld},
+		{"redis://plex.example&token=secret", withheld, withheld},
+		{"http://plex_server:32400/x", "http://plex_server:32400", "http://plex_server:32400/x"},
+
 		// No scheme and host.
 		{"bob:secret@nas.example/x", withheld, withheld},
 		{"nas.example/x", withheld, withheld},
@@ -151,6 +165,13 @@ func FuzzLogURL(f *testing.F) {
 			}
 			if got := urlform.LogURL(raw); got != withheld && got != "https://nas.example/path" {
 				t.Fatalf("LogURL(%q) = %q", raw, got)
+			}
+		}
+		// A sign that no name has keeps what stands behind it out of the line. With an '@'
+		// all of it is a user name.
+		for _, sign := range []string{"&", ";", ",", "=", "+", "$", "!", "'", "(", ")", "*", "~"} {
+			if got := urlform.LogOrigin("https://nas.example" + sign + secret); got != withheld && !strings.Contains(secret, "@") {
+				t.Fatalf("LogOrigin of a host with %q and %q behind it = %q", sign, secret, got)
 			}
 		}
 		for _, got := range []string{urlform.LogOrigin(secret), urlform.LogURL(secret)} {
