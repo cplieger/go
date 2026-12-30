@@ -189,6 +189,9 @@ type securityConfig struct {
 	csp               string
 	permissionsPolicy string
 	coop              string
+	coep              string
+	corp              string
+	cspReportOnly     string
 }
 
 // SecurityOption configures SecurityHeaders.
@@ -200,6 +203,14 @@ type SecurityOption func(*securityConfig)
 // app needs. Unset by default.
 func WithCSP(policy string) SecurityOption {
 	return func(c *securityConfig) { c.csp = policy }
+}
+
+// WithCSPReportOnly sets the Content-Security-Policy-Report-Only header, a
+// policy a browser only reports on, in its console and where the policy says.
+// Use it beside WithCSP to try a stricter policy before it blocks anything.
+// Unset by default.
+func WithCSPReportOnly(policy string) SecurityOption {
+	return func(c *securityConfig) { c.cspReportOnly = policy }
 }
 
 // WithFrameOptions overrides the X-Frame-Options header (default "DENY"). Pass
@@ -225,6 +236,22 @@ func WithPermissionsPolicy(v string) SecurityOption {
 // Unset by default.
 func WithCOOP(v string) SecurityOption {
 	return func(c *securityConfig) { c.coop = v }
+}
+
+// WithCOEP sets the Cross-Origin-Embedder-Policy header (e.g. "require-corp").
+// With WithCOOP("same-origin") it isolates the page, which a browser asks for
+// before it hands out SharedArrayBuffer and precise timers. A page then loads
+// only resources that allow it, such as those sent with WithCORP. Unset by
+// default.
+func WithCOEP(v string) SecurityOption {
+	return func(c *securityConfig) { c.coep = v }
+}
+
+// WithCORP sets the Cross-Origin-Resource-Policy header (e.g. "same-origin"),
+// which says whose pages may load the answer as an image, a script or the like.
+// Unset by default.
+func WithCORP(v string) SecurityOption {
+	return func(c *securityConfig) { c.corp = v }
 }
 
 // The two relational rules an HSTS value carries, both of them preload
@@ -301,8 +328,7 @@ func (h HSTS) header() string {
 // headers before calling next: X-Content-Type-Options: nosniff always, and by
 // default X-Frame-Options: DENY and Referrer-Policy:
 // strict-origin-when-cross-origin, which an option overrides or, given "",
-// omits. Content-Security-Policy, Permissions-Policy and
-// Cross-Origin-Opener-Policy are sent only when their options are given. It never
+// omits. Every other header is sent only when its option is given. It never
 // sends Strict-Transport-Security, which the product-port gates own. A handler
 // can still override or delete any of these headers on its response.
 func SecurityHeaders(opts ...SecurityOption) Middleware {
@@ -324,7 +350,10 @@ func SecurityHeaders(opts ...SecurityOption) Middleware {
 			setIfNonEmpty(h, "Referrer-Policy", c.referrerPolicy)
 			setIfNonEmpty(h, "Content-Security-Policy", c.csp)
 			setIfNonEmpty(h, "Permissions-Policy", c.permissionsPolicy)
+			setIfNonEmpty(h, "Content-Security-Policy-Report-Only", c.cspReportOnly)
 			setIfNonEmpty(h, "Cross-Origin-Opener-Policy", c.coop)
+			setIfNonEmpty(h, "Cross-Origin-Embedder-Policy", c.coep)
+			setIfNonEmpty(h, "Cross-Origin-Resource-Policy", c.corp)
 			next.ServeHTTP(w, r)
 		})
 	}

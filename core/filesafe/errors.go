@@ -31,14 +31,14 @@ var (
 	ErrFileTooLarge = errors.New("filesafe: file too large")
 	// ErrSymlinkTarget is returned when the target path is a symlink, which
 	// every write entry point, OpenRegularNoFollow, OpenRegularInRootNoFollow,
-	// the private and data directory forms and the lease functions refuse, and
-	// by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
+	// OpenRootNoFollow, the private and data directory forms and the lease
+	// functions refuse, and by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
 	// ErrRaced is returned when a name changed between a check and the act
 	// after it: by OpenRegularInRootNoFollow, the directory opens and rooted
 	// checks, SyncDirInRoot, the lease functions (also for a lock file no
-	// longer at the name, instead of ErrLeaseHeld for one), OpenParentInRoot
-	// (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
+	// longer at the name, instead of ErrLeaseHeld for one), OpenRootNoFollow,
+	// OpenParentInRoot (so RemoveFileInRoot), and a write or probe whose mkdir-made level was
 	// then gone, not a directory, another one or, under WithMkdirMode, not
 	// empty. A retry is the sane response, unlike ErrSymlinkTarget, a permanent
 	// verdict about what is at the name. Match with errors.Is.
@@ -49,8 +49,8 @@ var (
 	// the lease functions refuse. Match with errors.Is; for the mode,
 	// errors.As a *NotRegularError.
 	ErrNotRegular = errors.New("filesafe: not a regular file")
-	// ErrNotDirectory is returned by the private and data directory forms when
-	// the name is occupied by something other than a directory, and by
+	// ErrNotDirectory is returned by OpenRootNoFollow and the private and data
+	// directory forms when the name is occupied by something other than a directory, and by
 	// OpenParentInRoot for an ancestor of the name that is neither a directory
 	// nor a symlink. Match with errors.Is; for the mode, errors.As a
 	// *NotDirectoryError.
@@ -329,7 +329,8 @@ func unboxName(p *string) string {
 func FailedName(err error) (string, bool) {
 	var named namedError
 	if errors.As(err, &named) {
-		return named.failedName(), true
+		name := named.failedName()
+		return name, name != ""
 	}
 	return "", false
 }
@@ -667,11 +668,20 @@ type FileTooLargeError struct {
 	Size int64
 	// Limit is the cap: ReadBounded's maxBytes or WithMaxBytes.
 	Limit int64
+	// Grew says that the file was within Limit right before the read and over it
+	// after: somebody was still writing, so a later read can find a whole file,
+	// even one within Limit. It is false for a file that tells no size, such as
+	// a pipe or one of /proc.
+	Grew bool
 }
 
 // Error renders the verdict and both sizes.
 func (e *FileTooLargeError) Error() string {
-	return fmt.Sprintf("%s: %d bytes (max %d)", ErrFileTooLarge.Error(), e.Size, e.Limit)
+	msg := fmt.Sprintf("%s: %d bytes (max %d)", ErrFileTooLarge.Error(), e.Size, e.Limit)
+	if e.Grew {
+		msg += "; the file grew during the read"
+	}
+	return msg
 }
 
 // Unwrap returns ErrFileTooLarge, so errors.Is matches the verdict.

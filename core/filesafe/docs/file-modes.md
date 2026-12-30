@@ -60,6 +60,19 @@ The reach is yours to tell, because the call logs nothing. `OpenDataDir` is for 
 
 After an error no folder comes back, and one the call made can stay on the disk: the next call finds it and judges it. A retry can succeed after `ErrRaced` and `ErrParentNotSynced`. The `Name` of the returned root is not the path you gave, so use your own path in a message.
 
+### A folder you were given
+
+`OpenRootNoFollow(dir)` opens a folder that somebody else provides, such as an export folder a person named in a setting. `os.OpenRoot(dir)` follows a link at `dir`, so whoever can put a link there decides where your files land. `OpenRootNoFollow` refuses the link with `ErrSymlinkTarget`, and anything else that is no folder with `ErrNotDirectory`. Links above `dir` are followed, because a mount is often reached through one.
+
+| The folder | Call | When it is missing | Its owner | Who else can reach it |
+| --- | --- | --- | --- | --- |
+| Belongs to your program, such as its data folder | `OpenDataDir`, or `OpenPrivateDir` for keys | it is made | has to be the effective user | is reported |
+| Is provided by somebody else, such as an export folder or a media library | `OpenRootNoFollow` | an error matches `fs.ErrNotExist` | can be anybody | is not looked at |
+
+Your process has to be able to read the folder above `dir`, because the call opens that one first. Permission to pass through it is not enough, and the error then matches `fs.ErrPermission`. When something else takes the name of the folder during the call, it looks once more and judges what is there now. That also covers a folder that is mounted by the first access to it. When the name changes again, the error is `ErrRaced`, and a retry can succeed.
+
+To report who can reach the folder, give `ReachOf` the file that `root.Open(".")` returns. The `Name` of the root is not the path you gave, so use your own path in a message.
+
 ### Checking without creating
 
 `CheckDataDir(dir)` reaches the same verdict on a directory that must already exist, and creates, changes and syncs nothing. It opens `dir` itself without following a symlink, with no parent opened first as the open forms do, requires a directory owned by the effective uid and returns its reach, which it does not log. A missing `dir` matches `fs.ErrNotExist`. The refusals are `OpenPrivateDir`'s: `ErrSymlinkTarget`, `ErrNotDirectory` and `ErrNotOwned`. Use it where a missing directory means something is wrong, such as a key directory a separate setup step created, and raise a reach that is not nil.
@@ -111,7 +124,7 @@ Every form returns a nil `*Reach` when it showed that the owner alone can reach 
 
 `ReachOf` reports on a file or folder another user may own, such as an export folder an operator chose: the owner it leaves out is the uid on the descriptor, so an entry granting your own uid access to another user's folder counts. It refuses a nil file, an object that is neither a regular file nor a directory, and a failed stat, and it authorizes no write. On Windows it refuses every file with `ErrModeUnsupported`. It reports on the object the descriptor holds, so probe the descriptor you read or write through:
 
-- For a folder, `root.Open(".")` of an `*os.Root`, which no link can redirect, where you established that root yourself by a confined, no-follow open that checked it is a directory. A path you checked and then passed to `os.OpenRoot` can be swapped for a link in between.
+- For a folder, `root.Open(".")` of an `*os.Root`, which no link can redirect, where `OpenRootNoFollow` or one of the calls that hand a folder back open gave you that root. A path you checked and then passed to `os.OpenRoot` can be swapped for a link in between.
 - For a file you read, the descriptor from `OpenRegularInRootNoFollow`. On Linux its open refuses a link at the last component in the kernel. Elsewhere it compares the file it opened with the one it checked ([Confinement](confinement.md)). It follows a link at an ancestor, so a rule against those is yours, enforced while the parent is resolved (`OpenParentInRoot` pins the ancestors).
 - For a file you write, the descriptor held for that write.
 

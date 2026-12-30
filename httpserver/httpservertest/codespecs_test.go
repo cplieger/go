@@ -158,14 +158,16 @@ func TestCheckCodeSpecsStatuses(t *testing.T) {
 	specs := map[errcode.Code]errcode.Spec{
 		"matched_code": {Status: 404}, "wrapped_code": {Status: 409}, "split_code": {Status: 400},
 		"variable_code": {Status: 400}, "unset_code": {}, "after_code": {Status: 400}, "variadic_code": {Status: 400},
+		"wait_code": {Status: 429}, "slots_code": {Status: 429}, "short_code": {Status: 400},
 	}
 	r := record(t, func(tb testing.TB) { CheckCodeSpecs(tb, statusDir, specs) })
 	if r.fatal != "" {
 		t.Fatalf("fatal = %q", r.fatal)
 	}
 	want := []string{
-		`status.go:26:54 writes code "split_code" with status 422, but its errcode.Spec Status is 400`,
-		`status.go:28:41 writes code "unset_code" with status 418, but its errcode.Spec Status is 0`,
+		`status.go:37:54 writes code "split_code" with status 422, but its errcode.Spec Status is 400`,
+		`status.go:39:41 writes code "unset_code" with status 418, but its errcode.Spec Status is 0`,
+		`status.go:44:46 writes code "short_code" with status 422, but its errcode.Spec Status is 400`,
 	}
 	if len(r.errors) != len(want) {
 		t.Fatalf("failures = %q, want exactly %q", r.errors, want)

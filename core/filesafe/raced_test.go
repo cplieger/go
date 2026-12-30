@@ -77,9 +77,8 @@ func TestOpenParentInRoot_SwappedComponentIsErrRaced(t *testing.T) {
 
 // TestRacedOpen_Classification pins racedOpen's rule directly: ENOTDIR, ELOOP,
 // ENXIO and os.Root's own errors are races, a name that is no longer what the
-// Lstat saw or is present after an open that found nothing is a race, and a
-// vanished name or any other failure on an unchanged name, EOPNOTSUPP
-// included, is not.
+// Lstat saw, is gone, or is present after an open that found nothing is a race,
+// and any other failure on an unchanged name, EOPNOTSUPP included, is not.
 func TestRacedOpen_Classification(t *testing.T) {
 	t.Parallel()
 	root, dir := openTestRoot(t)
@@ -114,8 +113,8 @@ func TestRacedOpen_Classification(t *testing.T) {
 		}
 	}
 
-	if got := racedOpen(root, "nothere", before, &fs.PathError{Op: "openat", Path: "nothere", Err: syscall.ENOENT}); errors.Is(got, ErrRaced) || !errors.Is(got, fs.ErrNotExist) {
-		t.Errorf("racedOpen(vanished) = %v, want fs.ErrNotExist and not ErrRaced", got)
+	if got := racedOpen(root, "nothere", before, &fs.PathError{Op: "openat", Path: "nothere", Err: syscall.ENOENT}); !errors.Is(got, ErrRaced) || !errors.Is(got, fs.ErrNotExist) {
+		t.Errorf("racedOpen(vanished) = %v, want ErrRaced holding fs.ErrNotExist", got)
 	}
 
 	// The name now a symlink out of the root: the open fails as an escape,

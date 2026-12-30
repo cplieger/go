@@ -65,10 +65,17 @@ Use `WithGzipSkip` for a route whose writes must reach the client as they happen
 | `WithReferrerPolicy(v)` | `Referrer-Policy`, default `strict-origin-when-cross-origin` |
 | `WithPermissionsPolicy(v)` | `Permissions-Policy`, none by default |
 | `WithCOOP(v)` | `Cross-Origin-Opener-Policy`, none by default |
+| `WithCOEP(v)` | `Cross-Origin-Embedder-Policy`, none by default |
+| `WithCORP(v)` | `Cross-Origin-Resource-Policy`, none by default |
+| `WithCSPReportOnly(policy)` | `Content-Security-Policy-Report-Only`, none by default |
 
 `SecurityHeaders` never sends `Strict-Transport-Security`. On the [two-port listener](listener.md) the gates apply `SecurityHeaders` themselves, from `GateConfig.Security`, so an app there mounts it on no product port.
 
 Pass an empty string to leave out a header that has a default. The middleware builds no Content-Security-Policy, because a policy must match your own script and style sources. Pass the exact policy with `WithCSP`. [Static assets and CSP hashes](static-assets.md) shows how to hash-pin inline scripts in it.
+
+`WithCSPReportOnly` sends a second policy that a browser only reports on. Try a stricter policy with it before it blocks anything.
+
+`WithCOOP("same-origin")` and `WithCOEP("require-corp")` together isolate a page, which a browser asks for before it hands out `SharedArrayBuffer`. The page then loads only resources that allow it. Send your own with `WithCORP("same-origin")`.
 
 ### HSTS
 

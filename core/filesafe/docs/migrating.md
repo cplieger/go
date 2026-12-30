@@ -2,6 +2,24 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff core/<your version>..core/<new version> -- core/filesafe/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A name that vanishes during an open is ErrRaced
+
+`OpenRegularInRootNoFollow`, `ReadPrivateInRootNoFollow`, `OpenParentInRoot`, `RemoveFileInRoot` and the `*InRoot` leases look at a name before they open it. When the name is there at that look and gone at the open, the error now matches `ErrRaced` as well as `fs.ErrNotExist`. `CauseOf` then answers `CauseRaced`, where it answered `CauseNotFound`.
+
+1. If you treat `fs.ErrNotExist` as "nothing is there", you need no change.
+2. If you ask for `ErrRaced` first and try again, expect `fs.ErrNotExist` alone from the next call.
+3. If you count or show `CauseNotFound`, a file that another program is replacing or removing at that moment is `CauseRaced` there.
+
+When the look after a failed open fails too, the error says so, and holds both causes.
+
+## ReadBoundedFile takes any fs.File
+
+`ReadBoundedFile` takes an `fs.File`, so a file of an `fs.FS` can be read under a limit too. A call that passes an `*os.File` stays as it is. `FileTooLargeError` has a new field, `Grew`, which is true when the file was within the limit at first and grew past it during the read.
+
+1. If you keep `ReadBoundedFile` in a variable or a field, change the type of its second parameter from `*os.File` to `fs.File`.
+2. If you write a `FileTooLargeError` without field names, add the third value.
+3. If you tell the two cases apart by the text of the error, read `Grew` instead. The text stays the same, but for a file that tells no size, such as a pipe: it no longer says that such a file grew.
+
 ## Private and data folders are opened, not only checked
 
 `EnsurePrivateDir`, `EnsureDataDir` and their `*InRoot` forms judged a folder and closed it again, so another folder could take the name before you opened it. They are gone, and so are the names deprecated earlier. `OpenPrivateDir`, `OpenDataDir` and their `*InRoot` forms make or find the folder, judge it and hand that same folder back open ([A folder handed back open](file-modes.md#a-folder-handed-back-open)).

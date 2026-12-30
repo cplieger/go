@@ -401,13 +401,17 @@ func checkComponent(path string, euid int, leafIsRoot bool, trust Trust) error {
 	if err != nil {
 		return &CustodyError{Kind: CustodyExamine, Depth: depth, ID: -1, subject: subjectComponent, cause: ReduceOSError(err)}
 	}
+	mode := fi.Mode()
+	subject := subjectComponent
+	if mode.IsDir() {
+		subject = subjectDir
+	}
 	stat, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return &CustodyError{Kind: CustodyOwner, Depth: depth, ID: -1, subject: subjectComponent}
+		return &CustodyError{Kind: CustodyOwner, Depth: depth, ID: -1, subject: subject}
 	}
-	mode := fi.Mode()
 	if owner := int(stat.Uid); !trust.allowsOwner(owner, euid) {
-		return trust.ownerErr(owner, depth, subjectComponent, CustodyOwner)
+		return trust.ownerErr(owner, depth, subject, CustodyOwner)
 	}
 	if !mode.IsDir() {
 		return &CustodyError{Kind: CustodyNotDirectory, Depth: depth, ID: -1, subject: subjectComponent}
@@ -453,13 +457,13 @@ func checkSymlink(path string, owner, euid int, parentShared bool, trust Trust) 
 }
 
 func (t Trust) ownerErr(owner, depth int, subject custodySubject, kind CustodyKind) error {
-	return &CustodyError{Kind: kind, Depth: depth, Principal: PrincipalNamedUser, ID: int64(owner), subject: subject, hint: len(t.UIDs) == 0}
+	return &CustodyError{Kind: kind, Depth: depth, Principal: PrincipalNamedUser, ID: uidOf(owner), subject: subject, hint: len(t.UIDs) == 0}
 }
 
 // writerErr names p; only a user writer gets the Trust.UIDs hint, since no
 // declaration covers a group or everyone.
 func (t Trust) writerErr(p principal, depth int, mode os.FileMode, subject custodySubject, kind CustodyKind) error {
-	id := int64(p.id)
+	id := uidOf(p.id)
 	if p.kind == principalEveryone {
 		id = -1
 	}
