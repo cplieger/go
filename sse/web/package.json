@@ -4,9 +4,7 @@
   "description": "Server-Sent Events hub and client that resume from an exact cursor and reconcile after sleep",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": [
-    "./src/feed/worker.ts"
-  ],
+  "sideEffects": false,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cplieger/go.git",
@@ -27,9 +25,7 @@
     "typescript"
   ],
   "exports": {
-    ".": "./src/index.ts",
-    "./feed": "./src/feed/index.ts",
-    "./feed/worker": "./src/feed/worker.ts"
+    ".": "./src/index.ts"
   },
   "files": [
     "src/",

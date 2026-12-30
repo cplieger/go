@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side. To see the steps between two pins, run `git diff sse/v3.0.0-dev.<old>..sse/v3.0.0-dev.<new> -- sse/docs/migrating.md`.
 
+## The change feed is gone
+
+An app with a stream of its own changes nothing: the hub, `createStream`, `createWorkerHost` and `attachToWorker` stay as they are. An app with the change feed uses httpwire's [live lists](https://github.com/cplieger/go/blob/dev/httpwire/docs/live-lists.md) in its place.
+
+1. Take the steps in [httpwire's upgrade page](https://github.com/cplieger/go/blob/dev/httpwire/docs/migrating.md) for each list a page showed through `createFeed`.
+2. Remove every import of `github.com/cplieger/go/sse/v3/feedwire`, `@cplieger/sse/feed` and `@cplieger/sse/feed/worker`. The package and both entries no longer exist.
+3. Remove the `@cplieger/sse/feed/worker` script from your bundle's entries.
+4. If the same stream carries events of your own, take `feed.onFrame` out of your `onFrame` and `retainListening` out of your worker script. `createWorkerHost` still takes a `retain` function of your own.
+5. If nothing else in your app uses sse, remove the Go module and the npm package.
+
 ## The hub and the client close their small gaps
 
 ### Server
@@ -107,7 +117,7 @@ New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingU
 
 1. The `open` `StreamState` carries `build: string | null`, the build its hello announced. A test that builds an `open` `StreamState` literal adds it. Read `state().build` in your `open` handler where you read the build before your reads.
 2. A feed the app attaches itself, with `reconnect` in place of `stream`, also takes `reset: (change) => link.reset(change)`, which `Feed.reset(change)` calls; `reconnect` keeps the cursor and is called only to recover lost track.
-3. `FeedSink.stale()` is now `read(seed, signal)`, and a sink implements `clear()`. `watch(kind, sink)` loses its `seed` parameter and starts the first read itself, so move your first load into the sink's `read`, and `Subscription.seed` becomes `reread()`, for a screen's Retry. The sink calls `seed` with every page's headers, passes `signal` to its requests and commits no row once it aborted ([The change feed](feed.md)).
+3. `FeedSink.stale()` is now `read(seed, signal)`, and a sink implements `clear()`. `watch(kind, sink)` loses its `seed` parameter and starts the first read itself, so move your first load into the sink's `read`, and `Subscription.seed` becomes `reread()`, for a screen's Retry. The sink calls `seed` with every page's headers, passes `signal` to its requests and commits no row once it aborted.
 4. A paged read pages by keyset or over a stable snapshot, or restarts an offset traversal when the collection changes during it, and stages pages by key until the read succeeds.
 5. A read is positioned at its lowest seed. A read that rejects after a seed has failed. A subscription read during a catch-up takes none of that catch-up's answer. A read with no position that heard a frame is read again once. A connection's `listening` frame that omits a source, or names it under a new epoch, aborts that source's reads, drops its catch-up and calls `clear()` on its sinks.
 

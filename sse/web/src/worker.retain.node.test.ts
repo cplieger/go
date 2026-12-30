@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { retainListening } from "./feed/retain.js";
 import type { LifecycleEvent } from "./lifecycle.js";
 import type { TabToWorker, WorkerToTab } from "./port-protocol.js";
 import type { Frame } from "./stream.js";
@@ -16,13 +15,14 @@ import { createVersionMap } from "./versions.js";
 import { type WorkerHost, type WorkerHostOptions, createWorkerHost } from "./worker.js";
 
 const A = "aaaaaaaaaaaaaaaa";
-const E1 = "9f2c4e1a7b3d5f60819a2b3c4d5e6f70";
-const W1 = "3.4";
 const HB = 60_000;
 
-const LISTENING = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":5}}]}`;
-const changedData = (rev: number): string =>
-  `{"source":"store","epoch":"${E1}","rev":${String(rev)},"kinds":["runs"]}`;
+/** A `retain` that keeps the data of every frame, in order, in one `seen` frame. */
+const keepAll = (retained: Frame | null, f: Frame): Frame => ({
+  type: "seen",
+  data: retained === null ? f.data : `${retained.data},${f.data}`,
+  id: null,
+});
 
 const hosts: WorkerHost[] = [];
 
@@ -126,42 +126,41 @@ afterEach(async () => {
 
 describe("createWorkerHost: retain", () => {
   it("an attaching tab receives the retained frame inside onAttach before any later frame", async () => {
-    const { host, sf } = hostWith(retainListening);
+    const { host, sf } = hostWith(keepAll);
     const first = tab(host, "t1");
     await open(sf);
-    await push(sf, "listening", LISTENING, null);
-    await push(sf, "changed", changedData(9), `${A}:1`);
+    await push(sf, "note", "a", null);
+    await push(sf, "note", "b", `${A}:1`);
     const second = tab(host, "t2");
     await settle();
-    await push(sf, "changed", changedData(10), `${A}:2`);
+    await push(sf, "note", "c", `${A}:2`);
 
-    const retained = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":9}}]}`;
     const generation = host.stream().state().generation;
     expect(second.got.map((m) => m.type)).toEqual(["frame", "state", "lifecycle", "frame"]);
     expect(second.got[0]).toEqual({
       type: "frame",
-      frame: { type: "listening", data: retained, id: null },
+      frame: { type: "seen", data: "a,b", id: null },
       generation,
     });
-    expect(frames(second.got)[1]?.data).toBe(changedData(10));
-    expect(frames(first.got).map((f) => f.type)).toEqual(["listening", "changed", "changed"]);
+    expect(frames(second.got)[1]?.data).toBe("c");
+    expect(frames(first.got).map((f) => f.data)).toEqual(["a", "b", "c"]);
   });
 
   it("a host without retain posts no frame at the attach", async () => {
     const { host, sf } = hostWith(undefined);
     tab(host, "t1");
     await open(sf);
-    await push(sf, "listening", LISTENING, null);
+    await push(sf, "note", "a", null);
     const second = tab(host, "t2");
     await settle();
     expect(frames(second.got)).toEqual([]);
   });
 
   it("the retained frame is cleared when the connection ends", async () => {
-    const { host, sf } = hostWith(retainListening);
+    const { host, sf } = hostWith(keepAll);
     tab(host, "t1");
     await open(sf);
-    await push(sf, "listening", LISTENING, null);
+    await push(sf, "note", "a", null);
     sf.connections.at(-1)?.end();
     await settle();
     expect(host.stream().state().kind).not.toBe("open");
@@ -178,15 +177,15 @@ describe("createWorkerHost: retain", () => {
       if (f.type === "boom") {
         throw boom;
       }
-      return retainListening(r, f);
+      return keepAll(r, f);
     });
     const first = tab(host, "t1");
     await open(sf);
-    await push(sf, "listening", LISTENING, null);
+    await push(sf, "note", "a", null);
     await push(sf, "boom", "{}", null);
     expect(reported).toEqual([boom]);
     expect(sf.connections).toHaveLength(2);
-    expect(frames(first.got).map((f) => f.type)).toEqual(["listening", "boom"]);
+    expect(frames(first.got).map((f) => f.type)).toEqual(["note", "boom"]);
     const second = tab(host, "t2");
     await settle();
     expect(frames(second.got)).toEqual([]);
@@ -196,11 +195,11 @@ describe("createWorkerHost: retain", () => {
 describe("createWorkerHost: a tab that slept", () => {
   /** Two tabs on an open stream, the second asleep until its port expired. */
   async function asleep(): Promise<{ host: WorkerHost; sf: ScriptedFetch; second: Tab }> {
-    const { host, sf } = hostWith(retainListening);
+    const { host, sf } = hostWith(keepAll);
     tab(host, "t1");
     const second = tab(host, "t2");
     await open(sf);
-    await push(sf, "listening", LISTENING, null);
+    await push(sf, "note", "a", null);
     second.asleep = true;
     await beats(5, sf);
     second.got.length = 0;
@@ -209,15 +208,14 @@ describe("createWorkerHost: a tab that slept", () => {
 
   it("gets what it missed as the retained frame, before any later one and before it counts as repaired", async () => {
     const { host, sf, second } = await asleep();
-    await push(sf, "changed", changedData(9), `${A}:1`);
+    await push(sf, "note", "b", `${A}:1`);
     expect(second.got).toEqual([]);
 
     second.asleep = false;
     await beats(1, sf);
-    await push(sf, "changed", changedData(10), `${A}:2`);
+    await push(sf, "note", "c", `${A}:2`);
 
-    const retained = `{"feed":2,"wire":"${W1}","sources":[{"source":"store","epoch":"${E1}","floors":{"runs":9}}]}`;
-    expect(frames(second.got).map((f) => f.data)).toEqual([retained, changedData(10)]);
+    expect(frames(second.got).map((f) => f.data)).toEqual(["a,b", "c"]);
     const repaired = second.got.findIndex(
       (m) => m.type === "lifecycle" && m.event.kind === "port_repaired",
     );
@@ -248,10 +246,10 @@ describe("createWorkerHost: a tab that slept", () => {
   });
 
   it("hears once of a change that its own return causes", async () => {
-    const { host, sf } = hostWith(retainListening);
+    const { host, sf } = hostWith(keepAll);
     const only = tab(host, "t1");
     await open(sf);
-    await push(sf, "listening", LISTENING, null);
+    await push(sf, "note", "a", null);
     only.asleep = true;
     await beats(3, sf);
     only.got.length = 0;

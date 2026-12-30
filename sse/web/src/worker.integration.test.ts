@@ -63,6 +63,7 @@ interface PageOptions {
   readonly tag?: string;
   readonly url?: string;
   readonly supported?: boolean;
+  readonly heartbeatMs?: number;
   readonly fixtureUrl: string;
 }
 
@@ -72,16 +73,17 @@ function page(opts: PageOptions): Page {
   const runs: TabRevalidateContext[] = [];
   const workers: SharedWorker[] = [];
   let fallbackVersions: VersionMap | null = null;
+  const heartbeatMs = opts.heartbeatMs ?? HB;
   const query = new URLSearchParams({
     fixture: opts.fixtureUrl,
-    heartbeat: String(HB),
+    heartbeat: String(heartbeatMs),
     hidden: String(HIDDEN),
     bundle: opts.bundle ?? "1",
   });
   // Vite serves the entry as a module worker in dev; the classic form is the production bundle's.
   const url = opts.url ?? `${workerUrl}${workerUrl.includes("?") ? "&" : "?"}${query.toString()}`;
   const attachment = attachToWorker({
-    heartbeatMs: HB,
+    heartbeatMs,
     tag: opts.tag ?? "",
     ...(opts.supported === undefined ? {} : { supported: opts.supported }),
     spawn() {
@@ -232,7 +234,8 @@ describe.skipIf(!sharedWorkerAvailable)("worker host and tabs against the sse fi
     await client.mutate("chat", "closed-1");
     a.send({ type: "test:close" });
     await waitFor("worker_dead", () => a.ofKind("worker_dead").length === 1, 3 * HB + 4000);
-    expect(a.ofKind("worker_dead")[0]?.sinceLastPortMessageMs).toBeGreaterThanOrEqual(3 * HB);
+    // Firefox rounds its clocks to 1 ms, so its reading can be 1 ms short.
+    expect(a.ofKind("worker_dead")[0]?.sinceLastPortMessageMs).toBeGreaterThanOrEqual(3 * HB - 1);
     await waitFor(
       "recovered",
       () => a.workers.length === 2 && a.attachment.state()?.kind === "open",
@@ -471,7 +474,9 @@ describe.skipIf(!sharedWorkerAvailable)("worker host and tabs against the sse fi
 
   it("presence through the fixture: connected with the tag, acknowledgements per keepalive, gone at the hidden close and at aliveWindow while the socket stays, alive again on the next ack", async () => {
     const tag = `tag_${String(Date.now())}`;
-    const a = open({ tag });
+    // An acknowledgement needs one connection to live for 15 s. At HB a page that stalls for a few
+    // seconds is expired, and its stream closed as hidden.
+    const a = open({ tag, heartbeatMs: 5000 });
     await waitFor("open", () => a.attachment.state()?.kind === "open");
     const row = async (): Promise<{ connected: number; gone: boolean } | undefined> =>
       (await client.state()).presence.find((p) => p.tag === tag);
