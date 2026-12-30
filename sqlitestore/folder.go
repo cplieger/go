@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
 	"golang.org/x/sys/unix"
 )
@@ -189,6 +190,18 @@ func publish(from, to string) error {
 func put(from io.Reader, to string) error { return putUntil(context.Background(), from, to) }
 
 func putUntil(ctx context.Context, from io.Reader, to string) error {
+	return pour(ctx, to, func(f *os.File) (int64, error) { return io.CopyN(f, from, 16<<20) }) // the system copies it by itself, a piece at a time
+}
+
+// putFromShare is putUntil for a source that can stop answering.
+func putFromShare(ctx context.Context, from io.Reader, to string) error {
+	return pour(ctx, to, func(f *os.File) (int64, error) {
+		return silent.Call(ctx, silent.Piece, func() (int64, error) { return io.CopyN(f, from, 1<<20) })
+	})
+}
+
+// pour makes a file of pieces, until one is the last.
+func pour(ctx context.Context, to string, piece func(f *os.File) (int64, error)) error {
 	if err := remove(to); err != nil {
 		return err
 	}
@@ -198,7 +211,7 @@ func putUntil(ctx context.Context, from io.Reader, to string) error {
 	}
 	for err == nil {
 		if err = ctx.Err(); err == nil {
-			_, err = io.CopyN(f, from, 16<<20) // the system copies it by itself, a piece at a time
+			_, err = piece(f)
 		}
 	}
 	if e := notEnd(err); e != nil {

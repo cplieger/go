@@ -28,17 +28,18 @@ type Refusal string
 
 // The refusals.
 const (
-	RefusedLate      Refusal = "too_late"         // nobody has carried it out within an hour
-	RefusedCut       Refusal = "cut_short"        // the program or the machine has ended meanwhile
-	RefusedUnknown   Refusal = "unknown"          // there is no such backup or earlier state
-	RefusedNewer     Refusal = "newer"            // a newer version of the app made it
-	RefusedOlder     Refusal = "older"            // it is from before an update, and only that version goes back to it
-	RefusedDamaged   Refusal = "damaged"          // it cannot be read
-	RefusedForeign   Refusal = "foreign"          // somebody has changed it, or it is of another app
-	RefusedToday     Refusal = "today_unreadable" // a person has to say WithoutToday
-	RefusedRoom      Refusal = "no_room"
-	RefusedWithdrawn Refusal = "withdrawn" // a person has taken it back, or begun anew
-	RefusedOther     Refusal = "failed"    // the log has it
+	RefusedLate       Refusal = "too_late"         // nobody has carried it out within an hour
+	RefusedCut        Refusal = "cut_short"        // the program or the machine has ended meanwhile
+	RefusedUnknown    Refusal = "unknown"          // there is no such backup or earlier state
+	RefusedNewer      Refusal = "newer"            // a newer version of the app made it
+	RefusedOlder      Refusal = "older"            // it is from before an update, and only that version goes back to it
+	RefusedDamaged    Refusal = "damaged"          // it cannot be read
+	RefusedForeign    Refusal = "foreign"          // somebody has changed it, or it is of another app
+	RefusedToday      Refusal = "today_unreadable" // a person has to say WithoutToday
+	RefusedRoom       Refusal = "no_room"
+	RefusedFolderGone Refusal = "folder_gone" // the folder of the backups is not there, or does not answer
+	RefusedWithdrawn  Refusal = "withdrawn"   // a person has taken it back, or begun anew
+	RefusedOther      Refusal = "failed"      // the log has it
 )
 
 func refusal(err error) Refusal {
@@ -59,6 +60,8 @@ func refusal(err error) Refusal {
 		{sqlitestore.ErrDamaged, RefusedDamaged},
 		{sqlitestore.ErrNoRoom, RefusedRoom},
 		{sqlitestore.ErrFull, RefusedRoom},
+		{ErrFolderGone, RefusedFolderGone},
+		{sqlitestore.ErrSilent, RefusedFolderGone},
 		{context.Canceled, RefusedCut},
 		{context.DeadlineExceeded, RefusedCut},
 	} {

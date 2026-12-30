@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 // Choice is what a person wants back.
@@ -82,8 +83,14 @@ func (b *Backups) bringBack(ctx context.Context, c Choice) error {
 	return sqlitestore.Restore(ctx, b.c.Store, all...)
 }
 
-// chosen looks the names up, and refuses what can be seen before the store is touched.
+// chosen looks the names up, and refuses what can be seen before the store is touched. It
+// waits for no share that is gone.
 func (b *Backups) chosen(ctx context.Context, c Choice) ([]sqlitestore.Restoring, error) {
+	c.Names, c.WithoutToday = slices.Clone(c.Names), slices.Clone(c.WithoutToday) // the look can outlive the call
+	return silent.Call(ctx, silent.Look, func() ([]sqlitestore.Restoring, error) { return b.lookUp(ctx, c) })
+}
+
+func (b *Backups) lookUp(ctx context.Context, c Choice) ([]sqlitestore.Restoring, error) {
 	if len(c.Names) == 0 {
 		return nil, ErrNotOurs
 	}
