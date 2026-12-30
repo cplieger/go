@@ -103,19 +103,10 @@ const history = 1000
 func (s *Set) whole() part {
 	row, path := s.Name+".", "/"+s.Name+"/"
 	owners := []*httpwire.Owner{Owner(), storewire.Owner()}
-	inFile := []errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, settings.FieldOpenSecret}
-	fromApp := slices.Clone(owners)
+	inFile := both([]errcode.Code{httpwire.CodeInvalidBody, CodeRightMissing, settings.FieldOpenSecret}, s.Codes)
+	fromApp := both(owners, s.Owners)
 	for _, p := range s.sections {
-		for _, c := range p.codes {
-			if !slices.Contains(inFile, c) {
-				inFile = append(inFile, c)
-			}
-		}
-		for _, o := range p.owners {
-			if !slices.Contains(fromApp, o) {
-				fromApp = append(fromApp, o)
-			}
-		}
+		inFile, fromApp = both(inFile, p.codes), both(fromApp, p.owners)
 	}
 	return part{
 		endpoints: []httpwire.Endpoint{

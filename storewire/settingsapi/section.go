@@ -107,8 +107,8 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		title = name
 	}
 	row, path := set.Name+"."+name, "/"+set.Name+"/"+name
-	owners := append([]*httpwire.Owner{Owner(), storewire.Owner()}, s.Owners...)
-	codes := append([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, s.Codes...)
+	owners := both([]*httpwire.Owner{Owner(), storewire.Owner()}, set.Owners, s.Owners)
+	codes := both([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, set.Codes, s.Codes)
 	out := part{
 		endpoints: []httpwire.Endpoint{
 			{
@@ -167,6 +167,18 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		out.endpoints, out.bindings = nil, nil
 	}
 	return out, nil
+}
+
+// both is all of the lists, each entry once.
+func both[E comparable](lists ...[]E) (out []E) {
+	for _, l := range lists {
+		for _, e := range l {
+			if !slices.Contains(out, e) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
 }
 
 func viewed[T any](st settings.Stored[T], err error) (View[T], error) { return ViewOf(st), err } //nolint:gocritic // the store gives it by value

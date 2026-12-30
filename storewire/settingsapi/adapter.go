@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -27,6 +29,21 @@ type Set struct {
 	May func(ctx context.Context, right string) bool
 	// Who is the name that stands in the history for whoever makes the call.
 	Who func(ctx context.Context) string
+	// Saving is asked first in every write of the set, inside it and before
+	// anything is read or written: a save, a save that is sent again, and a file,
+	// also one that changes nothing. Its error takes the write back. It is for
+	// what has to be true in the moment of the write, such as that the caller is
+	// still an owner. It reads with tx and writes nothing. A check does not ask
+	// it, and the app's own calls for a section with OwnCalls ask it themselves.
+	Saving func(ctx context.Context, tx *sqlitestore.Tx) error
+	// Landed runs after each save and each file that is on the disk, before it is
+	// answered, so that the app goes by the new values when the page hears of
+	// them. It reads what is there now and takes it over, also when that is what
+	// the app has already: a save that is sent again runs it again. An error of
+	// it, and a panic, is logged and answered as internal_error, and the save
+	// stays. One runs at a time. ctx has the values of the call's, does not end
+	// with it, and ends after 30 seconds.
+	Landed func(ctx context.Context) error
 	// Name is the first word of the calls and of their address, "settings".
 	Name string
 	// Read and Save say who may read and who may save.
@@ -34,11 +51,20 @@ type Set struct {
 	// Tables are tables of the app that go out and come in with the file.
 	Tables []Table
 	Rows   []Row
+	// Codes and Owners are what Saving refuses with: codes of its own, and how the
+	// app's errors become codes. Every call that writes publishes them, and a
+	// check does with its save's, though it never answers them.
+	Codes  []errcode.Code
+	Owners []*httpwire.Owner
 
 	sections []*sectionPart
 	readAll  []string // the rights that a call over the whole file asks for
 	saveAll  []string
+	landing  *sync.Mutex
 }
+
+// landingEnds is the time a Landed has.
+const landingEnds = 30 * time.Second
 
 // Table is a table of the app that belongs to its settings, such as its
 // connections, each with a secret of its own.
@@ -78,6 +104,7 @@ func (s *Set) add(a *httpwire.Adapter) error {
 	if s.Settings == nil || s.File == nil || s.Who == nil || s.Name == "" {
 		return errors.New("it needs a Name, Settings, File and Who")
 	}
+	s.landing = new(sync.Mutex)
 	var errs []error
 	var parts []part
 	for _, r := range s.Rows {
@@ -188,7 +215,28 @@ func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx
 	if err != nil {
 		return err
 	}
-	return db.Save(ctx, do)
+	err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		if s.Saving != nil {
+			err = s.Saving(ctx, tx)
+		}
+		if err == nil {
+			err = do(ctx, tx)
+		}
+		return err
+	})
+	if err != nil || s.Landed == nil {
+		return err
+	}
+	// Two at once could end with the app going by the older save.
+	s.landing.Lock()
+	defer s.landing.Unlock()
+	lctx, end := context.WithTimeout(context.WithoutCancel(ctx), landingEnds)
+	defer end()
+	if err = s.Landed(lctx); err != nil {
+		// Not wrapped: the store's errors are answered as if nothing was saved.
+		return fmt.Errorf("settingsapi: the save is on the disk, but the app could not take it over: %v", err) //nolint:errorlint // see above
+	}
+	return nil
 }
 
 // All is the call that answers every section at once, for an app that needs
