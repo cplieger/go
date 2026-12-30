@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -318,12 +319,27 @@ func typeNames(got, want reflect.Type) (g, w string) {
 	return g, w
 }
 
-// wholeName is t's name with the package that declares it.
+// wholeName is t's name with the packages that declare it or, for a pointer,
+// a list or a map, what it holds.
 func wholeName(t reflect.Type) string {
-	if at := deref(t); at.PkgPath() != "" {
-		return t.String() + " (" + at.PkgPath() + ")"
+	if at := slices.Compact(packagesOf(t)); len(at) > 0 {
+		return t.String() + " (" + strings.Join(at, ", ") + ")"
 	}
 	return t.String()
+}
+
+func packagesOf(t reflect.Type) []string {
+	if at := t.PkgPath(); at != "" {
+		return []string{at}
+	}
+	switch t.Kind() {
+	case reflect.Map:
+		return append(packagesOf(t.Key()), packagesOf(t.Elem())...)
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return packagesOf(t.Elem())
+	default:
+		return nil
+	}
 }
 
 // bindingProblems answers why b cannot serve ep, each naming the row.

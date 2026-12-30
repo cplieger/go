@@ -95,3 +95,6 @@ func SealerOf(a *API) *sealed.Sealer { return a.sealer }
 // ForgottenOffers reports whether body, an answer, always has an Offers that
 // OffersOf never filled.
 func ForgottenOffers(body any) bool { return forgotten(reflect.ValueOf(body)) != nil }
+
+// TypeNames answers how one line names two types that differ.
+func TypeNames(got, want reflect.Type) (g, w string) { return typeNames(got, want) }

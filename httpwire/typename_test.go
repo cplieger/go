@@ -44,6 +44,18 @@ func TestAMessageTellsTwoTypesOfOneNameApart(t *testing.T) {
 		_, err := httpwire.Derive(described(tb), guardCodes)
 		checkWebLines(t, err, []string{`case "a" with member "q" of type web.Query ` + inTwo + ", but it carries *web.Query " + inOne})
 	})
+	t.Run("an item's type and a map's", func(t *testing.T) {
+		for name, types := range map[string][3]any{
+			"a list":            {[]two.Query{}, []one.Query{}, "[]web.Query"},
+			"a list of a map's": {[]map[string]two.Query{}, []map[string]one.Query{}, "[]map[string]web.Query"},
+			"a map's key":       {map[two.Query]int{}, map[one.Query]int{}, "map[web.Query]int"},
+		} {
+			got, want := httpwire.TypeNames(reflect.TypeOf(types[0]), reflect.TypeOf(types[1]))
+			if short := types[2].(string); got != short+" "+inTwo || want != short+" "+inOne {
+				t.Errorf("%s: named %q and %q, want %s with each package", name, got, want, short)
+			}
+		}
+	})
 	t.Run("a binding's type and its row's", func(t *testing.T) {
 		c := newCase(t)
 		row(c.tb, "job.get").Query = reflect.TypeFor[one.Query]()
