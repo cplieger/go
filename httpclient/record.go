@@ -843,7 +843,7 @@ func fold(s *sample, b *below) result {
 	default:
 		r.f = f.then(b.f)
 	}
-	if s.kind == kOp && s.label == "remote error" {
+	if s.kind == kOp && s.label == opRemoteError {
 		r.alias = foundTLS
 	}
 	return r

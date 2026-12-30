@@ -71,7 +71,7 @@ if ssrf.IsPublicAddr(netip.MustParseAddr("8.8.8.8")) {
 - Transport: `SafeTransport` and `SafeRoundTripper` with the options `WithAllowedPorts`, `WithAddressPolicy`, `WithResolver`, `WithDialer`, `WithLogger` and `WithURLPolicy`, and the `TransportOption`, `AddressPolicy` and `Resolver` types.
 - Proxy: the transport options `WithProxy`, `WithProxyTLS` and `WithFixedHosts`, the `CheckProxyURL` function, and the `ProxyError` type with its `ProxyReason` constants.
 - Redirects: `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy`, which check every hop, again after your `next` function, send it without a `Referer` header and refuse the 10th redirect.
-- Errors: `Error`, with its `Kind` and `Msg` fields, its `Host()`, `Value()` and `Unwrap()` accessors and the `NewError` constructor, and the `ErrorKind` constants, whose `String` is a log line's `reason` label.
+- Errors: `Error`, with its `Kind` and `Msg` fields, its `Host()`, `Value()` and `Unwrap()` accessors and the `NewError` constructor, and the `ErrorKind` constants, whose `String` is a log line's `reason` label. Each error and each reason has a `Describe` method, one fixed sentence for a person.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/ssrf/v2).
 
