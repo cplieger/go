@@ -1191,7 +1191,7 @@ func TestState_oldOnesThatStay(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(a.c.Dir, made[0].Name)); err != nil {
 		t.Fatal(err)
 	}
-	a.run(t, backup.ByHand)
+	a.next(t) // it looks, also when no backup is made any more
 	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
 		t.Errorf("after a person has removed it: %v", got)
 	}

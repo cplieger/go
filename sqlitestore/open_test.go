@@ -516,6 +516,35 @@ func TestOpen_folderOfAnotherUser(t *testing.T) {
 	}
 }
 
+// Whoever can change the link can have the app open another store.
+func TestOpen_saysWhoElseCanChangeTheLink(t *testing.T) {
+	var log bytes.Buffer
+	c := config(t, file("app", people...))
+	c.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	closed(t, create(t, c))
+	at := t.TempDir()
+	link := filepath.Join(at, "live")
+	if err := os.Symlink(c.Dir, link); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Dir(c.Dir)
+	for _, tt := range []struct {
+		dir          string
+		link, target os.FileMode
+		want         bool
+	}{{link, 0o700, 0o700, false}, {link, 0o777, 0o700, true}, {link, 0o700, 0o777, false}, {c.Dir, 0o777, 0o700, false}} {
+		log.Reset()
+		if err := errors.Join(os.Chmod(at, tt.link), os.Chmod(target, tt.target)); err != nil {
+			t.Fatal(err)
+		}
+		c.Dir = tt.dir
+		closed(t, open(t, c))
+		if got := strings.Contains(log.String(), "sqlitestore.folder.link_not_safe"); got != tt.want {
+			t.Errorf("%+v: the log warns: %v", tt, got)
+		}
+	}
+}
+
 func TestOpen_saysWhoElseCanReadTheFolder(t *testing.T) {
 	var log bytes.Buffer
 	c := config(t, file("app", people...))
