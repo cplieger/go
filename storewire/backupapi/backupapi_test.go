@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -437,14 +438,35 @@ func TestABackupComesBack(t *testing.T) {
 			t.Errorf("%s while a wish waits: %d %s", name, got.status, got.body)
 		}
 	}
-	if got := a.call(t, http.MethodPost, "backups/withdraw", ""); got.status != http.StatusNoContent {
-		t.Fatalf("the wish back: %d %s", got.status, got.body)
+	back := func(at time.Time) answer {
+		return a.call(t, http.MethodPost, "backups/withdraw", `{"asked":"`+at.Format(time.RFC3339Nano)+`"}`)
+	}
+	if got := back(asked.Asked.Add(-time.Nanosecond)); got.code != backupapi.CodeUnknown || a.state(t).Change.Ended != nil {
+		t.Errorf("another wish back: %d %s", got.status, got.body)
+	}
+	for range 2 {
+		if got := back(asked.Asked); got.status != http.StatusNoContent {
+			t.Fatalf("the wish back: %d %s", got.status, got.body)
+		}
 	}
 	if s := a.state(t); s.Change == nil || s.Change.Refused != "withdrawn" {
 		t.Errorf("after that: %+v", s.Change)
 	}
-	asked = as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"]}`))
+	const wish = `{"run":"%s","files":["app"],"wish":"made-up-by-a-page"}`
+	again := func() backupapi.Asked {
+		return as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", fmt.Sprintf(wish, run)))
+	}
+	asked = again()
+	if second := again(); !second.Asked.Equal(asked.Asked) || a.restart.Load() != 2 {
+		t.Errorf("the same wish while it waits is of %v, the first of %v; the app was told %d times to start again, want twice", second.Asked, asked.Asked, a.restart.Load())
+	}
 	a.again(t)
+	if second := again(); !second.Asked.Equal(asked.Asked) || a.restart.Load() != 2 || a.state(t).Change.Wish != "made-up-by-a-page" {
+		t.Errorf("the same wish after it is done is of %v, the first of %v: %+v", second.Asked, asked.Asked, a.state(t).Change)
+	}
+	if got := back(asked.Asked); got.code != backupapi.CodeUnknown {
+		t.Errorf("what is done already, taken back: %d %s", got.status, got.body)
+	}
 	s := a.state(t)
 	if s.Change == nil || !s.Change.Asked.Equal(asked.Asked) || s.Change.Ended == nil || s.Change.Refused != "" {
 		t.Errorf("after it: %+v, and the start said %v", s.Change, a.carried)
@@ -770,7 +792,7 @@ func TestOneActsAtATime(t *testing.T) {
 		"a way back":  a.call(t, http.MethodPost, "backups/back", `{"state":"x"}`),
 		"a deletion":  a.call(t, http.MethodDelete, "backups/runs/"+run, ""),
 		"a folder":    a.call(t, http.MethodPost, "backups/move", `{"folder":"nas"}`),
-		"a wish back": a.call(t, http.MethodPost, "backups/withdraw", ""),
+		"a wish back": a.call(t, http.MethodPost, "backups/withdraw", `{"asked":"2026-12-30T10:00:00Z"}`),
 	} {
 		if got.code != backupapi.CodeRunning {
 			t.Errorf("%s: %d %s", name, got.status, got.body)

@@ -77,7 +77,7 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 | `backups.restore` | `POST /backups/restore` | Brings a backup back, or some of its files |
 | `backups.replaced` | `GET /backups/replaced` | What an update, a restore or a reset has replaced |
 | `backups.back` | `POST /backups/back` | Goes back to such a state |
-| `backups.withdraw` | `POST /backups/withdraw` | Takes back a wish that waits because the app has not started again |
+| `backups.withdraw` | `POST /backups/withdraw` | Takes back the wish of the time `asked`, if it still waits because the app has not started again |
 | `backups.folders` | `GET /backups/folders` | The folders to choose from, and the chosen one |
 | `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
 
@@ -87,15 +87,23 @@ A backup is one line, also when your app has several files. `counts` says how ma
 
 ## Bringing one back
 
-1. The page shows what will be gone, and sends `backups.restore` with the run.
+1. The page shows what will be gone, and sends `backups.restore` with the run and a `wish`, a random name of 16 to 64 characters that it makes up for this one try. It notes what `change` in the state was before.
 2. Where the list has something in `asks`, or the call answers `backup_not_agreed`, the page asks the person and sends what they agreed to in `agreed`.
 3. The call writes the wish down, calls your `Restart` and answers 202 with the time of the wish. `Restart` begins to end the app and returns at once. An app that ends its process needs somebody to start it again, such as `restart: unless-stopped` in its compose file.
 4. At its start the app carries the wish out before it opens the store.
 5. The page asks `backups.state` until `change` has the time of step 3 and an `ended`. Without `refused` it was done. With it nothing has changed, and the word says why. A later time means that somebody else has asked for another one since.
 
-The refusal `today_unreadable` is a question: today's file cannot be read, so what only it has would be lost. `file` names it. Ask the person, and send the call again with `today_unreadable:<file>` in `agreed`.
+**A page often never hears the answer of step 3,** because the app starts again right after it. It then asks for the state:
 
-While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again.
+- `change` has its `wish`: the app has heard it, and `ended` and `refused` say how it went.
+- `change` is what it was before: the app has not heard it. The page may send the same request again. The same wish sent twice runs once, and is answered with the time of the first.
+- `change` is another one: somebody else has asked for something since. The page shows that and asks the person anew, because its own restore would replace the data of theirs.
+
+After a refusal the next try needs a new name.
+
+The refusal `today_unreadable` is a question: today's file cannot be read, so what only it has would be lost. `file` names it. Ask the person, and send the call again with `today_unreadable:<file>` in `agreed` and a new `wish`.
+
+While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again. It names the wish by its time, `asked`, as the page got it, with all its digits. If that one does not wait any more, it is refused with `backup_unknown`, so an old page never takes back what somebody else has asked for since.
 
 `RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
 
@@ -118,8 +126,8 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
 4. The app starts again with the data of the backup. If your setup keeps its code in the store, there is a new one in the log now. Say so before the person presses the button.
-5. The page asks `backups.setup.state` with the code it has until `change` has an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
-6. If `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
+5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
+6. If that `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
 An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It says yes too while the folder does not answer.
 

@@ -220,17 +220,11 @@ func (c *Calls) Adapter() *httpwire.Adapter {
 	}, bound(c.back))
 	add(false, httpwire.Endpoint{
 		Name: "withdraw", Method: http.MethodPost, Path: "/backups/withdraw", Access: c.c.Restore,
+		Request:     reflect.TypeFor[Withdraw](),
 		Summary:     "Take back what waits for the restart",
-		Description: "Takes back a wish for a backup or an earlier state that waits because the app has not started again. Without one it does nothing.",
-	}, bound(func(ctx context.Context, _ httpwire.NoParts) (httpwire.None, error) {
-		defer c.Changed()
-		end, err := c.alone()
-		if err != nil {
-			return httpwire.None{}, err
-		}
-		defer end()
-		return httpwire.None{}, c.c.Backups.Withdraw(ctx)
-	}))
+		Description: "Takes back a wish for a backup or an earlier state that waits because the app has not started again. It names the one it means, and is refused when that one does not wait any more.",
+		Codes:       []errcode.Code{CodeUnknown},
+	}, bound(c.withdraw))
 	add(true, httpwire.Endpoint{
 		Name: "folders", Method: http.MethodGet, Path: "/backups/folders", Access: c.c.Restore, Response: reflect.TypeFor[Folders](),
 		Summary:     "Read the folders to choose from",
@@ -320,7 +314,7 @@ func (c *Calls) change(ctx context.Context) (*Change, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	out := &Change{Asked: last.Asked, Ended: when(last.Ended), By: last.Who, State: Name(last.Back), Refused: Outcome(last.Refused), File: last.File}
+	out := &Change{Asked: last.Asked, Ended: when(last.Ended), By: last.Who, State: Name(last.Back), Refused: Outcome(last.Refused), File: last.File, Wish: Wish(last.Wish)}
 	if len(last.Names) == 0 {
 		return out, nil
 	}
@@ -485,6 +479,9 @@ func (c *Calls) restore(ctx context.Context, call httpwire.Call[httpwire.None, h
 		return Asked{}, err
 	}
 	defer end()
+	if first, is, e := c.asked(ctx, call.Body.Wish); is || e != nil {
+		return first, e
+	}
 	p, err := c.part(ctx, call.Body.Run)
 	if err != nil {
 		return Asked{}, err
@@ -506,7 +503,36 @@ func (c *Calls) restore(ctx context.Context, call httpwire.Call[httpwire.None, h
 	if slices.Contains(p.Asks, otherStore) && !slices.Contains(call.Body.Agreed, otherStore) {
 		return Asked{}, &httpwire.Error{Code: CodeNotAgreed, Reason: string(otherStore), Message: "this backup is of another server, or of a store that is gone"}
 	}
+	choice.Wish = string(call.Body.Wish)
 	return c.ask(ctx, choice, call.Body.Agreed)
+}
+
+// asked answers what the first request with this wish did, where the last one had it.
+func (c *Calls) asked(ctx context.Context, wish Wish) (Asked, bool, error) {
+	if wish == "" {
+		return Asked{}, false, nil
+	}
+	last, _, err := c.c.Backups.Last(ctx)
+	return Asked{Asked: last.Asked}, err == nil && last.Wish == string(wish), err
+}
+
+func (c *Calls) withdraw(ctx context.Context, call httpwire.Call[httpwire.None, httpwire.None, Withdraw, httpwire.None]) (httpwire.None, error) {
+	defer c.Changed()
+	end, err := c.alone()
+	if err != nil {
+		return httpwire.None{}, err
+	}
+	defer end()
+	last, _, err := c.c.Backups.Last(ctx)
+	if err == nil && last.Asked.Equal(call.Body.Asked) && last.Ended.IsZero() {
+		if err = c.c.Backups.Withdraw(ctx); err == nil {
+			last, _, err = c.c.Backups.Last(ctx) // its hour can have ended just now
+		}
+	}
+	if err == nil && (!last.Asked.Equal(call.Body.Asked) || last.Refused != backup.RefusedWithdrawn) {
+		err = &httpwire.Error{Code: CodeUnknown, Message: "what was asked for then does not wait any more"}
+	}
+	return httpwire.None{}, err
 }
 
 func (c *Calls) back(ctx context.Context, call httpwire.Call[httpwire.None, httpwire.None, Back, httpwire.None]) (Asked, error) {
@@ -515,7 +541,10 @@ func (c *Calls) back(ctx context.Context, call httpwire.Call[httpwire.None, http
 		return Asked{}, err
 	}
 	defer end()
-	return c.ask(ctx, backup.Choice{Back: string(call.Body.State)}, call.Body.Agreed)
+	if first, is, e := c.asked(ctx, call.Body.Wish); is || e != nil {
+		return first, e
+	}
+	return c.ask(ctx, backup.Choice{Back: string(call.Body.State), Wish: string(call.Body.Wish)}, call.Body.Agreed)
 }
 
 // ask writes the wish down for the next start, and begins it.
