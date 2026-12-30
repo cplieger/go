@@ -6,6 +6,8 @@ A job is work that goes on after its request was answered, such as a scan. Your 
 - A **scope** is what it covers, such as one source, or everything.
 - Its **owner** is the credential that started it: `PrincipalOf(ctx).Credential()`. A job that a timer started has none.
 
+Give the job `httpwire.Detached(ctx)`, where `ctx` is that of the call that starts it. It does not end with the request, and still knows who began it.
+
 ## The calls
 
 | Call | Address | What it answers |

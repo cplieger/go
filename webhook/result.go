@@ -86,7 +86,14 @@ type Error struct {
 	// Cause is that of the [Result].
 	Cause  string
 	Status int
+	// why is what httpclient knows of a send without an answer, free of every address.
+	why error
 }
+
+// Unwrap returns what went wrong with a send that got no answer, nil for one that did. So
+// httpclient.CauseWord has its short word for the log, such as "refused", and errors.Is
+// answers for a cause of the system. It names no address.
+func (e *Error) Unwrap() error { return e.why }
 
 // Error returns the reason, with the status, the server and the cause when there are
 // any.

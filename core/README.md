@@ -38,6 +38,7 @@ Your program holds only the packages you import.
 | [`filesafe`](filesafe) | Writes a file whole or not at all, and tells who can read a folder |
 | [`keylock`](keylock) | Gives one lock for each key |
 | [`slogx`](slogx) | Sets up `log/slog` the same way in every app |
+| [`lifecycle`](lifecycle) | Runs the parts of an app side by side, and stops them in one order |
 | [`errcode`](errcode) | Holds the words for what went wrong that a program can read |
 | [`systembin`](systembin) | Runs a program of the image, never one from a writable folder |
 
