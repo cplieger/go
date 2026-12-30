@@ -490,7 +490,7 @@ func ownFacts(s *sample) {
 
 // ask asks a value from outside this package each question once, under
 // recover: Timeout (a net.Error's, or any Timeout method), IsTransient,
-// RetryAfterHint, Is for each probe sentinel, and As for each target.
+// RetryAfterHint, Cause, Is for each probe sentinel, and As for each target.
 func (c *capture) ask(s *sample) {
 	if t, ok := s.v.(interface{ Timeout() bool }); ok {
 		v, answered := asked(t.Timeout)
@@ -507,6 +507,11 @@ func (c *capture) ask(s *sample) {
 		var wait time.Duration
 		_, answered := asked(func() bool { wait = h.RetryAfterHint(); return true })
 		s.local.hint = answer[time.Duration]{v: wait, ok: answered}
+	}
+	if n, ok := s.v.(interface{ Cause() Cause }); ok {
+		var cause Cause
+		_, answered := asked(func() bool { cause = n.Cause(); return true })
+		s.local.named = answer[Cause]{v: cause, ok: answered && cause != CauseUnknown && int(cause) < len(causeNames)}
 	}
 	if i, ok := s.v.(interface{ Is(target error) bool }); ok {
 		for b, sentinel := range probeSentinels {

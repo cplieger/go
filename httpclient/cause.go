@@ -74,6 +74,10 @@ var ErrUnknownCause = errors.New("httpclient: unknown cause")
 // and [MarkTransient], reads an error's As and Is answers for the types and
 // values it names, and answers CauseUnknown for nil, a canceled context and a
 // status error.
+//
+// An error in the tree that has a method Cause() Cause names its cause itself, the
+// outermost first, for a type that keeps what is below it to itself. CauseUnknown is no
+// answer. It says nothing about a second try, which stays with [Transient].
 func CauseOf(err error) Cause { return factsOf(err).cause() }
 
 // isTimeout reports whether an error in err's tree timed out.
@@ -87,7 +91,8 @@ type facts struct {
 	limit   answer[time.Duration] // the longest 429 Retry-After
 	is      uint64                // bit i: probeSentinels[i] matches, as errors.Is would report
 	found   finding
-	verdict answer[bool] // a Transient's IsTransient
+	verdict answer[bool]  // a Transient's IsTransient
+	named   answer[Cause] // what an error says its cause is
 }
 
 // statusFact is a *StatusError's code and raw Retry-After, kept as values.
@@ -132,9 +137,9 @@ func (a answer[T]) or(b answer[T]) answer[T] {
 // then is f, a value's own facts, over g, what lies below it: a verdict f
 // answered stands over g's, as [MarkTransient] overrides the error it wraps.
 func (f facts) then(g facts) facts {
-	v := f.verdict.or(g.verdict)
+	v, n := f.verdict.or(g.verdict), f.named.or(g.named)
 	f = f.join(g)
-	f.verdict = v
+	f.verdict, f.named = v, n
 	return f
 }
 
@@ -153,6 +158,7 @@ func (f facts) join(g facts) facts {
 	f.hint = longest(f.hint, g.hint)
 	f.limit = longest(f.limit, g.limit)
 	f.status = decides(f.status, g.status)
+	f.named = f.named.or(g.named)
 	return f
 }
 
@@ -204,7 +210,15 @@ func (f facts) statusCode() int {
 // whole reports a tree read to its end: no budget cut, no cycle.
 func (f facts) whole() bool { return f.found&foundCut == 0 }
 
+// cause is what an error of the tree says its cause is, else what the walk saw.
 func (f facts) cause() Cause {
+	if f.named.ok {
+		return f.named.v
+	}
+	return f.seen()
+}
+
+func (f facts) seen() Cause {
 	switch {
 	case f.found&foundTooLarge != 0:
 		return CauseTooLarge
@@ -254,7 +268,7 @@ func (f facts) transient() bool {
 	}
 	// The transient causes are failures of this connection or this attempt; a
 	// TLS refusal and an oversized body repeat identically.
-	switch f.cause() {
+	switch f.seen() {
 	case CauseDNS, CauseRefused, CauseReset, CauseTimeout:
 		return true
 	case CauseUnknown:
