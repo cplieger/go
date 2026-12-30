@@ -16,7 +16,7 @@ Nobody shuts themselves out. A save that would close the way its page came by is
 reach := reachapi.New(reachapi.Config{
 	Names: func(ctx context.Context, q sqlitestore.Queryer) (public, aliases []string, err error) {
 		at, err := signIn.Address(ctx, q) // the app's address, which another section holds
-		return at.PublicURLs(), at.Names(), err
+		return []string{string(at.Address)}, furtherNames(at), err
 	},
 })
 all, err := settings.New("notes", sealer, reach.Definition(), mail)
