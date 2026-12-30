@@ -267,6 +267,6 @@ func failed(ctx context.Context, err error, host string, left, byName bool) Resu
 	if r.Reason != ReasonCanceled {
 		r.Cause = httpclient.Describe(err)
 	}
-	r.Err = &Error{Reason: r.Reason, Host: host, Cause: r.Cause}
+	r.Err = &Error{Reason: r.Reason, Host: host, Cause: r.Cause, why: httpclient.LogSafeError(err)}
 	return r
 }

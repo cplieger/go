@@ -16,6 +16,8 @@ import (
 const (
 	// CondUnknown: nobody knows how a save ended, and the file takes no more.
 	CondUnknown = "store_end_unknown"
+	// CondDamaged: the last [DB.Check] has found damage. A backup brings the data back.
+	CondDamaged = "store_damaged"
 	// CondFailing: for two minutes SQLite or the disk has refused every save.
 	CondFailing = "store_saves_failing"
 	// CondFull: the file has reached its limit.
@@ -32,7 +34,7 @@ const (
 
 // Conditions are all codes there are, for a program that starts each at zero.
 func Conditions() []string {
-	return []string{CondUnknown, CondFailing, CondFull, CondNearFull, CondDiskLow, CondLogLong}
+	return []string{CondUnknown, CondDamaged, CondFailing, CondFull, CondNearFull, CondDiskLow, CondLogLong}
 }
 
 const (
@@ -65,6 +67,9 @@ type State struct {
 	Waiting int
 	// Unknown is set after a save whose end nobody knows.
 	Unknown bool
+	// DamagedSince is when [DB.Check] has first found the damage that the last one found
+	// too, also before a restart, and zero without any.
+	DamagedSince time.Time
 }
 
 type counts struct {
@@ -157,6 +162,7 @@ func (s State) Conditions() []string {
 	}
 	used := s.Bytes - s.FreeBytes
 	add(s.Unknown, CondUnknown)
+	add(!s.DamagedSince.IsZero(), CondDamaged)
 	add(!s.FailingSince.IsZero() && time.Since(s.FailingSince) >= failing, CondFailing)
 	add(s.MaxBytes > 0 && used >= s.MaxBytes-s.MaxBytes/100, CondFull)
 	add(s.MaxBytes > 0 && used >= s.MaxBytes/5*4 && used < s.MaxBytes-s.MaxBytes/100, CondNearFull)
@@ -168,7 +174,7 @@ func (s State) Conditions() []string {
 // State reads how the file is. It asks SQLite for two numbers and is cheap.
 func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
-	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max}
+	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max, DamagedSince: d.damaged}
 	d.mu.Unlock()
 	err := inOrder(
 		func() (err error) { s.DiskBytes, err = room(d.dir); return err },
