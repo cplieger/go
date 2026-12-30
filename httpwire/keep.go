@@ -21,7 +21,7 @@ type keyedRun struct {
 	ep *Endpoint
 	r  *http.Request
 	d  *decoded
-	// keptAnswer is the capture KeepAnswer kept: owedFor matches it against
+	// keptAnswer is the capture KeepAnswer kept: settle tells whether it is
 	// the record settlement sends, for the refusal auditor.
 	keptAnswer atomic.Pointer[answerBuffer]
 	call       IdempotencyCall
@@ -217,20 +217,13 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 }
 
 // owedFor is the refusal the auditor is owed for rec, the record a first
-// run sends: the one KeepAnswer kept, which a handler commits, else the one
-// of the answer the handler returned, whichever capture rec matches on the
-// wire, by status, code and body; the store's Confirm says no more. A failed capture lends
-// none, and a record neither matches is sent with no record handed.
-func (kr *keyedRun) owedFor(rec *KeptAnswer, buf *answerBuffer) *owedRefusal {
-	for _, b := range []*answerBuffer{kr.keptAnswer.Load(), buf} {
-		if b == nil || b.refusal == nil || b.failed {
-			continue
-		}
-		if cmpStatus(b.status) == rec.Status && b.code == rec.Code && bytes.Equal(rec.Body, b.body.Bytes()) {
-			return b.refusal
-		}
+// run sends, whose capture b is: none for a failed capture, or for a record
+// that differs from b on the wire, by status, code or body.
+func owedFor(rec *KeptAnswer, b *answerBuffer) *owedRefusal {
+	if b.failed || cmpStatus(b.status) != rec.Status || b.code != rec.Code || !bytes.Equal(rec.Body, b.body.Bytes()) {
+		return nil
 	}
-	return nil
+	return b.refusal
 }
 
 // writeKept writes a kept answer's status, kept headers and body, with

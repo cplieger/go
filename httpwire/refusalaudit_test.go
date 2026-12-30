@@ -804,6 +804,18 @@ func TestAKeyedRunHandsTheRefusalItSends(t *testing.T) {
 			t.Errorf("answered %d %s; Refused saw %+v, want the committed refusal %+v", rec.Code, rec.Body, *calls, want)
 		}
 	})
+	t.Run("a refusal rolled back, then one returned that reads the same", func(t *testing.T) {
+		c, calls, rec := keyedAudit(t, func(ctx context.Context, _ committer) error {
+			_, _, _ = httpwire.KeepAnswer(ctx, nil, &httpwire.Error{Code: codeNotOwned, Message: "kept \xff"})
+			return &httpwire.Error{Code: codeNotOwned, Message: "kept \uFFFD"}
+		})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "h"))
+		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "kept \uFFFD", kind: httpwire.ShapeSession}}
+		if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
+			t.Errorf("answered %d %s; Refused saw %+v, want the returned refusal, which was kept, %+v", rec.Code, rec.Body, *calls, want)
+		}
+	})
 	t.Run("a kept refusal and its replay", func(t *testing.T) {
 		c, calls, _ := keyedAudit(t, func(ctx context.Context, store committer) error { return keepRefusal(ctx, store, first) })
 		api := c.mustBuild(t)

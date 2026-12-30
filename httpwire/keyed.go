@@ -44,7 +44,10 @@ type keyedRuns struct {
 
 type settled struct {
 	rec *KeptAnswer
-	err *Error
+	// from is the capture rec was made from, the handler's own answer or the
+	// one KeepAnswer kept.
+	from *answerBuffer
+	err  *Error
 }
 
 // lookupResult is what one lookup read for its (row, key) at the wall
@@ -250,7 +253,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 		a.table.Catalog.WriteError(w, r, out.err)
 		return
 	}
-	a.markKept(w, r, out.rec, kr.owedFor(out.rec, buf))
+	a.markKept(w, r, out.rec, owedFor(out.rec, out.from))
 	writeKept(w, out.rec, out.rec.Body)
 }
 
@@ -279,7 +282,7 @@ func (a *API) keepsNothing(ans *KeptAnswer) bool {
 	return slices.Contains(storeCodes, ans.Code) || ans.RetryAfter > 0 && a.noEffect(ans.Code)
 }
 
-// settle reads the run's outcome from one Confirm, inserting a kept
+// settle reads the run's outcome from Confirm, inserting a kept
 // typed-stage or NoEffect refusal, and answers the record found when its
 // credential and fingerprint are the run's, as Load requires of a replay,
 // internal_not_run when Confirm succeeds with no record after KeepAnswer
@@ -288,22 +291,21 @@ func (a *API) keepsNothing(ans *KeptAnswer) bool {
 // for anything else the store does not establish, another request's record
 // included, since the handler may have acted.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
-	s, ep, r := a.idem, kr.ep, kr.r
+	ep, r := kr.ep, kr.r
 	ans, captured := buf.answer()
 	insert, owed := a.insertRule(ep, &ans, captured, buf.typed)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
 	defer cancel()
-	got, found, err := confirm(ctx, s.store, kr.call.Key, &ans, insert)
-	found = found && err == nil
+	got, from, err := a.confirmRun(ctx, kr, buf, &ans, insert)
 	switch {
-	case found:
+	case from != nil:
 	case err == nil && kr.tooLarge.Load():
 		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
 		return settled{err: &Error{Code: CodeInternalNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
 	case captured && !buf.typed && a.keepsNothing(&ans):
 		// The handler's first save did not happen, and a Confirm failing on
 		// the same store says no more.
-		return settled{rec: &ans}
+		return settled{rec: &ans, from: buf}
 	default:
 		a.logUnsettled(kr, owed, err)
 		return settled{err: unknownOutcome()}
@@ -315,7 +317,29 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
 		a.log().ErrorContext(r.Context(), "httpwire: the committed record differs from the handler's answer, which the record replaces", "row", ep.Name)
 	}
-	return settled{rec: &got}
+	return settled{rec: &got, from: from}
+}
+
+// confirmRun is Confirm for the run whose handler answered ans, captured in
+// buf, and the capture the record found was made from, nil for no record.
+// With an answer KeepAnswer kept, the store is read before the insert: a
+// record it holds then is that one, committed, and one inserted after is the
+// returned one, also where the two are equal on the wire.
+func (a *API) confirmRun(ctx context.Context, kr *keyedRun, buf *answerBuffer, ans *KeptAnswer, insert bool) (KeptAnswer, *answerBuffer, error) {
+	store, k, from := a.idem.store, kr.call.Key, buf
+	kept := kr.keptAnswer.Load()
+	got, found, err := confirm(ctx, store, k, ans, insert && kept == nil)
+	switch {
+	case kept == nil || err != nil:
+	case found:
+		from = kept
+	case insert:
+		got, found, err = confirm(ctx, store, k, ans, true)
+	}
+	if !found || err != nil {
+		from = nil
+	}
+	return got, from, err
 }
 
 // insertRule reports whether settlement inserts ans, a typed-stage or

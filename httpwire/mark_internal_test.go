@@ -95,8 +95,6 @@ func TestOwedForMatchesTheSentRecordOnTheWire(t *testing.T) {
 	sent.body.WriteString(body)
 	failedSent := &answerBuffer{status: http.StatusForbidden, code: "fixture_not_owned", refusal: owed, failed: true}
 	failedSent.body.WriteString(body)
-	kr := &keyedRun{}
-	kr.keptAnswer.Store(&answerBuffer{status: http.StatusNoContent})
 	for name, tc := range map[string]struct {
 		rec  KeptAnswer
 		buf  *answerBuffer
@@ -110,7 +108,7 @@ func TestOwedForMatchesTheSentRecordOnTheWire(t *testing.T) {
 		"a failed capture the record matches":             {KeptAnswer{Status: http.StatusForbidden, Code: "fixture_not_owned", Body: []byte(body)}, failedSent, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := kr.owedFor(&tc.rec, tc.buf); got != tc.want {
+			if got := owedFor(&tc.rec, tc.buf); got != tc.want {
 				t.Errorf("owedFor = %p, want %p", got, tc.want)
 			}
 		})
