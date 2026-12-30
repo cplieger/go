@@ -70,6 +70,10 @@ The package [`settingsapi`](docs/settings.md) gives the settings of your app the
 
 The package [`backupapi`](docs/backups.md) gives the backups of your app their calls: see them, make one, delete one, and bring one back. It brings the settings for them too, and no call hands out a file.
 
+## The way into the app
+
+The package [`reachapi`](docs/reach.md) is one section of settings for every app: the reverse proxies it trusts, a certificate that another program renews, and the names your monitoring calls it by. A save takes effect at once and never shuts its author out.
+
 ## API
 
 - `Part` is the table of kept answers, for the parts of your file.
