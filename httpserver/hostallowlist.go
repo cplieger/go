@@ -117,11 +117,17 @@ type hostPolicyConfig struct {
 	directHosts    bool
 }
 
-// maxLoggedHost bounds the Host a refusal line records. r.Host is
-// caller-chosen and has no length bound, and on HTTP/2 or an absolute-form
-// request line it skips net/http's Host byte check, so the slog handler quotes
-// it.
+// maxLoggedHost bounds the Host a refusal line records.
 const maxLoggedHost = 128
+
+// loggedHost is the Host of r as a refusal line records it, "" for one that is no
+// authority: a client can write anything there, a key too.
+func loggedHost(r *http.Request) string {
+	if wireAuthority(r.Host) == "" {
+		return ""
+	}
+	return boundLoggedPath(r.Host, maxLoggedHost)
+}
 
 // The code and the first words are the same on every listener of every app, so
 // a probe or an alert rule reads one answer.
@@ -457,8 +463,8 @@ func peerAddr(remoteAddr string) (netip.Addr, bool) {
 // through the policy's logger (WithHostAllowlistLogger), or slog.Default as it
 // is at that moment when the policy has none or is nil. The line carries no
 // path, which can hold a token; the access line with the same request_id has
-// it. The Host is empty when the request named none: HTTP/1.0 or HTTP/2
-// without one, or an empty Host header.
+// it. The Host is empty when it is malformed, and when the request named none:
+// HTTP/1.0 or HTTP/2 without one, or an empty Host header.
 func (p *HostPolicy) LogRefusal(r *http.Request) {
 	reason := "host not in allowlist"
 	switch {
@@ -469,7 +475,7 @@ func (p *HostPolicy) LogRefusal(r *http.Request) {
 	}
 	attrs := []slog.Attr{
 		slog.String("reason", reason),
-		slog.String("host", boundLoggedPath(r.Host, maxLoggedHost)),
+		slog.String("host", loggedHost(r)),
 		slog.String("remote", r.RemoteAddr),
 	}
 	if id := RequestIDFromContext(r.Context()); id != "" {
