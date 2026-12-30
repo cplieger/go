@@ -3,10 +3,13 @@ package settings_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"testing"
 
 	"github.com/cplieger/go/core/sealed"
@@ -27,23 +30,11 @@ func TestUpdate(t *testing.T) {
 	section := &settings.Section[today]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
 	steps := []sqlitestore.Step{
 		{SQL: "create table sites(id text primary key, url text not null, token text, loud text generated always as (upper(url)) virtual) strict; insert into sites(id, url) values('home', 'https://first')"}, // what every new file begins with
-		{SQL: "alter table sites add column kind text not null default 'forgejo'; create table ports(host text primary key, port int not null) strict; create table empty(x int) strict; insert into ports select body ->> 'server', 25 from settings_sections where name = 'mail'; update settings_sections set body = json_object('host', body ->> 'server', 'port', 25) where name = 'mail'"},
+		{SQL: "alter table sites add column kind text not null default 'forgejo'; create table ports(host text primary key check(length(host) < 40), port int not null) strict; create table empty(x int) strict; insert into ports select body ->> 'server', 25 from settings_sections where name = 'mail'; update settings_sections set body = json_object('host', body ->> 'server', 'port', 25) where name = 'mail'; update sites set kind = json_extract(url, '$') where url like '{%'"},
 	}
 	start := func(all *settings.Settings, steps []sqlitestore.Step) *sqlitestore.DB {
 		t.Helper()
-		set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
-			Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-			Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part(), {Name: "app", Steps: steps, Secret: []string{"sites.token"}}}}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { set.Close(context.Background()) })
-		db, err := set.DB("app")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return db
+		return appWith(t, all, sqlitestore.Part{Name: "app", Steps: steps, Secret: []string{"sites.token"}})
 	}
 	was, err := settings.New("notes", sealed.NewEphemeral(), old)
 	if err != nil {
@@ -138,7 +129,13 @@ func TestUpdate(t *testing.T) {
 	if same, err := now.Update(t.Context(), db, updated, map[string]settings.GiveRows{"sites": nil}); err != nil || !bytes.Equal(same, updated) {
 		t.Errorf("Update() of a text of today = %s, %v", same, err)
 	}
+	// A library that the app has given up since does not stand in the way.
+	left := bytes.Replace(text, []byte(`"app": "1 `), []byte(`"lib": "2 x", "app": "1 `), 1)
+	if out, err := now.Update(t.Context(), db, left, map[string]settings.GiveRows{"sites": nil, "ports": nil, "empty": nil}); err != nil || !bytes.Equal(out, updated) {
+		t.Errorf("Update() of a text with a part that is gone = %s, %v, want %s", out, err, updated)
+	}
 	// No step reaches rows that the app gave.
+	columns := text
 	text = export(was, then, map[string]settings.GiveRows{"sites": given})
 	updated, err = now.Update(t.Context(), db, text, map[string]settings.GiveRows{"sites": given})
 	if err != nil {
@@ -153,15 +150,102 @@ func TestUpdate(t *testing.T) {
 		all  *settings.Settings
 		db   *sqlitestore.DB
 		text []byte
+		also error
 	}{
-		"of a newer version": {was, then, newer},
-		"of other steps":     {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "1 0`), 1)},
-		"of another app":     {now, db, bytes.Replace(text, []byte(`"app": "notes"`), []byte(`"app": "films"`), 1)},
-		"no file":            {now, db, []byte("x")},
-		"no number of steps": {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "x `), 1)},
+		"of a newer version": {was, then, newer, sqlitestore.ErrNewer},
+		"of other steps":     {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "1 0`), 1), sqlitestore.ErrEdited},
+		"nothing for a url":  {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte("null"), 1), sqlitestore.ErrRule},
+		"no JSON for a step": {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`"{"`), 1), sqlitestore.ErrRule},
+		"a list for a url":   {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`["x"]`), 1), nil},
+		"steps below zero":   {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "-1 `), 1), nil},
+		"bytes for a url":    {now, db, bytes.Replace(columns, []byte(`"https://git"`), []byte(`{"base64:": "eA=="}`), 1), sqlitestore.ErrRule},
+		"too long for today": {now, db, bytes.Replace(columns, []byte("mail.example"), bytes.Repeat([]byte("x"), 50), 1), sqlitestore.ErrRule},
+		"of another app":     {now, db, bytes.Replace(text, []byte(`"app": "notes"`), []byte(`"app": "films"`), 1), nil},
+		"no file":            {now, db, []byte("x"), nil},
+		"no steps":           {now, db, regexp.MustCompile(`"steps": \{[^}]*\}`).ReplaceAll(text, []byte(`"steps": {}`)), nil},
+		"an empty row":       {now, db, regexp.MustCompile(`"sites": \[[^\]]*\]`).ReplaceAll(columns, []byte(`"sites": [{}]`)), sqlitestore.ErrRule},
+		"no row":             {now, db, regexp.MustCompile(`"sites": \[[^\]]*\]`).ReplaceAll(columns, []byte(`"sites": [null]`)), sqlitestore.ErrRule},
+		"no number of steps": {now, db, bytes.Replace(text, []byte(`"app": "1 `), []byte(`"app": "x `), 1), nil},
 	} {
-		if out, err := bad.all.Update(t.Context(), bad.db, bad.text, nil); !errors.Is(err, settings.ErrOtherForm) {
+		out, err := bad.all.Update(t.Context(), bad.db, bad.text, map[string]settings.GiveRows{"sites": nil})
+		if !errors.Is(err, settings.ErrOtherForm) {
 			t.Errorf("%s: Update() = %s, %v, want %v", name, out, err, settings.ErrOtherForm)
 		}
+		for _, is := range []error{sqlitestore.ErrNewer, sqlitestore.ErrEdited, sqlitestore.ErrRule} {
+			if errors.Is(err, is) != (is == bad.also) {
+				t.Errorf("%s: Update() error = %v, want %v and no other", name, err, bad.also)
+			}
+		}
+	}
+}
+
+// appWith is an app with these settings and tables that has given up the part "lib".
+func appWith(t *testing.T, all *settings.Settings, part sqlitestore.Part) *sqlitestore.DB {
+	t.Helper()
+	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
+		Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part(), part}, Gone: []string{"lib"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { set.Close(context.Background()) })
+	db, err := set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func TestUpdate_tablesOfThen(t *testing.T) {
+	type mail struct {
+		Host string `json:"host"`
+	}
+	all, err := settings.New("notes", sealed.NewEphemeral(), &settings.Section[mail]{Name: "mail"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []sqlitestore.Step{
+		{SQL: `create table hosts(name text primary key) strict; create table looks(name text primary key) strict; insert into hosts values('mine');
+			create table tags(name text primary key) strict; insert into tags values('new');
+			insert into settings_sections(name, body, tag, was, mark, who, at) values('look', json_object('dark', 1), 't', '', '', '', 0)`},
+		{SQL: `create table machines(name text primary key) strict; insert into machines select name || '.local' from hosts; drop table hosts;
+			create table labels(name text primary key) strict; insert into labels select name from tags; drop table tags;
+			create table palette(name text) strict; insert into palette select coalesce((select body ->> 'dark' from settings_sections where name = 'look'), 'none');
+			create table profiles(id text primary key, name text not null, at int not null) strict, without rowid;
+			insert into profiles values(hex(randomblob(8)), 'first', unixepoch()), (hex(randomblob(8)), 'second', unixepoch()), (hex(randomblob(8)), 'third', unixepoch());
+			insert into settings_sections(name, body, tag, was, mark, who, at) values('theme', json_object('dark', 1, 'id', hex(randomblob(8))), 't', '', '', '', 0)`},
+	}
+	then := appWith(t, all, sqlitestore.Part{Name: "app", Steps: steps[:1]})
+	if err := then.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into hosts values('second'); delete from tags")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text, err := all.Export(t.Context(), then, map[string]settings.GiveRows{"hosts": nil, "tags": nil, "looks": func(context.Context, *sqlitestore.Tx) ([]map[string]any, error) {
+		return []map[string]any{{"any": "form"}}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := all.Update(t.Context(), appWith(t, all, sqlitestore.Part{Name: "app", Steps: steps}), text, map[string]settings.GiveRows{"machines": nil, "labels": nil, "palette": nil, "profiles": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Sections map[string]any              `json:"sections"`
+		Tables   map[string][]map[string]any `json:"tables"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	// hosts and tags have moved on, looks is for Import to name, and palette and profiles are in every new file.
+	want := map[string][]map[string]any{"machines": {{"name": "mine.local"}, {"name": "second.local"}}, "labels": nil, "looks": {{"any": "form"}}}
+	if !reflect.DeepEqual(got.Tables, want) {
+		t.Errorf("Update() has the tables %v, want %v", got.Tables, want)
+	}
+	if len(got.Sections) > 0 {
+		t.Errorf("Update() has the sections %v, want none: a step makes that one in every new file", got.Sections)
 	}
 }
