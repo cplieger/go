@@ -215,7 +215,7 @@ func (s *Set) rights() error {
 	for _, p := range s.sections {
 		s.readAll = add(s.readAll, p.readRight, s.Read.Scope)
 		if !p.local {
-			s.readFile, s.saveFile = add(s.readFile, p.readRight, s.Read.Scope), add(s.saveFile, p.saveRight, s.Save.Scope)
+			s.readFile, s.saveFile = add(s.readFile, p.readRight, s.Read.Scope), add(add(s.saveFile, p.saveRight, s.Save.Scope), p.removeRight, s.Save.Scope)
 		}
 	}
 	for _, t := range s.Tables {
@@ -252,8 +252,13 @@ func (s *Set) without(ctx context.Context, may func(context.Context, *sectionPar
 	return s.Settings.Without(names...)
 }
 
-// maySave is false for a key where a person has to save the section, so that no key
-// makes them an offer.
+// may is May, which a set can leave out when all of it asks for one right.
+func (s *Set) may(ctx context.Context, right string) bool {
+	return s.May == nil || s.May(ctx, right)
+}
+
+// maySave is false for a key where a person has to save the section, or a part of it, so
+// that no key makes them an offer.
 func (s *Set) maySave(ctx context.Context, p *sectionPart) bool {
 	if p.person && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey {
 		return false

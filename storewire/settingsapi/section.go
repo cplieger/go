@@ -1,6 +1,7 @@
 package settingsapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,13 +47,15 @@ type Section[T, S any] struct {
 	// person who has just signed in. It is for a section that is Local, which a file
 	// of settings does not change.
 	SaveAccess httpwire.Access
-	// PersonAction and TakesPerson keep some saves for a person, such as one that deletes
-	// something, while a key makes all others. A save that TakesPerson is true for asks
-	// [httpwire.RequirePerson] for the action first. was has the defaults while nobody has
-	// saved the section. A check does not ask, and a file is not asked either, so this is
-	// for a section that is Local.
-	PersonAction string
-	TakesPerson  func(was, now T) bool
+	// Removes says of a save that something is deleted by it, such as a history that is kept
+	// for a shorter time. Such a save asks for what the deletion itself asks for: for
+	// RemoveRight, and with a RemoveAction for a person, as [httpwire.RequirePerson] does.
+	// At least one of the two is set. was has the defaults while nobody has saved the
+	// section. A check asks for none of it. A file that changes the section asks for
+	// RemoveRight in any case, and one with a RemoveAction has to be Local.
+	Removes      func(was, now T) bool
+	RemoveRight  string
+	RemoveAction string
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
@@ -95,7 +98,9 @@ type sectionPart struct {
 	codes     []errcode.Code
 	owners    []*httpwire.Owner
 	local     bool
-	person    bool // no key saves it
+	person    bool // no key makes an offer for it
+	// removeRight is asked for when a file changes the section: it can delete something.
+	removeRight string
 }
 
 // reserved are the names of the calls over all sections, which no section takes.
@@ -121,17 +126,14 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		}
 	}
 	save, err2 := set.asks(saver, s.SaveRight)
-	actions, err3 := s.personActions()
+	actions, err3 := s.removing(set, saver)
 	if err := errors.Join(err1, err2, err3); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
-	title := s.Title
-	if title == "" {
-		title = name
-	}
+	title := cmp.Or(s.Title, name)
 	row, path := set.Name+"."+name, "/"+set.Name+"/"+name
 	owners := both([]*httpwire.Owner{Owner(), storewire.Owner()}, set.Owners, s.Owners)
-	codes := both([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, set.Codes, s.Codes)
+	codes := s.saveCodes(set)
 	out := part{
 		endpoints: []httpwire.Endpoint{
 			{
@@ -157,7 +159,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.Bind(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (v View[T], err error) {
-				if e := s.askPerson(ctx, set, c.Body.Value, c.IfMatch); e != nil {
+				if e := s.mayRemove(ctx, set, c.Body.Value, c.IfMatch); e != nil {
 					return v, e
 				}
 				err = set.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
@@ -175,7 +177,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: save.PersonOnly || save.Class == httpwire.Session, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, person: save.PersonOnly || save.Class == httpwire.Session || s.RemoveAction != "", removeRight: s.RemoveRight, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Get(ctx, q)
 				return stateOf(name, title, st), err
@@ -198,21 +200,38 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	return out, nil
 }
 
-func (s *Section[T, S]) personActions() ([]string, error) {
-	if s.TakesPerson == nil {
-		return nil, nil
+func (s *Section[T, S]) saveCodes(set *Set) []errcode.Code {
+	codes := both([]errcode.Code{httpwire.CodeInvalidBody, settings.FieldOpenSecret}, set.Codes, s.Codes)
+	if s.RemoveRight != "" {
+		codes = both(codes, []errcode.Code{CodeRightMissing})
 	}
-	if s.PersonAction == "" || !s.Section.Local {
-		return nil, errors.New("TakesPerson needs a PersonAction, and a section that is Local")
-	}
-	return []string{s.PersonAction}, nil
+	return codes
 }
 
-// askPerson refuses a save that only a person makes. It asks before the save, since the
-// guard may read a store of its own. The tag holds the save to what was compared: under
-// another one it is refused in any case.
-func (s *Section[T, S]) askPerson(ctx context.Context, set *Set, now T, tag string) error {
-	if s.TakesPerson == nil {
+// removing is the actions of the save's row, once what Removes asks for makes sense.
+func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, error) {
+	switch {
+	case s.Removes == nil && s.RemoveRight == "" && s.RemoveAction == "":
+		return nil, nil
+	case s.Removes == nil || s.RemoveRight == "" && s.RemoveAction == "":
+		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these need Removes")
+	case s.RemoveAction != "" && (!s.Section.Local || saver.PersonOnly):
+		return nil, errors.New("a RemoveAction is for a section that is Local, since a file asks nobody, and that a key may save too")
+	}
+	if _, err := set.asks(saver, s.RemoveRight); err != nil {
+		return nil, fmt.Errorf("its RemoveRight: %w", err)
+	}
+	if s.RemoveAction == "" {
+		return nil, nil
+	}
+	return []string{s.RemoveAction}, nil
+}
+
+// mayRemove refuses a save that deletes something to who may not delete it. It asks before
+// the save, since the guard and May can read a store of their own. The tag holds the save
+// to what was compared: under another one it is refused in any case.
+func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag string) error {
+	if s.Removes == nil {
 		return nil
 	}
 	var was settings.Stored[T]
@@ -220,10 +239,18 @@ func (s *Section[T, S]) askPerson(ctx context.Context, set *Set, now T, tag stri
 		was, err = s.Section.Get(ctx, tx)
 		return err
 	})
-	if err != nil || was.Tag != tag || !s.TakesPerson(was.Value, now) {
+	if err != nil || was.Tag != tag || !s.Removes(was.Value, now) {
 		return err
 	}
-	return httpwire.RequirePerson(ctx, s.PersonAction)
+	// To a key it says first that this takes a person, whatever its rights are.
+	person := s.RemoveAction != "" && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey
+	if !person && s.RemoveRight != "" && !set.may(ctx, s.RemoveRight) {
+		return &httpwire.Error{Code: CodeRightMissing, Message: "this save deletes something, for which you need the right " + strconv.Quote(s.RemoveRight)}
+	}
+	if s.RemoveAction == "" {
+		return nil
+	}
+	return httpwire.RequirePerson(ctx, s.RemoveAction)
 }
 
 // both is all of the lists, each entry once.

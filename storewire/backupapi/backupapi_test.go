@@ -735,8 +735,8 @@ func TestABackupIsDeleted(t *testing.T) {
 	}
 }
 
-// A file changes nothing of the backups' settings, whoever brings it in. Its values are
-// offered.
+// A key takes the settings of another app in. What a person has to save in part stays as it
+// is, and nobody is offered the key's values.
 func TestAKeyTakesAFileOfSettings(t *testing.T) {
 	type view = settingsapi.View[backupapi.Settings]
 	old, a := newApp(t), newApp(t)
@@ -750,7 +750,7 @@ func TestAKeyTakesAFileOfSettings(t *testing.T) {
 		header  []string
 		offered bool
 	}{
-		{"a key", []string{"Authorization", "Bearer made-up", "Account-Expect", ""}, true},
+		{"a key", []string{"Authorization", "Bearer made-up", "Account-Expect", ""}, false},
 		{"a person", nil, true},
 	} {
 		said := as[settingsapi.Imported](t, http.StatusOK, a.call(t, http.MethodPost, "settings/import", file, by.header...))

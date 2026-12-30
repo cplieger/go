@@ -335,6 +335,9 @@ func TestAKeySetsTheBackups(t *testing.T) {
 	save := func(tag, value string, by ...string) answer {
 		return a.call(t, http.MethodPut, "settings/backups", `{"value":`+value+`}`, append([]string{"If-Match", `"` + tag + `"`}, by...)...)
 	}
+	if got := save(section().Tag, `{"hour":2,"nightly":6,"by_hand":7,"by_key":3}`, key...); got.code != httpwire.CodePersonRequired {
+		t.Errorf("fewer than the defaults by a key: %d %s", got.status, got.body)
+	}
 	if got := save(section().Tag, `{"hour":5,"nightly":9,"by_hand":7,"by_key":4}`, key...); got.status != http.StatusOK || len(a.asked) != 0 {
 		t.Fatalf("a key keeps more of them: %d %s, and the guard was asked for %v", got.status, got.body, a.asked)
 	}
@@ -349,6 +352,7 @@ func TestAKeySetsTheBackups(t *testing.T) {
 	for name, value := range map[string]string{
 		"fewer nightly ones":             `{"hour":5,"nightly":8,"by_hand":7,"by_key":4}`,
 		"fewer by hand, and more others": `{"hour":5,"nightly":20,"by_hand":6,"by_key":20}`,
+		"fewer by a key":                 `{"hour":5,"nightly":9,"by_hand":7,"by_key":3}`,
 		"none by a key":                  `{"hour":5,"nightly":9,"by_hand":7,"by_key":0}`,
 	} {
 		if got := save(is.Tag, value, key...); got.code != httpwire.CodePersonRequired || got.reason != "keep_fewer_backups" {
@@ -362,6 +366,14 @@ func TestAKeySetsTheBackups(t *testing.T) {
 			t.Errorf("%s by a person who has signed in long ago: %d %s", name, got.status, got.body)
 		}
 		a.old = false
+		a.lacks = "admin"
+		if got := save(is.Tag, value, key...); got.code != httpwire.CodePersonRequired {
+			t.Errorf("%s by a key that may not delete a backup: %d %s", name, got.status, got.body)
+		}
+		if got := save(is.Tag, value); got.code != settingsapi.CodeRightMissing {
+			t.Errorf("%s by a person who may not delete a backup: %d %s", name, got.status, got.body)
+		}
+		a.lacks = "nothing"
 	}
 	if now := section(); now.Value != is.Value || now.Tag != is.Tag {
 		t.Errorf("after all these: %+v, want %+v", now, is)
@@ -374,14 +386,21 @@ func TestAKeySetsTheBackups(t *testing.T) {
 	if got := save(section().Tag, `{"hour":6,"nightly":1,"by_hand":0,"by_key":0}`); got.status != http.StatusOK {
 		t.Errorf("fewer by a person: %d %s", got.status, got.body)
 	}
+	// While none is made the old ones stay, so the first one after that removes them.
+	if got := save(section().Tag, `{"hour":6,"nightly":1,"by_hand":7,"by_key":0}`, key...); got.code != httpwire.CodePersonRequired {
+		t.Errorf("a kind switched on again by a key: %d %s", got.status, got.body)
+	}
 	if !slices.Equal(slices.Compact(a.asked), []string{"keep_fewer_backups"}) {
 		t.Errorf("the guard was asked for %v", a.asked)
+	}
+	if got := a.call(t, http.MethodPost, "backups/move", `{"folder":""}`, key...); got.status != http.StatusNoContent || len(a.runs(t)) != 1 {
+		t.Fatalf("back to the first folder: %d %s, %+v", got.status, got.body, a.runs(t))
 	}
 	for name, got := range map[string]answer{
 		"a restore":  a.call(t, http.MethodPost, "backups/restore", `{"run":"`+run+`"}`, key...),
 		"a deletion": a.call(t, http.MethodDelete, "backups/runs/"+run, "", key...),
 	} {
-		if got.status == http.StatusAccepted || got.status == http.StatusNoContent {
+		if got.status != http.StatusForbidden && got.status != http.StatusInternalServerError || len(a.runs(t)) != 1 {
 			t.Errorf("%s by a key: %d %s", name, got.status, got.body)
 		}
 	}

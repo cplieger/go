@@ -90,18 +90,55 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 	return appIn(t, filepath.Join(t.TempDir(), "live"), sqlitestore.Create, edit...)
 }
 
-// A save that takes a person needs a name for it, and a section that no file changes.
-func TestASaveThatTakesAPersonNeedsItsAction(t *testing.T) {
+func TestWhatRemovesAsksFor(t *testing.T) {
+	yes := func(_, _ site) bool { return true }
+	local := func() *settings.Section[site] { return &settings.Section[site]{Name: "site", Local: true} }
+	person := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "settings", PersonOnly: true}
 	for name, row := range map[string]settingsapi.Row{
-		"no action":                     &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site", Local: true}, TakesPerson: func(_, _ site) bool { return true }},
-		"a section that a file changes": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site"}, PersonAction: "move_house", TakesPerson: func(_, _ site) bool { return true }},
+		"nothing to ask for":               &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
+		"a right and nobody who asks":      &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
+		"a person for what a file changes": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site"}, Removes: yes, RemoveAction: "move_house"},
+		"a person where only one saves":    &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), SaveAccess: person, Removes: yes, RemoveAction: "move_house"},
 	} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
 		set.Rows = []settingsapi.Row{row}
-		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "TakesPerson") {
+		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "Remove") {
 			t.Errorf("%s: %v, want it refused", name, err)
 		}
+	}
+}
+
+// A shorter time for a history deletes some of it, so it asks for the right to delete, in a
+// save as in a file.
+func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight = func(was, now scan) bool { return now.Hours < was.Hours }, "history.delete"
+			}
+		}
+	})
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "history.delete"
+	save := func(hours string) (tag string, status int, code errcode.Code) {
+		tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+		got := a.call(t, http.MethodPut, "scan", tag, `{"value":{"hours":`+hours+`,"report":false}}`)
+		return tag, got.status, got.code
+	}
+	was, status, code := save("23") // the default is 24
+	if status == http.StatusOK || code != settingsapi.CodeRightMissing {
+		t.Errorf("a shorter time without the right: %d %s", status, code)
+	}
+	if tag, status, _ := save("30"); status != http.StatusOK || tag != was {
+		t.Errorf("a longer time: %d, and the refused save has left another tag: %v", status, tag != was)
+	}
+	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a file without the right: %d %s", got.status, got.body)
+	}
+	a.lacks = "nothing"
+	if _, status, _ := save("5"); status != http.StatusOK {
+		t.Errorf("a shorter time with the right: %d", status)
 	}
 }
 

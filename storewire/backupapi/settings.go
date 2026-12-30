@@ -52,17 +52,23 @@ func Section() *settings.Section[Settings] {
 // keepFewer is the action that a save of fewer kept backups takes a person for.
 const keepFewer = "keep_fewer_backups"
 
+// removes says that a run removes old backups of a kind after this change. While none is
+// made the old ones stay, however many there are, and the first run after that leaves only
+// as many as it is told.
+func removes(was, now Kept) bool { return now < was || was == 0 && now > 0 }
+
 // Row is the calls of the section, for the Rows of the set that holds it. Who may save
-// the app's settings may save it, an API key among them. Only fewer kept backups, or a kind
-// that is switched off, take a person who has just signed in: the next run removes the
-// older ones, so a stolen key could have spoilt data push out every good backup. By the row
+// the app's settings may save it, an API key among them. A save after which the next run
+// removes old backups asks for the right of Restore and for a person who has just signed in,
+// as their deletion does: a stolen key could have spoilt data push out every good backup.
+// These are fewer kept ones, and a kind that is switched off or on again. By the row
 // backups.settings knows the set as well.
 func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
 		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
-		PersonAction: keepFewer,
-		TakesPerson: func(was, now Settings) bool {
-			return now.Nightly < was.Nightly || now.ByHand < was.ByHand || now.ByKey < was.ByKey
+		RemoveRight: c.c.Restore.Scope, RemoveAction: keepFewer,
+		Removes: func(was, now Settings) bool {
+			return removes(was.Nightly, now.Nightly) || removes(was.ByHand, now.ByHand) || removes(was.ByKey, now.ByKey)
 		},
 	}
 }
