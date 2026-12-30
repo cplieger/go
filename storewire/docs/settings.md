@@ -155,6 +155,6 @@ An import puts the sections of the file in the place of what is there and asks f
 settingsapi.Table{Name: "connections", Give: app.giveConnections, Take: app.takeConnections}
 ```
 
-`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a `string`, an `int`, an `int64`, a `float64`, a `bool`, `nil`, a `[]byte`, or a list of these. The name of a column that a backup leaves out is refused. Never give what stands in it under another name: a file has no secret. Say in a field of your own that there was one, such as `"secret": true`. A file from before you had `Give` has the table's own columns, so let `Take` refuse a row without the fields it needs.
+`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a `string`, an `int`, an `int64`, a `float64`, a `bool`, `nil`, a `[]byte`, or a `[]string` or `[]any` of these. The name of a column that a backup leaves out is refused. Never give what stands in it under another name: a file has no secret. Say in a field of your own that there was one, such as `"secret": true`. A file from before you had `Give` has the table's own columns, so let `Take` refuse a row without the fields it needs.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.
