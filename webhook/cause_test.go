@@ -73,6 +73,7 @@ func TestCauseOf(t *testing.T) {
 		"a sentence":                 {`{"code":"the title is too long"}`, "", 400},
 		"a sign that acts":           {`{"code":"a\nb"}`, "", 400},
 		"a field with no good name":  {`{"code":7,"errors":{"PATHSECRET":{"_errors":[{"code":"BAD_NAME"}]}}}`, "7, ? BAD_NAME", 400},
+		"a field with a space":       {`{"errors":{"A b":{"_errors":[{}]}}}`, "?", 400},
 		"a very long answer":         {`{"code":7,"x":"` + strings.Repeat("x", maxErrorBody) + `"}`, "", 400},
 		"many fields":                {`{"code":7,"errors":{"a":{"_errors":[{}]},"b":{"_errors":[{}]},"c":{"_errors":[{}]},"d":{"_errors":[{}]},"e":{"_errors":[{}]}}}`, "7, a, b, c, d, e", 400},
 		"one field that is too long": {`{"errors":` + strings.Repeat(`{"`+strings.Repeat("a", 32)+`":`, 8) + `{"_errors":[{}]}` + strings.Repeat("}", 9), "", 400},
