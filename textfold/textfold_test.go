@@ -1,0 +1,98 @@
+package textfold_test
+
+import (
+	"strings"
+	"testing"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/cplieger/go/textfold"
+	"golang.org/x/text/unicode/norm"
+)
+
+// Stores keep folds, so a pair here changes only with a new main version.
+func TestFold(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"":                                "",
+		"already plain 123 - _ %":         "already plain 123 - _ %",
+		"Pokémon":                         "pokemon",
+		"POKE\u0301MON":                   "pokemon",
+		"Ocean's Eleven":                  "oceans eleven",
+		"Ocean’s ‘Eleven’ rock ʼn":        "oceans eleven rock n",
+		"Straße STRASSE ẞ":                "strasse strasse ss",
+		"Ångström naïve façade Čapek":     "angstrom naive facade capek",
+		"Việt Nam":                        "viet nam",
+		"İstanbul DIŞ dış":                "istanbul dis dis",
+		"ὈΔΥΣΣΕΎΣ Ὀδυσσεύς":               "οδυσσευσ οδυσσευσ",
+		"ᾳ ΐ":                             "α ι",
+		"Ø ø Ł ł Đ đ Æ":                   "ø ø ł ł đ đ æ",
+		"が か パン ハン ガ":                     "が か パン ハン ガ",
+		"か\u3099 ｶﾞ":                      "が ガ",
+		"Йод иод ёлка Ё":                  "йод иод ёлка ё",
+		"한국 \u1112\u1161\u11ab":           "한국 한",
+		"ไม่ है":                          "ไม่ है",
+		"שָׁלוֹם":                         norm.NFC.String("שָׁלוֹם"),
+		"Ｆａｔｅ／ｓｔａｙ":                       "fate/stay",
+		"ﬁlm №5 x² ½ …":                   "film no5 x2 1⁄2 ...",
+		"≠ =\u0338":                       "≠ ≠",
+		"Spider-Man: No. 1 (2021) Wall·E": "spider-man: no. 1 (2021) wall·e",
+		"a\xffb":                          "a\ufffdb",
+		"\u0301e":                         "\u0301e",
+	} {
+		if got := textfold.Fold(in); got != want {
+			t.Errorf("Fold(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Every character folds to a text that stays, and its capital folds to the same.
+func TestFoldOfEveryCharacter(t *testing.T) {
+	t.Parallel()
+	for r := range unicode.MaxRune + 1 {
+		if !utf8.ValidRune(r) || r == 0x345 { // a mark whose capital is a letter
+			continue
+		}
+		got := textfold.Fold(string(r))
+		for name, other := range map[string]string{"its fold": got, "its capital": string(unicode.ToUpper(r)), "its small form": string(unicode.ToLower(r))} {
+			if o := textfold.Fold(other); o != got {
+				t.Errorf("Fold(%q U+%04X) = %q, and of %s %q = %q", r, r, got, name, other, o)
+			}
+		}
+	}
+}
+
+func TestFoldGivesAPlainTextBack(t *testing.T) {
+	const plain = "nothing here has to change"
+	if n := testing.AllocsPerRun(100, func() { textfold.Fold(plain) }); n != 0 {
+		t.Errorf("Fold of a plain text allocates %v times, want 0", n)
+	}
+}
+
+// FuzzFold holds that a fold is its own, and that neither case nor the way an accent is
+// written changes it.
+func FuzzFold(f *testing.F) {
+	for _, s := range []string{"Pokémon", "Straße", "ὈΔΥΣΣΕΎΣ", "ｶﾞ", "İı", "\u0345", "ŉǰ", "ﷺ", "a\xff\u0301", "\u1e9e\u0301", "'\u0301", "A'\u0651", "\xf0\u0155", "\u0f73\u0f71"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := textfold.Fold(s)
+		if !utf8.ValidString(got) || !norm.NFC.IsNormalString(got) {
+			t.Fatalf("Fold(%q) = %q, not UTF-8 in one form", s, got)
+		}
+		if strings.ContainsAny(got, "'‘’ʼ") {
+			t.Fatalf("Fold(%q) = %q, with an apostrophe", s, got)
+		}
+		if again := textfold.Fold(got); again != got {
+			t.Fatalf("Fold(%q) = %q, and of that %q", s, got, again)
+		}
+		if !utf8.ValidString(s) || strings.ContainsRune(s, 0x345) {
+			return // U+0345 is a mark whose capital is a letter
+		}
+		for name, other := range map[string]string{"lower": strings.ToLower(s), "upper": strings.ToUpper(s), "composed": norm.NFC.String(s), "taken apart": norm.NFD.String(s)} {
+			if o := textfold.Fold(other); o != got {
+				t.Fatalf("Fold(%q) = %q, and %s %q = %q", s, got, name, other, o)
+			}
+		}
+	})
+}

@@ -27,6 +27,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`xmlx`](core/xmlx) | Caps the memory and work an untrusted XML document can cost your Go program, before and during an `encoding/xml` decode. |
 | [`unpack`](unpack) | Opens a tar, zip or RAR archive, or a gzip, bzip2, xz or zstd file, that came from someone else, under byte, entry and memory limits you set. |
 | [`pathinside`](core/pathinside) | Catches path traversal in Go by checking that an untrusted path stays inside its root, and that a path from a config file was written without `..`. |
+| [`textfold`](textfold) | Writes a text without case and accents, so that a search in your Go app finds "Pokémon" for "pokemon", and leaves alone what would make another word in Japanese or Russian. |
 | [`keyenc`](keyenc) | Joins untrusted strings into one cache, dedupe or map key with no separator collisions, and builds the same key byte for byte in Go and TypeScript. |
 | [`secretscan`](core/secretscan) | Tells your Go code whether a string someone is about to post or send looks like a credential, and names the gitleaks rule that matched, with a cost that grows with the string's length up to a 64 KiB bound. |
 | [`ratelimit`](core/ratelimit) | Caps how many wrong passwords your Go app checks per client, per account and per signed-in device in each window, for the keys it tracks, and how often one client calls a route that needs no sign-in. |
