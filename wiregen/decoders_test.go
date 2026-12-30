@@ -343,7 +343,7 @@ func TestFloatElements(t *testing.T) {
 // TestMachineIntegerWidth: int, uint and uintptr are 32 or 64 bits by
 // target (https://go.dev/ref/spec#Numeric_types), so their range comes from
 // the GOARCH the packages load under; at 64 bits it passes JavaScript's safe
-// integers, and the field is refused.
+// integers, which then are its limits.
 func TestMachineIntegerWidth(t *testing.T) {
 	machine := func() *testRegistry {
 		r := newTestRegistry()
@@ -371,11 +371,23 @@ func TestMachineIntegerWidth(t *testing.T) {
 	})
 	t.Run("amd64", func(t *testing.T) {
 		t.Setenv("GOARCH", "amd64")
-		_, err := machine().typesFile(t.Context())
-		for _, f := range []string{"I", "U", "P"} {
-			if want := integersPkg + ".Machine." + f + ": can pass ±(2^53 - 1)"; err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("Generate = %v, want it to name %q", err, want)
+		r := machine()
+		schema, arbs := component(t, mustGen(t, r.openapiFile), "Machine"), mustGen(t, r.arbitrariesFile)
+		for _, want := range []struct{ name, least, schema string }{
+			{"i", "-9007199254740991", wholeSchema}, {"u", "0", wholeUnsigned}, {"p", "0", wholeUnsigned},
+		} {
+			if got := prop(t, schema, want.name); got != want.schema {
+				t.Errorf("%s schema = %s, want %s", want.name, got, want.schema)
 			}
+			if draw := want.name + ": fc.integer({ min: " + want.least + ", max: 9007199254740991 }),"; !strings.Contains(arbs, draw) {
+				t.Errorf("the arbitraries have no %q", draw)
+			}
+		}
+		got := decodeVerdicts(t, r, "decodeMachine", []string{
+			`{"i":-9007199254740991,"u":9007199254740991,"p":0}`, `{"i":-9007199254740992,"u":0,"p":0}`, `{"i":0,"u":9007199254740992,"p":0}`,
+		})
+		if got[0] != "ok" || !strings.Contains(got[1], "$.machine.i: expected an integer from -9007199254740991 to 9007199254740991") || !strings.Contains(got[2], "$.machine.u: expected an integer from 0 to 9007199254740991") {
+			t.Errorf("verdicts = %q, want ok, then a refusal of i and of u", got)
 		}
 	})
 }

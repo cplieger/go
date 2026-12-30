@@ -33,6 +33,11 @@ type Options struct {
 	// the *slog.LevelVar that NewHandler and Setup return, so it can be changed
 	// after the handler is installed.
 	Level slog.Level
+	// Cause gives the short word for the cause of an error, such as "refused", or "" for
+	// none. A line whose attribute "error" is an error value then gets the attribute
+	// "cause" with that word, unless it has one of its own. nil adds nothing. An app that
+	// calls other servers passes httpclient.CauseWord.
+	Cause func(error) string
 	// AddSource records the source file:line of each call site. Off by default —
 	// useful when debugging, noisy for production.
 	AddSource bool
@@ -59,14 +64,19 @@ func NewHandler(opts Options) (slog.Handler, *slog.LevelVar) {
 		Level:       levelVar,
 		ReplaceAttr: replaceAttr,
 	}
+	var h slog.Handler
 	switch opts.Format {
 	case Text:
-		return slog.NewTextHandler(out, handlerOpts), levelVar
+		h = slog.NewTextHandler(out, handlerOpts)
 	case JSON:
-		return slog.NewJSONHandler(printableJSON{out}, handlerOpts), levelVar
+		h = slog.NewJSONHandler(printableJSON{out}, handlerOpts)
 	default:
 		panic("slogx: invalid Format value " + strconv.Itoa(int(opts.Format)))
 	}
+	if opts.Cause != nil {
+		h = causeHandler{Handler: h, word: opts.Cause}
+	}
+	return h, levelVar
 }
 
 // Setup builds a handler per opts and installs it as slog's default logger,

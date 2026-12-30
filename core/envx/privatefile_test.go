@@ -131,10 +131,10 @@ func wantReachable(t *testing.T, rec *recorder, reason string) {
 	}
 }
 
-// TestSecret_refuses_a_final_symlink uses the layout the kubelet's
+// TestSecret_followsALink uses the layout the kubelet's
 // AtomicWriter writes (https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go),
 // where each key is a symlink through ..data to a timestamped directory.
-func TestSecret_refuses_a_final_symlink(t *testing.T) {
+func TestSecret_followsALink(t *testing.T) {
 	dir := t.TempDir()
 	stamp := "..2026_12_01_10_00_00.000000001"
 	if err := os.Mkdir(filepath.Join(dir, stamp), 0o700); err != nil {
@@ -148,29 +148,42 @@ func TestSecret_refuses_a_final_symlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	unsetEnv(t, "ENVX_PF")
-	t.Run("the key's link", func(t *testing.T) {
-		t.Setenv("ENVX_PF_FILE", filepath.Join(dir, "token"))
-		rec := captureWarns(t)
-		v, err := Secret(K("ENVX_PF"))
-		assertSecretErr(t, err, ErrSecretFileUnreadable)
-		if want := "secret ENVX_PF from ENVX_PF_FILE: secret file could not be read: a symbolic link; point ENVX_PF_FILE at the file itself"; err == nil || err.Error() != want {
-			t.Errorf("err = %v, want %q", err, want)
-		}
-		if !v.IsZero() || len(rec.msgs) != 0 {
-			t.Errorf("Secret() = %q with records %q, want the zero Secret and no record", v.Reveal(), rec.msgs)
-		}
-		assertPermittedErrorTree(t, err)
-		assertErrorOmits(t, err, dir)
-		assertErrorOmits(t, err, privateCanary)
-	})
-	for name, p := range map[string]string{"a link above the file": filepath.Join(dir, "..data", "token"), "the regular file": file} {
+	for name, p := range map[string]string{"the key's link": filepath.Join(dir, "token"), "a link above the file": filepath.Join(dir, "..data", "token"), "the regular file": file} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("ENVX_PF_FILE", p)
-			if v, err := Secret(K("ENVX_PF")); err != nil || v.Reveal() != privateCanary {
-				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, privateCanary)
+			rec := captureWarns(t)
+			for _, opts := range [][]SecretOption{nil, {OwnerOnlyFile()}} {
+				if v, err := Secret(K("ENVX_PF"), opts...); err != nil || v.Reveal() != privateCanary || len(rec.msgs) != 0 {
+					t.Errorf("Secret() = (%q, %v) with records %q, want (%q, nil) and none", v.Reveal(), err, rec.msgs, privateCanary)
+				}
 			}
 		})
 	}
+	t.Run("a link to a file that others can reach", func(t *testing.T) {
+		if err := os.Chmod(file, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ENVX_PF_FILE", filepath.Join(dir, "token"))
+		_, err := Secret(K("ENVX_PF"), OwnerOnlyFile())
+		assertSecretErr(t, err, ErrSecretFileNotPrivate)
+	})
+	t.Run("a link that leads nowhere", func(t *testing.T) {
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ENVX_PF_FILE", filepath.Join(dir, "token"))
+		v, err := Secret(K("ENVX_PF"))
+		assertSecretErr(t, err, ErrSecretFileUnreadable)
+		where, evalErr := filepath.EvalSymlinks(dir)
+		if evalErr != nil {
+			t.Fatal(evalErr)
+		}
+		want := "secret ENVX_PF from ENVX_PF_FILE: secret file could not be read: it is a link, and " + strconv.Quote(filepath.Join(where, stamp, "token")) + " on its way is not there; mount or restore it"
+		if err == nil || err.Error() != want || !errors.Is(err, fs.ErrNotExist) || !v.IsZero() {
+			t.Errorf("Secret() = %q, %v, want the zero Secret and %q", v.Reveal(), err, want)
+		}
+		assertPermittedErrorTree(t, err)
+	})
 }
 
 // TestSecret_warns_on_a_file_everybody_can_reach pins the default: the

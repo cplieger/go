@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"net/http"
 	"reflect"
 	"slices"
@@ -735,15 +734,7 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 // checks it: the parsed scalar, since a URL value carries no JSON quotes and
 // the binder reads no ,string option there.
 func (b *docBuilder) urlSchema(f *fieldInfo) map[string]any {
-	if f.Quoted == nil {
-		return b.valueSchema(f, dirRequest)
-	}
-	s := b.valueSchema(f.Quoted, dirRequest)
-	if f.Quoted.Kind == kindUint && f.Quoted.IntRange[1] == math.MaxInt64 {
-		// A 64-bit unsigned kind, whose IntRange stops at the int64 top.
-		s["maximum"] = uint64(math.MaxUint64)
-	}
-	return s
+	return b.valueSchema(cmp.Or(f.Quoted, f), dirRequest)
 }
 
 // successResponse renders one of e's 2xx or redirect responses: a JSON body,

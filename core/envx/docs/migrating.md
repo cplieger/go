@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of envx that asks you to make an edit, and the edit, for a developer moving an app to a newer envx. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff core/<old tag>..core/<new tag> -- core/envx/docs/migrating.md` in a clone of cplieger/go. A change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
+## A secret file may be a link
+
+With the default opener, envx follows a link at `KEY_FILE` and checks the file it leads to. It refused such a link before. A link that leads nowhere is still `ErrSecretFileUnreadable`, and the message names what is missing on its way.
+
+1. On Kubernetes, `KEY_FILE` can name the mounted key itself. You can remove a `subPath` mount or an init container that only made a copy.
+2. In a test that expects a refused link to a good file, expect the secret.
+
 ## A secret file only a group can reach logs nothing
 
 `envx.secret.file_reachable` now comes only for a file everybody can reach, or whose reach envx cannot tell. It carries a new field, `fix`. A file reachable by a group or a named user, or owned by another user, is read with no log line, and `OwnerOnlyFile()` still refuses it. Make these edits:

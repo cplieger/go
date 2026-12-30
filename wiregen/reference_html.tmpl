@@ -147,7 +147,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 </li>
 {{end}}{{range .Areas}}<li><a href="#{{.Anchor}}">Area <code>{{.Name}}</code></a>
 <ul>
-{{range .Ops}}<li><a href="#{{.Anchor}}"><code>{{.Method}} {{.Path}}</code> {{.Name}}</a></li>
+{{range .Ops}}<li><a href="#{{.Anchor}}"><code>{{.Method}} {{.Path}}</code> {{.Name}}</a>{{if .Summary}} - {{.Summary}}{{end}}</li>
 {{end}}</ul>
 </li>
 {{end}}{{if .Errors}}<li><a href="#errors">Errors</a></li>

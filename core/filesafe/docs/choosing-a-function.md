@@ -16,7 +16,7 @@ This page maps each job to the filesafe call that does it and lists every option
 | Read a file you opened yourself, an `*os.File` or one of any `fs.FS`, under a size cap | `ReadBoundedFile` |
 | Read a key or credential file a setting names | `ReadPrivate`, or `ReadPrivateInRoot` inside a tree ([Key material and data](file-modes.md#key-material-and-data)) |
 | Read a private file the program wrote itself | `ReadPrivateNoFollow`, or `ReadPrivateInRootNoFollow` inside a tree |
-| Open a regular file and keep its descriptor and `FileInfo` | `OpenRegularInRoot`, `OpenRegularInRootNoFollow` to refuse a symlink, `OpenRegularNoFollow` for a full path |
+| Open a regular file and keep its descriptor and `FileInfo` | `OpenRegularInRoot`, `OpenRegularInRootNoFollow` to refuse a symlink, `OpenRegular` and `OpenRegularNoFollow` for a full path |
 | Walk a tree that other writers can modify | `WalkDirInRoot` |
 | Remove a file in such a tree | `RemoveFileInRoot` |
 | Act twice on one name and know it is the same file both times | `OpenParentInRoot` |

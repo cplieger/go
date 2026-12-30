@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 // restart is what an app does at its end and at its next start.
@@ -548,5 +550,36 @@ func TestRestore_inPlaceOfWhatWaits(t *testing.T) {
 	}
 	if c := a.last(t); c.Who != "Bob" || c.Refused != "" {
 		t.Errorf("Last() = %+v, want what Bob has done", c)
+	}
+}
+
+// The share with the backup is there when somebody asks, and silent at the next start.
+func TestCarryOut_silentShare(t *testing.T) {
+	there := t.TempDir()
+	a := newApp(t, nil)
+	if err := a.b.MoveTo(t.Context(), there); err != nil {
+		t.Fatal(err)
+	}
+	made := a.run(t, backup.ByHand)
+	a.save(t, "notes", oneNote)
+	if err := a.b.Ask(t.Context(), backup.Choice{Names: []string{made[0].Name}}); err != nil {
+		t.Fatal(err)
+	}
+	// Nobody writes into this pipe, so opening it ends for nobody.
+	marker := filepath.Join(there, ".backups-of-notes")
+	if err := errors.Join(os.Remove(marker), syscall.Mkfifo(marker, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	defer func(d time.Duration) { silent.Look = d }(silent.Look)
+	silent.Look = 50 * time.Millisecond
+	err := a.restart(t)
+	if f, e := os.OpenFile(marker, os.O_RDWR, 0); e == nil { // whoever still waits goes on
+		defer f.Close()
+	}
+	if !errors.Is(err, sqlitestore.ErrSilent) || a.notes(t) != 1 {
+		t.Errorf("the start: %d notes, %v, want what was there and %v", a.notes(t), err, sqlitestore.ErrSilent)
+	}
+	if c := a.last(t); c.Refused != backup.RefusedFolderGone {
+		t.Errorf("Last() = %+v, want %s", c, backup.RefusedFolderGone)
 	}
 }

@@ -17,24 +17,24 @@ Client version header\: `Client-Version`
   - [Caching, waits and HTTP versions](#caching-waits-and-http-versions)
   - [How the TypeScript client reads an answer](#how-the-typescript-client-reads-an-answer)
 - [Area `auth`](#area-auth)
-  - [`GET /api/auth/sso` auth.sso](#get-apiauthsso-authsso)
+  - [`GET /api/auth/sso` auth.sso](#get-apiauthsso-authsso) - Sign in elsewhere
 - [Area `covers`](#area-covers)
-  - [`GET /api/covers/{id}` covers.get](#get-apicoversid-coversget)
+  - [`GET /api/covers/{id}` covers.get](#get-apicoversid-coversget) - Read a cover
 - [Area `document`](#area-document)
-  - [`GET /.well-known/api-catalog` document.api\_catalog](#get-well-knownapi-catalog-documentapi_catalog)
+  - [`GET /.well-known/api-catalog` document.api\_catalog](#get-well-knownapi-catalog-documentapi_catalog) - Read the API catalog
 - [Area `events`](#area-events)
-  - [`GET /api/events` events.stream](#get-apievents-eventsstream)
+  - [`GET /api/events` events.stream](#get-apievents-eventsstream) - Events
 - [Area `files`](#area-files)
-  - [`GET /api/files/{name}` files.get](#get-apifilesname-filesget)
+  - [`GET /api/files/{name}` files.get](#get-apifilesname-filesget) - Read a file
 - [Area `jobs`](#area-jobs)
-  - [`POST /api/jobs` jobs.start](#post-apijobs-jobsstart)
+  - [`POST /api/jobs` jobs.start](#post-apijobs-jobsstart) - Start a job
 - [Area `lists`](#area-lists)
-  - [`GET /api/lists/live` lists.live](#get-apilistslive-listslive)
-  - [`GET /api/lists/now` lists.now](#get-apilistsnow-listsnow)
+  - [`GET /api/lists/live` lists.live](#get-apilistslive-listslive) - Hear when a list changes
+  - [`GET /api/lists/now` lists.now](#get-apilistsnow-listsnow) - Ask at which version lists are
 - [Area `notes`](#area-notes)
-  - [`GET /api/notes/{id}` notes.get](#get-apinotesid-notesget)
+  - [`GET /api/notes/{id}` notes.get](#get-apinotesid-notesget) - Read a note
 - [Area `users`](#area-users)
-  - [`POST /api/users/register` users.register](#post-apiusersregister-usersregister)
+  - [`POST /api/users/register` users.register](#post-apiusersregister-usersregister) - Register
 - [Errors](#errors)
 - [Shapes](#shapes)
   - [Shape `ArrFailure`](#shape-arrfailure)
