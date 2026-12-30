@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
@@ -146,7 +147,7 @@ func (b *Backups) note(ctx context.Context, files []string, made Backup, err err
 		return
 	}
 	if err != nil {
-		b.c.log().Error("backup.failed", "files", files, "error", err)
+		b.c.log().Error("backup.failed", "file", strings.Join(files, ", "), "error", err)
 	} else {
 		b.c.log().Info("backup.made", "name", made.Name, "why", made.Why, "bytes", made.Bytes, "seconds", made.Took.Seconds())
 	}
