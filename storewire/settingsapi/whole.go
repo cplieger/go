@@ -191,10 +191,12 @@ func (s *Set) missing(ctx context.Context, tx *sqlitestore.Tx, sections map[stri
 }
 
 // oneIsSet reports whether one of group is set: a section by sections, a table by its
-// IsSet or with its first row.
+// IsSet or with its first row, and another name by Has.
 func (s *Set) oneIsSet(ctx context.Context, tx *sqlitestore.Tx, group []string, sections map[string]bool) (is bool, err error) {
 	for _, n := range group {
-		switch t := s.table(n); {
+		switch t, has := s.table(n), s.Has[n]; {
+		case has != nil:
+			is, err = has(ctx, tx)
 		case t == nil:
 			is = sections[n]
 		case t.IsSet != nil:
@@ -282,11 +284,7 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 	if err != nil {
 		return err
 	}
-	tables := make([]string, len(s.Tables))
-	for i, t := range s.Tables {
-		tables[i] = t.Name
-	}
-	b, err := s.without(ctx, s.mayRead).Export(ctx, db, tables...)
+	b, err := s.without(ctx, s.mayRead).Export(ctx, db, s.tableNames()...)
 	if err != nil {
 		return err
 	}
@@ -296,18 +294,34 @@ func (s *Set) export(w http.ResponseWriter, r *http.Request, _ httpwire.NoParts)
 	return err
 }
 
-func (s *Set) take(ctx context.Context, c httpwire.NoParts) (Imported, error) {
-	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
-	if err := s.hasAll(ctx, s.saveFile); err != nil {
-		return out, err
+func (s *Set) tableNames() []string {
+	names := make([]string, len(s.Tables))
+	for i, t := range s.Tables {
+		names[i] = t.Name
+	}
+	return names
+}
+
+func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err error) {
+	if e := s.hasAll(ctx, s.saveFile); e != nil {
+		return out, e
 	}
 	b, err := io.ReadAll(c.Upload)
 	if err != nil {
 		return out, err
 	}
+	if out, err = s.bringIn(ctx, b); err == nil {
+		err = s.land(ctx)
+	}
+	return out, err
+}
+
+// bringIn saves the file b. The app does not go by it before land.
+func (s *Set) bringIn(ctx context.Context, b []byte) (Imported, error) {
+	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
 	var rep settings.Report
 	mine := s.without(ctx, s.maySave) // May is the app's, and can read the store
-	err = s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		rep, err = s.takeFile(ctx, tx, mine, b)
 		return err
 	})

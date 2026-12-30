@@ -195,8 +195,12 @@ func (b *Backups) keeps(why Reason) map[string]int {
 	return all
 }
 
+// again is when a failed try is made once more. Most failures cost nothing, such as a share
+// that is not there.
+const again = 15 * time.Minute
+
 // Next returns when the nightly backup is due: at the hour, in the zone of now. One
-// that was missed is due at once, and after a failed try the next one is due an
+// that was missed is due at once, and after a failed try the next one is due a quarter of an
 // hour later. With the nightly backups switched off a run is still due at the hour, for
 // the room of deleted rows. Ask again at least once an hour, since a person can change the
 // hour and a clock can be set.
@@ -222,18 +226,20 @@ func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
 	if !b.missing(last) && !b.roomed.Before(last) {
 		return next
 	}
-	if again := b.failed.Add(time.Hour); again.After(now) {
-		return again
+	if soon := b.failed.Add(again); soon.After(now) {
+		return soon
 	}
 	return now
 }
 
 // Nights makes the nightly backups until the context ends, for an app that has no
-// schedule of its own. hour is asked again at least once an hour. [Backups.Run] logs
-// what fails, [Backups.State] says it, and the next try is an hour later.
-func (b *Backups) Nights(ctx context.Context, hour func() int) {
+// schedule of its own. at is the hour and its time zone, nil for that of the container, and
+// is asked again at least once an hour. [Backups.Run] logs what fails, [Backups.State] says
+// it, and the next try is a quarter of an hour later.
+func (b *Backups) Nights(ctx context.Context, at func() (hour int, zone *time.Location)) {
 	for ctx.Err() == nil {
-		wait := time.Until(b.Next(ctx, time.Now(), hour()))
+		hour, zone := at()
+		wait := time.Until(b.Next(ctx, time.Now().In(cmp.Or(zone, time.Local)), hour)) //nolint:gosmopolitan // that of the container
 		if wait <= 0 && ctx.Err() == nil {
 			_, _ = b.Run(ctx, Nightly, "") // told already
 			wait = time.Minute             // whatever Next says now
@@ -326,7 +332,7 @@ func (b *Backups) all(ctx context.Context, most map[string]int, why Reason, who 
 		if err == nil {
 			made = append(made, x)
 			// A folder that takes files and gives none up is no reason to make another
-			// one every hour.
+			// one every quarter of an hour.
 			err = b.thin(dir, x, have, most[file])
 		}
 		if err != nil {
@@ -403,7 +409,7 @@ func (b *Backups) check(ctx context.Context, db *sqlitestore.DB, file string) {
 	if b.plan != nil {
 		night, _ = b.plan(time.Now())
 	}
-	had := !b.checks[file].Before(night) && !night.IsZero() // the run comes again each hour when a backup has failed
+	had := !b.checks[file].Before(night) && !night.IsZero() // the run comes again and again when a backup has failed
 	b.mu.Unlock()
 	if had {
 		return
@@ -437,8 +443,7 @@ func (b *Backups) take(ctx context.Context, why Reason) error {
 }
 
 // done says whether a file has the backup of this night. When another file has
-// failed, the run comes every hour, and must not count this one's seven nights as
-// seven hours.
+// failed, the run comes again and again, and must not count each one as a night.
 func (b *Backups) done(file string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

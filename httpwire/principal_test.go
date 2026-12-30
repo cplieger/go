@@ -352,8 +352,8 @@ func TestAGuardsUnwritableRefusalKeepsItsEffect(t *testing.T) {
 		code errcode.Code
 		log  string
 	}{
-		"an effectful code with a detail it does not declare": {&httpwire.Error{Code: "app_counting", Detail: undeclared{1}}, "internal_error", "detail"},
-		"a NoEffect code with a detail it does not declare":   {&httpwire.Error{Code: "app_quiet", Detail: undeclared{1}}, "internal_not_run", "detail"},
+		"an effectful code with a detail it does not declare": {&httpwire.Error{Code: "app_counting", Detail: undeclared{1}}, "internal_error", "httpwire.refusal.detail_invalid"},
+		"a NoEffect code with a detail it does not declare":   {&httpwire.Error{Code: "app_quiet", Detail: undeclared{1}}, "internal_not_run", "httpwire.refusal.detail_invalid"},
 		"an effectful code with a field it cannot carry":      {&httpwire.Error{Code: "app_counting", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_error", "httpwire.refusal.field_code_undeclared"},
 		"a NoEffect code with a field it cannot carry":        {&httpwire.Error{Code: "app_quiet", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_not_run", "httpwire.refusal.field_code_undeclared"},
 		"an effectful code over the envelope's size":          {&httpwire.Error{Code: "app_bulky_counting", Message: long, Detail: big}, "internal_error", "httpwire.envelope.too_large"},

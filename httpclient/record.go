@@ -320,10 +320,11 @@ type capture struct {
 	inHand  int    // the As answers being read above the next place
 	via     target // what the next place is read for
 	keep    bool
+	words   bool // ask for CauseWord, which a verdict about a second try never does
 }
 
 func newCapture(keep bool) capture {
-	return capture{left: scanBudget, keep: keep, via: structural, top: [2]int{noPlace, noPlace}, topAt: [2]int{noPlace, noPlace}}
+	return capture{left: scanBudget, keep: keep, words: keep, via: structural, top: [2]int{noPlace, noPlace}, topAt: [2]int{noPlace, noPlace}}
 }
 
 // factsOf is the facts one read of err finds.
@@ -467,6 +468,7 @@ func ownFacts(s *sample) {
 		s.tmo = answer[bool]{v: e.IsTimeout, ok: true}
 	case syscall.Errno:
 		s.tmo = answer[bool]{v: e.Timeout(), ok: true}
+		s.local.errno = answer[syscall.Errno]{v: e, ok: true}
 	case *StatusError:
 		s.local = s.local.join(statusFacts(e))
 	case *sendError:
@@ -490,7 +492,7 @@ func ownFacts(s *sample) {
 
 // ask asks a value from outside this package each question once, under
 // recover: Timeout (a net.Error's, or any Timeout method), IsTransient,
-// RetryAfterHint, Is for each probe sentinel, and As for each target.
+// RetryAfterHint, CauseWord, Is for each probe sentinel, and As for each target.
 func (c *capture) ask(s *sample) {
 	if t, ok := s.v.(interface{ Timeout() bool }); ok {
 		v, answered := asked(t.Timeout)
@@ -507,6 +509,11 @@ func (c *capture) ask(s *sample) {
 		var wait time.Duration
 		_, answered := asked(func() bool { wait = h.RetryAfterHint(); return true })
 		s.local.hint = answer[time.Duration]{v: wait, ok: answered}
+	}
+	if n, ok := s.v.(interface{ CauseWord() string }); ok && c.words {
+		var word string
+		_, answered := asked(func() bool { word = n.CauseWord(); return true })
+		s.local.word = answer[string]{v: word, ok: answered && isWord(word)}
 	}
 	if i, ok := s.v.(interface{ Is(target error) bool }); ok {
 		for b, sentinel := range probeSentinels {
@@ -814,6 +821,9 @@ func fold(s *sample, b *below) result {
 		r.base, r.reason, r.alias = b.child.base, b.child.reason, s.local.found&foundReset
 	case kSyscall, kPath:
 		r.f, r.tmo = f.then(b.f), answer[bool]{v: b.child.tmo.v, ok: true}
+		if s.kind == kPath {
+			r.f.errno = answer[syscall.Errno]{} // it is about a file, and says nothing of the call
+		}
 	case kOp:
 		base := f.then(opFacts(s.label, b.f)).then(b.f)
 		r.f, r.base, r.reason = base, base, s.reason

@@ -92,12 +92,10 @@ func (h *Hub) presence(ev *PresenceEvent) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			attrs := []slog.Attr{
+			h.log().LogAttrs(context.Background(), slog.LevelError, "sse.presence.panicked", append(slogx.PanicAttrs(r),
 				slog.String("detail", "The presence hook panicked, so what it does for this event may be missing, and the stream is not affected: the stack names the place."),
 				slog.Any("kind", ev.Kind), slog.Any("cause", ev.Cause), slog.Any("write", ev.Write), slog.Any("verdict", ev.Verdict),
-				slog.Any("epoch", ev.Epoch), slog.Any("client_id", ev.ClientID),
-			}
-			h.log().LogAttrs(context.Background(), slog.LevelError, "sse.presence.panicked", append(attrs, slogx.PanicAttrs(r)...)...)
+				slog.Any("epoch", ev.Epoch), slog.Any("client_id", ev.ClientID))...)
 		}
 	}()
 	fn(*ev)

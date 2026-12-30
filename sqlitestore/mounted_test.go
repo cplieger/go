@@ -1,6 +1,7 @@
 package sqlitestore_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -88,4 +89,36 @@ func TestOpen_notMountedButThere(t *testing.T) {
 	testhook.Mounts.Store(&mounts)
 	defer testhook.Mounts.Store(nil)
 	closed(t, open(t, c))
+}
+
+// An image brings its data folder along, for the user of the app alone, and somebody runs it
+// as another one without a mount.
+func TestOpen_aFolderOfTheImage(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can enter every folder")
+	}
+	c := config(t, file("app", people...))
+	data := filepath.Dir(c.Dir)
+	if err := os.Chmod(data, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(data, 0o700) //nolint:errcheck // for the clean-up
+	const root = "1 0 0:50 / / rw - overlay overlay rw\n"
+	for name, tt := range map[string]struct {
+		mounts string
+		want   error
+	}{
+		"nothing is mounted":      {root, sqlitestore.ErrNotMounted},
+		"a folder of the machine": {root + "2 1 8:1 /srv/app " + data + " rw - ext4 /dev/sda1 rw\n", os.ErrPermission},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testhook.Mounts.Store(&tt.mounts)
+			defer testhook.Mounts.Store(nil)
+			for call, do := range map[string]func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error){"Open": sqlitestore.Open, "Create": sqlitestore.Create} {
+				if _, err := do(t.Context(), c); !errors.Is(err, tt.want) {
+					t.Errorf("%s() error = %v, want %v", call, err, tt.want)
+				}
+			}
+		})
+	}
 }

@@ -24,12 +24,12 @@ When your app needs something in the store that another program keeps in a file,
 Then start it beside your app. It ends with the context. If a share no longer answers, that takes a few seconds:
 
 ```go
-go backups.Nights(ctx, func() int { return 2 }) // the hour, from your settings
+go backups.Nights(ctx, func() (int, *time.Location) { return 2, zone }) // both from your settings
 ```
 
-The hour is that of the container's clock, `TZ`. An app with a schedule of its own asks `Next` when a backup is due, at least once an hour, and calls `Run`.
+With a `nil` zone the hour is that of the container, `TZ`. A time zone such as `Europe/Paris` needs the list of time zones, which a small image may not have. Import `time/tzdata` then. An app with a schedule of its own asks `Next` when a backup is due, at least once an hour, and calls `Run`.
 
-A night that was missed is due at once after the next start. After a failure the next try is due an hour later. A file that has its backup of this night is left out of such a try.
+A night that was missed is due at once after the next start. After a failure the next try is due 15 minutes later. A file that has its backup of this night is left out of such a try.
 
 ## What a run does
 

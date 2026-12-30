@@ -4,7 +4,7 @@ The package `backupapi` gives the backups of your app its calls: see them, make 
 
 ## What a person does
 
-Somebody opens "Backups" and sees one line for each night: when it was made, by which version, how much is in it, and what is not. "Make a backup now" makes one. "Bring back" says what will be gone, asks for the sign-in once more, and starts the app again with the old data. What was there before stays for 30 days, and they can go back to it in the same way.
+Somebody opens "Backups" and sees one line for each night: when it was made, by which version, how much is in it, and what is not. "Make a backup now" makes one. "Bring back" says what will be gone, asks for the sign-in once more, and starts the app again with the old data. What was there before stays for 30 days, and they can go back to it in the same way. "Bring back the settings only" keeps the data of today, and the app goes on running.
 
 No call hands out a file. A backup leaves the server only through the folder it lies in.
 
@@ -64,7 +64,7 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 `Restore` brings a backup back, deletes one, chooses their folder and changes the settings. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
 
-**Write down who did it.** `Before` in the `Config` runs before somebody brings a backup or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
+**Write down who did it.** `Before` in the `Config` runs before somebody brings a backup, its settings or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
 
 ```go
 Before: func(ctx context.Context, a backupapi.Act) error {
@@ -83,9 +83,10 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | `backups.runs` | `GET /backups/runs` | Every backup, the newest first |
 | `backups.state` | `GET /backups/state` | The last good one, what runs now, what is wrong, how the last way back went |
 | `backups.make` | `POST /backups/make` | Begins a backup and answers the name of the attempt |
-| `backups.attempts.get` | `GET /backups/attempts/{attempt}` | Whether that backup is made, or why not |
+| `backups.attempts.get` | `GET /backups/attempts/{attempt}` | Whether that backup is made, or those settings are back, or why not |
 | `backups.runs.delete` | `DELETE /backups/runs/{run}` | Deletes a backup with all its files |
 | `backups.restore` | `POST /backups/restore` | Brings a backup back, or some of its files |
+| `backups.settings` | `POST /backups/settings` | Begins to bring the settings of a backup back, and answers the name of the attempt |
 | `backups.replaced` | `GET /backups/replaced` | What an update, a restore or a reset has replaced |
 | `backups.back` | `POST /backups/back` | Goes back to such a state |
 | `backups.withdraw` | `POST /backups/withdraw` | Takes back the wish of the time `asked`, if it still waits because the app has not started again |
@@ -117,6 +118,29 @@ The refusal `today_unreadable` is a question: today's file cannot be read, so wh
 While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again. It names the wish by its time, `asked`, as the page got it, with all its digits. If that one does not wait any more, it is refused with `backup_unknown`, so an old page never takes back what somebody else has asked for since.
 
 `RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
+
+## Bringing the settings back alone
+
+Somebody has changed many settings and wants those of last night back, but not lose what the app has collected since. Or they begin with a new server and want only the settings of the old one.
+
+1. The page sends `backups.settings` with the run, and with `agreed` where the list has something in `asks`. The call answers 202 with the name of the attempt.
+2. The app copies the backup to its own disk, reads the settings out of it and saves them as [a file of settings](settings.md#a-file-of-settings), all of it or nothing. The data of today stays, and nothing starts again. With some gigabytes that takes minutes.
+3. The page asks `backups.attempts.get` until it has an `ended`. This needs the right of `Make`, so give it to everybody who has that of `Restore`.
+
+| The attempt has | What it means |
+| --- | --- |
+| `settings` and no `failed` | It is done. `settings` says what `settings.import` says: what changed, what belongs to this installation and is only offered, and in `secrets_missing` what a person has to type, since no backup has a secret |
+| `failed` with `refused` | Nothing has changed. `fields` names what this version does not take, such as `mail.port`. It is left out when the reason is none of a field, and the log has it |
+| `failed` with `damaged` | Nothing has changed. The backup cannot be read, or somebody has changed it, so choose another one |
+| `failed` with `unknown` | The disk has failed in the moment of the save, so nobody knows whether they are saved. Read the settings once the app has opened its store again |
+| `failed` with another word, and no `settings` | Nothing has changed. The log says why |
+| `failed` and `settings` | They are saved, but your `Landed` has failed, so the app may not go by all of them yet. It does after its next start, or when somebody saves a setting |
+
+It asks for the access of `Restore` and for the rights that bringing in a file of settings asks for. Your `Saving`, the rules of the sections and `Landed` run as for such a file, after the answer of the call: their `ctx` still says who made it.
+
+There is no such call during the setup. The settings bring no account, so the person makes theirs first and is signed in then.
+
+`calls.Row()` among the rows of your settings is all it needs. A second attempt, a backup and a restore beside it are refused with `backup_running`, and `running` in the state says since when. The save has five minutes, so a rule of yours that asks another service ends by its `ctx`. After a restart of the app the attempt is gone, and the history of the settings says what was changed.
 
 ## At the first start
 

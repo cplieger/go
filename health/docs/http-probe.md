@@ -61,7 +61,7 @@ No prebuilt binary is published, so `go install` in a builder stage is the way t
 
 ## Timeouts
 
-The timeout is one budget shared by every URL in a run: `-timeout` for the binary, 5 seconds by default. It is the second argument of `probe.Check` and `probe.CheckSetting`, and the first of `probe.Run`. Keep it below Docker's `--timeout`. The probe needs that margin to give up, write its verdict to stderr and exit 1 before Docker stops the check. A zero or negative timeout fails at once.
+The timeout is one budget shared by every URL in a run: `-timeout` for the binary, 4 seconds by default. It is the second argument of `probe.Check` and `probe.CheckSetting`, and the first of `probe.Run`. Keep it below Docker's `--timeout`. The probe needs that margin to give up, write its verdict to stderr and exit 1 before Docker stops the check. A zero or negative timeout fails at once.
 
 A check Docker stops still counts as failed. The binary holds every failure line until the run ends. If Docker stops the binary before it writes the verdict, all buffered failure lines are lost, including the lines for URLs that already failed.
 
@@ -122,7 +122,7 @@ The reasons are fixed text, apart from the names in `Health-Failing` and the ope
 | `the listen address gives no valid URL` | The host makes no URL, such as a host holding a space |
 | `the URL is not valid` | A URL passed to `probe.Check` does not parse, or is not an absolute `http` or `https` URL with a host, so it names no listener. It is reported before any request |
 | `no URLs to probe` | `probe.Check` was called with no URL. It is the one line written with no name in front of the reason |
-| `no answer within 5s` | The shared budget ran out, named as you passed it |
+| `no answer within 4s` | The shared budget ran out, named as you passed it |
 | `the host lookup timed out` | The name lookup got no answer in time, the resolver's own budget included |
 | `the host lookup failed temporarily` | The name lookup failed and may work later |
 | `the host does not resolve` | The lookup reported that the name has no address, from a resolver's answer or because the name is not valid in DNS, such as `bad..name` |
