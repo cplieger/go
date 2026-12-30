@@ -156,7 +156,7 @@ func FuzzPreflightThenDecode(f *testing.F) {
 		}
 
 		if shape.directives == 0 && shape.peakDepth <= lim.MaxDepth && shape.elements <= lim.MaxElements &&
-			shape.rawText <= lim.MaxTextRunBytes && shape.token <= lim.MaxTokenBytes && shape.attrs <= lim.MaxTagAttrs {
+			shape.text <= lim.MaxTextRunBytes && shape.token <= lim.MaxTokenBytes && shape.attrs <= lim.MaxTagAttrs {
 			t.Fatalf("Preflight rejected a decodable in-bounds document: %v (%+v, body %q)", err, shape, body)
 		}
 	})
@@ -164,15 +164,14 @@ func FuzzPreflightThenDecode(f *testing.F) {
 
 // docShape is what encoding/xml reports about a body, used as the oracle: peak
 // open-element count, how many elements and directives it carries, the most
-// attributes of a tag, and the longest text and the longest other token. text is the
-// decoded text, and rawText the bytes it was read from, a CDATA section's marks too.
+// attributes of a tag, and the longest text and the longest other token, in bytes of the
+// body, where the content of a CDATA section is a text.
 type docShape struct {
 	peakDepth  int
 	elements   int
 	directives int
 	attrs      int
 	text       int
-	rawText    int
 	token      int
 }
 
@@ -192,8 +191,11 @@ func decoderShape(body []byte) (docShape, bool) {
 			return shape, false
 		}
 		span := int(d.InputOffset() - start)
-		if text, ok := tok.(xml.CharData); ok {
-			shape.text, shape.rawText = max(shape.text, len(text)), max(shape.rawText, span)
+		if _, ok := tok.(xml.CharData); ok {
+			if bytes.HasPrefix(body[start:], []byte("<![CDATA[")) {
+				span -= len("<![CDATA[]]>")
+			}
+			shape.text = max(shape.text, span)
 			continue
 		}
 		shape.token = max(shape.token, span)

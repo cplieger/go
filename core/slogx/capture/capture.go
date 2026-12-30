@@ -24,6 +24,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -72,6 +73,7 @@ func SwapDefault(tb testing.TB, l *slog.Logger) {
 	// The variable means nothing. Setenv is the one public way to have testing refuse
 	// t.Parallel, before this call and after it.
 	tb.Setenv("SLOGX_CAPTURE", "1")
+	_ = os.Unsetenv("SLOGX_CAPTURE")
 	// slog.SetDefault also points the log package at the installed handler
 	// (log.SetOutput plus log.SetFlags(0)), and skips that redirect when the
 	// logger carries slog's own default handler — which prev normally does, so

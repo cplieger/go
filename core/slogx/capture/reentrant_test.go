@@ -3,6 +3,7 @@ package capture_test
 import (
 	"context"
 	"log/slog"
+	"os"
 	"testing"
 
 	"github.com/cplieger/go/core/slogx/capture"
@@ -45,6 +46,9 @@ func TestSwapDefault_refusesAParallelTest(t *testing.T) {
 		capture.Default(t)
 		if refused(t.Parallel) == nil {
 			t.Error("t.Parallel after Default did not panic")
+		}
+		if v, ok := os.LookupEnv("SLOGX_CAPTURE"); ok {
+			t.Errorf("the test has a variable SLOGX_CAPTURE=%q more", v)
 		}
 	})
 	t.Run("parallel first", func(t *testing.T) {

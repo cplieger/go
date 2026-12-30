@@ -45,7 +45,7 @@ unlock, err := files.LockAll(ctx, []string{"movie.fr.srt", "movie.en.srt"})
 
 ## The ordering rule
 
-Take several keys of one `Set` through one `LockAll` call. Two nested `Lock` calls are safe only when every caller takes the keys in the same order. Otherwise two callers can wait for each other forever, and keylock cannot see that. The same holds for the locks of two sets, such as a library and then a file in it.
+Take several keys of one `Set` through one `LockAll` call. Two nested `Lock` calls are safe only when every caller takes the keys in the same order, which is that of `LockAll` for a set you use both ways. Otherwise two callers can wait for each other forever, and keylock cannot see that. The same holds for the locks of two sets, such as a library and then a file in it.
 
 A lock is not reentrant. A caller that already holds a key and asks for it again waits until its context ends.
 
