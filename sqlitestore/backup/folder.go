@@ -206,9 +206,10 @@ type Backup struct {
 	// taken back, and every sealed secret has to be given again. One without a KeyID, as
 	// the command on the server makes them, does not say it.
 	OtherKey bool
-	// OthersCanChange says that the rights of the file or its folder let somebody
-	// else than the app change it. [Backups.Restore] asks once then.
-	OthersCanChange bool
+	// OthersCanChange and OthersCanRead say that the rights of the file, its folder or one
+	// above it let somebody else than the app do so. It is for the person to know. Nothing
+	// is refused because of it: how somebody keeps their backups is theirs to decide.
+	OthersCanChange, OthersCanRead bool
 	// Without is what it does not hold, "sessions" or "connections.token".
 	Without []string
 	// Rows is how many rows each table has.
@@ -325,7 +326,7 @@ func (b *Backups) look(ctx context.Context, dir, name string) (Backup, error) {
 	}
 	x := b.described(&r)
 	x.Name, x.File, x.Store, x.Bytes = name, a.File, a.Store, st.Size()
-	x.OthersCanChange, x.Fits = othersCanChange(dir, name), fit(a.Fits)
+	x.OthersCanChange, x.OthersCanRead, x.Fits = othersCanChange(dir, name), othersCanRead(dir, name), fit(a.Fits)
 	return x, nil
 }
 

@@ -991,44 +991,35 @@ func TestList_whatFits(t *testing.T) {
 	}
 }
 
-func TestRestore_whatOthersCanChange(t *testing.T) {
+// Who can change or read a backup is said, and is no reason to refuse it.
+func TestList_whatOthersCanDo(t *testing.T) {
 	a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
 	x := a.run(t, backup.ByHand)[0]
 	if err := a.set.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
-		name         string
-		folder, file os.FileMode
-		want         error
+		name                string
+		above, folder, file os.FileMode
+		change, read        bool
 	}{
-		{"nobody", 0o700, 0o600, nil},
-		{"others can read", 0o755, 0o644, nil},
-		{"others can write the file", 0o755, 0o666, backup.ErrOthersCanChange},
-		{"others can put another in its place", 0o777, 0o600, backup.ErrOthersCanChange},
-		{"everybody keeps their own", 0o777 | os.ModeSticky, 0o600, nil},
+		{"nobody", 0o700, 0o700, 0o600, false, false},
+		{"others see the names alone", 0o755, 0o755, 0o600, false, false},
+		{"others can read", 0o755, 0o755, 0o644, false, true},
+		{"others can write the file", 0o755, 0o755, 0o666, true, true},
+		{"others can put another in its place", 0o755, 0o777, 0o600, true, false},
+		{"or another folder in the place of this one", 0o777, 0o700, 0o600, true, false},
+		{"everybody keeps their own", 0o755, 0o777 | os.ModeSticky, 0o600, false, false},
 	} {
-		if err := errors.Join(os.Chmod(a.c.Dir, tt.folder), os.Chmod(filepath.Join(a.c.Dir, x.Name), tt.file)); err != nil {
+		if err := errors.Join(os.Chmod(filepath.Dir(a.c.Dir), tt.above), os.Chmod(a.c.Dir, tt.folder), os.Chmod(filepath.Join(a.c.Dir, x.Name), tt.file)); err != nil {
 			t.Fatal(err)
 		}
-		if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{x.Name}}); !errors.Is(err, tt.want) {
-			t.Errorf("%s: error = %v, want %v", tt.name, err, tt.want)
+		if got := a.list(t)[0]; got.OthersCanChange != tt.change || got.OthersCanRead != tt.read {
+			t.Errorf("%s: change %v, read %v, want %v and %v", tt.name, got.OthersCanChange, got.OthersCanRead, tt.change, tt.read)
 		}
-		if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{x.Name}, Trusted: true}); err != nil {
-			t.Errorf("%s, and trusted: error = %v", tt.name, err)
+		if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{x.Name}}); err != nil {
+			t.Errorf("%s: Restore() error = %v", tt.name, err)
 		}
-	}
-}
-
-// Whoever can write above the folder can put another one in its place.
-func TestRestore_folderAboveOthersCanChange(t *testing.T) {
-	a := newApp(t, nil)
-	name := a.run(t, backup.ByHand)[0].Name
-	if err := errors.Join(a.set.Close(t.Context()), os.Chmod(filepath.Dir(a.c.Dir), 0o777)); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.b.Restore(t.Context(), backup.Choice{Names: []string{name}}); !errors.Is(err, backup.ErrOthersCanChange) {
-		t.Errorf("Restore() error = %v, want %v", err, backup.ErrOthersCanChange)
 	}
 }
 

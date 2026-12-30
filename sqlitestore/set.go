@@ -84,7 +84,7 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 		return nil, err
 	}
 	if birth {
-		if err := makeDir(c.Dir); err != nil {
+		if err := inOrder(func() error { return mounted(c.Dir) }, func() error { return makeDir(c.Dir) }); err != nil {
 			return nil, err
 		}
 	} else if here, err := exists(c.Dir); err != nil {
@@ -112,6 +112,13 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	}
 	s.clean()
 	return s, nil
+}
+
+// storeIn lists what a folder holds of a store.
+func storeIn(dir string) ([]string, error) {
+	return list(dir, func(name string) bool {
+		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
+	})
 }
 
 // judgeDir finds where the folder really is, and says in the log who else can read it or
@@ -191,15 +198,14 @@ func (f *File) valid() error {
 
 // Create makes the files of a new store and opens them. A folder that holds
 // anything of a store already is [ErrExists]: a file, a log whose file is lost, a
-// file from before an update.
+// file from before an update. In a folder that is gone with its container it is
+// [ErrNotMounted], and so are [Restore] and [Reset] where no store is yet.
 func Create(ctx context.Context, c Config) (*Set, error) {
 	s, err := take(ctx, c, true)
 	if err != nil {
 		return nil, err
 	}
-	left, err := list(c.Dir, func(name string) bool {
-		return numberOf(name) > 0 || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal")
-	})
+	left, err := storeIn(c.Dir)
 	if err != nil || len(left) > 0 {
 		s.release()
 		return nil, cmp.Or(err, ErrExists)
