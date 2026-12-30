@@ -7,10 +7,13 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -39,11 +42,15 @@ const form = 1
 // ones there were: the columns a backup leaves out are missing here too.
 func (s *Settings) Export(ctx context.Context, db *sqlitestore.DB, tables ...string) ([]byte, error) {
 	f := file{Form: form, App: s.app, Sections: map[string]json.RawMessage{}, Secrets: map[string][]string{}, Tables: map[string][]map[string]any{}}
-	err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	sections, err := s.moving()
+	if err != nil {
+		return nil, err
+	}
+	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if err := f.stand(ctx, tx); err != nil {
 			return err
 		}
-		if err := f.read(ctx, tx, s.sections); err != nil {
+		if err := f.read(ctx, tx, sections); err != nil {
 			return err
 		}
 		for _, t := range tables {
@@ -138,8 +145,9 @@ type TakeRows func(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]an
 
 // Report is what an import did.
 type Report struct {
-	// Sections were taken. Kept belong to this installation and stay as they were,
-	// and the values of the file are offered.
+	// Sections were taken. Kept stay as they were: those that belong to this
+	// installation, for which the values of the file are offered, and those of
+	// [Settings.Without], for which nothing is.
 	Sections, Kept []string
 	// Changed are, by section, the fields that are new, in the form of
 	// [Stored.Changed]. What follows from a section hangs on it, as after a Set.
@@ -160,6 +168,10 @@ type Report struct {
 // today stay where they were given for the same.
 func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who string, b []byte, take map[string]TakeRows) (Report, error) {
 	rep := Report{Changed: map[string][]string{}, Unknown: map[string]int{}}
+	sections, err := s.moving()
+	if err != nil {
+		return rep, err
+	}
 	var here file
 	in, err := parse(b)
 	if err != nil {
@@ -171,7 +183,15 @@ func (s *Settings) Import(ctx context.Context, tx *sqlitestore.Tx, who string, b
 	if in.App != s.app || !maps.Equal(in.Steps, here.Steps) {
 		return rep, fmt.Errorf("%w (%.40q)", ErrOtherForm, in.Version)
 	}
-	for _, d := range s.sections {
+	for _, name := range s.without {
+		_, values := in.Sections[name]
+		_, secrets := in.Secrets[name]
+		if values || secrets {
+			rep.Kept = append(rep.Kept, name)
+			delete(in.Sections, name)
+		}
+	}
+	for _, d := range sections {
 		name := d.about().name
 		body, there := in.Sections[name]
 		if !there {
@@ -221,6 +241,18 @@ func parse(b []byte) (f file, err error) {
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return f, fmt.Errorf("%w: there is something behind its end", ErrOtherForm)
 	}
+	// The first version of encoding/json takes "Sections" for "sections", and the last one
+	// of two fields with one name.
+	var exact map[string]jsontext.Value
+	if err := jsonv2.Unmarshal(b, &exact); err != nil {
+		return f, fmt.Errorf("%w: it is no file of settings, or has a field twice", ErrOtherForm)
+	}
+	known := fieldTypes(reflect.TypeFor[file]())
+	for name := range exact {
+		if known[name] == nil {
+			return f, fmt.Errorf("%w: it has a field that is none of these: %s", ErrOtherForm, strings.Join(slices.Sorted(maps.Keys(known)), ", "))
+		}
+	}
 	return f, nil
 }
 
@@ -262,9 +294,9 @@ func natural(row map[string]any) error {
 				return fmt.Errorf("%w: a number is too large", ErrOtherForm)
 			}
 		case map[string]any:
-			s, _ := v[inBytes].(string)
+			s, is := v[inBytes].(string)
 			b, err := base64.StdEncoding.DecodeString(s)
-			if err != nil || len(v) != 1 {
+			if err != nil || !is || len(v) != 1 {
 				return fmt.Errorf("%w: a value has no known form", ErrOtherForm)
 			}
 			row[name] = b

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -12,18 +13,11 @@ import (
 	"github.com/cplieger/go/sqlitestore"
 )
 
-// ErrOthersCanChange says that somebody else than the app could have changed a
-// backup, because of the rights of the file or its folder. A person decides whether
-// to take it all the same.
-var ErrOthersCanChange = errors.New("backup: others could have changed this backup")
-
 // Choice is what a person wants back.
 type Choice struct {
 	// Names are of the list, one for each file that comes back. Those of one run
 	// belong together.
 	Names []string
-	// Trusted goes on after [ErrOthersCanChange].
-	Trusted bool
 	// WithoutToday are the files for which a person has agreed after
 	// [sqlitestore.ErrToday] to lose what only the one of today has.
 	// [sqlitestore.FileOf] names the file, and so does [Change.File].
@@ -43,7 +37,7 @@ const Newest = "newest"
 
 // Restore puts backups in the place of the store's files, all of them or none, or goes
 // back to an earlier state. The store has to be closed. Its errors are those of
-// [sqlitestore.Restore] and [sqlitestore.Back], [ErrNotOurs] and [ErrOthersCanChange].
+// [sqlitestore.Restore] and [sqlitestore.Back], and [ErrNotOurs].
 // [Backups.Last] says afterwards that it was done. A refusal is only returned, and leaves
 // what waits for the next start.
 func (b *Backups) Restore(ctx context.Context, c Choice) error {
@@ -106,9 +100,6 @@ func (b *Backups) chosen(ctx context.Context, c Choice) ([]sqlitestore.Restoring
 		if why := map[Fit]error{StoreDamaged: sqlitestore.ErrDamaged, StoreNewer: sqlitestore.ErrNewer, StoreOtherApp: sqlitestore.ErrOther}[x.Fits]; why != nil {
 			return nil, fmt.Errorf("backup: %q: %w", name, why)
 		}
-		if x.OthersCanChange && !c.Trusted {
-			return nil, ErrOthersCanChange
-		}
 		all[i] = sqlitestore.Restoring{File: x.File, Backup: filepath.Join(dir, name), WithoutToday: slices.Contains(c.WithoutToday, x.File)}
 	}
 	return all, nil
@@ -127,6 +118,18 @@ func (b *Backups) find(ctx context.Context, dir, name string) (Backup, error) {
 func othersCanChange(dir, name string) bool {
 	var nobody filesafe.Trust
 	return nobody.CheckCustody(dir, false) != nil || nobody.CheckCustodyEntry(filepath.Join(dir, name)) != nil
+}
+
+// othersCanRead asks for the folder and for the file: the one alone lets nobody in.
+func othersCanRead(dir, name string) bool {
+	f, err := os.Open(filepath.Join(dir, name)) //nolint:gosec,nolintlint // a name of the list
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	file, e1 := filesafe.CheckDataFile(f)
+	folder, e2 := filesafe.CheckDataDir(dir)
+	return (file != nil || errors.Is(e1, filesafe.ErrNotOwned)) && (folder != nil || errors.Is(e2, filesafe.ErrNotOwned))
 }
 
 // Reset puts new, empty files in the place of these, as [sqlitestore.Reset] does, and takes

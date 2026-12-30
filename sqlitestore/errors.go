@@ -19,6 +19,9 @@ var (
 	ErrConfig = errors.New("sqlitestore: the configuration is wrong")
 	// ErrLocked: another program has the store open.
 	ErrLocked = errors.New("sqlitestore: another program has this store open")
+	// ErrNotMounted: a new store would lie in the container itself, and be gone with that at
+	// the next update. No store was made.
+	ErrNotMounted = errors.New("sqlitestore: the data folder is not mounted")
 	// ErrNetworkFolder: the folder lies on NFS or SMB, where SQLite's log does
 	// not work.
 	ErrNetworkFolder = errors.New("sqlitestore: the folder is on a network share, move it to a local disk")

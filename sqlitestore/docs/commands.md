@@ -34,7 +34,6 @@ What `restore`, `back` and `reset` replace stays for 30 days, and `store back` r
 
 | Option | When a person needs it |
 | --- | --- |
-| `--trusted` | others could have changed a backup, by the rights of the file, its folder or one above it |
 | `--without-today=FILE` | this version cannot read today's file. With `restore`, what only that has is lost. With `back`, what was removed since is there again |
 | `--from=FOLDER` | the backups are in another folder. It works for `backups` and `restore` |
 | `--without-log` | a person has opened the file with another SQLite program, which carries the log into it. It works for `confirm` |

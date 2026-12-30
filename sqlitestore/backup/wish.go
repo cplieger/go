@@ -16,7 +16,7 @@ import (
 
 // wishName is the file beside the live ones with what a person wants back, and with how
 // it went. In the folder of the backups, which can be a share, somebody else could write
-// one, and with it say Trusted to a backup of their own.
+// one, and have the app bring back what no admin has asked for.
 const wishName = "restore.json"
 
 // wishCounts is how long. A server that was switched off must not replace its data by
@@ -28,18 +28,17 @@ type Refusal string
 
 // The refusals.
 const (
-	RefusedLate       Refusal = "too_late"          // nobody has carried it out within an hour
-	RefusedCut        Refusal = "cut_short"         // the program or the machine has ended meanwhile
-	RefusedUnknown    Refusal = "unknown"           // there is no such backup or earlier state
-	RefusedNewer      Refusal = "newer"             // a newer version of the app made it
-	RefusedOlder      Refusal = "older"             // it is from before an update, and only that version goes back to it
-	RefusedDamaged    Refusal = "damaged"           // it cannot be read
-	RefusedForeign    Refusal = "foreign"           // somebody has changed it, or it is of another app
-	RefusedChangeable Refusal = "others_can_change" // a person has to say Trusted
-	RefusedToday      Refusal = "today_unreadable"  // a person has to say WithoutToday
-	RefusedRoom       Refusal = "no_room"
-	RefusedWithdrawn  Refusal = "withdrawn" // a person has taken it back, or begun anew
-	RefusedOther      Refusal = "failed"    // the log has it
+	RefusedLate      Refusal = "too_late"         // nobody has carried it out within an hour
+	RefusedCut       Refusal = "cut_short"        // the program or the machine has ended meanwhile
+	RefusedUnknown   Refusal = "unknown"          // there is no such backup or earlier state
+	RefusedNewer     Refusal = "newer"            // a newer version of the app made it
+	RefusedOlder     Refusal = "older"            // it is from before an update, and only that version goes back to it
+	RefusedDamaged   Refusal = "damaged"          // it cannot be read
+	RefusedForeign   Refusal = "foreign"          // somebody has changed it, or it is of another app
+	RefusedToday     Refusal = "today_unreadable" // a person has to say WithoutToday
+	RefusedRoom      Refusal = "no_room"
+	RefusedWithdrawn Refusal = "withdrawn" // a person has taken it back, or begun anew
+	RefusedOther     Refusal = "failed"    // the log has it
 )
 
 func refusal(err error) Refusal {
@@ -51,7 +50,6 @@ func refusal(err error) Refusal {
 		why Refusal
 	}{
 		{sqlitestore.ErrToday, RefusedToday}, // it can hold others, about the file of today
-		{ErrOthersCanChange, RefusedChangeable},
 		{ErrNotOurs, RefusedUnknown},
 		{sqlitestore.ErrNothingBefore, RefusedUnknown},
 		{sqlitestore.ErrNewer, RefusedNewer},
@@ -226,30 +224,36 @@ func (b *Backups) end(ctx context.Context, w *wish, at time.Time, why Refusal, e
 // cut in the middle it is the store that shows what was done.
 func (b *Backups) Last(ctx context.Context) (last Change, ok bool, err error) {
 	w, ok, err := b.wish()
-	if err != nil || !ok || !w.Ended.IsZero() || w.Begun.IsZero() && !w.late() {
+	if err != nil || !ok || !w.Ended.IsZero() || w.waits() {
 		return w.Change, ok, err
 	}
-	// It is over, and that stays so when the clock goes back or the traces are gone.
 	err = b.alone(ctx, func() error {
-		w, ok, err = b.wish()
-		if err != nil || !ok || !w.Ended.IsZero() {
-			return err
-		}
-		if w.Begun.IsZero() {
-			b.end(ctx, &w, time.Now(), RefusedLate, nil)
-			return nil
-		}
-		why := RefusedCut
-		done, e := b.wasDone(ctx, &w)
-		if done {
-			why = ""
-		}
-		if e == nil {
-			b.end(ctx, &w, w.Begun, why, nil)
-		}
-		return e
+		w, ok, err = b.settle(ctx)
+		return err
 	})
 	return w.Change, ok, err
+}
+
+// settle ends a wish that is over, and that stays so when the clock goes back or the traces
+// are gone. Another one can have been asked for meanwhile, and waits.
+func (b *Backups) settle(ctx context.Context) (w wish, ok bool, err error) {
+	w, ok, err = b.wish()
+	if err != nil || !ok || !w.Ended.IsZero() || w.waits() {
+		return w, ok, err
+	}
+	if w.Begun.IsZero() {
+		b.end(ctx, &w, time.Now(), RefusedLate, nil)
+		return w, ok, nil
+	}
+	why := RefusedCut
+	done, err := b.wasDone(ctx, &w)
+	if done {
+		why = ""
+	}
+	if err == nil {
+		b.end(ctx, &w, w.Begun, why, nil)
+	}
+	return w, ok, err
 }
 
 // restored is when a restore, or a way back, has last set something aside.

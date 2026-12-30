@@ -59,6 +59,7 @@ type about struct {
 type Settings struct {
 	app      string
 	sections []Definition
+	without  []string // of [Settings.Without]
 }
 
 // New puts the sections together. app is the app's name, "notes", which an exported
@@ -91,6 +92,25 @@ func (s *Settings) Names() []string {
 		names[i] = d.about().name
 	}
 	return names
+}
+
+// Without returns the settings for an export or an import by somebody who may not see or
+// save these sections. [Settings.Export] leaves them out. [Settings.Import] leaves them as
+// they are, offers nothing of the file for them, and names those that it had in
+// [Report.Kept]. Both fail for a name that no section has, since a misspelt one would let
+// the section through. For everything else it is as before.
+func (s *Settings) Without(names ...string) *Settings {
+	return &Settings{app: s.app, sections: s.sections, without: slices.Concat(s.without, names)}
+}
+
+// moving returns the sections that an export or an import is about.
+func (s *Settings) moving() ([]Definition, error) {
+	for _, name := range s.without {
+		if !slices.Contains(s.Names(), name) {
+			return nil, fmt.Errorf("%w: no section is named %q", ErrConfig, name)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(s.sections), func(d Definition) bool { return slices.Contains(s.without, d.about().name) }), nil
 }
 
 // Part is the tables of the settings, for the app's file.

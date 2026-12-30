@@ -121,7 +121,6 @@ func (v verb) usage() string {
 }
 
 const (
-	trusted      = "--trusted"
 	withoutToday = "--without-today="
 	withoutLog   = "--without-log"
 	from         = "--from="
@@ -135,7 +134,7 @@ var verbs = []verb{
 	{name: "check", says: "reads every file of the store and says what is wrong. It runs no update.", do: (*run).check},
 	{name: "backup", says: "makes a backup of every file.", do: (*run).backup},
 	{name: "backups", flags: []string{from}, says: "lists the backups, the newest first, and what was replaced and can come back.", do: (*run).list},
-	{name: restoring, args: "NAME...", least: 1, most: many, flags: []string{from, trusted, withoutToday}, says: "takes backups of the list back, one for each file, all of them or none. What was saved since is no longer in the store. It is set aside, and \"back\" returns to it.", do: (*run).restore},
+	{name: restoring, args: "NAME...", least: 1, most: many, flags: []string{from, withoutToday}, says: "takes backups of the list back, one for each file, all of them or none. What was saved since is no longer in the store. It is set aside, and \"back\" returns to it.", do: (*run).restore},
 	{name: goingBack, args: "[NAME]", most: 1, flags: []string{withoutToday}, says: "returns to how the store was before the last update, restore or reset, or to an older one that \"backups\" lists.", do: (*run).back},
 	{name: "confirm", args: "FILE", least: 1, most: 1, flags: []string{withoutLog}, says: "takes a file that you have moved here together with its log. With " + withoutLog + " it takes one that you have opened with another SQLite program.", do: (*run).confirm},
 	{name: "reset", args: "FILE...", least: 1, most: many, says: "puts new, empty files in the place of these. What was in them is set aside, and \"back\" returns to it.", do: (*run).reset},
@@ -269,7 +268,7 @@ func (r *run) restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := b.Restore(ctx, backup.Choice{Names: r.names, Trusted: slices.Contains(r.flags, trusted), WithoutToday: r.today}); err != nil {
+	if err := b.Restore(ctx, backup.Choice{Names: r.names, WithoutToday: r.today}); err != nil {
 		return err
 	}
 	r.say("Taken back. Start %s: it says which passwords and keys it needs again. %s", r.c.App, r.setAside(ctx))
@@ -353,7 +352,6 @@ func (r *run) words(err error) string {
 		{sqlitestore.ErrForeign, "somebody has changed this backup: it has tables or triggers that " + app + " never makes. Nothing was changed. Take another one."},
 		{sqlitestore.ErrOlder, "an older version of " + app + " wrote what was before. Run this command with that version."},
 		{sqlitestore.ErrNothingBefore, "there is nothing to go back to."},
-		{backup.ErrOthersCanChange, "somebody else could have changed this backup, by the rights of the file or its folder. If you trust it: add " + trusted + "."},
 		{backup.ErrNotOurs, "there is no such backup. " + app + " store backups lists them."},
 		{backup.ErrFolderGone, "the folder for the backups, " + r.dir + ", is not there. Is the share mounted? What was made before that folder was chosen: " + app + " store backups " + from + r.c.Dir},
 	} {
@@ -371,6 +369,7 @@ func Explain(app string, err error) string {
 	for _, x := range []sentence{
 		{sqlitestore.ErrLocked, app + " is running. Stop it first."},
 		{sqlitestore.ErrLogAlone, "the file is gone, and its log beside it, whose name ends in -wal, can hold the newest data. Put the file back there. If it is lost: move the log to another folder and keep it there, then take a backup back."},
+		{sqlitestore.ErrNotMounted, "the data folder is not mounted: what " + app + " saves would be gone with the container. Mount a folder of the machine or a volume with a name there. Only to try " + app + ", mount a tmpfs. " + err.Error()},
 		{sqlitestore.ErrMissing, "there is no such file. Is the disk mounted? Else take a backup back: " + app + " store backups lists them."},
 		{sqlitestore.ErrNetworkFolder, "the folder is on a network share. The store needs a local disk. Backups may be on a share."},
 		{sqlitestore.ErrCopied, "this is a copy of a file that was in use. Take a backup back. If you have moved it here with its log: " + app + " store confirm FILE."},
