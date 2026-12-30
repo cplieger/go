@@ -1,11 +1,16 @@
 package httpclient
 
 import (
+	"fmt"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/core/urlform"
+	"golang.org/x/net/idna"
 )
 
 // BaseURLReason is why [ParseBaseURL] refuses an address. The set only grows.
@@ -13,7 +18,8 @@ type BaseURLReason string
 
 // The reasons a [BaseURLError] holds.
 const (
-	// BaseURLMalformed is a text that is no absolute address in printable ASCII.
+	// BaseURLMalformed is a text that is no absolute address, or that holds a line
+	// break or begins or ends with a space.
 	BaseURLMalformed BaseURLReason = "malformed"
 	// BaseURLScheme is a scheme other than https and http.
 	BaseURLScheme BaseURLReason = "scheme"
@@ -25,25 +31,24 @@ const (
 	BaseURLUserInfo BaseURLReason = "user_info"
 	// BaseURLHost is a host that is neither a name nor an IP address.
 	BaseURLHost BaseURLReason = "host"
-	// BaseURLPort is a port outside 1 to 65535, an empty one or one with a zero
-	// in front.
+	// BaseURLPort is a port outside 1 to 65535.
 	BaseURLPort BaseURLReason = "port"
 	// BaseURLQuery is a query or a fragment, an empty one included.
 	BaseURLQuery BaseURLReason = "query"
-	// BaseURLPath is a path with a dot segment, an encoded slash, an empty part or
-	// a character that has to be escaped.
+	// BaseURLPath is a path with a dot segment, an encoded slash or a backslash,
+	// which servers read in more than one way.
 	BaseURLPath BaseURLReason = "path"
 )
 
 var baseURLText = map[BaseURLReason]string{
-	BaseURLMalformed: "write it in full, such as https://nas.example:8989/sonarr, in plain letters and without spaces, and an IPv6 address in brackets",
+	BaseURLMalformed: "write it in full, such as https://nas.example:8989/sonarr, with no space before or after it and an IPv6 address in brackets",
 	BaseURLScheme:    "it has to begin with https://, or with http:// where the app allows that",
 	BaseURLPlaintext: "it has to begin with https://, since http sends everything unencrypted",
 	BaseURLUserInfo:  "move the user name and password out of the address, to their own setting, and write any other @ as %40",
 	BaseURLHost:      "its host has to be a name or an IP address",
 	BaseURLPort:      "its port has to be a number from 1 to 65535",
 	BaseURLQuery:     "it must not hold a ? or a #",
-	BaseURLPath:      "its path must not hold .., a double slash, an encoded slash or a character such as { that has to be escaped",
+	BaseURLPath:      "its path must not hold .., a backslash or an encoded slash",
 }
 
 // BaseURLError is [ParseBaseURL]'s error, always as the pointer. Its text says
@@ -72,9 +77,11 @@ func AllowPlaintext(allow bool) BaseURLOption {
 
 // ParseBaseURL reads the address of a server from a setting, to which a client
 // joins its paths. One address comes back in one form: the scheme and the host in
-// lowercase, no port where the scheme means it anyway, and no slash at the end, so
-// https://NAS.example:443/ is https://nas.example. A path stays, such as /sonarr.
-// The error is a *[BaseURLError].
+// lowercase, a name outside ASCII in punycode, no port where the scheme means it
+// anyway, and no slash at the end, so https://NAS.example:443/ is
+// https://nas.example. A path stays, such as /sonarr, with one slash for several and
+// escaped where it has to be. A dot at the end of the host stays too: with it no
+// search domain is added to the name. The error is a *[BaseURLError].
 //
 // Join with [url.URL.JoinPath] and hand the String of that to http.NewRequest: the
 // joined URL itself has no slash before its path where the setting had no path.
@@ -96,7 +103,7 @@ func ParseBaseURL(raw string, opts ...BaseURLOption) (*url.URL, error) {
 }
 
 func parseBaseURL(raw string, rules baseURLRules) (*url.URL, BaseURLReason) {
-	if strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
+	if strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsControl(r) || r == utf8.RuneError }) || strings.TrimSpace(raw) != raw {
 		return nil, BaseURLMalformed
 	}
 	if strings.Contains(raw, "@") {
@@ -114,22 +121,80 @@ func parseBaseURL(raw string, rules baseURLRules) (*url.URL, BaseURLReason) {
 		return nil, BaseURLMalformed
 	case strings.ContainsAny(raw, "?#"):
 		return nil, BaseURLQuery
-	case !validBasePort(u):
-		return nil, BaseURLPort
 	}
-	origin, ok := urlform.OriginOf(u)
-	if !ok {
-		return nil, BaseURLHost
+	origin, reason := baseOrigin(u)
+	if reason != "" {
+		return nil, reason
 	}
-	path := strings.TrimSuffix(u.EscapedPath(), "/")
-	if strings.Contains(path+"/", "//") || urlform.CheckSegments(path) != "" || !strings.HasSuffix(raw, u.EscapedPath()) {
-		return nil, BaseURLPath // the last where Go escapes the path anew, which makes a slash of %2F
+	_, path, _ := strings.Cut(raw[strings.Index(raw, "://")+len("://"):], "/")
+	path = escapeBasePath(path)
+	if urlform.CheckSegments(path) != "" {
+		return nil, BaseURLPath
 	}
-	if u, err = url.Parse(origin.String() + path); err != nil {
+	if u, err = url.Parse(origin + path); err != nil {
 		return nil, BaseURLMalformed
 	}
 	return u, ""
 }
+
+// baseOrigin is u's scheme, host and port in the one form ParseBaseURL answers.
+func baseOrigin(u *url.URL) (string, BaseURLReason) {
+	host, port := strings.TrimSuffix(u.Host, ":"+u.Port()), strings.TrimLeft(u.Port(), "0")
+	if n, err := strconv.ParseUint(port, 10, 16); u.Port() != "" && (err != nil || n == 0) {
+		return "", BaseURLPort
+	}
+	name, dot := strings.CutSuffix(host, ".")
+	if !urlform.IsASCIIHost(name) {
+		var err error
+		if name, err = idna.Lookup.ToASCII(name); err != nil { // the name net/http sends
+			return "", BaseURLHost
+		}
+	}
+	if port != "" {
+		name += ":" + port
+	}
+	origin, ok := urlform.OriginOf(&url.URL{Scheme: u.Scheme, Host: name})
+	if !ok {
+		return "", BaseURLHost
+	}
+	if !dot {
+		return origin.String(), ""
+	}
+	if _, err := netip.ParseAddr(origin.Host()); err == nil {
+		return "", BaseURLHost
+	}
+	o := origin.Scheme() + "://" + origin.Host() + "."
+	if origin.Port() != "" {
+		o += ":" + origin.Port()
+	}
+	return o, ""
+}
+
+// escapeBasePath is the path behind the first slash as a request sends it: one
+// slash for several, none at the end, and every byte escaped that net/url would
+// escape. A %2F stays one, where net/url escapes the whole path anew and makes a
+// slash of it.
+func escapeBasePath(path string) string {
+	var b strings.Builder
+	for part := range strings.SplitSeq(path, "/") {
+		if part == "" {
+			continue
+		}
+		b.WriteByte('/')
+		for i := range len(part) {
+			if c := part[i]; strings.IndexByte(basePathBytes, c) >= 0 {
+				b.WriteByte(c)
+			} else {
+				fmt.Fprintf(&b, "%%%02X", c)
+			}
+		}
+	}
+	return b.String()
+}
+
+// basePathBytes are the bytes net/url takes in a path as they are, and the
+// backslash, which stays for CheckSegments to refuse.
+const basePathBytes = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@[]%\\"
 
 func (r baseURLRules) scheme(u *url.URL) BaseURLReason {
 	switch u.Scheme {
@@ -144,14 +209,4 @@ func (r baseURLRules) scheme(u *url.URL) BaseURLReason {
 		return BaseURLMalformed
 	}
 	return BaseURLScheme
-}
-
-// validBasePort reports no port, or one a server can listen on.
-func validBasePort(u *url.URL) bool {
-	port := u.Port()
-	if port == "" {
-		return !strings.HasSuffix(u.Host, ":")
-	}
-	_, err := strconv.ParseUint(port, 10, 16)
-	return err == nil && port[0] != '0'
 }
