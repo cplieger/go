@@ -3,6 +3,8 @@ package sqlitestore_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -165,14 +167,106 @@ func TestCheckKey_afterARestore(t *testing.T) {
 	}
 }
 
-// Whoever asks before a new key is made gets no 0 where nobody can tell.
-func TestCheckKey_aFileThatDoesNotOpen(t *testing.T) {
+// The first of two files is damaged. The other still tells the key of another installation, and
+// whoever asks before a new key is made gets no 0 without an error.
+func TestCheckKey_besideAFileThatDoesNotOpen(t *testing.T) {
+	ours, theirs := sealed.New([32]byte{1}), sealed.New([32]byte{2})
+	for name, c := range map[string]struct {
+		file, fill string // where the sealed value is
+		foreign    sqlitestore.Key
+	}{
+		"the sealed value is in the other": {"people", "insert into second values('ada', 'sealed')", sqlitestore.Key{Sealed: 1, Foreign: true}},
+		"it is in the damaged one":         {"app", "insert into doors values('front', 'sealed')", sqlitestore.Key{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conf := keyed(t)
+			app, good := filepath.Join(conf.Dir, "app.db"), filepath.Join(t.TempDir(), "good.db")
+			s := create(t, conf)
+			run(t, db(t, s, c.file), c.fill)
+			if _, err := s.CheckKey(t.Context(), ours); err != nil {
+				t.Fatal(err)
+			}
+			closed(t, s)
+			cp(t, app, good)
+			cp(t, filepath.Join(conf.Dir, "people.db"), app)
+
+			s = open(t, conf)
+			fits := c.foreign
+			fits.Foreign = false
+			for _, step := range []struct {
+				who  string
+				k    *sealed.Sealer
+				want sqlitestore.Key
+			}{{"no key", nil, fits}, {"our key", ours, fits}, {"their key", theirs, c.foreign}, {"their key again", theirs, c.foreign}} {
+				if got, err := s.CheckKey(t.Context(), step.k); err == nil || got != step.want {
+					t.Errorf("CheckKey(%s) = %+v, %v, want %+v and an error", step.who, got, err, step.want)
+				}
+			}
+			closed(t, s)
+			cp(t, good, app)
+
+			s = open(t, conf)
+			if got, err := s.CheckKey(t.Context(), theirs); err != nil || got != (sqlitestore.Key{Sealed: 1, Foreign: true}) {
+				t.Errorf("with the file back: CheckKey(their key) = %+v, %v, want the key of another installation", got, err)
+			}
+		})
+	}
+}
+
+// both is the sealer of a key file with two keys, as it is while the key is changed.
+func both(t *testing.T, current, previous [32]byte) *sealed.Sealer {
+	t.Helper()
+	text := fmt.Sprintf("sealed-key/v1\ncurrent %s %x\nprevious %s %x\n",
+		sealed.New(current).KeyIDs().Current, current, sealed.New(previous).KeyIDs().Current, previous)
+	dir := filepath.Join(t.TempDir(), "keys")
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "app.key"), []byte(text), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	f, err := sealed.OpenKeyFile(t.Context(), filepath.Join(dir, "app.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f.Sealer()
+}
+
+// The key is changed while the first of two files is damaged. The other knows both keys from then
+// on, so the new one alone is no key of another installation.
+func TestCheckKey_aChangeBesideAFileThatDoesNotOpen(t *testing.T) {
+	before, after := [32]byte{1}, [32]byte{2}
 	c := keyed(t)
-	closed(t, create(t, c))
-	cp(t, filepath.Join(c.Dir, "app.db"), filepath.Join(c.Dir, "people.db"))
-	s := open(t, c)
-	if k, err := s.CheckKey(t.Context(), nil); err == nil {
-		t.Errorf("CheckKey() beside a file that does not open = %+v without an error", k)
+	s := create(t, c)
+	run(t, db(t, s, "people"), "insert into second values('ada', 'sealed')")
+	if _, err := s.CheckKey(t.Context(), sealed.New(before)); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	cp(t, filepath.Join(c.Dir, "people.db"), filepath.Join(c.Dir, "app.db"))
+	s = open(t, c)
+	for _, k := range []*sealed.Sealer{both(t, after, before), sealed.New(after)} {
+		if got, err := s.CheckKey(t.Context(), k); err == nil || got != (sqlitestore.Key{Sealed: 1}) {
+			t.Errorf("CheckKey(%+v) = %+v, %v, want a key that fits and an error", k.KeyIDs(), got, err)
+		}
+	}
+}
+
+// A person gives the old key up while the first of two files is damaged.
+func TestNewKey_besideAFileThatDoesNotOpen(t *testing.T) {
+	ours, theirs := sealed.New([32]byte{1}), sealed.New([32]byte{2})
+	c := keyed(t)
+	s := create(t, c)
+	run(t, db(t, s, "people"), "insert into second values('ada', 'sealed')")
+	if _, err := s.CheckKey(t.Context(), ours); err != nil {
+		t.Fatal(err)
+	}
+	closed(t, s)
+	cp(t, filepath.Join(c.Dir, "people.db"), filepath.Join(c.Dir, "app.db"))
+	s = open(t, c)
+	if err := s.NewKey(t.Context(), theirs); err == nil {
+		t.Error("NewKey() says nothing of the damaged file")
+	}
+	if got, err := s.CheckKey(t.Context(), theirs); err == nil || got.Foreign {
+		t.Errorf("CheckKey() = %+v, %v, want the new key known and an error", got, err)
 	}
 }
 
