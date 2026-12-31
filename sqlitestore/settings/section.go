@@ -335,7 +335,7 @@ func (s *Section[T]) Set(ctx context.Context, tx *sqlitestore.Tx, who string, in
 		return old, bad
 	}
 	next := row{tag: newTag(), was: r.tag, mark: in.Mark, who: who, at: now()}
-	if !news(r, diff, todo) {
+	if len(old.Unread) == 0 && !news(r, diff, todo) { // what nobody could read has its default from now on
 		next.who, next.at = r.who, r.at
 	}
 	body, err := json.Marshal(in.Value)

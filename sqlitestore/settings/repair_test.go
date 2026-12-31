@@ -60,3 +60,32 @@ func TestRepair(t *testing.T) {
 		}
 	}
 }
+
+// Somebody takes the defaults over what nobody could read. The page then says that it was them,
+// and not whoever saved last week. A save with nothing new in it leaves the name.
+func TestSet_overWhatNobodyCouldRead(t *testing.T) {
+	type reach struct {
+		Port int `json:"port"`
+	}
+	section := &settings.Section[reach]{Name: "reach", Default: func() reach { return reach{Port: 443} }}
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := appWith(t, all, sqlitestore.Part{Name: "app"})
+	for body, who := range map[string]string{`[]`: "ada", `null`: "ada", `{"port":"x"}`: "ada", `{"port":443}`: "anna"} {
+		if err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "insert or replace into settings_sections(name, body, tag, was, mark, who, at) values('reach', ?, 'abc', '', '', 'anna', 1)", body)
+			if err != nil {
+				return err
+			}
+			st, err := section.Set(ctx, tx, "ada", settings.Input[reach]{Tag: "abc", Value: reach{Port: 443}})
+			if err != nil || st.Who != who {
+				t.Errorf("%s: Set() is by %q, %v, want %q", body, st.Who, err, who)
+			}
+			return err
+		}); err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+}
