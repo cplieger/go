@@ -91,6 +91,19 @@ No value may have a name like `password`, `token` or `Authorization`. `New` look
 
 A list of things that each have a secret, such as connections, is a table of your own. `Seal` and `OpenSealed` are for its column, and `Part.Secret` keeps that column out of a backup.
 
+### When the key file is missing
+
+Without its key no secret opens. A disk that comes late at one start looks the same as a lost key, so do not make a new key while something sealed is stored:
+
+```go
+n, err := settings.Sealed(ctx, tx, "connections.token") // the sections, and your own columns
+if err == nil && n == 0 {
+    // nothing would be lost, so a new key can be made
+}
+```
+
+With an error nobody knows, so make none then either. Otherwise go on without the secrets, and say which file is missing. When it is back, everything opens as before. Only a person decides that the key is lost. Leave the old values where they are, since a key can turn up later: the secrets of a section are `again` until somebody has given them, and `OpenSealed` answers `ErrDoesNotOpen` for those of your own. `n` is how many have to be given again.
+
 ## After an update
 
 - A new field of a struct has its default. A list or a map is taken as it was stored, so a new field in its entries is empty.
