@@ -97,13 +97,18 @@ type Backups struct {
 	turn chan struct{} // held by the one run there can be
 	born time.Time
 
+	learning sync.Mutex // held while what a look has found is taken over
+
 	mu     sync.Mutex
 	gone   bool
+	dir    string          // where the backups were at the last look
+	looks  chan struct{}   // held by the one look into the folder there can be
 	reach  *filesafe.Reach // who else can read the folder
 	looked bool            // once, for the log to say it
 	files  map[string]FileState
-	night  map[string]bool // the files whose last failed try was that of a night
-	stay   map[string]bool // the names of those that are too old and could not be removed
+	night  map[string]bool      // the files whose last failed try was that of a night
+	stay   map[string]bool      // the names of those that are too old and could not be removed
+	since  map[string]time.Time // of each condition that holds
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
@@ -136,13 +141,15 @@ var (
 	ErrNotOurs = errors.New("backup: there is no such backup")
 )
 
-// New reads nothing yet, so a share that hangs does not keep the app from starting.
+// New lists nothing yet, so a share that hangs keeps the app from starting for a minute at most.
 func New(c Config) (*Backups, error) {
 	c.Dir = cmp.Or(c.Dir, filepath.Join(filepath.Dir(filepath.Clean(c.Store.Dir)), "backups"))
 	if c.Open == nil || c.App == "" || strings.Trim(c.App, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || !filepath.IsAbs(c.Dir) {
 		return nil, fmt.Errorf("%w: it needs the open store, the name of the app, of lower case letters, digits, - and _, and an absolute folder", ErrConfig)
 	}
-	if err := apart(c.Store.Dir, c.Dir); err != nil {
+	// The live folder is on a local disk, so a share that does not answer lies in no part of it.
+	_, err := silent.Call(context.Background(), silent.Look, func() (none struct{}, _ error) { return none, apart(c.Store.Dir, c.Dir) })
+	if err != nil && !errors.Is(err, silent.Err) {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 	b := backupsOf(c, time.Now())
@@ -153,7 +160,7 @@ func New(c Config) (*Backups, error) {
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, checks: map[string]time.Time{}, roomed: born, stay: map[string]bool{}}
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, checks: map[string]time.Time{}, roomed: born, stay: map[string]bool{}, since: map[string]time.Time{}, looks: make(chan struct{}, 1)}
 }
 
 // SetKeep says from now on how many stay, in place of [Config.Keep]. The app calls it at
@@ -181,6 +188,7 @@ func (b *Backups) SetKeep(keep map[string]Keep) error {
 			b.files[name] = s
 		}
 	}
+	b.wrong(time.Now()) // what ends here begins anew the next time
 	return nil
 }
 
@@ -208,8 +216,7 @@ const again = 15 * time.Minute
 // the room of deleted rows. Ask again at least once an hour, since a person can change the
 // hour and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
-	_, err := silent.Let(ctx, func() (none struct{}, _ error) { return none, b.refresh(ctx) })
-	if err != nil {
+	if err := b.refresh(ctx); err != nil {
 		b.c.log().Warn("backup.folder.unreadable", "error", err)
 	}
 	b.mu.Lock()
@@ -342,7 +349,9 @@ func (b *Backups) all(ctx context.Context, most map[string]int, why Reason, who 
 			all = errors.Join(all, fmt.Errorf("backup: %s: %w", file, err))
 		}
 	}
-	b.lookAgain(dir)
+	if err := b.refresh(ctx); err != nil && ctx.Err() == nil { // what the run has made is made
+		b.c.log().Warn("backup.folder.unreadable", "error", err)
+	}
 	return made, all
 }
 
@@ -354,14 +363,11 @@ func (b *Backups) toMake(ctx context.Context, most map[string]int, why Reason) (
 			files = append(files, f.Name)
 		}
 	}
-	if dir, err = b.folder(true); err == nil {
-		have, err = b.list(ctx, dir)
-	}
-	if err != nil {
+	s, err := b.see(ctx, true)
+	b.learn(&s, err)
+	if dir, have = s.Dir, s.Backups; err != nil {
 		return dir, nil, files, err
 	}
-	b.stand(have)
-	b.lookAgain(dir)
 	if why == Nightly {
 		files = slices.DeleteFunc(files, func(file string) bool { return b.done(file, time.Now()) })
 	}
@@ -655,21 +661,6 @@ func (b *Backups) thin(dir string, x Backup, have []Backup, most int) (err error
 // a setting too, and in one of them a new day begins every hour.
 func oneNight(x, y time.Time) bool {
 	return x.UTC().Format(time.DateOnly) == y.UTC().Format(time.DateOnly)
-}
-
-// lookAgain forgets those that could not be removed and are gone now. A share can hang
-// here, and [Backups.State] must not wait for it.
-func (b *Backups) lookAgain(dir string) {
-	b.mu.Lock()
-	names := slices.Collect(maps.Keys(b.stay))
-	b.mu.Unlock()
-	for _, name := range names {
-		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
-			b.mu.Lock()
-			delete(b.stay, name)
-			b.mu.Unlock()
-		}
-	}
 }
 
 // inOrder puts those from the future last: the clock was wrong when they were made,

@@ -257,7 +257,7 @@ One change asks for no edit: with `HostsSetting` set and `Errors` nil, the ops l
 
 ## Upgrading to v3.0.0-dev.27
 
-This release adds the [two-port listener](listener.md): an HTTPS port under a local root your app creates once and keeps, and a plain HTTP port behind a gate. An app moves onto it by the steps in that page's [Wiring it](listener.md#wiring-it). Every app, on the listener or not, makes these edits:
+This release adds the [two-port listener](listener.md): an HTTPS port under a local root your app creates once and keeps, and a plain HTTP port behind a gate. An app moves onto it by the steps in that page's [Wiring it](listener.md#opening-it). Every app, on the listener or not, makes these edits:
 
 1. Remove `WithHSTS` from every `SecurityHeaders` call. `SecurityHeaders` no longer sends `Strict-Transport-Security` at all. Pass the `HSTS` policy as `GateConfig.HSTS` to `HTTPSGate` and `HTTPGate`, which send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto: https`. A gate is not built from a policy whose `MaxAge` is under one year.
 2. Fill in every host allowlist you parse with `ParseHostList`. A policy it returns now checks whatever its entries, so an allowlist that was nil or all blank, which admitted every `Host`, now admits only what its options admit, such as IP literals with `WithIPLiteralHosts`. A nil `*HostPolicy` still lets every request pass.

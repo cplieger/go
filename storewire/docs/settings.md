@@ -201,7 +201,7 @@ An app that waits says so, and goes on with the rest. One that runs jobs elsewhe
 
 **The status of your app says it too.** `settingsapi.Conditions` answers the condition `settings_unconfirmed` for your [`status.get`](../../httpwire/docs/binder.md), with what waits in its fact `effects` and since when. Add `settingsapi.ConditionCodes()` to your list of codes. So an agent that asks what is wrong meets it, and so does the page "What waits for you".
 
-**A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm` with the `tag` of that list in `If-Match`. When somebody has changed one of these values since, the call answers `stale_version` and confirms nothing, so nobody says yes to what they have not seen. Each section says in `effects` what the app does by it, and by which fields:
+**A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm` with the `tag` of that list in `If-Match`. **Read the list first and the values after it.** Whenever you read the list again, read the values again too and show them. When one of them has changed since, or a restore has come between, the call answers `stale_version` and confirms nothing. So nobody says yes to what they have not seen. Whoever may not read every section gets no `tag`: show them "Ask its owner". Each section says in `effects` what the app does by it, and by which fields:
 
 ```json
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }] }
@@ -220,7 +220,9 @@ Name them in `Effects` of the section. In a section that is a map the fields are
 
 When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, and write the row again once the save of the settings has gone through.
 
-To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused, so show them "Ask its owner" in its place. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+The way back to the state before a restore brings the yes of then along, which is right for the data of then. When the `WentBack` of your part carries data of today into it, call `settingsapi.AskAgain` there.
+
+To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 
 The settings of the sign-in are no part of this.
 

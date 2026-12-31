@@ -166,7 +166,7 @@ func TestMkdirMode_CreatedDirFsyncFailure_ReportsNotDurable(t *testing.T) {
 			WithMkdirMode(0o755), WithLogger(logger)); err != nil {
 			t.Fatalf("WriteFileInRoot() = %v", err)
 		}
-		if !strings.Contains(logged(), "fsync of a created directory's parent failed") {
+		if !strings.Contains(logged(), "msg=filesafe.folder.sync_failed ") {
 			t.Errorf("logs = %q, want the created-directory fsync warning", logged())
 		}
 	})

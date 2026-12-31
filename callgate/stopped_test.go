@@ -295,11 +295,11 @@ func TestDisable_atTheLimitLosesNoRecord(t *testing.T) {
 		inBubble(t, name, func(t *testing.T) {
 			c.st.store = newStore()
 			for i := range 64 {
-				c.st.recs[service] = append(c.st.recs[service], callgate.Record{At: time.Now().Add(time.Duration(i-64) * time.Hour), Fingerprint: "fp:old-" + strconv.Itoa(i), Reason: callgate.DisableRefused})
+				c.st.recs[service] = append(c.st.recs[service], callgate.Record{At: time.Now().Add(time.Duration(i-64) * time.Hour), Fingerprint: "fp:old-" + strconv.Itoa(i), Reason: callgate.DisableRepeated})
 			}
 			g := newGate(t, c.st.store, func(cfg *callgate.Config) { cfg.Disables = &c.st })
 			b := g.Bind(t.Context(), secret("key-a"))
-			_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+			_ = b.Call(t.Context(), callgate.Person, third(b))
 			fps := c.st.fingerprints(service)
 			if oldest, newest := slices.Contains(fps, "fp:old-0"), slices.Contains(fps, "fp:key-a"); oldest != c.oldest || newest != c.newest || !slices.Contains(fps, "fp:old-1") {
 				t.Errorf("%d records, the oldest there: %v, want %v; the new one: %v, want %v", len(fps), oldest, c.oldest, newest, c.newest)
@@ -339,11 +339,11 @@ func TestLines_areLoggedWithoutALock(t *testing.T) {
 	h.g = g
 	b := g.Bind(t.Context(), secret("key-a"))
 	st.fault(&st.putErr, errBusy)
-	_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+	_ = b.Call(t.Context(), callgate.Person, third(b))
 	st.fault(&st.readErr, errBusy)
 	_ = g.Bind(t.Context(), secret("key-b"))
-	if h.n != 2 {
-		t.Errorf("%d lines, want the failed save and the failed read", h.n)
+	if h.n != 3 {
+		t.Errorf("%d lines, want the credential that went off, the failed save and the failed read", h.n)
 	}
 }
 
@@ -357,7 +357,7 @@ func TestProbe_ofARemovedGateLeavesTheNextOnesRecord(t *testing.T) {
 		cleared, err := old.Probe(t.Context(), secret("key-a"), func(ctx context.Context) error {
 			s.Remove("user:1")
 			next, _ := add(t, &s, st, "user:1", nil)
-			_ = next.Bind(ctx, secret("key-a")).Call(ctx, callgate.Person, returns(attributedRefused()))
+			refuseThird(t, next, "key-a")
 			return nil
 		})
 		if fps := st.fingerprints(service + "/user:1"); cleared || err != nil || len(fps) != 1 {
