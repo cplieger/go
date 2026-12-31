@@ -18,6 +18,9 @@ type Address string
 // Bytes bounds the address.
 func (Address) Bytes() (lo, hi int) { return 0, 2048 }
 
+// Format marks it as an address in the document of the API, for the page that draws its field.
+func (Address) Format() string { return "uri" }
+
 // Check refuses at path what [httpclient.ParseBaseURL] refuses, with the code of
 // [AddressCodes] for its reason. It changes nothing: a client parses the address again.
 func (a Address) Check(f settings.Findings, path string, opts ...httpclient.BaseURLOption) {

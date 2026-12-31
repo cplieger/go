@@ -319,6 +319,8 @@ Put `settingsapi.AddressCodes()` into the `Codes` of the section or the call, an
 | `address_query` | it holds a `?` or a `#` |
 | `address_path` | its path has a part that is `.` or `..`, a backslash or an encoded slash |
 
+The document of your API has `format: uri` at such a field. The shared pages draw a field for an address there: when somebody types `192.168.1.20:8989` and leaves the field, the page writes `http://` in front, where they see it. A program sends the whole address.
+
 `Check` looks at the text alone and changes nothing. Whether the service answers there is for your "Test" button. An empty address is none, so refuse it yourself where your app needs one. One of more than 2,048 bytes is refused with `range` before that. Your client reads the address with `httpclient.ParseBaseURL` and the same options, here `AllowPlaintext(true)`, or it refuses what a person has saved.
 
 ## Calls of your own
