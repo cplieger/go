@@ -804,11 +804,11 @@ func Confirm(ctx context.Context, c Config, name string, allowMissingLog bool) e
 	return inOrder(
 		func() error { return s.tryCopy(ctx, name) },
 		func() error {
-			d, err := s.open(ctx, File{Name: name}, false)
+			d, err := s.open(ctx, File{Name: name, Parts: c.Files[i].Parts}, false)
 			if err != nil {
 				return err
 			}
-			return errors.Join(c.Files[i].forget(ctx, d.w), d.close(ctx))
+			return d.close(ctx)
 		},
 	)
 }
