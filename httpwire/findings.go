@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
@@ -56,8 +57,10 @@ type ClosedValue struct {
 type CheckedWarning struct {
 	Code  errcode.Code `json:"code"`
 	Field string       `json:"field,omitempty"`
-	// Count is how many things the warning is about, where the rule says it.
-	Count int32 `json:"count,omitzero"`
+	// Count is how many things the warning is about, where the rule says it, and OldestAt
+	// when the oldest of them began.
+	Count    int32     `json:"count,omitzero"`
+	OldestAt time.Time `json:"oldest_at,omitzero"`
 }
 
 // BindCheck binds the check of the row save, which sets Check. h finds the
@@ -109,12 +112,14 @@ var comparedAs = jsonv2.JoinOptions(answerOptions, jsonv2.FormatNilSliceAsNull(f
 func FindingsOf[T any](ctx context.Context, stored *T, sent T, rule func(*Findings, T)) *Findings {
 	f := &Findings{log: slog.Default().Error, types: []reflect.Type{reflect.TypeFor[T]()}, isNew: stored == nil}
 	if s := scopeOf(ctx); s != nil {
-		f.ep, f.faults = s.ep, s.faults
 		f.log = func(msg string, args ...any) {
 			s.api.log().ErrorContext(ctx, msg, append(args, attrRow, s.ep.Name)...)
 		}
-		if s.ep.Request != nil && s.ep.Request != f.types[0] {
-			f.types = append(f.types, s.ep.Request)
+		if !s.detached {
+			f.ep, f.faults = s.ep, s.faults
+		}
+		if f.ep != nil && f.ep.Request != nil && f.ep.Request != f.types[0] {
+			f.types = append(f.types, f.ep.Request)
 		}
 	}
 	var err error

@@ -115,6 +115,9 @@ func known(err error) error {
 	case lib.SQLITE_CORRUPT, lib.SQLITE_NOTADB:
 		return fmt.Errorf("%w: %w", ErrDamaged, err)
 	}
+	if cannotRead(err) {
+		return fmt.Errorf("%w: the disk cannot give back a part of it: %w", ErrDamaged, err)
+	}
 	return err
 }
 

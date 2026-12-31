@@ -1,0 +1,39 @@
+package health_test
+
+import (
+	"testing"
+
+	"github.com/cplieger/go/health/v2"
+)
+
+func TestKeyFileCodes(t *testing.T) {
+	t.Parallel()
+	for name, code := range map[string]func() health.Code{
+		"key_file_missing": health.KeyFileMissing,
+		"key_file_foreign": health.KeyFileForeign,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := code()
+			if got.Subject != "" || got.Urgent || got.Seen || len(got.Facts) != 1 || got.Facts[0].Optional || got.Facts[0].Reading {
+				t.Errorf("%+v, want a code without instances and one fact that is always there", got)
+			}
+			codes := health.Codes{got, code()} // a library's list and an app's
+			if err := codes.Validate(); err != nil {
+				t.Errorf("Validate: %v", err)
+			}
+			c := health.Condition{Code: name, Level: health.LevelProblem, Since: since}
+			if err := codes.Check(c); err == nil {
+				t.Error("Check takes a condition that does not say where the file is")
+			}
+			c.Facts.SetText("path", "/data/key/secret.key")
+			if err := codes.Check(c); err != nil {
+				t.Errorf("Check: %v", err)
+			}
+			got.Facts[0].Name = "changed"
+			if next := code().Facts[0].Name; next != "path" {
+				t.Errorf("after a change of one answer the next has the fact %q", next)
+			}
+		})
+	}
+}

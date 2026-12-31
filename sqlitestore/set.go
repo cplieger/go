@@ -40,7 +40,7 @@ func (c *Config) log() *slog.Logger { return cmp.Or(c.Logger, slog.Default()) }
 
 // File is one SQLite file of an app.
 type File struct {
-	// Name makes the file: "notes" is notes.db. It has letters, digits, - and _.
+	// Name makes the file: "notes" is notes.db. It has lower case letters, digits, - and _.
 	Name string
 	// Parts are the owners of the tables in it, libraries first.
 	Parts []Part
@@ -88,13 +88,13 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 			return nil, err
 		}
 	} else if here, err := exists(c.Dir); err != nil {
-		return nil, err
+		return nil, orNotMounted(c.Dir, err)
 	} else if !here {
 		return nil, ErrMissing
 	}
 	fuse, err := c.judgeDir()
 	if err != nil {
-		return nil, err
+		return nil, orNotMounted(c.Dir, err)
 	}
 	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
@@ -174,8 +174,8 @@ func (c *Config) valid() error {
 		return fmt.Errorf("%w: a store needs an absolute folder and at least one file", ErrConfig)
 	}
 	for i, f := range c.Files {
-		if f.Name == "" || strings.Trim(strings.ToLower(f.Name), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
-			return fmt.Errorf("%w: file %d has no name of its own, of letters, digits, - and _", ErrConfig, i+1)
+		if f.Name == "" || strings.Trim(f.Name, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
+			return fmt.Errorf("%w: file %d has no name of its own, of lower case letters, digits, - and _", ErrConfig, i+1)
 		}
 		if err := f.valid(); err != nil {
 			return err
@@ -225,7 +225,8 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 // Its error is one of the folder, the lock or the update. A single file that
 // does not open leaves the others usable, and [Set.DB] says why. With no file
 // there at all the error is [ErrMissing]: the app decides whether that is a
-// first start.
+// first start. A folder of the container that the app cannot enter is
+// [ErrNotMounted].
 func Open(ctx context.Context, c Config) (*Set, error) {
 	s, err := take(ctx, c, false)
 	if err != nil {
@@ -441,6 +442,7 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 	p := s.path(f.Name)
 	if isNew {
 		if err := inOrder(
+			func() error { return remove(noteOf(p)) },
 			func() error { return put(eof{}, p) },
 			func() error { return emptyLog(walOf(p)) },
 			func() error { return syncPath(s.c.Dir) },

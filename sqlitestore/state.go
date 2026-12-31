@@ -10,30 +10,9 @@ import (
 	"os"
 	"slices"
 	"time"
-)
 
-// The codes of [State.Conditions], for the app's health, metrics and pages.
-const (
-	// CondUnknown: nobody knows how a save ended, and the file takes no more.
-	CondUnknown = "store_end_unknown"
-	// CondFailing: for two minutes SQLite or the disk has refused every save.
-	CondFailing = "store_saves_failing"
-	// CondFull: the file has reached its limit.
-	CondFull = "store_limit_reached"
-	// CondNearFull: the file holds more than four fifths of its limit.
-	CondNearFull = "store_limit_near"
-	// CondDiskLow: the disk has less room than the file is large, so an update
-	// or a backup may not fit.
-	CondDiskLow = "store_disk_low"
-	// CondLogLong: the log is longer than 64 MB, because a read stays open or
-	// the disk is slow.
-	CondLogLong = "store_log_long"
+	"github.com/cplieger/go/health/v2"
 )
-
-// Conditions are all codes there are, for a program that starts each at zero.
-func Conditions() []string {
-	return []string{CondUnknown, CondFailing, CondFull, CondNearFull, CondDiskLow, CondLogLong}
-}
 
 const (
 	longLog = 64 << 20
@@ -65,6 +44,14 @@ type State struct {
 	Waiting int
 	// Unknown is set after a save whose end nobody knows.
 	Unknown bool
+	// DamagedSince is when [DB.Check] has first found the damage that the last one found
+	// too, also before a restart, and zero without any.
+	DamagedSince time.Time
+	// Conditions are what is wrong, of [ConditionCodes], the one that says most first. Beside
+	// an error they are those that are known all the same, and Unasked are the codes of which
+	// nobody can tell now.
+	Conditions []health.Condition
+	Unasked    []string
 }
 
 type counts struct {
@@ -115,7 +102,9 @@ func (d *DB) tryDisk() {
 		return
 	}
 	// Where the room is short, something small would fit and what the app saves would not.
-	if err == nil && s.short() {
+	if err == nil && slices.ContainsFunc(s.Conditions, func(c health.Condition) bool {
+		return slices.Contains([]string{CondFull, CondNearFull, CondDiskLow}, c.Code)
+	}) {
 		err = ErrFull
 	}
 	if err == nil {
@@ -142,55 +131,37 @@ func (d *DB) tryDisk() {
 	}
 }
 
-// short says that a save may not find room.
-func (s State) short() bool {
-	return slices.ContainsFunc(s.Conditions(), func(c string) bool { return c == CondFull || c == CondNearFull || c == CondDiskLow })
-}
-
-// Conditions are the codes that hold now.
-func (s State) Conditions() []string {
-	var all []string
-	add := func(is bool, code string) {
-		if is {
-			all = append(all, code)
-		}
-	}
-	used := s.Bytes - s.FreeBytes
-	add(s.Unknown, CondUnknown)
-	add(!s.FailingSince.IsZero() && time.Since(s.FailingSince) >= failing, CondFailing)
-	add(s.MaxBytes > 0 && used >= s.MaxBytes-s.MaxBytes/100, CondFull)
-	add(s.MaxBytes > 0 && used >= s.MaxBytes/5*4 && used < s.MaxBytes-s.MaxBytes/100, CondNearFull)
-	add(s.DiskBytes < max(s.Bytes, lowDisk), CondDiskLow)
-	add(s.LogBytes > longLog, CondLogLong)
-	return all
-}
-
-// State reads how the file is. It asks SQLite for two numbers and is cheap.
+// State reads how the file is. It asks SQLite for two numbers and is cheap. Beside an error it
+// has all that could be read.
 func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
-	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max}
+	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max, DamagedSince: d.damaged}
 	d.mu.Unlock()
-	err := inOrder(
-		func() (err error) { s.DiskBytes, err = room(d.dir); return err },
-		func() error {
-			st, err := os.Stat(walOf(d.path))
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return plain(err)
-			}
-			s.LogBytes = st.Size()
-			return nil
-		},
-	)
-	if err != nil || s.Unknown {
-		return s, err
+	var noRoom, noSize error
+	s.DiskBytes, noRoom = room(d.dir)
+	if !s.Unknown { // else it answers nothing
+		noSize = d.asStore(ctx, func(q asks) error {
+			return q.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
+		})
 	}
-	err = d.asStore(ctx, func(q asks) error {
-		return q.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
-	})
-	return s, err
+	unsized := s.Unknown || noSize != nil
+	if unsized {
+		s.Unasked = append(s.Unasked, CondFull, CondNearFull)
+	}
+	if noRoom != nil || unsized && s.DiskBytes >= lowDisk { // a large file needs more
+		s.Unasked = append(s.Unasked, CondDiskLow)
+	}
+	st, noLog := os.Stat(walOf(d.path))
+	switch {
+	case noLog == nil:
+		s.LogBytes = st.Size()
+	case errors.Is(noLog, fs.ErrNotExist):
+		noLog = nil
+	default:
+		s.Unasked = append(s.Unasked, CondLogLong)
+	}
+	d.wrong(&s)
+	return s, errors.Join(noRoom, noSize, plain(noLog))
 }
 
 // asks is a connection or a transaction.

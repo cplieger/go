@@ -89,6 +89,13 @@ func (e *RefusedError) Unwrap() error {
 	return errors.Join(s, e.Err)
 }
 
+// FindRefusal returns the first refusal with code in err's tree, in errors.As's order, and
+// false when err holds none. errors.AsType gives the first refusal of any code, which is
+// another one where an error wraps two.
+func FindRefusal(err error, code errcode.Code) (*RefusedError, bool) {
+	return errtree.Find(err, func(re *RefusedError) bool { return re.Code == code })
+}
+
 func refusalIn(err error) (*RefusedError, bool) {
 	return errtree.Find(err, func(*RefusedError) bool { return true })
 }

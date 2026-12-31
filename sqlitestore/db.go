@@ -19,6 +19,7 @@ import (
 type DB struct {
 	name, path, dir string
 	log             func() *slog.Logger
+	set             *Set // that has opened it
 
 	turn    chan struct{} // held by the one that saves
 	w       *conn
@@ -35,15 +36,18 @@ type DB struct {
 	closing chan struct{} // closed with the first try to close the file
 	unsaid  []func()      // for the log
 	n       counts
-	trial   *time.Timer // the store's own try, while the disk refuses saves
-	max     int64       // the limit of the file
+	trial   *time.Timer          // the store's own try, while the disk refuses saves
+	max     int64                // the limit of the file
+	damaged time.Time            // since when, by the last check
+	since   map[string]time.Time // of each condition that holds
 
 	epoch     string
 	listeners []*listener
 
 	parts  []Part
-	behind bool    // lacks a step of the program
-	in     members // the files of its set, as it knows them
+	gone   []string // the parts given up
+	behind bool     // lacks a step of the program
+	in     members  // the files of its set, as it knows them
 
 	backing chan struct{} // one backup at a time
 }
@@ -53,6 +57,13 @@ const (
 	readLimit   = 30 * time.Second // the log cannot get shorter while a read is open
 	longSave    = time.Second
 )
+
+// MemoryPerFile is what SQLite takes for one open file at most, in bytes. It is not Go's
+// memory, so neither GOMEMLIMIT nor a heap profile knows of it: leave it free in a small
+// container. Four readers and the writer took 4 MB each while they walked through a file of
+// 287 MB, sorted it and changed every row, and a backup, a check or a rewrite 4 MB more. An
+// idle file takes almost none.
+const MemoryPerFile = (readerCount + 2) * 4 << 20
 
 // open opens one file. judge is false for a file that is only made whole.
 func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
@@ -78,7 +89,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -152,6 +163,7 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 	if !judge { // it is only made whole
 		return nil
 	}
+	d.damaged = damagedSince(d.path, own)
 	// The goroutine of each belongs to whoever opens the store. That of the first read can
 	// be in a bubble of testing/synctest, which could not end then.
 	for range readerCount {

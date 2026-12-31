@@ -23,33 +23,6 @@ func TestUserKeyKeepsFailuresThroughARename(t *testing.T) {
 	admit(t, l, Attempt{IP: ipOf("192.0.2.5"), Account: renamed})
 }
 
-// TestDeviceNeedsAUserKey: a device is trusted only for a user, so a Device
-// sent with a name, raw name or identity key counts in that key's untrusted
-// bucket.
-func TestDeviceNeedsAUserKey(t *testing.T) {
-	t.Parallel()
-	cfg := DefaultConfig()
-	cfg.IP = Rate{Limit: 100, Window: time.Hour}
-	cfg.Account = Rate{Limit: 1, Window: time.Hour}
-	for name, acct := range map[string]Account{
-		"name":     NameKey("alice"),
-		"raw":      RawNameKey("alice "),
-		"identity": IdentityKey("https://idp.example.com", "alice"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			l, _ := newTest(t, cfg)
-			device := newDevice()
-			r := admit(t, l, Attempt{IP: ipOf("192.0.2.1"), Account: acct, Device: device})
-			if r.Trusted() {
-				t.Errorf("Trusted() = true for a Device on a %s key, want false", name)
-			}
-			r.Fail()
-			refuseIn(t, l, Attempt{IP: ipOf("192.0.2.2"), Account: acct, Device: device}, "account")
-		})
-	}
-}
-
 // TestCheckIP: CheckIP refuses on a full IP failure window and reserves
 // nothing, so checking never spends an attempt.
 func TestCheckIP(t *testing.T) {

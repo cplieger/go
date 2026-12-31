@@ -40,30 +40,32 @@ type Account struct {
 	// digest is the SHA-256 of a flag byte naming the key's kind and the
 	// key bytes, so every key has one size whatever the name's length.
 	digest [sha256.Size]byte
-	// user marks UserKey's keys, the only ones a Device counts on.
+	// id is a UserKey's user, whom its known browsers belong to.
+	id int64
+	// user marks UserKey's keys, the only ones with known browsers.
 	user bool
 }
 
 // UserKey returns the key of the user whose ID is id, for every attempt on
 // a known user. The caller's user IDs must never change or be reused: then
-// a rename keeps the user's failures and trusted devices, and a new user
+// a rename keeps the user's failures and known browsers, and a new user
 // given a freed name inherits neither.
 func UserKey(id int64) Account {
 	key := binary.BigEndian.AppendUint64([]byte{flagUser}, uint64(id)) //nolint:gosec // G115: the ID's bits, not its value
-	return Account{digest: sha256.Sum256(key), user: true}
+	return Account{digest: sha256.Sum256(key), id: id, user: true}
 }
 
 // NameKey returns the key of canonical, a name the caller has already
 // normalized and that no user holds, so that every spelling of one name
 // shares one key. A name that fails the caller's normalization keys with
-// RawNameKey instead. No Device counts on a NameKey.
+// RawNameKey instead. No browser is known on a NameKey.
 func NameKey(canonical string) Account {
 	return Account{digest: sha256.Sum256(append([]byte{flagCanonical}, canonical...))}
 }
 
 // RawNameKey returns the key of raw, a name that failed the caller's
 // normalization, from its first 256 bytes, so a refused name still counts on
-// an account of its own. No Device counts on a RawNameKey.
+// an account of its own. No browser is known on a RawNameKey.
 func RawNameKey(raw string) Account {
 	raw = raw[:min(len(raw), maxRawNameKey)]
 	return Account{digest: sha256.Sum256(append([]byte{flagRaw}, raw...))}
@@ -71,8 +73,8 @@ func RawNameKey(raw string) Account {
 
 // IdentityKey returns the key of an identity an issuer names by subject, for
 // an attempt counted on an OIDC identity rather than on a user. The pair is
-// length-prefixed, so no two pairs share a key. No Device counts on an
-// IdentityKey.
+// length-prefixed, so no two pairs share a key. No browser is known
+// on an IdentityKey.
 func IdentityKey(issuer, subject string) Account {
 	key := binary.AppendUvarint([]byte{flagIdentity}, uint64(len(issuer)))
 	key = append(append(key, issuer...), subject...)

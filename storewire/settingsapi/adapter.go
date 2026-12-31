@@ -1,13 +1,14 @@
 package settingsapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -34,7 +35,8 @@ type Set struct {
 	// also one that changes nothing. Its error takes the write back. It is for
 	// what has to be true in the moment of the write, such as that the caller is
 	// still an owner. It reads with tx and writes nothing. A check does not ask
-	// it, and the app's own calls for a section with OwnCalls ask it themselves.
+	// it, nor does a file that this version cannot read, and the app's own calls
+	// for a section with OwnCalls ask it themselves.
 	Saving func(ctx context.Context, tx *sqlitestore.Tx) error
 	// Landed runs after each save and each file that is on the disk, before it is
 	// answered, so that the app goes by the new values when the page hears of
@@ -44,17 +46,21 @@ type Set struct {
 	// stays. One runs at a time. ctx has the values of the call's, does not end
 	// with it, and ends after 30 seconds.
 	Landed func(ctx context.Context) error
-	// Name is the first word of the calls and of their address, "settings".
+	// Name is the first word of the calls and of their address: "settings", which it is
+	// when it is empty, or "signin" for the set of the sign-in. A page finds them by it.
 	Name string
 	// Read and Save say who may read and who may save.
 	Read, Save httpwire.Access
 	// Tables are tables of the app that go out and come in with the file.
 	Tables []Table
 	Rows   []Row
-	// Needs is what the app cannot work without, as groups of sections and tables:
-	// one of each group is enough, such as {"sonarr", "radarr"}. The list of the
+	// Needs is what the app cannot work without, as groups of sections, tables and names
+	// of Has: one of each group is enough, such as {"sonarr", "radarr"}. The list of the
 	// sections says of which groups nothing is set, for a first start.
 	Needs [][]string
+	// Has says for a name in Needs that is no section and no table whether the app has it,
+	// such as a first machine that joins by itself. It reads with tx, or from memory.
+	Has map[string]func(ctx context.Context, tx *sqlitestore.Tx) (bool, error)
 	// Codes and Owners are what Saving refuses with: codes of its own, and how the
 	// app's errors become codes. Every call that writes publishes them, and a
 	// check does with its save's, though it never answers them.
@@ -76,6 +82,11 @@ const landingEnds = 30 * time.Second
 type Table struct {
 	// Take puts the rows of a file into the table.
 	Take settings.TakeRows
+	// Give says what the rows look like in a file, where the table's own columns would say
+	// nothing on another machine, such as the number of a row in another table. Take gets
+	// them in that form. Without it the table goes out as it is. It reads with tx alone,
+	// since the file can be made of a backup.
+	Give settings.GiveRows
 	Name string
 	// IsSet says for [Set.Needs] whether the table has what the app needs, where that is
 	// not simply a row. It is optional, and reads only.
@@ -109,8 +120,11 @@ func Adapter(sets ...Set) (*httpwire.Adapter, error) {
 }
 
 func (s *Set) add(a *httpwire.Adapter) error {
-	if s.Settings == nil || s.File == nil || s.Who == nil || s.Name == "" {
-		return errors.New("it needs a Name, Settings, File and Who")
+	if s.Name = cmp.Or(s.Name, "settings"); s.Name != "settings" && s.Name != "signin" {
+		return errors.New("its Name is settings or signin, the same in every app, since a page finds the calls by it")
+	}
+	if s.Settings == nil || s.File == nil || s.Who == nil {
+		return errors.New("it needs Settings, File and Who")
 	}
 	s.landing = new(sync.Mutex)
 	var errs []error
@@ -158,14 +172,19 @@ func (s *Set) complete() error {
 
 func (s *Set) needs() error {
 	var errs []error
-	for _, group := range s.Needs {
-		if len(group) == 0 {
-			errs = append(errs, errors.New("one group of Needs is empty"))
+	if slices.ContainsFunc(s.Needs, func(group []string) bool { return len(group) == 0 }) {
+		errs = append(errs, errors.New("one group of Needs is empty"))
+	}
+	needed := slices.Concat(s.Needs...)
+	named := slices.Concat(s.Settings.Names(), s.tableNames(), slices.Collect(maps.Keys(s.Has)))
+	for _, n := range needed {
+		if i := slices.Index(named, n); i < 0 || slices.Contains(named[i+1:], n) {
+			errs = append(errs, fmt.Errorf("one section, one table or one name of Has has to be %q, which Needs names", n))
 		}
-		for _, n := range group {
-			if (s.section(n) == nil) == (s.table(n) == nil) {
-				errs = append(errs, fmt.Errorf("one section or one table has to have the name %q, which Needs names", n))
-			}
+	}
+	for n, has := range s.Has {
+		if has == nil || !slices.Contains(needed, n) {
+			errs = append(errs, fmt.Errorf("the name %q of Has is in no group of Needs, or has no function", n))
 		}
 	}
 	return errors.Join(errs...)
@@ -224,7 +243,7 @@ func (s *Set) rights() error {
 func (s *Set) hasAll(ctx context.Context, rights []string) error {
 	for _, r := range rights {
 		if !s.May(ctx, r) {
-			return &httpwire.Error{Code: CodeRightMissing, Message: "this file holds settings for which you need the right " + strconv.Quote(r)}
+			return rightMissing("this file holds settings for which you need the right ", r)
 		}
 	}
 	return nil
@@ -243,14 +262,21 @@ func (s *Set) without(ctx context.Context, may func(context.Context, *sectionPar
 	return s.Settings.Without(names...)
 }
 
-// maySave is false for a key where a person has to save the section, so that no key
-// makes them an offer.
+// may is May, which a set can leave out when all of it asks for one right.
+func (s *Set) may(ctx context.Context, right string) bool {
+	return s.May == nil || s.May(ctx, right)
+}
+
+// maySave is false for a key where a person has to save the section, or a part of it, so
+// that no key makes them an offer.
 func (s *Set) maySave(ctx context.Context, p *sectionPart) bool {
-	if p.person && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey {
+	if p.person && isKey(ctx) {
 		return false
 	}
 	return p.saveRight == "" || p.saveRight == s.Save.Scope || s.May(ctx, p.saveRight)
 }
+
+func isKey(ctx context.Context) bool { return httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey }
 
 func (s *Set) mayRead(ctx context.Context, p *sectionPart) bool {
 	return p.readRight == s.Read.Scope || s.May(ctx, p.readRight)
@@ -265,11 +291,18 @@ func (s *Set) read(ctx context.Context, do func(context.Context, *sqlitestore.Tx
 }
 
 func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
+	if err := s.write(ctx, do); err != nil {
+		return err
+	}
+	return s.land(ctx)
+}
+
+func (s *Set) write(ctx context.Context, do func(context.Context, *sqlitestore.Tx) error) error {
 	db, err := s.File()
 	if err != nil {
 		return err
 	}
-	err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	return db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if s.Saving != nil {
 			err = s.Saving(ctx, tx)
 		}
@@ -278,15 +311,19 @@ func (s *Set) save(ctx context.Context, do func(context.Context, *sqlitestore.Tx
 		}
 		return err
 	})
-	if err != nil || s.Landed == nil {
-		return err
+}
+
+// land lets the app take over what is on the disk.
+func (s *Set) land(ctx context.Context) error {
+	if s.Landed == nil {
+		return nil
 	}
 	// Two at once could end with the app going by the older save.
 	s.landing.Lock()
 	defer s.landing.Unlock()
 	lctx, end := context.WithTimeout(context.WithoutCancel(ctx), landingEnds)
 	defer end()
-	if err = s.Landed(lctx); err != nil {
+	if err := s.Landed(lctx); err != nil {
 		// Not wrapped: the store's errors are answered as if nothing was saved.
 		return fmt.Errorf("settingsapi: the save is on the disk, but the app could not take it over: %v", err) //nolint:errorlint // see above
 	}
@@ -309,7 +346,7 @@ func (All[A]) build(set *Set) (part, error) {
 			Name: row, Method: http.MethodGet, Path: "/" + set.Name + "/all", Access: set.Read, Adapter: adapterName, Owners: []*httpwire.Owner{Owner(), storewire.Owner()},
 			Summary:     "Read all settings",
 			Description: "Answers every section with its values, as the calls of each one do. It asks for the right of each.",
-			Response:    t, Codes: []errcode.Code{CodeRightMissing},
+			Response:    t, Codes: []errcode.Code{CodeRightMissing}, Reasons: rightReasons,
 		}},
 		bindings: []httpwire.Binding{httpwire.Bind(row, func(ctx context.Context, _ httpwire.NoParts) (all A, err error) {
 			if e := set.hasAll(ctx, set.readAll); e != nil {

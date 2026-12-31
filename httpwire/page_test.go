@@ -1729,6 +1729,9 @@ func TestCredentialAndOwnerOfARequest(t *testing.T) {
 	s := newPageStore(t, 0)
 	read := func(ctx context.Context) string {
 		p := httpwire.PrincipalOf(ctx)
+		if after := httpwire.PrincipalOf(httpwire.Detached(ctx)); after.Credential() != p.Credential() || after.Owner() != p.Owner() {
+			t.Errorf("after the answer it is %+v, want %+v", after, p)
+		}
 		return p.Credential() + " " + p.Owner()
 	}
 	for name, tc := range map[string]struct{ path, principal, want string }{

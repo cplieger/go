@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/internal/silent"
@@ -260,7 +262,7 @@ func TestRun_oldOnesGo(t *testing.T) {
 		for _, why := range []backup.Reason{backup.Nightly, backup.ByHand, backup.ByKey} {
 			a.save(t, "notes", fmt.Sprintf("insert into notes(body) values('%d')", i))
 			a.run(t, why)
-			a.older(t, time.Hour)
+			a.older(t, 9*time.Hour) // each night on a day of its own
 		}
 	}
 	var got []string
@@ -347,7 +349,7 @@ func TestRun_oneFileFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	made := 0
-	for range 3 { // every hour again
+	for range 3 { // again and again
 		a.save(t, "accounts", "insert into notes(body) values('a')")
 		a.next(t)
 		x, err := a.b.Run(t.Context(), backup.Nightly, "")
@@ -359,7 +361,7 @@ func TestRun_oneFileFails(t *testing.T) {
 	if made != 1 {
 		t.Errorf("the other file was saved %d times in one night, want once", made)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
 }
@@ -379,7 +381,7 @@ func TestNext(t *testing.T) {
 		t.Errorf("right after the first start: %v", s.Conditions)
 	}
 	for _, later := range []time.Duration{3 * time.Hour, 25 * time.Hour, 49 * time.Hour} { // it does not come and go
-		if s := a.b.State(now.Add(later)); fmt.Sprint(s.Conditions) != "["+backup.CondLate+"]" {
+		if s := a.b.State(now.Add(later)); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondLate+"]" {
 			t.Errorf("%v later and still none: %v, want %s", later, s.Conditions, backup.CondLate)
 		}
 	}
@@ -408,11 +410,12 @@ func TestNights_threeDays(t *testing.T) {
 		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
 		ctx, stop := context.WithCancel(t.Context())
 		var hour atomic.Int64
+		var zone atomic.Pointer[time.Location]
 		hour.Store(2)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			a.b.Nights(ctx, func() int { return int(hour.Load()) })
+			a.b.Nights(ctx, func() (int, *time.Location) { return int(hour.Load()), zone.Load() })
 		}()
 		made := func(want ...string) {
 			t.Helper()
@@ -435,7 +438,7 @@ func TestNights_threeDays(t *testing.T) {
 		done = make(chan struct{})
 		go func() {
 			defer close(done)
-			a.b.Nights(ctx, func() int { return int(hour.Load()) })
+			a.b.Nights(ctx, func() (int, *time.Location) { return int(hour.Load()), zone.Load() })
 		}()
 		change()
 		until(1, 12, 1)
@@ -446,11 +449,140 @@ func TestNights_threeDays(t *testing.T) {
 		change()
 		hour.Store(5)
 		until(3, 2, 30)
-		made("02 05:00", "02 02:00", "01 12:00")
+		made("02 05:00", "01 12:00") // a day has one night, whatever its hour
 		until(3, 5, 30)
-		made("03 05:00", "02 02:00", "01 12:00") // nothing has changed since the night before
+		made("03 05:00", "01 12:00") // nothing has changed since the night before
+		change()
+		_, off := time.Date(2000, 2, 3, 0, 0, 0, 0, time.Local).Zone()
+		zone.Store(time.FixedZone("nine hours ahead", off+9*60*60))
+		until(3, 19, 30)
+		made("03 05:00", "01 12:00")
+		until(3, 20, 30) // five in the morning there
+		want := []string{"03 20:00", "03 05:00", "01 12:00"}
+		if at := func(h int) time.Time { return time.Date(2000, 2, 3, h, 0, 0, 0, time.Local).UTC() }; at(5).Day() == at(20).Day() {
+			want = slices.Delete(want, 1, 2)
+		}
+		made(want...)
 		stop()
 		<-done
+	})
+}
+
+// A disk has changed some bytes of an index. The app has to say so, also when it makes no
+// backup in the night.
+func TestRun_theNightChecksTheLiveFile(t *testing.T) {
+	for name, keep := range map[string]map[string]backup.Keep{"every night": nil, "never": {"notes": none, "accounts": none}} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t, func(c *backup.Config) { c.Keep = keep })
+			a.save(t, "notes", "with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000) insert into doors(id, url) select i * 1000000007, 'x' from n")
+			if err := a.set.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			a.set = nil
+			p := filepath.Join(a.c.Store.Dir, "notes.db")
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const page, leafOfAnIndex = 4096, 0x0a
+			for at := page; at < len(b); at += page {
+				if b[at] == leafOfAnIndex { // a small one is empty in the middle, such as the store's own
+					copy(b[at+page/2:], "zzzzzzzz")
+				}
+			}
+			if err := os.WriteFile(p, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.restart(t); err != nil {
+				t.Fatal(err)
+			}
+			_, err = a.b.Run(t.Context(), backup.Nightly, "")
+			if errors.Is(err, sqlitestore.ErrDamaged) != (keep == nil) {
+				t.Errorf("Run() error = %v", err)
+			}
+			for file, want := range map[string]bool{"notes": true, "accounts": false} {
+				d, err := a.set.DB(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, err := d.State(t.Context())
+				if got := slices.ContainsFunc(s.Conditions, func(c health.Condition) bool { return c.Code == sqlitestore.CondDamaged }); err != nil || got != want {
+					t.Errorf("%s is damaged: %t, %v, want %t", file, got, err, want)
+				}
+			}
+		})
+	}
+}
+
+// The nightly backups are off, and the store is away for a moment in the night.
+func TestNext_whatCouldNotBeChecked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"notes": none, "accounts": none} })
+		until := func(h, m int) { time.Sleep(time.Until(time.Date(2000, 3, 1, h, m, 0, 0, time.Local))) }
+		until(2, 0)
+		set := a.set
+		a.set = nil
+		a.next(t)
+		if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+			t.Fatal(err)
+		}
+		a.set = set
+		if at := a.b.Next(t.Context(), time.Now(), 2).In(time.Local); at.Format("02 15:04") != "01 02:15" {
+			t.Errorf("the check is due again at %v, want a quarter of an hour later", at)
+		}
+		until(2, 15)
+		if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+			t.Fatal(err)
+		}
+		if at := a.b.Next(t.Context(), time.Now(), 2).In(time.Local); at.Format("02 15:04") != "02 02:00" {
+			t.Errorf("after the check the next one is due at %v, want the next night", at)
+		}
+	})
+}
+
+// Somebody who may set the hour spoils the data, and moves the hour on and on.
+func TestNights_theHourPushesOutNoOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newApp(t, func(c *backup.Config) { c.Keep = map[string]backup.Keep{"accounts": none} })
+		until := func(day, h int) { time.Sleep(time.Until(time.Date(2000, 3, day, h, 0, 0, 0, time.Local))) }
+		night := func(day, hour int) {
+			t.Helper()
+			until(day, hour)
+			a.save(t, "notes", "insert into notes(body) values('more')")
+			if at := a.b.Next(t.Context(), time.Now(), hour); at.After(time.Now()) {
+				t.Fatalf("on day %d at %d the backup is due at %v", day, hour, at)
+			}
+			if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for day := 1; day <= 7; day++ {
+			night(day, 2)
+		}
+		for hour := 3; hour <= 12; hour++ {
+			night(7, hour)
+		}
+		for n := range 10 { // each hour in a time zone where a day has just begun
+			time.Sleep(time.Hour)
+			a.save(t, "notes", "insert into notes(body) values('more')")
+			now := time.Now().UTC()
+			there := now.In(time.FixedZone("", -now.Hour()*60*60))
+			if at := a.b.Next(t.Context(), there, 0); at.After(there) {
+				t.Fatalf("in time zone %d the backup is due at %v", n, at)
+			}
+			if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := map[string]bool{}
+		for _, x := range a.list(t) {
+			got[x.Made.In(time.Local).Format("02 15:04")] = true
+		}
+		for _, want := range []string{"06 02:00", "05 02:00", "04 02:00", "03 02:00"} { // two more dates have begun at most
+			if !got[want] {
+				t.Errorf("the backup of %s is gone, there are %v", want, slices.Sorted(maps.Keys(got)))
+			}
+		}
 	})
 }
 
@@ -469,8 +601,11 @@ func TestNights_silentShare(t *testing.T) {
 	defer func(d time.Duration) { silent.Grace = d }(silent.Grace)
 	silent.Grace = 50 * time.Millisecond
 	for name, do := range map[string]func(context.Context) error{
-		"Nights": func(ctx context.Context) error { a.b.Nights(ctx, func() int { return 2 }); return ctx.Err() },
-		"Run":    func(ctx context.Context) error { _, err := a.b.Run(ctx, backup.ByHand, "Ann"); return err },
+		"Nights": func(ctx context.Context) error {
+			a.b.Nights(ctx, func() (int, *time.Location) { return 2, nil })
+			return ctx.Err()
+		},
+		"Run": func(ctx context.Context) error { _, err := a.b.Run(ctx, backup.ByHand, "Ann"); return err },
 	} {
 		ctx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		ended := make(chan error, 1)
@@ -531,7 +666,7 @@ func TestSetKeep_switchedOff(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			a.b.Nights(ctx, func() int { return at(1, 2).Local().Hour() })
+			a.b.Nights(ctx, func() (int, *time.Location) { return at(1, 2).Local().Hour(), nil })
 		}()
 		before := len(a.list(t))
 		time.Sleep(time.Until(at(3, 12)))
@@ -625,7 +760,7 @@ func TestSetKeep_onAgain(t *testing.T) {
 		if s := a.b.State(now.Add(time.Hour)); len(s.Conditions) != 0 {
 			t.Errorf("an hour after they were switched on: %v, want none", s.Conditions)
 		}
-		if s := a.b.State(now.Add(3 * time.Hour)); fmt.Sprint(s.Conditions) != "["+backup.CondLate+"]" {
+		if s := a.b.State(now.Add(3 * time.Hour)); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondLate+"]" {
 			t.Errorf("three hours after it and still none: %v, want %s", s.Conditions, backup.CondLate)
 		}
 	})
@@ -665,7 +800,7 @@ func TestSetKeep_forgetsWhatHasFailed(t *testing.T) {
 	if err := a.b.SetKeep(map[string]backup.Keep{"notes": {Nightly: backup.None}}); err != nil {
 		t.Fatal(err)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("one file still has nightly ones: %v, want %s", s.Conditions, backup.CondFailed)
 	}
 	if err := a.b.SetKeep(map[string]backup.Keep{"notes": none, "accounts": none}); err != nil {
@@ -712,11 +847,11 @@ func TestRun_failures(t *testing.T) {
 	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("Run() error = %v, want %v", err, backup.ErrFolderGone)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFolderGone+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFolderGone+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
-	if next := a.next(t); next.Before(start.Add(59*time.Minute)) || next.After(time.Now().Add(time.Hour)) {
-		t.Errorf("after a failure Next() = %v, want an hour later", next)
+	if next := a.next(t); next.Before(start.Add(14*time.Minute)) || next.After(time.Now().Add(15*time.Minute)) {
+		t.Errorf("after a failure Next() = %v, want a quarter of an hour later", next)
 	}
 	own, e1 := os.ReadDir(a.c.Dir)
 	empty, e2 := os.ReadDir(there)
@@ -756,7 +891,7 @@ func TestRun_shareGoesInTheMiddle(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, backup.ErrFolderGone) || len(made) != 0 {
 		t.Errorf("Run() = %v, %v, want %v", made, err, backup.ErrFolderGone)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFolderGone+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFolderGone+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
 	if left, err := os.ReadDir(there); err != nil || len(left) != 0 {
@@ -802,7 +937,7 @@ func TestState_failedWhileTheClockIsBehind(t *testing.T) {
 		t.Error("Run() without a store has made a backup")
 	}
 	a.set = open
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v, want the failure", s.Conditions)
 	}
 	a.run(t, backup.ByHand)
@@ -908,7 +1043,7 @@ func TestRun_whatWasMadeCannotBeRead(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil || len(made) != 0 {
 		t.Errorf("Run() = %v, %v, want an error", made, err)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v, want the failure", s.Conditions)
 	}
 	var names []string
@@ -1222,18 +1357,18 @@ func TestState_oldOnesThatStay(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil || len(made) != 1 {
 		t.Fatalf("Run() = %v, %v, want one made and an error", made, err)
 	}
-	if got := a.b.State(time.Now()).Conditions; fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
+	if got := codes(t, a.b.State(time.Now()).Conditions); fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
 		t.Errorf("conditions = %v, want %s alone", got, backup.CondOldStay)
 	}
 	a.run(t, backup.ByHand)
-	if got := a.b.State(time.Now()).Conditions; fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
+	if got := codes(t, a.b.State(time.Now()).Conditions); fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
 		t.Errorf("a run that went well has made it forget: %v", got)
 	}
 	if err := os.RemoveAll(filepath.Join(a.c.Dir, made[0].Name)); err != nil {
 		t.Fatal(err)
 	}
 	a.next(t) // it looks, also when no backup is made any more
-	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
+	if got := codes(t, a.b.State(time.Now()).Conditions); len(got) != 0 {
 		t.Errorf("after a person has removed it: %v", got)
 	}
 }
@@ -1452,7 +1587,7 @@ func TestState_shareAwayAfterAGoodNight(t *testing.T) {
 	}
 	a.set = open
 	a.b.Next(t.Context(), now, now.Hour())
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v after a failure by hand, want %s", s.Conditions, backup.CondFailed)
 	}
 }

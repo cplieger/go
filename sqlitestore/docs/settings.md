@@ -91,6 +91,21 @@ No value may have a name like `password`, `token` or `Authorization`. `New` look
 
 A list of things that each have a secret, such as connections, is a table of your own. `Seal` and `OpenSealed` are for its column, and `Part.Secret` keeps that column out of a backup.
 
+### When the key file is missing
+
+Without its key no secret opens. A disk that comes late at one start looks the same as a lost key, so do not make a new key while something sealed is stored:
+
+```go
+n, err := settings.Sealed(ctx, tx, "connections.token") // the sections, and your own columns
+if err == nil && n == 0 {
+    // nothing would be lost, so a new key can be made
+}
+```
+
+`OpenKeyFile` of `sealed` makes no key. So open the store with its sealer first, then count, and only then call `Create` of the key file. When `OpenKeyFile` gives an error, the file is there and cannot be read: go on with `&sealed.Sealer{}`, which has no key, and do not call `Create`. Count in each file of your store that has secrets, for one key seals them all.
+
+With an error nobody knows, so make none then either. Otherwise go on without the secrets, and say which file is missing. When it is back, everything opens as before. Only a person decides that the key is lost. Leave the old values where they are, since a key can turn up later: the secrets of a section are `again` until somebody has given them, and `OpenSealed` answers `ErrDoesNotOpen` for those of your own. `n` is how many have to be given again.
+
 ## After an update
 
 - A new field of a struct has its default. A list or a map is taken as it was stored, so a new field in its entries is empty.
@@ -110,9 +125,34 @@ Going back with `sqlitestore.Back` brings the secrets of then, each with the add
 
 ## Export and import
 
-`Export` writes the sections as one JSON text, with the tables you name and without a secret. A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
+`Export` writes the sections as one JSON text, with the tables you name and without a secret:
+
+```go
+text, err := all.Export(ctx, db, map[string]settings.GiveRows{"connections": nil})
+```
+
+A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next. So call `Update` first, with the same tables as for `Export`:
+
+```go
+text, err = all.Update(ctx, db, text, map[string]settings.GiveRows{"connections": nil})
+```
+
+It takes a file of an older version of your app through the steps that came since, in an empty file of its own, and answers it in the form of today. A file of today comes back as it is. Rows of a table that a step has replaced move along, as in an update. What a step puts into every new file stays out, unless the file says something of it: it would take the place of what a person has today. So an empty table that was replaced since clears nothing, unless new files have rows in it. A library that your app no longer uses is left out too.
+
+A file that cannot come in is `ErrOtherForm`, and often a second error says what a person can do:
+
+| Also | What it means | What a person can do |
+| --- | --- | --- |
+| `sqlitestore.ErrNewer` | a newer version wrote it | update this app first |
+| `sqlitestore.ErrEdited` | it is from too long ago: this version has given up or changed a step since | bring it into a version in between, and export it there |
+| `sqlitestore.ErrRule` | something in it does not fit a table or a later step | choose another file |
+| none of these | it is of another app, or no file of settings | choose another file |
+
+No step reaches rows that a function of yours has given, so your `TakeRows` also has to read the form of the version before.
 
 When the person who moves the settings may not see or save some sections, use `all.Without("address")` for both calls. The export leaves them out. The import leaves them as they are and offers nothing of the file for them.
+
+A table goes out with its own columns. Give a function in place of `nil` when those say nothing on another machine, such as the number of a row in another table. It answers the rows as the file has them, with texts, numbers and lists. It cannot give out a column that is secret, so say in a field of your own whether there was a secret.
 
 For a table of your own, your function takes the rows. Only your app knows which of them keeps the secret it has today. Such a row keeps today's binding too, or the secret no longer opens.
 

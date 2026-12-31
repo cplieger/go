@@ -73,6 +73,10 @@ func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) 
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}, eventAdapters: map[eventAt]string{}}
 	c.table()
 	c.adapters()
+	for i := range d.Endpoints {
+		ep := &d.Endpoints[i]
+		ep.Access.TakesSecret = ep.Access.TakesSecret || takesSecret(ep)
+	}
 	c.checks()
 	c.listRows()
 	c.needsGuard()
