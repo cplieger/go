@@ -7,7 +7,8 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 `Do`, `GetBytes` and the retrying client no longer sleep towards a deadline they cannot beat. They return the last failure at once, where they waited and returned `context.DeadlineExceeded`. The retrying client hands you the last response, such as the 503, with its body.
 
 1. If a branch or a test of yours expects `context.DeadlineExceeded` after a failed attempt, let it expect that failure. A deadline that ends an attempt while it runs is told as before, and so is a context that somebody cancels.
-2. The line about used up attempts is now written in this case too, and `attempts` is the number that was made.
+2. If a loop of your own calls again as long as `IsTransient(err)` is true, give it a wait of its own: `httpclient.Backoff`, or the `RetryAfterHint` of the error. The call used to spend the rest of your time by waiting, and now it hands that time back to you. End the loop when its next wait is longer than what is left.
+3. The line of `Do` and `GetBytes` about used up attempts is now written in this case too, and `attempts` is the number that was made.
 
 ## httpclient takes no secret out of a text any more
 

@@ -28,8 +28,23 @@ func (a *always) RoundTrip(*http.Request) (*http.Response, error) {
 	if a.err != nil {
 		return nil, a.err
 	}
-	return &http.Response{StatusCode: a.code, Header: http.Header{"Retry-After": {a.after}}, Body: io.NopCloser(strings.NewReader(a.body))}, nil
+	return &http.Response{StatusCode: a.code, Header: http.Header{"Retry-After": {a.after}}, Body: &body{Reader: strings.NewReader(a.body)}}, nil
 }
+
+// body cannot be read once it is closed, as the one of net/http.
+type body struct {
+	io.Reader
+	closed bool
+}
+
+func (b *body) Read(p []byte) (int, error) {
+	if b.closed {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	return b.Reader.Read(p)
+}
+
+func (b *body) Close() error { b.closed = true; return nil }
 
 var errRefused = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 
@@ -160,6 +175,41 @@ func TestDeadline_theLastAnswerComesBack(t *testing.T) {
 			t.Errorf("%d attempts, %d told as retried, %v of waiting", next.sent, retries, waited)
 		}
 		_ = resp.Body.Close()
+	})
+}
+
+// Where the ceiling of the transport and the caller's deadline both end the retries, the
+// ceiling is told, as without a deadline.
+func TestDeadline_theCeilingComesFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://jellyfin.example/", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := &always{code: http.StatusServiceUnavailable, after: "10"}
+		resp, err := httpclient.NewRetry(next, httpclient.DefaultRedirectPolicy, httpclient.TransportConfig{MaxElapsedTime: time.Second}).Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, httpclient.ErrMaxElapsed) || next.sent != 1 {
+			t.Errorf("%v after %d attempts, want ErrMaxElapsed after one", err, next.sent)
+		}
+	})
+}
+
+// The wait doubles: of nine attempts allowed, the third is the last that begins within 7 seconds
+// (2 to 4 are waited before it, and at least 4 after it, with a base of 2).
+func TestDeadline_theWaitDoubles(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 6500*time.Millisecond)
+		defer cancel()
+		next := &always{err: errRefused}
+		_, err := httpclient.GetBytes(ctx, &http.Client{Transport: next, CheckRedirect: httpclient.DefaultRedirectPolicy}, "http://jellyfin.example/", httpclient.WithBaseDelay(2*time.Second), httpclient.WithMaxAttempts(9))
+		if httpclient.CauseOf(err) != httpclient.CauseRefused || next.sent != 3 {
+			t.Errorf("%v after %d attempts, want the refusal after three", err, next.sent)
+		}
 	})
 }
 

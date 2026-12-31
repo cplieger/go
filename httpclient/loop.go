@@ -280,7 +280,7 @@ var ErrMaxElapsed = errors.New("max elapsed time exceeded")
 // pause with the 1-based retry number and that wait, sleeps, and stops early
 // with ErrMaxElapsed, or with ctx.Err() when ctx has ended after the wait. A
 // wait that would last beyond ctx's deadline is not begun: the budget counts as
-// spent.
+// spent, unless the wait meets maxElapsed too.
 // pause runs before either stop so a door can release the failed attempt's
 // resources; settle runs once per attempt, after pause and before the sleep,
 // with the wait that follows the attempt: zero when the loop ends there.
@@ -298,7 +298,7 @@ func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait 
 			break
 		}
 		wait := resolveWait(explicit, backoff)
-		if outlasts(ctx, wait) {
+		if outlasts(ctx, wait) && !s.elapsedExceeded(wait, start) {
 			settle(0)
 			break // no other attempt can start, so the caller learns now why this one failed
 		}
@@ -320,7 +320,11 @@ func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait 
 // the end of wait.
 func outlasts(ctx context.Context, wait time.Duration) bool {
 	deadline, ok := ctx.Deadline()
-	return ok && ctx.Err() == nil && time.Until(deadline) <= wait
+	if !ok || ctx.Err() != nil {
+		return false
+	}
+	left := time.Until(deadline)
+	return left > 0 && left <= wait // a deadline that is over is ctx's own error
 }
 
 // elapsedExceeded reports whether sleeping wait now would meet or pass

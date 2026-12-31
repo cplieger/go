@@ -149,7 +149,7 @@ A `maxWait` of zero or less becomes 60 seconds, so the wait between attempts is 
 
 `Do` returns the last error, or `ctx.Err()` when the context ended after a failed attempt.
 
-The tries are also used up when your context's deadline comes before the next one could start. A service that is off is then told as `refused` right away, and not as a deadline after some seconds of waiting. A `Retry-After` that is longer than your deadline has the same effect.
+The tries are also used up when your context's deadline comes before the next one could start. A service that is off is then told as `refused` right away, and not as a deadline after some seconds of waiting. A `Retry-After` has the same effect when the wait it asks for, after the cap, is longer than what is left. A `MaxElapsedTime` that ends the call at the same point is still told as `ErrMaxElapsed`.
 
 `GetBytes` returns a nil body and an error reading `retries exhausted after <elapsed>: <last error>`, which `errors.Is` and `errors.As` can unwrap within its own 32-error view: the exhaustion error takes one of those slots, so they reach what fits of the last attempt's error after it. A body over the cap is a `*ResponseTooLargeError`, which reads `response body exceeds its limit` and answers the cap from `Limit()`, and returns no body. When the last attempt carried a `Retry-After`, the error also implements `RetryAfterHint` with that capped wait. It adds no `Transient` verdict of its own, so `IsTransient` reads the wrapped failure: an exhausted 408 or retryable 5xx is transient to an enclosing `Do`, and a 401, 403 or 429 is not.
 

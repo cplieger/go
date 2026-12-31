@@ -137,33 +137,6 @@ func TestRetryRoundTripper_zero_base_delay_defaults_to_base(t *testing.T) {
 	}
 }
 
-// TestRetryRoundTripper_default_backoff_doubles_between_retries: with doubling,
-// the three jittered sleeps total >= 60+120+240 = 420ms (> 400ms deadline);
-// without doubling they total <= 120*3 = 360ms. A mutant that skips SafeDouble
-// makes all four attempts within the deadline.
-func TestRetryRoundTripper_default_backoff_doubles_between_retries(t *testing.T) {
-	t.Parallel()
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer srv.Close()
-
-	rt := httpclient.NewRetryRoundTripper(srv.Client().Transport, httpclient.TransportConfig{BaseDelay: 120 * time.Millisecond, MaxAttempts: 4})
-	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
-
-	resp, err := rt.RoundTrip(req)
-	if resp != nil {
-		resp.Body.Close()
-	}
-	if err != nil || calls.Load() == 4 {
-		t.Errorf("RoundTrip(default backoff) = %v after %d calls, want the 503 before the fourth (backoff must double)", err, calls.Load())
-	}
-}
-
 // TestRetryRoundTripper_zero_max_elapsed_does_not_cap: maxElapsedTime==0 means
 // no cap, so the retry reaches 200. A mutant treating 0 as "cap enabled" aborts.
 func TestRetryRoundTripper_zero_max_elapsed_does_not_cap(t *testing.T) {
