@@ -72,7 +72,7 @@ An app that ends on purpose, for example to bring a backup back at the next star
 
 ## API
 
-- `Begin` logs which app and which version starts, before anything can fail.
+- `Begin` logs which app and which version starts, at INFO. Call it as soon as the logger stands.
 - `Run` runs the parts of a `Config` until its context or one of them ends.
 - `Part` has a `Name`, a `Run`, and the two marks `Last` and `Optional`.
 - `EndedError` names the part that ended the app, and `LateError` those that did not stop in time.
