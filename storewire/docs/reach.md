@@ -50,7 +50,7 @@ The calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.che
 
 `Save` is an owner alone, in their own session, after a recent full sign-in. `New` refuses anything less. The section decides whom your app believes and which certificate every browser gets, and its answers tell which files the machine has.
 
-`reach.OpenPorts` is `httpserver.OpenPorts` with what is saved:
+`reach.OpenPorts` is `httpserver.OpenPorts` with what is saved. Call it once the file of the accounts is open and `signIn.Open` has run, or the ports open without what is saved:
 
 ```go
 ports, err := reach.OpenPorts(ctx, &httpserver.PortsConfig{Name: "notes", DataDir: "/config", Addrs: addrs /* ... */})

@@ -15,7 +15,8 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 `settingsapi.Part` takes the yes of then back when somebody goes back to an earlier state, such as by `store back`. What was new in that state is old by now, so the next run would have deleted it.
 
 1. If a part of yours calls `settingsapi.AskAgain` in its `WentBack`, take the call out.
-2. If `settings.reach` stands in your app's own set, move it into the set of the sign-in ([The way into an app](reach.md#set-it-up)). Its calls are `signin.reach.get` and `signin.reach.save` then.
+2. If `settings.reach` stands in your app's own set, move it into the set of the sign-in ([The way into an app](reach.md#set-it-up)). Its calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.check` then. What was saved in the old place stays behind.
+3. If your data lies in another file than the settings, delete the row by which you know a restore of that file alone in the `WentBack` of its part, so that the way back asks as well ([Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at)).
 
 ## A section is sent back as it is answered
 

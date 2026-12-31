@@ -449,7 +449,7 @@ const CondUnconfirmed = "settings_unconfirmed"
 func ConditionCodes() health.Codes {
 	return health.Codes{{
 		Name: CondUnconfirmed, Level: health.LevelWarning, Urgent: true,
-		Meaning: "Somebody has to say that the settings are right: the app has data from before them, or a restore, a file or a new version has changed what it goes by. Until then it leaves alone what it would do by them that nobody can take back.",
+		Meaning: "Somebody has to say that the settings are right: the app has data from before them, or a restore, the way back to an earlier state, a file or a new version has changed what it goes by. Until then it leaves alone what it would do by them that nobody can take back.",
 		Facts:   []health.FactSpec{{Name: "effects", Kind: health.FactText, Meaning: "What waits, of deletes, trusts, shares and starts, with a comma and a blank between two."}},
 	}}
 }
