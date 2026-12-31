@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"slices"
 
 	"github.com/cplieger/go/measure/v3"
 )
@@ -12,7 +13,8 @@ const labelFile = "file"
 type figures struct{ size, unused, most, log, disk, saves *measure.Desc }
 
 // Metrics are the figures of all files, for the registry of the app. store returns the store
-// as it is open now, or nil while there is none. A file that did not open has no figures.
+// as it is open now, or nil while there is none. A file that did not open has no figures, and
+// what nobody can tell now has none meanwhile.
 // What is wrong with a file is not among them: that is [State.Conditions].
 func Metrics(store func() *Set) *measure.Collector {
 	file := []string{labelFile}
@@ -38,12 +40,14 @@ func (f *figures) read(ctx context.Context, e *measure.Emitter, s *Set) error {
 		if err != nil {
 			continue // the app knows it from its start
 		}
-		st, err := d.State(ctx)
-		if err != nil {
+		st, _ := d.State(ctx) // beside an error it has what is known, and the page is needed most then
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		f.emit(e, file.Name, &st)
-		free = st.DiskBytes // all files lie in one folder
+		if !slices.Contains(st.Unasked, CondDiskLow) {
+			free = st.DiskBytes // all files lie in one folder
+		}
 	}
 	if free >= 0 {
 		e.Emit(f.disk, float64(free))
@@ -52,14 +56,16 @@ func (f *figures) read(ctx context.Context, e *measure.Emitter, s *Set) error {
 }
 
 func (f *figures) emit(e *measure.Emitter, name string, s *State) {
-	if !s.Unknown {
+	if !slices.Contains(s.Unasked, CondFull) {
 		e.Emit(f.size, float64(s.Bytes), name)
 		e.Emit(f.unused, float64(s.FreeBytes), name)
 	}
 	if s.MaxBytes > 0 {
 		e.Emit(f.most, float64(s.MaxBytes), name)
 	}
-	e.Emit(f.log, float64(s.LogBytes), name)
+	if !slices.Contains(s.Unasked, CondLogLong) {
+		e.Emit(f.log, float64(s.LogBytes), name)
+	}
 	e.Emit(f.saves, float64(s.Saves), name, "saved")
 	e.Emit(f.saves, float64(s.Failed), name, "failed")
 	e.Emit(f.saves, float64(s.NotSaved-s.Failed), name, "refused")
