@@ -421,6 +421,7 @@ func TestCreate_looksAtWhatBackupsLeaveOut(t *testing.T) {
 		p    sqlitestore.Part
 	}{
 		{"a table that is not there", sqlitestore.Part{NoBackup: []string{"nobody"}}},
+		{"a table to empty that is not there", sqlitestore.Part{NotBack: []string{"nobody"}}},
 		{"a column that is not there", sqlitestore.Part{Secret: []string{"people.hash"}}},
 		{"a column that cannot be empty", sqlitestore.Part{Secret: []string{"people.mail"}}},
 		{"a table others point at", sqlitestore.Part{NoBackup: []string{"people"}}},

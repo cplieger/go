@@ -27,6 +27,11 @@ type Part struct {
 	// NoBackup names tables whose rows a backup leaves out: what a scan gives
 	// again, and what a restore must not revive, such as sessions.
 	NoBackup []string
+	// NotBack names tables whose rows count for the data beside them on that day alone, such as
+	// a person's yes to a deletion. They are empty after [Back] and after [Confirm]. Unlike
+	// WentBack it needs nothing of the file of today, so it holds no way back up. Such a table
+	// stands in NoBackup too.
+	NotBack []string
 	// Secret names columns, "connections.token", that are NULL in a backup, and
 	// after a restore as well unless Restored fills them.
 	Secret []string

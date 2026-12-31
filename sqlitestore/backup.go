@@ -288,12 +288,19 @@ func numbered(ctx context.Context, c *conn) error {
 	return err
 }
 
-// exists looks for the tables and columns that stay out of a backup.
-func (p *Part) exists(ctx context.Context, c *conn) error {
-	for _, t := range p.NoBackup {
+func (p *Part) tables(ctx context.Context, c *conn, field string, names []string) error {
+	for _, t := range names {
 		if is, err := texts(ctx, c, "select name from sqlite_schema where type = 'table' and name = ?", t); err != nil || len(is) == 0 {
-			return errors.Join(fmt.Errorf("%w: NoBackup of %q names %q, which is no table", ErrConfig, p.Name, t), err)
+			return errors.Join(fmt.Errorf("%w: %s of %q names %q, which is no table", ErrConfig, field, p.Name, t), err)
 		}
+	}
+	return nil
+}
+
+// exists looks for the tables and columns that a part names.
+func (p *Part) exists(ctx context.Context, c *conn) error {
+	if err := cmp.Or(p.tables(ctx, c, "NoBackup", p.NoBackup), p.tables(ctx, c, "NotBack", p.NotBack)); err != nil {
+		return err
 	}
 	for _, s := range p.Secret {
 		t, col, _ := strings.Cut(s, ".")
