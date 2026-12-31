@@ -41,6 +41,8 @@ type API struct {
 	// binder writes.
 	scripts map[string]http.Handler
 	version APIVersion
+	// strange are the codes of conditions that were logged for being in no list.
+	strange sync.Map
 	// link is the Link field line every answer carries, "" when the table
 	// mounts no description row.
 	link string

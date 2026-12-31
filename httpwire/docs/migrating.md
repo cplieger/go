@@ -90,6 +90,16 @@ Each message was a sentence that began with `httpwire:`. It is a name now, and w
 | `httpwire: a socket's function returned and took no connection` | `httpwire.socket.not_taken` |
 | `httpwire: a socket's function panicked, and its connection is closed` | `httpwire.socket.panicked` |
 
+## The status of an app has one form
+
+A row named `status.get` is `GET /status`, and its answer embeds `httpwire.Conditions` ([What is wrong with the app now](binder.md#what-is-wrong-with-the-app-now)). `Derive` refuses any other form. On the wire only the document changes: `code` lists its values under `x-extensible-enum`, since a page has to show a new one too.
+
+1. Give your codes a type of their own with `Values`, `Open` and `Bytes`, if they have none.
+2. In the answer of `status.get`, embed `httpwire.Conditions[YourCode]` with no JSON name in the place of the member `conditions`, and fill it with `httpwire.ConditionsOf`.
+3. Where you call wiregen, register the type of your codes and `health.Level` with `wiregen.StringEnum`. The type of one condition is `Condition_YourCode` in the client. `TSNames` gives it another name.
+4. Generate the document and the client again. A code your page has no words for can come, so show it as it is.
+5. If your row `status.get` says something else, give it another name.
+
 ## A key outlives an update that changes how it is kept
 
 Nothing to do. When a later version keeps the answers of `Keyed` rows in another form, a resend of a write from before that update answers `outcome_unknown` and runs nothing a second time. An `IdempotencyStore` of your own finds each record by `IdempotencyKey.Sum`, as before.

@@ -49,6 +49,7 @@ A line at Error is a fault in the app, its guard or its store, and most name wha
 | `httpwire.answer.offers_unfilled` | Error | An answer has offers that `OffersOf` never filled | `row`, `type`, `detail` |
 | `httpwire.answer.encode_failed` | Error | A handler's answer cannot be written as JSON | `row`, `code`, `error_type`, `detail` |
 | `httpwire.answer.condition_broken` | Error | A producer chose a 304 it may not answer, or on a `Conditional` row a 200 with no `ETag` | `row`, `status`, `problem`, `detail` |
+| `httpwire.condition.code_unlisted` | Error | `status.get` answered a condition with a code that the app's type for codes does not list, once for each code. It was sent as it is | `row`, `condition`, `detail` |
 | `httpwire.page.inconsistent` | Error | A `List` row answered a page whose parts do not fit together | `row`, `problem`, `detail` |
 | `httpwire.producer.retry_after_missing` | Error | A producer wrote the status 429 without a `Retry-After`, and it was sent as it is | `row`, `detail` |
 | `httpwire.producer.status_undeclared` | Error | A producer chose a success status that the row does not declare | `row`, `status`, `detail` |
