@@ -176,12 +176,7 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(st.Value)
-	entries := map[string]json.RawMessage{"": b}
-	if reflect.TypeFor[T]().Kind() == reflect.Map {
-		entries = nil
-		err = errors.Join(err, json.Unmarshal(b, &entries))
-	}
+	entries, err := entriesOf(st.Value)
 	if err != nil {
 		return err
 	}
@@ -202,6 +197,25 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	return nil
 }
 
+// entriesOf are the entries of a section that is a map, and else the section under no name.
+func entriesOf[T any](value T) (map[string]json.RawMessage, error) {
+	b, err := json.Marshal(value)
+	if reflect.TypeFor[T]().Kind() != reflect.Map || err != nil {
+		return map[string]json.RawMessage{"": b}, err
+	}
+	var entries map[string]json.RawMessage
+	err = json.Unmarshal(b, &entries)
+	return entries, err
+}
+
+// inEntry is a field as Removes names it, "" for all of the entry.
+func inEntry(entry, field string) string {
+	if entry == "" {
+		return field
+	}
+	return strings.TrimSuffix("["+entry+"]."+field, ".")
+}
+
 func (b *basis) add(at, value string, saved time.Time, unread bool) {
 	switch {
 	case unread: // it is nobody's choice, and asked about even where it is the same
@@ -214,10 +228,7 @@ func (b *basis) add(at, value string, saved time.Time, unread bool) {
 
 // unread says that this version cannot read what is stored at field, or in the entry of a map.
 func unread[T any](st *settings.Stored[T], entry, field string) bool {
-	path := field
-	if entry != "" {
-		path = strings.TrimSuffix("["+entry+"]."+field, ".")
-	}
+	path := inEntry(entry, field)
 	return slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool {
 		return path == "" || f.Path == "body" || touched(f.Path, []string{path})
 	})

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"reflect"
@@ -69,7 +70,9 @@ type Section[T, S any] struct {
 	// the deletion itself, and where it finds none the check does not warn. A check runs while
 	// somebody types, so let it count by an index. Everybody who may read the section learns
 	// the number, whatever other right the deleted things ask for. It is optional: without it
-	// the warning has no number.
+	// the warning has no number. While the settings are not confirmed, the list of the sections
+	// has the same count for each field that Effects names for [Deletes], so name these as
+	// Removes does.
 	Losses func(ctx context.Context, q sqlitestore.Queryer, now T, field string) (Loss, error)
 	// Effects say what the app does by this section that nobody can take back, and by which
 	// fields. While nobody has confirmed the settings ([Confirmed]) it does none of that, and a
@@ -97,6 +100,13 @@ type Loss struct {
 	Count    int
 }
 
+// SectionLoss is a [Loss] by one field, such as "days", or "[nas].hours" in a map.
+type SectionLoss struct {
+	OldestAt time.Time `json:"oldest_at,omitzero"`
+	Field    string    `json:"field"`
+	Count    int32     `json:"count"`
+}
+
 // Row is a [Section] or an [All].
 type Row interface {
 	build(s *Set) (part, error)
@@ -113,6 +123,7 @@ type part struct {
 
 // sectionPart is a section for the calls over all of them.
 type sectionPart struct {
+	losses   func(ctx context.Context, q sqlitestore.Queryer) ([]SectionLoss, error)
 	state    func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error)
 	view     func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
 	before   func(ctx context.Context, q sqlitestore.Queryer) (any, error)
@@ -219,6 +230,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				state.Effects = effects
 				return state, err
 			},
+			losses: s.losses,
 			view: func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error) {
 				st, err := s.Section.Get(ctx, q)
 				return reflect.ValueOf(ViewOf(st)), err
@@ -336,7 +348,7 @@ func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *
 			if lost.Count <= 0 {
 				continue
 			}
-			w.Count, w.OldestAt = int32(min(lost.Count, math.MaxInt32)), lost.OldestAt //nolint:gosec // bounded
+			w.Count, w.OldestAt = lost.count(), lost.OldestAt
 		}
 		if at := slices.IndexFunc(all, func(o httpwire.CheckedWarning) bool { return o.Field == w.Field }); at >= 0 {
 			all[at].Count, all[at].OldestAt = 0, time.Time{} // both can mean the same things
@@ -345,6 +357,50 @@ func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *
 		all = append(all, w)
 	}
 	return all, nil
+}
+
+func (l Loss) count() int32 { return int32(min(l.Count, math.MaxInt32)) } //nolint:gosec // bounded
+
+// losses is what goes by the values of now once somebody has confirmed them, nil where
+// nobody counts it.
+func (s *Section[T, S]) losses(ctx context.Context, q sqlitestore.Queryer) ([]SectionLoss, error) {
+	i := slices.IndexFunc(s.Effects, func(e SectionEffect) bool { return e.Effect == Deletes })
+	if s.Losses == nil || len(s.Effects[i].Fields) == 0 {
+		return nil, nil
+	}
+	st, err := s.Section.Get(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := readable(&st, s.Effects[i].Fields)
+	if err != nil {
+		return nil, err
+	}
+	all := []SectionLoss{}
+	for _, f := range fields {
+		lost, err := s.Losses(ctx, q, st.Value, f)
+		if err != nil {
+			return nil, err
+		}
+		if lost.Count > 0 {
+			all = append(all, SectionLoss{Field: sayable(f), Count: lost.count(), OldestAt: lost.OldestAt})
+		}
+	}
+	return all, nil
+}
+
+// readable are fields in each entry of a section, without those whose stored value this
+// version cannot read: such a one waits for another value, also after a yes.
+func readable[T any](st *settings.Stored[T], fields []string) (all []string, err error) {
+	entries, err := entriesOf(st.Value)
+	for _, entry := range slices.Sorted(maps.Keys(entries)) {
+		for _, f := range fields {
+			if !unread(st, entry, f) {
+				all = append(all, inEntry(entry, f))
+			}
+		}
+	}
+	return all, err
 }
 
 // sayable is a path as a refusal can have it. An entry of a map whose key cannot stand in one,

@@ -219,6 +219,14 @@ An app that waits says so, and goes on with the rest. One that runs jobs elsewhe
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }] }
 ```
 
+With `Losses` in the section it also says how much goes, as `deletes`, so that nobody says yes to a number of days without knowing what it means. The member is there while `deletes` waits, and it is empty where nothing goes:
+
+```json
+{ "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }], "deletes": [{ "field": "days", "count": 212, "oldest_at": "2026-03-03T08:00:00Z" }] }
+```
+
+A yes gives no day to think it over, as a save does, since whoever says it has read this. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
+
 Name them in `Effects` of the section. In a section that is a map the fields are those of each entry, such as `hours` of each machine, and without `Fields` the whole map counts. A section with `Removes` has to name `deletes`. **What is in no `Effects` is never asked about,** so name each one.
 
 **One yes is for all that waits, and it holds until something is new:**
