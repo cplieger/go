@@ -637,8 +637,8 @@ func TestABackupComesBack(t *testing.T) {
 	if s := a.state(t); s.Change == nil || s.Change.State != past.States[0].State || s.Change.Refused != "" || s.Counts["notes"] != 2 {
 		t.Errorf("after the way back: %+v, %+v", s.Change, s.Counts)
 	}
-	if !a.confirmed(t) {
-		t.Error("the state of before the restore was confirmed, and is not after the way back")
+	if a.confirmed(t) {
+		t.Error("the yes of then counts after the way back, and what was new then is old now")
 	}
 }
 

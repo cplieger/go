@@ -1589,6 +1589,14 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, plain]{Section: section("more")})
 		},
 		"so the set needs May": func(s *settingsapi.Set) { s.May = nil },
+		"ask for two rights": func(s *settingsapi.Set) {
+			s.May, s.Tables = nil, nil
+			for _, r := range s.Rows {
+				if r, is := r.(*settingsapi.Section[mail, mailSecrets]); is {
+					r.SaveRight = ""
+				}
+			}
+		},
 		"everything lacks the section \"more\"": func(s *settingsapi.Set) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("more")})
 		},
@@ -1684,6 +1692,35 @@ func TestASecretIsNowhere(t *testing.T) {
 	}
 }
 
+// The app has started without a key. A password cannot be kept, and everything else can.
+func TestASecretWithoutAKeyIsRefusedByItsOwnCode(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		all := make([]settings.Definition, 0, len(s.Rows))
+		for _, r := range s.Rows {
+			switch r := r.(type) {
+			case *settingsapi.Section[mail, mailSecrets]:
+				all = append(all, r.Section)
+			case *settingsapi.Section[site, settingsapi.NoSecrets]:
+				all = append(all, r.Section)
+			case *settingsapi.Section[scan, settingsapi.NoSecrets]:
+				all = append(all, r.Section)
+			}
+		}
+		var err error
+		if s.Settings, err = settings.New("test", sealed.New([32]byte{}), httpwire.FieldsRefused, all...); err != nil {
+			t.Fatal(err)
+		}
+	})
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	value := `"value":{"host":"one","user":"","port":26,"headers":{}}`
+	if got := a.call(t, http.MethodPut, "mail", tag, `{`+value+`,"secrets":{"password":"made-up"}}`); got.status != http.StatusServiceUnavailable || got.code != settingsapi.CodeNoKey {
+		t.Errorf("with a password: %d %s, want %s", got.status, got.body, settingsapi.CodeNoKey)
+	}
+	if v := view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{`+value+`}`)).Value; v.Host != "one" {
+		t.Errorf("without one: %+v", v)
+	}
+}
+
 // The kit serves each row and holds its answers to what the table declares.
 func TestTheCallsKeepTheirContract(t *testing.T) {
 	a := newApp(t)
@@ -1704,6 +1741,8 @@ func TestTheCallsKeepTheirContract(t *testing.T) {
 		{Row: "settings.export", Request: a.request(t, http.MethodGet, "export", "", "")},
 		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", file)},
 		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", "{}")},
+		{Row: "settings.import.check", Request: a.request(t, http.MethodPost, "import/check", "", strings.Replace(file, `"port": 26`, `"port": 25`, 1))},
+		{Row: "settings.import.check", Request: a.request(t, http.MethodPost, "import/check", "", "{}")},
 		{Row: "settings.all", Request: a.request(t, http.MethodGet, "all", "", "")},
 	})
 }
@@ -1872,7 +1911,7 @@ func TestSavingIsAskedInEveryWrite(t *testing.T) {
 	for i := range table.Endpoints {
 		ep := &table.Endpoints[i]
 		writes := strings.HasSuffix(ep.Name, ".save") || strings.HasSuffix(ep.Name, ".import") || strings.HasSuffix(ep.Name, ".confirm")
-		if ep.Checks == "" && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
+		if !strings.HasSuffix(ep.Name, ".check") && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
 			t.Errorf("%s publishes %v, want Saving's code where the call writes", ep.Name, ep.Errors)
 		}
 	}

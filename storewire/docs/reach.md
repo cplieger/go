@@ -14,15 +14,18 @@ A proxy in Docker often has no fixed address, so a person can enter the network 
 
 ## Set it up
 
+The section belongs into the file of the accounts, in the set of the sign-in ([`accesswire/signin`](https://github.com/cplieger/access/tree/dev/accesswire/signin)). When your app's own file is damaged, the owner still comes in through the proxy, signs in and brings the backup back.
+
 ```go
+var signIn *signin.Set
 reach, err := reachapi.New(&reachapi.Config{
-	File: settingsFile, // func() (*sqlitestore.DB, error), as for settingsapi.Set
+	File: accountsFile, // func() (*sqlitestore.DB, error), the file of the accounts
 	Save: httpwire.Access{
 		Class: httpwire.Session, Schemes: []string{"session"}, Scope: access.RightOwner,
 		PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn,
 	},
 	Names: func(ctx context.Context) (public, aliases []string, err error) {
-		db, err := accountsFile() // where accesswire/signin keeps the app's address
+		db, err := accountsFile()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -34,31 +37,28 @@ reach, err := reachapi.New(&reachapi.Config{
 		return public, aliases, err
 	},
 })
-all, err := settings.New("notes", sealer, httpwire.FieldsRefused, reach.Definition(), mail)
-```
-
-`Save` is an owner alone, in their own session, after a recent full sign-in. `New` refuses anything less, whatever the set asks for its other sections. The section decides whom your app believes and which certificate every browser gets, and its answers tell which files the machine has.
-
-Then the rows and the codes, beside those of your other sections:
-
-```go
-adapter, err := settingsapi.Adapter(settingsapi.Set{
-	Name: "settings", Settings: all, File: settingsFile, Read: readAccess, Save: saveAccess, May: may,
-	Rows:   []settingsapi.Row{reach.Row(), mailRow},
-	Landed: reach.Apply,
+signIn, err = signin.New(signin.Config{
+	App: "notes", Title: "Notes", ReadRight: "settings_read", Sealer: sealer,
+	Sections: []settings.Definition{reach.Definition()},
+	Rows:     []settingsapi.Row{reach.Row()},
+	Landed:   reach.Apply,
 })
 catalog, err := httpwire.NewCatalog(reachapi.Specs(), yourSpecs)
 ```
 
-`reach.OpenPorts` is `httpserver.OpenPorts` with what is saved:
+The calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.check`, the same in every app. `Landed` runs after a save of the app's address too, so the ports know the new name before the answer goes out.
+
+`Save` is an owner alone, in their own session, after a recent full sign-in. `New` refuses anything less. The section decides whom your app believes and which certificate every browser gets, and its answers tell which files the machine has.
+
+`reach.OpenPorts` is `httpserver.OpenPorts` with what is saved. Call it once the file of the accounts is open and `signIn.Open` has run, or the ports open without what is saved:
 
 ```go
 ports, err := reach.OpenPorts(ctx, &httpserver.PortsConfig{Name: "notes", DataDir: "/config", Addrs: addrs /* ... */})
 ```
 
-When a file is damaged and the settings or the names cannot be read, the ports open without them and the log says `reach.settings.unreadable`. Your app then answers by its IP address and can say what is wrong. Call `reach.Apply` when they can be read again.
+When the file is damaged and the settings or the names cannot be read, the ports open without them and the log says `reach.settings.unreadable`. Your app then answers by its IP address and can say what is wrong. Call `reach.Apply` when they can be read again.
 
-Call `reach.Apply` after every save of the app's names as well, before the answer goes out.
+A program that keeps its people without `accesswire/signin` puts the section into its own set: `reach.Definition()` into `settings.New`, `reach.Row()` into the `Rows` and `reach.Apply` into `Landed` of its [`settingsapi.Set`](settings.md). It calls `reach.Apply` after each save of its names as well.
 
 ## What a save answers
 
@@ -87,7 +87,7 @@ Two functions are for commands on the server, for an app that nobody can open:
 - `AddProxy(ctx, "172.20.0.5")` trusts one more proxy, before anybody has set the app up behind it. It answers the codes of the two warnings, so your command can print their sentences from `Specs`. The app also has to know the name that the proxy passes on, so set the app's address in the same command.
 - `Reset(ctx)` empties the section. The app then answers by its IP address on its HTTPS port, with its own certificate, so that port has to be reachable.
 
-Both take effect at once. With `ErrNotInForce` the change is saved and the ports go on with what was before, until the next start.
+Both take effect at once, also over settings that nobody can read any more. `AddProxy` begins with an empty section then, and the new proxy is all that your app trusts. With `ErrNotInForce` the change is saved and the ports go on with what was before, until the next start. Its method `Saved() bool` says the same to a program that does not import `reachapi`.
 
 ## A backup that comes back
 

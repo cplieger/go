@@ -31,8 +31,8 @@ set, err := settings.New("notes", sealer, httpwire.FieldsRefused, mail, scan)
 adapter, err := settingsapi.Adapter(settingsapi.Set{
 	Name: "settings", Settings: set,
 	File: func() (*sqlitestore.DB, error) { return files.DB("app") },
-	Read: readAccess, Save: saveAccess,
-	Who:  func(ctx context.Context) string { return account.Name(ctx) },
+	Read: readAccess, Save: saveAccess, May: may, // where they ask for two rights
+	Who: func(ctx context.Context) string { return account.Name(ctx) },
 	Rows: []settingsapi.Row{
 		&settingsapi.Section[Mail, MailSecrets]{Section: mail, Title: "Mail", Codes: []errcode.Code{"mail_no_password"}},
 		&settingsapi.Section[Scan, settingsapi.NoSecrets]{Section: scan, Title: "Scan"},
@@ -60,6 +60,7 @@ Every field but a `*httpwire.Null` is sent with each save, so leave `omitempty` 
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
+| `settings.import.check` | `POST /settings/import/check` | What such a file would change, and saves nothing |
 | `settings.all` | `GET /settings/all` | Every section with its values. Only with a `settingsapi.All` among the rows |
 
 A section looks like this, and a save sends the same `value`:
@@ -80,7 +81,7 @@ A section looks like this, and a save sends the same `value`:
 }
 ```
 
-- **A secret** is `not_set`, `usable` or `again`, which means that a person has to type it again. One that is left out of a save, or empty, stays. `"clear": ["password"]` removes it.
+- **A secret** is `not_set`, `usable` or `again`, which means that a person has to type it again. One that is left out of a save, or empty, stays. `"clear": ["password"]` removes it. While your app runs without a key it can use, a save with a secret answers `secret_without_key` and saves nothing. One without is judged and saved as always.
 - **The tag** goes into `If-Match`. A save under an old one answers `stale_version` and changes nothing. There is a tag before the first save too, so two people who both save for the first time do not write over each other.
 - **A repeat** after a broken connection is known. It saves nothing and answers the section as it is now.
 - **`offered`** is what a backup or a file says of a section that belongs to this installation, such as its address. It has no effect until a person saves it.
@@ -242,9 +243,9 @@ Name them in `Effects` of the section. In a section that is a map the fields are
 
 `Begin` finds this out by itself, from `Effects` and from the values that the app goes by. A `Default` therefore gives the same each time: a number of days, and never the day that it means now.
 
-When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, and write the row again once the save of the settings has gone through.
+When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, and write the row again once the save of the settings has gone through. Delete the row in the `WentBack` of that file's part too: the way back can return that file alone as well.
 
-The way back to the state before a restore brings the yes of then along, which is right for the data of then. When the `WentBack` of your part carries data of today into it, call `settingsapi.AskAgain` there.
+The way back to an earlier state, such as by `store back`, is asked about too. What was new in that state is weeks older now, so a yes of then would let it go at once.
 
 To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 
@@ -274,6 +275,19 @@ The file has every section that somebody has saved, less those of the installati
 A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
 
 An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks stays as it is here, or has its default in a section that nobody has saved. What was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
+
+**Ask `settings.import.check` first,** with the same file, and show the person what it says before they press the button:
+
+| Field | What it says |
+| --- | --- |
+| `changed`, `after` | The fields that would be new, by section, and the values that each such section would have. A map or a list is taken whole, so an entry that the file lacks is named here as well. The values of now are those of `settings.mail.get` |
+| `tables` | How many rows of each table would go and come by the file. One that would have another value counts in both. What a `Saved` writes there is not counted |
+| `warnings` | `save_deletes` at each field by which the app deletes something once somebody has confirmed the settings, with the number where the section has `Losses`. And what the rules warn of, at the name of their section |
+| `fields` | What the import would refuse, by its path in the file, as `mail.port`: first what the types and each section's own `Check` refuse, and once that is right what a `Rule` does |
+| `tag` | The file, and what it was compared with. Send it with the import, as `POST /settings/import?tag=...`. For another file, and when anything has been saved since, the import answers `stale_version`: check once more, and show what it says now |
+| `secrets_missing`, `kept`, `absent`, `unknown` | As in the answer of the import |
+
+A file that is refused as a whole, such as one of another app, is refused here in the same way. The check asks for the right to read each section beside the right to save it. At a field with `save_deletes` the import also asks for the right, the person or the recent sign-in that the deletion takes, and the check does not say whether you have them. It brings the file in and takes everything back, so `Take` of a table writes through its `tx` alone. `Saved`, `Saving` and `Landed` do not run.
 
 ## The time zone of your app
 

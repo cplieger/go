@@ -2,6 +2,22 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A check says what a file of settings would change
+
+`settings.import.check` takes the file that `settings.import` takes and says what it would change ([What a file would change](settings.md#a-file-of-settings)). It says what is stored, so it asks whether whoever may save the settings may read them.
+
+1. Name `settings.import.check` in the `Mount` of your adapter, or in its `Skip`. With `accesswire/signin` name `signin.import.check` in one of them as well: `Skip` is right there, since a file changes nothing of the sign-in.
+2. Where `Read` and `Save` of your set ask for two rights, give the set `May`. `Adapter` refuses one without it.
+3. See that `Take` of each table writes through its `tx` alone. A check runs it too and takes everything back.
+
+## The way back to an earlier state is asked about
+
+`settingsapi.Part` takes the yes of then back when somebody goes back to an earlier state, such as by `store back`. What was new in that state is old by now, so the next run would have deleted it.
+
+1. If a part of yours calls `settingsapi.AskAgain` in its `WentBack`, take the call out.
+2. If `settings.reach` stands in your app's own set, move it into the set of the sign-in ([The way into an app](reach.md#set-it-up)). Its calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.check` then. What was saved in the old place stays behind.
+3. If your data lies in another file than the settings, delete the row by which you know a restore of that file alone in the `WentBack` of its part, so that the way back asks as well ([Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at)).
+
 ## A section is sent back as it is answered
 
 `settingsapi.Adapter` refuses a section with a field that is a pointer, at the start of your app, unless the section has `OwnCalls`. Such a field is answered as `null` while it is nil, and a save that sends this `null` back was refused.

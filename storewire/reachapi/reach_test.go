@@ -347,6 +347,21 @@ func (h *home) write(at, value string) {
 	}
 }
 
+// stored is the section as it stands in the file.
+func (h *home) stored() (body string) {
+	h.t.Helper()
+	db, err := h.set.DB("app")
+	if err == nil {
+		err = db.Read(h.t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
+		})
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return body
+}
+
 func (h *home) monitoring(host string) int {
 	h.t.Helper()
 	req, err := http.NewRequestWithContext(h.t.Context(), http.MethodGet, "http://"+h.ports.Addrs().Ops+"/healthz", http.NoBody)
@@ -655,6 +670,11 @@ func TestSection_aChangeThatThePortsCannotTakeOver(t *testing.T) {
 	h.unnamed = errors.New("the accounts are not open")
 	if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); !errors.Is(err, reachapi.ErrNotInForce) || !errors.Is(err, h.unnamed) {
 		t.Errorf("AddProxy = %v, want ErrNotInForce with the cause", err)
+	} else if s, is := errors.AsType[interface {
+		error
+		Saved() bool
+	}](err); !is || !s.Saved() {
+		t.Error("a command cannot tell that it is saved")
 	}
 	if got := trusted(h); len(got) != 0 {
 		t.Errorf("trusted: %v", got)
@@ -746,6 +766,41 @@ func TestSection_beforeThePortsAreOpen(t *testing.T) {
 	}
 }
 
+// A hand in the file has left nothing that anybody can read. That is the day somebody needs the
+// way back from the server.
+func TestSection_theWayBackOverSettingsThatNobodyCanRead(t *testing.T) {
+	for _, body := range []string{"[]", "null", "{"} {
+		h := newHome(t)
+		if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
+			t.Fatal(err)
+		}
+		spoil := func() {
+			t.Helper()
+			db, err := h.set.DB("app")
+			if err == nil {
+				err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+					_, err := tx.ExecContext(ctx, "update settings_sections set body = ? where name = 'reach'", body)
+					return err
+				})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		spoil()
+		if _, err := h.section.AddProxy(t.Context(), "172.20.0.6"); err != nil || !slices.Equal(trusted(h), []string{"172.20.0.6/32"}) {
+			t.Errorf("AddProxy over %s = %v, trusted %v", body, err, trusted(h))
+		}
+		spoil()
+		if err := h.section.Reset(t.Context()); err != nil || len(trusted(h)) != 0 {
+			t.Errorf("Reset over %s = %v, trusted %v", body, err, trusted(h))
+		}
+		if now := h.stored(); !strings.HasPrefix(now, `{"`) {
+			t.Errorf("after Reset over %s the file has %s", body, now)
+		}
+	}
+}
+
 // A later version of the app, or a hand in the file, has left what nobody can read. The app
 // opens all the same, and the command on the server sets it right.
 func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
@@ -760,15 +815,7 @@ func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
 	if err := h.section.Reset(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	var body string
-	db, err := h.set.DB("app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
-	})
-	if err != nil || strings.Contains(body, "many") {
-		t.Errorf("after the command the file has %s, %v", body, err)
+	if body := h.stored(); strings.Contains(body, "many") {
+		t.Errorf("after the command the file has %s", body)
 	}
 }
