@@ -21,7 +21,7 @@ A row's name MUST be its area, any further dotted segments, then its verb, each 
 | `create` | a JSON `POST` row whose one success is 201 with `Location` |
 | `save` | a `PUT` row under `If-Match` (4.2) |
 | `delete` | a `DELETE` row with no request body; a delete that needs a proof or options is a `POST` custom method ending in its verb |
-| `start` | a `POST` row that answers 202, with `409 job_running` in its error union |
+| `start` | a `POST` row that answers 202 ([Jobs](jobs.md)) |
 | `cancel` | a `POST` row |
 | `stream` | a `GET` row of kind `Stream` |
 
@@ -114,7 +114,7 @@ A record keyed by the row and key alone would hand one caller's result to anothe
 
 Each owner package MUST declare its sentinel errors and their codes as one `httpwire.Owner`. `internal/wirespec` imports the owners and assembles the rows. An owner package MUST NOT import `internal/wirespec` or `internal/wire`. It imports httpwire for its `Owner` declaration and its code types.
 
-A code MUST be `<area>_<condition>` in lowercase snake case, where the area is the owning package or domain noun and the condition is a state, such as `job_running`. No code carries the app's name as a prefix. A library's codes carry its area, such as `auth_` and `job_`. httpwire's own transport codes, such as `wire_mismatch` and `idempotency_key_invalid`, carry no `httpwire_` area.
+A code MUST be `<area>_<condition>` in lowercase snake case, where the area is the owning package or domain noun and the condition is a state, such as `job_unknown`. No code carries the app's name as a prefix. A library's codes carry its area, such as `auth_` and `job_`. httpwire's own transport codes, such as `wire_mismatch` and `idempotency_key_invalid`, carry no `httpwire_` area.
 
 A code then lives beside the error that causes it, and the domain stays free of routes and handlers. A code named for its owner and state reads the same in every app that answers it.
 

@@ -467,36 +467,28 @@ func (c *tableChecker) row(ep *Endpoint) {
 }
 
 // reservedVerbs ties each reserved verb to its row shape (app-api-layer.md
-// 1.1); fits reads the row after its union is derived.
+// 1.1).
 var reservedVerbs = map[string]struct {
-	fits  func(*Endpoint, *Catalog) bool
+	fits  func(*Endpoint) bool
 	shape string
 }{
-	"list": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodGet && ep.List }, "a GET row with List set"},
-	"get": {func(ep *Endpoint, _ *Catalog) bool {
+	"list": {func(ep *Endpoint) bool { return ep.Method == http.MethodGet && ep.List }, "a GET row with List set"},
+	"get": {func(ep *Endpoint) bool {
 		return ep.Method == http.MethodGet && !ep.List && (ep.Kind == JSON || ep.Kind == Raw) && !answersArray(bodyOf(ep))
 	}, "a JSON or Raw GET row that answers one resource, neither a List nor a JSON array"},
-	verbCreate: {func(ep *Endpoint, _ *Catalog) bool {
+	verbCreate: {func(ep *Endpoint) bool {
 		return ep.Method == http.MethodPost && ep.Kind == JSON && ep.Status == http.StatusCreated && len(ep.Successes) == 0
 	}, "a JSON POST row whose one success is 201 with a Location"},
-	"save": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
-	"delete": {func(ep *Endpoint, _ *Catalog) bool {
+	"save": {func(ep *Endpoint) bool { return ep.Method == http.MethodPut && ep.IfMatch }, "a PUT row under If-Match"},
+	"delete": {func(ep *Endpoint) bool {
 		return ep.Method == http.MethodDelete && ep.Request == nil && len(ep.RequestTypes) == 0
 	}, "a DELETE row with no Request or RequestTypes"},
-	"start": {func(ep *Endpoint, cat *Catalog) bool {
-		if cat == nil {
-			return true
-		}
-		spec, ok := cat.Lookup(codeJobRunning)
-		return ep.Method == http.MethodPost && ep.Status == http.StatusAccepted &&
-			slices.Contains(ep.Errors, codeJobRunning) && ok && spec.Status == http.StatusConflict
-	}, "a POST row answering 202, with 409 job_running in its union"},
-	"cancel": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodPost }, "a POST row"},
-	"stream": {func(ep *Endpoint, _ *Catalog) bool { return ep.Method == http.MethodGet && ep.Kind == Stream }, "a GET row of kind Stream"},
+	"start": {func(ep *Endpoint) bool {
+		return ep.Method == http.MethodPost && ep.Status == http.StatusAccepted
+	}, "a POST row answering 202"},
+	"cancel": {func(ep *Endpoint) bool { return ep.Method == http.MethodPost }, "a POST row"},
+	"stream": {func(ep *Endpoint) bool { return ep.Method == http.MethodGet && ep.Kind == Stream }, "a GET row of kind Stream"},
 }
-
-// codeJobRunning is the app's code a start row answers while its job runs.
-const codeJobRunning errcode.Code = "job_running"
 
 const verbCreate = "create"
 
@@ -537,7 +529,7 @@ func (c *tableChecker) verb(ep *Endpoint, at string, scanned bool) {
 	r, reserved := reservedVerbs[verb]
 	segment := strings.ReplaceAll(verb, "_", "-")
 	switch {
-	case reserved && c.t.AdmittedBy(ep) == "" && !r.fits(ep, c.t.Catalog):
+	case reserved && c.t.AdmittedBy(ep) == "" && !r.fits(ep):
 		c.fail("%s: verb %q is reserved for %s", at, verb, r.shape)
 	case reserved:
 	case ep.Method == http.MethodPut || ep.Method == http.MethodDelete:

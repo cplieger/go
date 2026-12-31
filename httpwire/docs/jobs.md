@@ -8,6 +8,24 @@ A job is work that goes on after its request was answered, such as a scan. Your 
 
 Give the job `httpwire.Detached(ctx)`, where `ctx` is that of the call that starts it. It does not end with the request, and still knows who began it.
 
+## The words for its state
+
+Every app uses these nine words, for its backups too, so that one page and one script read them all.
+
+| Word | What it says |
+| --- | --- |
+| `queued` | It waits for its turn |
+| `running` | It is at work |
+| `ending` | Somebody has asked it to stop, or it is saving its result |
+| `succeeded` | It has done all of it |
+| `partial` | It has done some of it, and some has failed. The job says how much of each |
+| `failed` | It has done nothing that lasts |
+| `cancelled` | A person or a program has stopped it |
+| `interrupted` | The end of your app has cut it off |
+| `unknown` | It did something outside your app, and nobody can tell whether that happened |
+
+The last six are ends, and a job that has one never changes again.
+
 ## The calls
 
 | Call | Address | What it answers |
@@ -23,11 +41,11 @@ Give the job `httpwire.Detached(ctx)`, where `ctx` is that of the call that star
 ## Starting one
 
 - **A start answers 202 with a receipt:** the job's id, kind, scope and state, and nothing that changes later. The client then reads `jobs.get`.
-- **A second start while the first one runs** has one of two outcomes. Say in the row's description which one your start has.
-  - **It is queued,** where the waiting starts share one run. Each start gets a job of its own, the next run carries all of them, and everybody sees their own job end.
-  - **It is refused,** where each run costs something. `job_running` answers while a job is queued or running that covers this kind and scope, with no job in the answer. A full check covers a quick one, for example, so name the kinds that cover it. The client finds the job in `jobs.list`.
+- **Whoever asks for work that waits or runs already gets the number of that job,** with `already: true` in the receipt. It is no error: the page says "it was there already" and shows the job. A full check covers a quick one, for example, so name the kinds that cover another.
+- **If something has changed since that job began,** such as a new file in its folder, one more run follows it. All who ask meanwhile get the number of that one, so there are never two that wait for the same.
 - **Too soon after the last one** answers `job_recent`, with the time from which on it is worth it. It keeps a second press, or a second person, from repeating work that ended a moment ago.
-- **No room** answers `job_capacity`, with a time to wait. Nothing waits then and nothing is recorded, so the code is `NoEffect`.
+- **A full line** answers `queue_full` with 429 and a time to wait. Nothing is recorded then, so the code is `NoEffect`.
+- **What a person asks for is next.** It goes before what the clock has started, and the job shows its place in the line.
 - **Mark the start `Keyed`** when a second run has an effect that somebody acts on, such as a restart. Save the job's record and the kept answer in one transaction. A scan that only reads again needs no key.
 
 A client sends a start with a key again by itself after a lost answer, and gets the same receipt ([Sending a write again](concepts/resend.md)). It never sends one without a key again. It reads `jobs.list` first, and says that it is not certain what became of the start when it finds no job that fits. It never starts anew because a wait is over: a new run is a person's decision.
@@ -40,15 +58,18 @@ A client sends a start with a key again by itself after a lost answer, and gets 
 
 ## Stopping one
 
-A cancel is a request. The job stops at the next place where it can, so the answer shows it as still running.
+A cancel is a request. The job stops at the next place where it can, so the answer shows it as `ending`.
 
-- Show "cancelled" only when the job has ended as `cancelled`.
+- Show "cancelled" only when the job has ended as `cancelled`. Until then it is `ending`.
 - A job that is just saving its result answers `job_committing`, with a short wait. It ends with its result.
-- One that has ended answers `job_not_cancellable`.
+- One that is stopping already, or has ended as `cancelled`, answers as it is. The same wish twice is no error.
+- One that has ended in another way answers `job_not_cancellable`.
 
 ## After a restart
 
-Work that the end of your app cut off is shown as `interrupted`, with the time. It is never "running" for good. If it had an effect outside your app, such as a file that was moved, look at what is there before you start it again ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
+Work that the end of your app cut off is shown as `interrupted`, with the time. It is never "running" for good, and it stays in the list. Only what the clock starts comes again by itself. A person starts their own work again when they still want it.
+
+Start only what is due, 30 seconds after your app is up. The time at which a large job has ended is stored, also when it failed, so a restart does not begin it anew. If a job had an effect outside your app, such as a file that was moved, look at what is there before you start it again ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
 
 ## Watching one
 
@@ -59,9 +80,8 @@ Name one [live list](live-lists.md) in the `Changes` of `jobs.list` and `jobs.ge
 | Code | Status | When |
 | --- | --- | --- |
 | `job_unknown` | 404 | No job has this id, or not for this caller |
-| `job_running` | 409 | One that covers this kind and scope is queued or running |
 | `job_recent` | 429, with the time left | One ended a moment ago |
-| `job_capacity` | 503, with a wait | Nothing can wait any more |
+| `queue_full` | 429, with a wait | The line is full |
 | `job_not_owned` | 403 | The caller did not start it and may not manage all |
 | `job_committing` | 409, with a wait | It is saving its result |
 | `job_not_cancellable` | 409 | There is nothing left to stop |

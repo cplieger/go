@@ -2,6 +2,15 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## Whoever asks for the same work again gets the number of the job
+
+[Jobs over the API](jobs.md) has one list of words for the state of a job and one answer to a second start, the same in every app. `Derive` takes a `start` row without the code `job_running`, and everything else is up to your app. Do it with the next change of these calls.
+
+1. Use the nine words, also for your backups: `queued`, `running`, `ending`, `succeeded`, `partial`, `failed`, `cancelled`, `interrupted` and `unknown`.
+2. Answer a start for work that waits or runs with that job's receipt and `already: true`, in place of `job_running`. If something has changed since the job began, let one more run follow.
+3. Answer a full line with `queue_full` and 429, in place of `job_capacity` and 503.
+4. Answer a cancel of a job that is stopping or cancelled with the job as it is.
+
 ## A key outlives an update that changes how it is kept
 
 Nothing to do. When a later version keeps the answers of `Keyed` rows in another form, a resend of a write from before that update answers `outcome_unknown` and runs nothing a second time. An `IdempotencyStore` of your own finds each record by `IdempotencyKey.Sum`, as before.

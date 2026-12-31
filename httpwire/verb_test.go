@@ -31,7 +31,7 @@ func TestReservedVerbShapes(t *testing.T) {
 	}
 	created := with(post, func(e *httpwire.Endpoint) { e.Status = http.StatusCreated })
 	started := with(post, func(e *httpwire.Endpoint) {
-		e.Status, e.Response, e.Codes = http.StatusAccepted, nil, []errcode.Code{"job_running"}
+		e.Status, e.Response = http.StatusAccepted, nil
 	})
 	saved := httpwire.Endpoint{Method: http.MethodPut, Request: reflect.TypeFor[otherBody](), IfMatch: true}
 	stream := httpwire.Endpoint{Method: http.MethodGet, Kind: httpwire.Stream, Events: []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[changed]()}}}
@@ -93,9 +93,10 @@ func TestReservedVerbShapes(t *testing.T) {
 		"delete on a POST":                                 {"delete", httpwire.Endpoint{Method: http.MethodPost}, `verb "delete" is reserved for a DELETE row with no Request or RequestTypes`},
 		"delete with a Request":                            {"delete", httpwire.Endpoint{Method: http.MethodDelete, Request: reflect.TypeFor[otherBody]()}, `verb "delete" is reserved for a DELETE row with no Request or RequestTypes`},
 		"delete with RequestTypes":                         {"delete", httpwire.Endpoint{Method: http.MethodDelete, RequestTypes: []string{"application/octet-stream"}}, `verb "delete" is reserved for a DELETE row with no Request or RequestTypes`},
-		"start answering 202 with job_running":             {"start", started, ""},
-		"start answering 200":                              {"start", with(started, func(e *httpwire.Endpoint) { e.Status, e.Response = 0, reflect.TypeFor[job]() }), `verb "start" is reserved for a POST row answering 202, with 409 job_running in its union`},
-		"start with no job_running":                        {"start", with(started, func(e *httpwire.Endpoint) { e.Codes = nil }), `verb "start" is reserved`},
+		"start answering 202":                              {"start", started, ""},
+		"start with a code of its own":                     {"start", with(started, func(e *httpwire.Endpoint) { e.Codes = []errcode.Code{"job_running"} }), ""},
+		"start answering 200":                              {"start", with(started, func(e *httpwire.Endpoint) { e.Status, e.Response = 0, reflect.TypeFor[job]() }), `verb "start" is reserved for a POST row answering 202`},
+		"start on a PUT":                                   {"start", with(started, func(e *httpwire.Endpoint) { e.Method = http.MethodPut }), `verb "start" is reserved`},
 		"cancel on a POST":                                 {"cancel", httpwire.Endpoint{Method: http.MethodPost}, ""},
 		"cancel on a DELETE":                               {"cancel", httpwire.Endpoint{Method: http.MethodDelete}, `verb "cancel" is reserved for a POST row`},
 		"stream on a Stream row":                           {"stream", stream, ""},
@@ -124,7 +125,7 @@ func TestReservedVerbShapes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ep := c.ep
 			ep.Name, ep.Path, ep.Summary, ep.Description, ep.Access = "items."+c.verb, cmp.Or(paths[name], "/items"), "Go", "Does it.", public
-			tb := &httpwire.Table{Catalog: runningCatalog(t, http.StatusConflict), Endpoints: []httpwire.Endpoint{ep}}
+			tb := &httpwire.Table{Catalog: newCatalog(t, fixtureSpecs()), Endpoints: []httpwire.Endpoint{ep}}
 			_, err := httpwire.Derive(described(tb), guardCodes)
 			switch {
 			case c.want == "" && err != nil:
@@ -921,27 +922,6 @@ func TestBindWritesAnEmbeddedStatusAsABody(t *testing.T) {
 			t.Errorf("%s answered %d, Location %q, ETag %q, %s; want the plain 200 answer %s", verb, rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"), rec.Body, body)
 		}
 	}
-}
-
-// TestAStartRowsJobRunningIs409 holds a start row's job_running to 409
-// (app-api-layer.md 1.1).
-func TestAStartRowsJobRunningIs409(t *testing.T) {
-	tb := &httpwire.Table{Catalog: runningCatalog(t, http.StatusUnprocessableEntity), Endpoints: []httpwire.Endpoint{{
-		Name: "items.start", Method: http.MethodPost, Path: "/items", Summary: "Go", Description: "Does it.", Access: public,
-		Request: reflect.TypeFor[startRequest](), Status: http.StatusAccepted, Codes: []errcode.Code{"job_running"},
-	}}}
-	_, err := httpwire.Derive(tb, guardCodes)
-	if want := `row "items.start": verb "start" is reserved for a POST row answering 202, with 409 job_running in its union`; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("Derive = %v, want %q", err, want)
-	}
-}
-
-// runningCatalog holds the fixture's codes with job_running at status.
-func runningCatalog(t *testing.T, status int) *httpwire.Catalog {
-	t.Helper()
-	specs := fixtureSpecs()
-	specs["job_running"] = httpwire.Spec{Status: status, Remediation: "Wait for the job to end."}
-	return newCatalog(t, specs)
 }
 
 // TestACreateRowAnswersLocation holds a create row to its 201 with a
