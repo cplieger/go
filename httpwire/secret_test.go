@@ -59,8 +59,8 @@ func TestASecretIsReadAndNeverShown(t *testing.T) {
 	}
 }
 
-// apiKey is a secret of the app's own.
-type apiKey struct{ httpwire.Secret }
+// AppKey is a secret of the app's own.
+type AppKey struct{ httpwire.Secret }
 
 // ownLogin reads its JSON itself.
 type ownLogin struct {
@@ -89,7 +89,7 @@ func TestTheGuardKnowsWhichRowsTakeASecret(t *testing.T) {
 			Token httpwire.Secret `header:"X-Token" json:"-"`
 		}
 		embedded struct {
-			apiKey `header:"X-Token"`
+			AppKey `header:"X-Token"`
 		}
 		deep struct {
 			All map[string][]*mailbox `json:"all"`
