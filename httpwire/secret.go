@@ -3,7 +3,6 @@ package httpwire
 import (
 	"fmt"
 	"reflect"
-	"slices"
 
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpwire/jsonshape"
@@ -64,14 +63,33 @@ func addressSecretProblems(fields []textField) (out []string) {
 
 // takesSecret reports whether a request for ep can hold a Secret.
 func takesSecret(ep *Endpoint) bool {
-	if ep.Request != nil && holdsSecret(ep.Request) {
+	return ep.Request != nil && reachesSecret(ep.Request, map[reflect.Type]bool{}) || ep.Headers != nil && reachesSecret(ep.Headers, map[reflect.Type]bool{})
+}
+
+// reachesSecret reports whether a Secret stands anywhere in t, by its Go types alone. So it
+// also finds one that no name in JSON leads to, or in a type that reads its JSON itself:
+// a guard that refuses too much is seen at once, and one that refuses too little never.
+func reachesSecret(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if IsSecret(t) || t == reflect.TypeFor[masked.Secret]() {
 		return true
 	}
-	if ep.Headers == nil {
+	if seen[t] {
 		return false
 	}
-	fields, _ := textFields(ep.Headers)
-	return slices.ContainsFunc(fields, func(f textField) bool { return IsSecret(f.typ) })
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return reachesSecret(t.Elem(), seen)
+	case reflect.Map:
+		return reachesSecret(t.Key(), seen) || reachesSecret(t.Elem(), seen)
+	case reflect.Struct:
+		for f := range t.Fields() {
+			if reachesSecret(f.Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // holdsSecret reports whether a value of t can hold a Secret that a request
