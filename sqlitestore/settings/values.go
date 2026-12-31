@@ -146,9 +146,7 @@ func read(b []byte, v any) error {
 // entries goes through a list or a map of which some entry does not fit. One that
 // cannot even be empty goes. It is nil for whatever is neither.
 func entries(t reflect.Type, stored json.RawMessage, at string, bad *errcode.FieldErrors) json.RawMessage {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	var m map[string]json.RawMessage
 	var l []json.RawMessage
 	switch {
@@ -205,7 +203,24 @@ func canBeNull(t reflect.Type) bool {
 	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
 		return true
 	}
-	return false
+	return t.Implements(reflect.TypeFor[orNull]())
+}
+
+// orNull is a type whose null is a value and no missing one, such as httpwire.Null.
+type orNull interface{ NullOf() reflect.Type }
+
+// held is what a pointer or such a type is of.
+func held(t reflect.Type) reflect.Type {
+	for {
+		switch n, is := reflect.TypeAssert[orNull](reflect.Zero(t)); {
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		case is:
+			t = n.NullOf()
+		default:
+			return t
+		}
+	}
 }
 
 var (
@@ -228,9 +243,7 @@ func fieldTypes(t reflect.Type) map[string]reflect.Type {
 }
 
 func structFields(t reflect.Type) map[string]reflect.StructField {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	if t.Kind() != reflect.Struct || t.Implements(jsonText) || t.Implements(text) || reflect.PointerTo(t).Implements(jsonText) || reflect.PointerTo(t).Implements(text) {
 		return nil
 	}
@@ -306,10 +319,15 @@ func find(t reflect.Type, at string, deep int, is func(f reflect.StructField, na
 
 // bare is what a pointer, a list or a map is of.
 func bare(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map || t.Kind() == reflect.Array {
-		t = t.Elem()
+	for {
+		t = held(t)
+		switch t.Kind() {
+		case reflect.Slice, reflect.Map, reflect.Array:
+			t = t.Elem()
+		default:
+			return t
+		}
 	}
-	return t
 }
 
 // openText returns the paths of all values named like a secret. The names of fields were
@@ -402,7 +420,7 @@ func anyOf(b []byte) (v any, err error) {
 func differ(t reflect.Type, a, b any, at string, all *[]string) {
 	x, isX := a.(map[string]any)
 	y, isY := b.(map[string]any)
-	if isMapOf(t) && (isX || a == nil) && (isY || b == nil) { // no map is one without entries
+	if isMapOf(t) && !t.Implements(reflect.TypeFor[orNull]()) && (isX || a == nil) && (isY || b == nil) { // no map is one without entries
 		isX, isY = true, true
 	}
 	if !isX || !isY {
@@ -450,9 +468,7 @@ func below(t reflect.Type, at, name string) string {
 }
 
 func isMapOf(t reflect.Type) bool {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	return t.Kind() == reflect.Map
 }
 
@@ -487,9 +503,7 @@ func sayable(t reflect.Type, path string) string {
 
 // has says whether a value of type t can have something at path.
 func has(t reflect.Type, path string) bool {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	switch {
 	case path == "", t.Kind() == reflect.Interface, isForm(t): // the last two are known while the app runs
 		return true
@@ -517,9 +531,7 @@ func touches(changed, path string) bool {
 
 // inside is the type of what a map or a list has, or one without fields.
 func inside(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	switch t.Kind() {
 	case reflect.Map, reflect.Slice, reflect.Array:
 		return t.Elem()
