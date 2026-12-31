@@ -5,15 +5,15 @@ go 1.27.5
 require (
 	github.com/cplieger/go/core v1.0.0-dev.21
 	github.com/cplieger/go/health/v2 v2.1.0-dev.21
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
-	github.com/cplieger/go/httpwire v1.0.0-dev.138
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.98
+	github.com/cplieger/go/httpwire v1.0.0-dev.139
 	github.com/cplieger/go/sqlitestore v1.0.0-dev.42
 )
 
 require (
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.8 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.4 // indirect
-	github.com/cplieger/go/sse/v3 v3.0.0-dev.52 // indirect
+	github.com/cplieger/go/sse/v3 v3.0.0-dev.55 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 // indirect
 	github.com/cplieger/go/textfold v1.0.0-dev.2 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
