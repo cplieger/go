@@ -347,6 +347,21 @@ func (h *home) write(at, value string) {
 	}
 }
 
+// stored is the section as it stands in the file.
+func (h *home) stored() (body string) {
+	h.t.Helper()
+	db, err := h.set.DB("app")
+	if err == nil {
+		err = db.Read(h.t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
+		})
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return body
+}
+
 func (h *home) monitoring(host string) int {
 	h.t.Helper()
 	req, err := http.NewRequestWithContext(h.t.Context(), http.MethodGet, "http://"+h.ports.Addrs().Ops+"/healthz", http.NoBody)
@@ -780,6 +795,9 @@ func TestSection_theWayBackOverSettingsThatNobodyCanRead(t *testing.T) {
 		if err := h.section.Reset(t.Context()); err != nil || len(trusted(h)) != 0 {
 			t.Errorf("Reset over %s = %v, trusted %v", body, err, trusted(h))
 		}
+		if now := h.stored(); !strings.HasPrefix(now, `{"`) {
+			t.Errorf("after Reset over %s the file has %s", body, now)
+		}
 	}
 }
 
@@ -797,15 +815,7 @@ func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
 	if err := h.section.Reset(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	var body string
-	db, err := h.set.DB("app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
-	})
-	if err != nil || strings.Contains(body, "many") {
-		t.Errorf("after the command the file has %s, %v", body, err)
+	if body := h.stored(); strings.Contains(body, "many") {
+		t.Errorf("after the command the file has %s", body)
 	}
 }
