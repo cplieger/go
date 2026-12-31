@@ -81,7 +81,7 @@ A section looks like this, and a save sends the same `value`:
 }
 ```
 
-- **A secret** is `not_set`, `usable` or `again`, which means that a person has to type it again. One that is left out of a save, or empty, stays. `"clear": ["password"]` removes it.
+- **A secret** is `not_set`, `usable` or `again`, which means that a person has to type it again. One that is left out of a save, or empty, stays. `"clear": ["password"]` removes it. While your app runs without a key it can use, a save with a secret answers `secret_without_key` and saves nothing. One without is judged and saved as always.
 - **The tag** goes into `If-Match`. A save under an old one answers `stale_version` and changes nothing. There is a tag before the first save too, so two people who both save for the first time do not write over each other.
 - **A repeat** after a broken connection is known. It saves nothing and answers the section as it is now.
 - **`offered`** is what a backup or a file says of a section that belongs to this installation, such as its address. It has no effect until a person saves it.
