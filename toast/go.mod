@@ -4,20 +4,20 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/apptest v1.0.0-dev.31
-	github.com/cplieger/go/callgate v1.0.0-dev.80
-	github.com/cplieger/go/core v1.0.0-dev.4
-	github.com/cplieger/go/health/v2 v2.1.0-dev.19
-	github.com/cplieger/go/measure/v3 v3.0.0-dev.7
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.35
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.14
+	github.com/cplieger/go/callgate v1.0.0-dev.81
+	github.com/cplieger/go/core v1.0.0-dev.12
+	github.com/cplieger/go/health/v2 v2.1.0-dev.21
+	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.37
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.32
 	github.com/cplieger/go/webpush v1.0.0-dev.26
 	golang.org/x/text v0.45.0
 )
 
 require (
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.45 // indirect
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.53 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.4 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.27 // indirect
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

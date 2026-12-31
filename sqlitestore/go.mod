@@ -3,7 +3,7 @@ module github.com/cplieger/go/sqlitestore
 go 1.27.5
 
 require (
-	github.com/cplieger/go/core v1.0.0-dev.4
+	github.com/cplieger/go/core v1.0.0-dev.12
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
