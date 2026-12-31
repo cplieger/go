@@ -201,7 +201,7 @@ func (c *Calls) Apply(ctx context.Context) error {
 		if st, err = c.c.Section.Get(ctx, tx); err != nil {
 			return err
 		}
-		confirmed, err = settingsapi.Confirmed(ctx, tx)
+		confirmed, err = settingsapi.Confirmed(ctx, tx, settingsapi.Deletes)
 		return err
 	})
 	if err != nil {

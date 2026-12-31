@@ -30,9 +30,10 @@ type Sections struct {
 	// sections that the caller may not read, too.
 	Missing [][]string `json:"missing"`
 	// Confirmed is false while the app has data that is older than its settings and nobody
-	// has said that these are right. Until then it deletes, trusts and shares nothing by them.
-	// The set of the sign-in leaves it out.
-	Confirmed *bool `json:"confirmed,omitempty"`
+	// has said that these are right. Waits are the effects it leaves alone until then. The set
+	// of the sign-in leaves both out.
+	Confirmed *bool    `json:"confirmed,omitempty"`
+	Waits     []Effect `json:"waits,omitempty"`
 }
 
 // SectionState is a section without its values.
@@ -179,12 +180,12 @@ func (s *Set) whole() part {
 // confirmable leaves out the set of the sign-in: the app's own settings are confirmed.
 func (s *Set) confirmable() bool { return s.Name == ownSet }
 
-func (s *Set) confirmed(ctx context.Context, q sqlitestore.Queryer) (*bool, error) {
-	if !s.confirmable() {
-		return nil, nil //nolint:nilnil // the answer leaves it out
+func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (err error) {
+	if s.confirmable() {
+		out.Waits, err = waiting(ctx, q)
+		out.Confirmed = new(len(out.Waits) == 0)
 	}
-	is, err := Confirmed(ctx, q)
-	return &is, err
+	return err
 }
 
 func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
@@ -206,7 +207,7 @@ func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 			}
 		}
 		if out.Missing, err = s.missing(ctx, tx, set); err == nil {
-			out.Confirmed, err = s.confirmed(ctx, tx)
+			err = s.waits(ctx, tx, &out)
 		}
 		return err
 	})

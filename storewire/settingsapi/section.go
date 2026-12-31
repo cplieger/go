@@ -84,7 +84,7 @@ type Section[T, S any] struct {
 // Row is a [Section] or an [All].
 type Row interface {
 	build(s *Set) (part, error)
-	basis() ([]string, error)
+	rests(ctx context.Context, q sqlitestore.Queryer, all map[Effect]*basis) error
 }
 
 // part is what a Row gives a set.

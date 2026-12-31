@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -33,17 +34,31 @@ func anew(t *testing.T, edit ...func(*settingsapi.Set)) *app {
 	return a
 }
 
-func (a *app) confirmed(t *testing.T) (is bool) {
+// waits are the effects that nobody has confirmed, by the list and by Confirmed.
+func (a *app) waits(t *testing.T) (open []settingsapi.Effect) {
 	t.Helper()
-	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		is, err = settingsapi.Confirmed(ctx, tx)
-		return err
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		for _, e := range settingsapi.Effect("").Values() {
+			is, err := settingsapi.Confirmed(ctx, tx, settingsapi.Effect(e))
+			if err != nil {
+				return err
+			}
+			if !is {
+				open = append(open, settingsapi.Effect(e))
+			}
+		}
+		return nil
 	})
 	var s settingsapi.Sections
-	if got := a.call(t, http.MethodGet, "sections", "", ""); json.Unmarshal([]byte(got.body), &s) != nil || s.Confirmed == nil || *s.Confirmed != is {
-		t.Errorf("the list says %s, and Confirmed %t", got.body, is)
+	if got := a.call(t, http.MethodGet, "sections", "", ""); json.Unmarshal([]byte(got.body), &s) != nil || s.Confirmed == nil || *s.Confirmed != (len(open) == 0) || !slices.Equal(s.Waits, open) {
+		t.Errorf("the list says %s, and Confirmed that %v wait", got.body, open)
 	}
-	return is
+	return open
+}
+
+func (a *app) confirmed(t *testing.T) bool {
+	t.Helper()
+	return len(a.waits(t)) == 0
 }
 
 func TestSettingsYoungerThanTheDataAreConfirmedOnce(t *testing.T) {
@@ -76,54 +91,121 @@ func TestSettingsYoungerThanTheDataAreConfirmedOnce(t *testing.T) {
 	}
 }
 
-// A version of the app begins with fewer hours, or deletes by something new. Nobody has said
-// yes to that.
+// changing is an app whose versions begin with other values, and do other things by them.
+type changing struct {
+	*app
+	hours   int
+	effects []settingsapi.SectionEffect
+}
+
+func newChanging(t *testing.T) *changing {
+	t.Helper()
+	c := &changing{hours: 24, effects: byHours}
+	c.app = newApp(t, c.version)
+	return c
+}
+
+func (c *changing) version(s *settingsapi.Set) {
+	for _, r := range s.Rows {
+		if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+			r.Section.Default, r.Effects = func() scan { return scan{Hours: port(c.hours)} }, c.effects
+		}
+	}
+}
+
+// next is the next start.
+func (c *changing) next(t *testing.T, name string, hasData bool, want ...settingsapi.Effect) {
+	t.Helper()
+	c.version(c.of)
+	c.begin(t, hasData)
+	if open := c.waits(t); !slices.Equal(open, want) {
+		t.Errorf("%s: %v wait, want %v", name, open, want)
+	}
+}
+
+func (c *changing) confirm(t *testing.T) {
+	t.Helper()
+	if got := c.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+}
+
+func (c *changing) save(t *testing.T, value string) {
+	t.Helper()
+	time.Sleep(2 * time.Millisecond) // the store keeps whole ones
+	view[scan](t, c.call(t, http.MethodPut, "scan", view[scan](t, c.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":`+value+`}`))
+}
+
+// A version of the app begins with fewer hours, or shares something new. Nobody has said yes
+// to that, and what has nothing to do with it goes on.
 func TestAnotherStartValueIsAskedAbout(t *testing.T) {
-	hours := 24
-	effects := byHours
-	version := func(s *settingsapi.Set) {
-		for _, r := range s.Rows {
-			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Section.Default, r.Effects = func() scan { return scan{Hours: port(hours)} }, effects
-			}
+	shares := append(slices.Clone(byHours), settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{"report"}})
+	c := newChanging(t) // a new app, so it is confirmed
+	c.next(t, "the same version", true)
+	c.hours = 12
+	c.next(t, "fewer hours and no data", false)
+	c.next(t, "the same once more", true)
+	c.hours = 6
+	c.next(t, "fewer hours and data", true, settingsapi.Deletes)
+	c.next(t, "the next start of it", true, settingsapi.Deletes)
+	c.confirm(t)
+	c.next(t, "once somebody has confirmed it", true)
+	c.effects = shares
+	c.next(t, "it shares something new", true, settingsapi.Shares)
+	c.effects = byHours
+	c.next(t, "it shares no longer", true)
+	c.effects = shares
+	c.next(t, "it shares again", true, settingsapi.Shares)
+	c.confirm(t)
+	c.inSave(t, settingsapi.AskAgain)
+	c.next(t, "the data of another file is from a backup", true, settingsapi.Deletes, settingsapi.Shares)
+	c.effects = nil
+	c.next(t, "nothing is left that anybody could say yes to", true)
+}
+
+// Whoever has chosen 40 hours goes by 40 before and after an update.
+func TestWhatSomebodyHasSavedIsNotAskedAbout(t *testing.T) {
+	c := newChanging(t)
+	c.save(t, `{"hours":40,"report":false}`)
+	c.next(t, "after a save", true)
+	c.hours = 6
+	c.next(t, "the version begins with fewer hours", true)
+	c.save(t, `{"hours":3,"report":false}`)
+	c.next(t, "after another save", true)
+
+	// This version does not know the field that the next one deletes by, so no save had it.
+	c.effects = []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"report"}}}
+	c.save(t, `{"hours":4,"report":false}`)
+	c.next(t, "it deletes by a field that is new to it", true, settingsapi.Deletes)
+}
+
+// In a map each entry has the fields. A new entry is somebody's doing, a new field is not.
+func TestTheEntriesOfAMapAreConfirmed(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	row := &settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{Section: section, Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Starts, Fields: []string{"hours"}}}}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
 		}
-	}
-	a := newApp(t, version) // a new app, so it is confirmed
-	next := func(name string, hasData, want bool) {
+		s.Tables, s.Rows = nil, []settingsapi.Row{row}
+	})
+	next := func(name string, want ...settingsapi.Effect) {
 		t.Helper()
-		version(a.of)
-		a.begin(t, hasData)
-		if is := a.confirmed(t); is != want {
-			t.Errorf("%s: confirmed %t, want %t", name, is, want)
+		a.begin(t, true)
+		if open := a.waits(t); !slices.Equal(open, want) {
+			t.Errorf("%s: %v wait, want %v", name, open, want)
 		}
 	}
-	next("the same version", true, true)
-	hours = 12
-	next("fewer hours and no data", false, true)
-	next("the same once more", true, true)
-	hours = 6
-	next("fewer hours and data", true, false)
-	next("the next start of it", true, false)
-	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent {
-		t.Fatalf("%d %s", got.status, got.body)
-	}
-	next("once somebody has confirmed it", true, true)
-	effects = append(slices.Clone(byHours), settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{"report"}})
-	next("something new that it shares", true, false)
-	effects = byHours
-	next("no longer, and no yes was given meanwhile", true, false)
-	effects = append(slices.Clone(byHours), settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{"report"}})
-	next("the version that shares, once more", true, false)
-	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent {
-		t.Fatalf("%d %s", got.status, got.body)
-	}
-	next("once it is confirmed", true, true)
-	effects = byHours
-	next("it no longer shares, so there is nothing new", true, true)
-	a.inSave(t, settingsapi.AskAgain)
-	next("the data of another file is from a backup", true, false)
-	effects = nil
-	next("nothing is left that anybody could say yes to", true, true)
+	next("no machine yet")
+	time.Sleep(2 * time.Millisecond)
+	view[map[string]scan](t, a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":{"nas.home":{"hours":9,"report":false}}}`))
+	next("somebody has added one")
+	next("and nothing since")
+	row.Effects = []settingsapi.SectionEffect{{Effect: settingsapi.Starts, Fields: []string{"hours", "report"}}}
+	next("a version starts something by a field that is new", settingsapi.Starts)
+	row.Effects = []settingsapi.SectionEffect{{Effect: settingsapi.Starts}}
+	next("a version starts something by all of it", settingsapi.Starts)
 }
 
 // A section that only a person saves is confirmed by a person, and Saving is asked as in every
