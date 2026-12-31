@@ -284,7 +284,7 @@ An import puts the sections of the file in the place of what is there and asks f
 | `tables` | How many rows of each table would go and come by the file. One that would have another value counts in both. What a `Saved` writes there is not counted |
 | `warnings` | `save_deletes` at each field by which the app deletes something once somebody has confirmed the settings, with the number where the section has `Losses`. And what the rules warn of, at the name of their section |
 | `fields` | What the import would refuse, by its path in the file, as `mail.port`: first what the types and each section's own `Check` refuse, and once that is right what a `Rule` does |
-| `tag` | What all this was compared with. Send it with the import, as `POST /settings/import?tag=...`. When anything has been saved since, the import answers `stale_version`: check once more, and show what it says now |
+| `tag` | The file, and what it was compared with. Send it with the import, as `POST /settings/import?tag=...`. For another file, and when anything has been saved since, the import answers `stale_version`: check once more, and show what it says now |
 | `secrets_missing`, `kept`, `absent`, `unknown` | As in the answer of the import |
 
 A file that is refused as a whole, such as one of another app, is refused here in the same way. The check asks for the right to read each section beside the right to save it. At a field with `save_deletes` the import also asks for the right, the person or the recent sign-in that the deletion takes, and the check does not say whether you have them. It brings the file in and takes everything back, so `Take` of a table writes through its `tx` alone. `Saved`, `Saving` and `Landed` do not run.

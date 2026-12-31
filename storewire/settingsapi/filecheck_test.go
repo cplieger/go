@@ -178,6 +178,11 @@ func TestAFileIsRefusedWhenSomethingWasSavedSinceItsCheck(t *testing.T) {
 	if got := a.call(t, http.MethodPost, "import?tag="+a.checked(t, file).Tag, "", file); got.status != http.StatusOK {
 		t.Errorf("after a new check: %d %s", got.status, got.body)
 	}
+	// A yes to one file is none to another.
+	other := strings.Replace(file, `"hours": 40`, `"hours": 5`, 1)
+	if got := a.call(t, http.MethodPost, "import?tag="+a.checked(t, file).Tag, "", other); got.code != httpwire.CodeStaleVersion {
+		t.Errorf("another file: %d %s, want stale_version", got.status, got.body)
+	}
 	// Rows count too.
 	tag = a.checked(t, file).Tag
 	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {

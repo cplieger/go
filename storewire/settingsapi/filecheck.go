@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/base32"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,8 +28,8 @@ type CheckedFile struct {
 	After map[string]json.RawMessage `json:"after"`
 	// Tables are the tables that would change.
 	Tables []ChangedTable `json:"tables"`
-	// Tag is of all that this was compared with. Send it with the import, which is refused with
-	// stale_version when any of it has been saved since.
+	// Tag is of the file and of all that it was compared with. Send it with the import, which is
+	// refused with stale_version for another file, and when anything has been saved since.
 	Tag string `json:"tag"`
 }
 
@@ -79,10 +79,11 @@ func (s *Set) checkFile(ctx context.Context, c httpwire.NoParts) (out CheckedFil
 	if s.Read.Scope != s.Save.Scope && !s.may(ctx, s.Read.Scope) {
 		return out, rightMissing("a check answers what is stored, for which you need the right ", s.Read.Scope)
 	}
-	b, err := io.ReadAll(c.Upload)
-	if err == nil {
-		b, err = s.ofToday(ctx, b)
+	sent, err := io.ReadAll(c.Upload)
+	if err != nil {
+		return out, err
 	}
+	b, err := s.ofToday(ctx, sent)
 	if err != nil {
 		return out, err
 	}
@@ -91,7 +92,7 @@ func (s *Set) checkFile(ctx context.Context, c httpwire.NoParts) (out CheckedFil
 		return out, err
 	}
 	err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		if out, err = s.tryFile(ctx, within{db, tx}, b); err != nil {
+		if out, err = s.tryFile(ctx, within{db, tx}, sent, b); err != nil {
 			return err
 		}
 		return errOnlyChecked
@@ -112,15 +113,20 @@ func (w within) Read(ctx context.Context, do func(context.Context, *sqlitestore.
 	return do(ctx, w.tx)
 }
 
-// tryFile brings the file b in and says what has changed. The caller takes it back.
-func (s *Set) tryFile(ctx context.Context, in within, b []byte) (CheckedFile, error) {
+// tryFile brings b in, which is the file sent as this version writes it, and says what has
+// changed. The caller takes it back.
+func (s *Set) tryFile(ctx context.Context, in within, sent, b []byte) (CheckedFile, error) {
 	out := CheckedFile{After: map[string]json.RawMessage{}, Tables: []ChangedTable{}}
 	out.Imported, out.Fields, out.Warnings = nothingYet(), map[string]httpwire.CheckedField{}, []httpwire.CheckedWarning{}
-	was, tag, err := s.contents(ctx, in)
+	tag, err := s.fileTag(ctx, in, sent)
 	if err != nil {
 		return out, err
 	}
 	out.Tag = tag
+	was, err := s.tables(ctx, in)
+	if err != nil {
+		return out, err
+	}
 	before, err := s.before(ctx, in.tx)
 	if err != nil {
 		return out, err
@@ -140,7 +146,7 @@ func (s *Set) tryFile(ctx context.Context, in within, b []byte) (CheckedFile, er
 			return out, err
 		}
 	}
-	now, _, err := s.contents(ctx, in)
+	now, err := s.tables(ctx, in)
 	for _, t := range s.Tables {
 		if c := changedTable(t.Name, was[t.Name], now[t.Name]); c.Removed+c.Added > 0 {
 			out.Tables = append(out.Tables, c)
@@ -182,9 +188,8 @@ func (c *CheckedFile) refuse(err error) error {
 	return nil
 }
 
-// contents are the rows of the app's tables, as a file has them, and the tag of all that a file
-// has.
-func (s *Set) contents(ctx context.Context, in within) (tables map[string][]json.RawMessage, tag string, err error) {
+// tables are the rows of the app's tables, as a file has them.
+func (s *Set) tables(ctx context.Context, in within) (map[string][]json.RawMessage, error) {
 	var file struct {
 		Tables map[string][]json.RawMessage `json:"tables"`
 	}
@@ -192,12 +197,20 @@ func (s *Set) contents(ctx context.Context, in within) (tables map[string][]json
 	if err == nil {
 		err = json.Unmarshal(b, &file)
 	}
-	sum := sha256.Sum256(b)
-	return file.Tables, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:16]), err
+	return file.Tables, err
 }
 
-// unchanged refuses a file that somebody has said yes to by the answer of an older check.
-func (s *Set) unchanged(ctx context.Context, tx *sqlitestore.Tx, tag FileTag) error {
+// fileTag is of the file that was sent, and of all that the caller could take away as one now.
+func (s *Set) fileTag(ctx context.Context, in within, sent []byte) (string, error) {
+	b, err := s.without(ctx, s.mayRead).Export(ctx, in, s.gives())
+	now, file := sha256.Sum256(b), sha256.Sum256(sent)
+	sum := sha256.Sum256(append(now[:], file[:]...))
+	return hex.EncodeToString(sum[:16]), err
+}
+
+// unchanged refuses a file under the tag of another one, or of a check that something has been
+// saved since.
+func (s *Set) unchanged(ctx context.Context, tx *sqlitestore.Tx, sent []byte, tag FileTag) error {
 	if tag == "" {
 		return nil
 	}
@@ -205,7 +218,7 @@ func (s *Set) unchanged(ctx context.Context, tx *sqlitestore.Tx, tag FileTag) er
 	if err != nil {
 		return err
 	}
-	if _, now, err := s.contents(ctx, within{db, tx}); err != nil || now != string(tag) {
+	if now, err := s.fileTag(ctx, within{db, tx}, sent); err != nil || now != string(tag) {
 		return cmp.Or(err, settings.ErrStale)
 	}
 	return nil
