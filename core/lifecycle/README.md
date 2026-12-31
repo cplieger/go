@@ -25,6 +25,8 @@ go get github.com/cplieger/go/core@latest
 ## Usage
 
 ```go
+lifecycle.Begin(nil, "myapp", version) // the first line, once the logger stands
+
 ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 defer stop()
 
@@ -59,16 +61,18 @@ An app that ends on purpose, for example to bring a backup back at the next star
 
 ## Log events
 
-`Run` returns what ended the app and does not log it, so the app has one line for it. These lines come from the package itself:
+`Run` returns what ended the app and does not log it, so the app has one line for it. The line of `Begin` stands above it, so the log says which version that was. These lines come from the package itself:
 
 | Event | Level | Fields |
 | --- | --- | --- |
+| `lifecycle.app.started` | INFO, from `Begin` | `app`, `version` |
 | `lifecycle.part.ended` | WARN, for a part with `Optional` | `stage`, `error` |
 | `lifecycle.part.cut` | WARN, for a part that the stop interrupted in a call, such as a last write | `stage`, `error` |
 | `lifecycle.part.panicked` | ERROR | `stage`, `panic_type`, `stack`, never the value |
 
 ## API
 
+- `Begin` logs which app and which version starts, before anything can fail.
 - `Run` runs the parts of a `Config` until its context or one of them ends.
 - `Part` has a `Name`, a `Run`, and the two marks `Last` and `Optional`.
 - `EndedError` names the part that ended the app, and `LateError` those that did not stop in time.
