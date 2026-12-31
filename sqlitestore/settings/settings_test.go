@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,7 +71,7 @@ func newApp(t testing.TB, seal *sealed.Sealer) *app {
 		place: &settings.Section[address]{Name: "address", Local: true, Secrets: []settings.Secret{{Name: "token", For: []string{"url"}}}},
 	}
 	var err error
-	if a.all, err = settings.New("notes", seal, a.mail, a.place); err != nil {
+	if a.all, err = settings.New("notes", seal, nil, a.mail, a.place); err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 	a.c = sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Files: []sqlitestore.File{{
@@ -112,7 +113,7 @@ func set[T any](t *testing.T, a *app, s *settings.Section[T], who string, in set
 	t.Helper()
 	err = a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if in.Tag == "" { // as from the page of a section that nobody has saved
-			if now, err := s.Get(ctx, tx); err == nil && now.At.IsZero() {
+			if now, err := s.Stored(ctx, tx); err == nil && now.At.IsZero() {
 				in.Tag = now.Tag
 			}
 		}
@@ -124,7 +125,7 @@ func set[T any](t *testing.T, a *app, s *settings.Section[T], who string, in set
 
 func get[T any](t *testing.T, a *app, s *settings.Section[T]) (st settings.Stored[T]) {
 	t.Helper()
-	if err := a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) { st, err = s.Get(ctx, tx); return err }); err != nil {
+	if err := a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) { st, err = s.Stored(ctx, tx); return err }); err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
 	return st
@@ -364,7 +365,7 @@ func TestSecret_nowhereInTheOpen(t *testing.T) {
 	if _, err := set(t, a, a.mail, alice, withPassword("", "a", "privateword")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.all.Export(t.Context(), a.db)
+	out, err := a.all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +441,7 @@ func TestGet_afterAnUpdate(t *testing.T) {
 
 func TestSection_mapForAForm(t *testing.T) {
 	s := &settings.Section[map[string]any]{Name: "site", Default: func() map[string]any { return map[string]any{"every": 5} }}
-	all, err := settings.New("notes", sealed.NewEphemeral(), s)
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +487,7 @@ func TestSection_embeddedAndLists(t *testing.T) {
 		Cache    string          `json:"-"`
 	}
 	s := &settings.Section[form]{Name: "form", Default: func() form { return form{Days: 30, Every: time.Hour} }}
-	all, err := settings.New("notes", sealed.NewEphemeral(), s)
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +561,7 @@ func TestChange_leavesWhatItCannotRead(t *testing.T) {
 			}
 		}
 	}}
-	set, err := settings.New("notes", nil, all)
+	set, err := settings.New("notes", nil, nil, all)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,7 +765,7 @@ func TestSet_noListIsAnEmptyOne(t *testing.T) {
 		Free   map[string]any `json:"free"`
 	}
 	s := &settings.Section[form]{Name: "jobs"}
-	all, err := settings.New("notes", nil, s)
+	all, err := settings.New("notes", nil, nil, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +872,7 @@ func TestSet_secretInTheOpen(t *testing.T) {
 	if _, err := set(t, a, a.mail, alice, withPassword("", "a", "")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.all.Export(t.Context(), a.db)
+	out, err := a.all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -897,7 +898,7 @@ func TestSet_secretInTheOpen(t *testing.T) {
 func TestImport_whatWasWrongBefore(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	stored(t, a, `{"host":"a","port":0,"from":7}`)
-	out, err := a.all.Export(t.Context(), a.db)
+	out, err := a.all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -916,10 +917,10 @@ func TestImport_whatWasWrongBefore(t *testing.T) {
 			t.Errorf("%s: Import() has taken it", name)
 		}
 	}
-	before := bytes.Replace(out, []byte(`"from": ""`), []byte(`"from": 7`), 1) // as the version before has written it
-	if bytes.Equal(before, out) {
-		t.Fatalf("the file has no sender: %s", out)
+	if bytes.Contains(out, []byte(`"from"`)) {
+		t.Fatalf("the file has a sender, and nobody can read which: %s", out)
 	}
+	before := bytes.Replace(out, []byte(`"host": "a"`), []byte(`"from": 7, "host": "a"`), 1) // as the version before has written it
 	for name, b := range map[string][]byte{"what was just exported": out, "a file of the version before": before} {
 		if err := in(b); err != nil {
 			t.Errorf("Import() of %s: %v, %+v", name, err, err)
@@ -940,7 +941,7 @@ func TestExport_whatTheVersionNoLongerHas(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.all.Export(t.Context(), a.db)
+	out, err := a.all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -965,7 +966,7 @@ func TestImport_onANewMachine(t *testing.T) {
 	if _, err := set(t, from, from.place, alice, settings.Input[address]{Value: address{URL: "https://there"}, Secrets: map[string]settings.SecretChange{"token": settings.Replace(masked.NewSecret("hunter2"))}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := from.all.Export(t.Context(), from.db)
+	out, err := from.all.Export(t.Context(), from.db, nil)
 	if err != nil || strings.Contains(string(out), "hunter2") {
 		t.Fatalf("Export() = %s, %v", out, err)
 	}
@@ -985,7 +986,7 @@ func TestImport_onANewMachine(t *testing.T) {
 		if got.Value.URL != "" || got.Offered == nil || got.Offered.URL != "https://there" || !got.At.IsZero() || got.Secrets["token"] != settings.Again {
 			t.Errorf("the address = %+v, want nothing saved, an offer, and the token asked for", got)
 		}
-		if out, err := to.all.Export(t.Context(), to.db); err != nil || strings.Contains(string(out), "https://there") {
+		if out, err := to.all.Export(t.Context(), to.db, nil); err != nil || strings.Contains(string(out), "https://there") {
 			t.Errorf("Export() beside an offer = %s, %v", out, err)
 		}
 	}
@@ -1036,7 +1037,7 @@ func TestSection_mapOfEntries(t *testing.T) {
 			}
 		}
 	}}
-	all, err := settings.New("notes", sealed.NewEphemeral(), s)
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1139,7 +1140,7 @@ func TestSection_wordNobodyKnows(t *testing.T) {
 		Rooms []level `json:"rooms"`
 	}
 	s := &settings.Section[alerts]{Name: "mail", Default: func() alerts { return alerts{From: "low"} }}
-	if _, err := settings.New("notes", nil, s); err != nil {
+	if _, err := settings.New("notes", nil, nil, s); err != nil {
 		t.Fatal(err)
 	}
 	a := newApp(t, sealed.NewEphemeral())
@@ -1185,7 +1186,7 @@ func TestSet_rowNamedLikeASecret(t *testing.T) {
 	}
 	s := &settings.Section[jobs]{Name: "jobs"}
 	a := newApp(t, sealed.NewEphemeral())
-	if _, err := settings.New("notes", nil, s); err != nil {
+	if _, err := settings.New("notes", nil, nil, s); err != nil {
 		t.Fatal(err)
 	}
 	ok, open := map[string]string{"GOPROXY": "direct"}, map[string]string{"NPM_TOKEN": "abc"}
@@ -1207,7 +1208,7 @@ func TestSet_rowNamedLikeASecret(t *testing.T) {
 	}
 	// In a free form a name is always that of a value.
 	form := &settings.Section[map[string]any]{Name: "form"}
-	if _, err := settings.New("notes", nil, form); err != nil {
+	if _, err := settings.New("notes", nil, nil, form); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := set(t, a, form, alice, settings.Input[map[string]any]{Value: map[string]any{"credentials": map[string]any{"value": "abc"}}}); err == nil {
@@ -1248,7 +1249,7 @@ func TestSecret_ofARenamedSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.mail.Name = "post"
-	all, err := settings.New("notes", seal, a.mail, a.place)
+	all, err := settings.New("notes", seal, nil, a.mail, a.place)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1295,10 +1296,10 @@ func TestExport_largeRowsAndBytes(t *testing.T) {
 	f.Parts[1].Steps = append(slices.Clone(f.Parts[1].Steps), sqlitestore.Step{SQL: "create table odd(id blob primary key, at int, f real) strict, without rowid; insert into odd values(x'00ff', 9007199254740993, 1.5); create table scan(x int) strict"})
 	f.Parts[1].NoBackup = []string{"scan"}
 	a.between(t, func() error { return nil })
-	if _, err := a.all.Export(t.Context(), a.db, "scan"); err == nil {
+	if _, err := a.all.Export(t.Context(), a.db, map[string]settings.GiveRows{"scan": nil}); err == nil {
 		t.Error("Export() gave out a table that stays out of a backup")
 	}
-	out, err := a.all.Export(t.Context(), a.db, "odd")
+	out, err := a.all.Export(t.Context(), a.db, map[string]settings.GiveRows{"odd": nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1357,12 +1358,12 @@ func TestNew_refuses(t *testing.T) {
 		"a secret for nothing":        &settings.Section[mail]{Name: "a", Default: defaultMail, Secrets: []settings.Secret{{Name: "p", For: []string{"nobody"}}}},
 		"a default that is not right": &settings.Section[mail]{Name: "a", Check: checkMail},
 	} {
-		if _, err := settings.New("notes", seal, s); !errors.Is(err, settings.ErrConfig) {
+		if _, err := settings.New("notes", seal, nil, s); !errors.Is(err, settings.ErrConfig) {
 			t.Errorf("New() with %s: error = %v, want %v", name, err, settings.ErrConfig)
 		}
 	}
 	one := &settings.Section[mail]{Name: "a", Default: defaultMail}
-	if _, err := settings.New("notes", seal, one, &settings.Section[mail]{Name: "a", Default: defaultMail}); err == nil {
+	if _, err := settings.New("notes", seal, nil, one, &settings.Section[mail]{Name: "a", Default: defaultMail}); err == nil {
 		t.Error("New() took two sections of one name")
 	}
 }
@@ -1454,7 +1455,7 @@ func TestSecret_lostKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := settings.New("notes", sealed.NewEphemeral(), a.mail, a.place); err != nil { // as after a start with a new key
+	if _, err := settings.New("notes", sealed.NewEphemeral(), nil, a.mail, a.place); err != nil { // as after a start with a new key
 		t.Fatal(err)
 	}
 	if got := get(t, a, a.mail).Secrets["password"]; got != settings.Again {
@@ -1488,7 +1489,7 @@ func TestExport_andImport(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.all.Export(t.Context(), a.db, "connections")
+	out, err := a.all.Export(t.Context(), a.db, map[string]settings.GiveRows{"connections": nil})
 	if err != nil {
 		t.Fatalf("Export() error = %v", err)
 	}
@@ -1496,7 +1497,7 @@ func TestExport_andImport(t *testing.T) {
 		t.Errorf("the file is\n%s", out)
 	}
 	for _, name := range []string{"settings_secrets", "Connections", "seen", "nobody"} {
-		if _, err := a.all.Export(t.Context(), a.db, name); err == nil {
+		if _, err := a.all.Export(t.Context(), a.db, map[string]settings.GiveRows{name: nil}); err == nil {
 			t.Errorf("Export() gave out %q", name)
 		}
 	}
@@ -1645,7 +1646,7 @@ func TestSet_repeatedAfterARestore(t *testing.T) {
 // The field the secret was given for is gone today, and the secret with it.
 func TestBack_localOfAMap(t *testing.T) {
 	relay := &settings.Section[map[string]any]{Name: "relay", Local: true, Secrets: []settings.Secret{{Name: "key", For: []string{"host"}}}}
-	all, err := settings.New("notes", sealed.NewEphemeral(), relay)
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, relay)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1678,7 +1679,7 @@ func TestImport_offersOnlyWhatIsKnown(t *testing.T) {
 	if _, err := set(t, a, a.place, alice, settings.Input[address]{Value: address{URL: "https://then"}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.all.Export(t.Context(), a.db)
+	out, err := a.all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1718,7 +1719,7 @@ func TestImport_namesAreExact(t *testing.T) {
 	if _, err := set(t, a, a.mail, alice, withPassword("", "then", "of then")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.all.Export(t.Context(), a.db)
+	out, err := a.all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1742,14 +1743,14 @@ func TestImport_namesInAListAreExact(t *testing.T) {
 	list := &settings.Section[struct {
 		Servers []server `json:"servers"`
 	}]{Name: "servers"}
-	all, err := settings.New("notes", sealed.NewEphemeral(), list)
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, list)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := &app{all: all, c: sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Version: "1", Logger: slog.New(slog.DiscardHandler), Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}}}}
 	store, err := sqlitestore.Create(t.Context(), a.c)
 	a.use(t, store, err)
-	out, err := all.Export(t.Context(), a.db)
+	out, err := all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1767,6 +1768,49 @@ func TestImport_namesInAListAreExact(t *testing.T) {
 	}
 }
 
+// The table has the number of a site, which says nothing on another machine.
+func TestExport_rowsAsTheAppGivesThem(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	export := func(row map[string]any) ([]byte, error) {
+		return a.all.Export(t.Context(), a.db, map[string]settings.GiveRows{"connections": func(context.Context, *sqlitestore.Tx) ([]map[string]any, error) {
+			return []map[string]any{row}, nil
+		}})
+	}
+	row := map[string]any{"id": "home", "site": "https://git", "owners": []string{"me", "us"}, "ports": []any{int64(1), 2.5, 1.0, 1e19}, "icon": []byte{0xff}, "secret": true, "note": nil}
+	out, err := export(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	take := map[string]settings.TakeRows{"connections": func(_ context.Context, _ *sqlitestore.Tx, rows []map[string]any) error { got = rows; return nil }}
+	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := a.all.Import(ctx, tx, alice, out, take)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"id": "home", "site": "https://git", "owners": []any{"me", "us"}, "ports": []any{int64(1), 2.5, 1.0, 1e19}, "icon": []byte{0xff}, "secret": true, "note": nil}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Errorf("Import() hands over %v, want %v", got, want)
+	}
+	for name, bad := range map[string]map[string]any{
+		"a secret column":     {"id": "home", "token": "sentinel"},
+		"a row inside a row":  {"id": map[string]any{"a": 1}},
+		"one inside a list":   {"id": []any{map[string]any{"a": 1}}},
+		"a time of the clock": {"id": time.Now()},
+		"no number":           {"id": math.NaN()},
+		"more than comes in":  {"id": strings.Repeat("x", 16<<20)},
+	} {
+		if out, err := export(bad); !errors.Is(err, settings.ErrConfig) {
+			t.Errorf("%s: Export() = %s, %v, want %v", name, out, err, settings.ErrConfig)
+		}
+	}
+	broken := errors.New("the app's own")
+	if _, err := a.all.Export(t.Context(), a.db, map[string]settings.GiveRows{"connections": func(context.Context, *sqlitestore.Tx) ([]map[string]any, error) { return nil, broken }}); !errors.Is(err, broken) {
+		t.Errorf("Export() error = %v, want %v", err, broken)
+	}
+}
+
 func TestImport_bytesHaveTheirName(t *testing.T) {
 	a := newApp(t, sealed.NewEphemeral())
 	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
@@ -1775,7 +1819,7 @@ func TestImport_bytesHaveTheirName(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := a.all.Export(t.Context(), a.db, "connections")
+	out, err := a.all.Export(t.Context(), a.db, map[string]settings.GiveRows{"connections": nil})
 	if err != nil || !bytes.Contains(out, []byte(`"https://git"`)) {
 		t.Fatalf("Export() = %s, %v", out, err)
 	}
@@ -1800,12 +1844,12 @@ func TestSettings_without(t *testing.T) {
 	if _, err := set(t, a, a.place, alice, settings.Input[address]{Value: address{URL: "https://then"}}); err != nil {
 		t.Fatal(err)
 	}
-	whole, err := a.all.Export(t.Context(), a.db)
+	whole, err := a.all.Export(t.Context(), a.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	less := a.all.Without("address")
-	part, err := less.Export(t.Context(), a.db)
+	part, err := less.Export(t.Context(), a.db, nil)
 	if err != nil || strings.Contains(string(part), "address") || strings.Contains(string(part), "https://then") || !strings.Contains(string(part), `"host": "then"`) {
 		t.Errorf("Export() = %s, %v, want the mail alone", part, err)
 	}
@@ -1836,7 +1880,7 @@ func TestSettings_without(t *testing.T) {
 	}
 
 	wrong := a.all.Without("addresses")
-	if _, err := wrong.Export(t.Context(), a.db); !errors.Is(err, settings.ErrConfig) {
+	if _, err := wrong.Export(t.Context(), a.db, nil); !errors.Is(err, settings.ErrConfig) {
 		t.Errorf("Export() without a section that is none: error = %v, want %v", err, settings.ErrConfig)
 	}
 	if err := in(wrong, whole); !errors.Is(err, settings.ErrConfig) {
@@ -1903,6 +1947,40 @@ func TestChanges_theNewestStay(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The key file is gone, and so is the sealer. What was sealed still counts.
+func TestSealed(t *testing.T) {
+	a := newApp(t, sealed.NewEphemeral())
+	count := func(columns ...string) (n int, err error) {
+		t.Helper()
+		err = a.db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			n, err = settings.Sealed(ctx, tx, columns...)
+			return err
+		})
+		return n, err
+	}
+	if n, err := count("connections.token"); err != nil || n != 0 {
+		t.Errorf("Sealed() of a new store = %d, %v, want 0", n, err)
+	}
+	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert into connections values('a', 'https://a', 1, 'sealed'), ('b', 'https://b', 1, null), ('c', 'https://c', 1, '');
+			insert into settings_secrets values('mail', 'password', 1, 'sealed', 1), ('mail', 'relay_key', 1, null, 1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := count(); err != nil || n != 1 {
+		t.Errorf("Sealed() = %d, %v, want the one of the section", n, err)
+	}
+	if n, err := count("connections.token"); err != nil || n != 2 {
+		t.Errorf("Sealed() with a column = %d, %v, want 2: two rows have no token and one secret was left out of a backup", n, err)
+	}
+	for _, wrong := range []string{"connections", "connections.nothing", "nothing.token"} {
+		if n, err := count(wrong); err == nil {
+			t.Errorf("Sealed(%q) = %d without an error, and an app would make a new key", wrong, n)
+		}
 	}
 }
 

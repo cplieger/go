@@ -84,3 +84,22 @@ func (e *ProxyError) Describe() string {
 	}
 	return e.Reason.Describe()
 }
+
+// CauseWord is the short word for a log line, such as "non_public_ip", which
+// httpclient.CauseWord finds. It is "" for [KindDNSFailed], whose cause has the word that
+// every other failed lookup has.
+func (e *Error) CauseWord() string {
+	if e == nil || e.Kind == KindDNSFailed {
+		return ""
+	}
+	return e.Kind.String()
+}
+
+// CauseWord is the short word for a log line, such as "proxy_refused", which
+// httpclient.CauseWord finds.
+func (e *ProxyError) CauseWord() string {
+	if e == nil {
+		return ""
+	}
+	return "proxy_" + e.Reason.String()
+}

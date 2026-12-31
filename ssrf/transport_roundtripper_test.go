@@ -58,7 +58,7 @@ func newGuardedFixture(t *testing.T, schemes ...string) *guardedFixture {
 // the reason attribute alone, so no host, URL or query text can reach it.
 func (f *guardedFixture) checkBlockedLine(t *testing.T, kind ErrorKind) {
 	t.Helper()
-	want := `{"level":"WARN","msg":"ssrf request blocked","reason":"` + kind.String() + "\"}\n"
+	want := `{"level":"WARN","msg":"ssrf.request.blocked","reason":"` + kind.String() + "\"}\n"
 	if got := f.transportLog.String(); got != want {
 		t.Errorf("transport log = %q, want %q", got, want)
 	}

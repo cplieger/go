@@ -2,6 +2,31 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff core/<your version>..core/<new version> -- core/filesafe/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A file put aside has the time in its name
+
+`MoveAside` and `MoveAsideInRoot` take no suffix and no limit any more. A damaged file gets the same name in every app, `<name>.unreadable-<time in UTC>`, and five of one name are kept.
+
+1. Delete the second and the third argument of each call.
+2. If a page or a log query names your old suffix, such as `.corrupt`, name `.unreadable-` instead. Files that already have the old name stay as they are and do not count.
+
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name.
+
+| Old message | Name |
+| --- | --- |
+| `filesafe.CleanupStaleTempsInRoot: could not pin the parent directory` | `filesafe.cleanup.open_failed` |
+| `filesafe.CleanupStaleTempsInRoot: skipping unreadable path` | `filesafe.cleanup.read_failed` |
+| `filesafe.CleanupStaleTempsInRoot: remove failed` | `filesafe.cleanup.remove_failed` |
+| `filesafe.CleanupStaleTempsInRoot: stat failed` | `filesafe.cleanup.stat_failed` |
+| `filesafe: private file is not shown owner-only` | `filesafe.file.reachable` |
+| `filesafe: fsync of a created directory's parent failed; write is not durable` | `filesafe.folder.sync_failed` |
+| `filesafe: writability probe teardown failed` | `filesafe.probe.teardown_failed` |
+| `filesafe: directory fsync after a failed rename` | `filesafe.rename.sync_failed` |
+| `filesafe: pending file close during cleanup failed` | `filesafe.temp.close_failed` |
+| `filesafe: temp file cleanup failed` | `filesafe.temp.remove_failed` |
+| `filesafe: parent-directory fsync failed; write is not durable` | `filesafe.write.sync_failed` |
+
 ## A name that vanishes during an open is ErrRaced
 
 `OpenRegularInRootNoFollow`, `ReadPrivateInRootNoFollow`, `OpenParentInRoot`, `RemoveFileInRoot` and the `*InRoot` leases look at a name before they open it. When the name is there at that look and gone at the open, the error now matches `ErrRaced` as well as `fs.ErrNotExist`. `CauseOf` then answers `CauseRaced`, where it answered `CauseNotFound`.

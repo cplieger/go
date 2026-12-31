@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+var t0 = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
 func TestBucket(t *testing.T) {
 	t.Parallel()
 	const every, burst = time.Second, 3

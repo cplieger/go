@@ -24,12 +24,12 @@ When your app needs something in the store that another program keeps in a file,
 Then start it beside your app. It ends with the context. If a share no longer answers, that takes a few seconds:
 
 ```go
-go backups.Nights(ctx, func() int { return 2 }) // the hour, from your settings
+go backups.Nights(ctx, func() (int, *time.Location) { return 2, zone }) // both from your settings
 ```
 
-The hour is that of the container's clock, `TZ`. An app with a schedule of its own asks `Next` when a backup is due, at least once an hour, and calls `Run`.
+With a `nil` zone the hour is that of the container, `TZ`. A time zone such as `Europe/Paris` needs the list of time zones, which a small image may not have. Import `time/tzdata` then. An app with a schedule of its own asks `Next` when a backup is due, at least once an hour, and calls `Run`.
 
-A night that was missed is due at once after the next start. After a failure the next try is due an hour later. A file that has its backup of this night is left out of such a try.
+A night that was missed is due at once after the next start. After a failure the next try is due 15 minutes later. A file that has its backup of this night is left out of such a try.
 
 ## What a run does
 
@@ -37,8 +37,10 @@ A night that was missed is due at once after the next start. After a failure the
 - It writes under a name that begins with `.partial-`. Tell your users to leave such names out of their own backup program.
 - It removes the oldest backups of the same kind when the new one is there. It never removes a file it has not made, nor the backups of another store: a new store in the place of a lost one does not push out what is left of that. So after a restore on an empty server the older backups stay until a person removes them.
 - It reads what it has written back and compares it. A backup that does not come back as it was written, or that cannot be read, counts as a failure and removes no other one.
+- One date has one nightly backup, by the date in the name of the file. When a person moves the hour, the second one of a date takes the place of the first. So neither a new hour nor another time zone pushes out older ones.
 - When nothing has changed since the night before, the new backup takes the place of that one. So the ones you keep reach further back. `Backup.Since` says since when nothing has changed.
-- After a nightly run it gives the room of deleted rows back to the disk, when at least half of a file is free and that is 64 MB or more. It writes the file anew for that with `DB.Rewrite`, and saves wait for 2 or 3 seconds for each 100 MB that stay.
+- After a nightly run it reads each file of your app and checks it with `DB.Check`, also when the nightly backups are off. If something is wrong, `DB.State` has the condition `store_damaged` until a later check finds nothing, also after a restart. Tell a person to bring back a backup. No good backup is lost meanwhile, because a damaged file makes no new one.
+- Before that it gives the room of deleted rows back to the disk, when at least half of a file is free and that is 64 MB or more. It writes the file anew for that with `DB.Rewrite`, and saves wait for 2 or 3 seconds for each 100 MB that stay.
 - It makes no backup when the room is short, and says how much is missing. The disk of the live folder needs room for up to two more copies of the largest file.
 
 ## The list and a restore
@@ -100,7 +102,25 @@ A restore replaces everything since the backup. Let only an admin start it, say 
 
 `Source` says from which backup a file was restored and when, also when that was done by the command on the server. Use it to tell the person once what they see now.
 
-Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
+An app that has lost its store and still has backups is not new. `Create` returns `sqlitestore.ErrLost` then: when the folder `backups` beside the live one has a backup or names another folder, and when one of `Config.Signs` is there. Name the file with your key in `Signs`, and your folder for the backups if it lies elsewhere:
+
+```go
+config.Signs = []string{"/config/notes.key"}
+```
+
+End the start with that error, and log `storecmd.Explain`. It names the commands to take a backup back and to begin with nothing. An app whose setup shows the backups to whoever sets it up goes on with `CreateAnew`.
+
+## The settings of a backup alone
+
+A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:
+
+```go
+text, err := backups.Settings(ctx, name, all, map[string]settings.GiveRows{"connections": nil}) // as for Export
+```
+
+`name` is the backup of the file that has your settings. `Settings` copies that file to the disk of your app, takes the copy through the steps it lacks, and removes it again. With some gigabytes that takes minutes, and no backup is made meanwhile. What cannot be brought back is refused with the same errors as a restore. A backup has no secrets, so `Import` says which ones a person has to give again.
+
+To read something else out of a backup, use `Set.InBackup`.
 
 ## Another folder
 
@@ -114,11 +134,4 @@ Two machines or two apps can have their backups in the same folder. Each counts 
 
 ## How it stands
 
-`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Running` has no `File` while `Before` runs. `Reach` says who else can read the folder. On a share that is often everybody, so your app decides whether to tell its admin. `Config.Changed` is called when a run has changed that, so an open page needs no timer. Of several conditions the one that says most comes first:
-
-| Code | What it means |
-| --- | --- |
-| `backup_folder_gone` | the chosen folder was not there at the last try |
-| `backup_failed` | the last try has failed |
-| `backup_late` | a nightly backup is two hours late |
-| `backup_old_stay` | a backup that is too old could not be removed, so the folder grows |
+`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Running` has no `File` while `Before` runs. `Reach` says who else can read the folder. On a share that is often everybody, so your app decides whether to tell its admin. `Config.Changed` is called when a run has changed that, so an open page needs no timer. What is wrong stands in `Conditions`, see [Conditions](conditions.md#those-of-the-backups).

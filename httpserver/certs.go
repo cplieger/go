@@ -44,6 +44,10 @@ type CertConfig struct {
 	// FixedName is the DNS name every serving certificate carries, at most
 	// 64 bytes; docs/listener.md gives its grammar.
 	FixedName string
+	// Files is a certificate from outside, which another program renews. Browsers that ask
+	// for a name in it get it, and every other the store's own. A pair that cannot be used
+	// is a condition and never stops the start. [Certs.UseFiles] changes it.
+	Files CertFiles
 }
 
 // CertFacts are the store's condition facts. Every instant is UTC, whole
@@ -63,6 +67,15 @@ type CertFacts struct {
 	RootFinalWindowSince time.Time
 	// RootNotAfter is the live root's NotAfter.
 	RootNotAfter time.Time
+	// FilesFailedSince is when the certificate from outside was first found unusable, and
+	// FilesError says why. The last good one stays in use until it runs out.
+	FilesFailedSince time.Time
+	FilesError       *CertFilesError
+	// FilesNotAfter is the end of the certificate from outside that is in use.
+	FilesNotAfter time.Time
+	// FilesExpiringSince is the beginning of the last fifth of its life, at most 30 days,
+	// once that has begun and nobody has renewed it. It stays when the certificate has run out.
+	FilesExpiringSince time.Time
 	// RootFingerprint is the live root's certificate fingerprint.
 	RootFingerprint [sha256.Size]byte
 }
@@ -111,7 +124,11 @@ func (realClock) timer(at time.Time) (fired <-chan time.Time, stop func() bool) 
 
 type certOptions struct {
 	clock certClock
+	// read reads the files of a certificate from outside, nil for readCertFiles.
+	read readPairFunc
 }
+
+type readPairFunc func(ctx context.Context, f CertFiles, now time.Time) (*tls.Certificate, *filesafe.Reach, error)
 
 // standing is a failure that lasts until a later attempt succeeds.
 type standing struct {
@@ -125,6 +142,8 @@ type standing struct {
 type Certs struct {
 	facts struct {
 		candidateInvalid  time.Time
+		filesSince        time.Time
+		filesErr          *CertFilesError
 		reissue, leafFile standing
 	}
 	retryAt   time.Time
@@ -132,6 +151,10 @@ type Certs struct {
 	rand      io.Reader
 	clock     certClock
 	gen       atomic.Pointer[generation]
+	files     atomic.Pointer[tls.Certificate] // from outside, nil for none
+	outside   outsideCert
+	hanging   hangingRead
+	readPair  readPairFunc
 	logger    *slog.Logger
 	done      chan struct{}
 	cancel    context.CancelFunc
@@ -184,12 +207,17 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 	c := &Certs{
 		clock: o.clock, rand: cryptorand.Reader, logger: logger, bundle: bundle, fixedName: cfg.FixedName,
 		dir: &keyDir{root: root, logger: logger}, done: make(chan struct{}), rearm: make(chan struct{}, 1),
+		readPair: readCertFiles,
+	}
+	if o.read != nil {
+		c.readPair = o.read
 	}
 	if err := c.start(ctx, a); err != nil {
 		_ = root.Close()
 		_ = bundle.root.Close()
 		return nil, err
 	}
+	c.setFiles(ctx, cfg.Files)
 	loopCtx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
 	go c.run(loopCtx)
@@ -204,7 +232,7 @@ func openKeyRoot(dir string, logger *slog.Logger) (*os.Root, error) {
 		return nil, fmt.Errorf("httpserver: CertConfig.Dir: %w", err)
 	}
 	if reach != nil {
-		logger.Warn("httpserver: others can reach the folder of the certificate keys", "reach", reach.String())
+		logger.Warn("httpserver.key_folder.reachable", "reach", reach.String())
 	}
 	return root, nil
 }
@@ -262,7 +290,7 @@ func (c *Certs) startCandidate(st *rootState, now time.Time) {
 		c.facts.candidateInvalid = utcSecond(now)
 	case st.candidate == candidateLoads && st.candFP == st.rootFP:
 		if err := filesafe.RemoveFileInRoot(c.dir.root, candidateFileName); err != nil {
-			c.logger.Warn("httpserver: a copy of the live root left as the candidate root file could not be removed",
+			c.logger.Warn("httpserver.root.remove_failed", "detail", "a copy of the root in use still lies there as the next one",
 				"file", candidateFileName, "error", err)
 		}
 		st.candidate = candidateAbsent
@@ -302,14 +330,17 @@ func leafCurrent(leaf, root *certPair, fixedName string, a *Authorities, now tim
 }
 
 // TLSConfig is a fresh config for the HTTPS listener: HTTP/2 then HTTP/1.1,
-// no session tickets, and the live generation's leaf and root sent on every
-// handshake.
+// no session tickets, and on every handshake the certificate from outside for a
+// name in it, else the live generation's leaf and root.
 func (c *Certs) TLSConfig() *tls.Config {
 	return &tls.Config{
 		MinVersion:             tls.VersionTLS12,
 		NextProtos:             []string{"h2", "http/1.1"},
 		SessionTicketsDisabled: true,
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if pair := c.fromOutside(hello); pair != nil {
+				return pair, nil
+			}
 			return c.gen.Load().tlsCert, nil
 		},
 	}
@@ -321,8 +352,8 @@ func (c *Certs) Authorities() *Authorities { return c.gen.Load().auth }
 // RootFingerprint is the SHA-256 of the live root certificate's DER.
 func (c *Certs) RootFingerprint() [sha256.Size]byte { return fingerprint(c.gen.Load().root.cert.Raw) }
 
-// ServingFingerprint is the SHA-256 of the DER of the serving certificate
-// a new connection receives now.
+// ServingFingerprint is the SHA-256 of the DER of the store's own serving
+// certificate that a new connection receives now, not of one from outside.
 func (c *Certs) ServingFingerprint() [sha256.Size]byte {
 	return fingerprint(c.gen.Load().leaf.cert.Raw)
 }
@@ -348,8 +379,16 @@ func (c *Certs) Facts() CertFacts {
 		ReissueFailedSince:     c.facts.reissue.since,
 		LeafFileUnwrittenSince: c.facts.leafFile.since,
 		CandidateInvalidSince:  c.facts.candidateInvalid,
+		FilesFailedSince:       c.facts.filesSince,
+		FilesError:             c.facts.filesErr,
 	}
 	c.factsMu.Unlock()
+	if pair := c.files.Load(); pair != nil {
+		f.FilesNotAfter = pair.Leaf.NotAfter.UTC()
+		if opens := filesExpiring(pair.Leaf); !c.clock.now().Before(opens) {
+			f.FilesExpiringSince = utcSecond(opens)
+		}
+	}
 	f.RootNotAfter = g.root.cert.NotAfter.UTC()
 	f.RootFingerprint = fingerprint(g.root.cert.Raw)
 	if opens := finalWindowOpens(g.root); !c.clock.now().Before(opens) {

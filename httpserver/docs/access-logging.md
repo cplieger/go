@@ -13,7 +13,7 @@ This page is for a developer wiring httpserver's access log and request metrics.
 
 ## The access line
 
-`Logging(opts...)` is a `Middleware` that reuses a valid inbound `X-Request-ID` or mints a new one. It echoes the id on the response, puts it in the request context and records the status through a `StatusRecorder`. Then it emits one `Info` access line per request.
+`Logging(opts...)` is a `Middleware` that reuses a valid inbound `X-Request-ID` or mints a new one. It echoes the id on the response, puts it in the request context and records the status through a `StatusRecorder`. Then it emits one access line per request, `httpserver.request.answered`, at `Info`. [Log lines](logs.md) has every other line.
 
 An option that adds an attribute or a hook changes nothing until you pass it.
 

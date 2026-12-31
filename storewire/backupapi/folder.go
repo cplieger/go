@@ -34,18 +34,12 @@ func (c *Calls) folders(ctx context.Context, _ httpwire.NoParts) (Folders, error
 	if c.c.Place == "" {
 		return out, nil
 	}
-	names := []string{"."}
-	all, err := soon(&c.hung, lookTime, func() ([]os.DirEntry, error) { return os.ReadDir(c.c.Place) })
+	names, err := c.places()
 	if errors.Is(err, errSlow) {
 		return out, nil
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return out, errors.New("backupapi: the place for the backups cannot be read") // the error has its path
-	}
-	for _, e := range all {
-		if e.Name()[0] != '.' {
-			names = append(names, e.Name())
-		}
 	}
 	live, err := device(c.c.Store.Dir)
 	if err != nil {
@@ -155,11 +149,26 @@ func soon[T any](hung *atomic.Int32, limit time.Duration, f func() (T, error)) (
 	}
 }
 
+// places are the place itself and the folders directly below it, by name.
+func (c *Calls) places() ([]string, error) {
+	all, err := soon(&c.hung, lookTime, func() ([]os.DirEntry, error) { return os.ReadDir(c.c.Place) })
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	names := []string{"."}
+	for _, e := range all {
+		if e.Name()[0] != '.' {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
 // device is the disk of a folder a person has chosen, or an error when that is no
 // folder of the place.
 func (c *Calls) device(name FolderName) (uint64, error) {
 	n := string(name)
-	if c.c.Place == "" || n != filepath.Base(n) || n == ".." || n == "/" {
+	if c.c.Place == "" || n != filepath.Base(n) || n == "/" || n != "." && n[0] == '.' { // a hidden one is in no list
 		return 0, errNoFolder
 	}
 	return soon(&c.hung, lookTime, func() (uint64, error) {

@@ -87,7 +87,7 @@ func (s *rootSweep) visit(rel string, d fs.DirEntry, walkErr error) error {
 			// Lstat decides, since a failed automount reads as absent too.
 			return nil
 		}
-		s.logger.Debug("filesafe.CleanupStaleTempsInRoot: skipping unreadable path",
+		s.logger.Debug("filesafe.cleanup.read_failed",
 			"path", rel, "reason", slogx.Reason(walkErr))
 		s.result.Unreadable++
 		return nil
@@ -132,7 +132,7 @@ func reapStaleTempInRoot(root *os.Root, rel, base string, cutoff time.Time, logg
 			// race as the Lstat arm below.
 			return false, false
 		}
-		logger.Debug("filesafe.CleanupStaleTempsInRoot: could not pin the parent directory",
+		logger.Debug("filesafe.cleanup.open_failed",
 			"path", rel, "reason", slogx.Reason(pinErr))
 		return false, true
 	}
@@ -140,7 +140,7 @@ func reapStaleTempInRoot(root *os.Root, rel, base string, cutoff time.Time, logg
 
 	info, statErr := parent.Lstat(name)
 	if statErr != nil {
-		logger.Debug("filesafe.CleanupStaleTempsInRoot: stat failed", "path", rel, "reason", slogx.Reason(statErr))
+		logger.Debug("filesafe.cleanup.stat_failed", "path", rel, "reason", slogx.Reason(statErr))
 		if errors.Is(statErr, fs.ErrNotExist) {
 			// Vanished between the readdir and the Lstat: a co-mounting reaper, or
 			// the write it belonged to completing its rename. Benign, as below.
@@ -157,7 +157,7 @@ func reapStaleTempInRoot(root *os.Root, rel, base string, cutoff time.Time, logg
 		if errors.Is(rmErr, fs.ErrNotExist) {
 			return false, false
 		}
-		logger.Debug("filesafe.CleanupStaleTempsInRoot: remove failed", "path", rel, "reason", slogx.Reason(rmErr))
+		logger.Debug("filesafe.cleanup.remove_failed", "path", rel, "reason", slogx.Reason(rmErr))
 		return false, true
 	}
 	return true, false

@@ -34,7 +34,7 @@ func TestLimit_stopsGrowth(t *testing.T) {
 	near := false
 	for i := 0; err == nil && i < 100; i++ {
 		err = add(d, long+string(rune('a'+i)))
-		near = near || slices.Contains(state(t, d).Conditions(), sqlitestore.CondNearFull)
+		near = near || slices.Contains(codes(t, state(t, d).Conditions), sqlitestore.CondNearFull)
 	}
 	if !errors.Is(err, sqlitestore.ErrFull) {
 		t.Fatalf("Save() beyond the limit error = %v, want %v", err, sqlitestore.ErrFull)
@@ -108,8 +108,8 @@ func TestState_savesThatTheDiskRefuses(t *testing.T) {
 		}); !errors.Is(err, own) {
 			t.Fatalf("Save() with an error of its own = %v", err)
 		}
-		if s := state(t, d); s.Failed != 2 || !s.FailingSince.Equal(first) || slices.Contains(s.Conditions(), sqlitestore.CondFailing) {
-			t.Errorf("State() = %+v with %v, want two since %v and no condition yet", s, s.Conditions(), first)
+		if s := state(t, d); s.Failed != 2 || !s.FailingSince.Equal(first) || slices.Contains(codes(t, s.Conditions), sqlitestore.CondFailing) {
+			t.Errorf("State() = %+v with %v, want two since %v and no condition yet", s, s.Conditions, first)
 		}
 		if err := errors.Join(d.Limit(t.Context(), sqlitestore.NoLimit), d.Save(t.Context(), insert)); err != nil {
 			t.Fatal(err)
@@ -126,8 +126,8 @@ func TestState_savesThatTheDiskRefuses(t *testing.T) {
 		}
 		time.Sleep(3*time.Minute + time.Second)
 		s := state(t, d)
-		if s.Failed != 3 || !s.FailingSince.Equal(first) || !slices.Contains(s.Conditions(), sqlitestore.CondFailing) {
-			t.Errorf("State() = %+v with %v, want three since %v, and %s", s, s.Conditions(), first, sqlitestore.CondFailing)
+		if s.Failed != 3 || !s.FailingSince.Equal(first) || !slices.Contains(codes(t, s.Conditions), sqlitestore.CondFailing) {
+			t.Errorf("State() = %+v with %v, want three since %v, and %s", s, s.Conditions, first, sqlitestore.CondFailing)
 		}
 		// Something small would fit already, but the room is still short.
 		again()
@@ -135,14 +135,15 @@ func TestState_savesThatTheDiskRefuses(t *testing.T) {
 		testhook.FreeRoom.Store(&little)
 		defer testhook.FreeRoom.Store(nil)
 		time.Sleep(3 * time.Minute)
-		if now := state(t, d); !now.FailingSince.Equal(first) || !slices.Contains(now.Conditions(), sqlitestore.CondFailing) {
-			t.Errorf("State() = %+v with %v on a disk with little room, want %s", now, now.Conditions(), sqlitestore.CondFailing)
+		if now := state(t, d); !now.FailingSince.Equal(first) || !slices.Contains(codes(t, now.Conditions), sqlitestore.CondFailing) {
+			t.Errorf("State() = %+v with %v on a disk with little room, want %s", now, now.Conditions, sqlitestore.CondFailing)
 		}
 		testhook.FreeRoom.Store(nil)
+		d.SoftLimit(1) // the app takes nothing new, and that keeps nobody from trying the disk
 		time.Sleep(time.Minute + time.Second)
 		now := state(t, d)
-		if !now.FailingSince.IsZero() || slices.Contains(now.Conditions(), sqlitestore.CondFailing) || now.Saves != s.Saves {
-			t.Errorf("State() = %+v with %v, want that the disk takes something again, and no save more", now, now.Conditions())
+		if !now.FailingSince.IsZero() || slices.Contains(codes(t, now.Conditions), sqlitestore.CondFailing) || now.Saves != s.Saves {
+			t.Errorf("State() = %+v with %v, want that the disk takes something again, and no save more", now, now.Conditions)
 		}
 		if now.LogBytes <= s.LogBytes {
 			t.Errorf("the log has %d bytes after the store's own try, %d before: nothing went to the disk", now.LogBytes, s.LogBytes)

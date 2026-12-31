@@ -385,7 +385,7 @@ func (p *proxyDialer) dial(ctx context.Context, scheme, network, addr string) (n
 	case u == nil:
 		return p.direct(ctx, network, addr)
 	case network != networkTCP && network != networkTCP4 && network != networkTCP6:
-		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", "disallowed_network")
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf.dial.blocked", "reason", "disallowed_network")
 		return nil, ssrfErr(KindNonPublicIP, "", "SSRF dial: disallowed network", nil).withValue(network)
 	}
 	pt, reason := parseProxyURL(u)
@@ -426,7 +426,7 @@ func (p *proxyDialer) targets(ctx context.Context, network, host string) ([]tunn
 		}
 	}
 	if len(out) == 0 {
-		orDefault(p.logger).Log(ctx, slog.LevelDebug, "ssrf dial failed", "reason", "no_suitable_address")
+		orDefault(p.logger).Log(ctx, slog.LevelDebug, "ssrf.dial.failed", "reason", "no_suitable_address")
 		return nil, &dialError{msg: "dial: no address of the network's family"}
 	}
 	return out, nil
@@ -716,6 +716,6 @@ func (p *proxyDialer) fail(ctx context.Context, r ProxyReason, addr string, caus
 	case ProxyFuncFailed, ProxyInvalidURL, ProxySchemeRefused, ProxyTLSFailed,
 		ProxyAuthRequired, ProxyRefused, ProxyBadResponse, ProxyFixedHostInvalid:
 	}
-	orDefault(p.logger).Log(ctx, level, "ssrf proxy failed", "reason", r.String())
+	orDefault(p.logger).Log(ctx, level, "ssrf.proxy.failed", "reason", r.String())
 	return &ProxyError{Reason: r, addr: addr, cause: holdCause(cause)}
 }

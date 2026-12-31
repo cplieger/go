@@ -76,7 +76,8 @@ type PersonGuard interface {
 // binder calls Refused once, synchronously, just before it sends each such
 // answer after admission that neither Admit nor PersonGuard.Person
 // returned: a binding's own, a hold's, and the binder's person_required
-// for a key. A 401 is Admit's alone, and another service's refusal is
+// for a key. One a handler wrote as a bare status, not through the catalog,
+// comes with an Error that has no code. A 401 is Admit's alone, and another service's refusal is
 // answered with a code that is neither 401 nor 403. docs/binder.md
 // "Refusals the guard did not decide" holds which answers are handed.
 type RefusalAuditor interface {
@@ -220,4 +221,19 @@ func PrincipalOf(ctx context.Context) Principal {
 		return s.p
 	}
 	return Principal{}
+}
+
+// Detached answers a ctx for work that a call begins and that goes on after its answer,
+// such as a job. It has the values of ctx, [PrincipalOf] among them, and does not end with
+// the request. The call's row says nothing about the work: [FindingsOf] takes the fields of
+// the value it is given and every code, as outside of a request, and [Attempt] is "".
+func Detached(ctx context.Context) context.Context {
+	s := scopeOf(ctx)
+	ctx = context.WithoutCancel(ctx)
+	if s == nil {
+		return ctx
+	}
+	after := *s
+	after.detached, after.sent, after.guardSent, after.faults = true, nil, nil, nil
+	return context.WithValue(ctx, scopeKey{}, &after)
 }

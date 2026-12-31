@@ -60,6 +60,10 @@ type wireWriter struct {
 	hint      *hintCell
 	report    *hintReport  // a SetsCredential producer's, nil elsewhere
 	mark      *handlerMark // the request's
+	// outer is the mark of an outer API's request whose handler dispatched
+	// this one, nil for none, and passed what send named there.
+	outer  *handlerMark
+	passed []string
 	// refusal is the RefusalAuditor's record of the refusal the answer is,
 	// handed when the answer is sent.
 	refusal *owedRefusal
@@ -84,9 +88,11 @@ type wireWriter struct {
 	replaced errcode.Code
 	last     []byte // a declared length's last byte, once written
 	held     bytes.Buffer
-	left     int64 // bytes to the declared length
+	left     int64         // bytes to the declared length
+	lifted   time.Duration // the server's WriteTimeout, which a Held row's wait has not
 	status   int
 	answered int  // the token of the refusal the answer is, 0 for none
+	audits   bool // the API's guard is a RefusalAuditor
 	own      bool // a producer writes the status
 	hold     bool // a Raw or Redirect producer's answer
 	head     bool // a HEAD: the final headers wait for finish
@@ -150,8 +156,10 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // A final status judges the mark the header holds (refusalMark), on the
 // writer's own goroutine: a late refusal fails the row, and one that
 // arrives with its own status is the answer, whose auditor record send
-// hands. A status with no mark is no refusal, whatever its code. An upload
-// read past its cap is the answer while nothing went out (capped).
+// hands. A producer's first final status with no mark meets the rules of a
+// refusal by its code: a 401 after admission fails the row (unchallenged),
+// and a 403 owes the auditor a refusal with no code. An upload read past
+// its cap is the answer while nothing went out (capped).
 func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
@@ -159,7 +167,7 @@ func (w *wireWriter) WriteHeader(code int) {
 		}
 		return
 	}
-	f, refused := w.mark.unmark(w.w.Header())
+	f, refused := w.mark.unmark(w.w.Header(), code)
 	switch {
 	case w.replaced != "":
 	case w.capped():
@@ -168,8 +176,13 @@ func (w *wireWriter) WriteHeader(code int) {
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
 		w.a.failRow(w, msgLateRefusal)
 	case w.status != 0:
+	case w.own && !refused && w.mark.unchallenged(code):
+		w.a.failRow(w, msgUnchallenged)
 	default:
 		w.refusal, w.answered, w.code = f.owed, f.token, f.code
+		if w.own && !refused {
+			w.refusal = w.mark.owed(w.r, code, "", &Error{}, false)
+		}
 		w.take(code)
 	}
 }
@@ -347,7 +360,19 @@ func (w *wireWriter) send() {
 	}
 	dropTrailers(h)
 	takeMark(h)
+	w.passOn(h)
+	if w.lifted > 0 {
+		_ = w.SetWriteDeadline(time.Now().Add(w.lifted))
+	}
 	w.w.WriteHeader(w.status)
+}
+
+// passOn marks a refusal that was judged here, so the outer row's writer takes it as it is.
+func (w *wireWriter) passOn(h http.Header) {
+	if w.outer != nil && (w.status == http.StatusUnauthorized || w.status == http.StatusForbidden && w.audits) {
+		w.outer.mark(h, markedRefusal{status: w.status, passed: true})
+		w.passed = h[refusalMark]
+	}
 }
 
 // onEnd has f run once the row's handler has returned, or the request ended
@@ -450,6 +475,15 @@ func (w *wireWriter) SetWriteDeadline(t time.Time) error {
 	return http.NewResponseController(w.w).SetWriteDeadline(t)
 }
 
+// lift takes the server's WriteTimeout away for as long as a Held row waits.
+// It runs from the request's start, so it would cut a wait that is longer. The
+// answer gets it whole (send), so a slow reader keeps no connection.
+func (w *wireWriter) lift() {
+	if srv, ok := w.in.Context().Value(http.ServerContextKey).(*http.Server); ok && srv.WriteTimeout > 0 && w.SetWriteDeadline(time.Time{}) == nil {
+		w.lifted = srv.WriteTimeout
+	}
+}
+
 func (w *wireWriter) EnableFullDuplex() error {
 	return http.NewResponseController(w.w).EnableFullDuplex()
 }
@@ -531,12 +565,16 @@ func (w *wireWriter) untouched() bool {
 }
 
 // checkStatus logs a status a Raw, Stream or Redirect producer writes off
-// its row: off the conditional rule, else undeclared.
+// its row, off the conditional rule or undeclared, and a 429 that says no
+// time to come back.
 func (w *wireWriter) checkStatus(code int) {
 	ctx := w.r.Context()
 	if p := w.conditionalProblem(code); p != "" {
 		w.a.log().ErrorContext(ctx, "httpwire: a handler's answer breaks its row's conditional rule", "row", w.ep.Name, "status", code, "problem", p)
 		return
+	}
+	if code == http.StatusTooManyRequests && w.Header().Get(headerRetryAfter) == "" {
+		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a 429 with no Retry-After, so its caller cannot tell when to come back", "row", w.ep.Name)
 	}
 	if w.undeclared(code) {
 		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a success status its row does not declare", "row", w.ep.Name, "status", code)

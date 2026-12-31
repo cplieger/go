@@ -27,7 +27,11 @@ func (s *Section[T]) fresh() (v T) {
 // decode reads a stored body. What it does not have comes from the default, and so
 // does a field that has another type now: bad names it.
 func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err error) {
-	v = s.fresh()
+	return s.decodeOver(s.fresh(), body)
+}
+
+// decodeOver is decode with v in the place of the default.
+func (s *Section[T]) decodeOver(v T, body string) (_ T, bad errcode.FieldErrors, err error) {
 	if body == "" {
 		return v, nil, nil
 	}
@@ -35,11 +39,30 @@ func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err erro
 	if err != nil {
 		return v, nil, err
 	}
+	broken := errcode.FieldErrors{{Path: wholeBody, Code: errcode.FieldMalformed}}
+	if !json.Valid([]byte(body)) {
+		return v, broken, nil
+	}
 	var next T // decoding into the default would bring back deleted entries of its maps
-	if !json.Valid([]byte(body)) || read(overlay(reflect.TypeFor[T](), def, []byte(body), "", &bad), &next) != nil {
-		return v, nil, fmt.Errorf("settings: section %q is no valid JSON", s.Name)
+	if read(overlay(reflect.TypeFor[T](), def, []byte(body), "", &bad), &next) != nil {
+		return v, broken, nil
 	}
 	return next, bad, nil
+}
+
+// wholeBody is the path of a section that nobody can read any of.
+const wholeBody = "body"
+
+// broken reports a stored body that nobody can read any of. A field can be named "body" too.
+func (s *Section[T]) broken(body string, bad errcode.FieldErrors) bool {
+	var fields map[string]json.RawMessage
+	switch {
+	case body == "":
+		return false
+	case fieldTypes(reflect.TypeFor[T]()) == nil: // the value is one, such as a list or a map
+		return slices.ContainsFunc(bad, func(f errcode.Field) bool { return f.Path == wholeBody })
+	}
+	return json.Unmarshal([]byte(body), &fields) != nil || fields == nil
 }
 
 // overlay puts what is stored over the default, field by field. Only a struct has
@@ -76,7 +99,7 @@ func whole(t reflect.Type, def, stored json.RawMessage, at string, bad *errcode.
 	if left := entries(t, stored, at, bad); left != nil && fits(t, left) {
 		return left
 	}
-	*bad = append(*bad, errcode.Field{Path: cmp.Or(at, "body"), Code: errcode.FieldMalformed})
+	*bad = append(*bad, errcode.Field{Path: cmp.Or(at, wholeBody), Code: errcode.FieldMalformed})
 	return def
 }
 
@@ -154,6 +177,25 @@ func joined(v any, otherwise json.RawMessage) json.RawMessage {
 		return otherwise
 	}
 	return b
+}
+
+// without takes the fields at these paths out of a value.
+func without(t reflect.Type, body json.RawMessage, paths []string, at string) json.RawMessage {
+	fields := fieldTypes(t)
+	var all map[string]json.RawMessage
+	if fields == nil || len(paths) == 0 || json.Unmarshal(body, &all) != nil {
+		return body
+	}
+	for name, v := range all {
+		p := below(t, at, name)
+		switch in := func(lost string) bool { return touches(lost, p) }; {
+		case slices.Contains(paths, p):
+			delete(all, name)
+		case fields[name] != nil && slices.ContainsFunc(paths, in):
+			all[name] = without(fields[name], v, paths, p)
+		}
+	}
+	return joined(all, body)
 }
 
 func isNull(b []byte) bool { return string(bytes.TrimSpace(b)) == "null" }

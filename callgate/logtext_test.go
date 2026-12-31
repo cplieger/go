@@ -30,14 +30,14 @@ func TestStoreErrorTextNotLogged(t *testing.T) {
 			b := newGate(t, st, mod).Bind(t.Context(), secret("key-a"))
 			_ = b.Call(t.Context(), callgate.Person, returns(nil))
 			st.fault(&st.putErr, plain)
-			_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+			_ = b.Call(t.Context(), callgate.Person, third(b))
 		}},
 		{name: "hash_fails_deadline", class: `err_class="deadline exceeded"`, run: func(t *testing.T, mod func(*callgate.Config)) {
 			st := newStore()
 			b := newGate(t, st, mod).Bind(t.Context(), secret("key-a"))
 			_ = b.Call(t.Context(), callgate.Person, returns(nil))
 			st.fault(&st.hashErr, deadline)
-			_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+			_ = b.Call(t.Context(), callgate.Person, third(b))
 		}},
 		{name: "read_fails_canceled", class: `err_class="context canceled"`, run: func(t *testing.T, mod func(*callgate.Config)) {
 			st := newStore()

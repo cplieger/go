@@ -18,7 +18,8 @@ httpserver is built for a Go service on `http.ServeMux` that faces a browser or 
 - `SPA` serves only the files your bundle's manifest lists, with the policy on every answer and year-long caching for hashed assets. A stable entry, such as a service worker, keeps one URL at the root and revalidates on every load. `httpservertest.CheckSPA` checks every path in a test.
 - The access log caps the path and method it writes, and metric labels stay bounded.
 - `imagecache` serves an upstream's images from your own origin, each one's type checked against its bytes, kept in a bounded directory and answered with an ETag.
-- The [two-port listener](docs/listener.md) serves HTTPS from the first start under a root the app creates once and keeps, and answers its plain HTTP port with only a redirect, a trusted proxy's forwarded HTTPS and a protocol surface's read routes, refusing everything else before any route runs and before the body is read.
+- [`OpenPorts`](docs/listener.md#opening-it) opens an app's HTTPS, HTTP and ops ports with their certificates, checks and limits in one call, takes a change of the settings while they run, and closes everything after the last request.
+- The [two-port listener](docs/listener.md) serves HTTPS from the first start under a root the app creates once and keeps, and answers its plain HTTP port with only a redirect, a trusted proxy's forwarded HTTPS, a protocol surface's read routes and, where you allow it, an API key from home, refusing everything else before any route runs and before the body is read.
 - `New` leaves the write timeout off, so streams stay open. `Run` drains in-flight requests within a grace period, and the ops listener keeps `/healthz` answering through the drain.
 
 Consider [chi](https://github.com/go-chi/chi) for route groups and sub-routers, or [golang.org/x/time/rate](https://pkg.go.dev/golang.org/x/time/rate) for a limiter that waits instead of refusing.
@@ -109,7 +110,8 @@ A service that browsers reach should also refuse unknown `Host` names. Build a `
 - Single-page apps: `SPA` (`SPAConfig`), `Page`, `CheckPages`, `NewPageMatcher` (`PageMatcher`, `PageMatch`), `NotFound`, the manifest (`BundlePath`, `ReadBundle`, `Bundle`, `BundleEntry`, `BundleKind`), `SPAPolicy`, `CheckShell`, and `OutagePage` (`OutageConfig`, `OutageFile`, `OutageClass`).
 - Upstream images in `imagecache`: `New` (`Options`, `Key`, `Image`, `Fetch`), `Cache.Serve`, `Forget`, `ForgetSpace`, `Shutdown`, `CodeSpecs`.
 - Test helpers in `httpservertest`: `CheckSPA`, `CheckNoUI`, `CheckCodeSpecs`.
-- The two-port listener: `NewAuthorities` (`Authorities` with `Admits`, `AuthorityRefusals`), `OpenCerts` (`CertConfig`, `Certs` with `TLSConfig`, `Authorities`, `Save`, `RootFingerprint`, `ServingFingerprint`, `RootExpiry`, `RootFinalWindow`, `StageRoot`, `ActivateRoot`, `Facts` and `Close`, `CertFacts`, `RootRefusalError`), `ListenTLS`, `NewTrustedProxies` (`TrustedProxies` with `Replace`, `Check`, `Live`, `Refused` and `Close`, `ProxyRefusals`), `HTTPSGate` and `HTTPGate` (`GateConfig` with `HSTS`, `CredentialNames`, `ProtocolSurface`), `MatchedAuthority`, `CountsAsHTTPS`, `CrossOriginCovers`, `WithTestAuthority`, `WithTestAuthorityCovering`, `ConditionCodes`.
+- All ports in one call: `OpenPorts` (`PortsConfig`, `PortAddrs`, `PortSettings`, `ErrPortsCertificates`), whose `Ports` has `Run` (`Site`), `Close`, `Check` (`PortsCheck`), `Apply`, `Conditions`, `OpsHosts`, `Addrs`, `Certs` and `TrustedProxies`.
+- The two-port listener: `NewAuthorities` (`Authorities` with `Admits`, `AuthorityRefusals`), `OpenCerts` (`CertConfig`, `Certs` with `TLSConfig`, `Authorities`, `Save`, `RootFingerprint`, `ServingFingerprint`, `RootExpiry`, `RootFinalWindow`, `StageRoot`, `ActivateRoot`, `UseFiles`, `Facts` and `Close`, `CertFiles`, `CertFilesError`, `CertFilesReason`, `CertFacts`, `RootRefusalError`), `ListenTLS`, `NewTrustedProxies` (`TrustedProxies` with `Replace`, `Check`, `Live`, `Refused` and `Close`, `ProxyRefusals`), `HTTPSGate` and `HTTPGate` (`GateConfig` with `HSTS`, `CredentialNames`, `ProtocolSurface`), `MatchedAuthority`, `CountsAsHTTPS`, `CrossOriginCovers`, `WithTestAuthority`, `WithTestAuthorityCovering`, `ConditionCodes`.
 - Server: `New` with `WithSlogErrorLog`, `Run` with `WithPreDrain`, `WithTeardown`, `WithServeExit` and `WithShutdownGrace`, `ErrShutdownGraceExpired`, `AwaitDone`, `CausedByCancellation`, and the ops listener for `/healthz`, `/readyz` and `/metrics`: `ListenAddr`, `ListenOps` (`OpsConfig`, `Ops`), `RunWithOps` (`Served`), and `Listen` and `CheckListenAddrs` over `ListenSetting`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpserver/v3).
@@ -164,6 +166,7 @@ When `Serve` returns before `ctx` is cancelled, for example because the listener
 ## Documentation
 
 - [Middleware](docs/middleware.md) covers ordering, recovery, security headers, compression, timeouts and rate limits.
+- [Log lines](docs/logs.md) lists every line httpserver writes, with its level and fields.
 - [Access logging and metrics](docs/access-logging.md) covers request ids, the log line and the metric hook.
 - [Client IP, hosts and credentials](docs/trust-checks.md) covers proxy trust, the Host allowlist, cross-origin writes, loopback checks, credentials and failed-authentication limits.
 - [Requests and responses](docs/requests-and-responses.md) covers the JSON helpers, the error envelope and its codes, body decoding and path checks.

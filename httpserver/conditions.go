@@ -31,6 +31,21 @@ func ConditionCodes() health.Codes {
 			Meaning: "The candidate root file does not load as a certificate and key pair.",
 		},
 		{
+			Name: "tls_files_failing", Level: health.LevelProblem,
+			Facts: []health.FactSpec{
+				{Name: "file", Kind: health.FactText, Meaning: "The file the reason is about, certificate or key."},
+				{Name: "reason", Kind: health.FactText, Meaning: "Why it cannot be used, such as mismatch or expired."},
+			},
+			Meaning: "The certificate from outside cannot be used as it is now. The last good one stays in use until it runs out. After that, open the app by the address of its machine.",
+		},
+		{
+			Name: "tls_files_expiring", Level: health.LevelProblem,
+			Facts: []health.FactSpec{
+				{Name: "not_after_at", Kind: health.FactInstant, Meaning: "When the certificate from outside runs out."},
+			},
+			Meaning: "The certificate from outside runs out soon or has run out, and nobody has renewed it. After its end, open the app by the address of its machine.",
+		},
+		{
 			Name: "trusted_proxies_refused", Subject: "trusted_proxy", Level: health.LevelProblem,
 			Meaning: "A trusted proxy entry is not an address or a network, or names everybody, so it counts for nothing. The others do.",
 		},

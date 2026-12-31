@@ -118,7 +118,7 @@ func newTrustedProxies(ctx context.Context, entries []string, o trustOptions) (t
 		// The socket opens before the first read, so a change between them is heard.
 		if conn, err = t.open(); err != nil {
 			t.sockDead = true
-			orDefault(t.logger).Warn("httpserver: route watch lost, so no trusted network counts until it reopens", "error", err)
+			orDefault(t.logger).Warn("httpserver.routes.watch_lost", "detail", "no trusted network counts until the watch is open again", "error", err)
 		}
 	}
 	t.mu.Lock()
@@ -287,12 +287,12 @@ func (t *TrustedProxies) tell(s *trustSnapshot, err error) {
 	log := orDefault(t.logger)
 	switch {
 	case err != nil:
-		log.Warn("httpserver: the host's routes and addresses cannot be read, so no trusted network counts until they can", "error", err, "positions", loggedPositions(s.networks))
+		log.Warn("httpserver.routes.read_failed", "detail", "no trusted network counts until the host's routes and addresses can be read", "error", err, "positions", loggedPositions(s.networks))
 	case s.readable && len(s.networks) > 0:
-		log.Info("httpserver: a whole network is trusted as a proxy, so every machine in it can name any client", "positions", loggedPositions(s.networks))
+		log.Info("httpserver.proxy.network_trusted", "detail", "every machine in the network can name any client", "positions", loggedPositions(s.networks))
 	}
 	if len(s.refusals.Relays) > 0 {
-		log.Warn("httpserver: the default gateway or an address of this host is trusted as a proxy, so whoever reaches the app through a published port may be able to name any client", "positions", loggedPositions(s.refusals.Relays))
+		log.Warn("httpserver.proxy.gateway_trusted", "detail", "whoever reaches the app through a published port may be able to name any client", "positions", loggedPositions(s.refusals.Relays))
 	}
 }
 
@@ -353,9 +353,9 @@ func (t *TrustedProxies) setDead(dead bool, err error) {
 	t.sockDead = dead
 	t.checkLocked()
 	if dead {
-		orDefault(t.logger).Warn("httpserver: route watch lost, so no trusted network counts until it reopens", "error", err)
+		orDefault(t.logger).Warn("httpserver.routes.watch_lost", "detail", "no trusted network counts until the watch is open again", "error", err)
 	} else {
-		orDefault(t.logger).Info("httpserver: route watch reopened and the routes re-read")
+		orDefault(t.logger).Info("httpserver.routes.watch_recovered")
 	}
 }
 

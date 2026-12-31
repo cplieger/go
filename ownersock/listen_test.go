@@ -75,21 +75,20 @@ func onDefaultLogger(t *testing.T) *syncBuffer {
 	return buf
 }
 
-// refusedWriter requires Listen's refusal of a socket directory another
-// principal can modify, before the lock file or the socket exists.
-func refusedWriter(t *testing.T, path string) {
+// warnedWriter requires Listen to serve in a directory others can change, with one warning
+// that names the socket.
+func warnedWriter(t *testing.T, path string) {
 	t.Helper()
-	ln, err := Listen(Config{Path: path, Logger: slog.New(slog.DiscardHandler)})
-	if err == nil {
-		_ = ln.Close()
-		t.Fatal("Listen succeeded, want the directory refused")
+	logs := &syncBuffer{}
+	listens(t, path, slog.New(slog.NewTextHandler(logs, nil)))
+	dials(t, path)
+	out := logs.String()
+	if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "msg=ownersock.folder.writable ") {
+		t.Errorf("logs %q, want one warning that others can change the directory", out)
 	}
-	if cerr, ok := errors.AsType[*filesafe.CustodyError](err); !ok || !errors.Is(err, filesafe.ErrNoCustody) || cerr.Kind != filesafe.CustodyWriter {
-		t.Errorf("Listen: %v, want filesafe's custody refusal of a writer", err)
+	if !strings.Contains(out, "path="+path) {
+		t.Errorf("the warning %q does not name the socket", out)
 	}
-	noSecret(t, err, "ownersock: socket directory: ")
-	absent(t, path+".lock")
-	absent(t, path)
 }
 
 // unix(7): Linux's sun_path is 108 bytes and a pathname socket's path is
@@ -187,11 +186,11 @@ func TestListen_custody(t *testing.T) {
 		listens(t, path, slog.New(slog.NewTextHandler(logs, nil)))
 		dials(t, path)
 		out := logs.String()
-		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "others can reach the socket's directory") {
+		if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "msg=ownersock.folder.reachable ") {
 			t.Errorf("logs %q, want one warning about the reach", out)
 		}
-		if strings.Contains(out, secretDir) {
-			t.Errorf("the warning %q names the directory", out)
+		if !strings.Contains(out, "path="+path) {
+			t.Errorf("the warning %q does not name the socket", out)
 		}
 		if got := defaults.String(); got != "" {
 			t.Errorf("slog.Default got %q, want nothing beside Config.Logger", got)
@@ -199,19 +198,19 @@ func TestListen_custody(t *testing.T) {
 		wantMode(t, dir, 0o750)
 	})
 	for _, mode := range []os.FileMode{0o707, 0o770} {
-		t.Run(fmt.Sprintf("a %#o directory others can write is refused unchanged", mode), func(t *testing.T) {
+		t.Run(fmt.Sprintf("a %#o directory others can write is served with a warning, unchanged", mode), func(t *testing.T) {
 			dir, path := secretSock(t)
 			modeDir(t, dir, mode)
-			refusedWriter(t, path)
+			warnedWriter(t, path)
 			wantMode(t, dir, mode)
 		})
 	}
-	t.Run("a directory under a parent others can write, not sticky, is refused and not made", func(t *testing.T) {
+	t.Run("a directory made under a parent others can write, not sticky, is served with a warning", func(t *testing.T) {
 		parent := filepath.Join(shortRoot(t), secretDir)
 		modeDir(t, parent, 0o777)
 		dir := filepath.Join(parent, "d")
-		refusedWriter(t, filepath.Join(dir, "s.sock"))
-		absent(t, dir)
+		warnedWriter(t, filepath.Join(dir, "s.sock"))
+		wantMode(t, dir, 0o700)
 	})
 	t.Run("a directory made under a sticky parent others can write is served", func(t *testing.T) {
 		parent := filepath.Join(shortRoot(t), "shared")
@@ -220,25 +219,16 @@ func TestListen_custody(t *testing.T) {
 		listens(t, path, nil)
 		dials(t, path)
 	})
-	t.Run("a lock file others can open, in a directory they can reach, is refused", func(t *testing.T) {
+	t.Run("a lock file that got the rights of a shared folder is used", func(t *testing.T) {
 		dir, path := secretSock(t)
-		modeDir(t, dir, 0o750)
+		modeDir(t, dir, 0o770)
 		if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(path+".lock", 0o644); err != nil {
+		if err := os.Chmod(path+".lock", 0o660); err != nil {
 			t.Fatal(err)
 		}
-		ln, err := Listen(Config{Path: path, Logger: slog.New(slog.DiscardHandler)})
-		if err == nil {
-			_ = ln.Close()
-			t.Fatal("Listen succeeded, want the lock file refused")
-		}
-		if !errors.Is(err, filesafe.ErrNoCustody) {
-			t.Errorf("Listen: %v, want ErrNoCustody", err)
-		}
-		noSecret(t, err, "ownersock: socket lock: ")
-		absent(t, path)
+		warnedWriter(t, path)
 	})
 	t.Run("a lock file granting others read, in a directory only its user can search, is served", func(t *testing.T) {
 		dir, path := sockPaths(t)
@@ -465,7 +455,7 @@ func TestListen_chmodStaysInTheDirectory(t *testing.T) {
 	if err := os.Chmod(outside, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	old := chmod
+	old, swapped := chmod, false
 	chmod = func(root *os.Root, name string, mode os.FileMode) error {
 		if err := os.Remove(path); err != nil {
 			return err
@@ -473,12 +463,16 @@ func TestListen_chmodStaysInTheDirectory(t *testing.T) {
 		if err := os.Symlink(outside, path); err != nil {
 			return err
 		}
+		swapped = true
 		return old(root, name, mode)
 	}
 	t.Cleanup(func() { chmod = old })
 	if ln, err := Listen(Config{Path: path}); err == nil {
 		_ = ln.Close()
 		t.Error("Listen succeeded with the socket's name swapped for a symlink out of its directory, want the chmod refused")
+	}
+	if !swapped {
+		t.Fatal("Listen ended before the swap")
 	}
 	fi, err := os.Stat(outside)
 	if err != nil {

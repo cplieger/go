@@ -86,7 +86,7 @@ func TestWriteJSONStatus_encodeFailureCommitsStatusAndWarns(t *testing.T) {
 	if recs[0].Level != slog.LevelWarn {
 		t.Errorf("log level = %v, want Warn", recs[0].Level)
 	}
-	if recs[0].Message != "httpserver: json encode failed after status committed" {
+	if recs[0].Message != "httpserver.answer.encode_failed" {
 		t.Errorf("log message = %q", recs[0].Message)
 	}
 	m := attrsOf(recs[0])

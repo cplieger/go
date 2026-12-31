@@ -852,6 +852,15 @@ func TestRestore_changedByAStranger(t *testing.T) {
 			if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: bad}); !errors.Is(err, sqlitestore.ErrForeign) && !errors.Is(err, sqlitestore.ErrDamaged) { // SQLite refuses some by itself
 				t.Errorf("Restore() error = %v, want %v", err, sqlitestore.ErrForeign)
 			}
+			s := open(t, c)
+			defer s.Close(t.Context())
+			b, err := s.InBackup(sqlitestore.Restoring{File: "app", Backup: bad})
+			if err == nil {
+				err = b.Read(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil })
+			}
+			if !errors.Is(err, sqlitestore.ErrForeign) && !errors.Is(err, sqlitestore.ErrDamaged) {
+				t.Errorf("a read of the backup: error = %v, want %v", err, sqlitestore.ErrForeign)
+			}
 		})
 	}
 	if err := sqlitestore.Restore(t.Context(), c, sqlitestore.Restoring{File: "app", Backup: good}); err != nil {

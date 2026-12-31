@@ -492,7 +492,7 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 	if c.logLevel != nil {
 		lvl = c.safeLogLevel(r, status, id, path)
 	}
-	orDefault(c.logger).Log(context.Background(), lvl, "http", args...)
+	orDefault(c.logger).Log(context.Background(), lvl, "httpserver.request.answered", args...)
 	if c.recordRoute != nil {
 		c.safeRecordMetric(r, path, status, d, id, refusal)
 	}
@@ -506,7 +506,7 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 func (c *logConfig) safeLoggedPath(r *http.Request, id string) (path string) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: path transform failed",
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver.path_transform.panicked",
 				append(slogx.PanicAttrs(v), slog.String("request_id", id))...)
 			path = redactedPathFallback
 		}
@@ -531,7 +531,7 @@ func (c *logConfig) resolvePathValue(r *http.Request) string {
 func (c *logConfig) safeClientIP(r *http.Request, id, path string) (ip string, ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: client_ip resolver failed",
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver.client_ip.panicked",
 				append(slogx.PanicAttrs(v),
 					slog.String("request_id", id),
 					slog.String("method", boundLoggedMethod(r.Method)),
@@ -552,7 +552,7 @@ func (c *logConfig) safeClientIP(r *http.Request, id, path string) (ip string, o
 func (c *logConfig) safeLogLevel(r *http.Request, status int, id, path string) (lvl slog.Level) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: log level hook failed",
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver.log_level.panicked",
 				append(slogx.PanicAttrs(v),
 					slog.String("request_id", id),
 					slog.String("method", boundLoggedMethod(r.Method)),
@@ -573,7 +573,7 @@ func (c *logConfig) safeLogLevel(r *http.Request, status int, id, path string) (
 func (c *logConfig) safeRecordMetric(r *http.Request, path string, status int, d time.Duration, id string, refusal errcode.Code) {
 	defer func() {
 		if v := recover(); v != nil {
-			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver: metric hook failed",
+			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver.metric_hook.panicked",
 				append(slogx.PanicAttrs(v),
 					slog.String("request_id", id),
 					slog.String("method", boundLoggedMethod(r.Method)),

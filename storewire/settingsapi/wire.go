@@ -80,13 +80,18 @@ func ViewOf[T any](st settings.Stored[T]) View[T] { //nolint:gocritic // the sto
 		v.Secrets[name] = SecretState(state)
 	}
 	for _, f := range invalid(st.Value, st.Invalid) {
-		x := Fault{Path: inValue(isForm(reflect.TypeFor[T]()), f.Path), Code: f.Code}
-		if f.Range != nil {
-			x.Range = &httpwire.EnvelopeRange{Min: f.Range.Min, Max: f.Range.Max, Of: f.Range.Of}
-		}
-		v.Invalid = append(v.Invalid, x)
+		f.Path = inValue(isForm(reflect.TypeFor[T]()), f.Path)
+		v.Invalid = append(v.Invalid, faultOf(f))
 	}
 	return v
+}
+
+func faultOf(f errcode.Field) Fault {
+	x := Fault{Path: f.Path, Code: f.Code}
+	if f.Range != nil {
+		x.Range = &httpwire.EnvelopeRange{Min: f.Range.Min, Max: f.Range.Max, Of: f.Range.Of}
+	}
+	return x
 }
 
 // invalid is found, what the store holds against v, and what v's types do, which

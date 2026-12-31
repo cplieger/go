@@ -2,6 +2,22 @@
 
 This page lists, newest first, each change of ownersock that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff ownersock/<old tag>..ownersock/<new tag> -- ownersock/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `ownersock: others can reach the socket's directory` | `ownersock.folder.reachable` |
+| `ownersock: others can change the socket's directory, so they can take the socket away; no command goes to a server of theirs` | `ownersock.folder.writable` |
+| `ownersock: refused a connection from another user` | `ownersock.peer.refused` |
+
+## Listen warns of a socket directory others can change
+
+`Listen` refused a socket directory that others can write, or that lies in a folder others can write, and a lock file that others can open. It serves there now and logs one warning, `ownersock: others can change the socket's directory`. Make this edit:
+
+1. A test that makes `Listen` fail on purpose with such a directory uses a path that is a file, or one that is too long.
+
 ## A peer is refused while the overflow uid cannot be read
 
 `ownersock` took 65534 for the kernel's overflow uid when it could not read `/proc/sys/kernel/overflowuid`. It now refuses every peer until it can, on both sides, and the server's log names the file.
@@ -12,14 +28,11 @@ This page lists, newest first, each change of ownersock that asks you to make an
 
 ownersock supports Linux only: its code and tests for other systems are gone, and CI builds and tests it on Linux only. Build and deploy it for Linux; a program that must build for another system keeps its current pin. A Linux build needs no change.
 
-## Listen refuses a socket directory others can modify, and fails off Linux
+## Listen fails off Linux, and no longer waits for ever
 
-`Listen` now judges the socket's directory by who can modify it, with `filesafe.Trust{}.CheckCustody`, and no longer by who can read it. Off Linux it fails at start. Make these edits:
-
-1. Give the socket a directory that the server's user owns, that is not a symlink, and that only root and that user can modify, by mode and by access-control list, inside directories others cannot modify. A sticky directory such as `/tmp` may let others create entries when root or the server's user owns it, its access-control list lets no one else take it, and no link on the way is another user's. `Listen` refuses a directory of mode 0707 or 0770, one whose access-control list lets another user or a group write it, and one inside a directory that is not sticky and that others can write. Such a user could unlink the socket and bind their own, or hold the lock file's lease so the app never starts. A missing directory is not created under a path others can modify. The refusal matches `filesafe.ErrNoCustody` with `errors.Is`, and `errors.As` gives a `*filesafe.CustodyError` whose `Kind` is `filesafe.CustodyWriter` for a writer. Replace a match on `filesafe.ErrModeTooOpen` for the socket directory with one on `filesafe.ErrNoCustody`.
-2. A directory others can only read and search, such as one of mode 0750 or 0755, is served. `Listen` logs one warning for it, `ownersock: others can reach the socket's directory`, on `Config.Logger` instead of `slog.Default()`, and the warning names no path. Update a test that expects such a directory refused: one that makes `Listen` fail on purpose, for example to show that the app starts without its admin socket, uses a directory others can write, such as one of mode 0770. In such a directory a lock file that grants others access, such as a `<socket path>.lock` of mode 0644, is refused with `filesafe.ErrNoCustody` once `Listen` takes its lease, or fails with `filesafe.ErrLeaseHeld` while another process holds it: narrow it in place (`chmod 0600` and drop its access-control entries), or remove it while no start of the app runs, and `Listen` creates it again at 0600.
-3. Off Linux, `Listen` fails before it touches the path, with an error that matches `errors.ErrUnsupported`. On macOS and the BSDs it used to bind a socket whose `Accept` refused every connection. An app that goes on without its admin socket when `Listen` fails now starts that way there, and one that stops on the error no longer starts off Linux. Match `errors.ErrUnsupported` to word it as an unsupported platform rather than a path refusal.
-4. A start that waits 10 seconds for the socket's lease, because another process holds it, fails with an error that matches `filesafe.ErrLeaseHeld`. It used to wait until the holder let go.
+1. Off Linux, `Listen` fails before it touches the path, with an error that matches `errors.ErrUnsupported`. On macOS and the BSDs it used to bind a socket whose `Accept` refused every connection. An app that goes on without its admin socket when `Listen` fails now starts that way there, and one that stops on the error no longer starts off Linux.
+2. A start that waits 10 seconds for the socket's lease, because another process holds it, fails with an error that matches `filesafe.ErrLeaseHeld`. It used to wait until the holder let go.
+3. The warning about a directory others can read, `ownersock: others can reach the socket's directory`, goes to `Config.Logger` instead of `slog.Default()`, and names no path.
 
 ## The client checks the server's user
 

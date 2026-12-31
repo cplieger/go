@@ -9,7 +9,7 @@ import (
 // TestSameStateSeesEachField: publish hears a change in any field the gate
 // sets, so the observer misses none.
 func TestSameStateSeesEachField(t *testing.T) {
-	base := State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: "the credential was refused: answered 401", Disable: DisableRefused, Status: 401}
+	base := State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: "the credential was refused 3 times: answered 401", Disable: DisableRepeated, Status: 401}
 	edits := map[string]func(*State){
 		"until":   func(s *State) { s.Until = time.Unix(1, 0) },
 		"health":  func(s *State) { s.Health = HealthDegraded },
@@ -18,7 +18,7 @@ func TestSameStateSeesEachField(t *testing.T) {
 		"group":   func(s *State) { s.Group = "arr" },
 		"pools":   func(s *State) { s.Pools = []PoolState{{Name: "search"}} },
 		"rest":    func(s *State) { s.rest.Health = HealthDegraded },
-		"disable": func(s *State) { s.Disable = DisableRepeated },
+		"disable": func(s *State) { s.Disable = 0 },
 		"status":  func(s *State) { s.Status = 403 },
 	}
 	for name, edit := range edits {

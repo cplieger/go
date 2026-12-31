@@ -4,7 +4,7 @@ The package `backupapi` gives the backups of your app its calls: see them, make 
 
 ## What a person does
 
-Somebody opens "Backups" and sees one line for each night: when it was made, by which version, how much is in it, and what is not. "Make a backup now" makes one. "Bring back" says what will be gone, asks for the sign-in once more, and starts the app again with the old data. What was there before stays for 30 days, and they can go back to it in the same way.
+Somebody opens "Backups" and sees one line for each night: when it was made, by which version, how much is in it, and what is not. "Make a backup now" makes one. "Bring back" says what will be gone, asks for the sign-in once more, and starts the app again with the old data. What was there before stays for 30 days, and they can go back to it in the same way. "Bring back the settings only" keeps the data of today, and the app goes on running.
 
 No call hands out a file. A backup leaves the server only through the folder it lies in.
 
@@ -23,10 +23,13 @@ backups, err := backup.New(backup.Config{
 calls, err = backupapi.New(backupapi.Config{
 	Backups: backups, Store: config, Open: func() *sqlitestore.Set { return app.store() },
 	Section: section, SettingsFile: "app",
-	Dir:     "/data/backups", Place: "/backups",      // people choose a folder below Place
-	Read:    readAccess, Make: makeAccess, Restore: adminAccess,
+	Place:   "/backups",                              // people choose a folder below Place
+	Read:    readAccess, Make: makeAccess,
+	Settings: settingsAccess,                         // the Save of your settings
+	Restore: adminAccess,
 	Who:     func(ctx context.Context) string { return account.Name(ctx) },
 	Restart: app.Restart,
+	Zone:    app.TimeZone,                            // the setting general.time_zone, as a *time.Location
 	Counts:  map[string]backupapi.Table{"notes": {File: "app", Table: "notes"}},
 	Changes: "backups",
 })
@@ -37,19 +40,27 @@ Then the start, each time in this order:
 ```go
 _ = backups.CarryOut(ctx)                             // what a person wants back; the state says how it went
 store, err := sqlitestore.Open(ctx, config)
-if errors.Is(err, sqlitestore.ErrMissing) {
-	found, e := backups.List(ctx)
-	if e != nil || len(found.Backups) > 0 {
-		return errors.New("the data is gone and backups are there: use the command store restore") // or see "At the first start"
+if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
+	if calls.Found(ctx) {
+		return errors.New("the data is gone and backups are there: see them with store backups --from=FOLDER") // or see "At the first start"
 	}
-	store, err = sqlitestore.Create(ctx, config)      // a new app
+	store, err = sqlitestore.Create(ctx, config)      // a new app, or ErrLost
 }
-// app.store() has to return the store from here on
+if err != nil {
+	logger.Error("store.open.failed", "detail", storecmd.Explain("myapp", err), "error", err)
+	return err
+}
+// app.store() has to return the store from here on, and set.Begin of the settings comes first
 err = calls.Apply(ctx)                                // takes the saved settings over
-go backups.Nights(ctx, calls.Hour)
+go backups.Nights(ctx, calls.Night)
 ```
 
-An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So look into the list before `Create`.
+An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So two things ask before there is a new store:
+
+- **`calls.Found` looks for backups,** also in each folder that is mounted below `Place`. It finds the ones on your share when the whole data folder is new.
+- **`Create` answers `ErrLost` when the key of your app is still there,** or a backup beside the live folder. Name the file with the key in `Config.Signs`, and `Dir` when it is another folder than `backups` there. Make a new key only after `Create`, or the first start of all takes it for one from before.
+
+`storecmd.Explain` says which command brings the data back. `--from=FOLDER` names a folder that a person has mounted.
 
 List `calls.Adapter()` in the `Adapters` of your table and mount its rows. Put `calls.Row()` among the rows of your settings and `calls.Apply` into the `Landed` of that set, so that a saved setting takes effect at once:
 
@@ -61,11 +72,23 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 ## Who may do what
 
-`Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back.
+`Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back. While the nightly run is at work the call may refuse with `backup_running`. After a 202 the attempt waits for its turn, up to an hour. `backups.attempts.get` says how it went.
 
-`Restore` brings a backup back, deletes one, chooses their folder and changes the settings. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
+`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** A day after such a save the next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run a day after it is on again removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups` at each number that is too low, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
 
-**Write down who did it.** `Before` in the `Config` runs before somebody brings a backup or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
+Another folder can have backups of this app from before, more than the numbers of now allow. The next run there keeps the newest ones and removes the rest, as in every folder.
+
+When this version of your app cannot read a saved number any more, such as after an update, no backup of that kind is removed until a person has set the number again. The same holds for all of them while `calls.Apply` has not gone well since the start. They need room meanwhile, and a backup for which there is none is not made. The list of the sections shows `backups` as `invalid`, and the log has the line `backup.settings_unreadable`.
+
+**After a save with fewer, all backups stay for a day.** Whoever has typed 3 in place of 30 sets it right and has lost none. Whoever needs the room at once deletes single backups by hand, so say that where your page warns of a full disk.
+
+No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run.
+
+Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
+
+`Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.
+
+**Write down who did it.** `Before` in the `Config` runs before somebody brings a backup, its settings or an earlier state back, takes that back, deletes a backup or chooses another folder. An error in it stops the call, and nothing is done.
 
 ```go
 Before: func(ctx context.Context, a backupapi.Act) error {
@@ -84,9 +107,10 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | `backups.runs` | `GET /backups/runs` | Every backup, the newest first |
 | `backups.state` | `GET /backups/state` | The last good one, what runs now, what is wrong, how the last way back went |
 | `backups.make` | `POST /backups/make` | Begins a backup and answers the name of the attempt |
-| `backups.attempts.get` | `GET /backups/attempts/{attempt}` | Whether that backup is made, or why not |
+| `backups.attempts.get` | `GET /backups/attempts/{attempt}` | Whether that backup is made, or those settings are back, or why not |
 | `backups.runs.delete` | `DELETE /backups/runs/{run}` | Deletes a backup with all its files |
 | `backups.restore` | `POST /backups/restore` | Brings a backup back, or some of its files |
+| `backups.settings` | `POST /backups/settings` | Begins to bring the settings of a backup back, and answers the name of the attempt |
 | `backups.replaced` | `GET /backups/replaced` | What an update, a restore or a reset has replaced |
 | `backups.back` | `POST /backups/back` | Goes back to such a state |
 | `backups.withdraw` | `POST /backups/withdraw` | Takes back the wish of the time `asked`, if it still waits because the app has not started again |
@@ -94,6 +118,8 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
 
 A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". `without` names what no backup holds, and `missing` a file of your app that this one does not have.
+
+The hour of the nightly backup is one in your app's own time zone, which `Zone` gives. Without it the hour follows the clock of the container, which is UTC in most images. Take a new zone over before you call `calls.Apply`, which tells the open pages, and call it too where the zone is saved by another set or by a call of your own. A change of the zone or the hour holds within an hour, and on the days when the clocks change one backup is made as on every other day. The state names the zone in `time_zone`, such as `Europe/Paris`, so show it beside the hour. Embed `time/tzdata` in your app when its image has no time zones.
 
 `last_good` is since when every file of your app has a good backup. It is left out while one has none.
 
@@ -119,6 +145,29 @@ While a backup is made or a wish waits, a second one, a backup and a deletion ar
 
 `RestartNote` is your own sentence for the page before the button, such as how many jobs a restart ends.
 
+## Bringing the settings back alone
+
+Somebody has changed many settings and wants those of last night back, but not lose what the app has collected since. Or they begin with a new server and want only the settings of the old one.
+
+1. The page sends `backups.settings` with the run, and with `agreed` where the list has something in `asks`. The call answers 202 with the name of the attempt.
+2. The app copies the backup to its own disk, reads the settings out of it and saves them as [a file of settings](settings.md#a-file-of-settings), all of it or nothing. The data of today stays, and nothing starts again. With some gigabytes that takes minutes.
+3. The page asks `backups.attempts.get` until it has an `ended`. This needs the right of `Make`, so give it to everybody who has that of `Restore`.
+
+| The attempt has | What it means |
+| --- | --- |
+| `settings` and no `failed` | It is done. `settings` says what `settings.import` says: what changed, what belongs to this installation and is only offered, and in `secrets_missing` what a person has to type, since no backup has a secret |
+| `failed` with `refused` | Nothing has changed. `fields` names what this version does not take, such as `mail.port`, and what deletes something without the right for it. It is left out when the reason is none of a field, and the log has it |
+| `failed` with `damaged` | Nothing has changed. The backup cannot be read, or somebody has changed it, so choose another one |
+| `failed` with `unknown` | The disk has failed in the moment of the save, so nobody knows whether they are saved. Read the settings once the app has opened its store again |
+| `failed` with another word, and no `settings` | Nothing has changed. The log says why |
+| `failed` and `settings` | They are saved, but your `Landed` has failed, so the app may not go by all of them yet. It does after its next start, or when somebody saves a setting |
+
+It asks for the access of `Restore` and for the rights that bringing in a file of settings asks for. Your `Saving`, the rules of the sections and `Landed` run as for such a file, after the answer of the call: their `ctx` still says who made it.
+
+There is no such call during the setup. The settings bring no account, so the person makes theirs first and is signed in then.
+
+`calls.Row()` among the rows of your settings is all it needs. A second attempt, a backup and a restore beside it are refused with `backup_running`, and `running` in the state says since when. The save has five minutes, so a rule of yours that asks another service ends by its `ctx`. After a restart of the app the attempt is gone, and the history of the settings says what was changed.
+
 ## At the first start
 
 Somebody who moves to another server, or has lost their data, begins with "from a backup". There is nobody with a right yet, so these calls ask for something else: whatever your setup asks for, such as a code that a command on the server prints.
@@ -131,21 +180,21 @@ Setup: httpwire.Access{Class: httpwire.Key, Schemes: []string{"setup"}},
 
 The scheme stands among the `Schemes` of your table, with the header that carries the code. Two things are up to you, because `backupapi` cannot check them:
 
-- **Only the setup has this scheme.** `New` refuses one that `Read`, `Make` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
+- **Only the setup has this scheme.** `New` refuses one that `Read`, `Make`, `Settings` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
 - **Your guard refuses this scheme as soon as the app has an owner.**
 
-1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, look into `backups.List` at every start, and let the setup say first that backups are there. An error of `List` means that the folder does not answer, and not that there are none.
+1. The app makes its new, empty store and shows its setup. Where the start above ends because there was a store, or on `ErrSilent` because a folder with backups does not answer, it calls `CreateAnew` in place of `Create`. As long as there is no owner, leave `Nights` out, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
 4. The app starts again with the data of the backup. If your setup keeps its code in the store, the old one is gone and the command prints a new one. Say so before the person presses the button.
 5. The page asks `backups.setup.state` with the code it has until `change` has its `wish` and an `ended`. With `refused`, nothing has changed, and the word says why. If the code itself is refused, the data is another by now: ask for the new code, and read the state with that.
 6. If that `change` has ended without `refused`, say that the data is back, and ask only who the owner is.
 
-An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It says yes too while the folder does not answer, and leaves out the backups of the app's own new store, whose first one is made at once.
+An app that asks for no code at home as long as it is empty asks for one as soon as there is a backup of another store. Otherwise the first visitor sets it up and then reads the backups of everybody. `calls.Found` answers that, for the `Copy` of accesswire's `Locality`. It looks into the folder for the backups, into the app's own one, and into each one that is mounted below `Place`, also when nobody has chosen it yet. It says yes too for a file or a folder that it cannot read, for an earlier state that a restore or a reset has left, and when a folder does not answer within five seconds, and leaves out the backups of the app's own new store, whose first one is made at once.
 
 ## The folder
 
-A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place` and the place itself, as `.`. An empty name is the app's own folder, `Dir`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, `others_can_change` and `others_can_read` beside the list say that somebody else than the app can do that with one of the backups, or that this cannot be told. Show them as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
+A person chooses the folder from a list and never types a path, so nobody finds out which folders your server has, or writes files elsewhere. The list has the folders directly below `Place`, but for hidden ones, and the place itself, as `.`. An empty name is the app's own folder, `Dir`, which is `backups` beside the live folder of the store when you leave it out. When the list has no folder of a person's own, let the page say in one line how to mount one: `-v /mnt/nas/backups:/backups/nas`. `same_disk` says that a folder lies on the disk of the data, where one broken disk takes both, `others_can_change` and `others_can_read` beside the list say that somebody else than the app can do that with one of the backups, or that this cannot be told. Show them as one line: they stop nothing, because who may use the folder is the choice of whoever runs the server.
 
 The folder is not among the settings, because the store remembers it itself, beside `Dir`. So your app still knows its share after it has lost its data. A folder that the app cannot write into is refused with `backup_folder_closed`, and the backups go on where they were.
 

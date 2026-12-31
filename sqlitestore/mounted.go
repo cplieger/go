@@ -18,15 +18,39 @@ import (
 // app would work until the container is replaced, which is at its next update. Whoever wants
 // just that, as for a trial, mounts a tmpfs. A store that is there is not shut away.
 func mounted(dir string) error {
-	held, err := storeIn(dir)
-	if err != nil || len(held) > 0 {
+	err := stays(dir)
+	if !errors.Is(err, ErrNotMounted) {
 		return err
 	}
+	if held, e := storeIn(dir); e == nil && len(held) > 0 {
+		return nil
+	}
+	return err
+}
+
+// orNotMounted is err, or [ErrNotMounted] where a folder is a part of the container that has no
+// store, or cannot be entered: an image can bring one along that belongs to another user, and
+// on the machine there is none whose rights a person could change.
+func orNotMounted(dir string, err error) error {
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrMissing) {
+		if e := mounted(dir); errors.Is(e, ErrNotMounted) {
+			return e
+		}
+	}
+	return err
+}
+
+// stays says whether what is written into a folder outlives the container.
+func stays(dir string) error {
 	there := filepath.Clean(dir)
 	for {
 		p, err := filepath.EvalSymlinks(there)
 		if err == nil {
 			there = p
+			break
+		}
+		if errors.Is(err, fs.ErrPermission) { // what is above it says enough
+			there = filepath.Clean(dir)
 			break
 		}
 		if !errors.Is(err, fs.ErrNotExist) {

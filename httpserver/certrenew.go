@@ -11,21 +11,22 @@ import (
 )
 
 const (
-	msgReissued      = "httpserver: TLS serving certificate re-issued"
-	msgReissueFailed = "httpserver: TLS serving certificate re-issue failed"
-	msgReissueOK     = "httpserver: TLS serving certificate re-issue recovered"
-	msgLeafUnwritten = "httpserver: TLS serving certificate file not written"
-	msgLeafWritten   = "httpserver: TLS serving certificate file written again"
-	msgFinalWindow   = "httpserver: TLS root entered its final window"
+	msgReissued      = "httpserver.certificate.renewed"
+	msgReissueFailed = "httpserver.certificate.renew_failed"
+	msgReissueOK     = "httpserver.certificate.renew_recovered"
+	msgLeafUnwritten = "httpserver.certificate.write_failed"
+	msgLeafWritten   = "httpserver.certificate.write_recovered"
+	msgFinalWindow   = "httpserver.root.ending"
 )
 
-// run is the renewal loop. It keeps two deadlines: the leaf's renewal window
-// opening (or the retry after a failure), which recurs, and the root's final
-// window opening, armed until the warning transition is made.
+// run is the renewal loop. It keeps three deadlines: the leaf's renewal window
+// opening (or the retry after a failure), which recurs, the root's final
+// window opening, armed until the warning transition is made, and the next look at
+// the files of a certificate from outside.
 func (c *Certs) run(ctx context.Context) {
 	defer close(c.done)
 	for {
-		leafAt, rootAt, armRoot, ok := c.deadlines()
+		leafAt, rootAt, lookAt, armRoot, ok := c.deadlines()
 		if !ok {
 			return
 		}
@@ -35,6 +36,11 @@ func (c *Certs) run(ctx context.Context) {
 		if armRoot {
 			rootC, stopRoot = c.clock.timer(rootAt)
 		}
+		var lookC <-chan time.Time
+		stopLook := func() bool { return false }
+		if !lookAt.IsZero() {
+			lookC, stopLook = c.clock.timer(lookAt)
+		}
 		select {
 		case <-ctx.Done():
 			ok = false
@@ -43,9 +49,12 @@ func (c *Certs) run(ctx context.Context) {
 			ok = c.renew(ctx)
 		case <-rootC:
 			ok = c.wake()
+		case <-lookC:
+			ok = c.look(ctx)
 		}
 		stopLeaf()
 		stopRoot()
+		stopLook()
 		if !ok {
 			return
 		}
@@ -54,11 +63,11 @@ func (c *Certs) run(ctx context.Context) {
 
 // deadlines reads the next wake-ups from the live generation; ok is false
 // once the store is closed.
-func (c *Certs) deadlines() (leafAt, rootAt time.Time, armRoot, ok bool) {
+func (c *Certs) deadlines() (leafAt, rootAt, lookAt time.Time, armRoot, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closing.Load() {
-		return leafAt, rootAt, false, false
+		return leafAt, rootAt, lookAt, false, false
 	}
 	g := c.gen.Load()
 	leafAt = c.retryAt
@@ -66,7 +75,7 @@ func (c *Certs) deadlines() (leafAt, rootAt time.Time, armRoot, ok bool) {
 		leafAt = g.leaf.cert.NotAfter.Add(-leafRenewWindow)
 	}
 	c.checkFinalWindow()
-	return leafAt, finalWindowOpens(g.root), !c.windowMarked, true
+	return leafAt, finalWindowOpens(g.root), c.outside.lookAt, !c.windowMarked, true
 }
 
 // renew re-issues the live generation's leaf. Its commit point is the

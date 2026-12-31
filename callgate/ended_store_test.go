@@ -97,7 +97,7 @@ func TestWriteCap_noStoreCallStartsOnceTheAttemptEnded(t *testing.T) {
 			if n := len(ws.writes()); n != tc.counted {
 				t.Errorf("writes counted = %d, want %d", n, tc.counted)
 			}
-			if strings.Contains(buf.String(), "could not be pruned") {
+			if strings.Contains(buf.String(), "callgate.write.prune_failed") {
 				t.Errorf("an ended attempt's prune was logged as a failure: %s", buf)
 			}
 		})
@@ -172,7 +172,7 @@ func TestDisableSave_noStoreCallStartsOnceItsTimeoutEnded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rs := &endingRecords{store: newStore(), hashWaits: true}
 		b := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs }).Bind(t.Context(), secret("key-a"))
-		if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+		if err := b.Call(t.Context(), callgate.Person, third(b)); err == nil {
 			t.Fatal("an attributed refusal returned nil")
 		}
 		if n := rs.after.Load(); n != 0 {
@@ -186,7 +186,7 @@ func TestDisableSave_noStoreCallStartsOnceItsTimeoutEnded(t *testing.T) {
 
 func TestForget_deletesNothingOnceItsContextEnded(t *testing.T) {
 	rs := &endingRecords{store: newStore()}
-	rec := callgate.Record{At: time.Now(), Fingerprint: "fp:key-a", Reason: callgate.DisableRefused}
+	rec := callgate.Record{At: time.Now(), Fingerprint: "fp:key-a", Reason: callgate.DisableRepeated}
 	if err := rs.store.PutDisable(t.Context(), service, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestForget_aDeleteCompletedAsItsContextEndsIsApplied(t *testing.T) {
 	rs := &endingRecords{store: newStore()}
 	g := newGate(t, rs.store, func(c *callgate.Config) { c.Disables = rs })
 	b := g.Bind(t.Context(), secret("key-a"))
-	if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+	if err := b.Call(t.Context(), callgate.Person, third(b)); err == nil {
 		t.Fatal("an attributed refusal returned nil")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -227,7 +227,7 @@ func TestForget_aDeleteCompletedAsItsContextEndsIsApplied(t *testing.T) {
 
 func TestRecordCheck_anEndedCheckLeavesTheCredentialUnchecked(t *testing.T) {
 	rs := &endingRecords{store: newStore()}
-	other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
+	other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRepeated}
 	if err := rs.store.PutDisable(t.Context(), service, other); err != nil {
 		t.Fatal(err)
 	}
@@ -323,12 +323,12 @@ func TestForget_anEndedForgetOrProbeLeavesMemoryAsItWas(t *testing.T) {
 				c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
 			})
 			b := g.Bind(t.Context(), secret("key-a"))
-			if err := b.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+			if err := b.Call(t.Context(), callgate.Person, third(b)); err == nil {
 				t.Fatal("an attributed refusal returned nil")
 			}
 			rs.fault(&rs.putErr, nil)
 			// Another credential's record, so the delete pass verifies once and finds no match.
-			other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRefused}
+			other := callgate.Record{At: time.Now(), Fingerprint: "fp:key-b", Reason: callgate.DisableRepeated}
 			if err := rs.store.PutDisable(t.Context(), service, other); err != nil {
 				t.Fatal(err)
 			}
@@ -415,7 +415,7 @@ func TestProbe_aCleanupEndedBeforeItsDeleteIsHeardAsCanceled(t *testing.T) {
 		c.Disables = rs
 		c.Observer.Call = func(_ string, _ callgate.Class, result string, _ time.Duration) { heard.Store(result) }
 	})
-	own := callgate.Record{At: time.Now(), Fingerprint: "fp:key-a", Reason: callgate.DisableRefused}
+	own := callgate.Record{At: time.Now(), Fingerprint: "fp:key-a", Reason: callgate.DisableRepeated}
 	if err := rs.store.PutDisable(t.Context(), service, own); err != nil {
 		t.Fatal(err)
 	}

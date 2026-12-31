@@ -157,6 +157,7 @@ type scope struct {
 	built     APIVersion
 	faults    []errcode.Field // what the types refused of a check's body
 	public    bool
+	detached  bool // the work goes on after the answer
 }
 
 func (s *scope) handlePurpose(purpose string) sealed.Purpose {

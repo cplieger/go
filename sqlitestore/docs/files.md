@@ -19,7 +19,7 @@ SQLite puts its temporary files here too, for a large sort or a large change. So
 
 The folder can be a link, for data on another disk. When somebody else than your app or root can change that link, sqlitestore warns with `sqlitestore.folder.link_not_safe`: your app could open another store then.
 
-In a container, a new store needs a data folder that somebody has mounted. When that was forgotten, `Create` returns `ErrNotMounted`, also when your image brings an empty `/data` along or declares a volume that has no name then. Without this check your app would work until its next update, and then all data would be gone. End the start with it, and log `storecmd.Explain`. A store that is there already opens wherever it lies. Whoever only wants to try your app mounts a tmpfs: `docker run --tmpfs /data`.
+In a container, a new store needs a data folder that somebody has mounted. When that was forgotten, `Open` and `Create` return `ErrNotMounted`, also when your image brings an empty `/data` along or declares a volume that has no name then. Without this check your app would work until its next update, and then all data would be gone. End the start with it, and log `storecmd.Explain`. A store that is there already opens wherever it lies. Whoever only wants to try your app mounts a tmpfs: `docker run --tmpfs /data`.
 
 Give the folder nothing else to hold. Whoever backs up the machine leaves it out and saves your app's own backups.
 
@@ -37,8 +37,9 @@ A backup that a person copies over a file counts as it is. A log of the old file
 | --- | --- | --- |
 | `ErrConfig` | your program names a file, a part or a secret in a way that cannot work | is a mistake of the developer |
 | `ErrLocked` | another program has the folder open | stops, and says so |
-| `ErrNotMounted` | the data folder is a part of the container | stops, and says so with `storecmd.Explain` |
+| `ErrNotMounted` | there is no store, and the data folder is a part of the container | stops, and says so with `storecmd.Explain` |
 | `ErrNetworkFolder` | the folder is on NFS or SMB | stops, and asks for a local disk |
+| `ErrLost`, from `Create` | there is no store, and a backup or a key beside its place says that there was one | stops, and says so with `storecmd.Explain`, or goes on with `CreateAnew` when its setup shows the backups first |
 | `ErrMissing` | the file is not there | calls `Create` at a first start, and otherwise says that the data is gone or the disk is not mounted |
 | `ErrLogAlone`, with `ErrMissing` | the file is not there, and its log is | asks for the file, which belongs back beside the log. Nothing removes the log unless a person restores with `WithoutToday` |
 | `ErrLogMissing` | the app was cut off and its log is gone, or a copy of a running app's file was put here | offers the newest backup, or calls `Confirm` with `withoutLog` when a person says that they opened the file with another SQLite program, which carries the log into the file |
@@ -58,9 +59,22 @@ No text of an error holds a path or a stored value. When a function of your app 
 | an error of your function | no | what it meant |
 | the context's error | no | nothing |
 | `ErrFull`, `ErrBusy` | no | answers "try again later" |
+| `ErrGone` | no | goes on with what it can do without a save, and says that the data folder is not in its place |
 | `Conflict(err)` is true | no | answers what was not unique, or what a row still points at |
 | `ErrClosed` | no | nothing, it is closing |
 | `ErrUnknown` | nobody knows | ends itself, or closes the set and opens it again |
+
+### When the folder goes away while your app runs
+
+Somebody deletes the folder, moves it, or the disk below it is gone. SQLite does not see that and would save on into a file that nobody finds again. So each save looks at its end whether the file and its log are still the ones that were opened. If not, it is `ErrGone`, nothing is kept, and the file has the condition `store_gone`.
+
+Reads go on over the connections that are open. Nothing new is made in the old place, and nothing is read from another file that lies there. `Backup` and `Check` are `ErrGone` too. When the same file is back, saves go on by themselves. To take up another file, such as a backup, close the store and open it again.
+
+On a file system in user space (FUSE), such as mergerfs, the number of a file can change while it is open. There only a missing file counts, and not another one in its place.
+
+A share that somebody mounts over the folder on the host is not seen in a container, which goes on in the folder below.
+
+### When nobody knows
 
 After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` is closed. The reason is a disk that failed at the last step of a save. What the system then shows can differ from what the disk has. Opening again writes the log anew first, so what your app reads afterwards is on the disk.
 

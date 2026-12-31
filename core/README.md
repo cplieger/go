@@ -26,7 +26,7 @@ Your program holds only the packages you import.
 | [`xmlx`](xmlx) | Caps what an untrusted XML document can cost |
 | [`pathinside`](pathinside) | Checks that an untrusted path stays inside its root |
 | [`secretscan`](secretscan) | Tells whether a text someone is about to send holds a credential |
-| [`ratelimit`](ratelimit) | Caps wrong passwords per client, account and device |
+| [`ratelimit`](ratelimit) | A token bucket for one loop, such as the one that reads a WebSocket |
 
 ### What an app holds
 
@@ -38,6 +38,7 @@ Your program holds only the packages you import.
 | [`filesafe`](filesafe) | Writes a file whole or not at all, and tells who can read a folder |
 | [`keylock`](keylock) | Gives one lock for each key |
 | [`slogx`](slogx) | Sets up `log/slog` the same way in every app |
+| [`lifecycle`](lifecycle) | Runs the parts of an app side by side, and stops them in one order |
 | [`errcode`](errcode) | Holds the words for what went wrong that a program can read |
 | [`systembin`](systembin) | Runs a program of the image, never one from a writable folder |
 

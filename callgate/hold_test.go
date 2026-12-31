@@ -388,9 +388,9 @@ func TestGitHubRowsAsAnswers(t *testing.T) {
 		},
 		{
 			name:   "token_refused",
-			answer: attributedRefused(),
-			state:  callgate.StateCredentialDisabled,
-			checks: []check{{"upstream_credential_disabled", "core", 0}},
+			answer: refused(),
+			state:  callgate.StateCredentialWait,
+			checks: []check{{"upstream_credential_wait", "core", 5 * time.Minute}},
 		},
 		{
 			name:   "request_refused",

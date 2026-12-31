@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/core/slogx"
+	lib "modernc.org/sqlite/lib"
 )
 
 // Part is the tables of one owner in a file: the app, or a library. Each counts
@@ -262,14 +263,14 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 		func() error { return known(raise(ctx, c, before)) },
 		func() error { return links(ctx, c) },
 		func() error { return leavesOut(ctx, c, f) },
-		func() error { return known(measure(ctx, c, "pragma optimize=0x10002")) },
+		func() error { return known(spread(ctx, c, "pragma optimize=0x10002")) },
 	)
 }
 
-// measure lets SQLite look at how the rows are spread, since it picks its indexes by
+// spread lets SQLite look at how the rows are spread, since it picks its indexes by
 // that. What it has seen of a small table is forgotten again: once such a table has
 // grown, SQLite would go on walking through all of it.
-func measure(ctx context.Context, c *conn, how string) error {
+func spread(ctx context.Context, c *conn, how string) error {
 	if err := c.do(ctx, how); err != nil {
 		return err
 	}
@@ -293,18 +294,23 @@ func (s *Set) catchUp(ctx context.Context, c *conn, parts []Part, h have) error 
 }
 
 // note writes down where the parts of a file stand and which files belong to it.
-func (s *Set) note(ctx context.Context, c *conn, f File) (err error) {
-	for _, p := range f.Parts {
-		err = errors.Join(err, c.do(ctx, "insert into sqlitestore_parts values(?1, ?2, ?3, ?4) on conflict do update set step=?2, sums=?3, version=?4", p.Name, len(p.Steps), sums(p.Steps), s.c.Version))
-	}
-	for _, n := range f.Gone {
-		err = errors.Join(err, c.do(ctx, "delete from sqlitestore_parts where name = ?", n))
-	}
+func (s *Set) note(ctx context.Context, c *conn, f File) error {
+	err := s.noteParts(ctx, c, f)
 	for _, o := range s.c.Files {
 		here, e := exists(s.path(o.Name))
 		if err = errors.Join(err, e); here && !s.goes[o.Name] || s.coming[o.Name] { // the next start makes one that never was
 			err = errors.Join(err, c.do(ctx, "insert into sqlitestore_files values(?, ?) on conflict do nothing", o.Name, o.Name == f.Name))
 		}
+	}
+	return err
+}
+
+func (s *Set) noteParts(ctx context.Context, c *conn, f File) (err error) {
+	for _, p := range f.Parts {
+		err = errors.Join(err, c.do(ctx, "insert into sqlitestore_parts values(?1, ?2, ?3, ?4) on conflict do update set step=?2, sums=?3, version=?4", p.Name, len(p.Steps), sums(p.Steps), s.c.Version))
+	}
+	for _, n := range f.Gone {
+		err = errors.Join(err, c.do(ctx, "delete from sqlitestore_parts where name = ?", n))
 	}
 	return err
 }
@@ -327,8 +333,13 @@ func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 	if e := tx.end(); err == nil {
 		err = e
 	}
-	if _, broken := Conflict(err); broken {
-		err = fmt.Errorf("%w: %w", ErrRule, err)
+	return asRule(err)
+}
+
+// asRule is [ErrRule] for what a table does not take.
+func asRule(err error) error {
+	if _, broken := Conflict(err); !errors.Is(err, ErrRule) && (broken || code(err) == lib.SQLITE_MISMATCH) {
+		return fmt.Errorf("%w: %w", ErrRule, err)
 	}
 	return err
 }

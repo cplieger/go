@@ -315,7 +315,7 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 	if !blocks(c, ep, e.Code) {
 		return leftOut("its rule refused with a code that is not its handler's to answer", e.Code)
 	}
-	env, _ := c.envelope((&http.Request{}).WithContext(ctx), ep, e)
+	env := c.envelope((&http.Request{}).WithContext(ctx), ep, e, "")
 	if env.Code != e.Code {
 		return leftOut("its rule's refusal cannot be written, as logged before this", e.Code)
 	}

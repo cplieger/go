@@ -80,7 +80,7 @@ func TestReapStaleTempInRoot_refuses_an_ancestor_swapped_for_a_symlink(t *testin
 			" directory the sweep never enumerated must survive", err)
 	}
 	if n := handler.CountLevelExact(slog.LevelDebug,
-		"filesafe.CleanupStaleTempsInRoot: could not pin the parent directory"); n != 1 {
+		"filesafe.cleanup.open_failed"); n != 1 {
 		t.Errorf("refused pin logged %d times at Debug, want exactly 1: the per-path reason is all the"+
 			" Failed count cannot carry", n)
 	}

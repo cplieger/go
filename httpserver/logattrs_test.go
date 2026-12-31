@@ -190,7 +190,7 @@ func TestAddLogAttrs_survivesAPanickingHandler(t *testing.T) {
 
 	var line slog.Record
 	for _, r := range logCap.snapshot() {
-		if r.Message == "http" {
+		if r.Message == "httpserver.request.answered" {
 			line = r
 		}
 	}

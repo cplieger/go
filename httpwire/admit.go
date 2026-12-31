@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/cplieger/go/core/errcode"
 )
@@ -15,7 +16,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	if g == nil {
 		return a.anonymous(ep, next)
 	}
-	codes := slices.Clone(g.Codes(cloneAccess(ep.Access)))
+	codes := slices.Clone(a.o.guardCodes(cloneAccess(ep.Access)))
 	public, holds := ep.Access.Class == Public, rowHolds(ep)
 	if holds {
 		codes = append(codes, CodeHeldLimit)
@@ -78,21 +79,22 @@ func (s *scope) wholeRow(ctx context.Context) (*Error, errcode.Code) {
 
 // refuse writes adm's refusal: a code outside codes, or a 401 with no
 // challenge, gives the writer internal_error; once both checks pass a
-// nonempty challenge goes to WWW-Authenticate. On a row that is not Public
+// challenge that is not blank goes to WWW-Authenticate. On a row that is not Public
 // it names the principal's Account-Hint; Unknown's names none.
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes []errcode.Code, adm *Admission) {
 	e, refused := adm.refusal, adm.refusal.Code
 	spec, _ := a.table.Catalog.Lookup(e.Code)
+	challenge := strings.TrimSpace(adm.challenge)
 	switch {
 	case !slices.Contains(codes, e.Code):
 		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 		e = &Error{Code: CodeInternalError}
-	case spec.Status == http.StatusUnauthorized && adm.challenge == "":
+	case spec.Status == http.StatusUnauthorized && challenge == "":
 		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.
 		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a 401 and no challenge", "row", ep.Name)
 		e = &Error{Code: CodeInternalError}
-	case adm.challenge != "":
-		put(w.Header(), fieldValue{headerChallenge, adm.challenge})
+	case challenge != "":
+		put(w.Header(), fieldValue{headerChallenge, challenge})
 	}
 	if !adm.unknown && ep.Access.Class != Public {
 		hintOf(r).resolve(adm.p.hint)

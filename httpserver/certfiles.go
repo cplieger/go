@@ -98,7 +98,7 @@ func (d *keyDir) read(ctx context.Context, name string) ([]byte, error) {
 	}
 	if r.reach != nil && (r.reach.Kind == filesafe.ReachUnproven || r.reach.Principals&(filesafe.PrincipalEveryone|filesafe.PrincipalOtherBits) != 0) {
 		orDefault(d.logger).Warn(msgFileReachable, "file", name, "reach", r.reach.String(),
-			"fix", "run chmod go= on it, or move it to a disk that keeps file modes")
+			"detail", "run chmod go= on it, or move it to a disk that keeps file modes")
 	}
 	return r.b, nil
 }

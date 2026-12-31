@@ -57,7 +57,7 @@ func TestURLPolicy_WithLoggerAttributesRedirectRefusals(t *testing.T) {
 			out := buf.String()
 			// The redirect lines label the Kind they return, so the
 			// reason is the Kind's own String.
-			for _, want := range []string{"ssrf redirect blocked", "reason=" + tc.kind.String(), "peer=p1"} {
+			for _, want := range []string{"ssrf.redirect.blocked", "reason=" + tc.kind.String(), "peer=p1"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("policy logger got %q, want it to contain %q", out, want)
 				}
