@@ -87,7 +87,7 @@ type ChangesQuery struct {
 	httpwire.Page
 }
 
-// Imported is what came of a file.
+// Imported is what came of a file, or in a check what would.
 type Imported struct {
 	// Changed are the fields that are new, by the section that was taken in.
 	Changed map[string][]string `json:"changed"`
@@ -169,8 +169,11 @@ func (s *Set) whole() part {
 			httpwire.Bind(row+"changes", s.changes),
 			httpwire.BindProducer(row+"export", s.export),
 			httpwire.Bind(row+"import", s.take),
+			httpwire.Bind(row+"import.check", s.checkFile),
 		},
 	}
+	bringsIn := &out.endpoints[len(out.endpoints)-1]
+	out.endpoints = append(out.endpoints, s.checkRow(row, path, bringsIn))
 	if s.confirmable() {
 		access, rights, actions := s.confirmer()
 		s.confirms = rights
@@ -400,7 +403,7 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err e
 // bringIn saves the file b. The app does not go by it before land. ask is for what a file
 // deletes.
 func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, error) {
-	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
+	out := nothingYet()
 	b, err := s.ofToday(ctx, b)
 	if err != nil {
 		return out, err
@@ -420,6 +423,16 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 	if err != nil {
 		return out, err
 	}
+	return s.cameOf(&rep), nil
+}
+
+func nothingYet() Imported {
+	return Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
+}
+
+// cameOf is what the store says of a file, as a page gets it.
+func (s *Set) cameOf(rep *settings.Report) Imported {
+	out := nothingYet()
 	out.Sections, out.Kept, out.SecretsMissing = append(out.Sections, rep.Sections...), append(out.Kept, rep.Kept...), append(out.SecretsMissing, rep.Again...)
 	maps.Copy(out.Changed, rep.Changed)
 	for _, p := range s.sections {
@@ -430,7 +443,7 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 	for name, n := range rep.Unknown {
 		out.Unknown[name] = Count(n)
 	}
-	return out, nil
+	return out
 }
 
 // ofToday is the file b as this version of the app writes it.
@@ -457,26 +470,41 @@ func (s *Set) ofToday(ctx context.Context, b []byte) ([]byte, error) {
 	return nil, err
 }
 
-// takeFile brings the file b in, and holds each section it takes to its Rule.
-func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte, lacks []error) (rep settings.Report, err error) {
+// before are the sections as they are now.
+func (s *Set) before(ctx context.Context, q sqlitestore.Queryer) (all []any, err error) {
+	all = make([]any, len(s.sections))
+	for i, p := range s.sections {
+		if all[i], err = p.before(ctx, q); err != nil {
+			return nil, err
+		}
+	}
+	return all, nil
+}
+
+// fromFile puts the file b into the store, which holds it to its own rules.
+func (s *Set) fromFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte) (settings.Report, error) {
 	rows := map[string]settings.TakeRows{}
 	for _, t := range s.Tables {
 		rows[t.Name] = t.Take
 	}
-	before := make([]any, len(s.sections))
-	for i, p := range s.sections {
-		if before[i], err = p.before(ctx, tx); err != nil {
-			return rep, err
-		}
+	rep, err := mine.Import(ctx, tx, s.Who(ctx), b, rows)
+	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
+		err = &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
+	}
+	return rep, err
+}
+
+// takeFile brings the file b in, and holds each section it takes to its Rule.
+func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte, lacks []error) (rep settings.Report, err error) {
+	before, err := s.before(ctx, tx)
+	if err != nil {
+		return rep, err
 	}
 	was, err := s.bases(ctx, tx)
 	if err != nil {
 		return rep, err
 	}
-	rep, err = mine.Import(ctx, tx, s.Who(ctx), b, rows)
-	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
-		return rep, &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
-	}
+	rep, err = s.fromFile(ctx, tx, mine, b)
 	taken := func(p *sectionPart) bool { return err == nil && slices.Contains(rep.Sections, p.name) }
 	for i, p := range s.sections {
 		if taken(p) {

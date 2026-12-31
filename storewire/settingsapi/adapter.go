@@ -81,7 +81,8 @@ const landingEnds = 30 * time.Second
 // Table is a table of the app that belongs to its settings, such as its
 // connections, each with a secret of its own.
 type Table struct {
-	// Take puts the rows of a file into the table.
+	// Take puts the rows of a file into the table. It writes through tx alone, since a check
+	// of a file runs it too and takes everything back.
 	Take settings.TakeRows
 	// Give says what the rows look like in a file, where the table's own columns would say
 	// nothing on another machine, such as the number of a row in another table. Take gets

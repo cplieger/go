@@ -1872,7 +1872,7 @@ func TestSavingIsAskedInEveryWrite(t *testing.T) {
 	for i := range table.Endpoints {
 		ep := &table.Endpoints[i]
 		writes := strings.HasSuffix(ep.Name, ".save") || strings.HasSuffix(ep.Name, ".import") || strings.HasSuffix(ep.Name, ".confirm")
-		if ep.Checks == "" && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
+		if !strings.HasSuffix(ep.Name, ".check") && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
 			t.Errorf("%s publishes %v, want Saving's code where the call writes", ep.Name, ep.Errors)
 		}
 	}

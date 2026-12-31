@@ -135,6 +135,8 @@ type sectionPart struct {
 	view     func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
 	before   func(ctx context.Context, q sqlitestore.Queryer) (any, error)
 	imported func(ctx context.Context, tx *sqlitestore.Tx, before any, lacks error) error
+	// losing is what a section that an import has taken deletes.
+	losing func(ctx context.Context, q sqlitestore.Queryer, before any) ([]httpwire.CheckedWarning, error)
 	// lacks is why the caller may delete nothing by a file, nil when they may. ask says
 	// whether they are a person who may take an action.
 	lacks     func(ctx context.Context, ask askPerson) error
@@ -245,6 +247,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			},
 			before:   func(ctx context.Context, q sqlitestore.Queryer) (any, error) { return s.Section.Stored(ctx, q) },
 			imported: s.imported,
+			losing:   s.losingBy,
 			lacks:    func(ctx context.Context, ask askPerson) error { return s.lacks(ctx, set, ask) },
 			landed:   s.landed,
 		},
@@ -599,6 +602,23 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 		err = s.Shorter(ctx, tx, &old, st.Value)
 	}
 	return inFile(s.Section.Name, err)
+}
+
+// losingBy is losing for a section that an import has taken, with the paths of the file.
+func (s *Section[T, S]) losingBy(ctx context.Context, q sqlitestore.Queryer, before any) ([]httpwire.CheckedWarning, error) {
+	if s.Removes == nil {
+		return nil, nil
+	}
+	old, _ := before.(settings.Stored[T])
+	st, err := s.Section.Stored(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.losing(ctx, q, &old, st.Value)
+	for i := range all {
+		all[i].Field = fileAt(s.Section.Name, all[i].Field)
+	}
+	return all, err
 }
 
 // landed saves what follows from a section that an import has taken.
