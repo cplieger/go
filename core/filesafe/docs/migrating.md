@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of filesafe that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff core/<your version>..core/<new version> -- core/filesafe/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A file put aside has the time in its name
+
+`MoveAside` and `MoveAsideInRoot` take no suffix and no limit any more. A damaged file gets the same name in every app, `<name>.unreadable-<time in UTC>`, and five of one name are kept.
+
+1. Delete the second and the third argument of each call.
+2. If a page or a log query names your old suffix, such as `.corrupt`, name `.unreadable-` instead. Files that already have the old name stay as they are and do not count.
+
 ## A name that vanishes during an open is ErrRaced
 
 `OpenRegularInRootNoFollow`, `ReadPrivateInRootNoFollow`, `OpenParentInRoot`, `RemoveFileInRoot` and the `*InRoot` leases look at a name before they open it. When the name is there at that look and gone at the open, the error now matches `ErrRaced` as well as `fs.ErrNotExist`. `CauseOf` then answers `CauseRaced`, where it answered `CauseNotFound`.

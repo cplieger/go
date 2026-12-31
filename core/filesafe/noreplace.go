@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -64,22 +64,36 @@ func RenameNoReplaceInRoot(root *os.Root, from, to string) error {
 	return moveBetween(openDirOf(root), cleanFrom, cleanTo)
 }
 
+// asideInfix stands between a file's name and the time it was put aside.
+const asideInfix = ".unreadable-"
+
+// asideTime is how that time is written.
+const asideTime = "20060102T150405Z"
+
+// maxAside is how many files of one name are kept aside.
+const maxAside = 5
+
+// asideNow is time.Now, a package var so a test can put two aside in one second.
+var asideNow = time.Now
+
 // MoveAside moves the file at path out of the way, for one that cannot be read, and
-// returns its new name: path with suffix, such as ".corrupt", or else with ".1",
-// ".2" and so on behind it, the first that is free. It keeps limit of them at most
-// and never replaces one. With all of them taken the error matches fs.ErrExist and
-// the file stays where it is, so a program that starts again and again does not fill
-// the disk. The rules of RenameNoReplace hold.
-func MoveAside(path, suffix string, limit int) (string, error) {
+// returns its new name: path with ".unreadable-" and the time in UTC, such as
+// "state.json.unreadable-20261231T031500Z". It never replaces a file and never deletes
+// one. With five of them there the error matches fs.ErrExist and the file stays where it
+// is: a program that starts again and again does not fill the disk, and the first one,
+// often the one with a person's data, is not lost. The rules of RenameNoReplace hold, so
+// call it under the lease of the state it belongs to: on a share, a second start could
+// otherwise take away the fresh file of the first.
+func MoveAside(path string) (string, error) {
 	clean, err := validateAbsClean(path)
 	if err != nil {
 		return "", err
 	}
-	return moveAside(openAmbientDir, clean, suffix, limit)
+	return moveAside(openAmbientDir, clean)
 }
 
 // MoveAsideInRoot is MoveAside for a name inside root.
-func MoveAsideInRoot(root *os.Root, name, suffix string, limit int) (string, error) {
+func MoveAsideInRoot(root *os.Root, name string) (string, error) {
 	if root == nil {
 		return "", fmt.Errorf("%w: nil root", ErrUnsafePath)
 	}
@@ -87,23 +101,30 @@ func MoveAsideInRoot(root *os.Root, name, suffix string, limit int) (string, err
 	if err != nil {
 		return "", err
 	}
-	return moveAside(openDirOf(root), clean, suffix, limit)
+	return moveAside(openDirOf(root), clean)
 }
 
-func moveAside(open func(string) (*os.Root, error), path, suffix string, limit int) (string, error) {
-	if suffix == "" || strings.ContainsAny(suffix, "/\x00") || limit < 1 {
-		return "", fmt.Errorf("%w: MoveAside needs a suffix without a slash and a limit of 1 or more", ErrInvalidArgument)
-	}
+func moveAside(open func(string) (*os.Root, error), path string) (string, error) {
 	dir, err := openMoveDir(open, path)
 	if err != nil {
 		return "", err
 	}
 	defer dir.close()
-	for i := range limit {
-		aside := path + suffix
-		if i > 0 {
-			aside += "." + strconv.Itoa(i)
+	there, err := fs.ReadDir(dir.root.FS(), ".")
+	if err != nil {
+		return "", derivedErr(path, "read the folder of the name", err)
+	}
+	prefix, kept := filepath.Base(path)+asideInfix, 0
+	for _, e := range there {
+		at, ours := strings.CutPrefix(e.Name(), prefix)
+		if _, err := time.Parse(asideTime, at); ours && err == nil {
+			kept++
 		}
+	}
+	at := asideNow().UTC()
+	for tries := 0; kept < maxAside && tries < maxAside; tries++ {
+		aside := path + asideInfix + at.Format(asideTime)
+		at = at.Add(time.Second) // the next name, where this one is taken
 		if err := moveOne(dir, path, dir, aside); !errors.Is(err, fs.ErrExist) {
 			if err != nil {
 				return "", err
@@ -111,7 +132,7 @@ func moveAside(open func(string) (*os.Root, error), path, suffix string, limit i
 			return aside, nil
 		}
 	}
-	return "", &NameError{name: new(path), Class: fs.ErrExist, Detail: "every name to move it aside to is taken"}
+	return "", &NameError{name: new(path), Class: fs.ErrExist, Detail: "five files of this name are kept aside already"}
 }
 
 func moveBetween(open func(string) (*os.Root, error), from, to string) error {

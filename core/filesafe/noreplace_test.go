@@ -281,38 +281,47 @@ func TestRenameNoReplaceDoesNotWaitForAFIFO(t *testing.T) {
 
 func TestMoveAside(t *testing.T) {
 	bothWays(t, func(t *testing.T, dir string) {
+		orig := asideNow
+		t.Cleanup(func() { asideNow = orig })
+		at := time.Date(2026, 12, 31, 4, 15, 0, 0, time.FixedZone("x", 3600))
+		asideNow = func() time.Time { return at }
 		path := filepath.Join(dir, "state.json")
-		for i, want := range []string{".corrupt", ".corrupt.1", ".corrupt.2"} {
+		put(t, path+".unreadable", "another program's")
+		for i := range maxAside {
+			put(t, path+".unreadable-176723970000000000"+strconv.Itoa(i), "of an older version") // not counted
+		}
+		var all []string
+		for i, want := range []string{"20261231T031500Z", "20261231T031501Z", "20261231T031502Z", "20270101T031500Z", "20270101T031501Z"} {
+			if i == 3 {
+				at = at.AddDate(0, 0, 1)
+			}
 			put(t, path, strconv.Itoa(i))
-			if got, err := MoveAside(path, ".corrupt", 3); err != nil || got != path+want {
+			got, err := MoveAside(path)
+			if err != nil || got != path+".unreadable-"+want {
 				t.Fatalf("MoveAside number %d = %q, %v, want %s", i, got, err, want)
 			}
+			all = append(all, got)
 		}
-		put(t, path, "3")
-		if got, err := MoveAside(path, ".corrupt", 3); !errors.Is(err, fs.ErrExist) || got != "" {
-			t.Errorf("MoveAside past the limit = %q, %v, want fs.ErrExist", got, err)
+		at = at.AddDate(1, 0, 0)
+		put(t, path, "5")
+		if got, err := MoveAside(path); !errors.Is(err, fs.ErrExist) || got != "" {
+			t.Errorf("the sixth MoveAside = %q, %v, want fs.ErrExist", got, err)
 		}
-		for i, name := range []string{".corrupt", ".corrupt.1", ".corrupt.2", ""} {
-			wantFile(t, path+name, strconv.Itoa(i))
+		for i, name := range append(all, path) {
+			wantFile(t, name, strconv.Itoa(i))
 		}
-		if _, err := MoveAside(filepath.Join(dir, "missing"), ".corrupt", 3); !errors.Is(err, fs.ErrNotExist) {
+		wantFile(t, path+".unreadable", "another program's")
+		if _, err := MoveAside(filepath.Join(dir, "missing")); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("MoveAside of nothing = %v, want fs.ErrNotExist", err)
-		}
-		for _, bad := range []struct {
-			suffix string
-			limit  int
-		}{{"", 1}, {"/x", 1}, {".x\x00", 1}, {".x", 0}} {
-			if _, err := MoveAside(path, bad.suffix, bad.limit); !errors.Is(err, ErrInvalidArgument) {
-				t.Errorf("MoveAside with %+v = %v, want ErrInvalidArgument", bad, err)
-			}
 		}
 		root, err := os.OpenRoot(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer root.Close()
-		if got, err := MoveAsideInRoot(root, "state.json", ".old", 1); err != nil || got != "state.json.old" {
-			t.Errorf("MoveAsideInRoot = %q, %v, want state.json.old", got, err)
+		put(t, filepath.Join(dir, "other.json"), "x")
+		if got, err := MoveAsideInRoot(root, "other.json"); err != nil || got != "other.json.unreadable-20280101T031500Z" {
+			t.Errorf("MoveAsideInRoot = %q, %v", got, err)
 		}
 	})
 }
