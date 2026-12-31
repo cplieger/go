@@ -34,7 +34,7 @@ func TestConditionCodes(t *testing.T) {
 }
 
 // A file near its limit says so with its name, its sizes and since when. Then the folder is
-// gone, so nobody can tell the room on the disk any more.
+// gone for a second, so nobody can tell the sizes.
 func TestState_conditions(t *testing.T) {
 	c := config(t, file("people", people...))
 	d := db(t, create(t, c), "people")
@@ -66,11 +66,17 @@ func TestState_conditions(t *testing.T) {
 	}
 	defer func() { _ = os.Rename(c.Dir+"-away", c.Dir) }()
 	gone, err := d.State(t.Context())
-	if err == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondDiskLow}) {
-		t.Errorf("State() without its folder: %v and nothing told of %v, want an error and %s", err, gone.Unasked, sqlitestore.CondDiskLow)
+	if err == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondFull, sqlitestore.CondNearFull, sqlitestore.CondDiskLow}) {
+		t.Errorf("State() without its folder: %v and nothing told of %v, want an error and what goes by a size", err, gone.Unasked)
 	}
-	if !reflect.DeepEqual(gone.Conditions, first.Conditions) {
-		t.Errorf("a second later State() has %+v, want what it had: %+v", gone.Conditions, first.Conditions)
+	if got := codes(t, gone.Conditions); !slices.Equal(got, []string{sqlitestore.CondGone}) {
+		t.Errorf("State() without its folder has %v, want %s", got, sqlitestore.CondGone)
+	}
+	if err := os.Rename(c.Dir+"-away", c.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if back := state(t, d); !reflect.DeepEqual(back.Conditions, first.Conditions) {
+		t.Errorf("State() a second later, with its folder, has %+v, want what it had: %+v", back.Conditions, first.Conditions)
 	}
 }
 
