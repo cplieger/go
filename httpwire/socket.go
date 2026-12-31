@@ -188,9 +188,9 @@ func (s *socketWriter) end(a *API, aw *wireWriter) {
 	case v != nil && (v == http.ErrAbortHandler || !aw.taken):
 		panic(v)
 	case v != nil:
-		a.log().ErrorContext(aw.r.Context(), "httpwire: a socket's function panicked, and its connection is closed", logArgs(slogx.PanicAttrs(v), attrRow, aw.ep.Name)...)
+		a.log().ErrorContext(aw.r.Context(), "httpwire.socket.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The function of a Socket row panicked after it had taken the connection or tried to write an answer, and a connection that it had taken was closed.", attrRow, aw.ep.Name)...)
 	case !aw.taken:
-		a.failRow(aw, "httpwire: a socket's function returned and took no connection")
+		a.failRow(aw, "httpwire.socket.not_taken", "detail", "The function of a Socket row returned and had neither taken the connection nor tried to write an answer, so the answer became internal_error: take the connection in it, and refuse in the function that runs before it.")
 	}
 }
 

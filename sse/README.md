@@ -122,6 +122,7 @@ The client needs Chrome 98, Firefox 97 or Safari 15.4 or later. `SharedWorker` i
 
 - [Running the hub](docs/hub.md) covers every option, serving, a stream without a hub, publishing, presence and the test helpers, for anyone wiring the hub into a server.
 - [The wire contract](docs/wire.md) describes the cursor, the stream, the hello and the digest, for anyone writing a client or reading a stream by hand.
+- [Log lines](docs/logs.md) lists every line the hub writes, for anyone reading an app's log or building an alert on it.
 - [web/README.md](web/README.md) documents the TypeScript client.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.
 

@@ -110,16 +110,16 @@ func TestOffersSayWhatTheCallsWouldAnswer(t *testing.T) {
 		"refused with a reason":            {refusedStart(&httpwire.Error{Code: "job_running", Reason: "running", Message: "One runs."}), `[{"call":"jobs.start","blocked":"job_running","reason":"running"},` + save + `]`, ""},
 		"refused through the call's owner": {refusedStart(fmt.Errorf("boot: %w", &incompleteError{Missing: []string{"admin"}})), `[{"call":"jobs.start","blocked":"setup_incomplete","detail":{"missing":["admin"]}},` + save + `]`, ""},
 		"nothing to do":                    {refusedStart(fmt.Errorf("it runs for them: %w", httpwire.ErrNotOffered)), `[` + save + `]`, ""},
-		"never made":                       {httpwire.Offer[startOffer]{}, `[` + save + `]`, "no OfferOf made it"},
+		"never made":                       {httpwire.Offer[startOffer]{}, `[` + save + `]`, "httpwire.offer.unset"},
 		"open until a known time":          {httpwire.OfferOf(startOffer{Modes: []string{}, At: until, Code: "job_running"}, nil), `[{"call":"jobs.start","blocked_from":"2026-12-27T14:15:00Z","blocked":"job_running","modes":[]},` + save + `]`, ""},
-		"ending with no code":              {httpwire.OfferOf(startOffer{At: until}, nil), `[` + save + `]`, "it ends with"},
-		"ending with a foreign code":       {httpwire.OfferOf(startOffer{At: until, Code: "job_missing"}, nil), `[` + save + `]`, "it ends with"},
-		"ending with a code of the binder": {httpwire.OfferOf(startOffer{At: until, Code: "invalid_body"}, nil), `[` + save + `]`, "it ends with"},
-		"refused with a code of another":   {refusedStart(&httpwire.Error{Code: "job_missing"}), `[` + save + `]`, "a code outside its row's union"},
-		"refused with a detail of another": {refusedStart(&httpwire.Error{Code: "job_running", Detail: incompleteDetail{}}), `[` + save + `]`, "refusal cannot be written"},
-		"refused with a field of nothing":  {refusedStart(&httpwire.Error{Code: "job_running", Fields: []errcode.Field{{Path: "x", Code: "nope"}}}), `[` + save + `]`, "refusal cannot be written"},
-		"refused as the guard would":       {refusedStart(&httpwire.Error{Code: "rate_limited"}), `[` + save + `]`, "not its handler's to answer"},
-		"refused with a sign-in":           {refusedStart(&httpwire.Error{Code: "auth_required"}), `[` + save + `]`, "not its handler's to answer"},
+		"ending with no code":              {httpwire.OfferOf(startOffer{At: until}, nil), `[` + save + `]`, "httpwire.offer.end_invalid"},
+		"ending with a foreign code":       {httpwire.OfferOf(startOffer{At: until, Code: "job_missing"}, nil), `[` + save + `]`, "httpwire.offer.end_invalid"},
+		"ending with a code of the binder": {httpwire.OfferOf(startOffer{At: until, Code: "invalid_body"}, nil), `[` + save + `]`, "httpwire.offer.end_invalid"},
+		"refused with a code of another":   {refusedStart(&httpwire.Error{Code: "job_missing"}), `[` + save + `]`, "httpwire.offer.code_undeclared"},
+		"refused with a detail of another": {refusedStart(&httpwire.Error{Code: "job_running", Detail: incompleteDetail{}}), `[` + save + `]`, "httpwire.offer.refusal_invalid"},
+		"refused with a field of nothing":  {refusedStart(&httpwire.Error{Code: "job_running", Fields: []errcode.Field{{Path: "x", Code: "nope"}}}), `[` + save + `]`, "httpwire.offer.refusal_invalid"},
+		"refused as the guard would":       {refusedStart(&httpwire.Error{Code: "rate_limited"}), `[` + save + `]`, "httpwire.offer.code_reserved"},
+		"refused with a sign-in":           {refusedStart(&httpwire.Error{Code: "auth_required"}), `[` + save + `]`, "httpwire.offer.code_reserved"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, sink := offersAPI(t, tc.start, canSave)
@@ -206,7 +206,7 @@ func TestOffersNobodyFilledAreLogged(t *testing.T) {
 		c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, askingQuery, noB, noH]) (httpwire.List[offeredJob], error) {
 			return httpwire.List[offeredJob]{Items: []offeredJob{{ID: "one"}}, Total: 1}, nil
 		})
-		if rec := serveSession(c.mustBuild(t), http.MethodGet, tc.target, ""); rec.Code != http.StatusOK || sink.has("ERROR", "never filled", "jobOffers") != tc.logs {
+		if rec := serveSession(c.mustBuild(t), http.MethodGet, tc.target, ""); rec.Code != http.StatusOK || sink.has("ERROR", "httpwire.answer.offers_unfilled", "jobOffers") != tc.logs {
 			t.Errorf("%s: answered %d, logged %v, want a line: %v", name, rec.Code, sink.all(), tc.logs)
 		}
 	}

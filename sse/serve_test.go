@@ -322,7 +322,7 @@ func TestServe_invalidCursorHello(t *testing.T) {
 		}
 		requireClients(t, h, 1)
 		log := logged.String()
-		if !strings.Contains(log, "sse: Last-Event-ID rejected") || !strings.Contains(log, fmt.Sprintf("length=%d", len(raw))) {
+		if !strings.Contains(log, "sse.cursor.rejected") || !strings.Contains(log, fmt.Sprintf("length=%d", len(raw))) {
 			t.Errorf("log = %q, want the rejection with length=%d", log, len(raw))
 		}
 		if strings.Contains(log, raw) {
@@ -485,7 +485,7 @@ func TestServe_hookErrorEndsAfterHello(t *testing.T) {
 		if got := h.ClientCount(); got != 0 {
 			t.Errorf("ClientCount() after the hook failed = %d, want 0", got)
 		}
-		if !strings.Contains(logged.String(), "sse: connect hook failed") || !strings.Contains(logged.String(), "client_id=") {
+		if !strings.Contains(logged.String(), "sse.connect.hook_failed") || !strings.Contains(logged.String(), "client_id=") {
 			t.Errorf("log = %q, want the connect hook failure with client_id", logged)
 		}
 		// The hook is the application's, so its error is the application's
@@ -523,7 +523,7 @@ func TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog(t *testing.T) {
 		if got := h.ClientCount(); got != 0 {
 			t.Errorf("ClientCount() after the hook's write failed = %d, want 0", got)
 		}
-		if !strings.Contains(logged.String(), "sse: stream write failed") ||
+		if !strings.Contains(logged.String(), "sse.stream.write_failed") ||
 			!strings.Contains(logged.String(), "write=hook") ||
 			!strings.Contains(logged.String(), "write_timeout=false") ||
 			!strings.Contains(logged.String(), "client_id=") {
@@ -569,7 +569,7 @@ func TestServe_clientTagGrammar(t *testing.T) {
 				if got != tt.wantTag {
 					t.Errorf("WithClientTag(%q) stored %q, want %q", tt.tag, got, tt.wantTag)
 				}
-				warns := strings.Count(logged.String(), "sse: client tag rejected")
+				warns := strings.Count(logged.String(), "sse.client.tag_rejected")
 				if tt.wantClass == "" {
 					if warns != 0 {
 						t.Errorf("WithClientTag(%q) logged %d rejections, want 0", tt.tag, warns)
@@ -608,7 +608,7 @@ func TestServe_maxClients503(t *testing.T) {
 		if sc2.Scan(); !strings.Contains(sc2.Text(), "sse_unavailable") {
 			t.Errorf("body = %q, want the sse_unavailable envelope", sc2.Text())
 		}
-		if !strings.Contains(logged.String(), "sse: client cap reached") || !strings.Contains(logged.String(), "clients=1") || !strings.Contains(logged.String(), "max=1") {
+		if !strings.Contains(logged.String(), "sse.client.cap_reached") || !strings.Contains(logged.String(), "clients=1") || !strings.Contains(logged.String(), "max=1") {
 			t.Errorf("log = %q, want the cap Info with clients=1 max=1", logged)
 		}
 	})
@@ -625,7 +625,7 @@ func (*noFlushRecorder) Write(b []byte) (int, error) { return len(b), nil }
 func (r *noFlushRecorder) WriteHeader(code int)      { r.status = code }
 
 func TestServe_noFlusher500LogsOnce(t *testing.T) {
-	logger, logged := captureLog()
+	logger, logged := captureJSON()
 	h1 := mustNew(t, WithLogger(logger))
 	h2 := mustNew(t, WithLogger(logger))
 	for _, h := range []*Hub{h1, h1, h2} {
@@ -635,11 +635,14 @@ func TestServe_noFlusher500LogsOnce(t *testing.T) {
 			t.Errorf("status = %d, want 500", rec.status)
 		}
 	}
-	if got := strings.Count(logged.String(), "sse: response writer cannot flush"); got != 2 {
-		t.Errorf("flusher Error logged %d times across two hubs (one served twice), want 2; log = %s", got, logged)
+	got := recordsOf(t, logged, "sse.writer.unsupported")
+	if len(got) != 2 {
+		t.Fatalf("logged %d times across two hubs (one served twice), want 2; log = %s", len(got), logged)
 	}
-	if !strings.Contains(logged.String(), "*sse.noFlushRecorder") {
-		t.Errorf("log = %q, want the writer type named", logged)
+	for _, r := range got {
+		if detail, _ := r["detail"].(string); r["level"] != "ERROR" || r["writer"] != "*sse.noFlushRecorder" || !strings.Contains(detail, "http.Flusher") {
+			t.Errorf("record %v, want an ERROR with the writer's type and a detail that names http.Flusher", r)
+		}
 	}
 }
 

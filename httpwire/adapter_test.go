@@ -528,7 +528,7 @@ func TestAdapterSessionTopics(t *testing.T) {
 	}
 	var dropped []string
 	for _, l := range sink.all() {
-		if strings.Contains(l, "SessionTopics") {
+		if strings.Contains(l, "httpwire.adapter.topic_ungranted") {
 			dropped = append(dropped, l)
 		}
 	}
