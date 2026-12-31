@@ -389,12 +389,12 @@ func TestConfig_before(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, refused) || len(made) != 0 {
 		t.Errorf("Run() = %v, %v, want none and %v", made, err, refused)
 	}
-	if got := a.b.State(time.Now()).Conditions; len(got) != 1 || got[0] != backup.CondFailed {
+	if got := codes(t, a.b.State(time.Now()).Conditions); len(got) != 1 || got[0] != backup.CondFailed {
 		t.Errorf("conditions = %v, want %s", got, backup.CondFailed)
 	}
 	refused = nil
 	a.run(t, backup.Nightly)
-	if got := a.b.State(time.Now()).Conditions; len(got) != 0 { // also none of the file that keeps no backups
+	if got := codes(t, a.b.State(time.Now()).Conditions); len(got) != 0 { // also none of the file that keeps no backups
 		t.Errorf("conditions = %v after a good run, want none", got)
 	}
 }
@@ -418,7 +418,7 @@ func TestConfig_beforeOnlyForABackup(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil || len(made) != 0 || asked != 1 {
 		t.Errorf("Run() = %v, %v, and Before was called %d times, want nothing to do and 1", made, err, asked)
 	}
-	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
+	if got := codes(t, a.b.State(time.Now()).Conditions); len(got) != 0 {
 		t.Errorf("conditions = %v after a good night, want none", got)
 	}
 }

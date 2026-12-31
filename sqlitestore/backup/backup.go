@@ -102,8 +102,9 @@ type Backups struct {
 	reach  *filesafe.Reach // who else can read the folder
 	looked bool            // once, for the log to say it
 	files  map[string]FileState
-	night  map[string]bool // the files whose last failed try was that of a night
-	stay   map[string]bool // the names of those that are too old and could not be removed
+	night  map[string]bool      // the files whose last failed try was that of a night
+	stay   map[string]bool      // the names of those that are too old and could not be removed
+	since  map[string]time.Time // of each condition that holds
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
@@ -153,7 +154,7 @@ func New(c Config) (*Backups, error) {
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, checks: map[string]time.Time{}, roomed: born, stay: map[string]bool{}}
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, checks: map[string]time.Time{}, roomed: born, stay: map[string]bool{}, since: map[string]time.Time{}}
 }
 
 // SetKeep says from now on how many stay, in place of [Config.Keep]. The app calls it at
@@ -181,6 +182,7 @@ func (b *Backups) SetKeep(keep map[string]Keep) error {
 			b.files[name] = s
 		}
 	}
+	b.wrong(time.Now()) // what ends here begins anew the next time
 	return nil
 }
 
