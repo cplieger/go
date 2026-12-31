@@ -258,15 +258,21 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 	if err != nil || was.Tag != tag {
 		return err
 	}
-	if fields := s.deleting(was.Value, now); len(fields) > 0 {
+	if fields := s.deleting(&was, now); len(fields) > 0 {
 		return httpwire.AtFields(ctx, s.lacks(ctx, set, httpwire.RequirePerson), fields...)
 	}
 	return nil
 }
 
-// deleting are the fields by which a save deletes something, in the body of a call.
-func (s *Section[T, S]) deleting(was, now T) []string {
-	fields := slices.Clone(s.Removes(was, now))
+// deleting are the fields by which a save deletes something, in the body of a call. One whose
+// stored value nobody can read any more is among them, since it can have been anything.
+func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
+	fields := slices.Clone(s.Removes(was.Value, now))
+	for _, f := range was.Invalid {
+		if !slices.Contains(fields, f.Path) {
+			fields = append(fields, f.Path)
+		}
+	}
 	for i, f := range fields {
 		fields[i] = inValue(isForm(reflect.TypeFor[T]()), sayable(f))
 	}
@@ -378,7 +384,7 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 		return err
 	}
 	if lacks != nil {
-		if fields := s.deleting(old.Value, st.Value); len(fields) > 0 {
+		if fields := s.deleting(&old, st.Value); len(fields) > 0 {
 			for i, f := range fields {
 				fields[i] = fileAt(s.Section.Name, f)
 			}
