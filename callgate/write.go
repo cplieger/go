@@ -27,7 +27,7 @@ func (g *Gate) commit(ctx context.Context, cfg *Config) error {
 		longest = max(longest, win.Window)
 	}
 	if err := store.PruneBefore(ctx, now.Add(-longest)); err != nil && ctx.Err() == nil {
-		cfg.Logger.ErrorContext(ctx, "callgate: the write cap's old writes could not be pruned", "gate", g.name, "err_class", storeErrClass(err))
+		cfg.Logger.ErrorContext(ctx, "callgate.write.prune_failed", "gate", g.name, "err_class", storeErrClass(err))
 	}
 	until, fits, err := room(ctx, store, wc.Windows, now)
 	switch {

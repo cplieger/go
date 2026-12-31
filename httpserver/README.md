@@ -166,6 +166,7 @@ When `Serve` returns before `ctx` is cancelled, for example because the listener
 ## Documentation
 
 - [Middleware](docs/middleware.md) covers ordering, recovery, security headers, compression, timeouts and rate limits.
+- [Log lines](docs/logs.md) lists every line httpserver writes, with its level and fields.
 - [Access logging and metrics](docs/access-logging.md) covers request ids, the log line and the metric hook.
 - [Client IP, hosts and credentials](docs/trust-checks.md) covers proxy trust, the Host allowlist, cross-origin writes, loopback checks, credentials and failed-authentication limits.
 - [Requests and responses](docs/requests-and-responses.md) covers the JSON helpers, the error envelope and its codes, body decoding and path checks.

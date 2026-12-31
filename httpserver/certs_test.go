@@ -137,7 +137,7 @@ func (l *lockedLogs) count(msg string) int { return l.countWith(msg, "") }
 func (l *lockedLogs) countWith(msg, attr string) int {
 	n := 0
 	for line := range strings.Lines(l.String()) {
-		if strings.Contains(line, "msg=\""+msg+"\"") && strings.Contains(line, attr) {
+		if strings.Contains(line, "msg="+msg+" ") && strings.Contains(line, attr) {
 			n++
 		}
 	}
@@ -333,7 +333,7 @@ func TestOpenCertsCreationWriteThatTookEffect(t *testing.T) {
 			if leaf := f.pair(t, leafFileName); leaf.cert.CheckSignatureFrom(root.cert) != nil {
 				t.Error("the leaf file is not signed by the root")
 			}
-			if n := f.logs.count("httpserver: a key file write reported an error after it took effect"); n != 1 {
+			if n := f.logs.count("httpserver.key_file.write_unclear"); n != 1 {
 				t.Errorf("%d Warn lines, want 1:\n%s", n, f.logs)
 			}
 		})

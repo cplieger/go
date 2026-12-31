@@ -106,11 +106,11 @@ func TestGetBytes_drains_on_its_logger(t *testing.T) {
 		}
 		var drains []string
 		for line := range strings.Lines(buf.String()) {
-			if strings.Contains(line, "failed to drain") {
+			if strings.Contains(line, "drain_failed") {
 				drains = append(drains, line)
 			}
 		}
-		if len(drains) != 1 || !bareDebugLine(drains[0], "failed to drain response body") {
+		if len(drains) != 1 || !bareDebugLine(drains[0], "httpclient.body.drain_failed") {
 			t.Errorf("%s: drain records %q, want one Debug record with no attributes", status, drains)
 		}
 	}
@@ -174,7 +174,7 @@ func TestDrain_does_not_log_remote_authored_body_error(t *testing.T) {
 	logged := buf.String()
 	// The drain must be seen to fail, or the test proves nothing about the
 	// path that logs.
-	if !strings.Contains(logged, "failed to drain response body") {
+	if !strings.Contains(logged, "httpclient.body.drain_failed") {
 		t.Fatalf("malformed trailer did not reach Drain's failure path; log was:\n%s", logged)
 	}
 	if strings.Contains(logged, webhookCredential) {

@@ -40,18 +40,27 @@ Then the start, each time in this order:
 ```go
 _ = backups.CarryOut(ctx)                             // what a person wants back; the state says how it went
 store, err := sqlitestore.Open(ctx, config)
-if errors.Is(err, sqlitestore.ErrMissing) {
+if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
 	if calls.Found(ctx) {
-		return errors.New("the data is gone and backups are there: use the command store restore") // or see "At the first start"
+		return errors.New("the data is gone and backups are there: see them with store backups --from=FOLDER") // or see "At the first start"
 	}
-	store, err = sqlitestore.Create(ctx, config)      // a new app
+	store, err = sqlitestore.Create(ctx, config)      // a new app, or ErrLost
+}
+if err != nil {
+	logger.Error("store.open.failed", "detail", storecmd.Explain("myapp", err), "error", err)
+	return err
 }
 // app.store() has to return the store from here on, and set.Begin of the settings comes first
 err = calls.Apply(ctx)                                // takes the saved settings over
 go backups.Nights(ctx, calls.Night)
 ```
 
-An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So ask `calls.Found` before `Create`.
+An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So two things ask before there is a new store:
+
+- **`calls.Found` looks for backups,** also in each folder that is mounted below `Place`. It finds the ones on your share when the whole data folder is new.
+- **`Create` answers `ErrLost` when the key of your app is still there,** or a backup beside the live folder. Name the file with the key in `Config.Signs`, and `Dir` when it is another folder than `backups` there. Make a new key only after `Create`, or the first start of all takes it for one from before.
+
+`storecmd.Explain` says which command brings the data back. `--from=FOLDER` names a folder that a person has mounted.
 
 List `calls.Adapter()` in the `Adapters` of your table and mount its rows. Put `calls.Row()` among the rows of your settings and `calls.Apply` into the `Landed` of that set, so that a saved setting takes effect at once:
 
@@ -63,13 +72,15 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 ## Who may do what
 
-`Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back.
+`Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back. While the nightly run is at work the call may refuse with `backup_running`. After a 202 the attempt waits for its turn, up to an hour. `backups.attempts.get` says how it went.
 
-`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** The next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run after that removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups` at each number that is too low, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
+`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** A day after such a save the next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run a day after it is on again removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups` at each number that is too low, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
 
 Another folder can have backups of this app from before, more than the numbers of now allow. The next run there keeps the newest ones and removes the rest, as in every folder.
 
 When this version of your app cannot read a saved number any more, such as after an update, no backup of that kind is removed until a person has set the number again. The same holds for all of them while `calls.Apply` has not gone well since the start. They need room meanwhile, and a backup for which there is none is not made. The list of the sections shows `backups` as `invalid`, and the log has the line `backup.settings_unreadable`.
+
+**After a save with fewer, all backups stay for a day.** Whoever has typed 3 in place of 30 sets it right and has lost none. Whoever needs the room at once deletes single backups by hand, so say that where your page warns of a full disk.
 
 No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run.
 
@@ -172,7 +183,7 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 - **Only the setup has this scheme.** `New` refuses one that `Read`, `Make`, `Settings` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
 - **Your guard refuses this scheme as soon as the app has an owner.**
 
-1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.
+1. The app makes its new, empty store and shows its setup. Where the start above ends because there was a store, or on `ErrSilent` because a folder with backups does not answer, it calls `CreateAnew` in place of `Create`. As long as there is no owner, leave `Nights` out, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
 4. The app starts again with the data of the backup. If your setup keeps its code in the store, the old one is gone and the command prints a new one. Say so before the person presses the button.

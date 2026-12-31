@@ -36,8 +36,9 @@ const hint = "AAAAAAAAAAAAAAAAAAAAAA"
 // app is an app with two files, notes and people, that starts anew when a backup
 // is to come back.
 type app struct {
-	began   bool   // once, so there can be data
-	root    string // live, own and place lie below it
+	changed atomic.Pointer[func()] // is called when something of the backups has changed
+	began   bool                   // once, so there can be data
+	root    string                 // live, own and place lie below it
 	set     *sqlitestore.Set
 	api     *httpwire.API
 	b       *backup.Backups
@@ -161,7 +162,12 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 			}
 			return a.before()
 		},
-		Changed: func() { a.calls.Changed() },
+		Changed: func() {
+			a.calls.Changed()
+			if f := a.changed.Load(); f != nil {
+				(*f)()
+			}
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -478,6 +484,36 @@ func TestOneBackupAtATime(t *testing.T) {
 	all.Wait()
 	if a.restart.Load() != 0 {
 		t.Error("the app was told to start again")
+	}
+}
+
+// The nightly run has made its backups and still holds the turn, for it gives room back to the
+// disk. Who asks for one then has heard yes, and gets it.
+func TestABackupWaitsForItsTurn(t *testing.T) {
+	a := newApp(t)
+	var once sync.Once
+	var asked backupapi.Attempt
+	ask := func() {
+		if a.b.State(time.Now()).Running != nil || len(a.runs(t)) == 0 {
+			return
+		}
+		once.Do(func() {
+			asked = as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", ""))
+			time.Sleep(200 * time.Millisecond) // it has found the turn taken
+			if v := as[backupapi.Attempt](t, http.StatusOK, a.call(t, http.MethodGet, "backups/attempts/"+string(asked.Attempt), "")); v.Ended != nil {
+				t.Errorf("beside the nightly run: %+v", v)
+			}
+		})
+	}
+	a.changed.Store(&ask)
+	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+		t.Fatal(err)
+	}
+	if asked.Attempt == "" {
+		t.Fatal("nobody could ask while the nightly run held the turn")
+	}
+	if v := a.ended(t, asked.Attempt); v.Failed != "" || v.Run == "" {
+		t.Errorf("after it: %+v, want a backup", v)
 	}
 }
 
@@ -811,6 +847,10 @@ func TestTheSettings(t *testing.T) {
 	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":4,"nightly":0,"by_hand":1,"by_key":0}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK || a.hour() != 4 {
 		t.Fatalf("%d %s, and the hour is %d", got.status, got.body, a.hour())
 	}
+	a.saved(t, 24*time.Hour)
+	if err := a.calls.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	a.made(t)
 	time.Sleep(1100 * time.Millisecond) // the name of a file has its second
 	a.made(t)
@@ -1088,7 +1128,7 @@ func TestAStoreIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.set = nil
-	a.start(t, sqlitestore.Create)
+	a.start(t, sqlitestore.CreateAnew)
 	r := a.runs(t)
 	if a.chosen(t) != "nas" || len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"other_store"}) {
 		t.Fatalf("%q is chosen, with %+v", a.chosen(t), r)

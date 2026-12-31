@@ -32,6 +32,8 @@ type folder struct {
 	locals map[*ast.BlockStmt]map[string]ast.Expr
 	// variables are the types of those that name one: var x T, or x := &T{}.
 	variables map[string][]string
+	// copies are the fields that a variable of the name is given, as in x := s.log.
+	copies map[string][]string
 	// called says how a function without a name of its own is called.
 	called map[*ast.FuncLit]helper
 	// passes are the helpers that hand a parameter on as the message of a line, true once
@@ -53,6 +55,10 @@ type helper struct {
 }
 
 const anything = "*"
+
+// limited is slogx's logger for lines that come often. Its Log has slog's arguments behind
+// others of its own.
+const limited = "Limited"
 
 // scope is a function that a call stands in.
 type scope struct {
@@ -176,9 +182,17 @@ func (f *folder) keepValue(to, value ast.Expr) {
 		value = ref.X
 	}
 	switch x := value.(type) {
+	case *ast.SelectorExpr:
+		if id, ok := to.(*ast.Ident); ok {
+			f.copies[id.Name] = append(f.copies[id.Name], x.Sel.Name)
+		}
 	case *ast.CompositeLit:
 		if id, ok := to.(*ast.Ident); ok {
 			f.variables[id.Name] = append(f.variables[id.Name], typeName(x.Type))
+		}
+	case *ast.CallExpr:
+		if id, ok := to.(*ast.Ident); ok && typeName(x.Fun) == "New"+limited {
+			f.variables[id.Name] = append(f.variables[id.Name], limited)
 		}
 	case *ast.FuncLit:
 		switch to := to.(type) {
@@ -201,8 +215,8 @@ func (f *folder) check() {
 		if !ok {
 			return
 		}
-		i, ok := at[fun.Sel.Name]
-		if !ok || len(call.Args) <= i || !f.isLine(in, call, fun, i) {
+		i, ok := f.place(in, call, fun)
+		if !ok {
 			return
 		}
 		f.lines++
@@ -236,6 +250,16 @@ func (f *folder) each(do func(in []scope, n ast.Node)) {
 			return true
 		})
 	}
+}
+
+// place is where the message stands among the arguments, when the call is a log line.
+func (f *folder) place(in []scope, call *ast.CallExpr, fun *ast.SelectorExpr) (int, bool) {
+	i, ok := at[fun.Sel.Name]
+	if typ, _ := f.typeOf(in, fun.X); typ == limited {
+		i, ok = 4, fun.Sel.Name == "Log" // after the logger, the level and the key
+		return i, ok && len(call.Args) > i
+	}
+	return i, ok && len(call.Args) > i && f.isLine(in, call, fun, i)
 }
 
 // isLine tells a log line from another method of the same name.
@@ -272,7 +296,13 @@ func (f *folder) typeOf(in []scope, e ast.Expr) (string, bool) {
 		if _, _, field := parameter(in, x); field != nil {
 			return typeName(field.Type), true
 		}
-		return only(f.variables[x.Name])
+		types := slices.Clone(f.variables[x.Name])
+		for _, field := range f.copies[x.Name] {
+			for _, o := range f.fields[field] {
+				types = append(types, o.typ)
+			}
+		}
+		return only(types)
 	case *ast.SelectorExpr:
 		owners := f.fields[x.Sel.Name]
 		if typ, known := f.typeOf(in, x.X); known {

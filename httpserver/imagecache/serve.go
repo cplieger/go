@@ -26,7 +26,7 @@ const cacheControl = "private, max-age=86400"
 // it cannot give one now and nothing is kept.
 func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, k Key) {
 	if part, n := longPart(k); part != "" {
-		c.log().Warn("imagecache: key part over 128 bytes", "part", part, "len", n)
+		c.log().Warn("imagecache.key.too_long", "detail", "a part of a key may have 128 bytes", "part", part, "len", n)
 		c.notFound(w, r)
 		return
 	}
@@ -100,19 +100,19 @@ func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool
 	f, st, err := openCacheFile(c.root, e.name)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, filesafe.ErrRaced) {
-			c.log().Warn("imagecache: open failed", "file", e.name, "reason", logReason(err))
+			c.log().Warn("imagecache.file.open_failed", "file", e.name, "reason", logReason(err))
 		}
 		return false
 	}
 	defer f.Close()
 	buf := make([]byte, min(st.Size(), headerCap))
 	if _, err = io.ReadFull(f, buf); err != nil {
-		c.log().Warn("imagecache: read failed", "file", e.name, "reason", logReason(err))
+		c.log().Warn("imagecache.file.read_failed", "file", e.name, "reason", logReason(err))
 		return false
 	}
 	h, hlen, err := parseHeader(buf, st.Size())
 	if err != nil {
-		c.log().Warn("imagecache: cache file unreadable", "file", e.name)
+		c.log().Warn("imagecache.file.damaged", "file", e.name)
 		return false
 	}
 	if etag := etagOf(h.sum); !conditional(w, r, etag) {

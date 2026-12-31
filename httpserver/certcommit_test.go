@@ -76,7 +76,7 @@ func TestCommitReadBackAtAWiderModeSucceeds(t *testing.T) {
 		}
 		lines = append(lines, line)
 	}
-	want := map[string]any{"level": "WARN", "msg": "httpserver: a key file write reported an error after it took effect", "file": candidateFileName, "phase": filesafe.PhaseRename.String()}
+	want := map[string]any{"level": "WARN", "msg": "httpserver.key_file.write_unclear", "file": candidateFileName, "phase": filesafe.PhaseRename.String()}
 	if len(lines) != 1 || !matches(lines[0], want) {
 		t.Errorf("lines %v, want the rename's Warn alone with %v and no reach line", lines, want)
 	}

@@ -324,7 +324,7 @@ func TestKeyPartsInWarningsAreBoundedAndSanitised(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	out := logs.String()
-	if !strings.Contains(out, "image larger than MaxBytes not kept") {
+	if !strings.Contains(out, "msg=imagecache.image.too_large ") {
 		t.Fatalf("log = %q, want the over-MaxBytes warning", out)
 	}
 	if want := "space=api-key-" + strings.Repeat("A", 53) + "..."; !strings.Contains(out, want) {

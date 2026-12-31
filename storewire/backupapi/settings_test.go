@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -362,10 +363,103 @@ func TestANumberThatCannotBeReadRemovesNoBackup(t *testing.T) {
 				t.Errorf("a person sets it: %d %s", got.status, got.body)
 			}
 			a.made(t)
+			if n := len(a.runs(t)); n != 10 {
+				t.Errorf("within a day of a save with 2 there are %d, want all 10", n)
+			}
+			a.saved(t, 24*time.Hour)
+			if err := a.calls.Apply(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			a.made(t)
 			if n := len(a.runs(t)); n != 2 {
-				t.Errorf("after a person has set it to 2 there are %d", n)
+				t.Errorf("a day after a person has set it to 2 there are %d", n)
 			}
 		})
+	}
+}
+
+// Somebody types 2 in place of 20. All stay for a day, and then the app goes by the 2 without
+// a start or another save.
+func TestFewerBackupsWaitADay(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":2,"by_key":3}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	for range 4 {
+		a.made(t)
+	}
+	if n := len(a.runs(t)); n != 4 {
+		t.Errorf("within the day there are %d, want all 4", n)
+	}
+	a.saved(t, 24*time.Hour-time.Second)
+	if err := a.calls.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second) // the day is over in the first two
+	a.made(t)
+	if n := len(a.runs(t)); n != 2 {
+		t.Errorf("after the day there are %d, want 2", n)
+	}
+}
+
+// The server was off when the day ended. The first start gives one more, and then the app
+// looks once an hour whether it is over.
+func TestFewerBackupsWaitOneMoreDayAfterTheFirst(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":2,"by_key":3}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	for range 4 {
+		a.made(t)
+	}
+	a.saved(t, 60*time.Hour)
+	if err := a.set.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var looks atomic.Int32
+	a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+		opened := c.Open
+		c.Open = func() *sqlitestore.Set { looks.Add(1); return opened() }
+	})
+	before := looks.Load()
+	time.Sleep(1500 * time.Millisecond)
+	if n := looks.Load() - before; before == 0 || n != 0 {
+		t.Errorf("the app has looked %d times at its start and %d times within a moment, want once an hour", before, n)
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 5 {
+		t.Errorf("within the second day there are %d, want all 5", n)
+	}
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settingsapi_shorter set again_at = ?", time.Now().Add(-24*time.Hour).UnixMilli())
+			return err
+		})
+	}
+	if err = errors.Join(err, a.calls.Apply(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 2 {
+		t.Errorf("after the second day there are %d, want 2", n)
+	}
+}
+
+// saved puts the last save of fewer into the past.
+func (a *app) saved(t *testing.T, ago time.Duration) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = ? where section = 'backups'", time.Now().Add(-ago).UnixMilli())
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

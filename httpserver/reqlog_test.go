@@ -164,8 +164,8 @@ func TestLogging_emitsOneInfoLine(t *testing.T) {
 		t.Fatalf("got %d log records, want exactly 1", len(recs))
 	}
 	r := recs[0]
-	if r.Message != "http" {
-		t.Errorf("log message = %q, want %q", r.Message, "http")
+	if r.Message != "httpserver.request.answered" {
+		t.Errorf("log message = %q, want %q", r.Message, "httpserver.request.answered")
 	}
 	if r.Level != slog.LevelInfo {
 		t.Errorf("log level = %v, want Info", r.Level)
@@ -246,8 +246,8 @@ func TestLogging_defaultLoggerWhenUnset(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("records on the later slog.Default = %d, want 1", len(recs))
 	}
-	if recs[0].Level != slog.LevelInfo || recs[0].Message != "http" {
-		t.Errorf("record = %v %q, want Info %q", recs[0].Level, recs[0].Message, "http")
+	if recs[0].Level != slog.LevelInfo || recs[0].Message != "httpserver.request.answered" {
+		t.Errorf("record = %v %q, want Info %q", recs[0].Level, recs[0].Message, "httpserver.request.answered")
 	}
 	if got := attrsOf(recs[0])["path"]; got != "/x" {
 		t.Errorf("path = %v, want /x", got)
@@ -285,8 +285,8 @@ func TestLogging_panicStillEmitsAccessLine(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("got %d log records after panic, want exactly 1", len(recs))
 	}
-	if recs[0].Message != "http" {
-		t.Errorf("log message = %q, want %q", recs[0].Message, "http")
+	if recs[0].Message != "httpserver.request.answered" {
+		t.Errorf("log message = %q, want %q", recs[0].Message, "httpserver.request.answered")
 	}
 	if m := attrsOf(recs[0]); m["status"] != int64(http.StatusOK) {
 		t.Errorf("panic access line status = %v, want 200 (recorded default)", m["status"])
@@ -670,7 +670,7 @@ func TestWithSkipUpgrades_panicAfterTheSwitchIsStillLogged(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("got %d log records, want exactly 1 (Recoverer's panic line, no access line)", len(recs))
 	}
-	if recs[0].Message == "http" {
+	if recs[0].Message == "httpserver.request.answered" {
 		t.Errorf("the one line emitted is the access line; a suppressed upgrade must not emit one")
 	}
 	if m := attrsOf(recs[0]); m["panic_type"] != "string" {
@@ -846,9 +846,9 @@ func TestLogging_panickingClientIPResolverStillEmitsAccessLine(t *testing.T) {
 	var sawFailure bool
 	for i := range recs {
 		switch recs[i].Message {
-		case "http":
+		case "httpserver.request.answered":
 			access = &recs[i]
-		case "httpserver: client_ip resolver failed":
+		case "httpserver.client_ip.panicked":
 			sawFailure = true
 		}
 	}
@@ -951,9 +951,9 @@ func TestLogging_panickingLogLevelHookStillEmitsAccessLine(t *testing.T) {
 	var sawFailure bool
 	for i := range recs {
 		switch recs[i].Message {
-		case "http":
+		case "httpserver.request.answered":
 			access = &recs[i]
-		case "httpserver: log level hook failed":
+		case "httpserver.log_level.panicked":
 			sawFailure = true
 		}
 	}
@@ -1036,7 +1036,7 @@ func TestLogging_withPathFuncPanicFallsBackToPlaceholder(t *testing.T) {
 	var accessLine bool
 	for _, rec := range recs {
 		m := attrsOf(rec)
-		if rec.Message == "http" {
+		if rec.Message == "httpserver.request.answered" {
 			accessLine = true
 			if m["path"] != "(path-redaction-failed)" {
 				t.Errorf("path attr = %v, want the fail-closed placeholder", m["path"])
@@ -1135,7 +1135,7 @@ func TestLogging_levelHookPanicDiagnosticCarriesTransformedPath(t *testing.T) {
 				t.Errorf("raw path leaked through %q attr %q = %q", rec.Message, k, s)
 			}
 		}
-		if rec.Message != "http" {
+		if rec.Message != "httpserver.request.answered" {
 			if m["path"] != "/tmpl/{id}" {
 				t.Errorf("diagnostic path attr = %v, want the transformed path", m["path"])
 			}
@@ -1162,7 +1162,7 @@ func TestWithRecordRouteMetric_panicDiagnosticCarriesTransformedPath(t *testing.
 				t.Errorf("raw path leaked through %q attr %q = %q", rec.Message, k, s)
 			}
 		}
-		if rec.Message == "httpserver: metric hook failed" {
+		if rec.Message == "httpserver.metric_hook.panicked" {
 			found = true
 			if m["path"] != "/redacted" {
 				t.Errorf("diagnostic path attr = %v, want the transformed path", m["path"])
@@ -1222,9 +1222,9 @@ func TestWithProbeLogLevel_refusedHostStillWarns(t *testing.T) {
 	var warns, debugs int
 	for _, r := range logCap.snapshot() {
 		switch {
-		case r.Level == slog.LevelWarn && r.Message == "httpserver: host not allowed":
+		case r.Level == slog.LevelWarn && r.Message == "httpserver.host.refused":
 			warns++
-		case r.Level == slog.LevelDebug && r.Message == "http":
+		case r.Level == slog.LevelDebug && r.Message == "httpserver.request.answered":
 			debugs++
 		default:
 			t.Errorf("unexpected record %q at %v", r.Message, r.Level)
@@ -2118,9 +2118,9 @@ func TestWithRecordRouteMetric_panickingHookStillEmitsAccessLine(t *testing.T) {
 	var sawAccess, sawFailure bool
 	for _, rec := range recs {
 		switch rec.Message {
-		case "http":
+		case "httpserver.request.answered":
 			sawAccess = true
-		case "httpserver: metric hook failed":
+		case "httpserver.metric_hook.panicked":
 			sawFailure = true
 		}
 	}

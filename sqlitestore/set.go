@@ -34,8 +34,9 @@ type Config struct {
 	// needed. The zero value is 30 days.
 	KeepOld time.Duration
 	// Signs are what only an app that has run before leaves behind, absolute: the file with
-	// its key, and the folder of its backups where that is not "backups" beside the live
-	// one. With one of them there and no store, [Create] is [ErrLost].
+	// its key, and its backups where they are not in "backups" beside the live folder. For
+	// these name the folder, or their names in it when another app can have its own there:
+	// "/backups/notes-*.db". With one of them there and no store, [Create] is [ErrLost].
 	Signs []string
 	// Logger takes warnings and the steps of an update. Nil is what slog.Default()
 	// is at that moment.
@@ -138,6 +139,10 @@ func (c *Config) lost(ctx context.Context) error {
 // leftAt reports a file, or a folder that has backups or names the one that does. Other
 // things can lie in an empty folder of a NAS or a new disk.
 func leftAt(p string) (bool, error) {
+	ours := func(name string) bool { return filepath.Ext(name) == ".db" }
+	if dir, names := filepath.Split(p); strings.Contains(names, "*") {
+		p, ours = dir, func(name string) bool { is, _ := filepath.Match(names, name); return is }
+	}
 	st, err := os.Stat(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -148,7 +153,7 @@ func leftAt(p string) (bool, error) {
 	all, err := os.ReadDir(p)
 	for _, e := range all {
 		is := e.Name() == "elsewhere"
-		if filepath.Ext(e.Name()) == ".db" {
+		if ours(e.Name()) {
 			is, err = isSQLite(filepath.Join(p, e.Name()))
 		}
 		if is || err != nil {

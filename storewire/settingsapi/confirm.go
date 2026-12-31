@@ -176,12 +176,7 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(st.Value)
-	entries := map[string]json.RawMessage{"": b}
-	if reflect.TypeFor[T]().Kind() == reflect.Map {
-		entries = nil
-		err = errors.Join(err, json.Unmarshal(b, &entries))
-	}
+	entries, err := entriesOf(st.Value)
 	if err != nil {
 		return err
 	}
@@ -202,6 +197,25 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	return nil
 }
 
+// entriesOf are the entries of a section that is a map, and else the section under no name.
+func entriesOf[T any](value T) (map[string]json.RawMessage, error) {
+	b, err := json.Marshal(value)
+	if reflect.TypeFor[T]().Kind() != reflect.Map || err != nil {
+		return map[string]json.RawMessage{"": b}, err
+	}
+	var entries map[string]json.RawMessage
+	err = json.Unmarshal(b, &entries)
+	return entries, err
+}
+
+// inEntry is a field as Removes names it, "" for all of the entry.
+func inEntry(entry, field string) string {
+	if entry == "" {
+		return field
+	}
+	return strings.TrimSuffix("["+entry+"]."+field, ".")
+}
+
 func (b *basis) add(at, value string, saved time.Time, unread bool) {
 	switch {
 	case unread: // it is nobody's choice, and asked about even where it is the same
@@ -214,10 +228,7 @@ func (b *basis) add(at, value string, saved time.Time, unread bool) {
 
 // unread says that this version cannot read what is stored at field, or in the entry of a map.
 func unread[T any](st *settings.Stored[T], entry, field string) bool {
-	path := field
-	if entry != "" {
-		path = strings.TrimSuffix("["+entry+"]."+field, ".")
-	}
+	path := inEntry(entry, field)
 	return slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool {
 		return path == "" || f.Path == "body" || touched(f.Path, []string{path})
 	})
@@ -268,7 +279,7 @@ func memberAt(b []byte, path string) []byte {
 // file that they are in. A restore begins without its rows, so the app asks once more: what a
 // backup brings back can keep less than the settings of today, and trust more.
 func Part() sqlitestore.Part {
-	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits"}, Steps: []sqlitestore.Step{{SQL: `
+	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits", "settingsapi_shorter"}, Steps: []sqlitestore.Step{{SQL: `
 create table settingsapi_confirmed(
   effect text not null primary key,
   confirmed_at integer not null,
@@ -279,7 +290,12 @@ create table settingsapi_confirmed(
 create table settingsapi_waits(
   effect text not null primary key,
   since integer not null
-) strict, without rowid;`}}}
+) strict, without rowid;`}, {SQL: `
+create table settingsapi_shorter(
+  section text not null primary key,
+  saved_at integer not null
+) strict, without rowid;`}, {SQL: `
+alter table settingsapi_shorter add column again_at integer not null default 0;`}}}
 }
 
 // Begin comes first at each start of the app, before any job. An app can have data that is
@@ -291,7 +307,12 @@ create table settingsapi_waits(
 // An effect is asked about once more when a version of the app rests it on a new field, or
 // goes by another value that nobody has saved, such as fewer days. So a Default gives the same
 // each time. What is in no Effects is never asked about.
+//
+// It also gives the day of [SparedBefore] once more, at the first start after it.
 func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
+	if err := spareAgain(ctx, tx); err != nil {
+		return err
+	}
 	now, err := s.bases(ctx, tx)
 	if err != nil {
 		return err

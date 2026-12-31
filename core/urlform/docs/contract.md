@@ -208,7 +208,7 @@ A browser reads a host whose last label is a number as an IPv4 address, so a nam
 
 - Letters become lowercase, and port 443 of `https` and port 80 of `http` are dropped.
 - An IPv6 address is written as a browser writes it, so `[::ffff:1.2.3.4]` becomes `[::ffff:102:304]`.
-- A host has to pass `CheckHostname` or be an IP address without a zone. What a punycode label decodes to is not checked, so `xn--a.example` passes although no browser opens it.
+- A host has to pass `CheckHostname` or be an IP address without a zone. In one thing it may differ: a label may begin or end with a hyphen, as in `https://nas-.lan`, since every browser opens that. What a punycode label decodes to is not checked, so `xn--a.example` passes although no browser opens it.
 - The result compares with `==`, and `String` gives the text a browser sends. Look at the error first: two refused values are both the zero `Origin`.
 
 The error is an `*OriginError`. Its `Reason` is `malformed`, `trailing_dot`, `empty_label` or `non_ascii`. Its text names the fault and never holds the value, so you can log it and show it.

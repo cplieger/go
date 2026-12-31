@@ -3,7 +3,7 @@ module github.com/cplieger/go/callgate
 go 1.27.5
 
 require (
-	github.com/cplieger/go/core v1.0.0-dev.12
+	github.com/cplieger/go/core v1.0.0-dev.19
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.53
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
 	github.com/cplieger/go/httpwire v1.0.0-dev.120

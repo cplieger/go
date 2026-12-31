@@ -140,8 +140,8 @@ func TestADialFailureSaysWhatHappened(t *testing.T) {
 		if strings.Contains(out, "blocked") || strings.Contains(out, "level=WARN") {
 			t.Errorf("log = %q, want no Warn and no \"blocked\" for a failed lookup", out)
 		}
-		if !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, `msg="ssrf dial failed"`) || !strings.Contains(out, "reason=dns_failed") {
-			t.Errorf("log = %q, want a Debug \"ssrf dial failed\" line with reason=dns_failed", out)
+		if !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, `msg=ssrf.dial.failed`) || !strings.Contains(out, "reason=dns_failed") {
+			t.Errorf("log = %q, want a Debug \"ssrf.dial.failed\" line with reason=dns_failed", out)
 		}
 	})
 }
@@ -210,7 +210,7 @@ func TestSafeDialContext_gives_dns_lookup_a_generous_budget(t *testing.T) {
 
 // safeDialContext caps dial attempts only when the resolved set is strictly
 // larger than maxDialIPs. At exactly maxDialIPs the full set is dialed and no
-// "ssrf dial capped" warning is emitted; one IP over the limit triggers the
+// "ssrf.dial.capped" warning is emitted; one IP over the limit triggers the
 // cap and the warning. This pins the boundary so flipping `>` to `>=` (which
 // would cap and warn at exactly maxDialIPs) is caught.
 //
@@ -236,9 +236,9 @@ func TestSafeDialContext_caps_dial_attempts_only_above_maxDialIPs(t *testing.T) 
 
 			_, _ = dial(t.Context(), "tcp", "many.example:1")
 
-			gotCap := strings.Contains(buf.String(), "ssrf dial capped")
+			gotCap := strings.Contains(buf.String(), "ssrf.dial.capped")
 			if gotCap != tc.wantCap {
-				t.Errorf("resolved=%d: %q logged = %v, want %v (log=%q)", tc.resolved, "ssrf dial capped", gotCap, tc.wantCap, buf.String())
+				t.Errorf("resolved=%d: %q logged = %v, want %v (log=%q)", tc.resolved, "ssrf.dial.capped", gotCap, tc.wantCap, buf.String())
 			}
 		})
 	}

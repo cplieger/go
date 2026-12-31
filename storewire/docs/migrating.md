@@ -2,6 +2,24 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A lost store is told by the store itself
+
+`sqlitestore.Create` answers `ErrLost` when there is no store and the key of your app, or a backup beside the live folder, says that there was one. Keep the question for `calls.Found` before it, which also finds the backups on a mounted share ([Backups over the API](backups.md)).
+
+1. End your start with `ErrLost`, as the page shows it.
+2. Make a new key only after `Create`, when the file with it is in `Config.Signs`.
+3. If your app has a setup that offers "from a backup", call `sqlitestore.CreateAnew` in place of `Create` where `calls.Found` says yes and on `ErrLost`, and show the setup.
+
+When a save finds that its file has gone while your app runs, `sqlitestore` returns `ErrGone` and keeps nothing, and the call answers `store_unavailable`. You have to do nothing for it here. The condition `store_gone` needs its words in your page ([sqlitestore's steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md)).
+
+## What is there stays for a day after a save that shortens it
+
+A person who types 3 days in place of 30 loses what is older within the hour. `settingsapi.SparedBefore` gives the job that deletes the moment before which everything stays for now ([Who may do what](settings.md#who-may-do-what)).
+
+1. In each job that deletes by a section with `Removes`, delete only what is newer than `SparedBefore`, as the page shows it. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+2. If you want the check to say how much goes, give the section `Losses`.
+3. If you have built such a wait yourself, you can take it out.
+
 ## The app asks once whether its settings are right
 
 An app that has data from before its settings, or has been restored, deletes, trusts and shares nothing before somebody has confirmed the settings ([Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at)). Without the first step the list of the sections answers an error.

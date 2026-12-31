@@ -435,7 +435,7 @@ func TestListenOpsProbeLogLevel(t *testing.T) {
 	_ = stop()
 	levels := map[string]slog.Level{}
 	for _, r := range h.snapshot() {
-		if r.Message != "http" {
+		if r.Message != "httpserver.request.answered" {
 			continue
 		}
 		if p, ok := attrsOf(r)["path"].(string); ok {
@@ -467,7 +467,7 @@ func TestListenOpsNilLoggerFollowsALaterDefault(t *testing.T) {
 	_ = stop()
 	var lines int
 	for _, r := range h.snapshot() {
-		if r.Message == "http" && r.Level == slog.LevelInfo && attrsOf(r)["path"] == "/nope" {
+		if r.Message == "httpserver.request.answered" && r.Level == slog.LevelInfo && attrsOf(r)["path"] == "/nope" {
 			lines++
 		}
 	}
@@ -578,7 +578,7 @@ func TestRunWithOpsOneSignalContextStopsCleanly(t *testing.T) {
 		if r.Level == slog.LevelInfo && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" && attrsOf(r)["reason"] == "its context was cancelled" {
 			warned = true
 			refusesTheBoundAddress(t, "the clean-stop INFO", recordText(r), opsAddr)
-			warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
+			warnsWith(t, "the clean-stop INFO", r, "setting", "reason", "detail")
 		}
 	}
 	if !warned {
@@ -773,7 +773,7 @@ func TestRunWithOpsOpsGraceIsShortAndNotAnError(t *testing.T) {
 		if r.Level == slog.LevelWarn && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" {
 			warned = true
 			refusesTheBoundAddress(t, "the grace-expiry WARN", recordText(r), opsAddr)
-			warnsWith(t, "the grace-expiry WARN", r, "setting", "grace")
+			warnsWith(t, "the grace-expiry WARN", r, "setting", "grace", "detail")
 		}
 	}
 	if !warned {
@@ -821,7 +821,7 @@ func TestRunWithOpsOpsFailureWithExpiredDrainKeepsItsReason(t *testing.T) {
 		if r.Level == slog.LevelWarn && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" {
 			warned = true
 			refusesTheBoundAddress(t, "the grace-expiry WARN", recordText(r), opsAddr)
-			warnsWith(t, "the grace-expiry WARN", r, "setting", "grace")
+			warnsWith(t, "the grace-expiry WARN", r, "setting", "grace", "detail")
 		}
 	}
 	if !warned {
@@ -1150,7 +1150,7 @@ func TestRunWithOpsClosedBeforeServingLeaksNoCause(t *testing.T) {
 						continue
 					}
 					lines++
-					warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
+					warnsWith(t, "the clean-stop INFO", r, "setting", "reason", "detail")
 					if got := attrsOf(r)["reason"]; got != stop.reason {
 						t.Errorf("the clean-stop INFO reason = %v, want %q", got, stop.reason)
 					}
@@ -1252,7 +1252,7 @@ func TestRunWithOpsRefusesAnEndedListenContextThatWonTheRace(t *testing.T) {
 					continue
 				}
 				lines++
-				warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
+				warnsWith(t, "the clean-stop INFO", r, "setting", "reason", "detail")
 				if got := attrsOf(r)["reason"]; got != "its context was cancelled" {
 					t.Errorf("the clean-stop INFO reason = %v, want %q, what the listen context itself observed", got, "its context was cancelled")
 				}
@@ -1494,7 +1494,7 @@ func TestRunWithOpsCleanStopWarnsWithoutClaimingACommonCause(t *testing.T) {
 					continue
 				}
 				lines++
-				warnsWith(t, "the clean-stop INFO", r, "setting", "reason")
+				warnsWith(t, "the clean-stop INFO", r, "setting", "reason", "detail")
 				if got := attrsOf(r)["setting"]; got != "OPS_LISTEN_ADDR" {
 					t.Errorf("the clean-stop INFO setting = %v, want the operator's own name for the address", got)
 				}
