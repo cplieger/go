@@ -83,6 +83,20 @@ func openPorts(t *testing.T, c *app, first ...func(*httpserver.Ports)) (p *https
 	return p, &running{pool: pool, settings: appSettings{HTTPSAddr: c.Addrs.HTTPS, PlainAddr: c.Addrs.Plain, OpsAddr: c.Addrs.Ops}}, stop
 }
 
+// An app without a logger of its own gets the default one, in every line of the ports.
+func TestPorts_withoutALogger(t *testing.T) {
+	rec := capture.Default(t)
+	c := portsOf(t)
+	c.Logger = nil
+	_, _, stop := openPorts(t, c)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Count("httpserver.ports.opened") != 1 {
+		t.Error("the default logger has no line on where the app answers")
+	}
+}
+
 // One line says where the app answers, also for an app that keeps its operations port itself.
 func TestPorts_sayWhereTheyAre(t *testing.T) {
 	for _, ops := range []bool{true, false} {

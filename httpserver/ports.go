@@ -331,7 +331,7 @@ func (p *Ports) Run(ctx context.Context, s *Site) error {
 	if at.Ops != "" {
 		where = append(where, "ops", at.Ops)
 	}
-	p.logger.Info("httpserver.ports.opened", append(where, "detail", "The app answers at these addresses.")...)
+	orDefault(p.logger).Info("httpserver.ports.opened", append(where, "detail", "The app answers at these addresses.")...)
 	err = RunWithOps(ctx, p.ops, served...)
 	for _, one := range served {
 		_ = one.Server.Close() // the connection of a request that outlived the stop
