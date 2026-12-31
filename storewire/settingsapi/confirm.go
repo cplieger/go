@@ -294,7 +294,8 @@ create table settingsapi_waits(
 create table settingsapi_shorter(
   section text not null primary key,
   saved_at integer not null
-) strict, without rowid;`}}}
+) strict, without rowid;`}, {SQL: `
+alter table settingsapi_shorter add column again_at integer not null default 0;`}}}
 }
 
 // Begin comes first at each start of the app, before any job. An app can have data that is
@@ -306,7 +307,12 @@ create table settingsapi_shorter(
 // An effect is asked about once more when a version of the app rests it on a new field, or
 // goes by another value that nobody has saved, such as fewer days. So a Default gives the same
 // each time. What is in no Effects is never asked about.
+//
+// It also gives the day of [SparedBefore] once more where it has ended while the app was off.
 func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
+	if err := spareAgain(ctx, tx); err != nil {
+		return err
+	}
 	now, err := s.bases(ctx, tx)
 	if err != nil {
 		return err

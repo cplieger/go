@@ -122,3 +122,57 @@ func TestAShorterTimeSparesWhatIsThereForADay(t *testing.T) {
 		}
 	}
 }
+
+// Somebody types 3 hours in place of 30 on Friday, and the server is off until Monday.
+func TestADayThatEndsWhileTheAppIsOffComesOnceMore(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.Effects = fewerHours, "history.delete", byHours
+			}
+		}
+	})
+	save := func() {
+		t.Helper()
+		for _, hours := range []string{"30", "3"} {
+			view[scan](t, a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+hours+`,"report":false}}`))
+		}
+	}
+	later := func(name string, spared bool) {
+		t.Helper()
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			at, err := settingsapi.SparedBefore(ctx, tx, "scan")
+			if at.IsZero() == spared {
+				t.Errorf("%s: everything before %v is spared, want something: %t", name, at, spared)
+			}
+			return err
+		})
+	}
+	pass := func(hours int) {
+		t.Helper()
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			ms := time.Duration(hours) * time.Hour / time.Millisecond
+			_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = saved_at - ?1, again_at = max(again_at - ?1, 0)", int64(ms))
+			return err
+		})
+	}
+	save()
+	pass(20)
+	a.begin(t, true)
+	pass(5)
+	later("the day is over, and the app was on", false)
+	pass(40)
+	a.begin(t, true)
+	later("the first start after the day", true)
+	pass(23)
+	a.begin(t, true)
+	later("the second day goes on", true)
+	pass(1)
+	later("the second day is over", false)
+	a.begin(t, true)
+	later("the next start", false)
+	save()
+	pass(25)
+	a.begin(t, true)
+	later("the first start after the day of another save", true)
+}

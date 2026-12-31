@@ -249,7 +249,11 @@ func (c *Calls) again(spared time.Time) {
 	if spared.IsZero() {
 		return
 	}
-	c.dayOver = time.AfterFunc(time.Until(spared.Add(settingsapi.SpareTime))+time.Second, func() {
+	wait := time.Until(spared.Add(settingsapi.SpareTime)) + time.Second
+	if wait <= time.Second { // it is the second day, which began with a start of the app
+		wait = time.Hour
+	}
+	c.dayOver = time.AfterFunc(wait, func() {
 		if err := c.Apply(context.Background()); err != nil && !errors.Is(err, sqlitestore.ErrClosed) {
 			c.log().Warn("backup.fewer_not_kept", "error", err) // all stay until the next start or save
 		}
