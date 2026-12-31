@@ -311,11 +311,11 @@ That is for lines in JSON. For lines in text it is:
 ```logql
 last_over_time(
   {service_name="my-app"} |= `msg=condition.state.` |= `condition_level=problem`
-    | logfmt code, id, standing | unwrap standing [15m]
+    | logfmt | unwrap standing [15m]
 ) by (code, id) > 0
 ```
 
-The level is a filter on the line and stands before the parser, because Loki [misreads a label filter](https://github.com/grafana/loki/issues/11334) behind a `logfmt` that names its keys.
+Leave `logfmt` without names there. With `logfmt code, id, standing` Loki 3.7.11 stops at the first of the three, and the rule never fires. The level is a filter on the line, so Loki parses only the lines that count.
 
 `Repeat` and the range belong together, and `Record` repeats a line only when it is called, so call it more often than that. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 
