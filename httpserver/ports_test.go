@@ -83,6 +83,60 @@ func openPorts(t *testing.T, c *app, first ...func(*httpserver.Ports)) (p *https
 	return p, &running{pool: pool, settings: appSettings{HTTPSAddr: c.Addrs.HTTPS, PlainAddr: c.Addrs.Plain, OpsAddr: c.Addrs.Ops}}, stop
 }
 
+// An app without a logger of its own gets the default one, in every line of the ports.
+func TestPorts_withoutALogger(t *testing.T) {
+	rec := capture.Default(t)
+	c := portsOf(t)
+	c.Logger = nil
+	_, _, stop := openPorts(t, c)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Count("httpserver.ports.opened") != 1 {
+		t.Error("the default logger has no line on where the app answers")
+	}
+}
+
+// One line says where the app answers, also for an app that keeps its operations port itself.
+func TestPorts_sayWhereTheyAre(t *testing.T) {
+	for _, ops := range []bool{true, false} {
+		c := portsOf(t)
+		log, rec := capture.New()
+		c.Logger = log
+		if !ops {
+			c.Addrs.Ops, c.Metrics, c.Healthz, c.Readyz = "", nil, nil, nil
+			c.Settings.OpsHosts = []string{"prometheus"}
+		}
+		p, _, stop := openPorts(t, c)
+		if !ops && (p.Addrs().Ops != "" || p.OpsHosts().Size() != 1) {
+			t.Errorf("an app with an operations port of its own: Addrs().Ops %q, %d names for it, want none and 1", p.Addrs().Ops, p.OpsHosts().Size())
+		}
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		var lines int
+		for _, r := range rec.Records() {
+			if r.Message != "httpserver.ports.opened" {
+				continue
+			}
+			lines++
+			got := map[string]string{}
+			r.Attrs(func(a slog.Attr) bool { got[a.Key] = a.Value.String(); return true })
+			delete(got, "detail")
+			want := map[string]string{"https": c.Addrs.HTTPS, "plain": c.Addrs.Plain}
+			if ops {
+				want["ops"] = c.Addrs.Ops
+			}
+			if r.Level != slog.LevelInfo || !maps.Equal(got, want) {
+				t.Errorf("%v at %v, want %v at Info", got, r.Level, want)
+			}
+		}
+		if lines != 1 {
+			t.Errorf("with an operations port %v: %d lines, want 1", ops, lines)
+		}
+	}
+}
+
 func TestPorts_whatEachAnswers(t *testing.T) {
 	c := portsOf(t)
 	var order []string

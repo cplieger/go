@@ -84,7 +84,7 @@ type PortsConfig struct {
 type Site struct {
 	// Handler answers every request a port lets through. Required.
 	Handler http.Handler
-	// CredentialNames and Surfaces are as in [GateConfig]; the first is required.
+	// CredentialNames, Surfaces and HomeKeys are as in [GateConfig]; the first is required.
 	CredentialNames func() CredentialNames
 	// Errors writes every refusal of a port; nil means WriteError.
 	Errors ErrorResponder
@@ -105,6 +105,7 @@ type Site struct {
 	Log      []LogOption
 	Recover  []RecoverOption
 	Surfaces []ProtocolSurface
+	HomeKeys bool
 }
 
 // Ports are an app's open ports: HTTPS, the plain one that leads there, and the one for
@@ -236,7 +237,7 @@ func (p *Ports) gates(s *Site) (https, plain Middleware, err error) {
 	c := GateConfig{
 		Certs: p.certs, Trusted: p.trusted, CredentialNames: s.CredentialNames, Errors: s.Errors, Logger: p.logger,
 		Security: security, Surfaces: s.Surfaces,
-		HSTS: HSTS{MaxAge: portsHSTSMaxAge},
+		HSTS: HSTS{MaxAge: portsHSTSMaxAge}, HomeKeys: s.HomeKeys,
 	}
 	https, err1 := HTTPSGate(c)
 	plain, err2 := HTTPGate(c, p.https.Addr().(*net.TCPAddr).Port) //nolint:errcheck,forcetypeassert // Listen binds TCP alone
@@ -325,6 +326,12 @@ func (p *Ports) Run(ctx context.Context, s *Site) error {
 		srv.RegisterOnShutdown(drain)
 		served = append(served, Served{Server: srv, Listener: one.ln, Options: []RunOption{WithShutdownGrace(p.grace)}})
 	}
+	at := p.Addrs()
+	where := []any{"https", at.HTTPS, "plain", at.Plain}
+	if at.Ops != "" {
+		where = append(where, "ops", at.Ops)
+	}
+	orDefault(p.logger).Info("httpserver.ports.opened", append(where, "detail", "The app answers at these addresses.")...)
 	err = RunWithOps(ctx, p.ops, served...)
 	for _, one := range served {
 		_ = one.Server.Close() // the connection of a request that outlived the stop

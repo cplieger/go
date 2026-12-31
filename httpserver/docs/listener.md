@@ -1,6 +1,6 @@
 # The two-port listener
 
-An app on the listener serves two product ports beside its ops port. The HTTPS port answers from the first start, under a serving certificate signed by a local root the app creates once and keeps. The plain HTTP port answers only three things: a trusted proxy's request that its client sent over HTTPS, a redirect to the HTTPS port, and a protocol surface's read routes for a client on the local network. Everything else there is refused before any route runs and before the request body is read.
+An app on the listener serves two product ports beside its ops port. The HTTPS port answers from the first start, under a serving certificate signed by a local root the app creates once and keeps. The plain HTTP port answers only three things: a trusted proxy's request that its client sent over HTTPS, a redirect to the HTTPS port, and a protocol surface's read routes for a client on the local network. Where you allow it, an [API key from home](#api-keys-over-plain-http-from-home) passes as well. Everything else there is refused before any route runs and before the request body is read.
 
 `OpenPorts` opens all of it with one call, and its `Run` serves and closes it. The pieces are there one by one too, for an app of another shape: `NewTrustedProxies` and `NewAuthorities` read the settings, `OpenCerts` keeps the certificates, `ListenTLS` and `Listen` bind the two ports, and `HTTPSGate` and `HTTPGate` guard them.
 
@@ -12,7 +12,7 @@ Each product port has one gate, mounted directly below `Logging` and `Recoverer`
 2. The response headers are set: `SecurityHeaders` from `GateConfig.Security`, then `Strict-Transport-Security` from `GateConfig.HSTS` when the request counts as HTTPS, then, on a protocol surface's path, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`. Every answer from here on carries them, refusals included.
 3. The `Host` check. A `Host` the live authority list does not admit is answered 403 `host_not_allowed`.
 4. A request that counts as HTTPS has its path checked as [`CanonicalPaths`](requests-and-responses.md#canonicalpaths) checks it, and is answered 400 `non_canonical_path` when the check refuses it, or passed on to the chain. A trusted proxy's request that counts as plain is answered 403 `auth_https_required` when it is a write or carries a credential, and 400 `forwarded_proto_required` otherwise, naming the header the proxy must set. Neither is ever redirected.
-5. On the HTTP port only, a direct client's plain request takes the rest of the order: a method other than `GET` or `HEAD` is 403 `auth_https_required`; so is a request with a body, decided from the length the server parsed, which is -1 for a chunked body; a path the `CanonicalPaths` check refuses is 400 `non_canonical_path`, which covers a target that is no path, in asterisk or opaque form; a protocol surface's request is served or refused through the surface's own `Refuse`; any other request carrying a credential is 403 `auth_https_required`; and the rest get a 308 to the same path and query at the HTTPS port.
+5. On the HTTP port only, a direct client's plain request takes the rest of the order: a method other than `GET` or `HEAD` is 403 `auth_https_required`; so is a request with a body, decided from the length the server parsed, which is -1 for a chunked body, but for a key from home where you allow it ([API keys over plain HTTP from home](#api-keys-over-plain-http-from-home)), which is passed on once its path is checked; a path the `CanonicalPaths` check refuses is 400 `non_canonical_path`, which covers a target that is no path, in asterisk or opaque form; a protocol surface's request is served or refused through the surface's own `Refuse`; any other request carrying a credential is 403 `auth_https_required`; and the rest get a 308 to the same path and query at the HTTPS port.
 
 The path check runs on every arm that passes a request on or redirects it, after the `Host` check, so a probe with a foreign `Host` learns nothing about route spellings, and before the surface arm, so a non-canonical path is not sent to the HTTPS port only to be refused there. A hand-typed non-canonical path on an SPA or static route, such as `//settings`, gets the 400 instead of the redirect `ServeMux` would answer.
 
@@ -52,8 +52,9 @@ return ports.Run(ctx, &httpserver.Site{
 ```
 
 - **What fails a start:** two addresses that would share a socket, a port that is taken, and certificates that do not open. `errors.Is(err, httpserver.ErrPortsCertificates)` tells the last one, for an app that goes on without its ports. A wrong entry in the settings never does: it counts for nothing, the log line `httpserver.settings.refused` names its place, and it is a condition.
+- **The log** says once where the app answers: `httpserver.ports.opened`, with `https`, `plain` and `ops`. An app that logs its version as [`lifecycle.Begin`](https://pkg.go.dev/github.com/cplieger/go/core/lifecycle) does needs no such line of its own.
 - **The limits** are the same in every app: 10 seconds for the header of a request and 64 KiB for its size, 30 seconds for the body, 60 for the answer. A handler that needs longer, for an upload or an open line, moves its own deadline with `http.NewResponseController(w)`.
-- **A page** also gets `Cross-Origin-Opener-Policy: same-origin`, so that a window which opened it, or which it opens, cannot send it elsewhere. Its `Permissions-Policy` shuts the camera, the microphone and the location. An app that uses one of them says so in `PagePermissions`.
+- **A page** also gets `Cross-Origin-Opener-Policy: same-origin`, so that a window which opened it, or which it opens, cannot send it elsewhere. Its `Permissions-Policy` shuts the camera, the microphone and the location. An app that uses one of them says so in `PagePermissions`. A sign-in at another site has to go by a redirect, since the page loses a window it has opened there.
 - **`Outer`** runs before the access log. A middleware that only adds a value to the context, such as one that resolves the client's address, belongs there. **`Inner`** runs between the gate and `Handler`. Nothing in it may replace the request, or the access log loses the route.
 - **A stop** calls `Drain` once, for what would hold it up: held requests, open lines and every WebSocket. For the held rows of [httpwire](https://github.com/cplieger/go/tree/dev/httpwire) that is `API.Shutdown`. `Drain` and the open requests have five seconds, side by side. When both are done or the time is over, the connections that are left are cut and their contexts end. `Run` returns when no handler runs any more, so nothing you close after it is still in use. A handler that listens neither to its context nor to `Drain` holds `Run` up.
 - **An app that answers `/healthz` before its store is open** opens the ops port itself with `ListenOps` and leaves `Addrs.Ops` empty. Its `HostPolicy` asks `ports.OpsHosts` once the ports are there. Or it opens all ports, serves a page that says why, and opens them again when the store is there.
@@ -226,6 +227,7 @@ When a commit write reports an error and its read-back finds another file, the s
 | `CredentialNames` | your credential names, called on each request a gate tests for a credential and once per generation for `CrossOrigin`. Required |
 | `Security` | the options of the gates' own `SecurityHeaders` step |
 | `Surfaces` | your protocol surfaces |
+| `HomeKeys` | whether an [API key from home](#api-keys-over-plain-http-from-home) passes the HTTP port |
 | `HSTS` | the `Strict-Transport-Security` policy, with a `MaxAge` of at least one year |
 | `Errors` | the responder every refusal of the gates' own is written through; nil means `WriteError` |
 | `Logger` | the construction warnings; nil means `slog.Default` |
@@ -257,6 +259,23 @@ On the HTTP port, a bodyless `GET` or `HEAD` from a direct client whose escaped 
 `Refuse` must write an error your protocol's clients treat as a failure, never an empty result; pin it with a test of your own. Neither `Refuse` nor the surface's handler may set `Referrer-Policy` or `Cache-Control`: both gates set `no-referrer` and `private, no-store` on every answer under a surface prefix, on every arm. Both gates refuse a `Prefix` that is `/`, is not a clean path escaped or decoded, or holds an encoded `/` or `\`, such as `/torznab/`, `/feed/%2e%2e` or `/torznab%2Fx`.
 
 The HTTP port's allowance for a surface holds only where each client's source address reaches the app unchanged: host networking, or published ports with Docker's userland proxy off. Otherwise a client arrives from a relay address and is refused, and uses the HTTPS port or the proxy. With host networking, a client on the same host arrives from the host's own address, so it uses `127.0.0.1` or the HTTPS port. A client reaching the app across a network you do not trust uses the HTTPS port or a tunnel.
+
+## API keys over plain HTTP from home
+
+A script or a dashboard at home often cannot trust your app's certificate. With `HomeKeys` in `GateConfig` or `Site`, the HTTP port hands its request on to your routes instead of answering 403 `auth_https_required`. All of this has to hold:
+
+- The one credential is a key: exactly one `Authorization` header, `Bearer` and a value. A cookie of yours or a credential in the address refuses the request.
+- The client is one that reaches a [protocol surface](#protocol-surfaces): its address is loopback or private, and none of the host's [relay addresses](#trusted-proxies).
+- The request has no `X-Forwarded-For`, `X-Real-IP` or `Forwarded`. A proxy that you have not named sends one of them for a client that can be anywhere.
+- The `Host` and the path have passed the same checks as over HTTPS.
+
+Any method passes, also with a body, because a script writes too. A page of another site cannot send such a request: a browser asks first with `OPTIONS`, and the port refuses that. On a surface's path the surface's own rule stays.
+
+**The key has crossed the network in clear.** So your sign-in decides what a key may do that came this way, and `CountsAsHTTPS` answers false for it. Refuse a key there that may manage people or other keys.
+
+A program on the server itself that calls a published Docker port by the host's address arrives from the bridge's gateway, which is a relay address, and is refused. It uses the container's name or the HTTPS port.
+
+In a Docker swarm and in Kubernetes a visitor from the internet can arrive under a private address of the cluster, without a header that tells. Leave `HomeKeys` off there, or keep the HTTP port unpublished.
 
 ## Trusted proxies
 
