@@ -136,7 +136,7 @@ func finalTempMode(tmp *os.File, dest string, c *cfg) (*Reach, error) {
 // modes leave their reach to the caller.
 func (c *cfg) warnPrivateFile(reach *Reach) {
 	if c.modeSet && !c.dataMode && reach != nil {
-		c.logger.Warn("filesafe: private file is not shown owner-only", "reach", reach.String())
+		c.logger.Warn("filesafe.file.reachable", "reach", reach.String())
 	}
 }
 
@@ -528,7 +528,7 @@ func (p *PendingFile) Cleanup() error {
 		// The descriptor was closed by the failed Cleanup; only the removal is retried.
 	default:
 		if clErr := p.File.Close(); clErr != nil {
-			p.cfg.logger.Debug("filesafe: pending file close during cleanup failed",
+			p.cfg.logger.Debug("filesafe.temp.close_failed",
 				"path", p.tmpName, "reason", slogx.Reason(clErr))
 		}
 	}
