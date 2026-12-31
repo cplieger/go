@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
+	"strings"
 )
 
 // Call is what a bound handler receives: the request's decoded parts.
@@ -307,6 +309,39 @@ func typeName(t reflect.Type) string {
 	return t.String()
 }
 
+// typeNames is how one line names two types that differ: each with its
+// package where both have one name, a pointer's star aside.
+func typeNames(got, want reflect.Type) (g, w string) {
+	g, w = typeName(got), typeName(want)
+	if strings.TrimLeft(g, "*") == strings.TrimLeft(w, "*") && deref(got) != deref(want) {
+		return wholeName(got), wholeName(want)
+	}
+	return g, w
+}
+
+// wholeName is t's name with the packages that declare it or, for a pointer,
+// a list or a map, what it holds.
+func wholeName(t reflect.Type) string {
+	if at := slices.Compact(packagesOf(t)); len(at) > 0 {
+		return t.String() + " (" + strings.Join(at, ", ") + ")"
+	}
+	return t.String()
+}
+
+func packagesOf(t reflect.Type) []string {
+	if at := t.PkgPath(); at != "" {
+		return []string{at}
+	}
+	switch t.Kind() {
+	case reflect.Map:
+		return append(packagesOf(t.Key()), packagesOf(t.Elem())...)
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return packagesOf(t.Elem())
+	default:
+		return nil
+	}
+}
+
 // bindingProblems answers why b cannot serve ep, each naming the row.
 func bindingProblems(ep *Endpoint, b *Binding) []string {
 	at := fmt.Sprintf("row %q", ep.Name)
@@ -336,7 +371,8 @@ func bindingProblems(ep *Endpoint, b *Binding) []string {
 		{b.headers, ep.Headers, "H", partHeaders},
 	} {
 		if !declares(part.got, part.want) {
-			p = append(p, fmt.Sprintf("%s: the binding's %s is %s, but the row's %s is %s", at, part.letter, part.got, part.field, typeName(part.want)))
+			got, want := typeNames(part.got, part.want)
+			p = append(p, fmt.Sprintf("%s: the binding's %s is %s, but the row's %s is %s", at, part.letter, got, part.field, want))
 		}
 	}
 	if b.kind != bindJSON {
@@ -366,11 +402,14 @@ func resultProblem(ep *Endpoint, r reflect.Type) string {
 	case len(ep.Successes) > 0 && !isStatus:
 		return fmt.Sprintf("the row declares Successes, so the binding's R is httpwire.Status[T] with T the row's body %s, not %s", typeName(body), r)
 	case len(ep.Successes) > 0 && !declares(inner, body):
-		return fmt.Sprintf("the binding's Status body is %s, but the row's body is %s", inner, typeName(body))
+		got, want := typeNames(inner, body)
+		return fmt.Sprintf("the binding's Status body is %s, but the row's body is %s", got, want)
 	case len(ep.Successes) == 0 && isStatus && !declares(inner, ep.Response):
-		return fmt.Sprintf("the binding's Status body is %s, but the row's Response is %s", inner, typeName(ep.Response))
+		got, want := typeNames(inner, ep.Response)
+		return fmt.Sprintf("the binding's Status body is %s, but the row's Response is %s", got, want)
 	case len(ep.Successes) == 0 && !isStatus && !declares(r, ep.Response):
-		return fmt.Sprintf("the binding's R is %s, but the row's Response is %s", r, typeName(ep.Response))
+		got, want := typeNames(r, ep.Response)
+		return fmt.Sprintf("the binding's R is %s, but the row's Response is %s", got, want)
 	}
 	return ""
 }

@@ -36,9 +36,10 @@ type DB struct {
 	closing chan struct{} // closed with the first try to close the file
 	unsaid  []func()      // for the log
 	n       counts
-	trial   *time.Timer // the store's own try, while the disk refuses saves
-	max     int64       // the limit of the file
-	damaged time.Time   // since when, by the last check
+	trial   *time.Timer          // the store's own try, while the disk refuses saves
+	max     int64                // the limit of the file
+	damaged time.Time            // since when, by the last check
+	since   map[string]time.Time // of each condition that holds
 
 	epoch     string
 	listeners []*listener
@@ -88,7 +89,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}

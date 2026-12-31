@@ -28,6 +28,9 @@ func FuzzLoad(f *testing.F) {
 		"\x00",
 		"h: ${APP_FUZZ_SECRET}\n",
 		"anchor: &k ${APP_FUZZ_SECRET}\nsub:\n  a: x\n  *k : 1\n",
+		"sub: &k\n  a: *k\n",
+		"&k\nsub:\n  a: x\n  *k : 1\n",
+		"&k\nsub:\n  a: ${APP_FUZZ_SECRET}\n  <<: *k\n",
 	} {
 		f.Add(seed)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/cplieger/go/core/masked"
@@ -81,13 +82,16 @@ func (g *Gate) dropSave(key [32]byte) bool {
 	return true
 }
 
-// save writes s's record, unless s was dropped or the gate left its Set
-// meanwhile, and logs with no lock held, since a log handler may ask the gate.
+// save tells that s's credential went off and writes its record, unless s was dropped or
+// the gate left its Set meanwhile. It logs with no lock held, since a log handler may ask
+// the gate.
 func (g *Gate) save(ctx context.Context, s *disableSave) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	old, err := g.store(ctx, s)
 	logger := g.logger()
+	logger.ErrorContext(ctx, "callgate.credential.disabled", "gate", g.name, "status", s.cause.status,
+		"detail", "it was refused "+strconv.Itoa(maxAuthFailures)+" times and is not sent any more, until it is tested or replaced")
+	old, err := g.store(ctx, s)
 	for _, r := range old.dropped {
 		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential may be sent again", "gate", g.name, "age", time.Since(r.At))
 	}
@@ -345,7 +349,7 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 		deleted = true
 	}
 	if c := g.lookup(key); c != nil {
-		c.authUntil = time.Time{}
+		c.authUntil, c.fresh = time.Time{}, time.Now()
 	}
 	g.succeeded(key)
 	return deleted, false, nil
@@ -389,7 +393,7 @@ func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 	key := credential.Key()
 	g.clearMemory(key)
 	if c := g.lookup(key); c != nil {
-		c.failures, c.authUntil, c.waitStatus = 0, time.Time{}, 0
+		c.failures, c.authUntil, c.waitStatus, c.fresh = 0, time.Time{}, 0, time.Now()
 	}
 	g.publish(time.Now())
 	return nil

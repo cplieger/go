@@ -40,7 +40,7 @@ func (c *Config) log() *slog.Logger { return cmp.Or(c.Logger, slog.Default()) }
 
 // File is one SQLite file of an app.
 type File struct {
-	// Name makes the file: "notes" is notes.db. It has letters, digits, - and _.
+	// Name makes the file: "notes" is notes.db. It has lower case letters, digits, - and _.
 	Name string
 	// Parts are the owners of the tables in it, libraries first.
 	Parts []Part
@@ -174,8 +174,8 @@ func (c *Config) valid() error {
 		return fmt.Errorf("%w: a store needs an absolute folder and at least one file", ErrConfig)
 	}
 	for i, f := range c.Files {
-		if f.Name == "" || strings.Trim(strings.ToLower(f.Name), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
-			return fmt.Errorf("%w: file %d has no name of its own, of letters, digits, - and _", ErrConfig, i+1)
+		if f.Name == "" || strings.Trim(f.Name, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
+			return fmt.Errorf("%w: file %d has no name of its own, of lower case letters, digits, - and _", ErrConfig, i+1)
 		}
 		if err := f.valid(); err != nil {
 			return err

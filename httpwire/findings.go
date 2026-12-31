@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
@@ -51,13 +52,16 @@ type ClosedValue struct {
 	Code  errcode.Code    `json:"code"`
 }
 
-// CheckedWarning stops no save. Field is set where the save would refuse,
-// had anything the finding rests on been changed.
+// CheckedWarning stops no save. Field is where it stands: at what the save would refuse, had
+// anything the finding rests on been changed, or at what a library warns of, such as a field
+// by which the save deletes something.
 type CheckedWarning struct {
 	Code  errcode.Code `json:"code"`
 	Field string       `json:"field,omitempty"`
-	// Count is how many things the warning is about, where the rule says it.
-	Count int32 `json:"count,omitzero"`
+	// Count is how many things the warning is about, where the rule says it, and OldestAt
+	// when the oldest of them began.
+	Count    int32     `json:"count,omitzero"`
+	OldestAt time.Time `json:"oldest_at,omitzero"`
 }
 
 // BindCheck binds the check of the row save, which sets Check. h finds the

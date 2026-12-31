@@ -269,7 +269,7 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 		"a 403 with a blank challenge":         {admit: refuse(key, "auth_scope_required", " "), path: "/api/jobs/x", status: 403, code: "auth_scope_required", hint: `""`},
 		"a 401 with no challenge":              {admit: refuse(httpwire.Anonymous(), "auth_required", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
 		"a code off the row's Codes":           {admit: refuse(httpwire.Anonymous(), "auth_forbidden", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
-		"a code no catalog row holds":          {admit: refuse(httpwire.Anonymous(), "no_such_code", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
+		"a code no catalog row holds":          {admit: refuse(httpwire.Anonymous(), "no_such_code", ""), path: "/api/jobs", status: 500, code: "internal_error", hint: `""`},
 		"a key on a Session row":               {admit: admit(key, "session"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: "-"},
 		"anonymous on a Session row":           {admit: admit(httpwire.Anonymous(), "session"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: "-"},
 		"a session on a Public row":            {admit: admit(session, ""), path: "/api/sso", status: 500, code: "internal_not_run", hint: "-"},

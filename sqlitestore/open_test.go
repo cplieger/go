@@ -593,7 +593,7 @@ func TestOpen_unreadableIsNotMissing(t *testing.T) {
 }
 
 func TestOpen_namesLikeTheStoresOwn(t *testing.T) {
-	names := []string{"scratch-notes", "scratch", "before-1", "changing", "lock", "Notes_2"}
+	names := []string{"scratch-notes", "scratch", "before-1", "changing", "lock", "notes_2"}
 	c := config(t)
 	for _, n := range names {
 		c.Files = append(c.Files, file(n, people...))
@@ -609,7 +609,7 @@ func TestOpen_namesLikeTheStoresOwn(t *testing.T) {
 	for _, n := range names {
 		want(t, db(t, s, n), n)
 	}
-	for _, n := range []string{"", "a.b", "a/b", "..", "a b"} {
+	for _, n := range []string{"", "a.b", "a/b", "..", "a b", "Notes"} {
 		if _, err := sqlitestore.Create(t.Context(), config(t, file(n, people...))); err == nil {
 			t.Errorf("Create() took a file named %q", n)
 		}
