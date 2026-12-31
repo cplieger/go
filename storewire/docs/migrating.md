@@ -4,13 +4,13 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 ## A lost store is told by the store itself
 
-`sqlitestore.Create` answers `ErrLost` when there is no store and a backup or a key says that there was one. It takes the place of `calls.Found` at the start ([Backups over the API](backups.md)).
+`sqlitestore.Create` answers `ErrLost` when there is no store and the key of your app, or a backup beside the live folder, says that there was one. Keep the question for `calls.Found` before it, which also finds the backups on a mounted share ([Backups over the API](backups.md)).
 
-1. Take the question for `calls.Found` out of your start, and end it with `ErrLost`, as the page shows it.
-2. If your app has a setup that offers "from a backup", call `sqlitestore.CreateAnew` on `ErrLost` and show the setup.
-3. `calls.Found` stays for your setup: it also looks into the mounted folders that nobody has chosen yet.
+1. End your start with `ErrLost`, as the page shows it.
+2. Make a new key only after `Create`, when the file with it is in `Config.Signs`.
+3. If your app has a setup that offers "from a backup", call `sqlitestore.CreateAnew` in place of `Create` where `calls.Found` says yes and on `ErrLost`, and show the setup.
 
-A save into a file that was deleted or replaced while your app runs answers `store_unavailable`, since `sqlitestore` returns `ErrGone` and keeps nothing. You have to do nothing for it here. The condition `store_gone` needs its words in your page ([sqlitestore's steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md)).
+When a save finds that its file has gone while your app runs, `sqlitestore` returns `ErrGone` and keeps nothing, and the call answers `store_unavailable`. You have to do nothing for it here. The condition `store_gone` needs its words in your page ([sqlitestore's steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md)).
 
 ## What is there stays for a day after a save that shortens it
 
