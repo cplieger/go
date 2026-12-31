@@ -11,7 +11,8 @@ An app that has data from before its settings, or has been restored, deletes, tr
 3. Ask `settingsapi.Confirmed` with the effect before a job deletes by age or number, before your app trusts or shares something, and before it starts work that changes something outside.
 4. Name in `Effects` of each section what your app does by it, and by which fields. A section with `Removes` is refused without it.
 5. Register `settingsapi.Effect` with `wiregen.StringEnum`.
-6. In your page, show a line while `confirmed` of `settings.sections` is false, and call `settings.confirm`.
+6. Add `settingsapi.ConditionCodes()` to your list of codes, and `settingsapi.Conditions` to the conditions of your status.
+7. In your page, show a line while `confirmed` of `settings.sections` is false, and call `settings.confirm`.
 
 ## The document lists what can wait for you
 

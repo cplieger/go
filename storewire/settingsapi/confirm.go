@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
@@ -264,13 +265,17 @@ func memberAt(b []byte, path string) []byte {
 // file that they are in. A restore begins without its rows, so the app asks once more: what a
 // backup brings back can keep less than the settings of today, and trust more.
 func Part() sqlitestore.Part {
-	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed"}, Steps: []sqlitestore.Step{{SQL: `
+	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits"}, Steps: []sqlitestore.Step{{SQL: `
 create table settingsapi_confirmed(
   effect text not null primary key,
   confirmed_at integer not null,
   confirmed_by text not null,
   seen_at integer not null,
   basis text not null
+) strict, without rowid;
+create table settingsapi_waits(
+  effect text not null primary key,
+  since integer not null
 ) strict, without rowid;`}}}
 }
 
@@ -296,7 +301,7 @@ func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error
 			}
 		}
 		if !yes {
-			_, err = tx.ExecContext(ctx, "delete from settingsapi_confirmed where effect = ?", effect)
+			err = wait(ctx, tx, effect)
 		} else {
 			err = confirm(ctx, tx, effect, "", b, "update set seen_at = excluded.seen_at, basis = excluded.basis")
 		}
@@ -343,10 +348,17 @@ func (s *Set) fromFile(ctx context.Context, tx *sqlitestore.Tx, take func() erro
 	now, err := s.bases(ctx, tx)
 	for effect, b := range now {
 		if err == nil && !maps.Equal(b.Values, was[effect].Values) {
-			_, err = tx.ExecContext(ctx, "delete from settingsapi_confirmed where effect = ?", effect)
+			err = wait(ctx, tx, effect)
 		}
 	}
 	return err
+}
+
+// wait takes the yes to an effect back. One that waits already waits since then.
+func wait(ctx context.Context, tx *sqlitestore.Tx, effect Effect) error {
+	_, e1 := tx.ExecContext(ctx, "delete from settingsapi_confirmed where effect = ?", effect)
+	_, e2 := tx.ExecContext(ctx, "insert into settingsapi_waits values(?, ?) on conflict do nothing", effect, time.Now().UnixMilli())
+	return errors.Join(e1, e2)
 }
 
 // AskAgain takes each yes back, for an app whose data is in another file than its settings:
@@ -379,10 +391,49 @@ func waiting(ctx context.Context, q sqlitestore.Queryer) ([]Effect, error) {
 	return open, err
 }
 
+// CondUnconfirmed is the code of [Conditions].
+const CondUnconfirmed = "settings_unconfirmed"
+
+// ConditionCodes is the code of [Conditions], for the list of the app.
+func ConditionCodes() health.Codes {
+	return health.Codes{{
+		Name: CondUnconfirmed, Level: health.LevelWarning, Urgent: true,
+		Meaning: "Nobody has confirmed the settings yet, and the app has data that is older. Until then it leaves alone what it would do by them that nobody can take back.",
+		Facts:   []health.FactSpec{{Name: "effects", Kind: health.FactText, Meaning: "What waits, of deletes, trusts, shares and starts, with a comma and a blank between two."}},
+	}}
+}
+
+// Conditions says for the status of the app that somebody has to confirm the settings, since
+// when, and what waits for it. It has one condition or none.
+func Conditions(ctx context.Context, q sqlitestore.Queryer) ([]health.Condition, error) {
+	first := time.Time{}
+	waits, err := sqlitestore.All(ctx, q, func(r *sql.Rows) (e string, err error) {
+		var since int64
+		err = r.Scan(&e, &since)
+		if at := time.UnixMilli(since); first.IsZero() || at.Before(first) {
+			first = at
+		}
+		return e, err
+	}, "select effect, since from settingsapi_waits")
+	if err != nil || len(waits) == 0 {
+		return nil, err
+	}
+	slices.SortFunc(waits, func(a, b string) int {
+		order := Effect("").Values()
+		return slices.Index(order, a) - slices.Index(order, b)
+	})
+	c := health.Condition{Code: CondUnconfirmed, Level: health.LevelWarning, Since: first.UTC().Truncate(time.Second)}
+	c.Facts.SetText("effects", health.Text(strings.Join(waits, ", ")))
+	return []health.Condition{c}, nil
+}
+
 // confirm writes a yes down. again says what happens to one that is there.
 func confirm(ctx context.Context, tx *sqlitestore.Tx, effect Effect, who string, b *basis, again string) error {
 	text, err := json.Marshal(b)
 	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "delete from settingsapi_waits where effect = ?", effect); err != nil {
 		return err
 	}
 	now := time.Now().UnixMilli()
