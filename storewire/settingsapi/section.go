@@ -166,7 +166,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	if slices.Contains(reserved, name) {
 		return part{}, fmt.Errorf("a section cannot be named %q, which is a call over all sections", name)
 	}
-	if err := secretsFit[S](s.Section.Secrets); err != nil {
+	if err := cmp.Or(secretsFit[S](s.Section.Secrets), goesBack(reflect.TypeFor[T]())); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
 	read, err1 := set.asks(set.Read, s.ReadRight)
@@ -716,6 +716,43 @@ func memberName(f reflect.StructField) string {
 		return f.Name
 	}
 	return name
+}
+
+// goesBack refuses a section that cannot be sent back as it is answered.
+func goesBack(t reflect.Type) error {
+	if at := pointerIn(t, ""); at != "" {
+		return fmt.Errorf("the pointer %q is answered as null, and a save that sends that null back is refused: make it a httpwire.Null", at)
+	}
+	return nil
+}
+
+// pointerIn is the first field in t that is a pointer, and "" where there is none.
+func pointerIn(t reflect.Type, at string, within ...reflect.Type) string {
+	switch t.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return pointerIn(t.Elem(), at, within...)
+	case reflect.Struct:
+	default:
+		return ""
+	}
+	if slices.Contains(within, t) {
+		return ""
+	}
+	for f := range t.Fields() {
+		name := at
+		if !isPart(f) {
+			name = strings.TrimPrefix(at+"."+memberName(f), ".")
+		}
+		switch {
+		case f.IsExported() && f.Type.Kind() == reflect.Pointer:
+			return name
+		case f.IsExported() || isPart(f):
+			if in := pointerIn(f.Type, name, append(within, t)...); in != "" {
+				return in
+			}
+		}
+	}
+	return ""
 }
 
 // touched reports whether path stands in one of changed, or one of them in it.

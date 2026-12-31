@@ -101,10 +101,7 @@ func typeAt(t reflect.Type, path string) reflect.Type {
 }
 
 func memberType(t reflect.Type, name string) reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
+	if t = opened(t); t.Kind() != reflect.Struct {
 		return nil
 	}
 	for f := range t.Fields() {
@@ -119,13 +116,24 @@ func memberType(t reflect.Type, name string) reflect.Type {
 	return nil
 }
 
+// opened is t, and the T of a [httpwire.Null].
+func opened(t reflect.Type) reflect.Type {
+	if t.Kind() == reflect.Struct && t.PkgPath() == nullPkg && strings.HasPrefix(t.Name(), "Null[") {
+		v, _ := t.FieldByName("V")
+		return v.Type
+	}
+	return t
+}
+
+var nullPkg = reflect.TypeFor[httpwire.Null[int]]().PkgPath()
+
 func isPart(f reflect.StructField) bool { return f.Anonymous && f.Tag.Get("json") == "" }
 
 // leaves are the names of all that decides at and below a field of type t. A version that adds
 // a member to it has another one, also where nobody has named that.
 func leaves(t reflect.Type, at string, within ...reflect.Type) (all []string) {
-	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+	switch t = opened(t); t.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
 		return leaves(t.Elem(), at, within...)
 	case reflect.Struct:
 		if slices.Contains(within, t) {

@@ -1454,6 +1454,32 @@ func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
 	}
 }
 
+// A program reads the section, changes one field and sends it back.
+func TestWhatASectionAnswersCanBeSentBack(t *testing.T) {
+	type agent struct {
+		Memory httpwire.Null[port] `json:"memory"` // null is "by itself"
+		Other  port                `json:"other"`
+	}
+	section := &settings.Section[agent]{Name: "agent", Default: func() agent { return agent{Other: 3} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[agent, settingsapi.NoSecrets]{Section: section}}
+	})
+	for _, want := range []string{`"value":{"memory":null,"other":3}`, `"value":{"memory":512,"other":3}`, `"value":{"memory":null,"other":3}`} {
+		got := a.call(t, http.MethodGet, "agent", "", "")
+		if tag := view[agent](t, got).Tag; !strings.Contains(got.body, want) || a.call(t, http.MethodPut, "agent", tag, "{"+want+"}").status != http.StatusOK {
+			t.Fatalf("the section answers %s, and %s cannot be sent back", got.body, want)
+		}
+		other := strings.NewReplacer("null", "512", "512", "null").Replace(want)
+		if saved := a.call(t, http.MethodPut, "agent", view[agent](t, a.call(t, http.MethodGet, "agent", "", "")).Tag, "{"+other+"}"); saved.status != http.StatusOK {
+			t.Fatalf("%s is refused: %s", other, saved.body)
+		}
+	}
+}
+
 func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 	section := func(name string) *settings.Section[scan] {
 		return &settings.Section[scan]{Name: name, Default: func() scan { return scan{Hours: 24} }}
@@ -1466,6 +1492,17 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 	}
 	for want, edit := range map[string]func(*settingsapi.Set){
 		"it needs Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
+		`the pointer "retry.times" is answered as null`: func(s *settingsapi.Set) {
+			type retry struct {
+				Times *port `json:"times"`
+			}
+			type job struct {
+				Retry []retry `json:"retry"`
+			}
+			jobs := &settings.Section[job]{Name: "jobs"}
+			s.Settings, _ = settings.New("test", nil, httpwire.FieldsRefused, jobs)
+			s.Rows = []settingsapi.Row{&settingsapi.Section[job, settingsapi.NoSecrets]{Section: jobs}}
+		},
 		"do not know what the types say": func(s *settingsapi.Set) {
 			s.Settings, _ = settings.New("test", nil, nil, section("scan"))
 		},

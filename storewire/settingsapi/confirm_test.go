@@ -670,12 +670,12 @@ func TestTheEffectsOfASection(t *testing.T) {
 	}
 	type nested struct {
 		Plain
-		Keep    `json:"retention"`
-		ByHost  map[string]Keep `json:"by_host"`
-		Pointer *Keep           `json:"pointer"`
+		Keep   `json:"retention"`
+		ByHost map[string]Keep     `json:"by_host"`
+		Unset  httpwire.Null[Keep] `json:"unset"`
 	}
-	for field, want := range map[string]bool{"folder": true, "retention.days": true, "pointer.days": true, "by_host": true, "by_host.nas": false, "days": false, "Plain.folder": false} {
-		section := &settings.Section[nested]{Name: "history"} // nobody has chosen its pointer
+	for field, want := range map[string]bool{"folder": true, "retention.days": true, "unset.days": true, "by_host": true, "by_host.nas": false, "days": false, "Plain.folder": false} {
+		section := &settings.Section[nested]{Name: "history"} // nobody has chosen what is unset
 		sections, err := settings.New("test", nil, httpwire.FieldsRefused, section)
 		if err != nil {
 			t.Fatal(err)
