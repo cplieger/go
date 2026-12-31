@@ -2,7 +2,7 @@
 
 An app on the listener serves two product ports beside its ops port. The HTTPS port answers from the first start, under a serving certificate signed by a local root the app creates once and keeps. The plain HTTP port answers only three things: a trusted proxy's request that its client sent over HTTPS, a redirect to the HTTPS port, and a protocol surface's read routes for a client on the local network. Everything else there is refused before any route runs and before the request body is read.
 
-The pieces are plain values the app wires in a fixed order: `NewTrustedProxies` and `NewAuthorities` read the settings, `OpenCerts` keeps the certificates, `ListenTLS` and `Listen` bind the two ports, and `HTTPSGate` and `HTTPGate` guard them.
+`OpenPorts` opens all of it with one call, and its `Run` serves and closes it. The pieces are there one by one too, for an app of another shape: `NewTrustedProxies` and `NewAuthorities` read the settings, `OpenCerts` keeps the certificates, `ListenTLS` and `Listen` bind the two ports, and `HTTPSGate` and `HTTPGate` guard them.
 
 ## What each port answers
 
@@ -22,7 +22,55 @@ The 308 goes to the authority-list entry the `Host` matched, at the HTTPS port y
 
 A credential is an `Authorization` header, a cookie whose name is in `CredentialNames.Cookies`, or a query parameter whose name is in `CredentialNames.QueryParams`. Only names are read, never a value. A cookie part with no `=` or a name that is not a token, and a query name that does not decode, count as a credential, since they cannot be proved not to be one.
 
-## Wiring it
+## Opening it
+
+```go
+ports, err := httpserver.OpenPorts(ctx, &httpserver.PortsConfig{
+	Name:    "myapp",   // every certificate carries myapp.internal
+	DataDir: "/config", // the keys in tls/, the public bundle in tls-public/
+	Addrs:   httpserver.PortAddrs{HTTPS: env.HTTPSAddr, Plain: env.PlainAddr, Ops: env.OpsAddr},
+	Settings: httpserver.PortSettings{
+		PublicURLs: saved.PublicURLs, Aliases: saved.Aliases, TrustedProxies: saved.TrustedProxies,
+		OpsHosts: saved.MonitoringNames, Files: saved.Certificate,
+	},
+	Metrics: metrics, Healthz: healthz, Readyz: readyz,
+	Logger:  logger,
+})
+if err != nil {
+	return err
+}
+// Build your calls here: those for the settings use ports.Check and ports.Apply.
+return ports.Run(ctx, &httpserver.Site{
+	Handler:         mux,    // your page and your calls
+	PagePolicy:      policy, // from SPAPolicy, empty for an app without a page
+	Errors:          catalog.Responder(),
+	CredentialNames: func() httpserver.CredentialNames { return names },
+	Drain:           func(ctx context.Context) { hub.Close(ctx) },
+	Outer:           []httpserver.Middleware{resolveClient(ports.TrustedProxies())},
+	Inner:           []httpserver.Middleware{httpserver.Gzip()},
+})
+```
+
+- **What fails a start:** two addresses that would share a socket, a port that is taken, and certificates that do not open. `errors.Is(err, httpserver.ErrPortsCertificates)` tells the last one, for an app that goes on without its ports. A wrong entry in the settings never does: it counts for nothing, the log line `httpserver.settings.refused` names its place, and it is a condition.
+- **The limits** are the same in every app: 10 seconds for the header of a request and 64 KiB for its size, 30 seconds for the body, 60 for the answer. A handler that needs longer, for an upload or an open line, moves its own deadline with `http.NewResponseController(w)`.
+- **A page** also gets `Cross-Origin-Opener-Policy: same-origin`, so that a window which opened it, or which it opens, cannot send it elsewhere. Its `Permissions-Policy` shuts the camera, the microphone and the location. An app that uses one of them says so in `PagePermissions`.
+- **`Outer`** runs before the access log. A middleware that only adds a value to the context, such as one that resolves the client's address, belongs there. **`Inner`** runs between the gate and `Handler`. Nothing in it may replace the request, or the access log loses the route.
+- **A stop** calls `Drain` once, for what would hold it up: held requests, open lines and every WebSocket. For the held rows of [httpwire](https://github.com/cplieger/go/tree/dev/httpwire) that is `API.Shutdown`. `Drain` and the open requests have five seconds, side by side. When both are done or the time is over, the connections that are left are cut and their contexts end. `Run` returns when no handler runs any more, so nothing you close after it is still in use. A handler that listens neither to its context nor to `Drain` holds `Run` up.
+- **An app that answers `/healthz` before its store is open** opens the ops port itself with `ListenOps` and leaves `Addrs.Ops` empty. Its `HostPolicy` asks `ports.OpsHosts` once the ports are there. Or it opens all ports, serves a page that says why, and opens them again when the store is there.
+
+### When a person changes the settings
+
+Ask `ports.Check(ctx, &settings)` with the context of the request that saves them, before you store anything. Refuse the save when an entry is wrong (`Hosts`, `OpsHosts`, `Proxies.Positions`) or the person names a certificate from outside that cannot be used (`Files`, whose `Reason` is in the [table below](#a-certificate-from-outside)). Refuse it too when the person would shut themselves out:
+
+- `LosesName`: they came by a name that is no longer in the list.
+- `LosesProxy`: they came through a proxy that would no longer be trusted.
+- `LosesCertificate`: their browser remembers that this name has a certificate it trusts, and would refuse your app's own.
+
+When the settings are stored, `ports.Apply(ctx, &settings)` puts them in force on every port. It needs no restart, and it fails only when no certificate could be issued, with nothing changed.
+
+`ports.Conditions()` returns what is wrong now with the certificates, the names and the proxies, ready for your app's list. [Conditions](#conditions) explains each code.
+
+## The pieces one by one
 
 The order is the one the gates need: the `Host` check runs before any other check, and the transport answers come before any route.
 
@@ -256,7 +304,7 @@ Before a page saves trusted proxies, ask `Check(r, entries)` with the request th
 | `host_list_empty` | `Since`, when the list holds nothing valid |
 | `host_setting_refused` | `HostSettingRefusals`' positions and `Since`, ids `setting.<n>` and `source.<n>` |
 
-Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test.
+`Ports.Conditions` does all of this for an app on `OpenPorts`. Ship an alert on `tls_root_expiring`, and pin the ids with your own `Check` test.
 
 ## The ops listener
 
