@@ -316,6 +316,12 @@ func (p *Ports) Run(ctx context.Context, s *Site) error {
 		srv.RegisterOnShutdown(drain)
 		served = append(served, Served{Server: srv, Listener: one.ln, Options: []RunOption{WithShutdownGrace(p.grace)}})
 	}
+	at := p.Addrs()
+	where := []any{"https", at.HTTPS, "plain", at.Plain}
+	if at.Ops != "" {
+		where = append(where, "ops", at.Ops)
+	}
+	p.logger.Info("httpserver.ports.opened", append(where, "detail", "The app answers at these addresses.")...)
 	err = RunWithOps(ctx, p.ops, served...)
 	for _, one := range served {
 		_ = one.Server.Close() // the connection of a request that outlived the stop
