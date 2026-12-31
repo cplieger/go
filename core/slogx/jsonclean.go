@@ -1,6 +1,9 @@
 package slogx
 
 import (
+	"encoding"
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"unicode"
@@ -15,14 +18,32 @@ import (
 // same rune.
 type printableJSON struct{ w io.Writer }
 
-// replaceJSON writes a duration as the text form does. slog's JSON has the bare number of
-// nanoseconds, which no reader takes for a time.
+// replaceJSON writes what slog's text form writes, for the values that its JSON shows
+// otherwise: a duration, where JSON has the bare number of nanoseconds, and a value that has
+// a String method and says nothing about JSON. Such a method is often there to hide a secret.
 func replaceJSON(groups []string, a slog.Attr) slog.Attr {
 	a = replaceAttr(groups, a)
-	if a.Value.Kind() == slog.KindDuration {
+	switch a.Value.Kind() {
+	case slog.KindDuration:
 		a.Value = slog.StringValue(a.Value.Duration().String())
+	case slog.KindAny:
+		if v := a.Value.Any(); onlyAsText(v) {
+			a.Value = slog.StringValue(fmt.Sprintf("%+v", v)) // as slog's TextHandler; fmt outlives a nil pointer
+		}
+	default:
 	}
 	return a
+}
+
+func onlyAsText(v any) bool {
+	switch v.(type) {
+	case error, json.Marshaler, encoding.TextMarshaler:
+		return false
+	case fmt.Stringer, fmt.Formatter:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p printableJSON) Write(b []byte) (int, error) {

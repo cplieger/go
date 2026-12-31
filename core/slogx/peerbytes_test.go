@@ -36,10 +36,17 @@ func (b *lockedBuffer) String() string {
 }
 
 func TestUnsolicitedResponseLineThroughNetHTTP(t *testing.T) {
+	for _, form := range []Format{JSON, Text} {
+		t.Run(form.String(), func(t *testing.T) { unsolicitedResponse(t, form) })
+	}
+}
+
+func unsolicitedResponse(t *testing.T, form Format) {
+	t.Helper()
 	// Not parallel: Setup mutates the global slog default and the log package.
 	restoreLoggingDefaults(t)
 	var out lockedBuffer
-	Setup(Options{Output: &out, Format: Text})
+	Setup(Options{Output: &out, Format: form})
 
 	const marker = "token-echoed-by-peer"
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -42,6 +42,8 @@ if !ok {
 
 A title from a stranger can hold characters that move your terminal's cursor or turn the direction of the text. Neither form shows them: every character that does not print stands as a code such as `\u202e`, the joiners inside some emoji and every space but the plain one too. A program that reads a JSON line gets the same characters back. A duration that is an attribute of its own reads `1m0s` in both forms, where `log/slog` alone writes a number of nanoseconds into JSON. Inside a list or a struct it is that number, so give each one an attribute.
 
+A value whose type has a `String` method, and none for JSON, stands as that text in both forms. `log/slog` alone would write its fields into JSON, also of a type that hides a secret in `String`. Inside a list or a struct this still holds: give a type that hides something a `MarshalText` too, or use [`masked.Secret`](../masked/README.md).
+
 Install a handler before config is read, so warnings from loading config still print, then set the level once it is known. The returned `*slog.LevelVar` also changes the level at run time for a debug toggle:
 
 ```go
@@ -80,7 +82,7 @@ The examples for `ParseLevel`, `ParseFormat` and `capture.New` on pkg.go.dev run
 ## API
 
 - `Setup(Options) *slog.LevelVar` builds a handler, installs it as slog's default and returns its `LevelVar`. Each call replaces the default logger. It also routes the `log` package's output through the new handler. The handler replaces the bytes a server sent in net/http's `Unsolicited response received on idle HTTP channel` line with their count, because net/http writes that line on the `log` package and no option of net/http reaches it. A handler you build with only `UTCTime` does not. `NewHandler(Options) (slog.Handler, *slog.LevelVar)` does the same without installing it.
-- `Options{Output, Format, Level, Cause, AddSource}` has a usable zero value, JSON at Info. With `Cause`, a line that is given an error value as `error` gets a `cause` with a short word, such as `cause=refused`, so that a search finds it whatever the sentence says. An app that calls other servers passes `httpclient.CauseWord`. One `Output` takes every level, and a nil `Output` means stderr for both formats.
+- `Options{Output, Format, Level, Cause, AddSource}` has a usable zero value, JSON at Info. With `Cause`, a line that is given an error value as `error` gets a `cause` with a short word, such as `refused`, so that a search finds it whatever the sentence says. An app that calls other servers passes `httpclient.CauseWord`. One `Output` takes every level, and a nil `Output` means stderr for both formats.
 - `Format` is `JSON`, the default, or `Text` for logfmt. Any other value makes `NewHandler` and `Setup` panic, and `ParseFormat` returns only those two. It is written and read as `text` or `json`, in a settings file as well. The format of a handler is fixed when `Setup` or `NewHandler` builds it. To change it, call `Setup` again.
 - `ParseLevel(raw, def)` and `ParseFormat(raw)` trim the input and ignore case. `ParseLevel` returns `(def, true)` for an empty string and `(def, false)` for a value it does not know. `ParseFormat` returns `JSON` in both cases, with `true` and `false`. `ParseLevel` maps `warning` to `warn`, so `warning+1` parses like `warn+1`.
 - `UTCTime(groups, attr)` is the `ReplaceAttr` that renders a record's time in UTC. It rewrites every top-level `time` attribute holding a `time.Time`, yours included, and a `time` attribute inside a group keeps its own time zone.

@@ -7,10 +7,13 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"reflect"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -72,6 +75,47 @@ func TestNewHandlerDurations(t *testing.T) {
 	}
 }
 
+// hidden hides itself as many types of apps do, and has no word about JSON.
+type hidden struct{ Key string }
+
+func (hidden) String() string { return "[hidden]" }
+
+// A value with a String method reads the same in both forms, so what it hides stays hidden.
+func TestNewHandlerStringers(t *testing.T) {
+	t.Parallel()
+	var none *hidden
+	for name, v := range map[string]any{
+		"hidden": hidden{Key: "KEY-made-up"}, "pointer": &hidden{Key: "KEY-made-up"}, "signal": syscall.SIGTERM,
+		"address": &net.TCPAddr{IP: net.IPv4(10, 0, 0, 4), Port: 80}, "nil": none,
+	} {
+		var text, js bytes.Buffer
+		for form, buf := range map[Format]*bytes.Buffer{Text: &text, JSON: &js} {
+			handler, _ := NewHandler(Options{Output: buf, Format: form})
+			slog.New(handler).Info("app.value.seen", "v", v)
+		}
+		var line struct{ V any }
+		if err := json.Unmarshal(js.Bytes(), &line); err != nil {
+			t.Fatal(err)
+		}
+		_, inText, _ := strings.Cut(strings.TrimSpace(text.String()), " v=")
+		if unquoted, err := strconv.Unquote(inText); err == nil {
+			inText = unquoted
+		}
+		if line.V != inText || strings.Contains(js.String(), "KEY") {
+			t.Errorf("%s: JSON has %v (%s), text has %q", name, line.V, js.String(), inText)
+		}
+	}
+	// What says itself how it stands in JSON is left alone, a level and an error included.
+	var buf bytes.Buffer
+	handler, _ := NewHandler(Options{Output: &buf})
+	slog.New(handler).Info("app.value.seen", "at", netip.MustParseAddr("10.0.0.4"), "error", errors.New("boom"), "raw", json.RawMessage(`{"n":1}`), "level_was", slog.LevelWarn)
+	for _, want := range []string{`"at":"10.0.0.4"`, `"error":"boom"`, `"raw":{"n":1}`, `"level_was":"WARN"`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("%s does not have %s", buf.String(), want)
+		}
+	}
+}
+
 // lazyWait is a value that says only when it is logged what it is.
 type lazyWait time.Duration
 
@@ -79,18 +123,17 @@ func (w lazyWait) LogValue() slog.Value { return slog.DurationValue(time.Duratio
 
 func TestNewHandlerUTCNormalizesTime(t *testing.T) {
 	t.Parallel()
-	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf, Format: Text})
 	zone := time.FixedZone("plusfive", 5*60*60)
 	record := slog.NewRecord(time.Date(2026, 7, 10, 12, 0, 0, 0, zone), slog.LevelInfo, "hi", 0)
-
-	if err := handler.Handle(t.Context(), record); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-
-	timeField, _, _ := strings.Cut(buf.String(), " ")
-	if timeField != "time=2026-07-10T07:00:00.000Z" {
-		t.Errorf("time field = %q, want UTC-normalized %q", timeField, "time=2026-07-10T07:00:00.000Z")
+	for form, want := range map[Format]string{Text: "time=2026-07-10T07:00:00.000Z ", JSON: `{"time":"2026-07-10T07:00:00Z",`} {
+		var buf bytes.Buffer
+		handler, _ := NewHandler(Options{Output: &buf, Format: form})
+		if err := handler.Handle(t.Context(), record); err != nil {
+			t.Fatalf("Handle: %v", err)
+		}
+		if !strings.HasPrefix(buf.String(), want) {
+			t.Errorf("%v: the line %q does not begin with %q, the time in UTC", form, buf.String(), want)
+		}
 	}
 }
 
