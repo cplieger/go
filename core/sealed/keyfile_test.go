@@ -1232,6 +1232,9 @@ func TestLeaseAnswers(t *testing.T) {
 		{"not owned", func(p string) error {
 			return fmt.Errorf("%w: %s: owned by uid 0, want the effective uid 1000", filesafe.ErrNotOwned, p)
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned}, []error{ErrKeyFileInUse}},
+		{"not owned, and held by its owner", func(p string) error {
+			return fmt.Errorf("%w: %s: %w", filesafe.ErrLeaseHeld, p, filesafe.ErrNotOwned)
+		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, filesafe.ErrLeaseHeld}, []error{ErrKeyFileInUse}},
 		{"flock ENOLCK", func(p string) error {
 			return &fs.PathError{Op: "flock", Path: p, Err: syscall.ENOLCK}
 		}, []error{syscall.ENOLCK}, []error{ErrUnsafeKeyFile, ErrKeyFileInUse}},

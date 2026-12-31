@@ -1,6 +1,6 @@
-github.com/cplieger/go/core v1.0.0-dev.4 h1:bSLaeljRZmOgeYPta8bbSnHhf7yT5mnARlAHPYlVjwo=
-github.com/cplieger/go/core v1.0.0-dev.4/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
-github.com/cplieger/go/ownersock v1.1.0-dev.22 h1:4+PGx8bwPYYcSlvpIipo8PAcz6iHaFNbBhcB6M7dA7o=
-github.com/cplieger/go/ownersock v1.1.0-dev.22/go.mod h1:rNAdEMpBw3v/a5vWGbmZ07tDcbqYIag2CUGtgmaXJqA=
+github.com/cplieger/go/core v1.0.0-dev.12 h1:vSsO42kDDT5JrsWj6yZqOH1elr1hGpSSsBLWWUxHFic=
+github.com/cplieger/go/core v1.0.0-dev.12/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
+github.com/cplieger/go/ownersock v1.1.0-dev.24 h1:J0VAC05xaDJMkHoBw47IfnXwVCFmAukqGuvwLmzv3s0=
+github.com/cplieger/go/ownersock v1.1.0-dev.24/go.mod h1:rNAdEMpBw3v/a5vWGbmZ07tDcbqYIag2CUGtgmaXJqA=
 pgregory.net/rapid v1.3.0 h1:vBvO0VSqti75J1jjYqpgPNBLKMd1+gxa9fYo7vk/Exc=
 pgregory.net/rapid v1.3.0/go.mod h1:dPlE4OBBxgXPqkP79flB6sJL1dx5azpI7HQ9MY9Z7uk=

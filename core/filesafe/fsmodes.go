@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -24,16 +25,42 @@ const (
 	smbMagic   uint32 = 0x517b
 	cifsMagic  uint32 = 0xff534d42
 	smb2Magic  uint32 = 0xfe534d42
+	fuseMagic  uint32 = 0x65735546
 )
+
+// fsMagicOf returns the type of the filesystem f's object lives on.
+func fsMagicOf(f *os.File) (magic uint32, err error) {
+	err = withFD(f, func(fd int) (err error) {
+		magic, err = fsMagicFn(fd)
+		return err
+	})
+	if err == nil && magic == 0 {
+		// Linux 5.10's SMB client answers so when it could not ask the server.
+		err = errNoMagic
+	}
+	return magic, err
+}
+
+var errNoMagic = errors.New("filesafe: the filesystem does not say what it is")
+
+// onSMB reports that f's object lives on an SMB share, or that nobody can tell: a move by
+// a link is right everywhere.
+func onSMB(f *os.File) bool {
+	magic, err := fsMagicOf(f)
+	return err != nil || magic == cifsMagic || magic == smb2Magic
+}
+
+// deniesHeldLocks reports that EACCES from flock can mean on f's filesystem that somebody
+// holds the lock: SMB says it so, and a FUSE program can hand on what a share below it says.
+func deniesHeldLocks(f *os.File) bool {
+	magic, err := fsMagicOf(f)
+	return err != nil || magic == cifsMagic || magic == smb2Magic || magic == fuseMagic
+}
 
 // modesEnforced reports whether the filesystem f's object lives on stores
 // and enforces its mode bits, false when fstatfs does not answer.
 func modesEnforced(f *os.File) bool {
-	var magic uint32
-	err := withFD(f, func(fd int) (err error) {
-		magic, err = fsMagicFn(fd)
-		return err
-	})
+	magic, err := fsMagicOf(f)
 	if err != nil {
 		return false
 	}
