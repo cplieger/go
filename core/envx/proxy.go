@@ -18,7 +18,8 @@ const proxyReason = "not a valid proxy setting"
 
 // Proxy reads http_proxy, https_proxy and no_proxy, each falling back to its
 // uppercase form when empty or unset, and passes them to build, an unset one
-// as ""; pass httpclient.ProxyFunc. On a refusal Proxy calls build again with
+// as ""; pass httpclient.HomeProxyFunc, or ProxyFunc where a network at home is
+// reached through the proxy alone. On a refusal Proxy calls build again with
 // one value at a time, so build must have no side effects, and names the first
 // key refused alone, or every set key when none is, with the fixed reason "not
 // a valid proxy setting". It never reads build's error, wraps nothing, and
