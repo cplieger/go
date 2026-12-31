@@ -81,7 +81,7 @@ type PortsConfig struct {
 type Site struct {
 	// Handler answers every request a port lets through. Required.
 	Handler http.Handler
-	// CredentialNames and Surfaces are as in [GateConfig]; the first is required.
+	// CredentialNames, Surfaces and HomeKeys are as in [GateConfig]; the first is required.
 	CredentialNames func() CredentialNames
 	// Errors writes every refusal of a port; nil means WriteError.
 	Errors ErrorResponder
@@ -98,6 +98,7 @@ type Site struct {
 	Log      []LogOption
 	Recover  []RecoverOption
 	Surfaces []ProtocolSurface
+	HomeKeys bool
 }
 
 // Ports are an app's open ports: HTTPS, the plain one that leads there, and the one for
@@ -226,7 +227,7 @@ func (p *Ports) gates(s *Site) (https, plain Middleware, err error) {
 	c := GateConfig{
 		Certs: p.certs, Trusted: p.trusted, CredentialNames: s.CredentialNames, Errors: s.Errors, Logger: p.logger,
 		Security: []SecurityOption{WithCSP(policy), WithReferrerPolicy("no-referrer")}, Surfaces: s.Surfaces,
-		HSTS: HSTS{MaxAge: portsHSTSMaxAge},
+		HSTS: HSTS{MaxAge: portsHSTSMaxAge}, HomeKeys: s.HomeKeys,
 	}
 	https, err1 := HTTPSGate(c)
 	plain, err2 := HTTPGate(c, p.https.Addr().(*net.TCPAddr).Port) //nolint:errcheck,forcetypeassert // Listen binds TCP alone

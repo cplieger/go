@@ -50,6 +50,11 @@ type GateConfig struct {
 	// under one carries Referrer-Policy: no-referrer and Cache-Control:
 	// private, no-store.
 	Surfaces []ProtocolSurface
+	// HomeKeys lets [HTTPGate] pass a request on whose one credential is a key in
+	// Authorization: Bearer, from the clients that reach a surface, also a write or one
+	// with a body. Such a key crosses the network in clear, so the app judges what a key
+	// may do that came without HTTPS ([CountsAsHTTPS]).
+	HomeKeys bool
 	// HSTS is sent on every answer to a request that counts as HTTPS. A
 	// MaxAge under one year refuses the gate.
 	HSTS HSTS
@@ -188,6 +193,7 @@ type gate struct {
 	spec     gateSpec
 	surfaces []ProtocolSurface
 	index    int
+	homeKeys bool
 }
 
 // HTTPSGate is the HTTPS port's gate, mounted directly below Logging and
@@ -232,7 +238,7 @@ func newGate(c *GateConfig, spec gateSpec) (Middleware, error) {
 	}
 	g := &gate{
 		certs: c.Certs, trusted: c.Trusted, names: c.CredentialNames, errs: c.Errors, spec: spec,
-		surfaces: cloneSurfaces(c.Surfaces), hsts: c.HSTS.header(),
+		surfaces: cloneSurfaces(c.Surfaces), hsts: c.HSTS.header(), homeKeys: c.HomeKeys,
 	}
 	if g.errs == nil {
 		g.errs = WriteError
