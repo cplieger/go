@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -85,7 +86,7 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 		syscall.EMFILE:        {"too_many_open_files", "This machine has no room for one more connection."},
 		syscall.EHOSTUNREACH:  {"unreachable", "The server's machine cannot be reached over the network."},
 		syscall.ECONNREFUSED:  {"refused", "Nothing answers at the server's address and port."},
-		syscall.EINVAL:        {"system", "The request failed: invalid argument."},
+		syscall.EINVAL:        {"", "The request failed: invalid argument."},
 	} {
 		t.Run(errno.Error(), func(t *testing.T) {
 			for _, err := range []error{dial(errno), LogSafeError(dial(errno))} {
@@ -102,6 +103,11 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 	if got := CauseWord(file); got != "" || Describe(file) != CauseUnknown.Describe() {
 		t.Errorf("a file that cannot be read is told as %q, %q", got, Describe(file))
 	}
+	for _, none := range []error{fmt.Errorf("secret file: %w", syscall.ENOENT), &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}} {
+		if got := CauseWord(none); got != "" {
+			t.Errorf("CauseWord(%v) = %q, want none: it is no call", none, got)
+		}
+	}
 	for _, both := range []error{errors.Join(syscall.EACCES, dial(syscall.EHOSTUNREACH)), errors.Join(dial(syscall.EHOSTUNREACH), syscall.EACCES)} {
 		if got := CauseWord(both); got != "unreachable" || Describe(both) != noRoute {
 			t.Errorf("no way to the server beside another errno: %q, %q", got, Describe(both))
@@ -111,5 +117,27 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 		if !isWord(say[0]) || !strings.HasSuffix(say[1], ".") {
 			t.Errorf("%v: %q", errno, say)
 		}
+	}
+}
+
+// A socket file is no server at an address, and what helps there is something else.
+func TestDescribe_aSocketFile(t *testing.T) {
+	for errno, want := range map[syscall.Errno]struct{ word, sentence string }{
+		syscall.EACCES:       {"permission_denied", "The app may not open the socket: its owner or group is another."},
+		syscall.ENOENT:       {"not_found", "The socket is not there."},
+		syscall.ECONNREFUSED: {"refused", "Nothing answers at the socket."},
+		syscall.EMFILE:       {"too_many_open_files", "This machine has no room for one more connection."},
+	} {
+		op := &net.OpError{Op: "dial", Net: "unix", Addr: &net.UnixAddr{Name: "/run/made-up.sock", Net: "unix"}, Err: os.NewSyscallError("connect", errno)}
+		err := &url.Error{Op: "Get", URL: "http://docker/version", Err: op}
+		for _, err := range []error{err, LogSafeError(err)} {
+			if word, sentence := CauseWord(err), Describe(err); word != want.word || sentence != want.sentence {
+				t.Errorf("%v: %q, %q; want %q, %q", errno, word, sentence, want.word, want.sentence)
+			}
+		}
+	}
+	_, err := net.Dial("unix", filepath.Join(t.TempDir(), "none.sock"))
+	if got := CauseWord(err); got != "not_found" {
+		t.Errorf("CauseWord(%v) = %q, want not_found", err, got)
 	}
 }
