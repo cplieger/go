@@ -141,11 +141,20 @@ Say how much goes, so that nobody has to guess what fewer days mean. `Losses` co
 
 ```go
 Losses: func(ctx context.Context, q sqlitestore.Queryer, now History, field string) (settingsapi.Loss, error) {
-	return app.runsBefore(ctx, q, time.Now().AddDate(0, 0, -now.Days))
+	loss, _, err := sqlitestore.One(ctx, q, func(r *sql.Rows) (l settingsapi.Loss, err error) {
+		var oldest sql.NullInt64 // no rows, no oldest
+		if err = r.Scan(&l.Count, &oldest); oldest.Valid {
+			l.OldestAt = time.UnixMilli(oldest.Int64)
+		}
+		return l, err
+	}, "select count(*), min(ended_at) from runs where ended_at < ?", keepsSince(now.Days).UnixMilli())
+	return loss, err
 },
 ```
 
-Count by the same condition as the job that deletes. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index.
+Count by the same condition as the job that deletes, here `keepsSince`. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index. Everybody who may read the section learns the number. If your history asks for a right of its own, give the section that `ReadRight`, or leave `Losses` out.
+
+Two entries of a map whose keys no path can hold are told at the map, as one warning without a number.
 
 A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something. In a set whose `Save` is `PersonOnly` every save asks for its action and every file for those of all sections, since a row that only a person may call asks first.
 

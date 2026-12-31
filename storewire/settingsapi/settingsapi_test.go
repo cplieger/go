@@ -246,6 +246,21 @@ func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
 	}
 }
 
+// breakStored puts a text in the place of a stored number, as another version may have it.
+func (a *app) breakStored(t *testing.T, path string) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, ?, 'many')", path)
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A page says what a save deletes before anybody presses Save.
 func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
@@ -331,12 +346,15 @@ func TestACheckSaysHowMuchTheSaveDeletes(t *testing.T) {
 	if got := a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":23,"report":false}}`); got.code != settingsapi.CodeRightMissing {
 		t.Errorf("a save that deletes nothing yet asks for its right as well: %d %s", got.status, got.body)
 	}
+	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
+		t.Errorf("after the refused save there are %d hours, want 24", v.Value.Hours)
+	}
 }
 
-// Two entries that no path can name are told at the map, as one warning.
-func TestACheckSaysHowMuchGoesFromAMap(t *testing.T) {
-	first := time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)
-	losses := map[string]settingsapi.Loss{"[/config]": {Count: 3, OldestAt: first.Add(time.Hour)}, "[/data]": {Count: 4, OldestAt: first}, "[nas]": {Count: 5}}
+// Two entries that no path can name are told at the map, and nobody knows whether they mean
+// the same things. Of a stored value that cannot be read nobody knows how much goes either.
+func TestACheckOfAMapSaysOnlyANumberThatHolds(t *testing.T) {
+	var removes []string
 	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
@@ -345,39 +363,39 @@ func TestACheckSaysHowMuchGoesFromAMap(t *testing.T) {
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
 			Section: section, RemoveAction: "shorten_history",
-			Removes: func(_, now map[string]scan) (fields []string) {
-				for name := range now {
-					fields = append(fields, "["+name+"]")
-				}
-				return fields
-			},
+			Removes: func(_, _ map[string]scan) []string { return removes },
 			Losses: func(_ context.Context, _ sqlitestore.Queryer, _ map[string]scan, field string) (settingsapi.Loss, error) {
-				return losses[field], nil
+				if !slices.Contains(removes, field) {
+					t.Errorf("asked for %q, which Removes does not name", field)
+				}
+				return settingsapi.Loss{Count: 5, OldestAt: time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)}, nil
 			},
 		}}
 	})
-	check := func() map[string]httpwire.CheckedWarning {
-		var c httpwire.Checked
-		body := a.call(t, http.MethodPost, "machines/check", "", `{"value":{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false},"/data":{"hours":9,"report":false}}}`).body
-		if err := json.Unmarshal([]byte(body), &c); err != nil {
-			t.Fatal(err)
+	const value = `{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false}}`
+	const number, none = `,"count":5,"oldest_at":"2026-03-03T08:00:00Z"`, ""
+	check := func(name string, want map[string]string) {
+		t.Helper()
+		body := a.call(t, http.MethodPost, "machines/check", "", `{"value":`+value+`}`).body
+		for field, more := range want {
+			if w := `{"code":"save_deletes","field":"` + field + `"` + more + `}`; !strings.Contains(body, w) {
+				t.Errorf("%s: %s, want %s in it", name, body, w)
+			}
 		}
-		by := map[string]httpwire.CheckedWarning{}
-		for _, w := range c.Warnings {
-			by[w.Field] = w
+		if n := strings.Count(body, "save_deletes"); n != len(want) {
+			t.Errorf("%s: %d warnings in %s, want %d", name, n, body, len(want))
 		}
-		if len(by) != len(c.Warnings) {
-			t.Errorf("a field is told twice: %s", body)
-		}
-		return by
 	}
-	if got := check(); got["value"].Count != 7 || !got["value"].OldestAt.Equal(first) || got["value[nas]"].Count != 5 {
-		t.Errorf("warnings are %+v, want 7 at the map, the oldest from %v, and 5 at the machine", got, first)
-	}
-	losses["[/data]"] = settingsapi.Loss{Count: 4}
-	if got := check()["value"]; got.Count != 7 || !got.OldestAt.IsZero() {
-		t.Errorf("nobody knows how old one of them is, and the warning is %+v", got)
-	}
+	view[map[string]scan](t, a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":`+value+`}`))
+	removes = []string{"[nas]", "[/config]", "[nas]"} // one of them by two conditions
+	check("each at a place of its own", map[string]string{"value[nas]": number, "value": number})
+	removes = []string{"[/config].hours", "[/config].report"}
+	check("two at the map", map[string]string{"value": none})
+	a.breakStored(t, `$."/config".hours`)
+	removes = nil
+	check("one that cannot be read", map[string]string{"value": none})
+	removes = []string{"[/data]"}
+	check("and another at the same place", map[string]string{"value": none})
 }
 
 // "Delete the history" takes a key with the right, or a person who has just signed in. A

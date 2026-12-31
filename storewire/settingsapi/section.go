@@ -67,8 +67,9 @@ type Section[T, S any] struct {
 	// Losses counts what a save deletes by a field that Removes names, so that a check says
 	// "212 runs, the oldest from 3 March" before anybody saves. It counts by the condition of
 	// the deletion itself, and where it finds none the check does not warn. A check runs while
-	// somebody types, so let it count by an index. It is optional: without it the warning has
-	// no number.
+	// somebody types, so let it count by an index. Everybody who may read the section learns
+	// the number, whatever other right the deleted things ask for. It is optional: without it
+	// the warning has no number.
 	Losses func(ctx context.Context, q sqlitestore.Queryer, now T, field string) (Loss, error)
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
@@ -297,7 +298,7 @@ func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
 // named of its own, then those whose stored value nobody can read any more, since it can have
 // been anything.
 func (s *Section[T, S]) removed(was *settings.Stored[T], now T) (fields []string, named int) {
-	fields = slices.Clone(s.Removes(was.Value, now))
+	fields = both(s.Removes(was.Value, now))
 	named = len(fields)
 	for _, f := range was.Invalid {
 		at := f.Path
@@ -332,26 +333,12 @@ func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *
 			w.Count, w.OldestAt = int32(min(lost.Count, math.MaxInt32)), lost.OldestAt //nolint:gosec // bounded
 		}
 		if at := slices.IndexFunc(all, func(o httpwire.CheckedWarning) bool { return o.Field == w.Field }); at >= 0 {
-			all[at] = together(all[at], w)
+			all[at].Count, all[at].OldestAt = 0, time.Time{} // both can mean the same things
 			continue
 		}
 		all = append(all, w)
 	}
 	return all, nil
-}
-
-// together is one warning for two entries that are told at the same map. What one of them
-// does not say, nobody knows of both.
-func together(a, b httpwire.CheckedWarning) httpwire.CheckedWarning {
-	if a.Count == 0 || b.Count == 0 {
-		a.Count = 0
-	} else {
-		a.Count = int32(min(int64(a.Count)+int64(b.Count), math.MaxInt32)) //nolint:gosec // bounded
-	}
-	if b.OldestAt.Before(a.OldestAt) { // zero, too
-		a.OldestAt = b.OldestAt
-	}
-	return a
 }
 
 // sayable is a path as a refusal can have it. An entry of a map whose key cannot stand in one,
