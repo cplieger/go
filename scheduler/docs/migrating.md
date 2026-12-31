@@ -2,6 +2,33 @@
 
 This page lists, newest first, each change of scheduler that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff scheduler/<old tag>..scheduler/<new tag> -- scheduler/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `interval clamped` | `scheduler.interval.clamped` |
+| `interval is negative, using default` | `scheduler.interval.negative` |
+| `cannot parse interval, using default` | `scheduler.interval.unreadable` |
+| `rerun cap reached; deferring queued demand` | `scheduler.queue.capped` |
+| `stale queued-run marker cleared at startup` | `scheduler.queue.cleared` |
+| `cycle gate closed; deferring queued demand` | `scheduler.queue.gated` |
+| `running queued cycle request` | `scheduler.queue.started` |
+| `cycle lock busy; rerun already queued; discarding request` | `scheduler.run.discarded` |
+| `cycle gate closed; skipping run` | `scheduler.run.gated` |
+| `cycle lock busy; queued rerun request` | `scheduler.run.queued` |
+| `cycle lock busy; skipping tick` | `scheduler.run.skipped` |
+| `trigger connection closed without sending a request` | `trigger.connection.unused` |
+| `ignoring unknown event` | `trigger.event.unknown` |
+| `trigger event write failed (client gone?)` | `trigger.event.write_failed` |
+| `trigger request rejected: undecodable` | `trigger.request.rejected` |
+| `trigger request rejected` | `trigger.request.rejected` |
+| `triggered run queued` | `trigger.run.queued` |
+| `trigger socket accept failed` | `trigger.socket.accept_failed` |
+
+A request that could not be read has `reason` set to `undecodable`. An interval that is no duration, or a negative one, is an ERROR line now, where it was a warning: the app runs at another pace than somebody asked for.
+
 ## Submit checks the daemon's user before it sends
 
 `trigger.Submit` now dials with `ownersock.Dial` and the caller's effective uid. It sends the payload only after `SO_PEERCRED` shows that the socket's server runs as that uid, so a socket another user bound at the path receives nothing. The scheduler module now requires `ownersock`. Make these edits:

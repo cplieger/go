@@ -281,7 +281,7 @@ func TestWithURLPolicyLogsOnTheTransportLogger(t *testing.T) {
 		t.Fatal("request allowed, want a refusal")
 	}
 	line := own.String()
-	if !strings.Contains(line, `"msg":"ssrf request blocked"`) || !strings.Contains(line, `"reason":"scheme"`) {
+	if !strings.Contains(line, `"msg":"ssrf.request.blocked"`) || !strings.Contains(line, `"reason":"scheme"`) {
 		t.Errorf("transport log = %q, want the request-blocked line with reason scheme", line)
 	}
 	for _, leak := range []string{"cdn.example.com", "token", "secret"} {

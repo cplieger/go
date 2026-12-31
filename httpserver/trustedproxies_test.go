@@ -291,9 +291,9 @@ func TestTrustedProxiesNetworkTellsVisitorsApart(t *testing.T) {
 
 func TestTrustedProxiesTellsWhatAnEntryOpens(t *testing.T) {
 	const (
-		network = "level=INFO msg=\"httpserver: a whole network is trusted as a proxy, so every machine in it can name any client\" positions="
-		relay   = "level=WARN msg=\"httpserver: the default gateway or an address of this host is trusted as a proxy, so whoever reaches the app through a published port may be able to name any client\" positions="
-		unread  = "level=WARN msg=\"httpserver: the host's routes and addresses cannot be read, so no trusted network counts until they can\" error=\"no route file\" positions="
+		network = "level=INFO msg=httpserver.proxy.network_trusted detail=\"every machine in the network can name any client\" positions="
+		relay   = "level=WARN msg=httpserver.proxy.gateway_trusted detail=\"whoever reaches the app through a published port may be able to name any client\" positions="
+		unread  = "level=WARN msg=httpserver.routes.read_failed detail=\"no trusted network counts until the host's routes and addresses can be read\" error=\"no route file\" positions="
 	)
 	logs, routes := &lockedBuffer{}, &fakeRoutes{}
 	routes.set(nil, "172.18.0.1")
@@ -559,10 +559,10 @@ func TestRouteWatchDeadSocketTrustsNoNetworkUntilReopened(t *testing.T) {
 				t.Errorf("dead socket closed %d times, want 1", n)
 			}
 			logs := f.logs.String()
-			if n := strings.Count(logs, "route watch lost"); n != 1 {
+			if n := strings.Count(logs, "msg=httpserver.routes.watch_lost "); n != 1 {
 				t.Errorf("%d lost lines over several failed reopens, want 1: %q", n, logs)
 			}
-			if n := strings.Count(logs, "level=INFO msg=\"httpserver: route watch reopened and the routes re-read\""); n != 1 {
+			if n := strings.Count(logs, "level=INFO msg=httpserver.routes.watch_recovered"); n != 1 {
 				t.Errorf("%d reopen lines, want 1: %q", n, logs)
 			}
 		})

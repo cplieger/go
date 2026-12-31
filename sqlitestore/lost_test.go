@@ -12,7 +12,7 @@ import (
 
 // The disk with the live files is gone, and something else of the app is still there.
 func TestCreate_afterALoss(t *testing.T) {
-	const keyFile, share = "notes.key", "share"
+	const keyFile, share, all = "notes.key", "share", "all"
 	for name, tt := range map[string]struct {
 		left []string // below the folder that has the live one
 		lost bool
@@ -24,11 +24,13 @@ func TestCreate_afterALoss(t *testing.T) {
 		"the name of the folder with them":  {[]string{"backups/elsewhere"}, true},
 		"a backup in a folder of the app's": {[]string{share + "/notes-20261227T010000Z.db"}, true},
 		"the key":                           {[]string{keyFile}, true},
+		"a backup in a folder of all apps":  {[]string{all + "/other-20261227T010000Z.db", all + "/notes-20261227T010000Z.db"}, true},
+		"only one of another app there":     {[]string{all + "/other-20261227T010000Z.db"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := config(t, file("app", people...))
 			at := filepath.Dir(c.Dir)
-			c.Signs = []string{filepath.Join(at, keyFile), filepath.Join(at, share)}
+			c.Signs = []string{filepath.Join(at, keyFile), filepath.Join(at, share), filepath.Join(at, all, "notes-*.db")}
 			for _, p := range tt.left {
 				isFile := p[len(p)-1] != '/'
 				dir := filepath.Join(at, p)

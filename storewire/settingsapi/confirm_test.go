@@ -3,6 +3,7 @@ package settingsapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -133,6 +134,111 @@ func TestSettingsYoungerThanTheDataAreConfirmedOnce(t *testing.T) {
 	a.begin(t, true) // the next start
 	if !a.confirmed(t) {
 		t.Error("the app asks again at its next start")
+	}
+}
+
+// Somebody brings a backup back and reads what a yes to its hours deletes.
+func TestTheListSaysHowMuchAYesDeletes(t *testing.T) {
+	count, broken, yes := 212, error(nil), false
+	a := anew(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight = fewerHours, "history.delete"
+				r.Losses = func(_ context.Context, _ sqlitestore.Queryer, now scan, field string) (settingsapi.Loss, error) {
+					if now.Hours != 24 || field != "hours" || yes {
+						t.Errorf("asked for %q of %+v, after a yes: %t; want the hours of now, before it", field, now, yes)
+					}
+					return settingsapi.Loss{Count: count, OldestAt: time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)}, broken
+				}
+			}
+		}
+	})
+	deletes := func(section string) string {
+		t.Helper()
+		var list struct {
+			Sections []map[string]json.RawMessage `json:"sections"`
+		}
+		got := a.call(t, http.MethodGet, "sections", "", "")
+		if err := json.Unmarshal([]byte(got.body), &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range list.Sections {
+			if string(s["name"]) == `"`+section+`"` {
+				return string(s["deletes"])
+			}
+		}
+		return "no section"
+	}
+	if got, want := deletes("scan"), `[{"oldest_at":"2026-03-03T08:00:00Z","field":"hours","count":212}]`; got != want {
+		t.Errorf("before a yes the list says %s, want %s", got, want)
+	}
+	if got := deletes("mail"); got != "" {
+		t.Errorf("a section that deletes nothing says %s", got)
+	}
+	count = 0
+	if got := deletes("scan"); got != "[]" {
+		t.Errorf("where nothing goes the list says %s, want an empty list", got)
+	}
+	broken = errors.New("the disk does not answer")
+	if got := a.call(t, http.MethodGet, "sections", "", ""); got.status != http.StatusInternalServerError {
+		t.Errorf("a count that fails: %d %s", got.status, got.body)
+	}
+	broken, count = nil, 212
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	yes = true
+	if got := deletes("scan"); got != "" {
+		t.Errorf("after the yes the list still says %s", got)
+	}
+}
+
+// Each machine of a map has hours of its own. One that this version cannot read waits also
+// after a yes, so nobody says how much goes by it.
+func TestTheListCountsEachEntryOfAMap(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+			Section: section, RemoveAction: "shorten_history", Effects: byHours,
+			Removes: func(_, _ map[string]scan) []string { return nil },
+			Losses: func(_ context.Context, _ sqlitestore.Queryer, now map[string]scan, field string) (settingsapi.Loss, error) {
+				name, _, _ := strings.Cut(strings.TrimPrefix(field, "["), "]")
+				return settingsapi.Loss{Count: int(now[name].Hours)}, nil
+			},
+		}}
+	})
+	view[map[string]scan](t, a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":{"nas":{"hours":9,"report":false},"/config":{"hours":4,"report":false}}}`))
+	a.inSave(t, settingsapi.AskAgain)
+	a.begin(t, true)
+	const folder, nas = `{"field":"[/config].hours","count":4}`, `{"field":"[nas].hours","count":9}`
+	if got := a.call(t, http.MethodGet, "sections", "", "").body; !strings.Contains(got, `"deletes":[`+folder+","+nas+"]") {
+		t.Errorf("the list says %s, want 4 and 9", got)
+	}
+	a.breakStored(t, "$.nas.hours")
+	if got := a.call(t, http.MethodGet, "sections", "", "").body; !strings.Contains(got, `"deletes":[`+folder+"]") {
+		t.Errorf("the list says %s, want nothing of the one that cannot be read", got)
+	}
+}
+
+// An app names each field that deletes in an effect of its own.
+func TestTheListCountsByEveryEffectThatDeletes(t *testing.T) {
+	a := anew(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight = fewerHours, "history.delete"
+				r.Effects = []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"hours"}}, {Effect: settingsapi.Deletes, Fields: []string{"report"}}}
+				r.Losses = func(_ context.Context, _ sqlitestore.Queryer, _ scan, field string) (settingsapi.Loss, error) {
+					return map[string]settingsapi.Loss{"report": {Count: 212}}[field], nil
+				}
+			}
+		}
+	})
+	if got := a.call(t, http.MethodGet, "sections", "", "").body; !strings.Contains(got, `"deletes":[{"field":"report","count":212}]`) {
+		t.Errorf("the list says %s, want what goes by the second effect", got)
 	}
 }
 

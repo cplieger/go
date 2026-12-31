@@ -170,7 +170,7 @@ func TestSweepLinesGoToTheCachesLogger(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Shutdown(context.WithoutCancel(t.Context())) })
-	if !strings.Contains(own.String(), "filesafe.CleanupStaleTempsInRoot: remove failed") {
+	if !strings.Contains(own.String(), "msg=filesafe.cleanup.remove_failed ") {
 		t.Errorf("Options.Logger lacks filesafe's sweep line:\n%s", own.String())
 	}
 	if strings.Contains(def.String(), "filesafe") {

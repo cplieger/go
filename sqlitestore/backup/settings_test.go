@@ -23,7 +23,7 @@ type look struct {
 func TestSettings_ofABackupAlone(t *testing.T) {
 	section := &settings.Section[look]{Name: "look", Secrets: []settings.Secret{{Name: "token", For: []string{"theme"}}}}
 	place := &settings.Section[look]{Name: "place", Local: true}
-	all, err := settings.New("notes", sealed.New([32]byte{1}), section, place)
+	all, err := settings.New("notes", sealed.New([32]byte{1}), nil, section, place)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestSettings_ofABackupAlone(t *testing.T) {
 	theme := func(v, token string) {
 		t.Helper()
 		save(func(ctx context.Context, tx *sqlitestore.Tx) error {
-			was, err := section.Get(ctx, tx)
+			was, err := section.Stored(ctx, tx)
 			if err == nil {
 				_, err = section.Set(ctx, tx, "ada", settings.Input[look]{Tag: was.Tag, Value: look{v}, Secrets: map[string]settings.SecretChange{"token": settings.Replace(masked.NewSecret(token))}})
 			}
@@ -52,7 +52,7 @@ func TestSettings_ofABackupAlone(t *testing.T) {
 	}
 	theme("dark", "of last night")
 	save(func(ctx context.Context, tx *sqlitestore.Tx) error {
-		was, err := place.Get(ctx, tx)
+		was, err := place.Stored(ctx, tx)
 		if err == nil {
 			_, err = place.Set(ctx, tx, "ada", settings.Input[look]{Tag: was.Tag, Value: look{"of the old server"}})
 		}
@@ -85,11 +85,11 @@ func TestSettings_ofABackupAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		s, err := section.Get(ctx, tx)
+		s, err := section.Stored(ctx, tx)
 		if err == nil && s.Value.Theme != "dark" {
 			t.Errorf("the settings are %+v, want those of the backup", s.Value)
 		}
-		p, e := place.Get(ctx, tx)
+		p, e := place.Stored(ctx, tx)
 		if e == nil && (p.Value.Theme != "" || p.Offered == nil || p.Offered.Theme != "of the old server") {
 			t.Errorf("what belongs to one installation is %+v and offers %+v, want only an offer", p.Value, p.Offered)
 		}
