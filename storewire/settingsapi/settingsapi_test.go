@@ -639,7 +639,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	own := httpwire.Spec{Status: http.StatusUnprocessableEntity, Remediation: "Change it.", NoEffect: true}
 	catalog, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
 		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Ask.", NoEffect: true, PreLookup: true},
-		"mail_no_root":   own, "mail_no_password": own, "mail_unknown_host": own, "mail_in_the_open": own, "scan_no_mail": own,
+		"mail_no_root":   own, "mail_no_password": own, "mail_unknown_host": own, "mail_in_the_open": own, "scan_no_mail": own, "scan_no_folder": own,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1398,6 +1398,50 @@ func TestAnEntryBeyondItsLimitIsNotValid(t *testing.T) {
 	file := regexp.MustCompile(`("hours":\s*)5`).ReplaceAllString(a.call(t, http.MethodGet, "export", "", "").body, "${1}0")
 	if got := a.call(t, http.MethodPost, "import", "", file); got.fields["machines[attic].hours"] != errcode.FieldRange || len(got.fields) != 1 {
 		t.Errorf("a file with another wrong one: %d %s, want the range of machines[attic].hours", got.status, got.body)
+	}
+}
+
+// The report goes into a folder that can lie on a share. The save looks at it before its turn,
+// and the check says nothing about it.
+func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
+	var a *app
+	there, asked := false, 0
+	a = newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Look = func(ctx context.Context, now scan) (any, error) {
+					asked++
+					if now.Hours != 7 {
+						t.Errorf("it looks for %+v, want the hours of the save", now)
+					}
+					// Another save has its turn meanwhile.
+					db, err := s.File()
+					if err == nil {
+						err = db.Save(context.WithoutCancel(ctx), func(context.Context, *sqlitestore.Tx) error { return nil })
+					}
+					return there, err
+				}
+				r.Codes = append(r.Codes, "scan_no_folder")
+				r.Rule = func(ctx context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *scan, _ scan) error {
+					if is, looked := settingsapi.Looked(ctx).(bool); looked && !is {
+						f.Refuse("hours", "scan_no_folder", "hours")
+					}
+					return nil
+				}
+			}
+		}
+	})
+	tag := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	const body = `{"value":{"hours":7,"report":false}}`
+	if got := a.call(t, http.MethodPost, "scan/check", "", body); got.body != `{"fields":{},"warnings":[]}` || asked != 0 {
+		t.Errorf("the check says %s and has looked %d times, want nothing", got.body, asked)
+	}
+	if got := a.call(t, http.MethodPut, "scan", tag, body); got.fields["value.hours"] != "scan_no_folder" || asked != 1 {
+		t.Errorf("without the folder: %d %s, looked %d times", got.status, got.body, asked)
+	}
+	there = true
+	if got := a.call(t, http.MethodPut, "scan", tag, body); got.status != http.StatusOK {
+		t.Errorf("with it: %d %s", got.status, got.body)
 	}
 }
 
