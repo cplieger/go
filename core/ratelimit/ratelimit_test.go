@@ -986,6 +986,9 @@ func TestLookup(t *testing.T) {
 			t.Fatalf("Lookup: %v", err)
 		}
 	}
+	if err := l.Lookup(Account{}); err == nil || errors.Is(err, ErrRefused) {
+		t.Errorf("Lookup of no account = %v, want an error that is no refusal", err)
+	}
 	clk.advance(10 * time.Second)
 	err := l.Lookup(alice)
 	var ref *RefusedError

@@ -50,7 +50,8 @@ func (r *Reservation) Fail() {
 // the attempt neither counts nor forgives and earlier failures stay. It is
 // for a refusal on the server's side before any secret was checked, and for
 // a correct first factor that did not complete a sign-in, such as one still
-// waiting on a second factor.
+// waiting on a second factor. A masked one takes Fail there, since a place that
+// is given back tells that the factor was right.
 func (r *Reservation) Cancel() {
 	r.settle(func() {
 		r.removeIP()
@@ -75,7 +76,7 @@ func (r *Reservation) Known() bool { return r.binding.Known() }
 func (r *Reservation) Binding() Binding { return r.binding }
 
 // Masked reports whether a MaskAccountLimit attempt found its account's window
-// full and was admitted on the IP alone.
+// full and was admitted on the IP alone. Nobody signs in on one.
 func (r *Reservation) Masked() bool { return r.masked }
 
 func (r *Reservation) inAccount() bool { return !r.Known() && !r.account.isZero() }

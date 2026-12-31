@@ -189,31 +189,37 @@ type Attempt struct {
 	IP IP
 	// Browser is the ID of the browser the caller knows as one of Account's
 	// user, "" for a new one. The ID is the caller's own, never what a request
-	// says of itself. It counts only when Account is a UserKey, and then the
-	// attempt is outside of the account's window: the caller counts failures
-	// on that browser itself.
+	// says of itself, and no two browsers of any two users share one. It counts
+	// only when Account is a UserKey, and then the attempt is outside of the
+	// account's window: the caller counts failures on that browser itself.
 	Browser string
 	// Account is zero for an IP-only attempt, one that names no account.
 	Account Account
 	// OmitIP leaves the IP dimension out: IP is neither checked nor charged.
 	// It is for a caller already holding a full session for Account (a
 	// step-up, a current-password check), and needs an Account. A zero IP
-	// without OmitIP is still the shared "unknown" key.
+	// without OmitIP is still the shared "unknown" key. With a known Browser no
+	// dimension is left, so nothing here bounds the attempt: ask [Limiter.Known]
+	// first, and count its failures on the browser.
 	OmitIP bool
 	// MaskAccountLimit admits an attempt whose account's window is full as a
-	// masked Reservation, which counts on the IP alone. So the answer never
-	// tells that others failed on the account. It needs an Account and the IP.
+	// masked Reservation, which counts on the IP alone. Never sign in on a masked
+	// one, also with the right password: answer as for a wrong one and call Fail,
+	// and the answer does not tell that others failed on the account. It needs an
+	// Account and the IP.
 	MaskAccountLimit bool
 	// Binding is the first step's Reservation.Binding, for a later step of the
 	// same sign-in. The step then counts as a known browser's only when the
-	// first one did, on the same browser and user. A later step without it counts
-	// as a first one, so its Browser is taken as the caller gives it.
+	// first one did, on the same browser and user, and only when the caller finds
+	// that browser again and passes it as Browser too. A later step without a
+	// Binding counts as a first one.
 	Binding Binding
 }
 
 var (
 	errNoDimension    = errors.New("ratelimit: an Attempt with OmitIP needs an Account")
 	errMaskDimensions = errors.New("ratelimit: an Attempt with MaskAccountLimit needs an Account and the IP")
+	errNoAccount      = errors.New("ratelimit: a Lookup needs an Account")
 )
 
 // Attempt reserves one failure slot in every applicable dimension under the
@@ -281,8 +287,8 @@ func (l *Limiter) reserve(r *Reservation, mask bool) error {
 
 // Known counts one sign-in from the known browser with this ID, and reports
 // whether its window had room. With none the caller takes the request for a new
-// browser's. No two browsers share a window, so a stolen cookie fills nobody
-// else's.
+// browser's. Ask it at every step of a sign-in. Each ID has a window of its own,
+// so a stolen cookie fills nobody else's.
 func (l *Limiter) Known(browser string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -325,8 +331,12 @@ func (l *Limiter) Request(ip IP) error {
 
 // Lookup counts one call for acct, such as one to a service that knows stolen
 // passwords, refusing with *RefusedError when acct's lookup window is full. A
-// refused call is not counted, and a counted one is never given back.
+// refused call is not counted, and a counted one is never given back. The zero
+// Account is an error that is no *RefusedError.
 func (l *Limiter) Lookup(acct Account) error {
+	if acct.isZero() {
+		return errNoAccount
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()

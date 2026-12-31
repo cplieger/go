@@ -11,7 +11,7 @@ It replaces a hand-written map of failure counters next to a sign-in handler. It
 ratelimit is built for an app that checks a password, an API key or a one-time code itself.
 
 - An attempt reserves its slot before you check the secret, so concurrent guesses cannot slip past the count. An unsettled reservation still counts.
-- Failures count per client address and per account. A browser that signed in before is outside of the account's window, so somebody who guesses at an account never locks its owner out, as [OWASP's device-cookie protocol](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies) describes.
+- Failures count per client address and per account. A browser that signed in before is outside of the account's window, so somebody who guesses at an account from another address does not lock that browser out, as [OWASP's device-cookie protocol](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies) describes.
 - IPv6 clients count per /64, so one host cannot rotate through its addresses.
 - Every account key it keeps has one fixed size, so megabyte usernames cost no more memory than short ones once hashed.
 - A refusal says how long until it frees, for a `Retry-After` header.
@@ -69,33 +69,56 @@ r.Succeed()
 
 `UserKey` keys a known user by its ID. Your IDs must never change or be reused, so a rename moves no failures or known browsers to a new user. A name no user holds counts on `NameKey` after your normalization, and a name it refuses on `RawNameKey`. `IdentityKey(issuer, subject)` keys an OpenID Connect identity.
 
-### Browsers you know
-
-Keep a row for each browser a person has signed in with, and give the browser a cookie that finds it. When the cookie of a request belongs to the user it names, ask `Known` first and pass the row's ID:
-
-```go
-browser := browsers.Of(user.ID, r) // "" when the request has no such cookie
-if browser != "" && !limiter.Known(browser) {
-    browser = "" // too many sign-ins from it: count it as a new browser, not as refused
-}
-r, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: account, Browser: browser})
-```
-
-The attempt is then not in the account's window, and you count wrong passwords on the row yourself. After a few of them, forget the browser. `Known` counts right passwords too. Past its limit the attempt is one of a new browser, so whoever has a stolen cookie meets the limits of the account and the client address, and the owner of the browser is not shut out. The ID is always your own, never a value of the request.
-
-A sign-in with two steps passes the first step's `Reservation.Binding()` in the second one's `Attempt`. A browser that was new at the password is then new at the code as well. Without the `Binding` the second step counts as a first one.
-
-### An answer that does not tell
-
-With `MaskAccountLimit`, a full account's window does not refuse. The `Reservation` is `Masked` and counts on the client address alone. So your app can answer as for a wrong password, and the answer does not tell that somebody attacks the account.
-
-The rest is your app's part. A masked attempt, a name that nobody has and a wrong password get the same status, the same words and the same work: check a password each time, for a name that nobody has against a fixed hash, or the time tells them apart. Settle a masked attempt with `Fail`, also when the password was right.
-
 `Cancel` takes an attempt back without counting it, for a refusal before any secret was checked. `Request` counts a call on a route that needs no sign-in, and `Lookup` a call your app makes for an account, such as one to a service that knows stolen passwords.
 
 ratelimit logs nothing. Past `MaxEntries` keys, a new key drops the key used longest ago. After each `Prune` and at stop, `Config.Evicted` gets one `Eviction` per dimension that dropped keys still at their limit, with their count. Log it as a warning, since a spray of keys is wider than the limiter remembers. Keep `Evicted` quick, because it runs on the limiter's own goroutine.
 
 `Example` on pkg.go.dev is runnable, and `go test` keeps it true.
+
+### Browsers you know
+
+Keep a row for each browser a person has signed in with, and give the browser a cookie that finds it. An attempt from such a browser is not in the account's window, and your app counts the failures on the row itself. Look the row up again at each step, from the cookie of that request:
+
+```go
+known := func(r *http.Request, user User) string { // the row's ID, "" for a new browser
+    id := browsers.Of(user.ID, r)
+    if id != "" && !limiter.Known(id) {
+        return "" // too many sign-ins from it: count it as a new browser, not as refused
+    }
+    return id
+}
+
+// the password
+first, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: account, Browser: known(r, user)})
+// ... right: first.Cancel(), and keep first.Binding() with the sign-in that waits for its code
+
+// the code, in a later request
+second, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: account, Browser: known(r, user), Binding: binding})
+// ... right: second.Succeed()
+```
+
+- **Count a wrong password and a wrong code on the row,** and forget the browser after a few of them. For a known browser the limiter counts failures per client address alone.
+- **Pass `Browser` at the second step too.** Without it, the step is one of a new browser and meets the account's window. Take the ID from the cookie and never from the `Binding`, or a browser you have forgotten meanwhile stays known.
+- **Pass the `Binding`.** A browser that was new at the password is then new at the code as well. Without it the second step counts as a first one.
+- **The ID is your own,** never a value of the request, and no two browsers of any two users share one.
+
+Somebody who guesses at an account from another address does not shut out the browsers it knows. A new device, and a browser that lost its cookie, still wait while the account's window is full. So does a known browser after too many sign-ins, as when somebody has stolen its cookie and uses it up.
+
+### An answer that does not tell
+
+With `MaskAccountLimit`, a full account's window does not refuse. The `Reservation` is `Masked` and counts on the client address alone. **Nobody signs in on a masked attempt, also with the right password.** Your app answers as for a wrong one:
+
+```go
+right := found && user.PasswordMatches(password)
+if !right || r.Masked() {
+    r.Fail()
+    wrongPassword(w)
+    return
+}
+r.Succeed()
+```
+
+So the answer does not tell that somebody attacks the account. The rest is your app's part: a masked attempt, a name that nobody has and a wrong password get the same status, the same words and the same work. Check a password each time, for a name that nobody has against a fixed hash, or the time tells them apart.
 
 ## API
 

@@ -19,7 +19,8 @@ const (
 // Known reports whether b is of a known browser.
 func (b Binding) Known() bool { return b.state == boundKnown }
 
-// Browser is the known browser's ID, "" for a new one's.
+// Browser is the known browser's ID, "" for a new one's. It is what the first step
+// found: a later step looks its browser up again.
 func (b Binding) Browser() string { return b.browser }
 
 // admits reports whether an attempt on acct may count as the known browser id's: always for
