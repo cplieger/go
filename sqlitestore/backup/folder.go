@@ -80,11 +80,22 @@ func (b *Backups) folder(create bool) (string, error) {
 		return dir, b.marked(dir, word)
 	}
 	if create {
-		if err := os.MkdirAll(b.c.Dir, 0o700); err != nil {
-			return "", filesafe.ReduceOSError(err)
+		if err := b.makeDir(); err != nil {
+			return b.c.Dir, err
 		}
 	}
 	return b.c.Dir, nil
+}
+
+// makeDir makes the app's own folder. Where the data folder has gone from under the open store,
+// a new one in its place would keep a person from moving it back.
+func (b *Backups) makeDir() error {
+	if b.c.Open() != nil {
+		if _, err := os.Stat(b.c.Store.Dir); errors.Is(err, fs.ErrNotExist) {
+			return ErrFolderGone
+		}
+	}
+	return filesafe.ReduceOSError(os.MkdirAll(b.c.Dir, 0o700))
 }
 
 // apart refuses a folder for backups that lies in the live one, which a backup tool
@@ -113,8 +124,8 @@ func resolved(p string) string {
 // they are. The app calls it when a person changes the folder, and at no other time: it
 // is remembered beside the app's own backups, so that it outlives the store.
 func (b *Backups) MoveTo(ctx context.Context, dir string) error {
-	if err := os.MkdirAll(b.c.Dir, 0o700); err != nil {
-		return filesafe.ReduceOSError(err)
+	if err := b.makeDir(); err != nil {
+		return err
 	}
 	p := filepath.Join(b.c.Dir, elsewhere)
 	if dir == "" || filepath.Clean(dir) == filepath.Clean(b.c.Dir) {
