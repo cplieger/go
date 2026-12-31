@@ -4,10 +4,10 @@ This page lists, newest first, each change of health that asks you to make an ed
 
 ## The probe gives up before Docker does
 
-`probe.DefaultTimeout` is 5 seconds, the same as the `--timeout=5s` of a usual `HEALTHCHECK`. So Docker often stopped the check first, and its reason was never written. `probe.Budget` is 4 seconds, and the `probe` binary takes it without a `-timeout`.
+The probe waits 5 seconds, and a usual `HEALTHCHECK` says `--timeout=5s`. So Docker often stopped the check first, and its reason was never written.
 
-1. Pass `probe.Budget` to `probe.Check`, `probe.CheckSetting` or `probe.Run` in place of `probe.DefaultTimeout`.
-2. If your app needs more than four seconds for its own health check, pass a longer time, and give Docker a `--timeout` that is longer still. For the binary set `-timeout`.
+1. Write `--timeout=6s` in your `HEALTHCHECK`. If your app or its `-timeout` gives the probe another time, let Docker wait a second longer than that.
+2. `probe.Budget` is the name of those 5 seconds. `probe.DefaultTimeout` has the same value and stays. In a few test versions `Budget` was 4 seconds: with it, `--timeout=5s` was enough, and now it is not.
 
 ## health builds for Linux only
 

@@ -15,7 +15,7 @@ import (
 
 // msgProbeTeardown is the Debug line tearDown emits for an unreported
 // teardown failure.
-const msgProbeTeardown = "filesafe: writability probe teardown failed"
+const msgProbeTeardown = "filesafe.probe.teardown_failed"
 
 // skipIfRootCannotBeDenied skips a test whose outcome depends on POSIX
 // permission bits being enforced against the running user.

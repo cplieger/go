@@ -23,7 +23,7 @@ func refuseWriting(t *testing.T, g *callgate.Gate, bs *blockingPut) <-chan error
 	_ = b.Call(t.Context(), callgate.Person, returns(nil))
 	bs.block.Store(true)
 	done := make(chan error, 1)
-	go func() { done <- b.Call(t.Context(), callgate.Person, returns(attributedRefused())) }()
+	go func() { done <- b.Call(t.Context(), callgate.Person, third(b)) }()
 	<-bs.entered
 	return done
 }
@@ -37,7 +37,7 @@ func refuseUnsaved(t *testing.T, st *store, fault *error, mods ...func(*callgate
 	b := g.Bind(t.Context(), secret("key-a"))
 	_ = b.Call(t.Context(), callgate.Person, returns(nil))
 	st.fault(fault, errBusy)
-	err := b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+	err := b.Call(t.Context(), callgate.Person, third(b))
 	if e, ok := errors.AsType[*upErr](err); !ok || e.a.Kind != callgate.Refused {
 		t.Errorf("the call returned %v, want its own refusal", err)
 	}
@@ -136,7 +136,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 	inBubble(t, "failing_probe_keeps_it", func(t *testing.T) {
 		st := newStore()
 		g, b := refuseUnsaved(t, st, &st.putErr)
-		if cleared, _ := g.Probe(t.Context(), secret("key-a"), returns(attributedRefused())); cleared {
+		if cleared, _ := g.Probe(t.Context(), secret("key-a"), returns(refused())); cleared {
 			t.Error("a failing Probe cleared the block")
 		}
 		if cleared, _ := g.Probe(t.Context(), secret("key-b"), returns(nil)); cleared {
@@ -207,7 +207,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		bs := make([]*callgate.Binding, 65)
 		for i := range bs {
 			bs[i] = g.Bind(t.Context(), secret(fmt.Sprintf("tok-%d", i)))
-			_ = bs[i].Call(t.Context(), callgate.Person, returns(attributedRefused()))
+			_ = bs[i].Call(t.Context(), callgate.Person, third(bs[i]))
 		}
 		for i, b := range bs {
 			if called, _ := ran(t, b, callgate.Person); called {

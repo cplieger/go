@@ -238,7 +238,7 @@ func opensWebSocket(r *http.Request) bool {
 // passes here, as in every such comparison: the Host allowlist refuses it.
 func sameHost(r *http.Request, page urlform.Origin) bool {
 	own, err := urlform.ParseOrigin(page.Scheme() + "://" + r.Host)
-	return err == nil && own == page && (page.Scheme() == "https" || r.TLS == nil && !CountsAsHTTPS(r.Context()))
+	return err == nil && own == page && (page.Scheme() == schemeHTTPS || r.TLS == nil && !CountsAsHTTPS(r.Context()))
 }
 
 // requestOrigin is the origin r was sent to, its scheme read from r.TLS. A

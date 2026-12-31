@@ -343,7 +343,8 @@ func TestReadSource(t *testing.T) {
 	inBubble(t, "late_error", func(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(t.Context(), secret("key-a"))
-		late := attributedRefused()
+		callgate.LastTry(b)
+		late := refused()
 		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(ctx context.Context) (row, bool, error) {
 			<-ctx.Done()
 			return row{}, false, late

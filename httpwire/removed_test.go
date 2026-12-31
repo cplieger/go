@@ -411,7 +411,7 @@ func TestTheTwoMethodStore(t *testing.T) {
 	for f := range reflect.TypeFor[httpwire.IdempotencyKey]().Fields() {
 		fields = append(fields, f.Name)
 	}
-	if !slices.Equal(fields, []string{"Row", "Key"}) {
+	if !slices.Equal(fields, []string{"Row", "Key", "revision"}) {
 		t.Errorf("IdempotencyKey has %v, want [Row Key]", fields)
 	}
 }

@@ -289,7 +289,7 @@ func (r *ProbeResult) recordTeardown(phase ProbePhase, err error, c *cfg) {
 		r.Phase, r.Err = phase, ReduceOSError(err)
 		return
 	}
-	c.logger.Debug("filesafe: writability probe teardown failed",
+	c.logger.Debug("filesafe.probe.teardown_failed",
 		"name", r.Name, "phase", phase.String(), "reason", slogx.Reason(err))
 }
 

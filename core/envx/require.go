@@ -280,7 +280,7 @@ func (r secretRead) checkPrivate(f fs.File) error {
 			"make the file owned by the app's user and reachable by no one else")
 	}
 	slog.Warn("envx.secret.file_reachable", "key", r.key.name, "file_key", r.fileKey().name, "reason", reason,
-		"fix", "run chown "+strconv.Itoa(os.Geteuid())+" and chmod 600 on the file, or move it to a disk that keeps file modes")
+		"detail", "run chown "+strconv.Itoa(os.Geteuid())+" and chmod 600 on the file, or move it to a disk that keeps file modes")
 	return nil
 }
 

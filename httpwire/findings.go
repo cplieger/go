@@ -52,8 +52,9 @@ type ClosedValue struct {
 	Code  errcode.Code    `json:"code"`
 }
 
-// CheckedWarning stops no save. Field is set where the save would refuse,
-// had anything the finding rests on been changed.
+// CheckedWarning stops no save. Field is where it stands: at what the save would refuse, had
+// anything the finding rests on been changed, or at what a library warns of, such as a field
+// by which the save deletes something.
 type CheckedWarning struct {
 	Code  errcode.Code `json:"code"`
 	Field string       `json:"field,omitempty"`

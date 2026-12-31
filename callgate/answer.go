@@ -43,8 +43,8 @@ type Answer struct {
 	Kind   Kind
 	// Cause is, for Transient, why no answer came.
 	Cause httpclient.Cause
-	// Attributed is a status the client attributes to the upstream itself;
-	// on Refused, to the credential.
+	// Attributed is, for Transient, a status the client attributes to the upstream
+	// itself, so a write it refused did not run.
 	Attributed bool
 	// Unsure is the client saying the call may have run whatever its status.
 	Unsure bool

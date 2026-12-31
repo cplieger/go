@@ -2,6 +2,17 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The document lists what can wait for you
+
+The answer of `needs.list` has your own type for its codes, so the API document names each of them. On the wire nothing changes.
+
+1. If your list has only conditions in it, take the type that your `status.get` has for its codes. Otherwise write a second type, `NeedCode`, as [What waits for you](needs.md#set-it-up) shows it. Its `Values` are the codes of your conditions and those of your own. The type of `status.get` stays as it is.
+2. Register it with `wiregen.StringEnum` where you call wiregen.
+3. Write `needsapi.New[NeedCode]` in place of `needsapi.New`, and `*needsapi.Needs[NeedCode]` where you keep it.
+4. If you serve `needs.list` yourself, embed `needsapi.Need[NeedCode]`. `needsapi.List` and `needsapi.Row` take the type too.
+5. A `needsapi.Marked` or `needsapi.Which` has a plain `needsapi.Code`, as before. Where you fill one from a row, write `needsapi.Code(row.Code)`.
+6. In a client that wiregen writes, the types of the package's own list are `List_NeedCode` and `Row_NeedCode` now. `TSNames` gives them other names.
+
 ## A check says what a save deletes
 
 Where a section has `Removes`, the check of its save warns with `save_deletes` at each field that would delete something.

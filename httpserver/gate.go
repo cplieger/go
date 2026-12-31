@@ -50,6 +50,11 @@ type GateConfig struct {
 	// under one carries Referrer-Policy: no-referrer and Cache-Control:
 	// private, no-store.
 	Surfaces []ProtocolSurface
+	// HomeKeys lets [HTTPGate] pass a request on whose one credential is a key in
+	// Authorization: Bearer, from the clients that reach a surface, also a write or one
+	// with a body. Such a key crosses the network in clear, so the app judges what a key
+	// may do that came without HTTPS ([CountsAsHTTPS]).
+	HomeKeys bool
 	// HSTS is sent on every answer to a request that counts as HTTPS. A
 	// MaxAge under one year refuses the gate.
 	HSTS HSTS
@@ -59,6 +64,7 @@ type GateConfig struct {
 // context.
 type gateRequest struct {
 	next  http.Handler
+	from  *http.Request // as it came to the gate
 	entry string
 	cover crossOriginCover
 	https bool
@@ -167,6 +173,8 @@ type admitted struct {
 	gen   *generation
 	peer  netip.Addr
 	entry string
+	// proxied: an untrusted peer sent a forwarding header, so it asks for somebody else.
+	proxied bool
 }
 
 // gateSpec is what one gate kind adds to the shared engine: its name in
@@ -187,6 +195,7 @@ type gate struct {
 	spec     gateSpec
 	surfaces []ProtocolSurface
 	index    int
+	homeKeys bool
 }
 
 // HTTPSGate is the HTTPS port's gate, mounted directly below Logging and
@@ -231,7 +240,7 @@ func newGate(c *GateConfig, spec gateSpec) (Middleware, error) {
 	}
 	g := &gate{
 		certs: c.Certs, trusted: c.Trusted, names: c.CredentialNames, errs: c.Errors, spec: spec,
-		surfaces: cloneSurfaces(c.Surfaces), hsts: c.HSTS.header(),
+		surfaces: cloneSurfaces(c.Surfaces), hsts: c.HSTS.header(), homeKeys: c.HomeKeys,
 	}
 	if g.errs == nil {
 		g.errs = WriteError
@@ -294,7 +303,7 @@ func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) 
 		g.refuse(w, r, http.StatusForbidden, hostRefusalCode, hostRefusal(r))
 		return
 	}
-	a := admitted{next: next, gen: gen, entry: entry, peer: res.Peer}
+	a := admitted{next: next, gen: gen, entry: entry, peer: res.Peer, proxied: res.UntrustedForwarding}
 	switch {
 	case https:
 		if !refusedNonCanonical(w, r, g.errs) {
@@ -311,7 +320,7 @@ func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) 
 // readers. ServeMux records the matched pattern on that clone, so it is copied
 // back to r, which Logging above reads, also when the chain panics.
 func (g *gate) pass(w http.ResponseWriter, r *http.Request, a admitted, https bool) {
-	clone := r.WithContext(context.WithValue(r.Context(), gateKey{}, &gateRequest{next: a.next, entry: a.entry, https: https}))
+	clone := r.WithContext(context.WithValue(r.Context(), gateKey{}, &gateRequest{next: a.next, entry: a.entry, https: https, from: r}))
 	defer func() { r.Pattern = clone.Pattern }()
 	a.gen.gate(g.index).ServeHTTP(w, clone)
 }

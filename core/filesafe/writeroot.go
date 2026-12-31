@@ -104,7 +104,7 @@ func createTempInRoot(parent *os.Root, dir, dest string, c *cfg) (f *os.File, na
 			if err != nil {
 				f.Close()
 				if rmErr := parent.Remove(base); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-					c.logger.Debug("filesafe: temp file cleanup failed", "path", name, "reason", slogx.Reason(rmErr))
+					c.logger.Debug("filesafe.temp.remove_failed", "path", name, "reason", slogx.Reason(rmErr))
 					leaked = name
 				}
 				return nil, "", nil, leaked, tempErr(PhaseTempCreate, dest, err)
@@ -249,8 +249,8 @@ func mkdirBelow(cur *os.Root, name, rel string, mode os.FileMode, enforce bool, 
 			return nil, false, levelErr
 		}
 		if syncErr := syncCreatedDirParent(cur, "."); syncErr != nil {
-			c.logger.Warn("filesafe: fsync of a created directory's parent failed; write is not durable",
-				c.nameArgs("dir", name, "reason", slogx.Reason(syncErr))...)
+			c.logger.Warn("filesafe.folder.sync_failed",
+				c.nameArgs("dir", name, "detail", "the folder is made, but a power cut now can undo it", "reason", slogx.Reason(syncErr))...)
 			durable = false
 		}
 		cur.Close()
@@ -441,7 +441,7 @@ func levelRaced(name string, cause error) error {
 // when removal fails for a reason other than the file already being gone.
 func removeTempInRoot(parent *os.Root, tmpName string, logger *slog.Logger) {
 	if rmErr := parent.Remove(filepath.Base(tmpName)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-		logger.Debug("filesafe: temp file cleanup failed", "path", tmpName, "reason", slogx.Reason(rmErr))
+		logger.Debug("filesafe.temp.remove_failed", "path", tmpName, "reason", slogx.Reason(rmErr))
 	}
 }
 
