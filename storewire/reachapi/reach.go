@@ -209,7 +209,11 @@ func (s *Section) change(ctx context.Context, do func(*Reach), seen ...string) (
 		if bad != nil {
 			return bad
 		}
-		st, bad := s.stored.Change(ctx, tx, "server", func(v *Reach) error { do(v); return nil }, seen...)
+		to := func(v *Reach) error { do(v); return nil }
+		st, bad := s.stored.Change(ctx, tx, "server", to, seen...)
+		if errors.Is(bad, settings.ErrInvalid) { // nobody can read any of it
+			st, bad = s.stored.Repair(ctx, tx, "server", to)
+		}
 		if bad != nil {
 			return bad
 		}
