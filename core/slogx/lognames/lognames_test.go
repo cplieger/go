@@ -184,7 +184,7 @@ type recorder struct {
 	said []string
 }
 
-func (r *recorder) Helper()           {}
+func (*recorder) Helper()             {}
 func (r *recorder) Error(args ...any) { r.said = append(r.said, fmt.Sprint(args...)) }
 func (r *recorder) Errorf(format string, a ...any) {
 	r.said = append(r.said, fmt.Sprintf(format, a...))
