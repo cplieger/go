@@ -1699,7 +1699,7 @@ func referenceRegistered(ut *types.Named, ref Type, name, fullName string, write
 // applyBounds gives fi the bounds named type t declares that fit the form
 // fi crosses in, refusing every one that does not; a value with no wire
 // shape takes no rule check. A defined pointer type declares no method, so
-// the bounds its pointee gave fi stay.
+// the bounds and the Untrusted its pointee gave fi stay.
 func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) {
 	form, ok := fi.crossing()
 	if !ok {
@@ -1721,9 +1721,10 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 		}
 	}
 	text, w := e.untrusted(t, form)
-	if fi.Untrusted = text; w != "" {
+	if w != "" {
 		why = append(why, w)
 	}
+	fi.Untrusted = cmp.Or(text, fi.Untrusted)
 	for _, w := range why {
 		fi.refuse(fullName + " " + w)
 	}

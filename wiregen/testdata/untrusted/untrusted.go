@@ -34,8 +34,16 @@ type Issue struct {
 	Before   *Title           `json:"before"`
 	Messages []Message        `json:"messages"`
 	ByLang   map[string]Title `json:"by_lang"`
+	Earlier  PreviousTitle    `json:"earlier"`
+	Titles   Titles           `json:"titles"`
 	Name     Name             `json:"name"`
 }
+
+// PreviousTitle is a title that can be missing.
+type PreviousTitle *Title
+
+// Titles are those of one issue in each language.
+type Titles map[string]Title
 
 // Draft is a request.
 type Draft struct {

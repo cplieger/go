@@ -157,7 +157,7 @@ func (Title) Untrusted() string   { return "" }
 - A request has no mark, since the caller writes that text.
 - The value, the TypeScript type and the checks stay the same, and `apiversion` counts the mark as no change.
 
-`Generate` refuses the method on a type that is no text, on a pointer receiver, and with a body that is not one `return` of a constant. The name of a map's key and the values of an enum carry no mark, so send the words of others as a field, a list or a map's value.
+`Generate` refuses the method on a type that is no text, on a pointer receiver, and with a body that is not one `return` of a constant. The name of a map's key, the values of an enum and raw JSON (`json.RawMessage`) carry no mark, so send the words of others as a field, a list or a map's value of a type of their own.
 
 ## Bounds
 

@@ -548,9 +548,10 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 	props := map[string]any{}
 	required := []any{}
 	for _, f := range fields {
-		props[f.WireName] = b.fieldSchema(f, d)
 		if s, ok := override[f.WireName]; ok {
 			props[f.WireName] = s
+		} else {
+			props[f.WireName] = b.fieldSchema(f, d)
 		}
 		if (d == dirResponse && !f.optional()) || (d == dirRequest && !f.optionalIn()) {
 			required = append(required, f.WireName)
