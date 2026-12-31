@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/health/v2"
+	"github.com/cplieger/go/httpwire/jsonshape"
 )
 
 // Conditions is embedded in the answer of status.get: what is wrong with the app now. C is
@@ -22,11 +23,6 @@ type Conditions[C ~string] struct {
 	Conditions []Condition[C] `json:"conditions"`
 }
 
-func (Conditions[C]) codeType() reflect.Type { return reflect.TypeFor[C]() }
-
-// conditioned is a type that embeds a Conditions.
-type conditioned interface{ codeType() reflect.Type }
-
 // Condition is a [health.Condition] with the app's own type for its code.
 type Condition[C ~string] struct {
 	Since time.Time    `json:"since"`
@@ -35,6 +31,26 @@ type Condition[C ~string] struct {
 	Code  C            `json:"code"`
 	ID    string       `json:"id"`
 	Level health.Level `json:"level"`
+}
+
+func (Condition[C]) codeType() reflect.Type { return reflect.TypeFor[C]() }
+
+// conditionCodes is the type of the codes in the member conditions of an answer of type t, as
+// it is written, and false when that is no list of Condition: a JSON name on the embedded
+// field, a member that hides it and a type that writes itself all give another form.
+func conditionCodes(t reflect.Type) (codes reflect.Type, ok bool) {
+	if t == nil || t.Kind() != reflect.Struct || jsonshape.CodecsOf(t).Write != jsonshape.CodecKind {
+		return nil, false
+	}
+	m, ok := jsonMembers(t)["conditions"]
+	if !ok || m.MayOmitOnWrite() || m.t.Kind() != reflect.Slice {
+		return nil, false
+	}
+	c, ok := methodOf[interface{ codeType() reflect.Type }](m.t.Elem())
+	if !ok {
+		return nil, false
+	}
+	return c.codeType(), true
 }
 
 // ConditionsOf is all in the form of the answer. ctx is that of the call. A code that C does
@@ -74,15 +90,12 @@ func statusProblems(ep *Endpoint) (out []string) {
 	if ep.Method != http.MethodGet || ep.Path != "/status" {
 		out = append(out, "it is GET /status in every app")
 	}
-	if ep.Response == nil {
-		return append(out, "its Response embeds httpwire.Conditions")
-	}
-	c, embeds := methodOf[conditioned](ep.Response)
+	codes, ok := conditionCodes(ep.Response)
 	switch {
-	case !embeds:
-		out = append(out, "its Response embeds httpwire.Conditions, which has the member conditions")
-	case !EnumOpen(c.codeType()) || !hasMethod[enumerated](c.codeType()):
-		out = append(out, "the type of its codes, "+c.codeType().String()+", needs Values that list them, such as health.Codes.Names, and an Open that answers true, so that an older page shows a new code")
+	case !ok:
+		out = append(out, "its Response embeds httpwire.Conditions, with no JSON name of its own and no other member conditions beside it")
+	case !EnumOpen(codes) || !hasMethod[enumerated](codes):
+		out = append(out, "the type of its codes, "+codes.String()+", needs Values that list them, such as health.Codes.Names, and an Open that answers true, so that an older page shows a new code")
 	}
 	return out
 }
@@ -90,11 +103,11 @@ func statusProblems(ep *Endpoint) (out []string) {
 // strangeConditions refuses a code that is in no list, for a test: the document lets it pass,
 // since a page has to.
 func strangeConditions(t reflect.Type, body []byte) (out []errcode.Field) {
-	c, embeds := methodOf[conditioned](t)
-	if !embeds {
+	codes, ok := conditionCodes(t)
+	if !ok {
 		return nil
 	}
-	known, _ := methodOf[enumerated](c.codeType())
+	known, _ := methodOf[enumerated](codes)
 	var got struct {
 		Conditions []struct {
 			Code string `json:"code"`

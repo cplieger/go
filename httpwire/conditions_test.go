@@ -31,6 +31,23 @@ type (
 	closedStatus struct {
 		httpwire.Conditions[closedCode]
 	}
+	namedStatus struct {
+		httpwire.Conditions[troubleCode] `json:"conditions"`
+	}
+	hiddenStatus struct {
+		httpwire.Conditions[troubleCode]
+		Mine string `json:"conditions"`
+	}
+	pointerStatus struct {
+		*httpwire.Conditions[troubleCode]
+	}
+	extra struct {
+		Jobs int `json:"jobs"`
+	}
+	besideAPointer struct {
+		httpwire.Conditions[troubleCode]
+		*extra
+	}
 	heldStatus struct {
 		Now httpwire.Conditions[troubleCode] `json:"now"`
 	}
@@ -100,13 +117,17 @@ func TestDeriveHoldsTheStatusToOneForm(t *testing.T) {
 		edit     func(*httpwire.Endpoint)
 		want     string
 	}{
-		"as it is":                   {reflect.TypeFor[appStatus](), nil, ""},
-		"conditions of its own":      {reflect.TypeFor[bareStatus](), nil, "embeds httpwire.Conditions"},
-		"in a member":                {reflect.TypeFor[heldStatus](), nil, "embeds httpwire.Conditions"},
-		"codes that nobody lists":    {reflect.TypeFor[namelessStatus](), nil, "needs Values"},
-		"a list that is closed":      {reflect.TypeFor[closedStatus](), nil, "an Open that answers true"},
-		"at another address":         {reflect.TypeFor[appStatus](), func(ep *httpwire.Endpoint) { ep.Path = "/state" }, "GET /status"},
-		"under another name, freely": {reflect.TypeFor[bareStatus](), func(ep *httpwire.Endpoint) { ep.Name = "state.get" }, ""},
+		"as it is":                     {reflect.TypeFor[appStatus](), nil, ""},
+		"conditions of its own":        {reflect.TypeFor[bareStatus](), nil, "embeds httpwire.Conditions"},
+		"in a member":                  {reflect.TypeFor[heldStatus](), nil, "embeds httpwire.Conditions"},
+		"under a JSON name of its own": {reflect.TypeFor[namedStatus](), nil, "embeds httpwire.Conditions"},
+		"behind another member":        {reflect.TypeFor[hiddenStatus](), nil, "embeds httpwire.Conditions"},
+		"by a pointer":                 {reflect.TypeFor[pointerStatus](), nil, "embeds httpwire.Conditions"},
+		"beside another pointer":       {reflect.TypeFor[besideAPointer](), nil, ""},
+		"codes that nobody lists":      {reflect.TypeFor[namelessStatus](), nil, "needs Values"},
+		"a list that is closed":        {reflect.TypeFor[closedStatus](), nil, "an Open that answers true"},
+		"at another address":           {reflect.TypeFor[appStatus](), func(ep *httpwire.Endpoint) { ep.Path = "/state" }, "GET /status"},
+		"under another name, freely":   {reflect.TypeFor[bareStatus](), func(ep *httpwire.Endpoint) { ep.Name = "state.get" }, ""},
 	} {
 		_, err := httpwire.Derive(statusTable(t, tc.response, tc.edit), nil)
 		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {

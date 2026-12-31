@@ -303,7 +303,7 @@ httpwire.Bind("status.get", func(ctx context.Context, _ httpwire.NoParts) (Statu
 })
 ```
 
-`Derive` refuses a `status.get` at another address, one whose answer embeds no `Conditions`, and a type for the codes that does not list them. So the document names every code, and a page can check that it has words for each.
+`Derive` refuses a `status.get` at another address, one whose answer embeds no `Conditions`, and a type for the codes that does not list them. So the document names every code, and a page can check that it has words for each. Embed `Conditions` with no JSON name, and register `ConditionCode` and `health.Level` with `wiregen.StringEnum`.
 
 A code that your list does not have goes out as it is, because a problem without words is better than none, and the log names it once. `httpwiretest.Contract` fails on it, so give the row a case for each code.
 

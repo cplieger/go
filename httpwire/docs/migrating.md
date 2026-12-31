@@ -7,8 +7,8 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 A row named `status.get` is `GET /status`, and its answer embeds `httpwire.Conditions` ([What is wrong with the app now](binder.md#what-is-wrong-with-the-app-now)). `Derive` refuses any other form. On the wire only the document changes: `code` lists its values under `x-extensible-enum`, since a page has to show a new one too.
 
 1. Give your codes a type of their own with `Values`, `Open` and `Bytes`, if they have none.
-2. In the answer of `status.get`, put `httpwire.Conditions[YourCode]` in the place of the member `conditions`, and fill it with `httpwire.ConditionsOf`.
-3. Register the type of your codes as an enum where you call wiregen. The type of one condition is `Condition_YourCode` in the client. `TSNames` gives it another name.
+2. In the answer of `status.get`, embed `httpwire.Conditions[YourCode]` with no JSON name in the place of the member `conditions`, and fill it with `httpwire.ConditionsOf`.
+3. Where you call wiregen, register the type of your codes and `health.Level` with `wiregen.StringEnum`. The type of one condition is `Condition_YourCode` in the client. `TSNames` gives it another name.
 4. If your row `status.get` says something else, give it another name.
 
 ## A whole number needs no Range of its own
