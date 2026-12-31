@@ -21,8 +21,8 @@ Every app uses these nine words, for its backups too, so that one page and one s
 | `partial` | It has done some of it, and some has failed. The job says how much of each |
 | `failed` | It has done nothing that lasts |
 | `cancelled` | A person or a program has stopped it |
-| `interrupted` | The end of your app has cut it off |
-| `unknown` | It did something outside your app, and nobody can tell whether that happened |
+| `interrupted` | The end of your app has cut it off, and what it had done by then is known |
+| `unknown` | It was cut off while it did something outside your app, and nobody can tell whether that happened |
 
 The last six are ends, and a job that has one never changes again.
 
@@ -30,7 +30,7 @@ The last six are ends, and a job that has one never changes again.
 
 | Call | Address | What it answers |
 | --- | --- | --- |
-| `jobs.list` | `GET /jobs` | The queued, running and recently ended jobs, a page at a time |
+| `jobs.list` | `GET /jobs` | The jobs that are `queued`, `running` or `ending`, and those that have ended lately, a page at a time |
 | `jobs.get` | `GET /jobs/{id}` | One job: its state, its progress, and how it ended |
 | `jobs.history` | `GET /jobs/history` | The ended jobs, newest first. Leave it out if you keep none, or if your activity log shows them |
 | `jobs.cancel` | `POST /jobs/{id}/cancel` | The job after somebody asked it to stop |
@@ -41,14 +41,18 @@ The last six are ends, and a job that has one never changes again.
 ## Starting one
 
 - **A start answers 202 with a receipt:** the job's id, kind, scope and state, and nothing that changes later. The client then reads `jobs.get`.
-- **Whoever asks for work that waits or runs already gets the number of that job,** with `already: true` in the receipt. It is no error: the page says "it was there already" and shows the job. A full check covers a quick one, for example, so name the kinds that cover another.
-- **If something has changed since that job began,** such as a new file in its folder, one more run follows it. All who ask meanwhile get the number of that one, so there are never two that wait for the same.
+- **Whoever asks for work that is there already gets the number of that job,** with `already: true` in the receipt. It is no error: the page says "it was there already" and shows the job. Look in this order, in one transaction with the new job:
+  1. A job for the same work waits: it is that one. If a person asks and the clock had started it, it moves to the front.
+  2. One runs, and nothing has changed since it began: it is that one.
+  3. One runs, and something has changed since, such as a new file in its folder, or it is `ending`: a new job waits behind it. Whoever asks next finds that one by the first line, so two never wait for the same.
+- **A full check covers a quick one,** for example, so name the kinds that cover another.
+- **Whoever may start a kind may read it too.** Give both rights together, or a receipt would show a job that `jobs.get` hides from them.
 - **Too soon after the last one** answers `job_recent`, with the time from which on it is worth it. It keeps a second press, or a second person, from repeating work that ended a moment ago.
 - **A full line** answers `queue_full` with 429 and a time to wait. Nothing is recorded then, so the code is `NoEffect`.
 - **What a person asks for is next.** It goes before what the clock has started, and the job shows its place in the line.
 - **Mark the start `Keyed`** when a second run has an effect that somebody acts on, such as a restart. Save the job's record and the kept answer in one transaction. A scan that only reads again needs no key.
 
-A client sends a start with a key again by itself after a lost answer, and gets the same receipt ([Sending a write again](concepts/resend.md)). It never sends one without a key again. It reads `jobs.list` first, and says that it is not certain what became of the start when it finds no job that fits. It never starts anew because a wait is over: a new run is a person's decision.
+A client sends a start with a key again by itself after a lost answer, and gets the same receipt ([Sending a write again](concepts/resend.md)). It never sends one without a key again. It reads `jobs.list` first and shows what is there. When no job fits, or the one that does began before the start was sent, it says that it is not certain what became of the start. It never starts anew because a wait is over: a new run is a person's decision.
 
 ## Who sees a job, and who stops one
 
@@ -58,16 +62,20 @@ A client sends a start with a key again by itself after a lost answer, and gets 
 
 ## Stopping one
 
-A cancel is a request. The job stops at the next place where it can, so the answer shows it as `ending`.
+A cancel is a request, and a running job stops at the next place where it can. Show "cancelled" only when the job has ended as `cancelled`.
 
-- Show "cancelled" only when the job has ended as `cancelled`. Until then it is `ending`.
-- A job that is just saving its result answers `job_committing`, with a short wait. It ends with its result.
-- One that is stopping already, or has ended as `cancelled`, answers as it is. The same wish twice is no error.
-- One that has ended in another way answers `job_not_cancellable`.
+| The job is | A cancel answers |
+| --- | --- |
+| `queued` | 200 with the job, which is `cancelled` at once |
+| `running` | 200 with the job, which is `ending` |
+| `ending`, since somebody has asked it to stop | 200 with the job as it is |
+| `ending`, since it is saving its result | `job_committing`, with a short wait. It ends with its result |
+| `cancelled` | 200 with the job as it is: the same wish twice is no error |
+| ended in another way | `job_not_cancellable` |
 
 ## After a restart
 
-Work that the end of your app cut off is shown as `interrupted`, with the time. It is never "running" for good, and it stays in the list. Only what the clock starts comes again by itself. A person starts their own work again when they still want it.
+Work that the end of your app cut off is shown as `interrupted`, with the time. It is never "running" for good, and it stays in the list. What the clock or your app itself has started comes again as a new job. A person starts their own work again when they still want it.
 
 Start only what is due, 30 seconds after your app is up. The time at which a large job has ended is stored, also when it failed, so a restart does not begin it anew. If a job had an effect outside your app, such as a file that was moved, look at what is there before you start it again ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
 
