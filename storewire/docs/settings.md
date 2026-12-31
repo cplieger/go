@@ -142,7 +142,7 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 **Whoever mistypes a number has a day to set it right.** Give the job that deletes one more condition: what was there before `settingsapi.SparedBefore` stays for now.
 
 ```sql
-delete from runs where ended_at < :limit and ended_at >= :spared
+delete from runs where ended_at < :limit and ended_at > :spared
 ```
 
 It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
@@ -157,12 +157,12 @@ Losses: func(ctx context.Context, q sqlitestore.Queryer, now History, field stri
 			l.OldestAt = time.UnixMilli(oldest.Int64)
 		}
 		return l, err
-	}, "select count(*), min(ended_at) from runs where ended_at < ?", keepsSince(now.Days).UnixMilli())
+	}, "select count(*), min(ended_at) from runs where ended_at < ?", keepsSince(time.Now().Add(settingsapi.SpareTime), now.Days).UnixMilli())
 	return loss, err
 },
 ```
 
-Count by the same condition as the job that deletes, here `keepsSince`. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index. Everybody who may read the section learns the number. If your history asks for a right of its own, give the section that `ReadRight`, or leave `Losses` out.
+Count by the same condition as the job that deletes, here `keepsSince`, for the moment at which the day is over: what is not old enough yet can be by then. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index. Everybody who may read the section learns the number. If your history asks for a right of its own, give the section that `ReadRight`, or leave `Losses` out.
 
 Two entries of a map whose keys no path can hold are told at the map, as one warning without a number.
 

@@ -109,11 +109,16 @@ func TestAShorterTimeSparesWhatIsThereForADay(t *testing.T) {
 	if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK || !spared().After(first) {
 		t.Errorf("a file with fewer hours: %d %s, and %v, want the day to begin anew after %v", got.status, got.body, spared(), first)
 	}
-	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = saved_at - ?", settingsapi.SpareTime.Milliseconds())
-		return err
-	})
-	if at := spared(); !at.IsZero() {
-		t.Errorf("a day later everything before %v is spared", at)
+	for hours, want := range []bool{23: true, 24: false} {
+		if hours < 23 {
+			continue
+		}
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = ?", time.Now().Add(-time.Duration(hours)*time.Hour).UnixMilli())
+			return err
+		})
+		if at := spared(); at.IsZero() == want {
+			t.Errorf("%d hours later everything before %v is spared, want something: %t", hours, at, want)
+		}
 	}
 }

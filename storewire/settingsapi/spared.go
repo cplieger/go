@@ -15,7 +15,8 @@ const SpareTime = 24 * time.Hour
 // SparedBefore is the moment before which everything stays for now, for the job that deletes
 // by a section: the last save, or file, that deletes something by its [Section.Removes], while
 // that is less than [SpareTime] ago, else the zero time. Whoever has mistyped a number of days
-// has a day to set it right. What is newer than that save goes by the new number alone.
+// has a day to set it right. What is newer than that save goes by the new number alone. The store
+// has whole milliseconds, so what has just this moment stays as well.
 func SparedBefore(ctx context.Context, q sqlitestore.Queryer, section string) (time.Time, error) {
 	at, is, err := sqlitestore.One(ctx, q, func(r *sql.Rows) (ms int64, err error) {
 		err = r.Scan(&ms)

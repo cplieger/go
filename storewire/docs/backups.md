@@ -63,7 +63,7 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 ## Who may do what
 
-`Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back. While the nightly run is at work the call may refuse with `backup_running`. When it has answered 202, the backup is made: it waits for its turn, up to an hour.
+`Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back. While the nightly run is at work the call may refuse with `backup_running`. After a 202 the attempt waits for its turn, up to an hour. `backups.attempts.get` says how it went.
 
 `Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** The next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run after that removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups` at each number that is too low, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
 
