@@ -54,7 +54,7 @@ func TestLogPathFree_ServeFileOpenRefused(t *testing.T) {
 	if c.serveFile(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/img", http.NoBody), &entry{name: "kept"}) {
 		t.Fatal("serveFile(a directory) = true, want false")
 	}
-	assertLogFree(t, buf.String(), `msg="imagecache: open failed" file=kept reason=other`)
+	assertLogFree(t, buf.String(), `msg=imagecache.file.open_failed file=kept reason=other`)
 }
 
 // A kept file whose header does not parse logs only its name.
@@ -67,7 +67,7 @@ func TestLogPathFree_ServeFileUnreadable(t *testing.T) {
 		t.Fatal("serveFile(garbage) = true, want false")
 	}
 	log := buf.String()
-	assertLogFree(t, log, `msg="imagecache: cache file unreadable" file=kept`)
+	assertLogFree(t, log, `msg=imagecache.file.damaged file=kept`)
 	if strings.Contains(log, "err=") {
 		t.Errorf("log = %q, want no error value", log)
 	}
@@ -82,6 +82,6 @@ func TestLogPathFree_FetchFailed(t *testing.T) {
 	}
 	c, _, buf := canaryCache(t, fetch)
 	serveBody(t, c, Key{Space: "s", ID: "1", File: "f"})
-	assertLogFree(t, buf.String(), `msg="imagecache: fetch failed" space=s file=f reason="connection refused"`,
+	assertLogFree(t, buf.String(), `msg=imagecache.fetch.failed space=s file=f reason="connection refused"`,
 		"pa55", "s3cr3t", "upstream.example")
 }

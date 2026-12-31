@@ -191,7 +191,7 @@ func opsHostPolicy(setting string, hosts []string, logger *slog.Logger) *HostPol
 		if blankName(setting) {
 			label = "OpsConfig.Hosts"
 		}
-		orDefault(logger).Warn("httpserver: dropped the ops host entries no Host can match; the Host check stays active", "setting", label, "positions", loggedPositions(refused.Setting))
+		orDefault(logger).Warn("httpserver.ops_hosts.dropped", "detail", "no Host can match these entries; the Host check stays on without them", "setting", label, "positions", loggedPositions(refused.Setting))
 	}
 	return p
 }
@@ -503,7 +503,7 @@ func (o *Ops) stopped(err error) error {
 	_, drainErr := runErrorParts(err)
 	if graceExpired(err) || drainErr == context.DeadlineExceeded {
 		o.cutProbes()
-		orDefault(o.logger).Warn("httpserver: ops requests still in flight at the end of the ops listener's grace were cut off",
+		orDefault(o.logger).Warn("httpserver.ops_requests.cut", "detail", "they were still open at the end of the grace",
 			"setting", o.setting, "grace", opsShutdownGrace.String())
 		if drainErr == nil {
 			return nil
@@ -566,7 +566,7 @@ func (o *Ops) closedBeforeServing(ctx context.Context) error {
 	stop := o.listenErr()
 	reason := closedReason(stop)
 	if ctxStop(ctx) != nil {
-		orDefault(o.logger).Info("httpserver: the ops listener closed before it was served; the run context has ended",
+		orDefault(o.logger).Info("httpserver.ops_listener.unserved", "detail", "the app was asked to stop before the listener was served",
 			"setting", o.setting, "reason", reason)
 		return nil
 	}

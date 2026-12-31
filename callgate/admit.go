@@ -237,11 +237,11 @@ func (g *Gate) admitState(ctx context.Context, pool string) error {
 // unknown, admitted under cfg on the gate named gate; a ctx that ended while
 // it logged answers its own error.
 func writeUnclassified(ctx context.Context, cfg *Config, gate, method string) error {
-	attrs := []any{"gate", gate}
+	attrs := []any{"gate", gate, "detail", "it may write, and nobody said whether it does, so it was not sent"}
 	if method != "" {
 		attrs = append(attrs, "method", method)
 	}
-	cfg.Logger.ErrorContext(ctx, "callgate: an attempt inside Act was refused before it was sent: it may write, and whether it does is not known", attrs...)
+	cfg.Logger.ErrorContext(ctx, "callgate.attempt.undeclared", attrs...)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -235,8 +235,8 @@ func newGate(c *GateConfig, spec gateSpec) (Middleware, error) {
 		return nil, err
 	}
 	if err := c.HSTS.Validate(); err != nil {
-		orDefault(c.Logger).Warn("httpserver: HSTS preload directive dropped from the header",
-			"gate", spec.name, "error", err, "fix", "set HSTS.IncludeSubdomains, or clear HSTS.Preload")
+		orDefault(c.Logger).Warn("httpserver.hsts.preload_dropped",
+			"gate", spec.name, "error", err, "detail", "set HSTS.IncludeSubdomains, or clear HSTS.Preload")
 	}
 	g := &gate{
 		certs: c.Certs, trusted: c.Trusted, names: c.CredentialNames, errs: c.Errors, spec: spec,

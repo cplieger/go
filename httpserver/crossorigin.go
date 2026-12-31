@@ -172,12 +172,12 @@ func logSocketRefusal(r *http.Request, hosts *HostPolicy, hasOrigins bool) {
 		if hasOrigins {
 			fix += ", or list the page's address"
 		}
-		attrs = append(attrs, slog.String("fix", fix))
+		attrs = append(attrs, slog.String("detail", fix))
 	}
 	if id := RequestIDFromContext(r.Context()); id != "" {
 		attrs = append(attrs, slog.String("request_id", id))
 	}
-	orDefault(hosts.log()).LogAttrs(r.Context(), slog.LevelWarn, "httpserver: WebSocket not allowed", attrs...)
+	orDefault(hosts.log()).LogAttrs(r.Context(), slog.LevelWarn, "httpserver.websocket.refused", attrs...)
 }
 
 // socketRefusal names what provesOrigin missed, and whether a setting can help.

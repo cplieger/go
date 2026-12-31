@@ -481,7 +481,7 @@ func (p *HostPolicy) LogRefusal(r *http.Request) {
 	if id := RequestIDFromContext(r.Context()); id != "" {
 		attrs = append(attrs, slog.String("request_id", id))
 	}
-	orDefault(p.log()).LogAttrs(r.Context(), slog.LevelWarn, "httpserver: host not allowed", attrs...)
+	orDefault(p.log()).LogAttrs(r.Context(), slog.LevelWarn, "httpserver.host.refused", attrs...)
 }
 
 func (p *HostPolicy) log() *slog.Logger {

@@ -193,7 +193,7 @@ func awaitDone(ctx context.Context, dec *json.Decoder, onEvent func(Event)) (Eve
 		case EventDone:
 			return ev, nil
 		default:
-			slog.Debug("ignoring unknown event")
+			slog.Debug("trigger.event.unknown")
 		}
 	}
 }

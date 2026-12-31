@@ -342,7 +342,7 @@ func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
 		serveGuarded(t, cfg, r)
 		seen := map[string]string{}
 		for _, rec := range logs.snapshot() {
-			if rec.Level != slog.LevelWarn || rec.Message != "httpserver: WebSocket not allowed" || len(seen) > 0 {
+			if rec.Level != slog.LevelWarn || rec.Message != "httpserver.websocket.refused" || len(seen) > 0 {
 				t.Errorf("a line %v %q, want one warning at most", rec.Level, rec.Message)
 			}
 			rec.Attrs(func(a slog.Attr) bool { seen[a.Key] = a.Value.String(); return true })
@@ -377,8 +377,8 @@ func TestCrossOriginLogsARefusedWebSocket(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := line(t, socket(c.header...), c.origins...)
-			if got["reason"] != c.reason || got["host"] != "app.example" || strings.Contains(got["fix"], proxy) != c.proxy ||
-				strings.Contains(got["fix"], list) != c.list || strings.Contains(fmt.Sprint(got), "KEY") {
+			if got["reason"] != c.reason || got["host"] != "app.example" || strings.Contains(got["detail"], proxy) != c.proxy ||
+				strings.Contains(got["detail"], list) != c.list || strings.Contains(fmt.Sprint(got), "KEY") {
 				t.Errorf("the line holds %v, want the reason %q", got, c.reason)
 			}
 		})

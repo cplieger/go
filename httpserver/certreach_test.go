@@ -48,7 +48,7 @@ func wantReachable(name string, reach *filesafe.Reach) []string {
 	if reach == nil {
 		return nil
 	}
-	return []string{"level=WARN msg=httpserver.file.reachable file=" + name + ` reach="` + reach.String() + `" fix="run chmod go= on it, or move it to a disk that keeps file modes"`}
+	return []string{"level=WARN msg=httpserver.file.reachable file=" + name + ` reach="` + reach.String() + `" detail="run chmod go= on it, or move it to a disk that keeps file modes"`}
 }
 
 // TestKeyFileReachIsLoggedNotRefused checks the key-file policy on reach: a
@@ -122,7 +122,7 @@ func TestCertsLinesGoToTheStoreLogger(t *testing.T) {
 	if got := def.snapshot(); len(got) != 0 {
 		t.Errorf("slog.Default received %d lines, first %q; want none", len(got), got[0].Message)
 	}
-	if out := f.logs.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "others can reach the folder of the certificate keys") {
+	if out := f.logs.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "msg=httpserver.key_folder.reachable ") {
 		t.Errorf("the store's logger got these lines, want one warning about the key directory:\n%s", out)
 	}
 }
@@ -170,7 +170,7 @@ func TestKeyRootLogsItsReachOnce(t *testing.T) {
 	if err != nil || reach == nil {
 		t.Fatalf("fixture: CheckDataDir = %v, %v; want a directory others can reach", reach, err)
 	}
-	want := `level=WARN msg="httpserver: others can reach the folder of the certificate keys" reach="` + reach.String() + `"`
+	want := `level=WARN msg=httpserver.key_folder.reachable reach="` + reach.String() + `"`
 	if strings.Count(logs.String(), "level=") != 1 || !strings.Contains(logs.String(), want) {
 		t.Errorf("logged %q, want one line: %s", logs, want)
 	}

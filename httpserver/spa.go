@@ -67,7 +67,7 @@ func SPA(c SPAConfig) (http.Handler, error) {
 		if logger == nil {
 			logger = slog.Default()
 		}
-		logger.Warn("httpserver: the web UI is not built, so every page answers ui_unbuilt; build it with go generate ./...", "manifest", BundlePath)
+		logger.Warn("httpserver.web_ui.unbuilt", "detail", "every page answers ui_unbuilt; build it with go generate ./...", "manifest", BundlePath)
 		return s, nil
 	}
 	if err := s.load(c.Assets, b, pages); err != nil {
