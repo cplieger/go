@@ -90,6 +90,8 @@ Each message was a sentence that began with `httpwire:`. It is a name now, and w
 | `httpwire: a socket's function returned and took no connection` | `httpwire.socket.not_taken` |
 | `httpwire: a socket's function panicked, and its connection is closed` | `httpwire.socket.panicked` |
 
+The `message` of a refusal changes a little too: an error of an owner stands there without the name of its package in front, "there is no such note" in place of "notes: there is no such note". A page goes by the code, so only a test that compares the text has to follow.
+
 ## The status of an app has one form
 
 A row named `status.get` is `GET /status`, and its answer embeds `httpwire.Conditions` ([What is wrong with the app now](binder.md#what-is-wrong-with-the-app-now)). `Derive` refuses any other form. On the wire only the document changes: `code` lists its values under `x-extensible-enum`, since a page has to show a new one too.

@@ -196,10 +196,20 @@ func (oc OwnerCode) match(err error) error {
 	return matched
 }
 
+// sentence is the text of a sentinel without the name of its package in front, "notes: ",
+// which says nothing to a caller.
+func sentence(text string) string {
+	name, rest, _ := strings.Cut(text, ": ")
+	if rest == "" || strings.ContainsFunc(name, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
+		return text
+	}
+	return rest
+}
+
 // ownerAnswer resolves an Answer's result first, so a refusal the binder
 // issued is judged as issued; a nil one, or one with another code than
 // oc's, gives the writer internal_error. With no Answer, an Err entry
-// answers with the sentinel's own text, since the wrapped text may name
+// answers with the sentence of its sentinel, since the wrapped text may name
 // paths, and a Type entry with none, since its text may too, but with the
 // fields of an errcode.FieldErrors matched holds.
 func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *Owner, oc OwnerCode, matched error) *Error {
@@ -213,7 +223,7 @@ func (a *API) ownerAnswer(ctx context.Context, m *handlerMark, ep *Endpoint, o *
 			e.Fields = fields
 		}
 	default:
-		e = &Error{Code: oc.Code, Message: oc.Err.Error()}
+		e = &Error{Code: oc.Code, Message: sentence(oc.Err.Error())}
 	}
 	switch {
 	case e == nil:

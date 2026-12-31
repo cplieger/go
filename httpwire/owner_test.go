@@ -223,6 +223,24 @@ func TestTableOwners(t *testing.T) {
 	}
 }
 
+// A person reads the sentence and not which package has it. What the handler wraps around it
+// stays inside.
+func TestAnOwnersAnswerBeginsWithItsSentence(t *testing.T) {
+	for text, want := range map[string]string{
+		"notes: there is no such note": "there is no such note",
+		"there is no such note":        "there is no such note",
+		"Paused: wait a moment":        "Paused: wait a moment",
+		"the disk: it is full":         "the disk: it is full",
+	} {
+		sentinel := errors.New(text)
+		own := typedOwner([]httpwire.OwnerCode{{Err: sentinel, Code: "job_running"}})
+		api, _ := ownerAPI(t, fmt.Errorf("open /data/notes.db: %w", sentinel), nil, own, nil)
+		if env := envelopeOf(t, serve(api, http.MethodGet, "/api/jobs/abc", "")); env.Code != "job_running" || env.Message != want {
+			t.Errorf("%q is answered as %s %q, want %q", text, env.Code, env.Message, want)
+		}
+	}
+}
+
 // throttleGuard is the fixture guard also refusing with app_counting, a
 // throttle that counts the request, on every row but Public.
 type throttleGuard struct{ fixtureGuard }
