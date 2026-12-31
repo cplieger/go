@@ -43,15 +43,16 @@ func (c *logConfig) routePath(r *http.Request, whole string) string {
 	if i < 0 || !strings.Contains(r.Pattern[i:], "{") {
 		return whole
 	}
-	sent := strings.Split(path.Clean("/" + r.URL.EscapedPath())[1:], "/") // as the mux cleans it
+	parts := strings.Split(r.Pattern[i+1:], "/")
+	sent := strings.SplitN(cleaned(r.URL.EscapedPath())[1:], "/", len(parts)) // the last one is all the rest
 	var b strings.Builder
-	for n, part := range strings.Split(r.Pattern[i+1:], "/") {
+	for n, part := range parts {
 		b.WriteByte('/')
 		switch {
 		case part == "{$}":
 		case part == "", strings.HasSuffix(part, "...}"):
 			if n < len(sent) {
-				b.WriteString(unescaped(strings.Join(sent[n:], "/")))
+				b.WriteString(unescaped(sent[n]))
 			}
 			return b.String()
 		case part[0] == '{' && n < len(sent):
@@ -65,6 +66,16 @@ func (c *logConfig) routePath(r *http.Request, whole string) string {
 		}
 	}
 	return b.String()
+}
+
+// cleaned is p as the mux looks at it: without a double slash or a dot segment, and with the
+// slash at its end.
+func cleaned(p string) string {
+	c := path.Clean("/" + p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	}
+	return c
 }
 
 func unescaped(s string) string {

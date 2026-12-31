@@ -86,7 +86,7 @@ Where a route answers a request, `path` is that route with its values. A value i
 
 - A number of up to 19 digits stands in the path by itself.
 - For any other value, `WithPathValue(name, known)` asks your app: `known` gets the decoded value of the part `{name}`, one of at most 128 bytes, while the line is written. So it asks memory and no disk. Name every part that somebody looks for in the log.
-- A route that ends in a slash or in `{name...}` does not say what comes there. That part is recorded as it was sent.
+- A route that ends in a slash or in `{name...}` does not say what comes there. That part is recorded as it was sent, and so is everything that a second mux behind `http.StripPrefix` answers.
 - An address that no route answers is recorded as it was sent, and so is one that fits a route with another method. A key in a misspelt address stands in the log. Where that must not be, declare the prefix, as the next section describes.
 
 A `known` that panics costs the path of that line, which reads `(path-redaction-failed)`.

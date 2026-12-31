@@ -71,6 +71,8 @@ func TestLogging_routesInThePath(t *testing.T) {
 		"/lists/" + hookKey + "/":                 "/lists/{list}/",
 		"/lists/" + hookKey + "/x":                "/lists/{list}/x",
 		"/lists/7/x":                              "/lists/7/x",
+		"/lists/7/x/y/":                           "/lists/7/x/y/",
+		"/lists/" + hookKey + "/x/../y/":          "/lists/{list}/y/",
 		"http://example.com/at/" + hookKey:        "/at/{key}",
 		"/assets/app.js":                          "/assets/app.js",
 		"/assets//a/../b":                         "/assets//a/../b",
