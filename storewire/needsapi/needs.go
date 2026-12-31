@@ -240,7 +240,7 @@ func ForgetPersons(ctx context.Context, tx *sqlitestore.Tx, persons ...string) e
 }
 
 // Persons are all of whom something is kept that [ForgetPersons] deletes, for an app that
-// compares them with its accounts in another file. In an app of one person there is none.
+// compares them with its accounts in another file.
 func Persons(ctx context.Context, tx *sqlitestore.Tx) ([]string, error) {
 	return sqlitestore.All(ctx, tx, func(r *sql.Rows) (p string, err error) {
 		err = r.Scan(&p)
