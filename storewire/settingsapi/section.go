@@ -412,7 +412,7 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string,
 	if isBad {
 		return old, bad
 	}
-	if err = s.shorter(ctx, tx, &old, body.Value); err == nil && s.Saved != nil {
+	if err = s.Shorter(ctx, tx, &old, body.Value); err == nil && s.Saved != nil {
 		err = s.Saved(ctx, tx, st)
 	}
 	return st, err
@@ -501,7 +501,7 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 		return inFile(s.Section.Name, err)
 	}
 	if err = f.Refusal(); err == nil {
-		err = s.shorter(ctx, tx, &old, st.Value)
+		err = s.Shorter(ctx, tx, &old, st.Value)
 	}
 	return inFile(s.Section.Name, err)
 }

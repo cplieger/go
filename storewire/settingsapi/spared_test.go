@@ -11,6 +11,50 @@ import (
 	"github.com/cplieger/go/storewire/settingsapi"
 )
 
+// One machine of a map is saved by a call of the app's own.
+func TestASaveOfTheAppsOwnSparesToo(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	row := &settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+		Section: section, OwnCalls: true, RemoveAction: "shorten_history", Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"hours"}}},
+		Removes: func(was, now map[string]scan) (fields []string) {
+			for name, m := range was {
+				if now[name].Hours < m.Hours {
+					fields = append(fields, "["+name+"].hours")
+				}
+			}
+			return fields
+		},
+	}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{row}
+	})
+	for _, hours := range []port{30, 3} {
+		var at time.Time
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			was, err := section.Get(ctx, tx)
+			if err != nil {
+				return err
+			}
+			now := map[string]scan{"nas": {Hours: hours}}
+			if _, err = section.Set(ctx, tx, "ada", settings.Input[map[string]scan]{Tag: was.Tag, Value: now}); err != nil {
+				return err
+			}
+			if err = row.Shorter(ctx, tx, &was, now); err != nil {
+				return err
+			}
+			at, err = settingsapi.SparedBefore(ctx, tx, "machines")
+			return err
+		})
+		if at.IsZero() != (hours == 30) {
+			t.Errorf("after %d hours everything before %v is spared", hours, at)
+		}
+	}
+}
+
 // Somebody types 3 hours in place of 30. What is there stays for a day.
 func TestAShorterTimeSparesWhatIsThereForADay(t *testing.T) {
 	var inSaved []time.Time

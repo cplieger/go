@@ -6,7 +6,7 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 A person who types 3 days in place of 30 loses what is older within the hour. `settingsapi.SparedBefore` gives the job that deletes the moment before which everything stays for now ([Who may do what](settings.md#who-may-do-what)).
 
-1. In each job that deletes by a section with `Removes`, delete only what is newer than `SparedBefore`, as the page shows it.
+1. In each job that deletes by a section with `Removes`, delete only what is newer than `SparedBefore`, as the page shows it. A section with `OwnCalls` calls `Shorter` of its row in its own save.
 2. If you want the check to say how much goes, give the section `Losses`.
 3. If you have built such a wait yourself, you can take it out.
 

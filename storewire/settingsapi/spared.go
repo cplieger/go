@@ -27,8 +27,10 @@ func SparedBefore(ctx context.Context, q sqlitestore.Queryer, section string) (t
 	return time.Time{}, err
 }
 
-// shorter writes down that a save deletes something, for [SparedBefore].
-func (s *Section[T, S]) shorter(ctx context.Context, tx *sqlitestore.Tx, was *settings.Stored[T], now T) error {
+// Shorter writes down that a save deletes something, for [SparedBefore]. The calls of the
+// section do it by themselves. An app that saves a section with OwnCalls calls it in the same
+// save, with the section as it was before and the value of now.
+func (s *Section[T, S]) Shorter(ctx context.Context, tx *sqlitestore.Tx, was *settings.Stored[T], now T) error {
 	if s.Removes == nil || len(s.deleting(was, now)) == 0 {
 		return nil
 	}

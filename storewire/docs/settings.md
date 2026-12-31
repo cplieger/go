@@ -145,9 +145,9 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 delete from runs where ended_at < :limit and ended_at >= :spared
 ```
 
-It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too.
+It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
 
-Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "This deletes 212 runs, the oldest from 3 March".
+Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "In a day this deletes 212 runs, the oldest from 3 March. Until then you can set it back".
 
 ```go
 Losses: func(ctx context.Context, q sqlitestore.Queryer, now History, field string) (settingsapi.Loss, error) {
@@ -199,7 +199,7 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 	if err != nil || len(st.Invalid) > 0 {
 		return err // nobody knows what somebody had chosen
 	}
-	spared, err := settingsapi.SparedBefore(ctx, tx, "history") // see below
+	spared, err := settingsapi.SparedBefore(ctx, tx, "history") // see above
 	if err != nil {
 		return err
 	}
