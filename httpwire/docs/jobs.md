@@ -68,14 +68,14 @@ A cancel is a request, and a running job stops at the next place where it can. S
 | --- | --- |
 | `queued` | 200 with the job, which is `cancelled` at once |
 | `running` | 200 with the job, which is `ending` |
-| `ending`, since somebody has asked it to stop | 200 with the job as it is |
-| `ending`, since it is saving its result | `job_committing`, with a short wait. It ends with its result |
+| `ending`, and somebody has asked it to stop | 200 with the job as it is |
+| `ending`, since it is saving its result, and nobody has asked | `job_committing`, with a short wait. It ends with its result |
 | `cancelled` | 200 with the job as it is: the same wish twice is no error |
 | ended in another way | `job_not_cancellable` |
 
 ## After a restart
 
-Work that the end of your app cut off is shown as `interrupted`, with the time. It is never "running" for good, and it stays in the list. What the clock or your app itself has started comes again as a new job. A person starts their own work again when they still want it.
+Every job that was `queued`, `running` or `ending` when your app ended is `interrupted`, with the time, but for one whose outcome is `unknown`. It is never "running" for good, and it stays in the list. What the clock or your app itself has started comes again as a new job. A person starts their own work again when they still want it.
 
 Start only what is due, 30 seconds after your app is up. The time at which a large job has ended is stored, also when it failed, so a restart does not begin it anew. If a job had an effect outside your app, such as a file that was moved, look at what is there before you start it again ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
 
