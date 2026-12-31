@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -1210,6 +1211,45 @@ func TestADamagedFileKeepsItsBackups(t *testing.T) {
 	a.again(t)
 	if s = a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
 		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
+// One file is gone. Whoever opens the page can bring it back, also when the app counts its jobs in it.
+func TestTheStateAnswersBesideAMissingFile(t *testing.T) {
+	for _, file := range []string{"people", "app"} {
+		t.Run(file, func(t *testing.T) {
+			a := newApp(t)
+			a.note1(t, "people", "people", "ada")
+			run := a.made(t).Run
+			if err := a.set.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			for _, end := range []string{"", "-wal", "-shm"} {
+				if err := os.Remove(filepath.Join(a.root, "live", file+".db"+end)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			a.set, a.goesOn = nil, true
+			note := func(context.Context) (string, error) { _, err := a.set.DB(file); return "", err }
+			a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+				c.RestartNote = func(ctx context.Context) (string, error) { return note(ctx) }
+			})
+			if _, err := a.set.DB(file); !errors.Is(err, sqlitestore.ErrMissing) {
+				t.Fatalf("the file is %v, want it missing", err)
+			}
+			if s, word := a.state(t), map[string]string{"people": "people", "app": "notes"}[file]; len(s.Counts) != 1 || s.Counts[word] != 0 {
+				t.Errorf("the state counts %v, want nothing for %s", s.Counts, word)
+			}
+			note = func(context.Context) (string, error) { return "", errors.New("the jobs cannot be counted") }
+			if got := a.call(t, http.MethodGet, "backups/state", ""); got.status == http.StatusOK {
+				t.Errorf("another error of the app: %d %s, want it told", got.status, got.body)
+			}
+			as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"}`))
+			a.again(t)
+			if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
+				t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+			}
+		})
 	}
 }
 

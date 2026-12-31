@@ -418,11 +418,21 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 		return out, err
 	}
 	if err = c.today(ctx, out.Counts); err == nil && noted && c.c.RestartNote != nil {
-		if out.RestartNote, err = c.c.RestartNote(ctx); isUnreadable(err) {
-			err = nil // no job runs in a file that nobody can read
+		if out.RestartNote, err = c.c.RestartNote(ctx); c.shut(err) {
+			err = nil // no job runs in a file that is not open
 		}
 	}
 	return out, err
+}
+
+// shut says whether err comes from a file that nobody can read, or is why one of them did not
+// open: it is missing, or not this program's to read.
+func (c *Calls) shut(err error) bool {
+	set := c.c.Open()
+	return isUnreadable(err) || set != nil && slices.ContainsFunc(c.c.Store.Files, func(f sqlitestore.File) bool {
+		_, why := set.DB(f.Name)
+		return why != nil && !errors.Is(why, sqlitestore.ErrClosed) && errors.Is(err, why)
+	})
 }
 
 // ends are since when every file has a good backup, nil while one has none, and
