@@ -6,8 +6,16 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 `settings.import.check` takes the file that `settings.import` takes and says what it would change ([What a file would change](settings.md#a-file-of-settings)). It says what is stored, so it asks whether whoever may save the settings may read them.
 
-1. Where `Read` and `Save` of your set ask for two rights, give the set `May`. `Adapter` refuses one without it.
-2. See that `Take` of each table writes through its `tx` alone. A check runs it too and takes everything back.
+1. Name `settings.import.check` in the `Mount` of your adapter, or in its `Skip`. With `accesswire/signin` name `signin.import.check` in one of them as well: `Skip` is right there, since a file changes nothing of the sign-in.
+2. Where `Read` and `Save` of your set ask for two rights, give the set `May`. `Adapter` refuses one without it.
+3. See that `Take` of each table writes through its `tx` alone. A check runs it too and takes everything back.
+
+## The way back to an earlier state is asked about
+
+`settingsapi.Part` takes the yes of then back when somebody goes back to an earlier state, such as by `store back`. What was new in that state is old by now, so the next run would have deleted it.
+
+1. If a part of yours calls `settingsapi.AskAgain` in its `WentBack`, take the call out.
+2. If `settings.reach` stands in your app's own set, move it into the set of the sign-in ([The way into an app](reach.md#set-it-up)). Its calls are `signin.reach.get` and `signin.reach.save` then.
 
 ## A section is sent back as it is answered
 
