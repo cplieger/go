@@ -412,6 +412,13 @@ func (a leaseAttempt) raced(what string, cause error) error {
 // flock is syscall.Flock, a package var so a test can answer as another filesystem does.
 var flock = syscall.Flock
 
+// unlock gives the lock back before the close. The kernel holds it until the last copy of
+// the descriptor is closed, and a program that another goroutine is just starting has one
+// until its exec (flock(2), O_CLOEXEC). An error leaves it to the close.
+func unlock(f *os.File) {
+	_ = withFD(f, func(fd int) error { return flock(fd, syscall.LOCK_UN) })
+}
+
 // flockNonBlocking takes flock(2) with LOCK_NB, retrying EINTR. A lock held
 // elsewhere is errLeaseBusy. Linux's SMB client answers EACCES for one
 // (cifs_lock_add_if, and STATUS_LOCK_NOT_GRANTED from the server).

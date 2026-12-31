@@ -51,13 +51,17 @@ NFS and some other filesystems have no such rename, and on an SMB share Linux on
 
 By a link the file is never lost, but it can be left under both names: after a crash in between, or when the old name could not be removed. That error does not match `fs.ErrExist`. An NFS server whose answer was lost can also say that the name is taken although it made the link. The old name has to be yours alone meanwhile, as a staging file or your own state file is: a file that another program saves there in the instant before the removal would go with it.
 
-`MoveAside(path, suffix, limit)` is for a file your program cannot read, such as a damaged state file. It keeps the file and frees its name for a new one:
+`MoveAside(path)` is for a file your program cannot read, such as a damaged state file. It keeps the file and frees its name for a new one:
 
 ```go
-aside, err := filesafe.MoveAside(statePath, ".corrupt", 5) // state.json.corrupt, then .corrupt.1 to .corrupt.4
+aside, err := filesafe.MoveAside(statePath) // state.json.unreadable-20261231T031500Z
+if err != nil {
+	return err // the damaged file is still at statePath: write nothing there
+}
+slog.Error("state.file.unreadable", "path", statePath, "kept_as", aside, "detail", "The app begins with an empty state. The old file is kept.")
 ```
 
-With all five names taken the error matches `fs.ErrExist`, and the file stays where it is. So a program that fails at every start does not fill the disk, and the first damaged file, often the one with the most in it, is never lost.
+The name has the time in UTC. Five files of one name are kept, and none is ever deleted. Call it while you hold the [lease](leases.md) of the state: on a network share, a second start could otherwise take away the fresh file of the first. With five of them there the error matches `fs.ErrExist`, and the file stays where it is, so the next write to its name would replace it. Do not go on then. So a program that fails at every start does not fill the disk, and the first damaged file, often the one with the most in it, is never lost.
 
 Do not count on a flush. Call `Sync` on a file you have just written before you move it, and `SyncDir` on the folders afterwards where a crash must not undo the move. A `WriteFile` to the freed name flushes its folder anyway.
 
