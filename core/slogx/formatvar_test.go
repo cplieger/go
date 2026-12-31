@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"log/slog"
 	"strings"
 	"sync"
@@ -74,13 +75,12 @@ func TestFormatVar_zeroAndInvalid(t *testing.T) {
 
 // Setup gives the form of the default logger.
 func TestSetup_form(t *testing.T) {
-	old := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(old) })
+	restoreLoggingDefaults(t)
 	var buf bytes.Buffer
 	_, form := Setup(Options{Output: &buf})
 	slog.Info("app.started")
 	form.Set(Text)
-	slog.Info("app.started")
+	log.Print("app.started") // the log package writes through the same handler
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	if len(lines) != 2 || isForm(t, lines[0]) != JSON || isForm(t, lines[1]) != Text {
 		t.Errorf("the lines are %q, want one of each form", lines)
@@ -91,12 +91,12 @@ func TestSetup_form(t *testing.T) {
 func TestFormatVar_whileOthersLog(t *testing.T) {
 	var buf bytes.Buffer
 	h, _, form := NewHandler(Options{Output: &buf})
-	log := slog.New(h)
+	made := slog.New(h)
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
 			for i := range 200 {
-				log.Info("app.job.done", "n", i, "text", strings.Repeat("x", 300))
+				made.Info("app.job.done", "n", i, "text", strings.Repeat("x", 300))
 			}
 		})
 	}
@@ -119,7 +119,34 @@ func TestFormatVar_whileOthersLog(t *testing.T) {
 	if len(lines) != 800 {
 		t.Errorf("%d lines, want 800", len(lines))
 	}
+	seen := map[Format]bool{}
 	for _, l := range lines {
-		isForm(t, l)
+		seen[isForm(t, l)] = true
+		if strings.Count(l, "x") != 300 {
+			t.Fatalf("%q is not whole", l)
+		}
+	}
+	if len(seen) != 2 {
+		t.Errorf("only %v was written", seen)
+	}
+}
+
+// counted says how often it was asked.
+type counted struct{ n *int }
+
+func (c counted) LogValue() slog.Value { *c.n++; return slog.IntValue(*c.n) }
+
+// A value of a logger is asked for once, also inside a group, and reads the same in each form.
+func TestFormatVar_asksAValueOnce(t *testing.T) {
+	var buf bytes.Buffer
+	h, _, form := NewHandler(Options{Output: &buf})
+	var alone, grouped int
+	made := slog.New(h).With("a", counted{&alone}, slog.Group("g", "b", counted{&grouped}))
+	for _, f := range []Format{JSON, Text} {
+		form.Set(f)
+		made.Info("app.job.done")
+	}
+	if alone != 1 || grouped != 1 || !strings.Contains(buf.String(), `"a":1,"g":{"b":1}`) || !strings.Contains(buf.String(), " a=1 g.b=1") {
+		t.Errorf("asked %d and %d times, and the lines are %q", alone, grouped, buf.String())
 	}
 }

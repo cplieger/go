@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -23,7 +24,7 @@ func (v *FormatVar) Format() Format {
 }
 
 // Set changes the form from the next line on, also for a logger that With or WithGroup has
-// made before. It panics if f is neither JSON nor Text, as NewHandler does.
+// made before. A line that is being written keeps the one it began with. It panics if f is neither JSON nor Text, as NewHandler does.
 func (v *FormatVar) Set(f Format) {
 	if f != JSON && f != Text {
 		panic("slogx: invalid Format value " + strconv.Itoa(int(f)))
@@ -47,8 +48,21 @@ func (h eitherForm) Handle(ctx context.Context, r slog.Record) error { //nolint:
 	return h.json.Handle(ctx, r)
 }
 
+// WithAttrs asks each LogValuer once, as one handler alone would.
 func (h eitherForm) WithAttrs(attrs []slog.Attr) slog.Handler {
+	attrs = resolved(attrs)
 	return eitherForm{form: h.form, json: h.json.WithAttrs(attrs), text: h.text.WithAttrs(attrs)}
+}
+
+func resolved(attrs []slog.Attr) []slog.Attr {
+	out := slices.Clone(attrs)
+	for i := range out {
+		out[i].Value = out[i].Value.Resolve()
+		if out[i].Value.Kind() == slog.KindGroup {
+			out[i].Value = slog.GroupValue(resolved(out[i].Value.Group())...)
+		}
+	}
+	return out
 }
 
 func (h eitherForm) WithGroup(name string) slog.Handler {
