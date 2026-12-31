@@ -1315,6 +1315,44 @@ func TestAStricterVersionLetsTheRestBeSaved(t *testing.T) {
 	}
 }
 
+// The version before kept a history for ever as -1, and this one calls that malformed. Whoever
+// puts 30 in its place deletes, though 30 is more.
+func TestAValueThatTheAppNoLongerTakesCanDelete(t *testing.T) {
+	type history struct {
+		Days int `json:"days"`
+	}
+	section := &settings.Section[history]{Name: "history", Default: func() history { return history{Days: 90} }, Check: func(f settings.Findings, v history) {
+		if v.Days < 0 {
+			f.Refuse("days", errcode.FieldMalformed, "days")
+		}
+	}}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[history, settingsapi.NoSecrets]{
+			Section: section, RemoveRight: "history.delete", Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"days"}}},
+			Removes: func(was, now history) []string {
+				if now.Days < was.Days {
+					return []string{"days"}
+				}
+				return nil
+			},
+		}}
+	})
+	tag := func() string { return view[history](t, a.call(t, http.MethodGet, "history", "", "")).Tag }
+	view[history](t, a.call(t, http.MethodPut, "history", tag(), `{"value":{"days":100}}`))
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, '$.days', -1) where name = 'history'")
+		return err
+	})
+	a.lacks = "history.delete"
+	if got := a.call(t, http.MethodPut, "history", tag(), `{"value":{"days":30}}`); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("30 days in place of for ever: %d %s, want that it asks for the right to delete", got.status, got.body)
+	}
+}
+
 // An update has moved the limit of a field that each machine has. One machine has more stored
 // than it takes now: no job goes by that, and all others go on.
 func TestAnEntryBeyondItsLimitIsNotValid(t *testing.T) {

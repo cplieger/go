@@ -1198,8 +1198,9 @@ func TestADamagedFileKeepsItsBackups(t *testing.T) {
 	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"]}`))
 	a.again(t)
 	s := a.state(t)
-	if _, is := s.Counts["people"]; is || s.Change == nil || s.Change.Refused != "" {
-		t.Errorf("the other file alone: %+v, with %v now, want no number for what nobody can read", s.Change, s.Counts)
+	_, unread := s.Counts["people"]
+	if _, is := s.Counts["notes"]; unread || !is || s.Change == nil || s.Change.Refused != "" {
+		t.Errorf("the other file alone: %+v, with %v now, want the number of the notes alone", s.Change, s.Counts)
 	}
 	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","agreed":["today_unreadable:people"]}`))
 	a.again(t)

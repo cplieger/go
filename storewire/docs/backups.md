@@ -139,7 +139,7 @@ The hour of the nightly backup is one in your app's own time zone, which `Zone` 
 
 After a refusal the next try needs a new name.
 
-`today_unreadable:<file>` in `asks` is a question: today's file cannot be read, so what only it has would be lost. Ask the person, and send it back in `agreed`. Without it the call is refused with `backup_not_agreed` and the reason `today_unreadable`, before your app ends. When a file turns out to be damaged only at the next start, the state says `today_unreadable` in `refused` and names the `file`. Ask then, and send the call again with a new `wish`.
+`today_unreadable:<file>` in `asks` is a question: today's file cannot be read, so what only it has would be lost. Ask the person, and send it back in `agreed`. It counts for a restore alone, and only for the files that this one takes. Without it the call is refused with `backup_not_agreed` and the reason `today_unreadable`, before your app ends: read the list again, and `asks` names the file. When a file turns out to be damaged only at the next start, the state says `today_unreadable` in `refused` and names the `file`. Ask then, and send the call again with a new `wish`.
 
 While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again. It names the wish by its time, `asked`, as the page got it, with all its digits. If that one does not wait any more, it is refused with `backup_unknown`, so an old page never takes back what somebody else has asked for since.
 
