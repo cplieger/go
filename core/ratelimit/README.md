@@ -76,18 +76,20 @@ Keep a row for each browser a person has signed in with, and give the browser a 
 ```go
 browser := browsers.Of(user.ID, r) // "" when the request has no such cookie
 if browser != "" && !limiter.Known(browser) {
-    browser = "" // too many sign-ins from it: from here on it is a new browser
+    browser = "" // too many sign-ins from it: count it as a new browser, not as refused
 }
 r, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: account, Browser: browser})
 ```
 
-The attempt is then not in the account's window, and you count wrong passwords on the row yourself. After a few of them, forget the browser. `Known` counts right passwords too, so a stolen cookie is no way around the limits. The ID is always your own, never a value of the request.
+The attempt is then not in the account's window, and you count wrong passwords on the row yourself. After a few of them, forget the browser. `Known` counts right passwords too. Past its limit the attempt is one of a new browser, so whoever has a stolen cookie meets the limits of the account and the client address, and the owner of the browser is not shut out. The ID is always your own, never a value of the request.
 
-A sign-in with two steps passes the first step's `Reservation.Binding()` in the second one's `Attempt`. A browser that was new at the password is then new at the code as well.
+A sign-in with two steps passes the first step's `Reservation.Binding()` in the second one's `Attempt`. A browser that was new at the password is then new at the code as well. Without the `Binding` the second step counts as a first one.
 
 ### An answer that does not tell
 
-With `MaskAccountLimit`, a full account's window does not refuse. The `Reservation` is `Masked`, counts on the client address alone, and your app answers as for a wrong password. So nobody can find out by the answer that an account is under attack, or that it exists.
+With `MaskAccountLimit`, a full account's window does not refuse. The `Reservation` is `Masked` and counts on the client address alone. So your app can answer as for a wrong password, and the answer does not tell that somebody attacks the account.
+
+The rest is your app's part. A masked attempt, a name that nobody has and a wrong password get the same status, the same words and the same work: check a password each time, for a name that nobody has against a fixed hash, or the time tells them apart. Settle a masked attempt with `Fail`, also when the password was right.
 
 `Cancel` takes an attempt back without counting it, for a refusal before any secret was checked. `Request` counts a call on a route that needs no sign-in, and `Lookup` a call your app makes for an account, such as one to a service that knows stolen passwords.
 

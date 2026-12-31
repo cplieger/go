@@ -206,7 +206,8 @@ type Attempt struct {
 	MaskAccountLimit bool
 	// Binding is the first step's Reservation.Binding, for a later step of the
 	// same sign-in. The step then counts as a known browser's only when the
-	// first one did, on the same browser and user.
+	// first one did, on the same browser and user. A later step without it counts
+	// as a first one, so its Browser is taken as the caller gives it.
 	Binding Binding
 }
 

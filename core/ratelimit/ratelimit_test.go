@@ -1444,7 +1444,9 @@ func TestMaskAccountLimit(t *testing.T) {
 		if n := ipEntries(l, ip); n != 0 {
 			t.Errorf("IP entries after Cancel = %d, want 0", n)
 		}
-		admit(t, l, masked(ip, 1, "")).Succeed()
+		succeeded := admit(t, l, masked(ip, 1, ""))
+		succeeded.Succeed()
+		succeeded.Cancel() // too late: Succeed has settled it as a failure
 		admit(t, l, masked(ip, 1, "")).Fail()
 		if n := ipEntries(l, ip); n != 2 {
 			t.Errorf("IP entries after Succeed and Fail = %d, want 2: both settle as a failure", n)
