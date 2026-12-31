@@ -12,10 +12,22 @@ Add its two tables to a file of your store:
 file := sqlitestore.File{Name: "app", Parts: []sqlitestore.Part{needsapi.Part(), appPart}}
 ```
 
-Give it the function that your app's status has already, which answers its [conditions](../../health/docs/conditions.md):
+Say what can wait in your app, in a type of your own. The API document then lists every code, and a page can check that it has words for each. An app that has only conditions takes the type that its `status.get` has. One with a list of its own writes a second type for the list, whose `Values` have its own codes too, such as `review_requested`:
 
 ```go
-needs, err := needsapi.New(needsapi.Config{
+type NeedCode string
+
+func (NeedCode) Values() []string    { return codes.Names() } // your health.Codes
+func (NeedCode) Open() bool          { return true }          // an older page shows a new code
+func (NeedCode) Bytes() (lo, hi int) { return 1, 64 }
+```
+
+Register it with `wiregen.StringEnum`, as each type with a fixed list.
+
+Give the package this type, and the function that your app's status has already, which answers its [conditions](../../health/docs/conditions.md):
+
+```go
+needs, err := needsapi.New[NeedCode](needsapi.Config{
     Open:       func() *sqlitestore.Set { return app.store() },
     File:       "app",
     Conditions: app.Conditions,
@@ -69,7 +81,7 @@ Call it once each time somebody opens the whole list. Do not call it for a count
 Some apps have hundreds of entries with a title, an author and filters of their own. Give `Entries` for that, and serve `GET /needs` yourself:
 
 ```go
-needs, err := needsapi.New(needsapi.Config{
+needs, err := needsapi.New[NeedCode](needsapi.Config{
     Entries: func(ctx context.Context, tx *sqlitestore.Tx) ([]needsapi.Entry, error) { return app.reviews(ctx, tx) },
     /* the others as above */
 })
@@ -79,11 +91,11 @@ needs, err := needsapi.New(needsapi.Config{
 
 When your app has several people, an entry can wait for one of them alone, such as a review that somebody is asked for. Name that person in `Person`, as `Caller` does. Nobody else can mute it then, nor end its mute, and the call answers them as if the entry was not there. A review that two people are asked for is an entry for each, with an `ID` of its own such as `7@ada`. `Entries` has the entries of everybody. What you give to `Judge` is only what the caller may see. When a person's account is gone, call `needsapi.ForgetPersons`. It deletes when they have last seen the list, and the mutes of what waited for them alone. If the accounts are in a file of their own, that is a second save, and what an end of your app between the two leaves is shown to nobody. What they have muted for everybody stays muted, with their name beside it.
 
-Your row embeds `needsapi.Need`, so a page reads every app in the same way:
+Your row embeds `needsapi.Need` with your type for the codes, so a page reads every app in the same way:
 
 ```go
 type Review struct {
-    needsapi.Need
+    needsapi.Need[NeedCode]
     Title string `json:"title"`
 }
 
