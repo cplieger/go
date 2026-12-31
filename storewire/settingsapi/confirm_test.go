@@ -52,7 +52,7 @@ func (a *app) waits(t *testing.T) (open []settingsapi.Effect) {
 		return nil
 	})
 	var s settingsapi.Sections
-	if got := a.call(t, http.MethodGet, "sections", "", ""); json.Unmarshal([]byte(got.body), &s) != nil || s.Confirmed == nil || *s.Confirmed != (len(open) == 0) || !slices.Equal(s.Waits, open) {
+	if got := a.call(t, http.MethodGet, "sections", "", ""); json.Unmarshal([]byte(got.body), &s) != nil || s.Confirmed == nil || *s.Confirmed != (len(open) == 0) || !slices.Equal(s.Waits, open) || s.Waits == nil {
 		t.Errorf("the list says %s, and Confirmed that %v wait", got.body, open)
 	}
 	a.condition(t, open)

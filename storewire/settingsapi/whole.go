@@ -33,7 +33,7 @@ type Sections struct {
 	// has said that these are right. Waits are the effects it leaves alone until then. The set
 	// of the sign-in leaves both out.
 	Confirmed *bool    `json:"confirmed,omitempty"`
-	Waits     []Effect `json:"waits,omitempty"`
+	Waits     []Effect `json:"waits,omitzero"`
 	// Tag is what a yes is about: all values that an effect rests on. Send it with
 	// settings.confirm. It is left out where the caller may not read each section.
 	Tag string `json:"tag,omitempty"`
