@@ -125,7 +125,7 @@ A key file that is not there can mean three things, so ask your store before you
 
 | Sealed values in the store | What it is | What your app does |
 | --- | --- | --- |
-| none | a first start | makes the key |
+| none, in a store that was just made or has never held one | a first start | makes the key |
 | some | a lost key file | makes no key, raises this condition and goes on without these values |
 | the store cannot be asked | not known | makes no key, and shows the store's own condition |
 
@@ -142,7 +142,7 @@ if err == nil && keys.Sealer().KeyIDs().Current == "" && sealedValues > 0 {
 Two ways lead out of it:
 
 - **The file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
-- **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again.
+- **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
 
 ## Testing derived conditions
 

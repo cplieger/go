@@ -11,6 +11,6 @@ func KeyFileMissing() Code {
 		Facts: []FactSpec{
 			{Name: "path", Kind: FactText, Meaning: "Where the key file has to be, as the app is set up."},
 		},
-		Meaning: "The key file is gone, so the app goes on without the passwords and keys it has stored, and makes no new key, since with one the stored values could never be read again.",
+		Meaning: "The key file is gone, so the app goes on without the passwords and keys it has stored, and makes no new key, since the stored values need the old one.",
 	}
 }
