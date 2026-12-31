@@ -139,6 +139,7 @@ func TestState_savesThatTheDiskRefuses(t *testing.T) {
 			t.Errorf("State() = %+v with %v on a disk with little room, want %s", now, now.Conditions, sqlitestore.CondFailing)
 		}
 		testhook.FreeRoom.Store(nil)
+		d.SoftLimit(1) // the app takes nothing new, and that keeps nobody from trying the disk
 		time.Sleep(time.Minute + time.Second)
 		now := state(t, d)
 		if !now.FailingSince.IsZero() || slices.Contains(codes(t, now.Conditions), sqlitestore.CondFailing) || now.Saves != s.Saves {

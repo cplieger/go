@@ -403,9 +403,6 @@ func (p *Ports) OpsHosts() *HostPolicy { return p.inForce.Load().opsHosts }
 
 // PortsCheck tells what is wrong with some [PortSettings].
 type PortsCheck struct {
-	// Files is why a certificate from outside that s newly names cannot be used, nil
-	// otherwise. It tells which files the machine has, so it is for an owner alone.
-	Files *CertFilesError
 	// Hosts, OpsHosts and Proxies are the entries that would count for nothing, by position.
 	Hosts    AuthorityRefusals
 	OpsHosts HostSettingRefusals
@@ -413,31 +410,53 @@ type PortsCheck struct {
 	// LosesName is set when the person who asks came by a name the app would no longer
 	// answer to, and LosesProxy when they came through a proxy it would no longer trust.
 	LosesName, LosesProxy bool
-	// LosesCertificate is set when they came by a name the certificate from outside has now
-	// and would not have any more. Their browser refuses the app's own there, since it
-	// remembers that the name needs a good one. The address of the machine still works.
-	LosesCertificate bool
 }
 
-// Check judges s for the person whose request ctx belongs to, and changes nothing. Ask it
-// before the settings are saved, so that nobody shuts themselves out. With the context of no
-// request, such as for a command on the server, it judges the settings alone.
+// Check judges s but for its Files, which are for [Ports.CheckFiles], for the person whose
+// request ctx belongs to, and changes nothing. Ask it before the settings are saved, so that
+// nobody shuts themselves out. With the context of no request, such as for a command on the
+// server, it judges the settings alone.
 func (p *Ports) Check(ctx context.Context, s *PortSettings) PortsCheck {
-	var r *http.Request
-	if g, ok := ctx.Value(gateKey{}).(*gateRequest); ok && g.from != nil {
-		r = g.from.WithContext(ctx)
-	}
+	r := gatedRequest(ctx)
 	hosts, judged := p.judged(s)
 	proxies, admits := p.trusted.Check(r, s.TrustedProxies)
-	c := PortsCheck{
+	return PortsCheck{
 		Hosts: judged.hostsRefused, OpsHosts: judged.opsRefused, Proxies: proxies,
 		LosesName: r != nil && !hosts.Admits(r), LosesProxy: !admits,
 	}
-	if s.Files != p.inForce.Load().settings.Files { // files that stay are a condition when they are broken
-		pair, wrong := p.certs.judgeFiles(ctx, s.Files)
-		c.Files, c.LosesCertificate = wrong, r != nil && r.TLS != nil && p.certs.loses(r.TLS.ServerName, pair)
+}
+
+// gatedRequest is the request that ctx belongs to, nil without one.
+func gatedRequest(ctx context.Context) *http.Request {
+	if g, ok := ctx.Value(gateKey{}).(*gateRequest); ok && g.from != nil {
+		return g.from.WithContext(ctx)
 	}
-	return c
+	return nil
+}
+
+// CertFilesCheck tells what is wrong with the files of a certificate from outside.
+type CertFilesCheck struct {
+	// Wrong is why they cannot be used, nil otherwise. It tells which files the machine has,
+	// so it is for an owner alone.
+	Wrong *CertFilesError
+	// LosesName is set when nothing is wrong with them, and the person who asks came by a name
+	// that the certificate from outside has now and would not have any more. Their browser
+	// refuses the app's own there, since it remembers that the name needs a good one. The
+	// address of the machine still works.
+	LosesName bool
+}
+
+// CheckFiles judges f for the person whose request ctx belongs to, and changes nothing. Ask
+// it before the settings are saved, and not inside the save: it reads the files, and a share
+// that hangs holds it up for ten seconds. Of the files that are in force it says nothing,
+// since they are a condition when they are broken. No files at all are read by nobody.
+func (p *Ports) CheckFiles(ctx context.Context, f CertFiles) CertFilesCheck {
+	if f == p.inForce.Load().settings.Files {
+		return CertFilesCheck{}
+	}
+	pair, wrong := p.certs.judgeFiles(ctx, f)
+	r := gatedRequest(ctx)
+	return CertFilesCheck{Wrong: wrong, LosesName: wrong == nil && r != nil && r.TLS != nil && p.certs.loses(r.TLS.ServerName, pair)}
 }
 
 // Apply puts settings in force that the app has saved, on every port and from the next

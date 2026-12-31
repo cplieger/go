@@ -29,7 +29,7 @@ func conceptTable(t *testing.T, schemes []httpwire.Scheme, feed bool, rows ...ht
 	tb := &httpwire.Table{
 		Prefix: "/api", Catalog: fixtureCatalog(t), Schemes: schemes,
 		Endpoints: append([]httpwire.Endpoint{{
-			Name: "status.get", Method: http.MethodGet, Path: "/status", Summary: "Read the status", Description: "Reads the status.",
+			Name: "news.get", Method: http.MethodGet, Path: "/news", Summary: "Read the news", Description: "Reads the news.",
 			Response: reflect.TypeFor[job](), Access: public,
 		}}, rows...),
 	}

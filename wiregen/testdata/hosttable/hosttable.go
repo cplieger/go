@@ -62,11 +62,11 @@ func Table() *httpwire.Table {
 		Areas: []httpwire.Area{
 			{Name: "events", Description: "The host's change stream."},
 			{Name: "runners", Description: "The runners the host holds."},
-			{Name: "status", Description: "The host's status."},
+			{Name: "machine", Description: "The host itself."},
 		},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "status.get", Method: http.MethodGet, Path: "/status", Access: public,
+				Name: "machine.get", Method: http.MethodGet, Path: "/machine", Access: public,
 				Summary: "Read the host's status", Description: "Answers the host's instance, version and readiness.",
 				Response: reflect.TypeFor[Status](),
 			},

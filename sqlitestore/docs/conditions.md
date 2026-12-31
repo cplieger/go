@@ -54,3 +54,13 @@ They have no `ID`. `last_good_at` is when the last good backup was made, of the 
 | `backup_failed` | problem | the last try has failed | `last_good_at` |
 | `backup_late` | problem | a nightly backup is two hours late | `last_good_at` |
 | `backup_old_stay` | warning | a backup that is too old could not be removed, so the folder grows | |
+
+A backup that has failed is tried again after 15 minutes. So let an alert for `backup_failed` wait an hour, or a single failed try wakes somebody. `backup_late` tells a night without a backup.
+
+## That of the settings
+
+`Settings.Conditions` tells it, and `settings.ConditionCodes()` has its code. The `ID` is the name of the section.
+
+| Code | Level | What it means | Facts |
+| --- | --- | --- | --- |
+| `settings_invalid` | problem | a stored value is not valid any more, such as after an update. What rests on it does not run until a person has saved the section anew | `fields_count` |

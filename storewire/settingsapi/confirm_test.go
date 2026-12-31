@@ -199,7 +199,7 @@ func TestTheListCountsEachEntryOfAMap(t *testing.T) {
 	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
@@ -239,6 +239,22 @@ func TestTheListCountsByEveryEffectThatDeletes(t *testing.T) {
 	})
 	if got := a.call(t, http.MethodGet, "sections", "", "").body; !strings.Contains(got, `"deletes":[{"field":"report","count":212}]`) {
 		t.Errorf("the list says %s, want what goes by the second effect", got)
+	}
+}
+
+// The question is on a page already when somebody brings the data of last week back. Whoever
+// says yes there has not seen that.
+func TestAYesFromBeforeARestoreCountsForNothing(t *testing.T) {
+	a := anew(t)
+	before := a.tag(t)
+	time.Sleep(2 * time.Millisecond) // the store keeps whole ones
+	a.inSave(t, settingsapi.AskAgain)
+	a.begin(t, true)
+	if got := a.call(t, http.MethodPost, "confirm", before, ""); got.code != httpwire.CodeStaleVersion || a.confirmed(t) {
+		t.Errorf("the page from before the restore: %d %s, confirmed %t", got.status, got.body, a.confirmed(t))
+	}
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Errorf("one from after it: %d %s", got.status, got.body)
 	}
 }
 
@@ -337,17 +353,18 @@ func TestWhatSomebodyHasSavedIsNotAskedAbout(t *testing.T) {
 	c.next(t, "it deletes by a field that is new to it", true, settingsapi.Deletes)
 }
 
+// keep is a section with a part, which can be one of the forms that have no value.
+type keep[R any] struct {
+	Retention R `json:"retention"`
+}
+
 type keepOne struct {
-	Retention struct {
-		Count int `json:"count"`
-	} `json:"retention"`
+	Count int `json:"count"`
 }
 
 type keepTwo struct {
-	Retention struct {
-		Count int `json:"count"`
-		Days  int `json:"days"`
-	} `json:"retention"`
+	Count int `json:"count"`
+	Days  int `json:"days"`
 }
 
 // one is an app with a single section that deletes by all of its retention.
@@ -356,7 +373,7 @@ func one[T any](t *testing.T, dir string, open func(context.Context, sqlitestore
 	section := &settings.Section[T]{Name: "history", Default: func() T { return start }}
 	return appIn(t, dir, open, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[T, settingsapi.NoSecrets]{
@@ -368,28 +385,46 @@ func one[T any](t *testing.T, dir string, open func(context.Context, sqlitestore
 // A version adds a number of days to what an app deletes by. The save of somebody before it had
 // none, so nobody has chosen the days, whether the app has started since that save or not.
 func TestAMemberThatIsNewIsAskedAbout(t *testing.T) {
+	week := keepTwo{Days: 7}
 	for _, again := range []bool{false, true} {
-		dir := filepath.Join(t.TempDir(), "live")
-		a := one(t, dir, sqlitestore.Create, keepOne{})
+		update(t, again, keep[keepOne]{}, keep[keepTwo]{week}, settingsapi.Deletes)
+		update(t, again, keep[httpwire.Null[keepOne]]{}, keep[httpwire.Null[keepTwo]]{httpwire.Null[keepTwo]{V: week, Valid: true}}, settingsapi.Deletes)
+		update(t, again, keep[*httpwire.Null[keepOne]]{}, keep[*httpwire.Null[keepTwo]]{&httpwire.Null[keepTwo]{V: week, Valid: true}}, settingsapi.Deletes)
+	}
+}
+
+// A version lets the same part be null. The value of somebody is the one it was.
+func TestAPartThatCanBeNullIsNotAskedAbout(t *testing.T) {
+	update(t, true, keep[keepOne]{}, keep[httpwire.Null[keepOne]]{})
+	update(t, true, keep[keepOne]{}, keep[*httpwire.Null[keepOne]]{})
+}
+
+// update goes from the version with before to that with after, and holds what waits then to waits.
+// Somebody saves 400 before it. again says whether the app has started between the two.
+func update[A, B any](t *testing.T, again bool, before A, after B, waits ...settingsapi.Effect) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "live")
+	a := one(t, dir, sqlitestore.Create, before)
+	a.begin(t, true)
+	time.Sleep(2 * time.Millisecond)
+	view[A](t, a.call(t, http.MethodPut, "history", view[A](t, a.call(t, http.MethodGet, "history", "", "")).Tag, `{"value":{"retention":{"count":400}}}`))
+	if again {
 		a.begin(t, true)
-		time.Sleep(2 * time.Millisecond)
-		view[keepOne](t, a.call(t, http.MethodPut, "history", view[keepOne](t, a.call(t, http.MethodGet, "history", "", "")).Tag, `{"value":{"retention":{"count":400}}}`))
-		if again {
-			a.begin(t, true)
-		}
-		if err := a.set.Close(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		start := keepTwo{}
-		start.Retention.Days = 7
-		a = one(t, dir, sqlitestore.Open, start)
-		a.begin(t, true)
-		if v := view[keepTwo](t, a.call(t, http.MethodGet, "history", "", "")).Value; v.Retention.Count != 400 || v.Retention.Days != 7 {
-			t.Fatalf("the app goes by %+v, want the 400 of somebody and the 7 of nobody", v)
-		}
-		if open := a.waits(t); !slices.Equal(open, []settingsapi.Effect{settingsapi.Deletes}) {
-			t.Errorf("a start between the save and the version: %t; %v wait, want deletes", again, open)
-		}
+	}
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a = one(t, dir, sqlitestore.Open, after)
+	a.begin(t, true)
+	want := `"value":{"retention":{"count":400}}`
+	if len(waits) > 0 {
+		want = `"value":{"retention":{"count":400,"days":7}}`
+	}
+	if got := a.call(t, http.MethodGet, "history", "", ""); !strings.Contains(got.body, want) {
+		t.Fatalf("%T: the app goes by %s, want the 400 of somebody and a 7 of nobody where there are days", after, got.body)
+	}
+	if open := a.waits(t); !slices.Equal(open, waits) {
+		t.Errorf("%T, a start between the save and the version: %t; %v wait, want %v", after, again, open, waits)
 	}
 }
 
@@ -479,6 +514,43 @@ func TestAYesIsToWhatSomebodyHasSeen(t *testing.T) {
 	}
 }
 
+// Somebody goes back to the state before an update. The yes in it is of then, and what was new
+// then is old now, so the job would delete it at once.
+func TestTheWayBackAsksOnceMore(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Effects = byHours
+			}
+		}
+	})
+	a.begin(t, true)
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	a.later = []sqlitestore.Step{{SQL: "create table links(text text primary key) strict"}}
+	a.again(t)
+	a.begin(t, true)
+	if !a.confirmed(t) {
+		t.Fatal("the update asks, though nothing has changed")
+	}
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.later = nil
+	if err := sqlitestore.Back(t.Context(), a.config(), ""); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if a.set, err = sqlitestore.Open(t.Context(), a.config()); err != nil {
+		t.Fatal(err)
+	}
+	a.begin(t, true)
+	if open := a.waits(t); !slices.Equal(open, []settingsapi.Effect{settingsapi.Deletes}) {
+		t.Errorf("after the way back %v wait, want deletes", open)
+	}
+}
+
 // An app deletes in its own Saved, in the save that a file comes in with. The file has fewer
 // hours than somebody has chosen, so it deletes nothing yet.
 func TestTheAppsSavedFindsThatAFileWaits(t *testing.T) {
@@ -513,7 +585,7 @@ func TestTheEntriesOfAMapAreConfirmed(t *testing.T) {
 	row := &settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{Section: section, Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Starts, Fields: []string{"hours"}}}}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{row}
@@ -654,13 +726,14 @@ func TestTheEffectsOfASection(t *testing.T) {
 	}
 	type nested struct {
 		Plain
-		Keep    `json:"retention"`
-		ByHost  map[string]Keep `json:"by_host"`
-		Pointer *Keep           `json:"pointer"`
+		Keep   `json:"retention"`
+		ByHost map[string]Keep      `json:"by_host"`
+		Unset  httpwire.Null[Keep]  `json:"unset"`
+		Left   *httpwire.Null[Keep] `json:"left"`
 	}
-	for field, want := range map[string]bool{"folder": true, "retention.days": true, "pointer.days": true, "by_host": true, "by_host.nas": false, "days": false, "Plain.folder": false} {
-		section := &settings.Section[nested]{Name: "history"}
-		sections, err := settings.New("test", nil, section)
+	for field, want := range map[string]bool{"folder": true, "retention.days": true, "unset.days": true, "left.days": true, "by_host": true, "by_host.nas": false, "days": false, "Plain.folder": false} {
+		section := &settings.Section[nested]{Name: "history"} // nobody has chosen what is unset
+		sections, err := settings.New("test", nil, httpwire.FieldsRefused, section)
 		if err != nil {
 			t.Fatal(err)
 		}

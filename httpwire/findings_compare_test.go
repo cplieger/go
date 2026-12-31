@@ -1,7 +1,6 @@
 package httpwire_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -175,17 +174,110 @@ func TestACloseThatClosesNothing(t *testing.T) {
 	}
 }
 
-// No key that a person sent reaches the log.
-func TestALogOfAMistakeHoldsNoKey(t *testing.T) {
-	var log bytes.Buffer
+// defaultLog is what the default logger gets from here on.
+func defaultLog(t *testing.T) *logSink {
+	t.Helper()
+	log := &logSink{}
 	old := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(old) })
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	for _, at := range []string{"nothing[hunter2]", "volumes.hunter2", "mirrors[0].nothing[hunter2", "mirrors[1].street"} {
-		_ = httpwire.FindingsOf(t.Context(), nil, server{}, func(f *httpwire.Findings, _ server) { f.Refuse(at, "over_host") })
+	slog.SetDefault(slog.New(log))
+	return log
+}
+
+// No key that a person sent reaches the log, and no code that a rule outside of
+// a row took from one.
+func TestALogOfAMistakeHoldsNoKey(t *testing.T) {
+	for _, tc := range []struct {
+		at, below string
+		code      errcode.Code
+		field     string
+		value     any
+	}{
+		{"nothing[hunter2]", "", "over_host", "code_bytes", int64(9)},
+		{"volumes.hunter2", "volumes", "over_host", "code_bytes", int64(9)},
+		{"mirrors[0].nothing[hunter2", "mirrors[0]", "over_host", "code_bytes", int64(9)},
+		{"mirrors[1].street", "mirrors[1]", "over_host", "code_bytes", int64(9)},
+		{"street", "", "hunter2", "code_bytes", int64(7)},
+		{"street", "", errcode.FieldRequired, "code", errcode.FieldRequired},
+	} {
+		t.Run(tc.at+" "+string(tc.code), func(t *testing.T) {
+			log := defaultLog(t)
+			_ = httpwire.FindingsOf(t.Context(), nil, server{}, func(f *httpwire.Findings, _ server) { f.Refuse(tc.at, tc.code) })
+			got := log.named("httpwire.rule.field_unknown")
+			if len(got) != 1 || len(log.all()) != 1 || got[0].fields["below"] != tc.below || got[0].fields[tc.field] != tc.value {
+				t.Errorf("logged %q, want one httpwire.rule.field_unknown below %q with %s %v", log.all(), tc.below, tc.field, tc.value)
+			}
+			if s := strings.Join(log.all(), "\n"); strings.Contains(s, "hunter2") {
+				t.Errorf("the log holds what was sent: %s", s)
+			}
+		})
 	}
-	if s := log.String(); strings.Contains(s, "hunter2") || !strings.Contains(s, "code=over_host below=mirrors[1]") || strings.Count(s, "\n") != 4 {
-		t.Errorf("the log holds %s", s)
+}
+
+// setMachine sends a machine to an API with no logger of its own, whose save
+// runs rule.
+func setMachine(t *testing.T, rule func(*httpwire.Findings)) {
+	t.Helper()
+	api := machinesUnder(t, func(f *httpwire.Findings, _ machine) { rule(f) }, nil, new([]string))
+	api.ServeHTTP(httptest.NewRecorder(), request(http.MethodPost, "/api/machines/a/set", `{"name":"a","host":"big","memory":4}`))
+}
+
+func TestEachMistakeOfARuleHasItsName(t *testing.T) {
+	alone := func(sent server, rule func(*httpwire.Findings)) func(*testing.T) {
+		return func(t *testing.T) {
+			_ = httpwire.FindingsOf(t.Context(), nil, sent, func(f *httpwire.Findings, _ server) { rule(f) })
+		}
+	}
+	inARow := func(rule func(*httpwire.Findings)) func(*testing.T) {
+		return func(t *testing.T) { setMachine(t, rule) }
+	}
+	mistakes := map[string]func(*testing.T){
+		"httpwire.rule.value_unwritable":   alone(server{Config: func() {}}, func(*httpwire.Findings) {}),
+		"httpwire.rule.limit_invalid":      alone(server{}, func(f *httpwire.Findings) { f.RefuseRange("name", errcode.Range{}) }),
+		"httpwire.rule.closed_unwritable":  alone(server{}, func(f *httpwire.Findings) { f.Close("config", func() {}, "over_host") }),
+		"httpwire.rule.closed_unnameable":  alone(server{}, func(f *httpwire.Findings) { f.Close("volumes[a]", volume{}, "over_host") }),
+		"httpwire.rule.closed_impossible":  alone(server{}, func(f *httpwire.Findings) { f.Close("mirrors", "a", "over_host") }),
+		"httpwire.rule.warning_undeclared": inARow(func(f *httpwire.Findings) { f.Warn("over_host") }),
+		"httpwire.rule.code_undeclared":    inARow(func(f *httpwire.Findings) { f.Refuse("name", "job_running") }),
+		"httpwire.rule.field_unknown":      inARow(func(f *httpwire.Findings) { f.Refuse("street", "over_host") }),
+	}
+	for name, mistake := range mistakes {
+		t.Run(name, func(t *testing.T) {
+			log := defaultLog(t)
+			mistake(t)
+			for other := range mistakes {
+				want := 0
+				if other == name {
+					want = 1
+				}
+				if got := log.named(other); len(got) != want || want == 1 && got[0].level != slog.LevelError {
+					t.Errorf("logged %d of %s, want %d at ERROR: %q", len(got), other, want, log.all())
+				}
+			}
+		})
+	}
+}
+
+// The line goes to the logger that is the default as it is written, in a row of
+// an API with no logger of its own as well as outside of one.
+func TestAMistakeGoesToTheLoggerOfTheMoment(t *testing.T) {
+	for name, run := range map[string]func(*testing.T, func(*httpwire.Findings)){
+		"in a row": setMachine,
+		"outside of one": func(t *testing.T, rule func(*httpwire.Findings)) {
+			_ = httpwire.FindingsOf(t.Context(), nil, server{}, func(f *httpwire.Findings, _ server) { rule(f) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, later := defaultLog(t), &logSink{}
+			run(t, func(f *httpwire.Findings) {
+				slog.SetDefault(slog.New(later))
+				f.Refuse("street", "over_host")
+			})
+			const line = "httpwire.rule.field_unknown"
+			if len(before.named(line)) != 0 || len(later.named(line)) != 1 {
+				t.Errorf("the earlier logger holds %q and the later one %q, want the line in the later one alone", before.all(), later.all())
+			}
+		})
 	}
 }
 

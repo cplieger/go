@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -481,6 +482,47 @@ func TestFieldsRefusedOfAValueFromElsewhere(t *testing.T) {
 	}
 	if bad, err := httpwire.FieldsRefused(machine{Name: "a", Host: "b", Memory: 9}); err != nil || bad != nil {
 		t.Errorf("FieldsRefused of a good value = %v, %v", bad, err)
+	}
+}
+
+type kept struct {
+	Limit *memoryGB `json:"limit"`
+	Host  string    `json:"host"`
+	Hours memoryGB  `json:"hours"`
+}
+
+type keptAll struct {
+	ByHost map[string]kept `json:"by_host"`
+	Lists  []kept          `json:"lists"`
+}
+
+// A value of the app's own names an entry by its key, whatever that is, and a pointer that
+// is nil is one that nobody has chosen.
+func TestFieldsRefusedNamesEachEntryByItsKey(t *testing.T) {
+	good, bad := kept{Host: "a", Hours: 9}, kept{Host: "a", Hours: 99}
+	for name, tc := range map[string]struct {
+		v    any
+		want []string
+	}{
+		"a map":                {map[string]kept{"nas": bad, "attic": good}, []string{"[nas].hours range"}},
+		"a key like a path":    {map[string]kept{"/config": bad, "#1": bad}, []string{"[#1].hours range", "[/config].hours range"}},
+		"a map in a struct":    {keptAll{ByHost: map[string]kept{"nas": bad, "attic": good}}, []string{"by_host[nas].hours range"}},
+		"a pointer that is":    {kept{Host: "a", Hours: 9, Limit: new(memoryGB(99))}, []string{"limit range"}},
+		"none in a list":       {keptAll{Lists: []kept{good}}, nil},
+		"none in the value":    {good, nil},
+		"none in a map":        {map[string]kept{"nas": good}, nil},
+		"an entry of a list":   {keptAll{Lists: []kept{good, bad}}, []string{"lists[1].hours range"}},
+		"a limit of its own":   {map[string]memoryGB{"nas": 99}, []string{"[nas] range"}},
+		"nothing in it at all": {keptAll{}, nil},
+	} {
+		refused, err := httpwire.FieldsRefused(tc.v)
+		var got []string
+		for _, f := range refused {
+			got = append(got, f.Path+" "+string(f.Code))
+		}
+		if slices.Sort(got); err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, %v, want %q", name, got, err, tc.want)
+		}
 	}
 }
 

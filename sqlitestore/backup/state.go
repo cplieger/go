@@ -113,8 +113,7 @@ func (b *Backups) wrong(now time.Time) (all []health.Condition) {
 func (b *Backups) lastGood() (t time.Time) {
 	first := true
 	for _, f := range b.c.Store.Files {
-		k := b.keep[f.Name]
-		if k.of(Nightly) <= 0 && k.of(ByHand) <= 0 && k.of(ByKey) <= 0 {
+		if !b.keep[f.Name].any() {
 			continue
 		}
 		if x := b.files[f.Name].LastGood; first || x.Before(t) {
@@ -246,6 +245,7 @@ func (b *Backups) note(ctx context.Context, why Reason, files []string, made Bac
 		}
 		if err != nil {
 			s.LastFailed = now
+			b.fails[name]++
 		} else {
 			s.LastGood, s.LastFailed, s.Took = now, time.Time{}, made.Took
 		}

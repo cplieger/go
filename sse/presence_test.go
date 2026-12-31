@@ -368,7 +368,7 @@ func TestPresence_panicIsRecoveredAndLogged(t *testing.T) {
 		}
 		awaitClients(t, h, 0)
 		log := logged.String()
-		if got := strings.Count(log, "level=ERROR msg=\"sse: presence hook panicked\""); got != 2 {
+		if got := strings.Count(log, "level=ERROR msg=sse.presence.panicked "); got != 2 {
 			t.Errorf("Error lines for the panicking hook = %d, want 2 (connected and disconnected); log = %s", got, log)
 		}
 		if !strings.Contains(log, "kind=connected") || !strings.Contains(log, "kind=disconnected") || !strings.Contains(log, "cause=shutdown") {
@@ -385,7 +385,7 @@ func TestPresence_panicIsRecoveredAndLogged(t *testing.T) {
 func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
 	const secret = "api-key-s3cr3t" // gitleaks:allow
 	synctest.Test(t, func(t *testing.T) {
-		logger, logged := captureLog()
+		logger, logged := captureJSON()
 		h := mustNew(t, WithLogger(logger), WithPresence(func(PresenceEvent) { panic(secret) }))
 		srv := startServer(t, h, Topics("t1"))
 		resp, sc := openStream(t, srv, srv.URL, nil)
@@ -397,15 +397,24 @@ func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
 		}
 		awaitClients(t, h, 0)
 		log := logged.String()
-		if strings.Contains(log, secret) || strings.Contains(log, "panic=") {
+		if strings.Contains(log, secret) || strings.Contains(log, `"panic":`) {
 			t.Errorf("log = %q, carries the panic value", log)
 		}
-		for _, want := range []string{`msg="sse: presence hook panicked"`, "kind=disconnected", "cause=shutdown", "client_id="} {
-			if !strings.Contains(log, want) {
-				t.Errorf("log = %q, want %q", log, want)
+		got := recordsOf(t, logged, "sse.presence.panicked")
+		if len(got) != 2 {
+			t.Fatalf("%d records of the panicking hook, want 2 (connected and disconnected): %s", len(got), log)
+		}
+		if r := got[1]; r["kind"] != "disconnected" || r["cause"] != "shutdown" {
+			t.Errorf("the second record is %v, want the disconnect of the shutdown", r)
+		}
+		for _, r := range got {
+			stack, _ := r["stack"].(string)
+			if r["level"] != "ERROR" || r["client_id"] == nil || r["panic_type"] != "string" ||
+				!strings.Contains(stack, ".TestPresence_panicValueNeverReachesTheLog.") || !strings.Contains(stack, " presence_test.go:") || strings.Contains(stack, "/presence_test.go") {
+				t.Errorf("record %v, want an ERROR with the client, panic_type string and a stack that names the hook by its file's base name", r)
 			}
 		}
-		for _, leak := range []string{"topic=", "t1", "tag="} {
+		for _, leak := range []string{`"topic":`, "t1", `"tag":`} {
 			if strings.Contains(log, leak) {
 				t.Errorf("log = %q, carries %q, which routes or groups deliveries", log, leak)
 			}
@@ -481,7 +490,7 @@ func TestPresence_tagIsCarried(t *testing.T) {
 				t.Errorf("%s event Tag with an invalid header = %q, want empty", ev.Kind, ev.Tag)
 			}
 		}
-		if !strings.Contains(logged.String(), "sse: client tag rejected") || !strings.Contains(logged.String(), "class=char") || strings.Contains(logged.String(), "not valid!") {
+		if !strings.Contains(logged.String(), "sse.client.tag_rejected") || !strings.Contains(logged.String(), "class=char") || strings.Contains(logged.String(), "not valid!") {
 			t.Errorf("log = %q, want the tag Warn naming class=char and never the bytes", logged)
 		}
 	})

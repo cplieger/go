@@ -39,7 +39,7 @@ var ErrStale = errors.New("settings: this was saved elsewhere in the meantime")
 
 // Definition is a [Section] of any type.
 type Definition interface {
-	bind(*sealed.Sealer) error
+	bind(*sealed.Sealer, Bounds) error
 	about() about
 	stored(ctx context.Context, q sqlitestore.Queryer) (row, error)
 	give(ctx context.Context, q sqlitestore.Queryer) (body []byte, had []string, err error)
@@ -60,19 +60,28 @@ type Settings struct {
 	app      string
 	sections []Definition
 	without  []string // of [Settings.Without]
+	bounded  bool
+	since    *firstSeen
 }
 
+// Bounds answers the fields of a value that its types do not take, such as a number of days
+// beyond the least and the most of its type, by the paths of [Section.Check].
+type Bounds func(v any) (errcode.FieldErrors, error)
+
 // New puts the sections together. app is the app's name, "notes", which an exported
-// file has, so that no other app takes it. The sealer seals their secrets. A section
+// file has, so that no other app takes it. The sealer seals their secrets. bounds is what the
+// types of the sections say, httpwire.FieldsRefused for those that a page sends: what is
+// stored is held to it as a save is, since an update can have moved a limit. It is nil for
+// types that say nothing. A section
 // belongs to one store: a second store, such as that of another test, needs
 // sections of its own.
-func New(app string, s *sealed.Sealer, sections ...Definition) (*Settings, error) {
+func New(app string, s *sealed.Sealer, bounds Bounds, sections ...Definition) (*Settings, error) {
 	if app == "" {
 		return nil, fmt.Errorf("%w: the app has no name", ErrConfig)
 	}
 	var names []string
 	for _, d := range sections {
-		if err := d.bind(s); err != nil {
+		if err := d.bind(s, bounds); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 		}
 		n := d.about().name
@@ -81,8 +90,12 @@ func New(app string, s *sealed.Sealer, sections ...Definition) (*Settings, error
 		}
 		names = append(names, n)
 	}
-	return &Settings{app: app, sections: sections}, nil
+	return &Settings{app: app, sections: sections, bounded: bounds != nil, since: &firstSeen{at: map[string]time.Time{}}}, nil
 }
+
+// Bounded reports that [New] was given what the types say. A library that puts calls over
+// the settings can refuse at the start of the app where it was not.
+func (s *Settings) Bounded() bool { return s.bounded }
 
 // Names returns the names of the sections, as they were given to [New]. A library that
 // puts calls over them can refuse at the start of the app when one is forgotten.
@@ -100,7 +113,9 @@ func (s *Settings) Names() []string {
 // [Report.Kept]. Both fail for a name that no section has, since a misspelt one would let
 // the section through. For everything else it is as before.
 func (s *Settings) Without(names ...string) *Settings {
-	return &Settings{app: s.app, sections: s.sections, without: slices.Concat(s.without, names)}
+	w := *s
+	w.without = slices.Concat(s.without, names)
+	return &w
 }
 
 // moving returns the sections that an export or an import is about.
@@ -119,6 +134,7 @@ func (s *Settings) Part() sqlitestore.Part {
 		Name:     partName,
 		Steps:    []sqlitestore.Step{{SQL: tables}},
 		Secret:   []string{"settings_secrets.text"},
+		Sealed:   []string{"settings_secrets.text"},
 		Restored: func(ctx context.Context, today, tx *sqlitestore.Tx) error { return s.takeOver(ctx, today, tx, true) },
 		WentBack: func(ctx context.Context, today, tx *sqlitestore.Tx) error { return s.takeOver(ctx, today, tx, false) },
 	}

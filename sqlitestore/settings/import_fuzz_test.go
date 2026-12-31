@@ -16,7 +16,7 @@ func FuzzImport_takesOnlyWhatIsRight(f *testing.F) {
 	in := withPassword("", "mail.example.com", "hunter2")
 	in.Value.TLS = new(bool)
 	if err := a.db.Save(f.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		now, err := a.mail.Get(ctx, tx)
+		now, err := a.mail.Stored(ctx, tx)
 		if err == nil {
 			in.Tag = now.Tag
 			_, err = a.mail.Set(ctx, tx, alice, in)
@@ -39,7 +39,7 @@ func FuzzImport_takesOnlyWhatIsRight(f *testing.F) {
 			if _, err := a.all.Import(ctx, tx, alice, b, nil); err != nil {
 				return back
 			}
-			st, err := a.mail.Get(ctx, tx)
+			st, err := a.mail.Stored(ctx, tx)
 			if err != nil || len(st.Invalid) > 0 {
 				t.Errorf("after an import that went well: %+v, %v", st, err)
 			}

@@ -26,7 +26,7 @@ func TestASuccessWithNoRecordIsAnUnknownOutcome(t *testing.T) {
 	if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 2 {
 		t.Errorf("a resend answered %q after %d runs, want it run once more, committing nothing again", codeOf(t, again), kf.runsOf("jobs.quick"))
 	}
-	if !kf.log.has("ERROR", "handler returned success without a confirmed replay record") {
+	if !kf.log.has("ERROR", "httpwire.idempotency.success_unrecorded") {
 		t.Errorf("logs %q lack the success without a record", kf.log.all())
 	}
 }
@@ -47,7 +47,7 @@ func TestACommittedSuccessAnswersTheRecord(t *testing.T) {
 	if again.Body.String() != want || kf.runsOf("jobs.quick") != 1 {
 		t.Errorf("a resend answered %q after %d runs, want the record replayed after 1", again.Body, kf.runsOf("jobs.quick"))
 	}
-	if !kf.log.has("ERROR", "differs from the handler's") {
+	if !kf.log.has("ERROR", "httpwire.idempotency.record_differs") {
 		t.Errorf("logs %q lack the record differing from the handler's answer", kf.log.all())
 	}
 }
@@ -287,7 +287,7 @@ func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
 			if codeOf(t, again) != "internal_not_run" || kf.runsOf("jobs.quick") != 2 {
 				t.Errorf("a resend answered %q after %d runs, want it run once more", codeOf(t, again), kf.runsOf("jobs.quick"))
 			}
-			if !kf.log.has("ERROR", "MaxAnswer") {
+			if !kf.log.has("ERROR", "httpwire.idempotency.answer_too_large") {
 				t.Errorf("logs %q lack the answer past MaxAnswer", kf.log.all())
 			}
 		})
@@ -319,7 +319,7 @@ func TestAnEffectfulRefusalIsKeptOnlyAsItsHandlerCommits(t *testing.T) {
 		if ans, ok := kf.store.lastConfirm(); !ok || ans.Code != "job_partial" {
 			t.Errorf("Confirm was handed %+v, want the job_partial refusal", ans)
 		}
-		if !kf.log.has("ERROR", "handler returned an effectful refusal without a confirmed replay record") {
+		if !kf.log.has("ERROR", "httpwire.idempotency.refusal_unrecorded") {
 			t.Errorf("logs %q lack the effectful refusal without a record", kf.log.all())
 		}
 	})

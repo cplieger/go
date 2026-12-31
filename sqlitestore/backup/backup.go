@@ -56,6 +56,9 @@ func (k Keep) of(why Reason) int {
 	return max(0, cmp.Or(n, map[Reason]int{Nightly: 7, ByHand: 7, ByKey: 3}[why]))
 }
 
+// any reports that some of these backups are made.
+func (k Keep) any() bool { return k.of(Nightly) > 0 || k.of(ByHand) > 0 || k.of(ByKey) > 0 }
+
 // Config is what an app says about its backups.
 type Config struct {
 	// Store is what the app opens its store with. Its folder is the live one.
@@ -109,6 +112,9 @@ type Backups struct {
 	night  map[string]bool      // the files whose last failed try was that of a night
 	stay   map[string]bool      // the names of those that are too old and could not be removed
 	since  map[string]time.Time // of each condition that holds
+	fails  map[string]uint64    // tries of each file that have failed
+	event  time.Time            // from when the next deadline counts
+	ended  bool                 // a nightly run has ended then
 	now    *Running
 	plan   func(now time.Time) (last, next time.Time)
 	failed time.Time
@@ -160,7 +166,7 @@ func New(c Config) (*Backups, error) {
 }
 
 func backupsOf(c Config, born time.Time) *Backups {
-	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, checks: map[string]time.Time{}, roomed: born, stay: map[string]bool{}, since: map[string]time.Time{}, looks: make(chan struct{}, 1)}
+	return &Backups{c: c, turn: make(chan struct{}, 1), born: born, files: map[string]FileState{}, night: map[string]bool{}, on: map[string]time.Time{}, checks: map[string]time.Time{}, roomed: born, stay: map[string]bool{}, since: map[string]time.Time{}, looks: make(chan struct{}, 1), fails: map[string]uint64{}, event: born}
 }
 
 // SetKeep says from now on how many stay, in place of [Config.Keep]. The app calls it at
@@ -175,8 +181,11 @@ func (b *Backups) SetKeep(keep map[string]Keep) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	before := b.keep
+	before, had := b.keep, b.nightly()
 	b.keep = maps.Clone(keep)
+	if !had && before != nil {
+		b.counts(time.Now(), false)
+	}
 	for _, f := range b.c.Store.Files {
 		if before != nil && before[f.Name].of(Nightly) == 0 && b.keep[f.Name].of(Nightly) > 0 {
 			b.on[f.Name] = time.Now()
@@ -216,13 +225,26 @@ const again = 15 * time.Minute
 // the room of deleted rows. Ask again at least once an hour, since a person can change the
 // hour and a clock can be set.
 func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
+	b.setPlan(now, hour) // before a slow share is asked
 	if err := b.refresh(ctx); err != nil {
 		b.c.log().Warn("backup.folder.unreadable", "error", err)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	last, next := b.plan(now)
+	if !b.missing(last) && !b.roomed.Before(last) {
+		return next
+	}
+	if soon := b.failed.Add(again); soon.After(now) {
+		return soon
+	}
+	return now
+}
+
+// setPlan has the nights at this hour, in the zone of now.
+func (b *Backups) setPlan(now time.Time, hour int) {
 	zone := now.Location()
-	b.plan = func(now time.Time) (last, next time.Time) {
+	plan := func(now time.Time) (last, next time.Time) {
 		now = now.In(zone)
 		at := func(day int) time.Time {
 			return time.Date(now.Year(), now.Month(), now.Day()+day, hour, 0, 0, 0, zone)
@@ -232,14 +254,15 @@ func (b *Backups) Next(ctx context.Context, now time.Time, hour int) time.Time {
 		}
 		return at(0), at(1)
 	}
-	last, next := b.plan(now)
-	if !b.missing(last) && !b.roomed.Before(last) {
-		return next
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.plan != nil {
+		_, was := b.plan(now)
+		if _, is := plan(now); !is.Equal(was) {
+			b.counts(now, false)
+		}
 	}
-	if soon := b.failed.Add(again); soon.After(now) {
-		return soon
-	}
-	return now
+	b.plan = plan
 }
 
 // Nights makes the nightly backups until the context ends, for an app that has no
@@ -314,7 +337,13 @@ func (b *Backups) Run(ctx context.Context, why Reason, who string) (made []Backu
 		if len(most) == 0 {
 			return nil, nil
 		}
-		return b.all(ctx, most, why, who)
+		made, err := b.all(ctx, most, why, who)
+		if why == Nightly {
+			b.mu.Lock()
+			b.counts(time.Now(), true)
+			b.mu.Unlock()
+		}
+		return made, err
 	})
 }
 

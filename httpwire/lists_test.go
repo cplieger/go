@@ -390,7 +390,7 @@ func TestAPageThatGoesIsNoFaultOfTheGuard(t *testing.T) {
 		if !l.ended() {
 			t.Fatal("the line goes on")
 		}
-		if c.log.has("ERROR", "the guard cannot say") {
+		if c.log.has("ERROR", "httpwire.lists.guard_failed") {
 			t.Errorf("logged %q", c.log.all())
 		}
 	})

@@ -185,7 +185,7 @@ func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 // of the backups, so a share that is away holds nothing up. While a number is saved that this
 // version cannot read, no backup of its kind is removed, and before Apply has gone well once
 // none at all. The same holds until somebody has confirmed the settings: the backups can be
-// older than these ([settingsapi.Set.Begin]), and for a day after a save of fewer, which the
+// older than these ([settingsapi.Set.Begin]), and for a day after a save of fewer or that yes, which the
 // first start after it gives once more ([settingsapi.SparedBefore]).
 func (c *Calls) Apply(ctx context.Context) error {
 	// Whoever reads the numbers last hands them over last, also beside the timer of again.
@@ -203,7 +203,7 @@ func (c *Calls) Apply(ctx context.Context) error {
 	var confirmed bool
 	var spared time.Time
 	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		if st, err = c.c.Section.Get(ctx, tx); err != nil {
+		if st, err = c.c.Section.Stored(ctx, tx); err != nil {
 			return err
 		}
 		if spared, err = settingsapi.SparedBefore(ctx, tx, c.c.Section.Name); err != nil {
