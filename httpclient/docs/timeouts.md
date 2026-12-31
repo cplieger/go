@@ -22,7 +22,7 @@ This page is for a developer deciding where to put a timeout on a call that http
 
 Set one on every call. A server that swallows connections takes 30 seconds for each try, so three tries last a minute and a half.
 
-A context deadline spans every attempt and every backoff sleep: a sleep stops when it expires, and the context is read again after every wait, a zero wait included, so a retry starts only after a check that finds it live.
+A context deadline spans every attempt and every backoff sleep. When it comes before the next attempt could start, the call does not wait for it: the last failure returns at once, with its own cause, as when the attempts are used up. The context is read again after every wait, a zero wait included, so a retry starts only after a check that finds it live.
 
 ### One attempt under `Do`
 

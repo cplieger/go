@@ -691,23 +691,6 @@ func TestMarkTransient(t *testing.T) {
 	})
 }
 
-func TestDo_context_deadline_during_backoff_sleep(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
-	defer cancel()
-	calls := 0
-	_, err := Do(ctx, func(_ context.Context) (string, error) {
-		calls++
-		return "", &StatusError{Code: 503}
-	}, WithMaxAttempts(3), WithBaseDelay(10*time.Second), WithLabel("test"))
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Do = %v, want context.DeadlineExceeded", err)
-	}
-	if calls != 1 {
-		t.Errorf("fn calls = %d, want 1 (deadline during first backoff sleep)", calls)
-	}
-}
-
 // --- StatusError classification ---
 
 func TestStatusError_classification(t *testing.T) {
@@ -969,14 +952,16 @@ func TestDoRateLimitOnly_non_positive_max_wait_clamps_to_cap(t *testing.T) {
 func TestDo_zero_base_delay_defaults_to_base(t *testing.T) {
 	t.Parallel()
 	// A zero base delay must be coerced to defaultBaseDelay (1s), so the pre-retry
-	// sleep blows the 100ms deadline and surfaces the context error.
+	// wait is longer than the 100ms left and no second attempt runs.
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
+	calls := 0
 	_, err := Do(ctx, func(_ context.Context) (string, error) {
+		calls++
 		return "", &StatusError{Code: 503}
 	}, WithMaxAttempts(2), WithBaseDelay(0), WithLabel("test"))
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Do(baseDelay=0) = %v, want context.DeadlineExceeded (delay defaulted)", err)
+	if err == nil || calls != 1 {
+		t.Errorf("Do(baseDelay=0) = %v after %d calls, want the failure after one (delay defaulted)", err, calls)
 	}
 }
 

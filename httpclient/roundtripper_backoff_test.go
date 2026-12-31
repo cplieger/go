@@ -116,7 +116,9 @@ func TestRetryRoundTripper_MaxElapsedTime_stop_releases_discarded_response(t *te
 // deadline. A boundary mutant that keeps the delay at 0 runs the retry instantly.
 func TestRetryRoundTripper_zero_base_delay_defaults_to_base(t *testing.T) {
 	t.Parallel()
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
@@ -130,18 +132,20 @@ func TestRetryRoundTripper_zero_base_delay_defaults_to_base(t *testing.T) {
 	if resp != nil {
 		resp.Body.Close()
 	}
-	if err == nil {
-		t.Errorf("RoundTrip(baseDelay=0) err = nil, want context deadline (delay defaulted)")
+	if err != nil || calls.Load() != 1 {
+		t.Errorf("RoundTrip(baseDelay=0) = %v after %d calls, want the 503 after one (delay defaulted)", err, calls.Load())
 	}
 }
 
 // TestRetryRoundTripper_default_backoff_doubles_between_retries: with doubling,
 // the three jittered sleeps total >= 60+120+240 = 420ms (> 400ms deadline);
 // without doubling they total <= 120*3 = 360ms. A mutant that skips SafeDouble
-// finishes within the deadline and returns 503/nil.
+// makes all four attempts within the deadline.
 func TestRetryRoundTripper_default_backoff_doubles_between_retries(t *testing.T) {
 	t.Parallel()
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
@@ -155,8 +159,8 @@ func TestRetryRoundTripper_default_backoff_doubles_between_retries(t *testing.T)
 	if resp != nil {
 		resp.Body.Close()
 	}
-	if err == nil {
-		t.Errorf("RoundTrip(default backoff) err = nil, want context deadline (backoff must double)")
+	if err != nil || calls.Load() == 4 {
+		t.Errorf("RoundTrip(default backoff) = %v after %d calls, want the 503 before the fourth (backoff must double)", err, calls.Load())
 	}
 }
 
@@ -211,8 +215,8 @@ func TestRetryRoundTripper_large_max_elapsed_allows_fast_retry(t *testing.T) {
 }
 
 // TestRetryRoundTripper_429_without_retry_after_uses_backoff: with no Retry-After,
-// ParseRetryAfter==0 must NOT override the huge jittered backoff, so the retry
-// sleep blows the 100ms deadline.
+// ParseRetryAfter==0 must NOT override the huge jittered backoff, which is longer
+// than the 100ms left, so no second attempt runs.
 func TestRetryRoundTripper_429_without_retry_after_uses_backoff(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
@@ -234,13 +238,13 @@ func TestRetryRoundTripper_429_without_retry_after_uses_backoff(t *testing.T) {
 	if resp != nil {
 		resp.Body.Close()
 	}
-	if err == nil {
-		t.Errorf("RoundTrip(429 no Retry-After) err = nil, want context deadline (backoff used)")
+	if err != nil || calls.Load() != 1 {
+		t.Errorf("RoundTrip(429 no Retry-After) = %v after %d calls, want the 429 after one (backoff used)", err, calls.Load())
 	}
 }
 
-// TestRetryRoundTripper_sleep_error_aborts_with_bare_context_error: a
-// deadline-interrupted sleep must abort RoundTrip and surface the bare context
+// TestRetryRoundTripper_sleep_error_aborts_with_bare_context_error: a sleep that
+// a cancellation interrupts must abort RoundTrip and surface the bare context
 // error, not a transport *url.Error from another attempt against the dead context.
 func TestRetryRoundTripper_sleep_error_aborts_with_bare_context_error(t *testing.T) {
 	t.Parallel()
@@ -250,7 +254,8 @@ func TestRetryRoundTripper_sleep_error_aborts_with_bare_context_error(t *testing
 	defer srv.Close()
 
 	rt := httpclient.NewRetryRoundTripper(srv.Client().Transport, httpclient.TransportConfig{BaseDelay: 10 * time.Second, MaxAttempts: 2})
-	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer time.AfterFunc(80*time.Millisecond, cancel).Stop()
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, http.NoBody)
 
@@ -264,8 +269,8 @@ func TestRetryRoundTripper_sleep_error_aborts_with_bare_context_error(t *testing
 	if _, ok := errors.AsType[*url.Error](err); ok {
 		t.Errorf("RoundTrip err = %T (%v), want bare context error, not *url.Error", err, err)
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("RoundTrip err = %v, want context.DeadlineExceeded", err)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("RoundTrip err = %v, want context.Canceled", err)
 	}
 }
 

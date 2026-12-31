@@ -278,7 +278,9 @@ var ErrMaxElapsed = errors.New("max elapsed time exceeded")
 // budget is spent, and reports which through exhausted. Between attempts it
 // resolves the wait (attempt's explicit wait, else the jittered backoff), calls
 // pause with the 1-based retry number and that wait, sleeps, and stops early
-// with ErrMaxElapsed, or with ctx.Err() when ctx has ended after the wait.
+// with ErrMaxElapsed, or with ctx.Err() when ctx has ended after the wait. A
+// wait that would last beyond ctx's deadline is not begun: the budget counts as
+// spent.
 // pause runs before either stop so a door can release the failed attempt's
 // resources; settle runs once per attempt, after pause and before the sleep,
 // with the wait that follows the attempt: zero when the loop ends there.
@@ -296,6 +298,10 @@ func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait 
 			break
 		}
 		wait := resolveWait(explicit, backoff)
+		if outlasts(ctx, wait) {
+			settle(0)
+			break // no other attempt can start, so the caller learns now why this one failed
+		}
 		pause(n+1, wait)
 		if s.elapsedExceeded(wait, start) {
 			settle(0)
@@ -308,6 +314,13 @@ func (s schedule) run(ctx context.Context, attempt func(n int) (done bool, wait 
 		backoff = SafeDouble(backoff)
 	}
 	return true, nil
+}
+
+// outlasts reports whether the deadline of a ctx that is still live comes before
+// the end of wait.
+func outlasts(ctx context.Context, wait time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return ok && ctx.Err() == nil && time.Until(deadline) <= wait
 }
 
 // elapsedExceeded reports whether sleeping wait now would meet or pass
@@ -541,7 +554,8 @@ func (c *loopConfig) exhaustedLevel() slog.Level {
 // once. By default only IsTransient errors retry and a positive
 // RetryAfterHint replaces the backoff wait. After a failed attempt a canceled
 // context returns ctx.Err(), but the final attempt's error under
-// WithRateLimitOnly. fn's tunnel failure comes back as a *ProxyConnectError,
+// WithRateLimitOnly. When ctx's deadline comes before the next attempt could
+// start, the last error returns at once. fn's tunnel failure comes back as a *ProxyConnectError,
 // at the top or under one *url.Error. WithLogger logs retries; WithObserver
 // reports attempts.
 func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opts ...DoOption) (T, error) {
@@ -551,7 +565,9 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 	var result T
 	var err error
 	var last failure
+	made := 0
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
+		made = n + 1
 		obs.begin(n)
 		result, last = cfg.runAttempt(ctx, fn, obs.on)
 		if err = last.err; err == nil {
@@ -577,7 +593,7 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 	case err == nil:
 		return result, obs.finish(nil, nil)
 	case exhausted:
-		attrs := cfg.withOperation("attempts", cfg.maxAttempts)
+		attrs := cfg.withOperation("attempts", made)
 		cfg.logFailure(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), last.f.cause(), last.f.statusCode(), attrs)
 	}
 	return zero, obs.finish(err, last.view)
@@ -600,7 +616,9 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 	obs := newObservation(cfg.observer)
 	start := time.Now()
 	var r getResult
+	made := 0
 	exhausted, stopErr := cfg.schedule().run(ctx, func(n int) (bool, time.Duration) {
+		made = n + 1
 		obs.begin(n)
 		r = getAttempt(ctx, client, reqURL, &cfg, &obs)
 		obs.end(r.err, r.status, r.retryAfter, r.f.cause())
@@ -621,7 +639,7 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 		return nil, obs.finish(r.err, r.err)
 	}
 	elapsed := time.Since(start).Round(time.Millisecond)
-	attrs := cfg.withOperation("url", urlform.LogOrigin(reqURL), "attempts", cfg.maxAttempts, "elapsed", elapsed)
+	attrs := cfg.withOperation("url", urlform.LogOrigin(reqURL), "attempts", made, "elapsed", elapsed)
 	cfg.logFailure(ctx, cfg.exhaustedLevel(), "http retries exhausted", r.f.cause(), r.logStatus(), attrs)
 	// The last attempt's Retry-After rides out on the error, so a caller running
 	// this door as one attempt (WithMaxAttempts(1)) inside its own loop can

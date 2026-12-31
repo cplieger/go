@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A deadline that comes before the next attempt gives the last failure
+
+`Do`, `GetBytes` and the retrying client no longer sleep towards a deadline they cannot beat. They return the last failure at once, where they waited and returned `context.DeadlineExceeded`. The retrying client hands you the last response, such as the 503, with its body.
+
+1. If a branch or a test of yours expects `context.DeadlineExceeded` after a failed attempt, let it expect that failure. A deadline that ends an attempt while it runs is told as before, and so is a context that somebody cancels.
+2. The line about used up attempts is now written in this case too, and `attempts` is the number that was made.
+
 ## httpclient takes no secret out of a text any more
 
 `Secret`, `RedactSecret`, `RedactSecretString` and `RedactTransportError` are gone. [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) version 2 (`github.com/cplieger/go/textsafe/v2`) cleans a text, caps it and takes your secrets out of it in one step. It finds a secret as it stands and as JSON or a URL writes it, as `RedactSecretString` did.
