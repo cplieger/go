@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/http"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -88,6 +89,29 @@ func TestAFullDiskSavesNothingAndIsNotKept(t *testing.T) {
 	}
 	if n := count(t, a.db(t), "select count(*) from notes"); n != 1 {
 		t.Errorf("%d notes, want 1", n)
+	}
+}
+
+// Somebody moves the data folder away while the app runs, and later back.
+func TestASaveIntoAFileThatHasGoneSavesNothing(t *testing.T) {
+	a := newApp(t)
+	if st, got := a.post(t, "k", "milk"); st != http.StatusOK {
+		t.Fatalf("%d %s", st, got)
+	}
+	if err := os.Rename(a.dir, a.dir+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if st, got := a.post(t, "n", "bread"); st != http.StatusServiceUnavailable || code(t, got) != "store_unavailable" {
+		t.Errorf("without its folder: %d %s, want store_unavailable", st, got)
+	}
+	if err := os.Rename(a.dir+"-away", a.dir); err != nil {
+		t.Fatal(err)
+	}
+	if st, got := a.post(t, "n", "bread"); st != http.StatusOK {
+		t.Errorf("sent again with the folder back: %d %s, want 200", st, got)
+	}
+	if n := count(t, a.db(t), "select count(*) from notes"); n != 2 {
+		t.Errorf("%d notes, want 2", n)
 	}
 }
 
