@@ -1581,7 +1581,7 @@ func TestASecretIsNowhere(t *testing.T) {
 	}
 }
 
-// The app has started without its key file. A password cannot be kept, and everything else can.
+// The app has started without a key. A password cannot be kept, and everything else can.
 func TestASecretWithoutAKeyIsRefusedByItsOwnCode(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		all := make([]settings.Definition, 0, len(s.Rows))
@@ -1603,7 +1603,7 @@ func TestASecretWithoutAKeyIsRefusedByItsOwnCode(t *testing.T) {
 	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
 	value := `"value":{"host":"one","user":"","port":26,"headers":{}}`
 	if got := a.call(t, http.MethodPut, "mail", tag, `{`+value+`,"secrets":{"password":"made-up"}}`); got.status != http.StatusServiceUnavailable || got.code != settingsapi.CodeNoKey {
-		t.Errorf("with a password: %d %s, want key_file_missing", got.status, got.body)
+		t.Errorf("with a password: %d %s, want %s", got.status, got.body, settingsapi.CodeNoKey)
 	}
 	if v := view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{`+value+`}`)).Value; v.Host != "one" {
 		t.Errorf("without one: %+v", v)

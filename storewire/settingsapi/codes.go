@@ -29,9 +29,9 @@ const (
 	// CodeRightMissing: the call would read, change or delete something for which the
 	// caller lacks a right. The reason names it.
 	CodeRightMissing errcode.Code = "right_missing"
-	// CodeNoKey: a save has a secret, and the app has started without its key file. It is the
-	// word of the condition for the same.
-	CodeNoKey errcode.Code = "key_file_missing"
+	// CodeNoKey: a save has a secret, and the app runs without a key it can use, so it cannot
+	// seal it: its key file is missing, or is there and does not open.
+	CodeNoKey errcode.Code = "secret_without_key"
 )
 
 // codeSpecs are the codes [Adapter] brings into the table.
@@ -59,7 +59,7 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		},
 		CodeNoKey: {
 			Status: http.StatusServiceUnavailable, NoEffect: true,
-			Remediation: "Put the key file back and start the app again, then save. What has no password or key in it can be saved now.",
+			Remediation: "The app runs without a key it can use, so it keeps no password. Put its key file right and start it again, or begin with a new key when the file is lost for good. A change that brings no new password can be saved now.",
 		},
 		settings.FieldOpenSecret: {
 			Status: http.StatusUnprocessableEntity, NoEffect: true,
@@ -89,7 +89,8 @@ func rightMissing(why, right string) *httpwire.Error {
 // Owner answers the errors of [settings], for the Owners of a call of the app's
 // own that saves, tries or reads a section. An [errcode.FieldErrors] of the
 // store has no code here, since only the call knows where the section stands in
-// its body.
+// its body. Each code says that nothing was saved. So after a save that has landed, answer with
+// a code of your own: the error of [settings.OpenSealed] is one of these while there is no key.
 func Owner() *httpwire.Owner {
 	return &httpwire.Owner{
 		Name: "settings",
@@ -104,7 +105,7 @@ func Owner() *httpwire.Owner {
 			{Err: sealed.ErrNoKey, Code: CodeNoKey},
 		},
 		Outside: map[string]string{
-			"ErrDoesNotOpen": "the app meets it when it opens a secret of its own rows, and says which one has to be typed again",
+			"ErrDoesNotOpen": "the app meets it when it opens a secret of its own rows, and says which one has to be typed again; without a key it is ErrNoKey as well",
 			"ErrConfig":      "the program describes its sections wrongly, which is its developer's mistake",
 		},
 	}
