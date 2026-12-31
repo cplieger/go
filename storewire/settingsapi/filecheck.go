@@ -1,21 +1,26 @@
 package settingsapi
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
 )
 
 // CheckedFile is what would come of a file of settings. Its fields have the paths with which a
-// refused import names them, such as mail.port, and its warnings say what the new values
-// delete, once somebody has confirmed them.
+// refused import names them, such as mail.port. Its warnings say what the new values delete, once
+// somebody has confirmed them, and what the rules warn of, with the name of the section.
 type CheckedFile struct {
 	Imported
 	httpwire.Checked
@@ -23,7 +28,22 @@ type CheckedFile struct {
 	After map[string]json.RawMessage `json:"after"`
 	// Tables are the tables that would change.
 	Tables []ChangedTable `json:"tables"`
+	// Tag is of all that this was compared with. Send it with the import, which is refused with
+	// stale_version when any of it has been saved since.
+	Tag string `json:"tag"`
 }
+
+// ImportQuery is what the import of a file takes beside the file.
+type ImportQuery struct {
+	// Tag is that of the check whose answer somebody has said yes to.
+	Tag FileTag `json:"tag,omitempty"`
+}
+
+// FileTag is the Tag of a [CheckedFile].
+type FileTag string
+
+// Bytes is the length a tag can have.
+func (FileTag) Bytes() (lo, hi int) { return 1, 64 }
 
 // ChangedTable says how much of a table of the app would change, such as its connections. A
 // row that would have another value counts in both.
@@ -44,7 +64,7 @@ func (s *Set) checkRow(row, path string, of *httpwire.Endpoint) httpwire.Endpoin
 	return httpwire.Endpoint{
 		Name: row + "import.check", Method: http.MethodPost, Path: path + "import/check", Access: access, Adapter: adapterName, Owners: of.Owners, RequestTypes: of.RequestTypes, MaxBody: of.MaxBody,
 		Summary:     "Say what a file of settings would change",
-		Description: "Takes the file that " + of.Name + " takes, and saves nothing. It answers what would change, with the values that each section would have, what would be refused, what the new values delete, and which secrets somebody has to type. It asks for the right to read each section beside the right to save it.",
+		Description: "Takes the file that " + of.Name + " takes, and saves nothing. It answers what would change, with the values that each section would have, what would be refused, what the new values delete, and which secrets somebody has to type. Where a value deletes something, the import asks for the right, the person or the recent sign-in that the deletion takes, and this call does not say whether the caller has them. It asks for the right to read each section beside the right to save it.",
 		Response:    reflect.TypeFor[CheckedFile](), Codes: of.Codes, Reasons: of.Reasons,
 	}
 }
@@ -56,7 +76,7 @@ func (s *Set) checkFile(ctx context.Context, c httpwire.NoParts) (out CheckedFil
 	if err != nil {
 		return out, err
 	}
-	if s.Read.Scope != s.Save.Scope && (s.May == nil || !s.May(ctx, s.Read.Scope)) {
+	if s.Read.Scope != s.Save.Scope && !s.may(ctx, s.Read.Scope) {
 		return out, rightMissing("a check answers what is stored, for which you need the right ", s.Read.Scope)
 	}
 	b, err := io.ReadAll(c.Upload)
@@ -96,10 +116,11 @@ func (w within) Read(ctx context.Context, do func(context.Context, *sqlitestore.
 func (s *Set) tryFile(ctx context.Context, in within, b []byte) (CheckedFile, error) {
 	out := CheckedFile{After: map[string]json.RawMessage{}, Tables: []ChangedTable{}}
 	out.Imported, out.Fields, out.Warnings = nothingYet(), map[string]httpwire.CheckedField{}, []httpwire.CheckedWarning{}
-	was, err := s.tables(ctx, in)
+	was, tag, err := s.contents(ctx, in)
 	if err != nil {
 		return out, err
 	}
+	out.Tag = tag
 	before, err := s.before(ctx, in.tx)
 	if err != nil {
 		return out, err
@@ -119,7 +140,7 @@ func (s *Set) tryFile(ctx context.Context, in within, b []byte) (CheckedFile, er
 			return out, err
 		}
 	}
-	now, err := s.tables(ctx, in)
+	now, _, err := s.contents(ctx, in)
 	for _, t := range s.Tables {
 		if c := changedTable(t.Name, was[t.Name], now[t.Name]); c.Removed+c.Added > 0 {
 			out.Tables = append(out.Tables, c)
@@ -140,12 +161,13 @@ func (c *CheckedFile) judge(ctx context.Context, tx *sqlitestore.Tx, p *sectionP
 			return err
 		}
 	}
-	if err := p.imported(ctx, tx, before, nil); err != nil {
+	said, err := p.tried(ctx, tx, before)
+	if err != nil {
 		return c.refuse(err)
 	}
-	gone, err := p.losing(ctx, tx, before)
-	c.Warnings = append(c.Warnings, gone...)
-	return err
+	maps.Copy(c.Fields, said.Fields)
+	c.Warnings = append(c.Warnings, said.Warnings...)
+	return nil
 }
 
 // refuse takes over the fields of a refusal, and answers an error that names none.
@@ -160,8 +182,9 @@ func (c *CheckedFile) refuse(err error) error {
 	return nil
 }
 
-// tables are the rows of the app's tables, as a file has them.
-func (s *Set) tables(ctx context.Context, in within) (map[string][]json.RawMessage, error) {
+// contents are the rows of the app's tables, as a file has them, and the tag of all that a file
+// has.
+func (s *Set) contents(ctx context.Context, in within) (tables map[string][]json.RawMessage, tag string, err error) {
 	var file struct {
 		Tables map[string][]json.RawMessage `json:"tables"`
 	}
@@ -169,7 +192,23 @@ func (s *Set) tables(ctx context.Context, in within) (map[string][]json.RawMessa
 	if err == nil {
 		err = json.Unmarshal(b, &file)
 	}
-	return file.Tables, err
+	sum := sha256.Sum256(b)
+	return file.Tables, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:16]), err
+}
+
+// unchanged refuses a file that somebody has said yes to by the answer of an older check.
+func (s *Set) unchanged(ctx context.Context, tx *sqlitestore.Tx, tag FileTag) error {
+	if tag == "" {
+		return nil
+	}
+	db, err := s.File()
+	if err != nil {
+		return err
+	}
+	if _, now, err := s.contents(ctx, within{db, tx}); err != nil || now != string(tag) {
+		return cmp.Or(err, settings.ErrStale)
+	}
+	return nil
 }
 
 // changedTable compares the rows without their order.

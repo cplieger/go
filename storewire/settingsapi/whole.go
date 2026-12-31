@@ -160,8 +160,8 @@ func (s *Set) whole() part {
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something. What the app deletes, trusts, shares or starts by a value that the file has changed waits until somebody confirms the settings.",
-				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something. What the app deletes, trusts, shares or starts by a value that the file has changed waits until somebody confirms the settings. With the tag of " + row + "import.check it is refused when anything has been saved since that check.",
+				Query:       reflect.TypeFor[ImportQuery](), Response: reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
 			},
 		},
 		bindings: []httpwire.Binding{
@@ -386,7 +386,7 @@ func (s *Set) tableNames() []string {
 	return names
 }
 
-func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err error) {
+func (s *Set) take(ctx context.Context, c httpwire.Call[httpwire.None, ImportQuery, httpwire.None, httpwire.None]) (out Imported, err error) {
 	if e := s.hasAll(ctx, s.saveFile); e != nil {
 		return out, e
 	}
@@ -394,15 +394,15 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err e
 	if err != nil {
 		return out, err
 	}
-	if out, err = s.bringIn(ctx, b, httpwire.RequirePerson); err == nil {
+	if out, err = s.bringIn(ctx, b, c.Query.Tag, httpwire.RequirePerson); err == nil {
 		err = s.land(ctx)
 	}
 	return out, err
 }
 
-// bringIn saves the file b. The app does not go by it before land. ask is for what a file
-// deletes.
-func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, error) {
+// bringIn saves the file b, where nothing has changed since the check with tag. The app does not
+// go by it before land. ask is for what a file deletes.
+func (s *Set) bringIn(ctx context.Context, b []byte, tag FileTag, ask askPerson) (Imported, error) {
 	out := nothingYet()
 	b, err := s.ofToday(ctx, b)
 	if err != nil {
@@ -417,7 +417,9 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 		}
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		rep, err = s.takeFile(ctx, tx, mine, b, lacks)
+		if err = s.unchanged(ctx, tx, tag); err == nil {
+			rep, err = s.takeFile(ctx, tx, mine, b, lacks)
+		}
 		return err
 	})
 	if err != nil {

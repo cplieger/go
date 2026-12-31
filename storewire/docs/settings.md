@@ -31,8 +31,8 @@ set, err := settings.New("notes", sealer, httpwire.FieldsRefused, mail, scan)
 adapter, err := settingsapi.Adapter(settingsapi.Set{
 	Name: "settings", Settings: set,
 	File: func() (*sqlitestore.DB, error) { return files.DB("app") },
-	Read: readAccess, Save: saveAccess,
-	Who:  func(ctx context.Context) string { return account.Name(ctx) },
+	Read: readAccess, Save: saveAccess, May: may, // where they ask for two rights
+	Who: func(ctx context.Context) string { return account.Name(ctx) },
 	Rows: []settingsapi.Row{
 		&settingsapi.Section[Mail, MailSecrets]{Section: mail, Title: "Mail", Codes: []errcode.Code{"mail_no_password"}},
 		&settingsapi.Section[Scan, settingsapi.NoSecrets]{Section: scan, Title: "Scan"},
@@ -281,12 +281,13 @@ An import puts the sections of the file in the place of what is there and asks f
 | Field | What it says |
 | --- | --- |
 | `changed`, `after` | The fields that would be new, by section, and the values that each such section would have. A map or a list is taken whole, so an entry that the file lacks is named here as well. The values of now are those of `settings.mail.get` |
-| `tables` | How many rows of each table would go and come. One that would have another value counts in both |
-| `warnings` | `save_deletes` at each field by which the app deletes something once somebody has confirmed the settings, with the number where the section has `Losses` |
-| `fields` | What the import would refuse, by its path in the file, as `mail.port` |
+| `tables` | How many rows of each table would go and come by the file. One that would have another value counts in both. What a `Saved` writes there is not counted |
+| `warnings` | `save_deletes` at each field by which the app deletes something once somebody has confirmed the settings, with the number where the section has `Losses`. And what the rules warn of, at the name of their section |
+| `fields` | What the import would refuse, by its path in the file, as `mail.port`: first what the types and each section's own `Check` refuse, and once that is right what a `Rule` does |
+| `tag` | What all this was compared with. Send it with the import, as `POST /settings/import?tag=...`. When anything has been saved since, the import answers `stale_version`: check once more, and show what it says now |
 | `secrets_missing`, `kept`, `absent`, `unknown` | As in the answer of the import |
 
-A file that is refused as a whole, such as one of another app, is refused here in the same way. The check asks for the right to read each section beside the right to save it. It brings the file in and takes everything back, so `Take` of a table writes through its `tx` alone. `Saved`, `Saving` and `Landed` do not run.
+A file that is refused as a whole, such as one of another app, is refused here in the same way. The check asks for the right to read each section beside the right to save it. At a field with `save_deletes` the import also asks for the right, the person or the recent sign-in that the deletion takes, and the check does not say whether you have them. It brings the file in and takes everything back, so `Take` of a table writes through its `tx` alone. `Saved`, `Saving` and `Landed` do not run.
 
 ## The time zone of your app
 

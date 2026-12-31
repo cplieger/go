@@ -147,14 +147,71 @@ func TestACheckSaysWhatAFileIsRefusedFor(t *testing.T) {
 	}
 }
 
-// A check shows what is stored, so it asks for the right to read it.
-func TestACheckAsksForTheRightToRead(t *testing.T) {
+// Whoever reads the check hears what the rules warn of, as in the check of one section.
+func TestACheckOfAFileWarns(t *testing.T) {
 	a := newApp(t)
+	view[mail](t, a.call(t, http.MethodPut, "mail", view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"host":"mail.example.com","port":587,"user":"","headers":null}}`))
 	file := a.call(t, http.MethodGet, "export", "", "").body
-	for lacks, want := range map[string]errcode.Code{"nothing": "", "read": settingsapi.CodeRightMissing, "connections": settingsapi.CodeRightMissing} {
+	if out := a.checked(t, strings.Replace(file, `"port": 587`, `"port": 25`, 1)); !slices.Equal(out.Warnings, []httpwire.CheckedWarning{{Code: "mail_in_the_open", Field: "mail"}}) {
+		t.Errorf("it warns of %+v", out.Warnings)
+	}
+}
+
+// Somebody reads what a file would change, and a machine joins before they press the button.
+func TestAFileIsRefusedWhenSomethingWasSavedSinceItsCheck(t *testing.T) {
+	a := newApp(t)
+	save := func(hours string) {
+		t.Helper()
+		view[scan](t, a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+hours+`,"report":false}}`))
+	}
+	save("40")
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	save("30")
+	tag := a.checked(t, file).Tag
+	save("20")
+	if got := a.call(t, http.MethodPost, "import?tag="+tag, "", file); got.code != httpwire.CodeStaleVersion {
+		t.Errorf("after another save: %d %s, want stale_version", got.status, got.body)
+	}
+	if now := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Value.Hours; now != 20 {
+		t.Errorf("%d hours, want the 20 of the last save", now)
+	}
+	if got := a.call(t, http.MethodPost, "import?tag="+a.checked(t, file).Tag, "", file); got.status != http.StatusOK {
+		t.Errorf("after a new check: %d %s", got.status, got.body)
+	}
+	// Rows count too.
+	tag = a.checked(t, file).Tag
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "insert into hosts values('attic')")
+		return err
+	})
+	if got := a.call(t, http.MethodPost, "import?tag="+tag, "", file); got.code != httpwire.CodeStaleVersion {
+		t.Errorf("after a new row: %d %s, want stale_version", got.status, got.body)
+	}
+}
+
+// A check shows what is stored, so it asks for the right to read each section. It asks for no
+// recent sign-in, as every check.
+func TestACheckAsksForTheRightToRead(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		s.Save.RecentAuth = httpwire.RecentFullSignIn
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[mail, mailSecrets]); is {
+				r.ReadRight = "mail_read"
+			}
+		}
+	})
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	for lacks, want := range map[string]errcode.Code{"nothing": "", "read": settingsapi.CodeRightMissing, "mail_read": settingsapi.CodeRightMissing, "connections": settingsapi.CodeRightMissing} {
 		a.lacks = lacks
 		if got := a.call(t, http.MethodPost, "import/check", "", file); got.code != want {
 			t.Errorf("without %s: %d %s", lacks, got.status, got.body)
+		}
+	}
+	table := a.api.Table()
+	for i := range table.Endpoints {
+		switch ep := &table.Endpoints[i]; {
+		case ep.Name == "settings.import" && ep.Access.RecentAuth != httpwire.RecentFullSignIn, ep.Name == "settings.import.check" && ep.Access.RecentAuth != 0:
+			t.Errorf("%s asks for a recent sign-in: %v", ep.Name, ep.Access.RecentAuth)
 		}
 	}
 }

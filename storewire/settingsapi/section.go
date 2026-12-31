@@ -135,8 +135,9 @@ type sectionPart struct {
 	view     func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
 	before   func(ctx context.Context, q sqlitestore.Queryer) (any, error)
 	imported func(ctx context.Context, tx *sqlitestore.Tx, before any, lacks error) error
-	// losing is what a section that an import has taken deletes.
-	losing func(ctx context.Context, q sqlitestore.Queryer, before any) ([]httpwire.CheckedWarning, error)
+	// tried is imported for a check: all that stands against the section, what it warns of and
+	// what it deletes, with the paths of the file.
+	tried func(ctx context.Context, q sqlitestore.Queryer, before any) (httpwire.Checked, error)
 	// lacks is why the caller may delete nothing by a file, nil when they may. ask says
 	// whether they are a person who may take an action.
 	lacks     func(ctx context.Context, ask askPerson) error
@@ -181,7 +182,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	}
 	save, err2 := set.asks(saver, s.SaveRight)
 	actions, err3 := s.removing(set, saver)
-	effects, err4 := s.effects(set.May == nil && read.Scope != save.Scope)
+	effects, err4 := s.effects()
 	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
@@ -247,7 +248,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			},
 			before:   func(ctx context.Context, q sqlitestore.Queryer) (any, error) { return s.Section.Stored(ctx, q) },
 			imported: s.imported,
-			losing:   s.losingBy,
+			tried:    s.tried,
 			lacks:    func(ctx context.Context, ask askPerson) error { return s.lacks(ctx, set, ask) },
 			landed:   s.landed,
 		},
@@ -590,11 +591,7 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 			return httpwire.AtFields(ctx, lacks, fields...)
 		}
 	}
-	body := Save[T, S]{Value: st.Value}
-	f, err := s.judge(ctx, body, &old, st.Secrets, func(f *Findings) error {
-		f.file = true
-		return s.rule(ctx, tx, f, &old, st.Value)
-	})
+	f, _, err := s.judgeFile(ctx, tx, &old, &st)
 	if err != nil {
 		return inFile(s.Section.Name, err)
 	}
@@ -604,21 +601,52 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 	return inFile(s.Section.Name, err)
 }
 
-// losingBy is losing for a section that an import has taken, with the paths of the file.
-func (s *Section[T, S]) losingBy(ctx context.Context, q sqlitestore.Queryer, before any) ([]httpwire.CheckedWarning, error) {
-	if s.Removes == nil {
-		return nil, nil
-	}
+// judgeFile asks the Rule about a section that a file has brought in, and hands on what it warns of.
+func (s *Section[T, S]) judgeFile(ctx context.Context, q sqlitestore.Queryer, old, st *settings.Stored[T]) (of *httpwire.Findings, warned []httpwire.CheckedWarning, err error) {
+	of, err = s.judge(ctx, Save[T, S]{Value: st.Value}, old, st.Secrets, func(f *Findings) error {
+		f.file = true
+		defer func() { warned = f.warned }()
+		return s.rule(ctx, q, f, old, st.Value)
+	})
+	return of, warned, err
+}
+
+func (s *Section[T, S]) tried(ctx context.Context, q sqlitestore.Queryer, before any) (out httpwire.Checked, err error) {
 	old, _ := before.(settings.Stored[T])
 	st, err := s.Section.Stored(ctx, q)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	all, err := s.losing(ctx, q, &old, st.Value)
-	for i := range all {
-		all[i].Field = fileAt(s.Section.Name, all[i].Field)
+	f, warned, err := s.judgeFile(ctx, q, &old, &st)
+	if err != nil {
+		return out, inFile(s.Section.Name, err)
 	}
-	return all, err
+	said, err := f.Answer()
+	if err != nil {
+		return out, err
+	}
+	if s.Removes != nil && !refuses(&said) {
+		gone, err := s.losing(ctx, q, &old, st.Value)
+		if err != nil {
+			return out, err
+		}
+		said.Warnings = append(said.Warnings, gone...)
+	}
+	out.Fields = map[string]httpwire.CheckedField{}
+	for at, x := range said.Fields {
+		if x.Code != "" { // a value that nobody can choose is no matter here
+			out.Fields[fileAt(s.Section.Name, at)] = httpwire.CheckedField{Code: x.Code, Range: x.Range}
+		}
+	}
+	for _, w := range said.Warnings {
+		w.Field = fileAt(s.Section.Name, w.Field)
+		out.Warnings = append(out.Warnings, w)
+	}
+	for _, w := range warned {
+		w.Field = s.Section.Name
+		out.Warnings = append(out.Warnings, w)
+	}
+	return out, nil
 }
 
 // landed saves what follows from a section that an import has taken.

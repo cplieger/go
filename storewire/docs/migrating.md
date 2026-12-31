@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A check says what a file of settings would change
+
+`settings.import.check` takes the file that `settings.import` takes and says what it would change ([What a file would change](settings.md#a-file-of-settings)). It says what is stored, so it asks whether whoever may save the settings may read them.
+
+1. Where `Read` and `Save` of your set ask for two rights, give the set `May`. `Adapter` refuses one without it.
+2. See that `Take` of each table writes through its `tx` alone. A check runs it too and takes everything back.
+
 ## A section is sent back as it is answered
 
 `settingsapi.Adapter` refuses a section with a field that is a pointer, at the start of your app, unless the section has `OwnCalls`. Such a field is answered as `null` while it is nil, and a save that sends this `null` back was refused.

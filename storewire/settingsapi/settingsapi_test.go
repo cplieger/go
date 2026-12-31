@@ -1589,6 +1589,14 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, plain]{Section: section("more")})
 		},
 		"so the set needs May": func(s *settingsapi.Set) { s.May = nil },
+		"ask for two rights": func(s *settingsapi.Set) {
+			s.May, s.Tables = nil, nil
+			for _, r := range s.Rows {
+				if r, is := r.(*settingsapi.Section[mail, mailSecrets]); is {
+					r.SaveRight = ""
+				}
+			}
+		},
 		"everything lacks the section \"more\"": func(s *settingsapi.Set) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("more")})
 		},
@@ -1704,6 +1712,8 @@ func TestTheCallsKeepTheirContract(t *testing.T) {
 		{Row: "settings.export", Request: a.request(t, http.MethodGet, "export", "", "")},
 		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", file)},
 		{Row: "settings.import", Request: a.request(t, http.MethodPost, "import", "", "{}")},
+		{Row: "settings.import.check", Request: a.request(t, http.MethodPost, "import/check", "", strings.Replace(file, `"port": 26`, `"port": 25`, 1))},
+		{Row: "settings.import.check", Request: a.request(t, http.MethodPost, "import/check", "", "{}")},
 		{Row: "settings.all", Request: a.request(t, http.MethodGet, "all", "", "")},
 	})
 }

@@ -49,12 +49,8 @@ type SectionEffect struct {
 	Fields []string `json:"fields"`
 }
 
-// effects are those of the section as the list of the sections has them. blind says that the
-// set cannot tell whether somebody who may save it may read it.
-func (s *Section[T, S]) effects(blind bool) ([]SectionEffect, error) {
-	if blind && len(s.Effects) > 0 {
-		return nil, errors.New("its Effects need the May of the set: only whoever may read the section confirms it, and hears from a check what a save deletes")
-	}
+// effects are those of the section as the list of the sections has them.
+func (s *Section[T, S]) effects() ([]SectionEffect, error) {
 	all := make([]SectionEffect, len(s.Effects))
 	for i, e := range s.Effects {
 		if err := e.fits(reflect.TypeFor[T]()); err != nil {

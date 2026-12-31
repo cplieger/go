@@ -25,8 +25,8 @@ type Set struct {
 	Settings *settings.Settings
 	// File gives the open file, or why it is not open. It is asked for each call.
 	File func() (*sqlitestore.DB, error)
-	// May says whether whoever makes the call has a right. It is needed only where
-	// a section or a table asks for another right than the set's.
+	// May says whether whoever makes the call has a right. A set needs it where Read and Save
+	// ask for two rights, or a section or a table for another one.
 	May func(ctx context.Context, right string) bool
 	// Who is the name that stands in the history for whoever makes the call.
 	Who func(ctx context.Context) string
@@ -230,6 +230,9 @@ func (s *Set) rights() error {
 		return append(all, right)
 	}
 	var errs []error
+	if s.May == nil && s.Read.Scope != s.Save.Scope {
+		errs = append(errs, errors.New("Read and Save ask for two rights, so the set needs May: a check says what is stored, and asks whether whoever may save may read it"))
+	}
 	for _, p := range s.sections {
 		s.readAll = add(s.readAll, p.readRight, s.Read.Scope)
 		if !p.local {
