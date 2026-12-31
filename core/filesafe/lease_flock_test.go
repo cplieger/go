@@ -749,6 +749,25 @@ func TestTryLease_whatAFilesystemAnswersForAHeldLock(t *testing.T) {
 	}
 }
 
+// A child that is just being started holds a copy of the descriptor until its exec.
+func TestLease_CloseGivesTheLockBackAtOnce(t *testing.T) {
+	path := newLockFile(t)
+	l := mustTryLease(t, path)
+	copied, err := syscall.Dup(int(l.f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(copied) }()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := TryLease(path)
+	if err != nil {
+		t.Fatalf("TryLease after Close = %v, want the lease", err)
+	}
+	closeIfLease(next)
+}
+
 func TestAcquireLease_CreatesTheLockFileAt0600AndLeavesIt(t *testing.T) {
 	for _, form := range exclusiveLeaseForms {
 		t.Run(form.name, func(t *testing.T) {
