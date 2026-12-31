@@ -303,7 +303,7 @@ func TestRedirectBlockedLogOmitsTheURL(t *testing.T) {
 		t.Fatal("SafeRedirectPolicy(private hop) = nil, want a refusal")
 	}
 	got := buf.String()
-	if !strings.Contains(got, `"msg":"ssrf redirect blocked"`) || !strings.Contains(got, `"reason":"non_public_ip"`) {
+	if !strings.Contains(got, `"msg":"ssrf.redirect.blocked"`) || !strings.Contains(got, `"reason":"non_public_ip"`) {
 		t.Fatalf("log = %q, want a redirect-blocked line naming the reason", got)
 	}
 	for _, leak := range []string{`"url":`, `"host":`, "10.0.0.1", "tok3n-abc123", "/p"} {
@@ -340,7 +340,7 @@ func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
 				t.Fatal("dial(link-local) = nil error, want a refusal")
 			}
 			got := buf.String()
-			if !strings.Contains(got, `"msg":"ssrf dial blocked"`) || !strings.Contains(got, `"reason":"`+tc.reason+`"`) {
+			if !strings.Contains(got, `"msg":"ssrf.dial.blocked"`) || !strings.Contains(got, `"reason":"`+tc.reason+`"`) {
 				t.Fatalf("log = %q, want a dial-blocked line naming reason %s", got, tc.reason)
 			}
 			for _, leak := range []string{`"resolved_ip"`, "fe80", "%", "zz"} {
@@ -476,15 +476,15 @@ func TestWithLogger_routesTransportRefusals(t *testing.T) {
 		wantMsg  string
 		opts     []TransportOption
 	}{
-		"resolved ip denied": {resolver: private, url: "https://h.example.com/", wantMsg: "ssrf dial blocked"},
-		"port not allowed":   {resolver: private, url: "https://h.example.com:8443/", wantMsg: "ssrf dial blocked"},
+		"resolved ip denied": {resolver: private, url: "https://h.example.com/", wantMsg: "ssrf.dial.blocked"},
+		"port not allowed":   {resolver: private, url: "https://h.example.com:8443/", wantMsg: "ssrf.dial.blocked"},
 		"dns failed": {
 			resolver: &mockResolver{err: &net.DNSError{Err: "no such host", Name: "h.example.com"}},
-			url:      "https://h.example.com/", wantMsg: "ssrf dial failed",
+			url:      "https://h.example.com/", wantMsg: "ssrf.dial.failed",
 		},
 		"dial capped": {
 			resolver: &mockResolver{ips: loopbackIPs(maxDialIPs + 1)},
-			url:      "https://h.example.com:1/", wantMsg: "ssrf dial capped",
+			url:      "https://h.example.com:1/", wantMsg: "ssrf.dial.capped",
 			opts: []TransportOption{
 				WithAllowedPorts(1), WithAddressPolicy(func(netip.Addr) bool { return true }),
 				WithDialer(&net.Dialer{Timeout: 50 * time.Millisecond}),
@@ -533,8 +533,8 @@ func TestWithLogger_routesTransportRefusals(t *testing.T) {
 			_ = resp.Body.Close()
 			t.Fatal("Do succeeded, want the Control hook's refusal")
 		}
-		if !strings.Contains(own.String(), `"msg":"ssrf control blocked"`) {
-			t.Errorf("control logger got %q, want an ssrf control blocked line", own.String())
+		if !strings.Contains(own.String(), `"msg":"ssrf.control.blocked"`) {
+			t.Errorf("control logger got %q, want an ssrf.control.blocked line", own.String())
 		}
 		if def.Len() != 0 {
 			t.Errorf("slog.Default got %q, want nothing once a logger is set", def.String())
@@ -552,7 +552,7 @@ func TestWithLogger_routesTransportRefusals(t *testing.T) {
 			_ = resp.Body.Close()
 			t.Fatal("Do succeeded, want a refusal")
 		}
-		if !strings.Contains(def.String(), `"msg":"ssrf dial blocked"`) {
+		if !strings.Contains(def.String(), `"msg":"ssrf.dial.blocked"`) {
 			t.Errorf("slog.Default got %q, want the refusal under WithLogger(nil)", def.String())
 		}
 	})
@@ -570,7 +570,7 @@ func TestWithLogger_routesTransportRefusals(t *testing.T) {
 			_ = resp.Body.Close()
 			t.Fatal("Do succeeded, want a refusal")
 		}
-		if !strings.Contains(own.String(), `"msg":"ssrf dial blocked"`) {
+		if !strings.Contains(own.String(), `"msg":"ssrf.dial.blocked"`) {
 			t.Errorf("first logger got %q, want the refusal after WithLogger(own), WithLogger(nil)", own.String())
 		}
 		if def.Len() != 0 {
@@ -696,33 +696,33 @@ func TestTransportLogsWithTheDialContext(t *testing.T) {
 	}{
 		"direct refused address": {
 			opts:    func(*testing.T) []TransportOption { return []TransportOption{WithResolver(private)} },
-			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf dial blocked",
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf.dial.blocked",
 		},
 		"direct refused port": {
 			opts:    func(*testing.T) []TransportOption { return []TransportOption{WithResolver(private)} },
-			network: "tcp", addr: "h.example.com:8443", wantMsg: "ssrf dial blocked",
+			network: "tcp", addr: "h.example.com:8443", wantMsg: "ssrf.dial.blocked",
 		},
 		"direct control refusal": {
 			opts:    func(*testing.T) []TransportOption { return []TransportOption{WithResolver(public), rebinding()} },
-			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf control blocked",
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf.control.blocked",
 		},
 		"proxied refused address": {
 			opts:    func(t *testing.T) []TransportOption { return []TransportOption{WithResolver(private), viaProxy(t)} },
-			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf dial blocked",
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf.dial.blocked",
 		},
 		"proxied refused port": {
 			opts:    func(t *testing.T) []TransportOption { return []TransportOption{WithResolver(private), viaProxy(t)} },
-			network: "tcp", addr: "h.example.com:8443", wantMsg: "ssrf dial blocked",
+			network: "tcp", addr: "h.example.com:8443", wantMsg: "ssrf.dial.blocked",
 		},
 		"proxied refused network": {
 			opts:    func(t *testing.T) []TransportOption { return []TransportOption{WithResolver(private), viaProxy(t)} },
-			network: "udp", addr: "h.example.com:443", wantMsg: "ssrf dial blocked",
+			network: "udp", addr: "h.example.com:443", wantMsg: "ssrf.dial.blocked",
 		},
 		"proxied transport control refusal": {
 			opts: func(*testing.T) []TransportOption {
 				return []TransportOption{WithResolver(public), rebinding(), goDirect}
 			},
-			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf control blocked",
+			network: "tcp", addr: "h.example.com:443", wantMsg: "ssrf.control.blocked",
 		},
 	}
 	const marker = "req-7"
@@ -764,7 +764,7 @@ func TestTransportLogsWithTheDialContext(t *testing.T) {
 			if err := policy(req, make([]*http.Request, tc.via)); err == nil {
 				t.Fatal("redirect allowed, want a refusal")
 			}
-			if got, want := h.records(), "ssrf redirect blocked: "+marker; !slices.Equal(got, []string{want}) {
+			if got, want := h.records(), "ssrf.redirect.blocked: "+marker; !slices.Equal(got, []string{want}) {
 				t.Errorf("records = %q, want [%q]", got, want)
 			}
 		})

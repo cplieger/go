@@ -531,7 +531,7 @@ func TestSingleAttemptTerminalLineIsDebug(t *testing.T) {
 			if err == nil {
 				t.Fatal("httpclient.GetBytes() = nil error, want an error")
 			}
-			assertTerminalLine(t, buf.String(), "http retries exhausted", tc.wantLevel)
+			assertTerminalLine(t, buf.String(), "httpclient.request.exhausted", tc.wantLevel)
 		})
 		t.Run("Do/"+name, func(t *testing.T) {
 			var buf bytes.Buffer
@@ -545,7 +545,7 @@ func TestSingleAttemptTerminalLineIsDebug(t *testing.T) {
 			if err == nil {
 				t.Fatal("httpclient.Do() = nil error, want an error")
 			}
-			assertTerminalLine(t, buf.String(), "retries exhausted", tc.wantLevel)
+			assertTerminalLine(t, buf.String(), "httpclient.request.exhausted", tc.wantLevel)
 		})
 	}
 }

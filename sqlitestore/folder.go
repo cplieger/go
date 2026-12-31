@@ -22,6 +22,9 @@ import (
 // in logs and answers.
 func plain(err error) error { return filesafe.ReduceOSError(err) }
 
+// sqliteMagic is how each file of SQLite begins.
+const sqliteMagic = "SQLite format 3\x00"
+
 // The kinds of file system that need a word, by statfs(2).
 const (
 	nfsMagic  = 0x6969
@@ -316,7 +319,7 @@ func readMark(p string) (int64, error) {
 
 func markIn(f io.ReaderAt) (int64, error) {
 	h := make([]byte, headerSize)
-	if n, err := f.ReadAt(h, 0); n < headerSize || string(h[:16]) != "SQLite format 3\x00" {
+	if n, err := f.ReadAt(h, 0); n < headerSize || string(h[:len(sqliteMagic)]) != sqliteMagic {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return 0, asDamage(plain(err))
 		}

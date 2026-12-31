@@ -70,7 +70,7 @@ func (Outcome) Values() (all []string) {
 }
 
 // Values are the conditions of the store.
-func (Condition) Values() []string { return backup.Conditions() }
+func (Condition) Values() []string { return backup.ConditionCodes().Names() }
 
 // The troubles of an attempt.
 const (
@@ -167,6 +167,9 @@ type State struct {
 	Conditions []Condition `json:"conditions"`
 	// RestartNote is the app's own sentence on what a restart cuts now.
 	RestartNote string `json:"restart_note,omitempty"`
+	// TimeZone is the one that the hour in the settings is in, such as Europe/Paris. It is
+	// left out where the container's is used and has no name.
+	TimeZone string `json:"time_zone,omitempty"`
 }
 
 // Change is what a person wanted back.

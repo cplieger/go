@@ -44,10 +44,13 @@ import (
 	"unicode"
 )
 
-// DefaultTimeout is the default total budget for one probe run, all URLs
-// together. Four seconds stay below a HEALTHCHECK --timeout of five, so a hung
-// endpoint fails with a written reason instead of a kill.
-const DefaultTimeout = 4 * time.Second
+// Budget is the time for one probe run, all URLs together. Give the HEALTHCHECK a
+// second more, --timeout=6s, so that a hung endpoint fails with a written reason
+// instead of a kill.
+const Budget = 5 * time.Second
+
+// DefaultTimeout is the older name of [Budget].
+const DefaultTimeout = Budget
 
 // The two schemes the probe sends to. It builds a URL with http itself; an
 // https URL is the caller's own, for a listener that terminates TLS.

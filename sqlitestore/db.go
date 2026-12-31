@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore/internal/testhook"
@@ -19,6 +20,7 @@ import (
 type DB struct {
 	name, path, dir string
 	log             func() *slog.Logger
+	set             *Set // that has opened it
 
 	turn    chan struct{} // held by the one that saves
 	w       *conn
@@ -35,16 +37,23 @@ type DB struct {
 	closing chan struct{} // closed with the first try to close the file
 	unsaid  []func()      // for the log
 	n       counts
-	trial   *time.Timer // the store's own try, while the disk refuses saves
-	max     int64       // the limit of the file
-	damaged time.Time   // since when, by the last check
+	trial   *time.Timer          // the store's own try, while the disk refuses saves
+	max     int64                // the limit of the file
+	soft    int64                // that of the app
+	damaged time.Time            // since when, by the last check
+	away    bool                 // the file was not in its place at the last look
+	since   map[string]time.Time // of each condition that holds
+
+	held map[string]fs.FileInfo // the file and its log as they were opened, by their paths
+	made atomic.Int32           // how many readers were opened
 
 	epoch     string
 	listeners []*listener
 
 	parts  []Part
-	behind bool    // lacks a step of the program
-	in     members // the files of its set, as it knows them
+	gone   []string // the parts given up
+	behind bool     // lacks a step of the program
+	in     members  // the files of its set, as it knows them
 
 	backing chan struct{} // one backup at a time
 }
@@ -86,7 +95,7 @@ func (s *Set) open(ctx context.Context, f File, judge bool) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{name: f.Name, path: p, dir: s.c.Dir, parts: f.Parts, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch()}
+	d := &DB{name: f.Name, set: s, path: p, dir: s.c.Dir, parts: f.Parts, gone: f.Gone, log: s.c.log, turn: make(chan struct{}, 1), backing: make(chan struct{}, 1), readers: make(chan *conn, readerCount), unmade: make(chan *conn, readerCount), stopped: make(chan struct{}), closing: make(chan struct{}), epoch: newEpoch(), since: map[string]time.Time{}}
 	if d.w, err = openConn(ctx, p, writing); err != nil {
 		return nil, err
 	}
@@ -160,6 +169,9 @@ func (d *DB) start(ctx context.Context, s *Set, f File, judge bool) error {
 	if !judge { // it is only made whole
 		return nil
 	}
+	if err := d.hold(); err != nil {
+		return err
+	}
 	d.damaged = damagedSince(d.path, own)
 	// The goroutine of each belongs to whoever opens the store. That of the first read can
 	// be in a bubble of testing/synctest, which could not end then.
@@ -181,10 +193,24 @@ func (d *DB) reader(ctx context.Context) (*conn, error) {
 	case r := <-d.readers:
 		return r, nil
 	case r := <-d.unmade:
-		if err := r.open(ctx); err != nil {
+		err := d.inPlace()
+		if err != nil && d.made.Load() > 0 { // those that are open still have it
+			d.unmade <- r
+			select {
+			case r = <-d.readers:
+				return r, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if err == nil {
+			err = r.open(ctx)
+		}
+		if err != nil {
 			d.unmade <- r
 			return nil, cmp.Or(ctx.Err(), err)
 		}
+		d.made.Add(1)
 		return r, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -322,9 +348,9 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err == nil && hooks.Before != nil {
-		err = hooks.Before()
-		d.refusal = err
+	if err == nil {
+		d.refusal = d.mayEnd(hooks.Before)
+		err = d.refusal
 	}
 	if err != nil {
 		return err
@@ -341,7 +367,8 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	case 0:
 		if err == nil {
 			d.tell(tx.changes)
-			return nil
+			d.refusal = d.inPlace() // it can have gone at this moment, and the save with it
+			return d.refusal
 		}
 	case lib.SQLITE_BUSY, lib.SQLITE_FULL, lib.SQLITE_CONSTRAINT: // refused, nothing written
 		if e := d.takeBack(); e != nil {
@@ -353,6 +380,16 @@ func (d *DB) save(ctx context.Context, fn func(context.Context, *Tx) error) erro
 	}
 	d.refusal = d.fail(err)
 	return d.refusal
+}
+
+// mayEnd is the last look before a commit.
+func (d *DB) mayEnd(before func() error) error {
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
+	return d.inPlace()
 }
 
 // takeBack ends the transaction. SQLite has done so by itself after some errors.
@@ -499,10 +536,12 @@ func (d *DB) shut(ctx context.Context) error {
 	}
 	if !whole {
 		out, err := keepOut(d.path)
-		if err != nil { // the connection stays, so the folder stays locked
+		switch {
+		case err == nil:
+			defer out.Close()
+		case !absent(err): // the connection stays, so the folder stays locked
 			return errors.Join(append(errs, fmt.Errorf("%w: %w", ErrBusy, err))...)
 		}
-		defer out.Close()
 	}
 	return errors.Join(append(errs, d.w.close())...)
 }

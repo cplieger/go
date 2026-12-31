@@ -18,8 +18,10 @@ mail := &settings.Section[Mail]{
     Check:   checkMail,
     Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port"}}},
 }
-all, err := settings.New("notes", sealer, mail)
+all, err := settings.New("notes", sealer, httpwire.FieldsRefused, mail)
 ```
+
+`httpwire.FieldsRefused` is the check of the types that your page sends, such as a number of days with a least and a most. What is stored is held to it as well, because an update can have moved a limit. Without httpwire write `nil`.
 
 "notes" is the name of your app. An exported file has it, so no other app takes that file. Put `all.Part()` into the `Parts` of your file, before your own. The sealer comes from [`sealed`](https://pkg.go.dev/github.com/cplieger/go/core/sealed) and seals the secrets.
 
@@ -73,7 +75,18 @@ func checkMail(f settings.Findings, m Mail) {
 
 When none of these fields has changed, the finding was there before, and the save goes through. In the example, a person who enters another host is asked about `tls` again. A finding that names no field, or one that does not exist, always stands. So what you forget to name annoys somebody and lets nothing dangerous pass.
 
-Read a section with `Get` where you need it. A copy in memory can show what a save has taken back.
+Read a section with `Get` where your app acts by it, each time anew. A copy in memory can show what a save has taken back. Name the fields that this place rests on:
+
+```go
+h, err := history.Get(ctx, tx, "days")
+if errors.Is(err, settings.ErrInvalid) {
+    return nil // delete nothing until a person has saved the days again
+}
+```
+
+After an update a stored value can be one that your app no longer takes, or that it cannot read at all. `Get` gives `ErrInvalid` then, and never the default in its place, since nobody has chosen that. Stop the one thing that rests on it, and go on with everything else. Another field of the section does not matter to this call. Without a name all of them have to be valid. A section that nobody has saved is valid and has its defaults.
+
+Your page takes `Stored`. It has the values with everything that is wrong with them, so that a person can repair it.
 
 ## Secrets
 
@@ -91,12 +104,28 @@ No value may have a name like `password`, `token` or `Authorization`. `New` look
 
 A list of things that each have a secret, such as connections, is a table of your own. `Seal` and `OpenSealed` are for its column, and `Part.Secret` keeps that column out of a backup.
 
+### When the key file is missing
+
+Without its key no secret opens. A disk that comes late at one start looks the same as a lost key, so do not make a new key while something sealed is stored:
+
+```go
+n, err := settings.Sealed(ctx, tx, "connections.token") // the sections, and your own columns
+if err == nil && n == 0 {
+    // nothing would be lost, so a new key can be made
+}
+```
+
+`OpenKeyFile` of `sealed` makes no key. So open the store with its sealer first, then count, and only then call `Create` of the key file. When `OpenKeyFile` gives an error, the file is there and cannot be read: go on with `&sealed.Sealer{}`, which has no key, and do not call `Create`. Count in each file of your store that has secrets, for one key seals them all.
+
+With an error nobody knows, so make none then either. Otherwise go on without the secrets, and say which file is missing. When it is back, everything opens as before. Only a person decides that the key is lost. Leave the old values where they are, since a key can turn up later: the secrets of a section are `again` until somebody has given them, and `OpenSealed` answers `ErrDoesNotOpen` for those of your own. `n` is how many have to be given again.
+
 ## After an update
 
 - A new field of a struct has its default. A list or a map is taken as it was stored, so a new field in its entries is empty.
 - A field that is gone is dropped at the next save.
-- A value that `Check` no longer takes stays, and `Stored.Invalid` names it. Stop what depends on it until a person has looked. An app that deletes by such a setting would otherwise delete by a value nobody has chosen.
-- A field that has another type now has its default, and `Stored.Invalid` names it. So does an entry of a list or a map, but it is empty. The next `Set` keeps these values, since a person has seen them on the page, and `Changed` and the history name them. `Change` leaves them as they are stored, so a switch or one machine of a list never settles what belongs to another. Name the paths a person had on the page, such as `"[a]"`, and what they saw there counts from then on, also when they changed nothing.
+- A value that `Check` or its type no longer takes stays, and `Stored.Invalid` names it. `Get` gives `ErrInvalid` to whatever rests on it, until a person has looked. An app that deletes by such a setting would otherwise delete by a value nobody has chosen.
+- `Settings.Conditions` has one condition for each section with such a value, `settings_invalid`, so a person hears of it before they open the page. Put `settings.ConditionCodes()` into the list of your app, see [Conditions](conditions.md).
+- A field that has another type now has its default in `Stored`, and `Stored.Invalid` and `Stored.Unread` name it. So does an entry of a list or a map, but it is empty. The next `Set` keeps these values, since a person has seen them on the page, and `Changed` and the history name them. `Change` leaves them as they are stored, so a switch or one machine of a list never settles what belongs to another. Name the paths a person had on the page, such as `"[a]"`, and what they saw there counts from then on, also when they changed nothing.
 - A field that changes its meaning, or a section or secret with a new name, needs a step of your own on `settings_sections` and `settings_secrets`. A secret stays usable under its new name.
 
 ## After a restore
@@ -116,7 +145,24 @@ Going back with `sqlitestore.Back` brings the secrets of then, each with the add
 text, err := all.Export(ctx, db, map[string]settings.GiveRows{"connections": nil})
 ```
 
-A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next.
+A section or a field that your app no longer has stays out. The file says which secrets there were, so an import on a new machine asks for them. `Import` takes it in a save, all of it or nothing. The file has to be of the same app with the same steps, because the same number can mean minutes in one version and hours in the next. So call `Update` first, with the same tables as for `Export`:
+
+```go
+text, err = all.Update(ctx, db, text, map[string]settings.GiveRows{"connections": nil})
+```
+
+It takes a file of an older version of your app through the steps that came since, in an empty file of its own, and answers it in the form of today. A file of today comes back as it is. Rows of a table that a step has replaced move along, as in an update. What a step puts into every new file stays out, unless the file says something of it: it would take the place of what a person has today. So an empty table that was replaced since clears nothing, unless new files have rows in it. A library that your app no longer uses is left out too.
+
+A file that cannot come in is `ErrOtherForm`, and often a second error says what a person can do:
+
+| Also | What it means | What a person can do |
+| --- | --- | --- |
+| `sqlitestore.ErrNewer` | a newer version wrote it | update this app first |
+| `sqlitestore.ErrEdited` | it is from too long ago: this version has given up or changed a step since | bring it into a version in between, and export it there |
+| `sqlitestore.ErrRule` | something in it does not fit a table or a later step | choose another file |
+| none of these | it is of another app, or no file of settings | choose another file |
+
+No step reaches rows that a function of yours has given, so your `TakeRows` also has to read the form of the version before.
 
 When the person who moves the settings may not see or save some sections, use `all.Without("address")` for both calls. The export leaves them out. The import leaves them as they are and offers nothing of the file for them.
 

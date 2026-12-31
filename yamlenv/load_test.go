@@ -387,15 +387,19 @@ func (h *strictHook) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // hasLiteralRef reports whether any scalar under n, an alias's target
-// included, still holds a literal ${.
+// included, still holds a literal ${. An anchor may contain its own alias, so
+// each node is visited once.
 func hasLiteralRef(n *yaml.Node) bool {
-	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		return hasLiteralRef(n.Alias)
+	seen := map[*yaml.Node]bool{}
+	var walk func(*yaml.Node) bool
+	walk = func(n *yaml.Node) bool {
+		if n == nil || seen[n] {
+			return false
+		}
+		seen[n] = true
+		return strings.Contains(n.Value, "${") || walk(n.Alias) || slices.ContainsFunc(n.Content, walk)
 	}
-	if strings.Contains(n.Value, "${") {
-		return true
-	}
-	return slices.ContainsFunc(n.Content, hasLiteralRef)
+	return walk(n)
 }
 
 // strictHookConfig holds a strictHook under sub, beside the anchor it aliases.

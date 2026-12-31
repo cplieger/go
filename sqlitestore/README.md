@@ -60,7 +60,7 @@ One `Save` can hold thousands of rows: loop over `ExecContext`, or pass them as 
 
 A read inside a save of the same file is refused with `ErrNested`, because it would not see what the save has done. So a library that asks your app something in the middle of a save hands over the open transaction: `func(ctx context.Context, tx *sqlitestore.Tx) error`.
 
-`Open` never makes a file that was there before, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`. A file that is new in a version of your app is made by the update.
+`Open` never makes a file that was there before, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`, which refuses when a backup or a key says that there was a store. A file that is new in a version of your app is made by the update.
 
 ## API
 
@@ -72,7 +72,7 @@ A read inside a save of the same file is refused with `ErrNested`, because it wo
 - Nightly backups: the package [backup](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/backup), `DB.BackupWith` and `Look`.
 - Commands: the package [storecmd](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/storecmd), `Examine` and `Reset`.
 - Settings: the package [settings](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/settings).
-- How a file is: `DB.State`, `State.Conditions`, `DB.Stopped`, `DB.Limit`, `DB.Rewrite`.
+- How a file is: `DB.State`, `ConditionCodes`, `DB.Stopped`, `DB.Limit`, `DB.Rewrite`.
 - For the memory limit of a container: `MemoryPerFile`, which is not Go's memory.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sqlitestore).
@@ -95,7 +95,9 @@ sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows
 - [Nightly backups](docs/nightly-backups.md): every night, and by a button.
 - [Commands for the server](docs/commands.md): the command `store`, for the day your app does not start.
 - [Settings](docs/settings.md): stored, checked and sealed.
+- [Conditions](docs/conditions.md): what is wrong with the store or its backups, for your status, metrics and log.
 - [Testing your app](docs/testing.md): failing saves, your queries and tables, and the last release's files.
+- [Upgrading](docs/migrating.md): what to edit for a newer version.
 
 ## Contributing
 

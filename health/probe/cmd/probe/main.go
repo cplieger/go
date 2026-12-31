@@ -38,7 +38,7 @@ func run(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
-	timeout := fs.Duration("timeout", probe.DefaultTimeout,
+	timeout := fs.Duration("timeout", probe.Budget,
 		"total wall-clock budget for all probes")
 	switch err := fs.Parse(args); {
 	case errors.Is(err, flag.ErrHelp):

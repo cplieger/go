@@ -1,6 +1,7 @@
 package settingsapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,7 +9,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -35,7 +35,8 @@ type Set struct {
 	// also one that changes nothing. Its error takes the write back. It is for
 	// what has to be true in the moment of the write, such as that the caller is
 	// still an owner. It reads with tx and writes nothing. A check does not ask
-	// it, and the app's own calls for a section with OwnCalls ask it themselves.
+	// it, nor does a file that this version cannot read, and the app's own calls
+	// for a section with OwnCalls ask it themselves.
 	Saving func(ctx context.Context, tx *sqlitestore.Tx) error
 	// Landed runs after each save and each file that is on the disk, before it is
 	// answered, so that the app goes by the new values when the page hears of
@@ -45,7 +46,8 @@ type Set struct {
 	// stays. One runs at a time. ctx has the values of the call's, does not end
 	// with it, and ends after 30 seconds.
 	Landed func(ctx context.Context) error
-	// Name is the first word of the calls and of their address, "settings".
+	// Name is the first word of the calls and of their address: "settings", which it is
+	// when it is empty, or "signin" for the set of the sign-in. A page finds them by it.
 	Name string
 	// Read and Save say who may read and who may save.
 	Read, Save httpwire.Access
@@ -69,6 +71,7 @@ type Set struct {
 	readAll  []string // the rights that a call over all sections asks for
 	readFile []string // those that a file asks for, going out and coming in: see without
 	saveFile []string
+	confirms []string // those that confirm asks for beside its own
 	landing  *sync.Mutex
 }
 
@@ -80,6 +83,11 @@ const landingEnds = 30 * time.Second
 type Table struct {
 	// Take puts the rows of a file into the table.
 	Take settings.TakeRows
+	// Give says what the rows look like in a file, where the table's own columns would say
+	// nothing on another machine, such as the number of a row in another table. Take gets
+	// them in that form. Without it the table goes out as it is. It reads with tx alone,
+	// since the file can be made of a backup.
+	Give settings.GiveRows
 	Name string
 	// IsSet says for [Set.Needs] whether the table has what the app needs, where that is
 	// not simply a row. It is optional, and reads only.
@@ -88,6 +96,9 @@ type Table struct {
 	// table ask for, empty for the set's.
 	ReadRight, SaveRight string
 }
+
+// ownSet is the name of the set that holds the app's own settings.
+const ownSet = "settings"
 
 // adapterName is the adapter's name, which each of its rows carries.
 const adapterName = "settingsapi"
@@ -113,8 +124,11 @@ func Adapter(sets ...Set) (*httpwire.Adapter, error) {
 }
 
 func (s *Set) add(a *httpwire.Adapter) error {
-	if s.Settings == nil || s.File == nil || s.Who == nil || s.Name == "" {
-		return errors.New("it needs a Name, Settings, File and Who")
+	if s.Name = cmp.Or(s.Name, ownSet); s.Name != ownSet && s.Name != "signin" {
+		return errors.New("its Name is settings or signin, the same in every app, since a page finds the calls by it")
+	}
+	if s.Settings == nil || s.File == nil || s.Who == nil {
+		return errors.New("it needs Settings, File and Who")
 	}
 	s.landing = new(sync.Mutex)
 	var errs []error
@@ -233,7 +247,7 @@ func (s *Set) rights() error {
 func (s *Set) hasAll(ctx context.Context, rights []string) error {
 	for _, r := range rights {
 		if !s.May(ctx, r) {
-			return &httpwire.Error{Code: CodeRightMissing, Message: "this file holds settings for which you need the right " + strconv.Quote(r)}
+			return rightMissing("some of these settings need the right ", r)
 		}
 	}
 	return nil
@@ -252,14 +266,21 @@ func (s *Set) without(ctx context.Context, may func(context.Context, *sectionPar
 	return s.Settings.Without(names...)
 }
 
-// maySave is false for a key where a person has to save the section, so that no key
-// makes them an offer.
+// may is May, which a set can leave out when all of it asks for one right.
+func (s *Set) may(ctx context.Context, right string) bool {
+	return s.May == nil || s.May(ctx, right)
+}
+
+// maySave is false for a key where a person has to save the section, or a part of it, so
+// that no key makes them an offer.
 func (s *Set) maySave(ctx context.Context, p *sectionPart) bool {
-	if p.person && httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey {
+	if p.person && isKey(ctx) {
 		return false
 	}
 	return p.saveRight == "" || p.saveRight == s.Save.Scope || s.May(ctx, p.saveRight)
 }
+
+func isKey(ctx context.Context) bool { return httpwire.PrincipalOf(ctx).Kind() == httpwire.ShapeKey }
 
 func (s *Set) mayRead(ctx context.Context, p *sectionPart) bool {
 	return p.readRight == s.Read.Scope || s.May(ctx, p.readRight)
@@ -329,7 +350,7 @@ func (All[A]) build(set *Set) (part, error) {
 			Name: row, Method: http.MethodGet, Path: "/" + set.Name + "/all", Access: set.Read, Adapter: adapterName, Owners: []*httpwire.Owner{Owner(), storewire.Owner()},
 			Summary:     "Read all settings",
 			Description: "Answers every section with its values, as the calls of each one do. It asks for the right of each.",
-			Response:    t, Codes: []errcode.Code{CodeRightMissing},
+			Response:    t, Codes: []errcode.Code{CodeRightMissing}, Reasons: rightReasons,
 		}},
 		bindings: []httpwire.Binding{httpwire.Bind(row, func(ctx context.Context, _ httpwire.NoParts) (all A, err error) {
 			if e := set.hasAll(ctx, set.readAll); e != nil {

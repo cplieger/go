@@ -17,6 +17,9 @@ func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))
 }
 
+// Revisions are the replay revisions, for a test of an update.
+var Revisions = &revisions
+
 // HandlerLibraryCodes are the library codes a handler's refusal keeps.
 var HandlerLibraryCodes = handlerLibraryCodes
 
@@ -92,3 +95,6 @@ func SealerOf(a *API) *sealed.Sealer { return a.sealer }
 // ForgottenOffers reports whether body, an answer, always has an Offers that
 // OffersOf never filled.
 func ForgottenOffers(body any) bool { return forgotten(reflect.ValueOf(body)) != nil }
+
+// TypeNames answers how one line names two types that differ.
+func TypeNames(got, want reflect.Type) (g, w string) { return typeNames(got, want) }

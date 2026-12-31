@@ -757,8 +757,8 @@ func (s *Sampler) dropped(ts *tracked) {
 	}
 	ts.capped = true
 	s.pending = append(s.pending, warning{
-		msg:  "chartdata: a sampled track has more label sets or series than the sampler holds; new ones are dropped, or old baselines forgotten",
-		args: []any{"name", ts.decl.Declaration().Name, "most_label_sets", ts.mostSets, "most_series", ts.most, "most_baselines", ts.mostBases},
+		msg:  "chartdata.track.full",
+		args: []any{"name", ts.decl.Declaration().Name, "most_label_sets", ts.mostSets, "most_series", ts.most, "most_baselines", ts.mostBases, "detail", "new label sets or series are dropped, or old baselines forgotten"},
 	})
 }
 
@@ -1095,8 +1095,8 @@ func (s *Sampler) set(ts *tracked, key string, f Frame, err error) []FrameEvent 
 		if !ts.warned {
 			ts.warned = true
 			s.pending = append(s.pending, warning{
-				msg:  "chartdata: a sampled frame was refused, so its set event was not sent",
-				args: []any{"name", ts.decl.Declaration().Name, "err", err},
+				msg:  "chartdata.frame.refused",
+				args: []any{"name", ts.decl.Declaration().Name, "error", err, "detail", "the page misses an update of this track"},
 			})
 		}
 		return nil

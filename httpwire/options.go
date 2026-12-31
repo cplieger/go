@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/core/sealed"
 )
 
@@ -12,7 +13,9 @@ import (
 type Option func(*options)
 
 type options struct {
-	guard        Guard
+	guard Guard
+	// guardCodes is guard's Codes as New reads them (readOnce), nil without one.
+	guardCodes   func(Access) []errcode.Code
 	keyRate      KeyLimiter
 	cursorOwner  func(Principal) string
 	hold         func(*http.Request) (release func(), refusal *Error)

@@ -2,7 +2,9 @@ package httpwire_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -54,6 +56,117 @@ func TestASecretIsReadAndNeverShown(t *testing.T) {
 	}
 	if rec := send(`{"host":"a","pass":"far too long"}`); codeOf(t, rec) != "invalid_body" || strings.Contains(rec.Body.String(), "far too") {
 		t.Errorf("too long: %d %s, want invalid_body without the text", rec.Code, rec.Body)
+	}
+}
+
+// AppKey is a secret of the app's own.
+type AppKey struct{ httpwire.Secret }
+
+// ownLogin reads its JSON itself.
+type ownLogin struct {
+	Pass httpwire.Secret `json:"pass"`
+}
+
+func (o *ownLogin) UnmarshalJSON(b []byte) error {
+	type plain ownLogin
+	return json.Unmarshal(b, (*plain)(o))
+}
+
+// The guard hears of each row whose request can hold a secret, so it can keep one off a
+// connection that anybody reads.
+func TestTheGuardKnowsWhichRowsTakeASecret(t *testing.T) {
+	type (
+		inside struct {
+			Mail *mailbox `json:"mail,omitempty"`
+		}
+		plain struct {
+			Host string `json:"host"`
+		}
+		header struct {
+			Token httpwire.Secret `header:"X-Token"`
+		}
+		hidden struct {
+			Token httpwire.Secret `header:"X-Token" json:"-"`
+		}
+		embedded struct {
+			AppKey `header:"X-Token"`
+		}
+		deep struct {
+			All map[string][]*mailbox `json:"all"`
+		}
+	)
+	row := func(name string, edit func(*httpwire.Endpoint)) httpwire.Endpoint {
+		area, _, _ := strings.Cut(name, ".")
+		ep := httpwire.Endpoint{Name: name, Method: http.MethodPost, Path: "/" + area + "/set", Summary: "Set it", Description: "Sets it.", Access: public}
+		edit(&ep)
+		return ep
+	}
+	derived, err := httpwire.Derive(described(&httpwire.Table{Prefix: "/api", Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{
+		row("mail.set", func(ep *httpwire.Endpoint) { ep.Request, ep.Check = reflect.TypeFor[mailbox](), true }),
+		row("nested.set", func(ep *httpwire.Endpoint) { ep.Request = reflect.TypeFor[inside]() }),
+		row("header.set", func(ep *httpwire.Endpoint) { ep.Headers = reflect.TypeFor[header]() }),
+		row("hidden.set", func(ep *httpwire.Endpoint) { ep.Headers = reflect.TypeFor[hidden]() }),
+		row("embedded.set", func(ep *httpwire.Endpoint) { ep.Headers = reflect.TypeFor[embedded]() }),
+		row("deep.set", func(ep *httpwire.Endpoint) { ep.Request = reflect.TypeFor[deep]() }),
+		row("own.set", func(ep *httpwire.Endpoint) { ep.Request = reflect.TypeFor[ownLogin]() }),
+		row("plain.set", func(ep *httpwire.Endpoint) { ep.Request, ep.Check = reflect.TypeFor[plain](), true }),
+		row("byhand.set", func(ep *httpwire.Endpoint) { ep.Access.TakesSecret = true }),
+		row("nothing.set", func(*httpwire.Endpoint) {}),
+	}}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"mail.set": true, "mail.set.check": true, "nested.set": true, "header.set": true, "hidden.set": true, "embedded.set": true, "deep.set": true, "own.set": true, "plain.set": false, "plain.set.check": false, "byhand.set": true, "nothing.set": false}
+	for i := range derived.Endpoints {
+		ep := &derived.Endpoints[i]
+		if takes, is := want[ep.Name]; is && ep.Access.TakesSecret != takes {
+			t.Errorf("%s takes a secret: %v, want %v", ep.Name, ep.Access.TakesSecret, takes)
+		}
+		delete(want, ep.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("no row %v", want)
+	}
+}
+
+// secretGuard notes what it hears of each row.
+type secretGuard struct {
+	fixtureGuard
+	takes map[string]bool
+}
+
+func (g secretGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	g.takes[row] = a.TakesSecret
+	return g.fixtureGuard.Admit(r, row, a, holds)
+}
+
+func TestTheGuardIsToldOfASecret(t *testing.T) {
+	g := secretGuard{takes: map[string]bool{}}
+	access := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
+	tb := &httpwire.Table{Schemes: fixtureSchemes(), Prefix: "/api", Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{
+		{Name: "mail.set", Method: http.MethodPost, Path: "/mail/set", Summary: "Set it", Description: "Sets it.", Access: access, Request: reflect.TypeFor[mailbox](), Check: true},
+		{Name: "mail.forget", Method: http.MethodPost, Path: "/mail/forget", Summary: "Forget it", Description: "Forgets it.", Access: access},
+	}}
+	nothing := func(context.Context, httpwire.Call[noP, noQ, mailbox, noH]) (httpwire.None, error) {
+		return httpwire.None{}, nil
+	}
+	api, err := httpwire.New(described(tb), []httpwire.Binding{
+		httpwire.Bind("mail.set", nothing),
+		httpwire.BindCheck("mail.set", func(context.Context, httpwire.Call[noP, noQ, mailbox, noH]) (httpwire.Checked, error) {
+			return httpwire.Checked{}, nil
+		}),
+		httpwire.Bind("mail.forget", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
+			return httpwire.None{}, nil
+		}),
+	}, httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)), httpwire.WithGuard(g), httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:x" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/mail/set", "/api/mail/set/check", "/api/mail/forget"} {
+		answer(api, request(http.MethodPost, path, `{"host":"a"}`))
+	}
+	if want := map[string]bool{"mail.set": true, "mail.set.check": true, "mail.forget": false}; !maps.Equal(g.takes, want) {
+		t.Errorf("the guard has heard %v, want %v", g.takes, want)
 	}
 }
 

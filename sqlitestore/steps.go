@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/core/slogx"
+	lib "modernc.org/sqlite/lib"
 )
 
 // Part is the tables of one owner in a file: the app, or a library. Each counts
@@ -262,14 +263,14 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 		func() error { return known(raise(ctx, c, before)) },
 		func() error { return links(ctx, c) },
 		func() error { return leavesOut(ctx, c, f) },
-		func() error { return known(measure(ctx, c, "pragma optimize=0x10002")) },
+		func() error { return known(spread(ctx, c, "pragma optimize=0x10002")) },
 	)
 }
 
-// measure lets SQLite look at how the rows are spread, since it picks its indexes by
+// spread lets SQLite look at how the rows are spread, since it picks its indexes by
 // that. What it has seen of a small table is forgotten again: once such a table has
 // grown, SQLite would go on walking through all of it.
-func measure(ctx context.Context, c *conn, how string) error {
+func spread(ctx context.Context, c *conn, how string) error {
 	if err := c.do(ctx, how); err != nil {
 		return err
 	}
@@ -332,8 +333,13 @@ func (s *Set) step(ctx context.Context, c *conn, st Step) error {
 	if e := tx.end(); err == nil {
 		err = e
 	}
-	if _, broken := Conflict(err); broken {
-		err = fmt.Errorf("%w: %w", ErrRule, err)
+	return asRule(err)
+}
+
+// asRule is [ErrRule] for what a table does not take.
+func asRule(err error) error {
+	if _, broken := Conflict(err); !errors.Is(err, ErrRule) && (broken || code(err) == lib.SQLITE_MISMATCH) {
+		return fmt.Errorf("%w: %w", ErrRule, err)
 	}
 	return err
 }

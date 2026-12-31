@@ -75,10 +75,12 @@ var Codes = health.Codes{
 	},
 }
 
-func (ConditionCode) Values() []string { return Codes.Names() }
+func (ConditionCode) Values() []string    { return Codes.Names() }
+func (ConditionCode) Open() bool          { return true } // an older client keeps a newer code
+func (ConditionCode) Bytes() (lo, hi int) { return 1, 64 }
 ```
 
-An app with no generated client declares no code type: its names are plain string constants.
+httpwire's row `status.get` asks for this type ([its guide](../../httpwire/docs/binder.md#what-is-wrong-with-the-app-now)). An app without that row declares none: its names are plain string constants.
 
 A `Code` declares:
 
@@ -116,6 +118,35 @@ c := health.Condition{Code: "data_reach_wide", ID: "data_dir:folder", Level: hea
 c.Facts.SetText("path_kind", "folder")
 c.Facts.SetText("grant", "other")
 ```
+
+## The shared codes of the key file
+
+`health.KeyFileMissing()` is the one code for a key file that is gone while something sealed with its key is still stored, such as the password of another service. It is a `problem` without a subject. Its text fact `path` says where the file has to be, so a person can put it back.
+
+A key file that is not there can mean three things, so ask your store before you make a key:
+
+| Sealed values in the store | What it is | What your app does |
+| --- | --- | --- |
+| none, in a store that was just made or has never held one | a first start | makes the key |
+| some | a lost key file | makes no key, raises this condition and goes on without these values |
+| the store cannot be asked | not known | makes no key, and shows the store's own condition |
+
+With [`sealed`](../../core/sealed/docs/key-file.md), the key file is not there when `OpenKeyFile` returns no error and its `Sealer` has no current key in `KeyIDs`. Any error of `OpenKeyFile` is another fault, such as a file of another user or a second program that holds it: the file can be there, so do not raise this condition for it. A `Sealer` answers `ErrNoKey` in both cases, so do not go by that.
+
+```go
+keys, err := sealed.OpenKeyFile(ctx, keyPath, opts...)
+if err == nil && keys.Sealer().KeyIDs().Current == "" && sealedValues > 0 {
+	c := health.Condition{Code: "key_file_missing", Level: health.LevelProblem, Since: since}
+	c.Facts.SetText("path", health.Text(keyPath))
+}
+```
+
+`health.KeyFileForeign()` is the code `key_file_foreign`, for a key file that is there and holds another key, such as that of another installation. It has the same level and the same fact. Nothing stored opens then, and without this condition the app looks healthy. A sealed value does not name its key, so keep the id of the key you seal with beside the values: `KeyIDs().Current`, which is no secret. When it is neither the `Current` nor the `Previous` id at the start, the key file is a foreign one. Write the new id after each rotation.
+
+Two ways lead out of both:
+
+- **The right file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
+- **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
 
 ## Testing derived conditions
 
@@ -266,4 +297,4 @@ Serve your `Codes` value as it is, as the JSON answer of the custom method `stat
 
 Register your code type with `wiregen.StringEnum[status.ConditionCode]()`. Its `Values` method returns `Codes.Names()`, so the generated client's union and `ENUM_VALUES.ConditionCode` hold exactly the list's names, in its order. Register the library's two wire enums the same way, `wiregen.StringEnum[health.Level]()` and `wiregen.StringEnum[health.FactKind]()`. Their `Values` methods list their constants, so the client types `level` and a fact's `kind` as unions instead of plain strings.
 
-The wire fields `Condition.Code` and `Code.Name` stay plain strings. A field of the enum type would make an older client refuse a newer code when it decodes. The client decodes `code` as a string and narrows it against `ENUM_VALUES.ConditionCode`. It words a known code in an exhaustive switch. It shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.
+In the answer of `status.get`, `code` has your type. Its `Open` lets an older client read a newer code: the client's type takes any string, and `ENUM_VALUES.ConditionCode` has the listed ones. `Code.Name` in the code list stays a plain string. The client words a known code in an exhaustive switch over the listed ones. It shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.

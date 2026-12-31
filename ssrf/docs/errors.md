@@ -43,7 +43,7 @@ When a redirect is refused because its target failed a check, the policy returns
 
 ## Proxy failures
 
-A connection through a [`WithProxy`](transport.md#through-a-proxy) proxy that fails at the proxy returns a `*ssrf.ProxyError`, and `errors.As` finds it inside the error an `http.Client` returns. A refusal of the destination itself is still an `*ssrf.Error`. `CheckProxyURL` returns the same error for a proxy URL that `WithProxy` would refuse, with the same reason, and `ProxyInvalidURL` for a nil URL. Switch on the error's `Reason` field, a `ProxyReason` whose `String` is the snake_case label the `ssrf proxy failed` log line carries.
+A connection through a [`WithProxy`](transport.md#through-a-proxy) proxy that fails at the proxy returns a `*ssrf.ProxyError`, and `errors.As` finds it inside the error an `http.Client` returns. A refusal of the destination itself is still an `*ssrf.Error`. `CheckProxyURL` returns the same error for a proxy URL that `WithProxy` would refuse, with the same reason, and `ProxyInvalidURL` for a nil URL. Switch on the error's `Reason` field, a `ProxyReason` whose `String` is the snake_case label the `ssrf.proxy.failed` log line carries.
 
 Its message is `ssrf proxy <host>:<port>: <reason>` with the proxy's host and port, or `ssrf proxy: <reason>` when the proxy URL holds no valid host and port, or no proxy URL was given. No message, `%+v` rendering or log line holds the proxy URL, its username, its password, or the status code or reply the proxy sent. `Unwrap` returns the network, TLS or DNS error behind a failure, and nil where that error's text could quote the proxy function's error or the proxy's answer.
 

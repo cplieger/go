@@ -11,12 +11,12 @@ import (
 )
 
 const (
-	msgReissued      = "httpserver: TLS serving certificate re-issued"
-	msgReissueFailed = "httpserver: TLS serving certificate re-issue failed"
-	msgReissueOK     = "httpserver: TLS serving certificate re-issue recovered"
-	msgLeafUnwritten = "httpserver: TLS serving certificate file not written"
-	msgLeafWritten   = "httpserver: TLS serving certificate file written again"
-	msgFinalWindow   = "httpserver: TLS root entered its final window"
+	msgReissued      = "httpserver.certificate.renewed"
+	msgReissueFailed = "httpserver.certificate.renew_failed"
+	msgReissueOK     = "httpserver.certificate.renew_recovered"
+	msgLeafUnwritten = "httpserver.certificate.write_failed"
+	msgLeafWritten   = "httpserver.certificate.write_recovered"
+	msgFinalWindow   = "httpserver.root.ending"
 )
 
 // run is the renewal loop. It keeps three deadlines: the leaf's renewal window

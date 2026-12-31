@@ -825,7 +825,7 @@ func fold(s *sample, b *below) result {
 			r.f.errno = answer[syscall.Errno]{} // it is about a file, and says nothing of the call
 		}
 	case kOp:
-		base := f.then(opFacts(s.label, b.f)).then(b.f)
+		base := f.then(opFacts(s.label, s.network, b.f)).then(b.f)
 		r.f, r.base, r.reason = base, base, s.reason
 		if s.reason.ok {
 			r.f = base.then(reasonFacts(s.reason.v, base))

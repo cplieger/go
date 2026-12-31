@@ -126,13 +126,6 @@ A foreground fetch runs under the first request's deadline, or 30 seconds when t
 
 ## Log lines
 
-| Level | Line |
-| --- | --- |
-| Warn | `image dropped`, with the reason, the declared and sniffed types and the size |
-| Warn | `key part over 128 bytes`, `image larger than MaxBytes not kept` |
-| Warn | `write failed`, `remove failed`, `open failed`, `read failed`, `cache file unreadable`, `cache file not read` |
-| Warn | `cache files it cannot keep` and `stale temps not removed`, from `New` |
-| Debug | `fetch failed` and `fetch not started`, because the app's upstream client already logs its failures and a line per request would flood while the upstream is down |
-| Error | `Fetch panicked`, with the stack. The panic is recovered and answered as a failed fetch |
+[Log lines](logs.md#kept-images) lists each line with its level and its fields. A failed fetch is at Debug, because the app's upstream client already logs its failures and a line per request would flood while the upstream is down.
 
-Each line starts with `imagecache:` and names the key's `Space` and `File`, or the file name, never the `ID`. A key part or an image's declared type is cut to 64 bytes, and its control characters and newlines become spaces. A failure's `reason` is the operating system's own, such as `connection refused`, or else one of `panic`, `canceled`, `timeout`, `dns`, `tls`, `eof`, `decode` and `other`. It never carries the error's text, which can name the upstream URL.
+Each line begins with `imagecache.` and names the key's `Space` and `File`, or the file name, never the `ID`. A key part or an image's declared type is cut to 64 bytes, and its control characters and newlines become spaces. A failure's `reason` is the operating system's own, such as `connection refused`, or else one of `panic`, `canceled`, `timeout`, `dns`, `tls`, `eof`, `decode` and `other`. It never carries the error's text, which can name the upstream URL.

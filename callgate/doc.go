@@ -21,7 +21,7 @@
 //   - A primary limit (remaining 0, not secondary) is Limited with the
 //     answer's Pool and Reset, holding that pool alone.
 //   - Any other 429 is Limited on the curve.
-//   - A 401 is Refused and Attributed, which disables the credential.
+//   - A 401 is Refused. The third in a row disables the credential.
 //   - A 403 with none of those signals, or a 404, is OK with the error.
 //
 // The gate does not count GitHub's other secondary limits (100 concurrent

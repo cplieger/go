@@ -102,14 +102,20 @@ A restore replaces everything since the backup. Let only an admin start it, say 
 
 `Source` says from which backup a file was restored and when, also when that was done by the command on the server. Use it to tell the person once what they see now.
 
-Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
+An app that has lost its store and still has backups is not new. `Create` returns `sqlitestore.ErrLost` then: when the folder `backups` beside the live one has a backup or names another folder, and when one of `Config.Signs` is there. Name the file with your key in `Signs`, and your folder for the backups if it lies elsewhere:
+
+```go
+config.Signs = []string{"/config/notes.key"}
+```
+
+End the start with that error, and log `storecmd.Explain`. It names the commands to take a backup back and to begin with nothing. An app whose setup shows the backups to whoever sets it up goes on with `CreateAnew`.
 
 ## The settings of a backup alone
 
 A person can bring back the settings of a backup and keep the data of today. `Settings` reads them out of a backup as a file, and `Import` of [settings](settings.md) takes it into your app while it runs:
 
 ```go
-text, err := backups.Settings(ctx, name, settings, "connections") // as for Export
+text, err := backups.Settings(ctx, name, all, map[string]settings.GiveRows{"connections": nil}) // as for Export
 ```
 
 `name` is the backup of the file that has your settings. `Settings` copies that file to the disk of your app, takes the copy through the steps it lacks, and removes it again. With some gigabytes that takes minutes, and no backup is made meanwhile. What cannot be brought back is refused with the same errors as a restore. A backup has no secrets, so `Import` says which ones a person has to give again.
@@ -128,11 +134,4 @@ Two machines or two apps can have their backups in the same folder. Each counts 
 
 ## How it stands
 
-`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Running` has no `File` while `Before` runs. `Reach` says who else can read the folder. On a share that is often everybody, so your app decides whether to tell its admin. `Config.Changed` is called when a run has changed that, so an open page needs no timer. Of several conditions the one that says most comes first:
-
-| Code | What it means |
-| --- | --- |
-| `backup_folder_gone` | the chosen folder was not there at the last try |
-| `backup_failed` | the last try has failed |
-| `backup_late` | a nightly backup is two hours late |
-| `backup_old_stay` | a backup that is too old could not be removed, so the folder grows |
+`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Running` has no `File` while `Before` runs. `Reach` says who else can read the folder. On a share that is often everybody, so your app decides whether to tell its admin. `Config.Changed` is called when a run has changed that, so an open page needs no timer. What is wrong stands in `Conditions`, see [Conditions](conditions.md#those-of-the-backups).

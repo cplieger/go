@@ -223,7 +223,7 @@ func TestTablesGenerateApart(t *testing.T) {
 	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
-		if got, want := operationIDs(t, host), []string{httpwire.DocumentRow, httpwire.VersionRow, "events.stream", "runners.all", "runners.delete", "status.get"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, host), []string{httpwire.DocumentRow, httpwire.VersionRow, "events.stream", "machine.get", "runners.all", "runners.delete"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string

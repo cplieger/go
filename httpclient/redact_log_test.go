@@ -71,7 +71,7 @@ func TestGetBytes_doesNotLeakSecretInLogsOrError(t *testing.T) {
 	if strings.Contains(logged, "supersecret") {
 		t.Errorf("retry logging leaked secret:\n%s", logged)
 	}
-	if !strings.Contains(logged, "retries exhausted") {
+	if !strings.Contains(logged, "httpclient.request.exhausted") {
 		t.Errorf("expected retry diagnostics in logs, got:\n%s", logged)
 	}
 }
@@ -177,8 +177,8 @@ func TestDoLogsTheFailureClassNotItsText(t *testing.T) {
 	if len(recs) != 2 {
 		t.Fatalf("Do logged %d lines, want 2:\n%s", len(recs), buf.String())
 	}
-	checkFailureLine(t, recs[0], "httpclient: request failed, retrying", []string{"attempt", "max", "cause", "status"}, "unknown", 503)
-	checkFailureLine(t, recs[1], "httpclient: retries exhausted", []string{"attempts", "cause", "status"}, "timeout", 0)
+	checkFailureLine(t, recs[0], "httpclient.request.retrying", []string{"attempt", "max", "cause", "status"}, "unknown", 503)
+	checkFailureLine(t, recs[1], "httpclient.request.exhausted", []string{"attempts", "cause", "status"}, "timeout", 0)
 }
 
 // shortHint wraps a status error and asks for a wait through RetryAfterHint,
@@ -207,8 +207,8 @@ func TestGetBytesLogsTheFailureClass(t *testing.T) {
 	if len(recs) != 2 {
 		t.Fatalf("GetBytes logged %d lines, want 2:\n%s", len(recs), buf.String())
 	}
-	checkFailureLine(t, recs[0], "http request failed, will retry", []string{"url", "attempt", "max", "cause", "status"}, "unknown", 503)
-	checkFailureLine(t, recs[1], "http retries exhausted", []string{"url", "attempts", "elapsed", "cause", "status"}, "unknown", 503)
+	checkFailureLine(t, recs[0], "httpclient.request.retrying", []string{"url", "attempt", "max", "cause", "status"}, "unknown", 503)
+	checkFailureLine(t, recs[1], "httpclient.request.exhausted", []string{"url", "attempts", "elapsed", "cause", "status"}, "unknown", 503)
 }
 
 // TestStatusErrorRendersTheOriginAlone pins that a *StatusError keeps nothing

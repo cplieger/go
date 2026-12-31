@@ -153,7 +153,7 @@ type Certs struct {
 	gen       atomic.Pointer[generation]
 	files     atomic.Pointer[tls.Certificate] // from outside, nil for none
 	outside   outsideCert
-	hanging   hangingRead // the renewal loop's alone
+	hanging   hangingRead
 	readPair  readPairFunc
 	logger    *slog.Logger
 	done      chan struct{}
@@ -217,7 +217,7 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 		_ = bundle.root.Close()
 		return nil, err
 	}
-	c.startFiles(ctx, cfg.Files)
+	c.setFiles(ctx, cfg.Files)
 	loopCtx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
 	go c.run(loopCtx)
@@ -232,7 +232,7 @@ func openKeyRoot(dir string, logger *slog.Logger) (*os.Root, error) {
 		return nil, fmt.Errorf("httpserver: CertConfig.Dir: %w", err)
 	}
 	if reach != nil {
-		logger.Warn("httpserver: others can reach the folder of the certificate keys", "reach", reach.String())
+		logger.Warn("httpserver.key_folder.reachable", "reach", reach.String())
 	}
 	return root, nil
 }
@@ -290,7 +290,7 @@ func (c *Certs) startCandidate(st *rootState, now time.Time) {
 		c.facts.candidateInvalid = utcSecond(now)
 	case st.candidate == candidateLoads && st.candFP == st.rootFP:
 		if err := filesafe.RemoveFileInRoot(c.dir.root, candidateFileName); err != nil {
-			c.logger.Warn("httpserver: a copy of the live root left as the candidate root file could not be removed",
+			c.logger.Warn("httpserver.root.remove_failed", "detail", "a copy of the root in use still lies there as the next one",
 				"file", candidateFileName, "error", err)
 		}
 		st.candidate = candidateAbsent
