@@ -297,10 +297,17 @@ func envelopeOf(t *testing.T, rec *httptest.ResponseRecorder) httpwire.Envelope 
 	return env
 }
 
-// logSink keeps every record a logger writes, as one line each.
+// logSink keeps every record a logger writes, as one line and as its fields.
 type logSink struct {
-	lines []string
-	mu    sync.Mutex
+	lines   []string
+	records []logRecord
+	mu      sync.Mutex
+}
+
+type logRecord struct {
+	level  slog.Level
+	name   string
+	fields map[string]any
 }
 
 func (*logSink) Enabled(context.Context, slog.Level) bool { return true }
@@ -308,13 +315,15 @@ func (*logSink) Enabled(context.Context, slog.Level) bool { return true }
 func (s *logSink) Handle(_ context.Context, r slog.Record) error {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "%s %s", r.Level, r.Message)
+	kept := logRecord{r.Level, r.Message, map[string]any{}}
 	r.Attrs(func(a slog.Attr) bool {
 		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value)
+		kept.fields[a.Key] = a.Value.Any()
 		return true
 	})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lines = append(s.lines, b.String())
+	s.lines, s.records = append(s.lines, b.String()), append(s.records, kept)
 	return nil
 }
 
@@ -325,6 +334,13 @@ func (s *logSink) all() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.lines)
+}
+
+// named is the records whose message is exactly name, of any level.
+func (s *logSink) named(name string) []logRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(s.records), func(r logRecord) bool { return r.name != name })
 }
 
 // has reports whether a line starts with level and holds every part.

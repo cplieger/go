@@ -291,7 +291,7 @@ func TestWithLogger_defaultIsTheOneSetWhenALineIsWritten(t *testing.T) {
 			if _, err := h.subscribe(grantReq(All()), Cursor{}, false); err != nil {
 				t.Fatal(err)
 			}
-			const line = "sse: client connected"
+			const line = "sse.client.connected"
 			if got := strings.Contains(laterLogged.String(), line); got == tt.own {
 				t.Errorf("the default set after New has the line: %v, want %v", got, !tt.own)
 			}

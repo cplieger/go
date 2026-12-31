@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -220,8 +221,13 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 			if got1xx.Load() != 0 || resp.StatusCode != http.StatusOK {
 				t.Errorf("the client read %d informational answers and a %d, want none and the 200", got1xx.Load(), resp.StatusCode)
 			}
-			if logged := sink.has("ERROR", "101"); logged != (code == http.StatusSwitchingProtocols) {
-				t.Errorf("logged a 101 at ERROR: %v; log %q", logged, sink.all())
+			switch dropped := sink.named("httpwire.handler.switch_dropped"); {
+			case code != http.StatusSwitchingProtocols:
+				if len(dropped) != 0 {
+					t.Errorf("a %d logged %v, want no dropped switch", code, dropped)
+				}
+			case len(dropped) != 1 || dropped[0].level != slog.LevelError || !strings.Contains(fmt.Sprint(dropped[0].fields["detail"]), "status 101"):
+				t.Errorf("logged %v, want one ERROR whose detail names the status 101", dropped)
 			}
 		})
 	}

@@ -113,10 +113,10 @@ func SetsCredential(ctx context.Context) bool { return reportIn(ctx).isOpen() }
 // logs at ERROR.
 func SetAccountHint(ctx context.Context, hint string) {
 	if hint != "" && !isAccountHint(hint) {
-		logErrorContext(ctx, "httpwire: SetAccountHint named a hint that is not 128 bits of base64url, ignored")
+		logErrorContext(ctx, "httpwire.hint.invalid", "detail", "SetAccountHint got a hint that is not 128 bits of base64url and ignored it: pass the hint your guard gives for the account, or an empty text after a sign-out.")
 		return
 	}
 	if !reportIn(ctx).name(hint) {
-		logErrorContext(ctx, "httpwire: SetAccountHint outside a SetsCredential row's producer run, ignored")
+		logErrorContext(ctx, "httpwire.hint.misplaced", "detail", "SetAccountHint was called outside the run of the producer of a SetsCredential row and changed nothing: call it in the producer, with the context it got.")
 	}
 }

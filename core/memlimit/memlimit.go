@@ -39,9 +39,10 @@ type Config struct {
 // variable is Go's own setting, which stands above the container's limit.
 const variable = "GOMEMLIMIT"
 
-// Set gives Go its part of the memory of the app's container as a soft limit, c.Share of it less
-// c.Beside, and a quarter of its share at least. It returns the limit in bytes. It returns 0 and changes nothing when the container has no
-// limit, or when GOMEMLIMIT is set. Call it once, first thing in main.
+// Set gives Go its part of the memory of the app's container as a soft limit, c.Share of it
+// less c.Beside, and a quarter of its share at least. It returns the limit in bytes. It returns
+// 0 and changes nothing when the container has no limit, when Go's part is below 32 MiB, or
+// when GOMEMLIMIT is set. Call it once, first thing in main.
 //
 // A soft limit never stops the app. When what it has in use comes close to the limit, Go
 // collects all the time and the app gets slow, so one line in the log says then that the
@@ -63,13 +64,21 @@ func Set(c Config) int64 {
 // SQLite maps.
 const notGos = 32 << 20
 
-// goal is Go's part of a container's memory, 0 for a container without a limit.
+// leastGo is the smallest limit. Go's own upkeep takes several MiB of it, so with less a small
+// program would clean up all the time that never comes near the container's limit without one.
+const leastGo = 32 << 20
+
+// goal is Go's part of a container's memory, 0 for none: in a container without a limit, and
+// where the part is below leastGo.
 func goal(memory int64, share float64, beside int64) int64 {
 	part := max(memory-max(memory/10, notGos), 0)
 	if share > 0 && share < 1 {
 		part = int64(float64(memory) * share)
 	}
-	return max(part-max(beside, 0), part/4)
+	if part = max(part-max(beside, 0), part/4); part < leastGo {
+		return 0
+	}
+	return part
 }
 
 // Container is the memory limit of the app's container in bytes, 0 for none.

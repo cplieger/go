@@ -63,6 +63,13 @@ func TestGoal(t *testing.T) {
 		{1000, 1.5, 0, 900},
 		{1000, -1, 0, 900},
 		{0, 0.5, 100, 0},
+		{64, 0, 0, 32},
+		{63, 0, 0, 0}, // the next ones would leave Go less than its own upkeep
+		{40, 0, 0, 0},
+		{32, 0, 0, 0},
+		{128, 0.25, 0, 32},
+		{100, 0.25, 0, 0},
+		{128, 0, 92, 0},
 	} {
 		if got := goal(c.memory<<20, c.share, c.beside<<20) >> 20; got != c.want {
 			t.Errorf("of %d MiB, share %v, with %d beside, Go gets %d, want %d", c.memory, c.share, c.beside, got, c.want)
