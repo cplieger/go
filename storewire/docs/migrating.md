@@ -10,6 +10,14 @@ Where a section has `Removes`, the check of its save warns with `save_deletes` a
 2. If a `Rule` of yours warns of the same deletion, take that out, or the page says it twice.
 3. If a set with `Removes` has no `May`, and reading takes another right than saving, give it one.
 
+## What waits for you remembers when it first saw a condition
+
+`needsapi.Config.Conditions` returns three values. The second one has the codes of which nobody can tell now, such as those of a disk that does not answer.
+
+1. Return `nil` as the second value of your function, or the codes that could not be asked. For a file of `sqlitestore` they are `State.Unasked`.
+2. If you serve `needs.list` yourself, take the conditions from `needs.Conditions(ctx)` in place of your own function, so that a mute fits them after a restart. Let `status.get` take them from there too.
+3. If you kept the beginning of a condition over a restart for the mutes, you can take that out.
+
 ## A settings file of an older version comes in
 
 `settings.import` takes a file that an older version of your app has written. Three cases that were `settings_file_foreign` have a code of their own now: `settings_file_newer`, `settings_file_too_old` and `settings_file_breaks_rule`.
