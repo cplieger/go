@@ -174,7 +174,7 @@ Say it to the store first at each start, before any job runs:
 
 ```go
 err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-	return settingsapi.Begin(ctx, tx, hasData)
+	return set.Begin(ctx, tx, hasData) // set is the settingsapi.Set that Adapter gets
 })
 ```
 
@@ -184,26 +184,43 @@ Ask before each of the four things, a deletion in the save that deletes. An erro
 
 ```go
 err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-	if ok, err := settingsapi.Confirmed(ctx, tx); !ok {
+	if ok, err := settingsapi.Confirmed(ctx, tx, settingsapi.Deletes); !ok {
 		return err // nothing is deleted yet
 	}
-	return deleteOlder(ctx, tx, days)
+	st, err := history.Get(ctx, tx)
+	if err != nil || len(st.Invalid) > 0 {
+		return err // nobody knows what somebody had chosen
+	}
+	return deleteOlder(ctx, tx, st.Value.Days)
 })
 ```
 
-The package `backupapi` does so by itself and removes no old backup before.
+Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. A stored value that this version cannot read is replaced by the start value. So look at `Invalid` before each of the four things.
 
-**A page shows one line above everything** while `confirmed` of `settings.sections` is false. It leads to the settings in question, and "These are right" there calls `settings.confirm`. Each section says in `effects` what the app does by it, and by which fields:
+An app that waits says so, and goes on with the rest. One that runs jobs elsewhere gives them no key before the yes, lets the running ones end and starts none. The package `backupapi` asks by itself and removes no old backup before.
+
+**A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm`. Each section says in `effects` what the app does by it, and by which fields:
 
 ```json
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }] }
 ```
 
-Name them in `Effects` of the section. One that has `Removes` has to name `deletes`.
+Name them in `Effects` of the section. In a section that is a map the fields are those of each entry, such as `hours` of each machine, and without `Fields` the whole map counts. A section with `Removes` has to name `deletes`. **What is in no `Effects` is never asked about,** so name each one.
 
-To confirm a start value that deletes is the same as to save it. So the call asks for what a save of every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+**One yes is for all that waits, and it holds until something is new:**
 
-A restore takes the answer away, also when somebody had confirmed the settings of today. The settings of the sign-in are no part of this.
+- After a restore each effect that your app names is asked about, also when somebody had confirmed the settings of today.
+- A file of settings that is brought in, and the settings of a backup, can be older than what somebody has chosen since, or lack a field. What they change is asked about. A program that brings a file in calls `settings.confirm` after it.
+- When a new version of your app goes by another value, such as fewer days, or by a field that is new, the effect that rests on it is asked about. The others go on. A field that has more below it, such as `retention`, counts with all of that.
+- What somebody has saved is not asked about again. Whoever has chosen 400 days goes by 400 before and after an update.
+
+`Begin` finds this out by itself, from `Effects` and from the values that the app goes by. A `Default` therefore gives the same each time: a number of days, and never the day that it means now.
+
+When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, and write the row again once the save of the settings has gone through.
+
+To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused, so show them "Ask its owner" in its place. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+
+The settings of the sign-in are no part of this.
 
 ## What the app cannot work without
 

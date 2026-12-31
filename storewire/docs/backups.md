@@ -46,7 +46,7 @@ if errors.Is(err, sqlitestore.ErrMissing) {
 	}
 	store, err = sqlitestore.Create(ctx, config)      // a new app
 }
-// app.store() has to return the store from here on, and settingsapi.Begin comes first
+// app.store() has to return the store from here on, and set.Begin of the settings comes first
 err = calls.Apply(ctx)                                // takes the saved settings over
 go backups.Nights(ctx, calls.Night)
 ```

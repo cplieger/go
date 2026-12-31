@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -64,6 +65,7 @@ const hint = "AAAAAAAAAAAAAAAAAAAAAA"
 // app is an app with three sections: one with a secret, one that belongs to the
 // installation, and one whose rule reads the first.
 type app struct {
+	of     *settingsapi.Set
 	set    *sqlitestore.Set
 	api    *httpwire.API
 	mail   *settings.Section[mail]
@@ -87,7 +89,7 @@ func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) h
 	if a.key {
 		p, scheme = httpwire.KeyPrincipal("k:1", nil), "key"
 	}
-	if access.Scope == a.lacks {
+	if access.Scope == a.lacks || !slices.Contains(access.Schemes, scheme) {
 		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
 	}
 	return httpwire.Admitted(r.Context(), p, scheme)
@@ -622,11 +624,13 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	a.config = func() sqlitestore.Config {
 		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), settingsapi.Part(), {Name: "app", Steps: append([]sqlitestore.Step{notes}, a.later...)}}}}}
 	}
+	_, fresh := os.Stat(dir)
 	if a.set, err = open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.set.Close(context.Background()) })
-	a.begin(t, false)
+	a.of = &set
+	a.begin(t, fresh == nil)
 	adapter, err := settingsapi.Adapter(set)
 	if err != nil {
 		t.Fatal(err)
@@ -654,7 +658,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 // begin is the first word of the app to its store.
 func (a *app) begin(t testing.TB, hasData bool) {
 	t.Helper()
-	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error { return settingsapi.Begin(ctx, tx, hasData) })
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error { return a.of.Begin(ctx, tx, hasData) })
 }
 
 func (a *app) inSave(t testing.TB, do func(context.Context, *sqlitestore.Tx) error) {

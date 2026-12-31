@@ -170,14 +170,6 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	if a.set, err = open(ctx, store); err != nil {
 		t.Fatal(err)
 	}
-	if db, err := a.set.DB("app"); err != nil && !a.goesOn {
-		t.Fatal(err)
-	} else if err == nil {
-		err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return settingsapi.Begin(ctx, tx, hasData) })
-		if err != nil && !a.goesOn {
-			t.Fatal(err)
-		}
-	}
 	config := backupapi.Config{
 		Backups: a.b, Store: store, Open: func() *sqlitestore.Set { return a.set }, Section: section, SettingsFile: "app",
 		Place: filepath.Join(a.root, "place"), Changes: "backups", Read: mayRead, Make: mayMake, Settings: maySet, Restore: admin, Setup: setup,
@@ -213,10 +205,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	if a.calls, err = backupapi.New(config); err != nil {
 		t.Fatal(err)
 	}
-	if a.applied = a.calls.Apply(ctx); a.applied != nil && !a.goesOn {
-		t.Fatal(a.applied)
-	}
-	set, err := settingsapi.Adapter(settingsapi.Set{
+	of := settingsapi.Set{
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
 		Read: mayRead, Save: maySet,
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
@@ -261,7 +250,15 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 			}
 			return a.calls.Apply(ctx)
 		},
-	})
+	}
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return of.Begin(ctx, tx, hasData) })
+	}
+	if a.applied = errors.Join(err, a.calls.Apply(ctx)); a.applied != nil && !a.goesOn {
+		t.Fatal(a.applied)
+	}
+	set, err := settingsapi.Adapter(of)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1153,6 +1150,26 @@ func TestTheNumbersCountOnceTheyAreConfirmed(t *testing.T) {
 	a.made(t)
 	if n := len(a.runs(t)); n != 7 {
 		t.Errorf("once they are confirmed there are %d, want 7", n)
+	}
+}
+
+// Somebody makes their backups in another way and has switched a kind off. It stays off after
+// a restore, also before anybody has confirmed the settings.
+func TestAKindThatIsOffStaysOff(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	run := a.made(t).Run
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":7,"by_key":0}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"}`))
+	a.again(t)
+	if a.confirmed(t) {
+		t.Fatal("the restore was confirmed already")
+	}
+	v := as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "", "Authorization", "Bearer made-up", "Account-Expect", ""))
+	if v = a.ended(t, v.Attempt); v.Failed != backupapi.TroubleNotKept {
+		t.Errorf("a key makes one: %+v", v)
 	}
 }
 

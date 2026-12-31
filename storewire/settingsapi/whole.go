@@ -30,9 +30,10 @@ type Sections struct {
 	// sections that the caller may not read, too.
 	Missing [][]string `json:"missing"`
 	// Confirmed is false while the app has data that is older than its settings and nobody
-	// has said that these are right. Until then it deletes, trusts and shares nothing by them.
-	// The set of the sign-in leaves it out.
-	Confirmed *bool `json:"confirmed,omitempty"`
+	// has said that these are right. Waits are the effects it leaves alone until then. The set
+	// of the sign-in leaves both out.
+	Confirmed *bool    `json:"confirmed,omitempty"`
+	Waits     []Effect `json:"waits,omitempty"`
 }
 
 // SectionState is a section without its values.
@@ -151,7 +152,7 @@ func (s *Set) whole() part {
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something.",
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something. What the app deletes, trusts, shares or starts by a value that the file has changed waits until somebody confirms the settings.",
 				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
 			},
 		},
@@ -179,12 +180,12 @@ func (s *Set) whole() part {
 // confirmable leaves out the set of the sign-in: the app's own settings are confirmed.
 func (s *Set) confirmable() bool { return s.Name == ownSet }
 
-func (s *Set) confirmed(ctx context.Context, q sqlitestore.Queryer) (*bool, error) {
-	if !s.confirmable() {
-		return nil, nil //nolint:nilnil // the answer leaves it out
+func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (err error) {
+	if s.confirmable() {
+		out.Waits, err = waiting(ctx, q)
+		out.Confirmed = new(len(out.Waits) == 0)
 	}
-	is, err := Confirmed(ctx, q)
-	return &is, err
+	return err
 }
 
 func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
@@ -206,7 +207,7 @@ func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 			}
 		}
 		if out.Missing, err = s.missing(ctx, tx, set); err == nil {
-			out.Confirmed, err = s.confirmed(ctx, tx)
+			err = s.waits(ctx, tx, &out)
 		}
 		return err
 	})
@@ -380,8 +381,10 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 		}
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		rep, err = s.takeFile(ctx, tx, mine, b, lacks)
-		return err
+		return s.fromFile(ctx, tx, func() (err error) {
+			rep, err = s.takeFile(ctx, tx, mine, b, lacks)
+			return err
+		})
 	})
 	if err != nil {
 		return out, err
