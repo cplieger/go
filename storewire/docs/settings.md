@@ -192,7 +192,9 @@ Name them in `Effects` of the section. One that has `Removes` has to name `delet
 
 To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 
-A restore takes the answer away, also when somebody had confirmed the settings of today. The settings of the sign-in are no part of this.
+A restore takes the answer away, also when somebody had confirmed the settings of today. When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin` and write the row again.
+
+The settings of the sign-in are no part of this.
 
 ## What the app cannot work without
 

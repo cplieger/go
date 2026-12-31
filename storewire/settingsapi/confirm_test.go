@@ -103,6 +103,11 @@ func TestAnotherStartValueIsAskedAbout(t *testing.T) {
 	next("once somebody has confirmed it", true, true)
 	effects = append(slices.Clone(byHours), settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{"report"}})
 	next("something new that it shares", true, false)
+	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	a.inSave(t, settingsapi.AskAgain)
+	next("the data of another file is from a backup", true, false)
 }
 
 // A section that only a person saves is confirmed by a person, and Saving is asked as in every

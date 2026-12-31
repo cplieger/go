@@ -175,10 +175,17 @@ func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error
 	if err != nil || is && was == basis {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "delete from settingsapi_confirmed"); err != nil || hasData {
+	if err = AskAgain(ctx, tx); err != nil || hasData {
 		return err
 	}
 	return confirm(ctx, tx, "", basis)
+}
+
+// AskAgain takes the yes back, for an app whose data is in another file than its settings: when
+// a restore has brought that one back alone, call it before [Set.Begin].
+func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
+	_, err := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
+	return err
 }
 
 // Confirmed says whether the app may go by its settings in what nobody can take back. Before,
