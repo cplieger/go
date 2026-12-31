@@ -253,12 +253,16 @@ func TestPorts_Visitor(t *testing.T) {
 			var got []signIn
 			look := func(r *http.Request) { got = append(got, signIn(p.Visitor(r))) }
 			c.Outer = []httpserver.Middleware{func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { look(r); next.ServeHTTP(w, r) })
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					look(r)
+					// Between here and the gate somebody saves other proxies.
+					if err := p.Apply(r.Context(), &httpserver.PortSettings{TrustedProxies: []string{"192.0.2.1"}}); err != nil {
+						t.Error(err)
+					}
+					next.ServeHTTP(w, r)
+				})
 			}}
 			c.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				if err := p.Apply(r.Context(), &httpserver.PortSettings{TrustedProxies: []string{"192.0.2.1"}}); err != nil {
-					t.Error(err)
-				}
 				r.Header.Set("X-Forwarded-For", "198.51.100.1")
 				look(r)
 			})

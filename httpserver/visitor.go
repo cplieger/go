@@ -36,7 +36,6 @@ func (p *Ports) Visitor(r *http.Request) Visitor {
 // arrival is how a request counts: whose it is, whether a trusted proxy handed it on, and
 // whether it came over HTTPS.
 type arrival struct {
-	by        *TrustedProxies
 	res       ClientResolution
 	forwarded bool
 	https     bool
@@ -46,10 +45,10 @@ type arrivalKey struct{}
 
 // arrived is what keepArrival has kept of r, or r judged now.
 func (t *TrustedProxies) arrived(r *http.Request) *arrival {
-	if a, ok := r.Context().Value(arrivalKey{}).(*arrival); ok && a.by == t {
+	if a, ok := r.Context().Value(arrivalKey{}).(*arrival); ok {
 		return a
 	}
-	a := &arrival{by: t}
+	a := new(arrival)
 	a.res, a.forwarded, a.https = t.live.Load().transport(r)
 	return a
 }
