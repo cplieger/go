@@ -121,21 +121,28 @@ c.Facts.SetText("grant", "other")
 
 `health.KeyFileMissing()` is the one code for a key file that is gone while something sealed with its key is still stored, such as the password of another service. It is a `problem` without a subject. Its text fact `path` says where the file has to be, so a person can put it back.
 
-A key file that is not there says two different things, so ask your store first:
+A key file that is not there can mean three things, so ask your store before you make a key:
 
 | Sealed values in the store | What it is | What your app does |
 | --- | --- | --- |
 | none | a first start | makes the key |
 | some | a lost key file | makes no key, raises this condition and goes on without these values |
+| the store cannot be asked | not known | makes no key, and shows the store's own condition |
 
-With [`sealed`](../../core/sealed/docs/key-file.md), `OpenKeyFile` returns a `KeyFile` that holds no key in both cases. Call its `Create` only in the first one: with a new key, the values under the old one can never be read again.
+With [`sealed`](../../core/sealed/docs/key-file.md), the key file is not there when `OpenKeyFile` returns no error and its `Sealer` has no current key in `KeyIDs`. Any error of `OpenKeyFile` is another fault, such as a file of another user or a second program that holds it: the file can be there, so do not raise this condition for it. A `Sealer` answers `ErrNoKey` in both cases, so do not go by that.
 
 ```go
-if keyIsMissing && sealedValues > 0 {
+keys, err := sealed.OpenKeyFile(ctx, keyPath, opts...)
+if err == nil && keys.Sealer().KeyIDs().Current == "" && sealedValues > 0 {
 	c := health.Condition{Code: "key_file_missing", Level: health.LevelProblem, Since: since}
 	c.Facts.SetText("path", health.Text(keyPath))
 }
 ```
+
+Two ways lead out of it:
+
+- **The file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
+- **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again.
 
 ## Testing derived conditions
 
