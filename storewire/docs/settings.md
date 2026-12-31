@@ -98,6 +98,8 @@ Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, 
 },
 ```
 
+A rule runs in the turn of the save, and all other saves wait for it. So look at everything outside of the store before, in `Look`: whether a file is there, or a folder on a share that can hang. `Rule` finds the answer with `settingsapi.Looked(ctx)`. A check does not run `Look`, and `Looked` is nil then: a check runs while somebody types and asks for no recent sign-in, so it must not tell what your server has. The person reads it when they save.
+
 The codes you refuse with, here `mail_no_password`, stand in the `Codes` of the row and in the catalog of your table, and those you warn with in `Warns`. That goes for the section's own `Check` too. A code that is missing there fails the call with `internal_error`, and the log says which row it was.
 
 It runs in the save, in the check and in an import, so all three say the same. It reads and changes nothing. It finds the rows of your app as they were, since every `Saved` runs after it, also in an import. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.

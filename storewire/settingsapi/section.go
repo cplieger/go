@@ -37,6 +37,12 @@ type Section[T, S any] struct {
 	// save, so compare with was. An error is answered by the section's Codes and
 	// Owners.
 	Rule func(ctx context.Context, q sqlitestore.Queryer, f *Findings, was *T, now T) error
+	// Look looks at what lies outside of the store and can take long, such as whether a file
+	// on a share is there. It runs before a save takes its turn, so no other save waits for it,
+	// and Rule gets its answer from [Looked]. A check and an import do not run it: a check asks
+	// for no recent sign-in, so it must not tell what the server has. An error is answered as
+	// one of Rule.
+	Look func(ctx context.Context, now T) (any, error)
 	// Saved writes what has to be saved in the same step. st.Changed names the
 	// fields that are new. Its error takes the whole save back. What can be
 	// refused at a field belongs into Rule, since the check does not run Saved.
@@ -208,6 +214,9 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				if e := s.mayRemove(ctx, set, c.Body.Value, c.IfMatch); e != nil {
 					return v, e
 				}
+				if ctx, err = s.looks(ctx, c.Body.Value); err != nil {
+					return v, err
+				}
 				err = set.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 					v, err = viewed(s.put(ctx, tx, set.Who(ctx), c.Body, c.IfMatch))
 					return err
@@ -302,6 +311,20 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 		return httpwire.AtFields(ctx, s.lacks(ctx, set, httpwire.RequirePerson), fields...)
 	}
 	return nil
+}
+
+type lookedKey struct{}
+
+// Looked is what the Look of the section that is being saved has answered, for its Rule, and
+// nil in a check and in an import.
+func Looked(ctx context.Context) any { return ctx.Value(lookedKey{}) }
+
+func (s *Section[T, S]) looks(ctx context.Context, now T) (context.Context, error) {
+	if s.Look == nil {
+		return ctx, nil
+	}
+	found, err := s.Look(ctx, now)
+	return context.WithValue(ctx, lookedKey{}, found), err
 }
 
 // deleting are the fields by which a save deletes something, in the body of a call.
