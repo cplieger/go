@@ -54,6 +54,10 @@ type helper struct {
 
 const anything = "*"
 
+// limited is slogx's logger for lines that come often. Its Log has slog's arguments behind
+// others of its own.
+const limited = "Limited"
+
 // scope is a function that a call stands in.
 type scope struct {
 	typ  *ast.FuncType
@@ -180,6 +184,10 @@ func (f *folder) keepValue(to, value ast.Expr) {
 		if id, ok := to.(*ast.Ident); ok {
 			f.variables[id.Name] = append(f.variables[id.Name], typeName(x.Type))
 		}
+	case *ast.CallExpr:
+		if id, ok := to.(*ast.Ident); ok && typeName(x.Fun) == "New"+limited {
+			f.variables[id.Name] = append(f.variables[id.Name], limited)
+		}
 	case *ast.FuncLit:
 		switch to := to.(type) {
 		case *ast.Ident:
@@ -201,8 +209,8 @@ func (f *folder) check() {
 		if !ok {
 			return
 		}
-		i, ok := at[fun.Sel.Name]
-		if !ok || len(call.Args) <= i || !f.isLine(in, call, fun, i) {
+		i, ok := f.place(in, call, fun)
+		if !ok {
 			return
 		}
 		f.lines++
@@ -236,6 +244,16 @@ func (f *folder) each(do func(in []scope, n ast.Node)) {
 			return true
 		})
 	}
+}
+
+// place is where the message stands among the arguments, when the call is a log line.
+func (f *folder) place(in []scope, call *ast.CallExpr, fun *ast.SelectorExpr) (int, bool) {
+	i, ok := at[fun.Sel.Name]
+	if typ, _ := f.typeOf(in, fun.X); typ == limited {
+		i, ok = 4, fun.Sel.Name == "Log" // after the logger, the level and the key
+		return i, ok && len(call.Args) > i
+	}
+	return i, ok && len(call.Args) > i && f.isLine(in, call, fun, i)
 }
 
 // isLine tells a log line from another method of the same name.
