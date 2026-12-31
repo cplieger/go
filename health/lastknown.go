@@ -20,8 +20,8 @@ type LastKnown struct {
 // Fill answers active, everything that is wrong now, and behind it each
 // condition of the call before that active does not have and whose code is in
 // unknown, the codes that could not be asked this time. Such a condition stays,
-// with the facts it had, until a call no longer names its code. A code stands for
-// all its instances, those of another source too.
+// with the facts it had, until active has it again or a call no longer names its
+// code. A code stands for all its instances, those of another source too.
 //
 // Of two calls at the same time the one that ends last is kept.
 func (k *LastKnown) Fill(active []Condition, unknown ...string) []Condition {

@@ -204,7 +204,7 @@ func (s *Status) Conditions(ctx context.Context) []health.Condition {
 
 - Name each code that the lost source can hold, a code it shares with another source too. `sqlitestore` tells you its own in `State.Unasked`.
 - Every condition of such a code stays with the facts it had, also one of another source, until a call no longer names the code. One that begins is there at once.
-- Put a condition into your list that says what went away. Its text is what helps, and the others stand beside it.
+- Put a condition into your list that says what went away. Its text is what helps, and the others stand beside it. That is for a source that goes away while your app runs: an app whose data folder is missing at its start does not start.
 - What is kept is in memory. After a restart the codes that nobody can ask are not in the list.
 
 ## The metric family
@@ -317,7 +317,7 @@ last_over_time(
 
 The level is a filter on the line and stands before the parser, because Loki [misreads a label filter](https://github.com/grafana/loki/issues/11334) behind a `logfmt` that names its keys.
 
-`Repeat` and the range belong together. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
+`Repeat` and the range belong together, and `Record` repeats a line only when it is called, so call it more often than that. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 
 The rule needs two things to be so:
 
