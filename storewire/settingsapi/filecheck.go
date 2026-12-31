@@ -94,10 +94,8 @@ func (w within) Read(ctx context.Context, do func(context.Context, *sqlitestore.
 
 // tryFile brings the file b in and says what has changed. The caller takes it back.
 func (s *Set) tryFile(ctx context.Context, in within, b []byte) (CheckedFile, error) {
-	out := CheckedFile{
-		Imported: nothingYet(), Checked: httpwire.Checked{Fields: map[string]httpwire.CheckedField{}, Warnings: []httpwire.CheckedWarning{}},
-		After: map[string]json.RawMessage{}, Tables: []ChangedTable{},
-	}
+	out := CheckedFile{After: map[string]json.RawMessage{}, Tables: []ChangedTable{}}
+	out.Imported, out.Fields, out.Warnings = nothingYet(), map[string]httpwire.CheckedField{}, []httpwire.CheckedWarning{}
 	was, err := s.tables(ctx, in)
 	if err != nil {
 		return out, err
@@ -108,30 +106,15 @@ func (s *Set) tryFile(ctx context.Context, in within, b []byte) (CheckedFile, er
 	}
 	rep, err := s.fromFile(ctx, in.tx, s.without(ctx, s.maySave), b)
 	if err != nil {
-		return out, refuseAt(&out.Checked, err)
+		err = out.refuse(err)
+		return out, err
 	}
 	out.Imported = s.cameOf(&rep)
 	for i, p := range s.sections {
 		if !slices.Contains(rep.Sections, p.name) {
 			continue
 		}
-		if err = p.imported(ctx, in.tx, before[i], nil); err != nil {
-			if err = refuseAt(&out.Checked, err); err != nil {
-				return out, err
-			}
-			continue
-		}
-		gone, err := p.losing(ctx, in.tx, before[i])
-		if err != nil {
-			return out, err
-		}
-		out.Warnings = append(out.Warnings, gone...)
-	}
-	for name := range rep.Changed {
-		v, err := s.section(name).view(ctx, in.tx)
-		if err == nil {
-			out.After[name], err = json.Marshal(v.FieldByName("Value").Interface())
-		}
+		err = out.judge(ctx, in.tx, p, before[i])
 		if err != nil {
 			return out, err
 		}
@@ -145,8 +128,28 @@ func (s *Set) tryFile(ctx context.Context, in within, b []byte) (CheckedFile, er
 	return out, err
 }
 
-// refuseAt puts the fields of a refusal into c, and answers an error that names none.
-func refuseAt(c *httpwire.Checked, err error) error {
+// judge says of a section that the file has changed what it would be, what is refused in it and
+// what it deletes.
+func (c *CheckedFile) judge(ctx context.Context, tx *sqlitestore.Tx, p *sectionPart, before any) error {
+	if len(c.Changed[p.name]) > 0 {
+		v, err := p.view(ctx, tx)
+		if err == nil {
+			c.After[p.name], err = json.Marshal(v.FieldByName("Value").Interface())
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := p.imported(ctx, tx, before, nil); err != nil {
+		return c.refuse(err)
+	}
+	gone, err := p.losing(ctx, tx, before)
+	c.Warnings = append(c.Warnings, gone...)
+	return err
+}
+
+// refuse takes over the fields of a refusal, and answers an error that names none.
+func (c *CheckedFile) refuse(err error) error {
 	e, is := errors.AsType[*httpwire.Error](err)
 	if !is || len(e.Fields) == 0 {
 		return err

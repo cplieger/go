@@ -60,6 +60,7 @@ Every field but a `*httpwire.Null` is sent with each save, so leave `omitempty` 
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
+| `settings.import.check` | `POST /settings/import/check` | What such a file would change, and saves nothing |
 | `settings.all` | `GET /settings/all` | Every section with its values. Only with a `settingsapi.All` among the rows |
 
 A section looks like this, and a save sends the same `value`:
@@ -274,6 +275,18 @@ The file has every section that somebody has saved, less those of the installati
 A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
 
 An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks stays as it is here, or has its default in a section that nobody has saved. What was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
+
+**Ask `settings.import.check` first,** with the same file, and show the person what it says before they press the button:
+
+| Field | What it says |
+| --- | --- |
+| `changed`, `after` | The fields that would be new, by section, and the values that each such section would have. A map or a list is taken whole, so an entry that the file lacks is named here as well. The values of now are those of `settings.mail.get` |
+| `tables` | How many rows of each table would go and come. One that would have another value counts in both |
+| `warnings` | `save_deletes` at each field by which the app deletes something once somebody has confirmed the settings, with the number where the section has `Losses` |
+| `fields` | What the import would refuse, by its path in the file, as `mail.port` |
+| `secrets_missing`, `kept`, `absent`, `unknown` | As in the answer of the import |
+
+A file that is refused as a whole, such as one of another app, is refused here in the same way. The check asks for the right to read each section beside the right to save it. It brings the file in and takes everything back, so `Take` of a table writes through its `tx` alone. `Saved`, `Saving` and `Landed` do not run.
 
 ## The time zone of your app
 
