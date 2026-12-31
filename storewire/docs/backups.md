@@ -62,6 +62,8 @@ An app that has lost its data and begins with an empty store beside its backups 
 
 `storecmd.Explain` says which command brings the data back. `--from=FOLDER` names a folder that a person has mounted.
 
+Make the `Config` for the server and for the command in one function. A part that only the server names, such as `settingsapi.Part()`, makes each backup one of a newer version for the command, and it brings none back. And where a section has secrets, `settings.New` refuses to go without a sealer: the command opens no secret, so give it `sealed.NewEphemeral()`. Try it once with your built program: `store backup`, change something, `store restore`, start, then `store back`.
+
 List `calls.Adapter()` in the `Adapters` of your table and mount its rows. Put `calls.Row()` among the rows of your settings and `calls.Apply` into the `Landed` of that set, so that a saved setting takes effect at once:
 
 ```go
