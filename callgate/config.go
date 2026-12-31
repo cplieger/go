@@ -51,7 +51,8 @@ type Config struct {
 	// Inside a call or not, net/http following such an attempt or a write it
 	// names with another method is refused write_redirect.
 	WriteOf func(*http.Request) (write, known bool)
-	// Logger receives the gate's own failures, such as a disable record it
+	// Logger receives one line at ERROR when a credential goes off, and the
+	// gate's own failures, such as a disable record it
 	// could not write, a store's named by its error's class (context
 	// canceled, deadline exceeded or store error) and never its text; nil is
 	// slog.Default(). An attempt logs on the Logger of the Config its call was
@@ -274,17 +275,15 @@ type DisableReason int
 
 // The disable reasons.
 const (
-	DisableRefused  DisableReason = iota + 1 // one refusal the classifier attributed to the credential
-	DisableRepeated                          // three refusals in a row the classifier did not attribute
+	// DisableRepeated is three refusals in a row. 1 was one refusal alone, which disables
+	// nothing any more.
+	DisableRepeated DisableReason = 2
 )
 
 // String is r's snake_case name, or DisableReason(n) for a value outside the
 // set.
 func (r DisableReason) String() string {
-	switch r {
-	case DisableRefused:
-		return "refused"
-	case DisableRepeated:
+	if r == DisableRepeated {
 		return "repeated"
 	}
 	return "DisableReason(" + strconv.Itoa(int(r)) + ")"

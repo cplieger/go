@@ -9,6 +9,6 @@ This page lists what callgate leaves out on purpose, with the reason and what to
 | A budget reserve | Deferring reads at a reserve needs the pool a request draws on before it is sent, which only the upstream's client knows | The client defers and the classifier answers `Deferred` |
 | A counter shared across gates | Each gate holds its own service, and GitHub's concurrency and points limits arrive as secondary limits, which hold the connection | One gate per service, or a `Set` group for one App's gates |
 | Persisted holds and cooldowns | A hold or a cooldown lasts minutes, and after a restart the upstream's next answer sets it again | Only a disabled credential is stored, through `DisableStore` |
-| Metrics and log lines of its own | The app owns its series and labels | `Config.Observer` reports every call and state change, and only the gate's own failures are logged |
+| Metrics of its own, and a log line for each call | The app owns its series and labels | `Config.Observer` reports every call and state change. The gate logs a credential that goes off, and its own failures |
 | An HTTP revalidation cache | `Cache` keeps a value for a fixed time, for upstreams with no validators | [httpcache](https://github.com/cplieger/go/tree/main/httpcache) serves `304 Not Modified` answers |
 | A clock interface | Tests run under `testing/synctest`, whose fake clock drives `time.Now` and every timer | `synctest.Test` in the app's own tests |

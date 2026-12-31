@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 // Config names the files of an app and what is in them.
@@ -31,6 +33,11 @@ type Config struct {
 	// or change after that. Those of an older update go before when the room is
 	// needed. The zero value is 30 days.
 	KeepOld time.Duration
+	// Signs are what only an app that has run before leaves behind, absolute: the file with
+	// its key, and its backups where they are not in "backups" beside the live folder. For
+	// these name the folder, or their names in it when another app can have its own there:
+	// "/backups/notes-*.db". With one of them there and no store, [Create] is [ErrLost].
+	Signs []string
 	// Logger takes warnings and the steps of an update. Nil is what slog.Default()
 	// is at that moment.
 	Logger *slog.Logger
@@ -40,7 +47,7 @@ func (c *Config) log() *slog.Logger { return cmp.Or(c.Logger, slog.Default()) }
 
 // File is one SQLite file of an app.
 type File struct {
-	// Name makes the file: "notes" is notes.db. It has letters, digits, - and _.
+	// Name makes the file: "notes" is notes.db. It has lower case letters, digits, - and _.
 	Name string
 	// Parts are the owners of the tables in it, libraries first.
 	Parts []Part
@@ -88,13 +95,13 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 			return nil, err
 		}
 	} else if here, err := exists(c.Dir); err != nil {
-		return nil, err
+		return nil, orNotMounted(c.Dir, err)
 	} else if !here {
-		return nil, ErrMissing
+		return nil, orNotMounted(c.Dir, ErrMissing)
 	}
 	fuse, err := c.judgeDir()
 	if err != nil {
-		return nil, err
+		return nil, orNotMounted(c.Dir, err)
 	}
 	s := &Set{c: c, fuse: fuse, dbs: map[string]*DB{}, errs: map[string]error{}, left: map[string]error{}, coming: map[string]bool{}, goes: map[string]bool{}}
 	wait, cancel := context.WithTimeout(ctx, lockWait)
@@ -112,6 +119,64 @@ func take(ctx context.Context, c Config, birth bool) (*Set, error) {
 	}
 	s.clean()
 	return s, nil
+}
+
+// lost looks for what a store that is gone has left. What cannot be read is no sign that
+// nothing is there.
+func (c *Config) lost(ctx context.Context) error {
+	for _, p := range append([]string{filepath.Join(filepath.Dir(filepath.Clean(c.Dir)), "backups")}, c.Signs...) {
+		is, err := silent.Call(ctx, silent.Look, func() (bool, error) { return leftAt(p) })
+		if err != nil {
+			return err
+		}
+		if is {
+			return ErrLost
+		}
+	}
+	return nil
+}
+
+// leftAt reports a file, or a folder that has backups or names the one that does. Other
+// things can lie in an empty folder of a NAS or a new disk.
+func leftAt(p string) (bool, error) {
+	ours := func(name string) bool { return filepath.Ext(name) == ".db" }
+	if dir, names := filepath.Split(p); strings.Contains(names, "*") {
+		p, ours = dir, func(name string) bool { is, _ := filepath.Match(names, name); return is }
+	}
+	st, err := os.Stat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !st.IsDir() {
+		return err == nil, plain(err)
+	}
+	all, err := os.ReadDir(p)
+	for _, e := range all {
+		is := e.Name() == "elsewhere"
+		if ours(e.Name()) {
+			is, err = isSQLite(filepath.Join(p, e.Name()))
+		}
+		if is || err != nil {
+			return is, plain(err)
+		}
+	}
+	return false, plain(err)
+}
+
+// isSQLite tells a file of SQLite from one of another database, which an app can have used
+// before.
+func isSQLite(p string) (bool, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	b := make([]byte, len(sqliteMagic))
+	n, err := io.ReadFull(f, b)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return n == 0, nil // an empty one can be what a full disk has left of a backup
+	}
+	return string(b) == sqliteMagic, err
 }
 
 // storeIn lists what a folder holds of a store.
@@ -174,8 +239,8 @@ func (c *Config) valid() error {
 		return fmt.Errorf("%w: a store needs an absolute folder and at least one file", ErrConfig)
 	}
 	for i, f := range c.Files {
-		if f.Name == "" || strings.Trim(strings.ToLower(f.Name), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
-			return fmt.Errorf("%w: file %d has no name of its own, of letters, digits, - and _", ErrConfig, i+1)
+		if f.Name == "" || strings.Trim(f.Name, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" || slices.ContainsFunc(c.Files[:i], func(o File) bool { return o.Name == f.Name }) {
+			return fmt.Errorf("%w: file %d has no name of its own, of lower case letters, digits, - and _", ErrConfig, i+1)
 		}
 		if err := f.valid(); err != nil {
 			return err
@@ -198,9 +263,18 @@ func (f *File) valid() error {
 
 // Create makes the files of a new store and opens them. A folder that holds
 // anything of a store already is [ErrExists]: a file, a log whose file is lost, a
-// file from before an update. In a folder that is gone with its container it is
-// [ErrNotMounted], and so are [Restore] and [Reset] where no store is yet.
-func Create(ctx context.Context, c Config) (*Set, error) {
+// file from before an update. Where only a backup or a key says that there was one it is
+// [ErrLost], since an empty app beside them would look like a new one to everybody. In a
+// folder that is gone with its container it is [ErrNotMounted], and so are [Restore] and
+// [Reset] where no store is yet.
+func Create(ctx context.Context, c Config) (*Set, error) { return create(ctx, c, false) }
+
+// CreateAnew is [Create] beside a backup or a key of a store that is gone: for an app whose
+// setup shows the backups first to whoever sets it up, or that a person has told to begin
+// with nothing.
+func CreateAnew(ctx context.Context, c Config) (*Set, error) { return create(ctx, c, true) }
+
+func create(ctx context.Context, c Config, anew bool) (*Set, error) {
 	s, err := take(ctx, c, true)
 	if err != nil {
 		return nil, err
@@ -209,6 +283,12 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 	if err != nil || len(left) > 0 {
 		s.release()
 		return nil, cmp.Or(err, ErrExists)
+	}
+	if !anew { // take has undone what a power cut left of a restore
+		if err = c.lost(ctx); err != nil {
+			s.release()
+			return nil, err
+		}
 	}
 	files := make([]changed, len(c.Files))
 	for i, f := range c.Files {
@@ -225,14 +305,15 @@ func Create(ctx context.Context, c Config) (*Set, error) {
 // Its error is one of the folder, the lock or the update. A single file that
 // does not open leaves the others usable, and [Set.DB] says why. With no file
 // there at all the error is [ErrMissing]: the app decides whether that is a
-// first start.
+// first start. In a folder of the container, or one that the app cannot enter there, it is
+// [ErrNotMounted].
 func Open(ctx context.Context, c Config) (*Set, error) {
 	s, err := take(ctx, c, false)
 	if err != nil {
 		return nil, err
 	}
 	if err = s.openAll(ctx); err == nil {
-		err = s.nothing()
+		err = orNotMounted(c.Dir, s.nothing())
 	}
 	if err == nil {
 		err = s.update(ctx)
@@ -441,6 +522,7 @@ func (s *Set) buildOne(ctx context.Context, f File, isNew bool) error {
 	p := s.path(f.Name)
 	if isNew {
 		if err := inOrder(
+			func() error { return remove(noteOf(p)) },
 			func() error { return put(eof{}, p) },
 			func() error { return emptyLog(walOf(p)) },
 			func() error { return syncPath(s.c.Dir) },

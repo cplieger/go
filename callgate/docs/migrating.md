@@ -2,6 +2,33 @@
 
 This page lists, newest first, what each breaking change of callgate changed and the edits an app makes for it. To find the steps between your pin and the new one, run `git diff callgate/<your version>..callgate/<new version> -- callgate/docs/migrating.md` in a clone of cplieger/go, such as `git diff callgate/v1.0.0-dev.22..callgate/v1.0.0-dev.29 -- callgate/docs/migrating.md`, and do the edits it adds oldest first.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `callgate: an attempt inside Act was refused before it was sent: it may write, and whether it does is not known` | `callgate.attempt.undeclared` |
+| `callgate: a cache fetch panicked after every caller left` | `callgate.cache.panicked` |
+| `callgate: a check panicked after every caller left` | `callgate.check.panicked` |
+| `callgate: past 64 disable records the oldest could not be dropped; the next refusal drops it` | `callgate.record.drop_failed` |
+| `callgate: past 64 disable records the oldest was dropped, and its credential may be sent again` | `callgate.record.dropped` |
+| `callgate: the credential's disable records could not be read` | `callgate.record.read_failed` |
+| `callgate: the credential could not be checked against its disable records` | `callgate.record.read_failed` |
+| `callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again` | `callgate.record.write_failed` |
+| `callgate: the write cap's old writes could not be pruned` | `callgate.write.prune_failed` |
+
+`callgate.record.read_failed` says in `step` whether the records could not be read or not be compared.
+
+## Every refused credential waits before it goes off
+
+A `Refused` answer that was `Attributed` disabled the credential at once. Now every `Refused` makes it wait 5 and then 30 minutes, and the third in a row disables it.
+
+1. `DisableRefused` is gone. `DisableRepeated` keeps its value 2, and a stored record with the value 1 still disables its credential. Delete your branch for `DisableRefused`.
+2. Leave `Attributed` out of a `Refused` answer. It counts only for a `Transient` one, where it says that a write did not run.
+3. A page that shows the state of a key shows `credential_wait` with `Until` for up to 35 minutes, before it shows `credential_disabled`.
+4. The gate logs `callgate.credential.disabled` at ERROR once when a credential goes off. If your app writes such a line from `Observer.State`, delete it.
+
 ## A write that provably never left did not run
 
 `Act` and `OutcomeOf` answer `OutcomeRefused` for a write whose error `httpclient.Unsent` proves unsent, such as a connection that took too long to open. They answered `OutcomeUnknown`. In turn a cause proves nothing by itself any more: `CauseDNS`, `CauseRefused` and `CauseTLS` without that proof, and a 301, 302 or 303, are `OutcomeUnknown`. `Wrap` watches an `*http.Transport` for the proof.
@@ -21,7 +48,7 @@ callgate's go.mod requires httpwire v1.0.0-dev.87, whose catalog refuses a 429 c
 
 A disable record says why the gate turned the credential off as a typed value: `Record.Reason` is a `DisableReason`, `DisableRefused` or `DisableRepeated`, in place of English text, and `Record.Status` is the HTTP status of the answer that turned it off, 0 when it had none. `State` carries both as `Disable` and `Status`, and `State.Status` also gives the refused answer's status during a `credential_wait`. Make these edits in order:
 
-1. In your `DisableStore`, keep `Reason` and `Status` as their own fields: `PutDisable` stores both and `Disables` returns both. Convert the records your store wrote before this release: keep `Fingerprint` and `At`, and set `Reason` to 0 or `DisableRefused` and `Status` to 0. A store that fails to decode an old record makes `Disables` fail, which refuses the gate's calls `upstream_credential_wait` and fails `Probe` and `Forget`. A converted record with `Reason` 0 still disables its credential, with `State.Disable` 0 and `State.Reason` "the credential was disabled", until a passing `Probe` or `Forget` deletes it.
+1. In your `DisableStore`, keep `Reason` and `Status` as their own fields: `PutDisable` stores both and `Disables` returns both. Convert the records your store wrote before this release: keep `Fingerprint` and `At`, and set `Reason` and `Status` to 0. A store that fails to decode an old record makes `Disables` fail, which refuses the gate's calls `upstream_credential_wait` and fails `Probe` and `Forget`. A converted record with `Reason` 0 still disables its credential, with `State.Disable` 0 and `State.Reason` "the credential was disabled", until a passing `Probe` or `Forget` deletes it.
 2. Where the app matched `State.Reason`'s text, switch on `State.Disable` and `State.Status`. `Reason` stays the row's display text and keeps its wording.
 
 ## Upgrading to v1.0.0-dev.22

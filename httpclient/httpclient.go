@@ -647,7 +647,7 @@ func Drain(body io.ReadCloser) { drain(body, slog.Default()) }
 func drain(body io.ReadCloser, log *slog.Logger) (closed bool) {
 	timer := time.AfterFunc(drainTime, func() { _ = body.Close() })
 	if _, err := io.CopyN(io.Discard, body, drainLimit); err != nil && !errors.Is(err, io.EOF) {
-		log.Debug("failed to drain response body")
+		log.Debug("httpclient.body.drain_failed")
 	}
 	return !timer.Stop()
 }

@@ -220,8 +220,8 @@ func TestRecoverer_nilOptionIgnoredAndDefaultLogger(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("records on the later slog.Default = %d, want 1", len(recs))
 	}
-	if recs[0].Level != slog.LevelError || recs[0].Message != "httpserver: recovered from panic" {
-		t.Errorf("record = %v %q, want Error %q", recs[0].Level, recs[0].Message, "httpserver: recovered from panic")
+	if recs[0].Level != slog.LevelError || recs[0].Message != "httpserver.handler.panicked" {
+		t.Errorf("record = %v %q, want Error %q", recs[0].Level, recs[0].Message, "httpserver.handler.panicked")
 	}
 }
 
@@ -247,8 +247,8 @@ func TestRecoverer_insideLoggingLogsStatus500(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("got %d log records, want exactly 1 (the access line)", len(recs))
 	}
-	if recs[0].Message != "http" {
-		t.Fatalf("captured message = %q, want the access line %q", recs[0].Message, "http")
+	if recs[0].Message != "httpserver.request.answered" {
+		t.Fatalf("captured message = %q, want the access line %q", recs[0].Message, "httpserver.request.answered")
 	}
 	if m := attrsOf(recs[0]); m["status"] != int64(http.StatusInternalServerError) {
 		t.Errorf("access line status = %v, want 500 (Recoverer inside Logging)", m["status"])
@@ -506,7 +506,7 @@ func TestLogging_composesInChain(t *testing.T) {
 		t.Error("Logging in a Chain did not echo a valid request id")
 	}
 	recs := logCap.snapshot()
-	if len(recs) != 1 || recs[0].Message != "http" {
+	if len(recs) != 1 || recs[0].Message != "httpserver.request.answered" {
 		t.Fatalf("got %d records (msg of first: %q), want 1 access line", len(recs),
 			firstMessage(recs))
 	}
@@ -1035,20 +1035,20 @@ func TestRecoverer_panicHookPanicIsIsolated(t *testing.T) {
 	for _, rec := range logCap.snapshot() {
 		m := attrsOf(rec)
 		switch rec.Message {
-		case "http":
+		case "httpserver.request.answered":
 			accessStatus = m["status"]
-		case "httpserver: panic hook failed":
+		case "httpserver.panic_hook.panicked":
 			sawHookFail = true
 			hookFailID, _ = m["request_id"].(string)
 			if m["panic_type"] != "string" {
 				t.Errorf("hook-failure panic_type attr = %v, want string", m["panic_type"])
 			}
-		case "httpserver: recovered from panic":
+		case "httpserver.handler.panicked":
 			recoveredID, _ = m["request_id"].(string)
 		}
 	}
 	if !sawHookFail {
-		t.Fatal("no 'httpserver: panic hook failed' log record; the hook panic was not isolated")
+		t.Fatal("no 'httpserver.panic_hook.panicked' log record; the hook panic was not isolated")
 	}
 	if accessStatus != int64(http.StatusInternalServerError) {
 		t.Errorf("access line status = %v, want 500 (Recoverer inside Logging)", accessStatus)
@@ -1102,20 +1102,20 @@ func TestRecoverer_responderPanicBeforeCommitFallsBackToJSON500(t *testing.T) {
 	for _, rec := range logCap.snapshot() {
 		m := attrsOf(rec)
 		switch rec.Message {
-		case "http":
+		case "httpserver.request.answered":
 			accessStatus = m["status"]
-		case "httpserver: recover responder failed":
+		case "httpserver.error_responder.panicked":
 			sawResponderFail = true
 			responderFailID, _ = m["request_id"].(string)
 			if m["panic_type"] != "string" {
 				t.Errorf("responder-failure panic_type attr = %v, want string", m["panic_type"])
 			}
-		case "httpserver: recovered from panic":
+		case "httpserver.handler.panicked":
 			recoveredID, _ = m["request_id"].(string)
 		}
 	}
 	if !sawResponderFail {
-		t.Fatal("no 'httpserver: recover responder failed' log record; the responder panic was not isolated")
+		t.Fatal("no 'httpserver.error_responder.panicked' log record; the responder panic was not isolated")
 	}
 	if accessStatus != int64(http.StatusInternalServerError) {
 		t.Errorf("access line status = %v, want 500 (Recoverer inside Logging)", accessStatus)

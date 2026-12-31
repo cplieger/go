@@ -29,6 +29,8 @@ var (
 	// ErrNetworkFolder: the folder lies on NFS or SMB, where SQLite's log does
 	// not work.
 	ErrNetworkFolder = errors.New("sqlitestore: the folder is on a network share, move it to a local disk")
+	// ErrLost: there is no store, and a backup or a key beside it says that there was one.
+	ErrLost = errors.New("sqlitestore: the data is gone, and a backup or a key of it is still there")
 	// ErrExists: Create found files of a store.
 	ErrExists = errors.New("sqlitestore: there is a store already")
 	// ErrMissing: a file that has to be there is not. It is never a first start.
@@ -70,6 +72,11 @@ var (
 	ErrBusy = errors.New("sqlitestore: the store is busy")
 	// ErrFull: the disk or the file's limit is full. Nothing was saved.
 	ErrFull = errors.New("sqlitestore: no room to save")
+	// ErrGone: the file or its log was deleted or replaced while it was open, or the disk
+	// below it has gone, so what is saved now would be lost. Nothing was saved, or it has gone with
+	// the file at this moment. Reads go on over what is open, and saves as soon as the same
+	// file is back in its place.
+	ErrGone = errors.New("sqlitestore: the file is no longer in its place, so nothing can be saved")
 	// ErrNested: a save inside a save, or a read or a rewrite inside a save or a read of the
 	// same file. They would wait for each other.
 	ErrNested = errors.New("sqlitestore: a save or a read inside another, use its transaction")
@@ -115,12 +122,15 @@ func known(err error) error {
 	case lib.SQLITE_CORRUPT, lib.SQLITE_NOTADB:
 		return fmt.Errorf("%w: %w", ErrDamaged, err)
 	}
+	if cannotRead(err) {
+		return fmt.Errorf("%w: the disk cannot give back a part of it: %w", ErrDamaged, err)
+	}
 	return err
 }
 
 // refused says that a save has failed because of SQLite or the disk.
 func refused(err error) bool {
-	for _, is := range []error{ErrFull, ErrBusy, ErrDamaged, ErrUnknown} {
+	for _, is := range []error{ErrFull, ErrBusy, ErrDamaged, ErrUnknown, ErrGone} {
 		if errors.Is(err, is) {
 			return true
 		}

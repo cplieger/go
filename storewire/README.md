@@ -68,7 +68,11 @@ The package [`settingsapi`](docs/settings.md) gives the settings of your app the
 
 ## Backups
 
-The package [`backupapi`](docs/backups.md) gives the backups of your app their calls: see them, make one, delete one, and bring one back. It brings the settings for them too, and no call hands out a file.
+The package [`backupapi`](docs/backups.md) gives the backups of your app their calls: see them, make one, delete one, and bring one back, whole or its settings alone. It brings the settings for them too, and no call hands out a file.
+
+## What waits for you
+
+The package [`needsapi`](docs/needs.md) gives your app the list of what waits for a person, such as a key that is refused or a review that somebody asks for. People mute what they know already, until something new happens there, and see what is new since their last look.
 
 ## API
 
@@ -87,6 +91,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 | no room (`ErrFull`, `ErrNoRoom`) | `store_full` | 507 |
 | the file cannot be read (`ErrDamaged`) | `store_damaged` | 503 |
 | closed, busy, or not opened yet | `store_unavailable` | 503 |
+| the file was deleted or replaced while the app runs (`ErrGone`) | `store_unavailable` | 503 |
 
 Every code but `outcome_unknown` says that nothing was saved. Return an error of the store as it is only from the first save of a request. After a save that has landed, answer with a code of your own.
 

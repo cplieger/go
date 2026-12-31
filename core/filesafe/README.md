@@ -152,6 +152,7 @@ These are deliberate non-goals, not missing features.
 - [Confinement, symlinks and special files](docs/confinement.md) covers `*os.Root` use and shared trees.
 - [Orphaned temp files and the writability probe](docs/temp-files.md) covers sweeps and `ProbeWritable`.
 - [Detecting a changed file](docs/reload-staleness.md) covers `FileIdentity` for caches.
+- [Log lines](docs/logs.md) lists every line filesafe writes, with its level and fields.
 - [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Credits

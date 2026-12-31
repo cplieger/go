@@ -2,6 +2,23 @@
 
 This page lists, newest first, each change of httpclient that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff httpclient/<your version>..httpclient/<new version> -- httpclient/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpclient/v2.0.0-dev.12..httpclient/v2.0.0-dev.14 -- httpclient/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `failed to drain response body` | `httpclient.body.drain_failed` |
+| `httpclient: rate limit retries exhausted` | `httpclient.request.exhausted` |
+| `httpclient: retries exhausted` | `httpclient.request.exhausted` |
+| `http retries exhausted` | `httpclient.request.exhausted` |
+| `httpclient: request succeeded after retry` | `httpclient.request.recovered` |
+| `httpclient: request failed, retrying` | `httpclient.request.retrying` |
+| `http request failed, will retry` | `httpclient.request.retrying` |
+| `slow upstream response` | `httpclient.response.slow` |
+
+Where the attempts of a rate limit ran out, `status` is 429: the line has the same name as every other.
+
 ## httpclient takes no secret out of a text any more
 
 `Secret`, `RedactSecret`, `RedactSecretString` and `RedactTransportError` are gone. [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) version 2 (`github.com/cplieger/go/textsafe/v2`) cleans a text, caps it and takes your secrets out of it in one step. It finds a secret as it stands and as JSON or a URL writes it, as `RedactSecretString` did.

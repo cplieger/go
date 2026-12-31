@@ -132,9 +132,15 @@ func TestCertFiles_whichCertificateABrowserGets(t *testing.T) {
 	if err != nil || pair.Leaf.Subject.CommonName == "outside" {
 		t.Errorf("a browser that cannot use the kind of key gets it, %v", err)
 	}
+	if !c.loses("nas.example.com", nil) || c.loses("other.example.com", nil) {
+		t.Error("loses does not name what a browser gets now")
+	}
 	f.clock.advance(91 * 24 * time.Hour)
 	if outside(t, c, "nas.example.com") {
 		t.Error("the certificate from outside is served after its end")
+	}
+	if c.loses("nas.example.com", nil) {
+		t.Error("a certificate that has run out counts as one that can be lost")
 	}
 }
 

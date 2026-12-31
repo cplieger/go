@@ -194,8 +194,8 @@ func (s *socketWriter) end(a *API, aw *wireWriter) {
 	}
 }
 
-// sockets are the open connections of an API's Socket rows and the open lines of
-// its live lists, by what ends each.
+// sockets are the open connections of an API's Socket rows, the open lines of its
+// live lists and the waits of its Held rows, by what ends each.
 type sockets struct {
 	ends   map[int]context.CancelCauseFunc
 	empty  chan struct{} // closed once stopped and the last has returned
@@ -232,8 +232,9 @@ func (s *sockets) open(ctx context.Context) (sub context.Context, done func()) {
 }
 
 // Shutdown ends the connections of the Socket rows, which the server's own
-// Shutdown leaves open, and the lines of the live lists, for which it would
-// wait: the context of each ends with http.ErrServerClosed as its cause. It
+// Shutdown leaves open, and the lines of the live lists and the Held rows, for
+// which it would wait: the context of each ends with http.ErrServerClosed as its
+// cause, and a Held row then answers as when nothing has come. It
 // waits until their functions have returned and each Adapter.Watch has ended, or
 // until ctx ends. Call it beside the server's, not after it.
 func (a *API) Shutdown(ctx context.Context) error {

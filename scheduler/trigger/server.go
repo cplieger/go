@@ -60,7 +60,7 @@ type Server[P any] struct {
 	// Queue receives every decoded request as an External job.
 	Queue *Queue[P]
 	// OnAccepted, when non-nil, runs after a request is queued (the app's
-	// "triggered run queued" line).
+	// "trigger.run.queued" line).
 	OnAccepted func(payload P)
 	// OnRejected, when non-nil, runs after a submission is rejected with
 	// ErrFull or ErrClosed (the app's rejection warning). Undecodable
@@ -142,7 +142,7 @@ func (s *Server[P]) serve(ln net.Listener) {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
-			s.log().Warn("trigger socket accept failed", "reason", socketReason(err))
+			s.log().Warn("trigger.socket.accept_failed", "reason", socketReason(err))
 			// Pace a persistent error, such as fd exhaustion, to one warning a second.
 			time.Sleep(time.Second)
 			continue
@@ -197,10 +197,10 @@ func (s *Server[P]) handle(conn net.Conn) {
 	payload, returned, err := decodeRequest[P](conn)
 	if !returned || err != nil {
 		if errors.Is(err, errNoRequest) {
-			s.log().Debug("trigger connection closed without sending a request")
+			s.log().Debug("trigger.connection.unused")
 			return
 		}
-		s.log().Warn("trigger request rejected: undecodable")
+		s.log().Warn("trigger.request.rejected", "reason", "undecodable")
 		writeEvent(s.log(), conn, Event{Kind: EventDone, Reason: "undecodable request", Refusal: RefusalUndecodable})
 		return
 	}
@@ -210,7 +210,7 @@ func (s *Server[P]) handle(conn net.Conn) {
 		if s.OnRejected != nil {
 			s.OnRejected(payload, err)
 		} else {
-			s.log().Warn("trigger request rejected", "reason", reason)
+			s.log().Warn("trigger.request.rejected", "reason", reason)
 		}
 		writeEvent(s.log(), conn, ev)
 		return
@@ -218,7 +218,7 @@ func (s *Server[P]) handle(conn net.Conn) {
 	if s.OnAccepted != nil {
 		s.OnAccepted(payload)
 	} else {
-		s.log().Info("triggered run queued")
+		s.log().Info("trigger.run.queued")
 	}
 	writeEvent(s.log(), conn, Event{Kind: EventQueued})
 
@@ -262,6 +262,6 @@ func relayEvents[P any](l *slog.Logger, conn net.Conn, j *Job[P]) {
 func writeEvent(l *slog.Logger, conn net.Conn, ev Event) {
 	_ = conn.SetWriteDeadline(time.Now().Add(eventWriteTimeout))
 	if err := json.NewEncoder(conn).Encode(ev); err != nil {
-		l.Debug("trigger event write failed (client gone?)", "event", ev.Kind, "reason", socketReason(err))
+		l.Debug("trigger.event.write_failed", "event", ev.Kind, "reason", socketReason(err))
 	}
 }

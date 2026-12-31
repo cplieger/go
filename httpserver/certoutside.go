@@ -24,10 +24,10 @@ const (
 	// maxCertFile is far more than a chain of certificates takes.
 	maxCertFile = 1 << 20
 
-	msgFilesUsed      = "httpserver: a certificate from outside is in use"
-	msgFilesFailing   = "httpserver: the certificate from outside cannot be used"
-	msgFilesOK        = "httpserver: the certificate from outside can be used again"
-	msgFilesReachable = "httpserver: everybody on this machine can read the key of the certificate from outside"
+	msgFilesUsed      = "httpserver.outside_certificate.used"
+	msgFilesFailing   = "httpserver.outside_certificate.failed"
+	msgFilesOK        = "httpserver.outside_certificate.recovered"
+	msgFilesReachable = "httpserver.outside_certificate.reachable"
 )
 
 // CertFiles names a certificate and its key that another program renews, such as certbot's
@@ -235,8 +235,8 @@ type outsideCert struct {
 	open bool
 }
 
-// hangingRead is the loop's reading that was not over in time. Until it is, the loop begins
-// no other for the same files, so that a share that hangs costs one goroutine. What it
+// hangingRead is a reading that was not over in time. Until it is, a look begins no other
+// for the same files, so that a share that hangs costs one goroutine. What it
 // gives in the end is old, and nobody takes it.
 type hangingRead struct {
 	done    <-chan foundFiles
@@ -283,36 +283,79 @@ func (c *Certs) UseFiles(ctx context.Context, f CertFiles, persist func() error)
 	return nil
 }
 
-// startFiles is the first look, at the start: a pair that cannot be used is told at once
-// and stops nothing.
-func (c *Certs) startFiles(ctx context.Context, f CertFiles) {
+// setFiles puts f in force whatever is wrong with it, which is told at once: at the start,
+// and for settings that are saved already. The last good pair stays in use meanwhile.
+func (c *Certs) setFiles(ctx context.Context, f CertFiles) {
+	c.mu.Lock()
+	c.outside = outsideCert{files: f, version: c.outside.version + 1, again: true}
+	if f == (CertFiles{}) {
+		c.files.Store(nil)
+		c.endFilesFault()
+	}
+	c.mu.Unlock()
 	if f == (CertFiles{}) {
 		return
 	}
-	c.outside = outsideCert{files: f, again: true}
-	c.look(ctx)
+	c.lookNow(ctx)
+	select {
+	case c.rearm <- struct{}{}:
+	default:
+	}
 }
 
-// look reads the files once and takes a pair that is good. The renewal loop alone calls it,
-// and start before that runs. It reads with no lock held.
+// judgeFiles is f's pair, or why it cannot be used. An empty f has neither.
+func (c *Certs) judgeFiles(ctx context.Context, f CertFiles) (*tls.Certificate, *CertFilesError) {
+	if f == (CertFiles{}) {
+		return nil, nil
+	}
+	found, _ := waitRead(ctx, c.startRead(ctx, f))
+	e, _ := errors.AsType[*CertFilesError](found.err)
+	return found.pair, e
+}
+
+// loses reports whether browsers get the certificate from outside for name now, and would
+// not with next in its place.
+func (c *Certs) loses(name string, next *tls.Certificate) bool {
+	now := c.clock.now()
+	has := func(pair *tls.Certificate) bool {
+		return pair != nil && now.Before(pair.Leaf.NotAfter) && pair.Leaf.VerifyHostname(name) == nil
+	}
+	return has(c.files.Load()) && !has(next)
+}
+
+// look is the renewal loop's look at the files.
 func (c *Certs) look(ctx context.Context) bool {
 	c.mu.Lock()
-	f, version := c.outside.files, c.outside.version
+	due := !c.outside.lookAt.IsZero()
 	c.mu.Unlock()
-	if f == (CertFiles{}) {
-		return true // UseFiles took them away as the timer fired
+	if !due {
+		return true // as the timer fired, UseFiles took them away or setFiles began to look
 	}
+	return c.lookNow(ctx)
+}
+
+// lookNow reads the files once and takes a pair that is good. It reads with no lock held.
+func (c *Certs) lookNow(ctx context.Context) bool {
+	c.mu.Lock()
+	f, version := c.outside.files, c.outside.version
 	if c.hanging.done != nil && c.hanging.version == version {
 		select {
 		case <-c.hanging.done:
 		default:
+			c.mu.Unlock()
 			return c.looked(ctx, version, tooLate(context.DeadlineExceeded))
 		}
 	}
-	c.hanging = hangingRead{version: version, done: c.startRead(ctx, f)}
-	found, over := waitRead(ctx, c.hanging.done)
+	done := c.startRead(ctx, f)
+	c.hanging = hangingRead{version: version, done: done}
+	c.mu.Unlock()
+	found, over := waitRead(ctx, done)
 	if over {
-		c.hanging = hangingRead{}
+		c.mu.Lock()
+		if c.hanging.done == done {
+			c.hanging = hangingRead{}
+		}
+		c.mu.Unlock()
 	}
 	return c.looked(ctx, version, found)
 }
@@ -352,7 +395,7 @@ func (c *Certs) useFiles(now time.Time, found foundFiles) {
 	}
 	open := found.reach.Anyone()
 	if open && !c.outside.open {
-		c.logger.Warn(msgFilesReachable, "reach", found.reach.String())
+		c.logger.Warn(msgFilesReachable, "detail", "everybody on this machine can read its key", "reach", found.reach.String())
 	}
 	c.outside.open = open
 }

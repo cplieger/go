@@ -265,9 +265,11 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 		"a 401 with its challenge":             {admit: refuse(httpwire.Anonymous(), "auth_required", `Cookie realm="app"`), path: "/api/jobs", status: 401, code: "auth_required", challenge: `Cookie realm="app"`, hint: `""`},
 		"a refused session keeps its hint":     {admit: refuse(session, "auth_required", `Cookie realm="app"`), path: "/api/jobs", status: 401, code: "auth_required", challenge: `Cookie realm="app"`, hint: `"` + hintA + `"`},
 		"a 403 with insufficient_scope":        {admit: refuse(key, "auth_scope_required", `Bearer error="insufficient_scope"`), path: "/api/jobs/x", status: 403, code: "auth_scope_required", challenge: `Bearer error="insufficient_scope"`, hint: `""`},
+		"a 401 with a blank challenge":         {admit: refuse(httpwire.Anonymous(), "auth_required", " \t"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
+		"a 403 with a blank challenge":         {admit: refuse(key, "auth_scope_required", " "), path: "/api/jobs/x", status: 403, code: "auth_scope_required", hint: `""`},
 		"a 401 with no challenge":              {admit: refuse(httpwire.Anonymous(), "auth_required", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
 		"a code off the row's Codes":           {admit: refuse(httpwire.Anonymous(), "auth_forbidden", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
-		"a code no catalog row holds":          {admit: refuse(httpwire.Anonymous(), "no_such_code", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
+		"a code no catalog row holds":          {admit: refuse(httpwire.Anonymous(), "no_such_code", ""), path: "/api/jobs", status: 500, code: "internal_error", hint: `""`},
 		"a key on a Session row":               {admit: admit(key, "session"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: "-"},
 		"anonymous on a Session row":           {admit: admit(httpwire.Anonymous(), "session"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: "-"},
 		"a session on a Public row":            {admit: admit(session, ""), path: "/api/sso", status: 500, code: "internal_not_run", hint: "-"},
@@ -360,12 +362,17 @@ func TestAGuardsUnwritableRefusalKeepsItsEffect(t *testing.T) {
 		"a NoEffect code off the row's Codes":                 {&httpwire.Error{Code: "auth_forbidden"}, "internal_not_run", "outside Guard.Codes"},
 		"an effectful 401 with no challenge":                  {&httpwire.Error{Code: "auth_counted"}, "internal_error", "a 401 and no challenge"},
 		"a NoEffect 401 with no challenge":                    {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
+		"a NoEffect 401 with a blank challenge":               {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var admits atomic.Int64
 			g := funcGuard{admit: func(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
 				admits.Add(1)
-				return httpwire.Refuse(httpwire.Anonymous(), tc.e, "")
+				challenge := ""
+				if strings.Contains(name, "blank") {
+					challenge = " \t"
+				}
+				return httpwire.Refuse(httpwire.Anonymous(), tc.e, challenge)
 			}, more: []errcode.Code{"auth_scope_required", "app_counting", "app_quiet", "auth_counted", "app_bulky", "app_bulky_counting"}}
 			c, runs, _ := principalCase(t, g)
 			c.tb.Catalog = fixtureCatalog(t, specs)

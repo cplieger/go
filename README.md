@@ -30,7 +30,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`textfold`](textfold) | Writes a text without case and accents, so that a search in your Go app finds "Pokémon" for "pokemon", and leaves alone what would make another word in Japanese or Russian. |
 | [`keyenc`](keyenc) | Joins untrusted strings into one cache, dedupe or map key with no separator collisions, and builds the same key byte for byte in Go and TypeScript. |
 | [`secretscan`](core/secretscan) | Tells your Go code whether a string someone is about to post or send looks like a credential, and names the gitleaks rule that matched, with a cost that grows with the string's length up to a 64 KiB bound. |
-| [`ratelimit`](core/ratelimit) | Caps how many wrong passwords your Go app checks per client, per account and per signed-in device in each window, for the keys it tracks, and how often one client calls a route that needs no sign-in. |
+| [`ratelimit`](core/ratelimit) | Gives one loop of your Go app a token bucket, such as the loop that reads a WebSocket, so that a client that sends too fast is stopped. |
 
 ### HTTP
 
@@ -53,6 +53,7 @@ Nothing here imports a cplieger repository outside this one.
 | --- | --- |
 | [`errcode`](core/errcode) | Gives your Go services one machine error-code vocabulary: the grammar a code must match and what a code means to a client, with no HTTP dependency so a worker or a chart reader can hold one too. |
 | [`slogx`](core/slogx) | Gives every Go service the same `log/slog` setup in one call, with text or JSON output, UTC timestamps, a level you can change at run time and `LOG_LEVEL` parsing. |
+| [`lifecycle`](core/lifecycle) | Runs the parts of your Go app side by side, such as its ports and a nightly backup, and stops them in one order within the ten seconds Docker gives a container. |
 | [`masked`](core/masked) | Holds passwords, tokens and API keys in memory so that no log line, error message, JSON body or debug dump shows them, with test checks that find a field or printer that would. |
 | [`sealed`](core/sealed) | Keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM, with key rotation that tells you which values to seal again. |
 | [`envx`](core/envx) | Configures your Go app from environment variables and Docker secrets, with typed getters that fall back to your defaults and log a typo instead of hiding it, and secrets that come back masked. |

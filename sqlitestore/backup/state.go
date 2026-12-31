@@ -1,15 +1,16 @@
 package backup
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 )
 
@@ -25,8 +26,16 @@ const (
 	CondOldStay = "backup_old_stay"
 )
 
-// Conditions are all codes there are, for a program that starts each at zero.
-func Conditions() []string { return []string{CondLate, CondFailed, CondFolderGone, CondOldStay} }
+// ConditionCodes are the codes of [State.Conditions], for the list of the app.
+func ConditionCodes() health.Codes {
+	good := []health.FactSpec{{Name: "last_good_at", Kind: health.FactInstant, Optional: true, Meaning: "When the last good backup was made, of the file for which that is longest ago. It is missing when a file has none."}}
+	return health.Codes{
+		{Name: CondFolderGone, Level: health.LevelProblem, Facts: good, Meaning: "The folder for the backups was not there at the last try."},
+		{Name: CondFailed, Level: health.LevelProblem, Facts: good, Meaning: "The last try to make a backup has failed."},
+		{Name: CondLate, Level: health.LevelProblem, Facts: good, Meaning: "A nightly backup is two hours late or more."},
+		{Name: CondOldStay, Level: health.LevelWarning, Meaning: "A backup that is too old could not be removed, so the folder grows."},
+	}
+}
 
 const late = 2 * time.Hour
 
@@ -56,8 +65,8 @@ type State struct {
 	// nobody can say it. On a share it is often everybody, so the app decides whether to
 	// say it.
 	Reach *filesafe.Reach
-	// Conditions are what is wrong, the one that says most first.
-	Conditions []string
+	// Conditions are what is wrong, of [ConditionCodes], the one that says most first.
+	Conditions []health.Condition
 }
 
 // State says how the backups stand. It reads no disk.
@@ -68,44 +77,85 @@ func (b *Backups) State(now time.Time) State {
 	if b.reach != nil {
 		s.Reach = new(*b.reach)
 	}
-	add := func(is bool, code string) {
-		if is {
-			s.Conditions = append(s.Conditions, code)
-		}
-	}
-	add(b.gone, CondFolderGone)
+	s.Conditions = b.wrong(now)
+	return s
+}
+
+// wrong are the conditions that hold now. b.mu is held.
+func (b *Backups) wrong(now time.Time) (all []health.Condition) {
 	failed := slices.ContainsFunc(slices.Collect(maps.Values(b.files)), func(x FileState) bool { return !x.LastFailed.IsZero() })
-	add(failed && !b.gone, CondFailed)           // the folder is where to look, not the app
+	is := map[string]bool{
+		CondFolderGone: b.gone,
+		CondFailed:     failed && !b.gone, // the folder is where to look, not the app
+		CondOldStay:    len(b.stay) > 0,
+	}
 	if b.plan != nil && now.Sub(b.born) > late { // before its start the app could make none
 		last, _ := b.plan(now.Add(-late))
-		add(slices.ContainsFunc(b.c.Store.Files, func(f sqlitestore.File) bool { return b.lacks(f.Name, last) && now.Sub(b.on[f.Name]) > late }), CondLate)
+		is[CondLate] = slices.ContainsFunc(b.c.Store.Files, func(f sqlitestore.File) bool { return b.lacks(f.Name, last) && now.Sub(b.on[f.Name]) > late })
 	}
-	add(len(b.stay) > 0, CondOldStay)
-	return s
+	for _, code := range ConditionCodes() {
+		if !is[code.Name] {
+			delete(b.since, code.Name)
+			continue
+		}
+		b.since[code.Name] = cmp.Or(b.since[code.Name], now)
+		c := health.Condition{Code: code.Name, Level: code.Level, Since: b.since[code.Name].UTC().Truncate(time.Second)}
+		if good := b.lastGood(); len(code.Facts) > 0 && !good.IsZero() {
+			c.Facts.SetInstant("last_good_at", good)
+		}
+		all = append(all, c)
+	}
+	return all
+}
+
+// lastGood is when the last good backup was made of the file for which that is longest ago,
+// of those that keep any, and zero when one has none. b.mu is held.
+func (b *Backups) lastGood() (t time.Time) {
+	first := true
+	for _, f := range b.c.Store.Files {
+		if !b.keep[f.Name].any() {
+			continue
+		}
+		if x := b.files[f.Name].LastGood; first || x.Before(t) {
+			t, first = x, false
+		}
+	}
+	return t
 }
 
 // refresh works out from the folder when the last good backups were made. A person
 // can have removed some, or brought others.
 func (b *Backups) refresh(ctx context.Context) error {
-	f, err := b.List(ctx)
-	var reach *filesafe.Reach
+	s, err := b.see(ctx, false)
+	b.learn(&s, err)
+	return err
+}
+
+// learn takes over what a look has found, unless a person has chosen another folder since.
+func (b *Backups) learn(s *seen, err error) {
+	b.learning.Lock()
+	defer b.learning.Unlock()
+	b.mu.Lock()
+	old := b.looks != s.by
+	b.mu.Unlock()
+	if old {
+		return
+	}
 	if err == nil {
-		b.stand(f.Backups)
-		b.lookAgain(f.Dir)
-		var e error
-		if reach, e = filesafe.CheckDataDir(f.Dir); e != nil && !errors.Is(e, fs.ErrNotExist) {
-			reach = &filesafe.Reach{Kind: filesafe.ReachUnproven}
-		}
+		b.stand(s.Backups)
 	}
 	b.mu.Lock()
-	b.gone, b.reach = errors.Is(err, ErrFolderGone), reach
+	b.dir, b.gone, b.reach = s.Dir, errors.Is(err, ErrFolderGone), s.reach
+	for _, name := range s.removed {
+		delete(b.stay, name)
+	}
 	first := err == nil && !b.looked
 	b.looked = b.looked || first
+	b.wrong(time.Now())
 	b.mu.Unlock()
-	if first && reach != nil {
-		b.c.log().Warn("backup.folder.reach_wide", "reach", reach.String())
+	if first && s.reach != nil {
+		b.c.log().Warn("backup.folder.reach_wide", "reach", s.reach.String())
 	}
-	return err
 }
 
 // stand takes over how the files stand, and keeps when the last try has failed.
@@ -195,6 +245,7 @@ func (b *Backups) note(ctx context.Context, why Reason, files []string, made Bac
 		}
 		if err != nil {
 			s.LastFailed = now
+			b.fails[name]++
 		} else {
 			s.LastGood, s.LastFailed, s.Took = now, time.Time{}, made.Took
 		}
@@ -203,4 +254,5 @@ func (b *Backups) note(ctx context.Context, why Reason, files []string, made Bac
 		}
 		b.files[name] = s
 	}
+	b.wrong(now) // so that each has the time of its beginning, and not of the next look
 }

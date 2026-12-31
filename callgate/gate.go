@@ -83,6 +83,7 @@ type Gate struct {
 // whose fingerprint matches it, and cause is that record's.
 type credState struct {
 	authUntil  time.Time
+	fresh      time.Time // a refusal of a call that began before it does not count
 	cause      disableCause
 	failures   int
 	waitStatus int // the status of the refusal that started authUntil
@@ -164,7 +165,7 @@ type PoolState struct {
 }
 
 const (
-	maxCredentials = 4 // per service; the least recently used goes first
+	maxCredentials = 4 // per service, beside those with a refusal counted; the least recently used goes first
 	// maxRecords bounds a gate's stored records, so an app that forgets no
 	// credential still keeps a bounded store.
 	maxRecords = 64
@@ -330,9 +331,22 @@ func (g *Gate) credential(key [32]byte) *credState {
 	c := &credState{key: key}
 	g.creds = slices.Insert(g.creds, 0, c)
 	if len(g.creds) > maxCredentials {
-		g.creds = g.creds[:maxCredentials]
+		g.forgetOne()
 	}
 	return c
+}
+
+// forgetOne drops the least recently used credential with no refusal counted, since one that
+// has some would be sent again and again. Past maxRecords the oldest goes in any case.
+// g.mu is held.
+func (g *Gate) forgetOne() {
+	now := time.Now()
+	for i := len(g.creds) - 1; i > 0; i-- {
+		if c := g.creds[i]; c.failures == 0 && !c.authUntil.After(now) || len(g.creds) > maxRecords {
+			g.creds = slices.Delete(g.creds, i, i+1)
+			return
+		}
+	}
 }
 
 // touch marks key's remembered state most recently used and returns it, nil

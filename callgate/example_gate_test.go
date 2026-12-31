@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // memStore keeps disable records in memory; an app keeps them in its own
@@ -72,7 +73,7 @@ func classifyStatus(err error) callgate.Answer {
 	case http.StatusTooManyRequests:
 		return callgate.Answer{Kind: callgate.Limited, Status: se.status, RetryAfter: se.retryAfter}
 	case http.StatusUnauthorized:
-		return callgate.Answer{Kind: callgate.Refused, Attributed: true, Status: se.status}
+		return callgate.Answer{Kind: callgate.Refused, Status: se.status}
 	}
 	return callgate.Answer{Kind: callgate.OK, Status: se.status}
 }
@@ -111,4 +112,36 @@ func ExampleBinding_Call() {
 	// first call: Too Many Requests
 	// state: slowed
 	// second call refused: upstream_held
+}
+
+// A read is tried again above the gate: the client below sends once, and httpclient.Do
+// runs the whole call again after a passing fault, at most three times.
+func ExampleBinding_Call_readAgain() {
+	gate, err := callgate.New(callgate.Config{
+		Service:  "indexer",
+		Classify: func(error) callgate.Answer { return callgate.Answer{Kind: callgate.Transient} },
+		Disables: &memStore{recs: map[string][]callgate.Record{}},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	ctx := context.Background()
+	b := gate.Bind(ctx, masked.NewSecret("api-key"))
+
+	answers := []error{&httpclient.StatusError{Code: http.StatusServiceUnavailable}, nil}
+	titles, err := httpclient.Do(ctx, func(ctx context.Context) (list []string, err error) {
+		err = b.Call(ctx, callgate.Background, func(context.Context) error {
+			fmt.Println("sent")
+			err, answers = answers[0], answers[1:]
+			list = []string{"a title"}
+			return err
+		})
+		return list, err
+	}, httpclient.WithBaseDelay(time.Millisecond))
+	fmt.Println(titles, err)
+	// Output:
+	// sent
+	// sent
+	// [a title] <nil>
 }

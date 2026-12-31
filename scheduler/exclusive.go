@@ -238,15 +238,15 @@ func (e *Exclusive) acquire(h *holding, queue bool) (cleared int, out Outcome, e
 	}
 	switch d.out {
 	case OutcomeQueued:
-		e.log().Info("cycle lock busy; queued rerun request",
+		e.log().Info("scheduler.run.queued", "detail", "the job is running, and runs once more after it",
 			"pending", d.count+1, "capacity", e.queueCapacity())
 	case OutcomeDiscarded:
-		e.log().Info("cycle lock busy; rerun already queued; discarding request",
+		e.log().Info("scheduler.run.discarded", "detail", "a run that waits already serves this request too",
 			"pending", d.count, "capacity", e.queueCapacity())
 	case OutcomeSkipped:
-		e.log().Warn("cycle lock busy; skipping tick")
+		e.log().Warn("scheduler.run.skipped", "detail", "the job is still running")
 	case OutcomeGated:
-		e.log().Info("cycle gate closed; skipping run")
+		e.log().Info("scheduler.run.gated", "detail", "the gate is closed, so this run is skipped")
 	}
 	return 0, d.out, err
 }
@@ -310,7 +310,7 @@ func (e *Exclusive) settle(h *holding) error {
 
 func (e *Exclusive) runHolding(h *holding, cleared int, job func() error) (Outcome, error) {
 	if cleared > 0 {
-		e.log().Warn("stale queued-run marker cleared at startup", "pending", cleared)
+		e.log().Warn("scheduler.queue.cleared", "detail", "requests still waited from before, and this run serves them", "pending", cleared)
 	}
 	outcome := OutcomeRan
 	var errs []error
@@ -327,7 +327,7 @@ func (e *Exclusive) runHolding(h *holding, cleared int, job func() error) (Outco
 			return outcome, errors.Join(errs...)
 		}
 		outcome = OutcomeRanQueued
-		e.log().Info("running queued cycle request", "attempt", attempt)
+		e.log().Info("scheduler.queue.started", "attempt", attempt)
 	}
 }
 
@@ -359,10 +359,10 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (bool, error) {
 	}
 	switch {
 	case gated:
-		e.log().Info("cycle gate closed; deferring queued demand",
+		e.log().Info("scheduler.queue.gated", "detail", "the gate is closed, so what waits stays queued",
 			"pending", deferred)
 	case deferred > 0:
-		e.log().Warn("rerun cap reached; deferring queued demand",
+		e.log().Warn("scheduler.queue.capped", "detail", "the next run serves what still waits",
 			"pending", deferred, "cap", maxCoalescedReruns)
 	}
 	return h.owed, nil

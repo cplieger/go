@@ -40,7 +40,7 @@ adapter, err := settingsapi.Adapter(settingsapi.Set{
 })
 ```
 
-List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` with `wiregen.StringEnum`, so that your document names its three words.
+List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` and `settingsapi.Effect` with `wiregen.StringEnum`, so that your document names their words. The file of the settings needs `settingsapi.Part()` beside the part of the sections, for [what an app does before anybody has looked](#settings-that-nobody-has-looked-at).
 
 Each section of `settings.New` needs a row, and `Adapter` refuses a set where one has none: the file of the settings holds every section, so it would bring one in with no right and no rule in front of it. Where your app reads and saves a section by calls of its own, such as one machine out of a map, set `OwnCalls` in its row: then it gets none of the three calls, and its rights and its `Rule` still hold for the file.
 
@@ -53,7 +53,8 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.get` | `GET /settings/mail` | The section, its tag, and how each secret is |
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
-| `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing. And what the app lacks to work |
+| `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing, and what the app does by it that nobody can take back. And what the app lacks to work, and whether somebody has confirmed the settings |
+| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, under the tag of `settings.sections`, so that the app goes by them in everything |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
@@ -114,9 +115,136 @@ Two functions of the `Set` stand around every write:
 
 `Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
 
-The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where only a person saves it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
+**A save that deletes something asks for what the deletion asks for.** A shorter time for a history is such a save. `Removes` names the fields that delete something, and none when nothing is deleted. The words beside it say what that takes:
 
-Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
+```go
+Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"days"}}},
+Removes: func(was, now History) (fields []string) {
+	if now.Days < was.Days {
+		fields = append(fields, "days")
+	}
+	return fields
+},
+RemoveRight:  "history.delete",
+RemoveAction: "shorten_history",
+```
+
+| Who may delete it | `RemoveRight` | `RemoveAction` | `RemoveByKey` |
+| --- | --- | --- | --- |
+| Whoever has a right, a key among them | the right | | |
+| A person, and no key | the right, if it takes one | the action | |
+| A key with the right, or a person with the right and a recent sign-in | the right | the action | `true` |
+
+With a `RemoveAction` your guard's `Person` says whether the sign-in is recent enough. All other saves need the section's own right alone. The refusal has the code `right_missing`, `person_required` or the one of your guard, and it stands at each field that would delete something, such as `value.days`. Nothing of the save is taken, so whoever sends it leaves these fields as they were and sends it again. A field whose stored value this version cannot read any more counts as one that deletes, since nobody knows what it was.
+
+**A page can say it before anybody saves.** The check of the save, `settings.<name>.save.check`, warns with the code `save_deletes` and the `field` of each, such as `value.days`. It warns everybody who may read the section, also those who may delete, once nothing else in the form is wrong.
+
+**Whoever mistypes a number has a day to set it right.** Give the job that deletes one more condition: what was there before `settingsapi.SparedBefore` stays for now.
+
+```sql
+delete from runs where ended_at < :limit and ended_at > :spared
+```
+
+It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+
+Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "In a day this deletes 212 runs, the oldest from 3 March. Until then you can set it back".
+
+```go
+Losses: func(ctx context.Context, q sqlitestore.Queryer, now History, field string) (settingsapi.Loss, error) {
+	loss, _, err := sqlitestore.One(ctx, q, func(r *sql.Rows) (l settingsapi.Loss, err error) {
+		var oldest sql.NullInt64 // no rows, no oldest
+		if err = r.Scan(&l.Count, &oldest); oldest.Valid {
+			l.OldestAt = time.UnixMilli(oldest.Int64)
+		}
+		return l, err
+	}, "select count(*), min(ended_at) from runs where ended_at < ?", keepsSince(time.Now().Add(settingsapi.SpareTime), now.Days).UnixMilli())
+	return loss, err
+},
+```
+
+Count by the same condition as the job that deletes, here `keepsSince`, for the moment at which the day is over: what is not old enough yet can be by then. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index. Everybody who may read the section learns the number. If your history asks for a right of its own, give the section that `ReadRight`, or leave `Losses` out.
+
+Two entries of a map whose keys no path can hold are told at the map, as one warning without a number.
+
+A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something. In a set whose `Save` is `PersonOnly` every save asks for its action and every file for those of all sections, since a row that only a person may call asks first.
+
+The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
+
+`Adapter` takes two sets: `settings`, and `signin` for those of the sign-in, over a file of their own.
+
+## Settings that nobody has looked at
+
+An app can have data that is older than its settings. The version before kept them in a file, or somebody has brought a backup back. The app then goes by start values that nobody has chosen: a history that was to stay for ever is cut to 90 days in the first hour, and a folder that somebody had marked as unsafe counts as safe.
+
+So an app does four things only once somebody has confirmed the settings: it deletes by age or number, it trusts, it shares with others, and it starts work that changes something outside of it. Everything else goes on.
+
+Say it to the store first at each start, before any job runs:
+
+```go
+err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	return set.Begin(ctx, tx, hasData) // set is the settingsapi.Set that Adapter gets
+})
+```
+
+`hasData` is whether there is anything that the settings could delete, trust or share. A new app without any is confirmed from then on, so nobody is asked at a first start. When all your data is in the store, it is whether you have opened the store and not created it.
+
+Ask before each of the four things, a deletion in the save that deletes. An error counts as no:
+
+```go
+err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	if ok, err := settingsapi.Confirmed(ctx, tx, settingsapi.Deletes); !ok {
+		return err // nothing is deleted yet
+	}
+	st, err := history.Get(ctx, tx)
+	if err != nil || len(st.Invalid) > 0 {
+		return err // nobody knows what somebody had chosen
+	}
+	spared, err := settingsapi.SparedBefore(ctx, tx, "history") // see above
+	if err != nil {
+		return err
+	}
+	return deleteOlder(ctx, tx, st.Value.Days, spared)
+})
+```
+
+Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. A stored value that this version cannot read is replaced by the start value. So look at `Invalid` before each of the four things. Such a value waits until somebody has saved another one, also after a yes.
+
+An app that waits says so, and goes on with the rest. One that runs jobs elsewhere gives them no key before the yes, lets the running ones end and starts none. The package `backupapi` asks by itself and removes no old backup before.
+
+**The status of your app says it too.** `settingsapi.Conditions` answers the condition `settings_unconfirmed` for your [`status.get`](../../httpwire/docs/binder.md), with what waits in its fact `effects` and since when. Add `settingsapi.ConditionCodes()` to your list of codes. So an agent that asks what is wrong meets it, and so does the page "What waits for you".
+
+**A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm` with the `tag` of that list in `If-Match`. **Read the list first and the values after it.** Whenever you read the list again, read the values again too and show them. When one of them has changed since, or a restore has come between, the call answers `stale_version` and confirms nothing. So nobody says yes to what they have not seen. Whoever may not read every section gets no `tag`: show them "Ask its owner". Each section says in `effects` what the app does by it, and by which fields:
+
+```json
+{ "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }] }
+```
+
+With `Losses` in the section it also says how much goes, as `deletes`, so that nobody says yes to a number of days without knowing what it means. The member is there while `deletes` waits, and it is empty where nothing goes:
+
+```json
+{ "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }], "deletes": [{ "field": "days", "count": 212, "oldest_at": "2026-03-03T08:00:00Z" }] }
+```
+
+A yes gives no day to think it over, as a save does, since whoever says it has read this. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
+
+Name them in `Effects` of the section. In a section that is a map the fields are those of each entry, such as `hours` of each machine, and without `Fields` the whole map counts. A section with `Removes` has to name `deletes`. **What is in no `Effects` is never asked about,** so name each one.
+
+**One yes is for all that waits, and it holds until something is new:**
+
+- After a restore each effect that your app names is asked about, also when somebody had confirmed the settings of today.
+- A file of settings that is brought in, and the settings of a backup, can be older than what somebody has chosen since, or lack a field. What they change is asked about. A program that brings a file in looks at what has changed before it calls `settings.confirm`.
+- When a new version of your app goes by another value, such as fewer days, or by a field that is new, the effect that rests on it is asked about. The others go on. A field that has more below it, such as `retention`, counts with all of that.
+- What somebody has saved is not asked about again. Whoever has chosen 400 days goes by 400 before and after an update.
+
+`Begin` finds this out by itself, from `Effects` and from the values that the app goes by. A `Default` therefore gives the same each time: a number of days, and never the day that it means now.
+
+When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, and write the row again once the save of the settings has gone through.
+
+The way back to the state before a restore brings the yes of then along, which is right for the data of then. When the `WentBack` of your part carries data of today into it, call `settingsapi.AskAgain` there.
+
+To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+
+The settings of the sign-in are no part of this.
 
 ## What the app cannot work without
 
@@ -126,18 +254,60 @@ Some apps can do nothing until somebody has told them something, such as the add
 Needs: [][]string{{"sonarr", "radarr"}, {"languages"}},
 ```
 
-One of each group is enough. The names are sections and tables of the set. `settings.sections` answers in `missing` the groups of which nothing is set, and `[]` when this set has all it needs. It names a section or a table also for somebody who may not read it. A section is set when somebody has saved it, its values still pass their types and the section's own `Check`, and no secret has to be typed again, so a restored backup can bring it back into `missing`. A table is set with its first row. One with an `IsSet` goes by that alone, such as for a tick "all repositories" that needs no row, so it looks at the rows too. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
+One of each group is enough. The names are sections and tables of the set. For something that is neither, such as a first machine that joins by itself, name it in `Needs` and say in `Has` whether your app has it. `settings.sections` answers in `missing` the groups of which nothing is set, and `[]` when this set has all it needs. It names a section or a table also for somebody who may not read it. A section is set when somebody has saved it, its values still pass their types and the section's own `Check`, and no secret has to be typed again, so a restored backup can bring it back into `missing`. A table is set with its first row. One with an `IsSet` goes by that alone, such as for a tick "all repositories" that needs no row, so it looks at the rows too. The page of a first start asks for these and lets a person skip the rest, and a program that sets the app up reads the same field.
 
 ## A file of settings
 
-The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. It fits the version of your app that wrote it.
+The file has every section that somebody has saved, less those of the installation that whoever takes it may not read, and the tables you name in `Tables`, with no secret, only which ones there were. The version of your app that wrote it takes it, and so does every newer one: the file goes through the steps of your tables that came since, as the store itself does in an update. Nothing of a file is saved when it is refused:
+
+| Code | The file | What the person does |
+| --- | --- | --- |
+| `settings_file_newer` | is of a newer version | updates the app first |
+| `settings_file_too_old` | has gone through a step that reads differently now | brings it into a version that still reads it, and takes a new one from there |
+| `settings_file_breaks_rule` | has something that breaks a rule of a table. The message names the rule where the store knows it | changes it in the app that has written the file, and takes a new one |
+| `settings_file_foreign` | is of another app, or no file of settings | chooses another one |
+
+A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
 
 An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
+
+## The time zone of your app
+
+The time zone stands in every app at `general.time_zone`, so one page and one program can set it anywhere. An app that has nothing else to say there takes the section as it is:
+
+```go
+general := settingsapi.General()
+&settingsapi.Section[settingsapi.GeneralSettings, settingsapi.NoSecrets]{Section: general, Title: "General"}
+```
+
+One with more fields writes a section `general` of its own with a `settingsapi.TimeZone` in the field `time_zone`, and calls its `Check` in that of the section. A name that is no time zone is refused with `malformed`. An empty one is the clock of the container.
+
+`Location` gives the zone, for the nightly backup and for the days of a chart. Import `time/tzdata` in your app when its image has no time zones, or every name is refused.
+
+Say in the answer of `status.get` which zone your app goes by, so that a page shows its times and not those of the browser. The member is `time_zone` in every app:
+
+```go
+type Status struct {
+	TimeZone string `json:"time_zone,omitempty"` // settingsapi.ZoneName(zone)
+	// what else your app says
+}
+```
+
+`ZoneName` is the name of your setting or else of `TZ`. It is empty where the container has only a clock without a name, and then a page keeps the time of the browser.
 
 ## Calls of your own
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
 - **"Test the connection"** is a call of your own with the same `Save` as its request and the right of the save. `Section.Try` of the store gives it the values and secrets as they would be after the save, and saves nothing. Its error can be an `errcode.FieldErrors`, whose paths stand inside the section: answer `invalid_body` with `value.` in front of each.
+- **A file from elsewhere,** such as out of a backup, comes in by an `Importer`: put one into the `Importer` of a row and call its `Import`. `May` says whether the caller has the rights for it. When a section has a `RemoveAction`, let only a person call it whose sign-in is recent enough: `Import` cannot ask for that any more. [`backupapi`](backups.md) does this for the settings of a backup.
 - `settingsapi.Owner` answers the errors of the store for the `Owners` of such a call, beside `storewire.Owner`.
+
+**A table that points into another one** says itself what its rows look like in a file. The number of a row means nothing on another machine, so give the thing itself in `Give`, and take it in the same form in `Take`:
+
+```go
+settingsapi.Table{Name: "connections", Give: app.giveConnections, Take: app.takeConnections}
+```
+
+`Give` reads with its `tx` alone, because the file can be made of a backup. A value is a `string`, an `int`, an `int64`, a `float64`, a `bool`, `nil`, a `[]byte`, or a `[]string` or `[]any` of these. The name of a column that a backup leaves out is refused. Never give what stands in it under another name: a file has no secret. Say in a field of your own that there was one, such as `"secret": true`. No step reaches these rows, so `Take` also gets those that your version before has given. A file from before you had `Give` has the table's own columns, so let `Take` refuse a row without the fields it needs.
 
 A list whose entries have secrets of their own, such as connections, is no section. Give each entry a row, an id and calls of its own, seal its key with `settings.Seal`, and name the table in `Tables`.

@@ -80,7 +80,7 @@ func NewCache[T any](found func(T) bool, opts ...CacheOption) *Cache[T] {
 		o.logger = slog.Default()
 	}
 	unseen := func(ctx context.Context, key string, p *coalesce.PanicError) {
-		o.logger.LogAttrs(ctx, slog.LevelError, "callgate: a cache fetch panicked after every caller left", append([]slog.Attr{slog.Any("key", key)}, p.Attrs...)...)
+		o.logger.LogAttrs(ctx, slog.LevelError, "callgate.cache.panicked", append([]slog.Attr{slog.Any("key", key), slog.String("detail", "every caller had left, so nobody got it as an error")}, p.Attrs...)...)
 	}
 	c := &Cache[T]{found: found, entries: map[string]*entry[T]{}, opts: o}
 	c.flights = coalesce.New[string, T](unseen, c.set)

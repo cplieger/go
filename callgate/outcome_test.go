@@ -545,7 +545,7 @@ func TestActResult(t *testing.T) {
 	inBubble(t, "learns", func(t *testing.T) {
 		st := newStore()
 		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
-		_ = b.Act(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = b.Act(t.Context(), callgate.Person, third(b))
 		if _, found := st.record(t); !found {
 			t.Error("an action's attributed refusal disabled nothing")
 		}

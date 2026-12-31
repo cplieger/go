@@ -71,7 +71,7 @@ func recordDefault(t *testing.T) *logRecorder {
 // reachLine is the sealed.file.reachable line for the object file names
 // whose reach filesafe reports as r.
 func reachLine(file string, r *filesafe.Reach) string {
-	return "WARN sealed.file.reachable file=" + file + " reach=" + r.String() + " fix=run chmod go= on it, or move it to a disk that keeps file modes"
+	return "WARN sealed.file.reachable file=" + file + " reach=" + r.String() + " detail=run chmod go= on it, or move it to a disk that keeps file modes"
 }
 
 // dirReach is filesafe's verdict on the directory dir, the oracle a

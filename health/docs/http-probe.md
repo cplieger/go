@@ -9,7 +9,7 @@ Pass `probe.CheckSetting` the name of the setting that holds the listen address,
 ```go
 if len(os.Args) > 1 && os.Args[1] == "health" {
     log.SetOutput(io.Discard)
-    os.Exit(probe.CheckSetting(os.Stderr, probe.DefaultTimeout, "LISTEN_ADDR", listenAddr, "/healthz"))
+    os.Exit(probe.CheckSetting(os.Stderr, probe.Budget, "LISTEN_ADDR", listenAddr, "/healthz"))
 }
 ```
 
@@ -53,15 +53,15 @@ RUN CGO_ENABLED=0 GOBIN=/out go install github.com/cplieger/go/health/v2/probe/c
 
 FROM gcr.io/distroless/static-debian12
 COPY --from=probe /out/probe /probe
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-    CMD ["/probe", "-timeout", "4s", "http://127.0.0.1:2019/config/"]
+HEALTHCHECK --interval=30s --timeout=6s --retries=3 \
+    CMD ["/probe", "http://127.0.0.1:2019/config/"]
 ```
 
 No prebuilt binary is published, so `go install` in a builder stage is the way to get it. Pin a version in place of `@latest` to keep builds repeatable, written as `@vX.Y.Z`. The probe is a package of the health module, so it shares health's versions: pin the same `@vX.Y.Z` you use for `github.com/cplieger/go/health/v2`.
 
 ## Timeouts
 
-The timeout is one budget shared by every URL in a run: `-timeout` for the binary, 5 seconds by default. It is the second argument of `probe.Check` and `probe.CheckSetting`, and the first of `probe.Run`. Keep it below Docker's `--timeout`. The probe needs that margin to give up, write its verdict to stderr and exit 1 before Docker stops the check. A zero or negative timeout fails at once.
+The timeout is one budget shared by every URL in a run: `-timeout` for the binary, 5 seconds by default. It is the second argument of `probe.Check` and `probe.CheckSetting`, and the first of `probe.Run`. Keep it below Docker's `--timeout`: with the default, `--timeout=6s`. The probe needs that margin to give up, write its verdict to stderr and exit 1 before Docker stops the check. A zero or negative timeout fails at once.
 
 A check Docker stops still counts as failed. The binary holds every failure line until the run ends. If Docker stops the binary before it writes the verdict, all buffered failure lines are lost, including the lines for URLs that already failed.
 
@@ -164,7 +164,7 @@ Tracing you switch on is outside the guarantee. `GODEBUG=netdns=2` prints the na
 
 `probe.CheckSetting` takes a setting name, a listen address and a route, builds the `http://` URL itself and returns 0 or 1. It writes its failure line to the writer you pass. Use it wherever a setting decides the address, so the failure names the setting instead of its value. A process exits with `os.Exit(probe.CheckSetting(os.Stderr, timeout, setting, addr, route))`. For a listener that terminates TLS, pass its `https://` URL to `probe.Check`.
 
-`probe.Check` checks every URL within one budget, writes one line per failure to the writer you pass and returns 0 or 1. It returns 1 for zero URLs, so an empty healthcheck cannot report healthy. `probe.Run` calls `probe.Check` with stderr and exits with its result. `probe.DefaultTimeout` is the 5-second default budget.
+`probe.Check` checks every URL within one budget, writes one line per failure to the writer you pass and returns 0 or 1. It returns 1 for zero URLs, so an empty healthcheck cannot report healthy. `probe.Run` calls `probe.Check` with stderr and exits with its result. `probe.Budget` is the 5-second default budget.
 
 `probe.LocalURL`'s errors are fixed text that wraps no cause. So `errors.As` into `*net.AddrError` for a missing port, and into `*url.Error` for a host it refuses, no longer match. A caller that branched on those types reports the returned text instead. `probe.Check`'s failure line names the URL's position in the call, where it used to name the URL.
 

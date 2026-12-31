@@ -56,6 +56,7 @@ func (n *attempts) released() bool {
 // the least sure outcome of the writes another attempt followed, and whether any
 // attempt came and any was let through.
 type trail struct {
+	began       time.Time
 	last, write sent
 	followed    Outcome
 	afterWrite  bool
@@ -269,6 +270,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.finish()}
+	end.trail.began = start
 	v, own := b.g.learn(ctx, b, &cfg, err, &end.trail)
 	end.result, end.answer, end.own = v.result, v.answer, own
 	return end, v.err
@@ -413,7 +415,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, tr
 		}
 		own.err = re
 	case (a.Kind == Refused || a.Kind == Transient) && ctx.Err() == nil:
-		if g.teach(ctx, b, a) {
+		if g.teach(ctx, b, a, tr.began) {
 			// A lesson applied stands, however ctx ends after it.
 			return own, own
 		}
@@ -437,11 +439,11 @@ func doubted(err error, a Answer) bool {
 	return a.Unsure && !gated
 }
 
-// teach applies a, a Refused or Transient answer, to b's gate, and reports
+// teach applies a, a Refused or Transient answer of a call that began then, to b's gate, and reports
 // false when it applied nothing: for a b that is not live, a Refused for b's
 // zero credential, or a ctx read ended under g.mu, whose wait can outlast
 // ctx. A disable applies in memory before any record write.
-func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
+func (g *Gate) teach(ctx context.Context, b *Binding, a Answer, began time.Time) bool {
 	var s *disableSave
 	g.mu.Lock()
 	if ctx.Err() != nil {
@@ -453,7 +455,7 @@ func (g *Gate) teach(ctx context.Context, b *Binding, a Answer) bool {
 		if a.Kind == Transient {
 			g.transient(a)
 		} else {
-			s = g.refused(b, a)
+			s = g.refused(b, a, began)
 		}
 	}
 	g.unlock()

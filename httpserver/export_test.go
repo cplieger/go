@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -73,3 +74,22 @@ func SetListenRetry(t interface{ Cleanup(func()) }, interval, window time.Durati
 	listenRetry.interval, listenRetry.window = interval, window
 	t.Cleanup(func() { listenRetry = prev })
 }
+
+// PortServer is a product server of p.
+func PortServer(p *Ports, s *Site) *http.Server {
+	return p.server(context.Background(), s, func(next http.Handler) http.Handler { return next })
+}
+
+// PEMPair is a certificate and its key, as another program would write them.
+var PEMPair = pemPair
+
+// FromOutside reports whether a browser that asks for a name gets the certificate from outside.
+var FromOutside = outside
+
+// WithRequest is the context a gate gives r.
+func WithRequest(r *http.Request) context.Context {
+	return context.WithValue(r.Context(), gateKey{}, &gateRequest{from: r, https: r.TLS != nil})
+}
+
+// SetPortsGrace shortens what a stop gives the open requests.
+func SetPortsGrace(p *Ports, d time.Duration) { p.grace = d }
