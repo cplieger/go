@@ -301,6 +301,15 @@ func (p *Part) exists(ctx context.Context, c *conn) error {
 			return errors.Join(fmt.Errorf("%w: Secret of %q names %q, which is no column that can be NULL", ErrConfig, p.Name, s), err)
 		}
 	}
+	for _, s := range p.Sealed {
+		t, col, _ := strings.Cut(s, ".")
+		if !slices.Contains(p.Secret, s) && !slices.Contains(p.NoBackup, t) {
+			return fmt.Errorf("%w: Sealed of %q names %q, which would go into a backup: name it in Secret too, or its table in NoBackup", ErrConfig, p.Name, s)
+		}
+		if is, err := texts(ctx, c, "select t.name from sqlite_schema t, pragma_table_info(t.name) c where t.type = 'table' and t.name = ? and c.name = ?", t, col); err != nil || len(is) == 0 { // of a table in NoBackup
+			return errors.Join(fmt.Errorf("%w: Sealed of %q names %q, which is no column", ErrConfig, p.Name, s), err)
+		}
+	}
 	return nil
 }
 
@@ -312,7 +321,7 @@ func (d *DB) strip(ctx context.Context, p string) error {
 		if err := leaveOut(ctx, c, d.parts, true); err != nil {
 			return err
 		}
-		return c.do(ctx, "drop table if exists sqlitestore_from") // where this file came from
+		return c.do(ctx, "drop table if exists sqlitestore_from; drop table if exists sqlitestore_keys") // of this machine alone
 	})
 }
 
@@ -633,6 +642,9 @@ func (s *Set) takeOver(ctx context.Context, x *incoming, today string) error {
 			func() error { return leaveOut(ctx, c, f.Parts, false) },
 			func() error { return refill(ctx, c) },
 			func() error { return stayWith(ctx, c, today, x.as.New) },
+			// Those of the machine that made the backup say nothing here.
+			func() error { return c.do(ctx, "drop table if exists sqlitestore_keys") },
+			func() error { return carryKeys(ctx, c, today) },
 			func() error {
 				of := func(p Part) hook { return p.Restored }
 				err := s.hooks(ctx, c, f, today, of, false)

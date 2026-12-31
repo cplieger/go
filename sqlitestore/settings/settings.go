@@ -134,6 +134,7 @@ func (s *Settings) Part() sqlitestore.Part {
 		Name:     partName,
 		Steps:    []sqlitestore.Step{{SQL: tables}},
 		Secret:   []string{"settings_secrets.text"},
+		Sealed:   []string{"settings_secrets.text"},
 		Restored: func(ctx context.Context, today, tx *sqlitestore.Tx) error { return s.takeOver(ctx, today, tx, true) },
 		WentBack: func(ctx context.Context, today, tx *sqlitestore.Tx) error { return s.takeOver(ctx, today, tx, false) },
 	}
