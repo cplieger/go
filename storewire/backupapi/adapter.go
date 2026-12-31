@@ -122,6 +122,7 @@ type Calls struct {
 	dayOver  *time.Timer // when fewer backups count, see again
 	mu       sync.Mutex  // attempts, lastKey, tell, dayOver
 	acting   sync.Mutex  // see alone
+	applying sync.Mutex  // see Apply
 	hour     atomic.Int64
 	hung     atomic.Int32 // looks at the folder that nobody has answered
 	looking  atomic.Int32 // the same for Found

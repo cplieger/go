@@ -188,6 +188,9 @@ func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 // older than these ([settingsapi.Set.Begin]), and for a day after a save of fewer
 // ([settingsapi.SparedBefore]).
 func (c *Calls) Apply(ctx context.Context) error {
+	// Whoever reads the numbers last hands them over last, also beside the timer of again.
+	c.applying.Lock()
+	defer c.applying.Unlock()
 	set := c.c.Open()
 	if set == nil {
 		return sqlitestore.ErrClosed
