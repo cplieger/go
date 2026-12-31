@@ -161,7 +161,7 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 
 `hasData` is whether there is anything that the settings could delete, trust or share. A new app without any is confirmed from then on, so nobody is asked at a first start. When all your data is in the store, it is whether you have opened the store and not created it.
 
-A yes counts for the start values that somebody has seen. When a new version of your app begins with fewer days, or deletes, trusts, shares or starts something by a field that is new, `Begin` asks once more. It knows that from `Effects` and the `Default` of each section, so there is nothing to do for it.
+A yes counts for the start values that somebody has seen. When a new version of your app begins with fewer days, or deletes, trusts, shares or starts something by a field that is new, `Begin` asks once more. It knows that from `Effects` and the `Default` of each section, so there is nothing to do for it. A `Default` gives the same each time: a number of days, and never the day that it means now.
 
 Ask before each of the four things, a deletion in the save that deletes. An error counts as no:
 
@@ -188,9 +188,9 @@ The package `backupapi` does so by itself and removes no old backup before.
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }] }
 ```
 
-Name them in `Effects` of the section. One that has `Removes` has to name `deletes`.
+Name them in `Effects` of the section. One that has `Removes` has to name `deletes`. A map decides as a whole: a path ends at it, and a section that is a map names no field. **An app that names no effect is never asked,** so name each one.
 
-To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused, so show them "Ask its owner" in its place. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 
 A restore takes the answer away, also when somebody had confirmed the settings of today. When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin` and write the row again.
 

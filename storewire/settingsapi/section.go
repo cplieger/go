@@ -144,7 +144,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	}
 	save, err2 := set.asks(saver, s.SaveRight)
 	actions, err3 := s.removing(set, saver)
-	effects, err4 := s.effects()
+	effects, err4 := s.effects(set.May == nil && read.Scope != save.Scope)
 	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
@@ -244,9 +244,6 @@ func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, err
 		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these need Removes")
 	case s.RemoveByKey && (s.RemoveRight == "" || s.RemoveAction == ""):
 		return nil, errors.New("its RemoveByKey is for a RemoveAction that a key with the RemoveRight need not take")
-	}
-	if set.May == nil && set.Read.Scope != saver.Scope {
-		return nil, errors.New("its Removes needs the May of the set, since a check tells what a save deletes only to whoever may read the section")
 	}
 	if _, err := set.asks(saver, s.RemoveRight); err != nil {
 		return nil, fmt.Errorf("its RemoveRight: %w", err)

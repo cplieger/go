@@ -34,15 +34,20 @@ func (Effect) Values() []string {
 // Bytes bounds an effect.
 func (Effect) Bytes() (lo, hi int) { return 1, 16 }
 
-// SectionEffect is an effect of a section and the fields that decide about it, such as "days".
-// They are none where the section is a map and each entry decides.
+// SectionEffect is an effect of a section and the fields that decide about it, such as "days"
+// or "retention.days". A map decides as a whole: a path ends at it, and a section that is one
+// has no Fields here.
 type SectionEffect struct {
 	Effect Effect   `json:"effect"`
 	Fields []string `json:"fields"`
 }
 
-// effects are those of the section as the list of the sections has them.
-func (s *Section[T, S]) effects() ([]SectionEffect, error) {
+// effects are those of the section as the list of the sections has them. blind says that the
+// set cannot tell whether somebody who may save it may read it.
+func (s *Section[T, S]) effects(blind bool) ([]SectionEffect, error) {
+	if blind && len(s.Effects) > 0 {
+		return nil, errors.New("its Effects need the May of the set: only whoever may read the section confirms it, and hears from a check what a save deletes")
+	}
 	all := make([]SectionEffect, len(s.Effects))
 	for i, e := range s.Effects {
 		if err := e.fits(reflect.TypeFor[T]()); err != nil {
@@ -61,9 +66,9 @@ func (e *SectionEffect) fits(section reflect.Type) error {
 	switch {
 	case !slices.Contains(e.Effect.Values(), string(e.Effect)):
 		return fmt.Errorf("there is no effect %q", e.Effect)
-	case section.Kind() != reflect.Struct:
-		return nil
-	case len(e.Fields) == 0:
+	case section.Kind() != reflect.Struct && len(e.Fields) > 0:
+		return fmt.Errorf("its effect %q names a field, and the section is a map", e.Effect)
+	case section.Kind() == reflect.Struct && len(e.Fields) == 0:
 		return fmt.Errorf("its effect %q names no field", e.Effect)
 	}
 	for _, f := range e.Fields {
@@ -74,28 +79,33 @@ func (e *SectionEffect) fits(section reflect.Type) error {
 	return nil
 }
 
-// hasField follows a path such as retention.days, up to the key of a map.
+// hasField follows a path such as retention.days.
 func hasField(t reflect.Type, path []string) bool {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if len(path) == 0 || t.Kind() == reflect.Map {
+	if len(path) == 0 {
 		return true
 	}
 	if t.Kind() != reflect.Struct {
 		return false
 	}
-	for _, f := range reflect.VisibleFields(t) {
-		if f.IsExported() && !f.Anonymous && memberName(f) == path[0] {
+	for f := range t.Fields() {
+		switch {
+		case f.Anonymous && f.Tag.Get("json") == "": // its members are those of t
+			if hasField(f.Type, path) {
+				return true
+			}
+		case f.IsExported() && memberName(f) == path[0]:
 			return hasField(f.Type, path[1:])
 		}
 	}
 	return false
 }
 
-// basis is what the app does by its start values: each effect, its fields, and what these
-// begin with. A version that begins with fewer days, or deletes by a new field, has another
-// one, so a yes to the version before does not count for it.
+// basis is what the app does by its start values, a line for each field of an effect with what
+// it begins with. A version that begins with fewer days, or deletes by a new field, has a line
+// that nobody has said yes to.
 func (s *Set) basis() (string, error) {
 	all := []string{}
 	for _, r := range s.Rows {
@@ -161,8 +171,9 @@ create table settingsapi_confirmed(
 // older than its settings, as when these were kept elsewhere before, and then goes by start
 // values that nobody has chosen: a history that was to stay for ever is gone after a week. So
 // hasData says whether there is anything that the settings could delete, trust or share.
-// While there is not, they count as confirmed from now on. A version of the app that begins
-// with other values in what an effect rests on is asked about once more.
+// While there is not, they count as confirmed from now on, and so do settings without Effects.
+// A version of the app that begins with other values in what an effect rests on is asked about
+// once more, so a Default gives the same each time.
 func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
 	basis, err := s.basis()
 	if err != nil {
@@ -172,13 +183,25 @@ func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error
 		err = r.Scan(&was)
 		return was, err
 	}, "select basis from settingsapi_confirmed")
-	if err != nil || is && was == basis {
+	if err != nil || is && covers(was, basis) {
 		return err
 	}
-	if err = AskAgain(ctx, tx); err != nil || hasData {
+	if err = AskAgain(ctx, tx); err != nil || hasData && basis != "" {
 		return err
 	}
 	return confirm(ctx, tx, "", basis)
+}
+
+// covers says that each line of now is in was. An app that no longer deletes by a field has
+// nothing new to ask.
+func covers(was, now string) bool {
+	before := strings.Split(was, "\n")
+	for line := range strings.SplitSeq(now, "\n") {
+		if line != "" && !slices.Contains(before, line) {
+			return false
+		}
+	}
+	return true
 }
 
 // AskAgain takes the yes back, for an app whose data is in another file than its settings: when
@@ -216,7 +239,7 @@ func (s *Set) confirmer() (access httpwire.Access, rights, actions []string) {
 			access = p.save
 		}
 		recent, rights = max(recent, p.save.RecentAuth), both(rights, []string{p.save.Scope})
-		if s.May != nil { // else reading and saving take one right each, of the same person
+		if s.May != nil { // without it, reading and saving take the same right
 			rights = both(rights, []string{p.readRight})
 		}
 		if p.action != "" {

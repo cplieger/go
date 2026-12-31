@@ -11,13 +11,20 @@ import (
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire/settingsapi"
 )
 
-// anew is an app that finds data from before its settings.
+// anew is an app that deletes by its hours and finds data from before its settings.
 func anew(t *testing.T, edit ...func(*settingsapi.Set)) *app {
 	t.Helper()
-	a := newApp(t, edit...)
+	a := newApp(t, append([]func(*settingsapi.Set){func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Effects = byHours
+			}
+		}
+	}}, edit...)...)
 	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
 		return err
@@ -103,11 +110,20 @@ func TestAnotherStartValueIsAskedAbout(t *testing.T) {
 	next("once somebody has confirmed it", true, true)
 	effects = append(slices.Clone(byHours), settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{"report"}})
 	next("something new that it shares", true, false)
+	effects = byHours
+	next("no longer, and no yes was given meanwhile", true, false)
+	effects = append(slices.Clone(byHours), settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{"report"}})
+	next("the version that shares, once more", true, false)
 	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
+	next("once it is confirmed", true, true)
+	effects = byHours
+	next("it no longer shares, so there is nothing new", true, true)
 	a.inSave(t, settingsapi.AskAgain)
 	next("the data of another file is from a backup", true, false)
+	effects = nil
+	next("nothing is left that anybody could say yes to", true, true)
 }
 
 // A section that only a person saves is confirmed by a person, and Saving is asked as in every
@@ -218,6 +234,32 @@ func TestTheEffectsOfASection(t *testing.T) {
 		with(e)(&set)
 		if _, err := settingsapi.Adapter(set); err == nil || !strings.Contains(err.Error(), "effect") {
 			t.Errorf("%s: %v, want it refused", name, err)
+		}
+	}
+	type Keep struct {
+		Days int `json:"days"`
+	}
+	type Plain struct {
+		Folder string `json:"folder"`
+	}
+	type nested struct {
+		Plain
+		Keep    `json:"retention"`
+		ByHost  map[string]Keep `json:"by_host"`
+		Pointer *Keep           `json:"pointer"`
+	}
+	for field, want := range map[string]bool{"folder": true, "retention.days": true, "pointer.days": true, "by_host": true, "by_host.nas": false, "days": false, "Plain.folder": false} {
+		section := &settings.Section[nested]{Name: "history"}
+		sections, err := settings.New("test", nil, section)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var set settingsapi.Set
+		newApp(t, func(s *settingsapi.Set) { set = *s })
+		set.Settings, set.Tables = sections, nil
+		set.Rows = []settingsapi.Row{&settingsapi.Section[nested, settingsapi.NoSecrets]{Section: section, Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Trusts, Fields: []string{field}}}}}
+		if _, err := settingsapi.Adapter(set); (err == nil) != want {
+			t.Errorf("the field %q: %v, want it taken: %t", field, err, want)
 		}
 	}
 	var set settingsapi.Set
