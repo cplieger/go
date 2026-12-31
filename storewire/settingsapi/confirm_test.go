@@ -387,15 +387,21 @@ func one[T any](t *testing.T, dir string, open func(context.Context, sqlitestore
 func TestAMemberThatIsNewIsAskedAbout(t *testing.T) {
 	week := keepTwo{Days: 7}
 	for _, again := range []bool{false, true} {
-		newMember(t, again, keep[keepOne]{}, keep[keepTwo]{week})
-		newMember(t, again, keep[httpwire.Null[keepOne]]{}, keep[httpwire.Null[keepTwo]]{httpwire.Null[keepTwo]{V: week, Valid: true}})
-		newMember(t, again, keep[*httpwire.Null[keepOne]]{}, keep[*httpwire.Null[keepTwo]]{&httpwire.Null[keepTwo]{V: week, Valid: true}})
+		update(t, again, keep[keepOne]{}, keep[keepTwo]{week}, settingsapi.Deletes)
+		update(t, again, keep[httpwire.Null[keepOne]]{}, keep[httpwire.Null[keepTwo]]{httpwire.Null[keepTwo]{V: week, Valid: true}}, settingsapi.Deletes)
+		update(t, again, keep[*httpwire.Null[keepOne]]{}, keep[*httpwire.Null[keepTwo]]{&httpwire.Null[keepTwo]{V: week, Valid: true}}, settingsapi.Deletes)
 	}
 }
 
-// newMember goes from the version with before to that with after. again says whether the app has
-// started between the save and the version.
-func newMember[A, B any](t *testing.T, again bool, before A, after B) {
+// A version lets the same part be null. The value of somebody is the one it was.
+func TestAPartThatCanBeNullIsNotAskedAbout(t *testing.T) {
+	update(t, true, keep[keepOne]{}, keep[httpwire.Null[keepOne]]{})
+	update(t, true, keep[keepOne]{}, keep[*httpwire.Null[keepOne]]{})
+}
+
+// update goes from the version with before to that with after, and holds what waits then to waits.
+// Somebody saves 400 before it. again says whether the app has started between the two.
+func update[A, B any](t *testing.T, again bool, before A, after B, waits ...settingsapi.Effect) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "live")
 	a := one(t, dir, sqlitestore.Create, before)
@@ -410,11 +416,15 @@ func newMember[A, B any](t *testing.T, again bool, before A, after B) {
 	}
 	a = one(t, dir, sqlitestore.Open, after)
 	a.begin(t, true)
-	if got := a.call(t, http.MethodGet, "history", "", ""); !strings.Contains(got.body, `"value":{"retention":{"count":400,"days":7}}`) {
-		t.Fatalf("%T: the app goes by %s, want the 400 of somebody and the 7 of nobody", after, got.body)
+	want := `"value":{"retention":{"count":400}}`
+	if len(waits) > 0 {
+		want = `"value":{"retention":{"count":400,"days":7}}`
 	}
-	if open := a.waits(t); !slices.Equal(open, []settingsapi.Effect{settingsapi.Deletes}) {
-		t.Errorf("%T, a start between the save and the version: %t; %v wait, want deletes", after, again, open)
+	if got := a.call(t, http.MethodGet, "history", "", ""); !strings.Contains(got.body, want) {
+		t.Fatalf("%T: the app goes by %s, want the 400 of somebody and a 7 of nobody where there are days", after, got.body)
+	}
+	if open := a.waits(t); !slices.Equal(open, waits) {
+		t.Errorf("%T, a start between the save and the version: %t; %v wait, want %v", after, again, open, waits)
 	}
 }
 

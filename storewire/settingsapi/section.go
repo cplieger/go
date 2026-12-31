@@ -720,7 +720,10 @@ func memberName(f reflect.StructField) string {
 
 // goesBack refuses a section that cannot be sent back as it is answered.
 func (s *Section[T, S]) goesBack() error {
-	if at := pointerIn(reflect.TypeFor[T](), ""); at != "" && !s.OwnCalls {
+	if s.OwnCalls {
+		return nil
+	}
+	if at := pointerIn(reflect.TypeFor[T](), ""); at != "" {
 		return fmt.Errorf("the pointer %q is answered as null, and a save that sends that null back is refused: make it a httpwire.Null", at)
 	}
 	return nil
