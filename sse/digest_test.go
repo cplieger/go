@@ -233,7 +233,7 @@ func TestDigest_epochMismatchMustRefetch(t *testing.T) {
 	}
 	// The request epoch is the peer's own value, so the Debug line reports the
 	// mismatch with the hub's epoch alone.
-	if !strings.Contains(logged.String(), "sse: digest epoch mismatch") || !strings.Contains(logged.String(), "epoch="+testEpoch) {
+	if !strings.Contains(logged.String(), "sse.digest.epoch_mismatched") || !strings.Contains(logged.String(), "epoch="+testEpoch) {
 		t.Errorf("log = %q, want a Debug line naming the mismatch and the hub's epoch", logged)
 	}
 	if strings.Contains(logged.String(), "request_epoch") || strings.Contains(logged.String(), other) {
@@ -253,7 +253,7 @@ func TestDigest_refusedMethodKeepsThePeersMethodOutOfTheLog(t *testing.T) {
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want 405", rec.Code)
 	}
-	if !strings.Contains(logged.String(), "sse: digest method refused") {
+	if !strings.Contains(logged.String(), "sse.digest.method_refused") {
 		t.Errorf("log = %q, want the refusal line", logged)
 	}
 	if strings.Contains(logged.String(), "TENANTMARKER") || strings.Contains(logged.String(), "method=") {

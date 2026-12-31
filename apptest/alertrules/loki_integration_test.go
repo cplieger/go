@@ -73,6 +73,37 @@ func TestLokiIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("named keys that hold all the query reads", func(t *testing.T) {
+		// Loki sets each named label to "" first and counts it as read, so the
+		// first key of the line ends the scan.
+		app := map[string]string{"app": "a"}
+		both := []alertrules.Sample{{Labels: map[string]string{"code": "store_full", "id": "main"}, Value: 1}}
+		text := loki.Push(t, alertrules.Stream{Labels: app, Entries: []alertrules.Entry{{Time: at(time.Minute), Line: `msg=condition.state.began code=store_full id=main standing=1`}}})
+		for _, c := range []struct {
+			expr string
+			want []alertrules.Sample
+		}{
+			{`last_over_time({app="a"} | logfmt code, id, standing | unwrap standing [15m]) by (code, id)`, nil},
+			{`last_over_time({app="a"} | logfmt | unwrap standing [15m]) by (code, id)`, both},
+			{`last_over_time({app="a"} | logfmt code, id, standing | unwrap standing [15m]) by (app, code, id)`, []alertrules.Sample{{Labels: map[string]string{"app": "a", "code": "store_full", "id": "main"}, Value: 1}}},
+			{`last_over_time({app="a"} | logfmt standing | unwrap standing [15m]) by (standing)`, []alertrules.Sample{{Labels: map[string]string{"standing": "1"}, Value: 1}}},
+			{`max by (code, id) (last_over_time({app="a"} | logfmt code, id, standing | unwrap standing [15m]))`, both},
+			{`sum by (code, id) (count_over_time({app="a"} | logfmt code, id [15m]))`, []alertrules.Sample{{Labels: map[string]string{"code": "store_full", "id": ""}, Value: 1}}},
+			{`sum by (id) (count_over_time({app="a"} | logfmt code, id [15m]))`, []alertrules.Sample{{Labels: map[string]string{"id": ""}, Value: 1}}},
+			{`sum by (code, id) (count_over_time({app="a"} | logfmt [15m]))`, both},
+			{`sum(sum_over_time({app="a"} | logfmt code, standing | unwrap standing [15m]))`, nil},
+		} {
+			if got := text.Query(t, c.expr, now); len(got) != len(c.want) || len(got) > 0 && !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%s = %v, want %v", c.expr, got, c.want)
+			}
+		}
+		json := loki.Push(t, alertrules.Stream{Labels: app, Entries: []alertrules.Entry{{Time: at(time.Minute), Line: `{"msg":"condition.state.began","code":"store_full","id":"main","standing":1}`}}})
+		expr := `last_over_time({app="a"} | json code="code", id="id", standing="standing" | unwrap standing [15m]) by (code, id)`
+		if got := json.Query(t, expr, now); !reflect.DeepEqual(got, both) {
+			t.Errorf("%s = %v, want %v", expr, got, both)
+		}
+	})
+
 	t.Run("a tenant per push", func(t *testing.T) {
 		x := map[string]string{"c": "x"}
 		a := loki.Push(t, alertrules.Stream{Labels: x, Entries: []alertrules.Entry{{Time: at(time.Minute), Line: "line a"}}})

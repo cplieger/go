@@ -6,6 +6,40 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 You have to do nothing. If your app has a check and codes of its own for such an address, you can take them out and use `settingsapi.Address` with `AddressCodes` and `AddressSpecs` ([The address of another service](settings.md#the-address-of-another-service)). The eight codes are the same in every app, and the shared pages get their sentences.
 
+## A check says what a file of settings would change
+
+`settings.import.check` takes the file that `settings.import` takes and says what it would change ([What a file would change](settings.md#a-file-of-settings)). It says what is stored, so it asks whether whoever may save the settings may read them.
+
+1. Name `settings.import.check` in the `Mount` of your adapter, or in its `Skip`. With `accesswire/signin` name `signin.import.check` in one of them as well: `Skip` is right there, since a file changes nothing of the sign-in.
+2. Where `Read` and `Save` of your set ask for two rights, give the set `May`. `Adapter` refuses one without it.
+3. See that `Take` of each table writes through its `tx` alone. A check runs it too and takes everything back.
+
+## The way back to an earlier state is asked about
+
+`settingsapi.Part` takes the yes of then back when somebody goes back to an earlier state, such as by `store back`. What was new in that state is old by now, so the next run would have deleted it.
+
+1. If a part of yours calls `settingsapi.AskAgain` in its `WentBack`, take the call out.
+2. If `settings.reach` stands in your app's own set, move it into the set of the sign-in ([The way into an app](reach.md#set-it-up)). Its calls are `signin.reach.get`, `signin.reach.save` and `signin.reach.save.check` then. What was saved in the old place stays behind.
+3. If your data lies in another file than the settings, delete the row by which you know a restore of that file alone in the `WentBack` of its part, so that the way back asks as well ([Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at)).
+
+## A section is sent back as it is answered
+
+`settingsapi.Adapter` refuses a section with a field that is a pointer, at the start of your app, unless the section has `OwnCalls`. Such a field is answered as `null` while it is nil, and a save that sends this `null` back was refused.
+
+1. Make each such field a `httpwire.Null`: `Limit httpwire.Null[Days]` in place of `Limit *Days`. What is stored stays as it is, and so does the type in the answer. A pointer in a list or a map can stay.
+2. In Go it has `Valid` and `V`, and `V` is 0 where the value is `null`. So look at `Valid` first, above all in `Removes` and in the job that deletes: from "for ever" to 30 days is a shorter time, though 30 is more than 0.
+3. A save has to send the field now, as `null` where nobody has chosen. Until now it was left out. Generate your client again, and change the pages and scripts that leave it out. Where a script of your users does, make the field a `*httpwire.Null[Days]`: one that is left out goes on to be `null`. In Go it is a nil then, so ask `d != nil && d.Valid`.
+
+Do not use `httpwire.Null` in a section with an older release. It takes `sqlitestore` v1.0.0-dev.44 and `httpwire` v1.0.0-dev.140, which this one brings. Before them a stored `null` reads as your start value, so "for ever" becomes a number of days.
+
+## A stored setting that is not valid gives no value
+
+This release goes with `sqlitestore` v1.0.0-dev.42 and `httpwire` v1.0.0-dev.138. An older `httpwire` does not find a wrong value in a map, and refuses a default that is a nil pointer. Do [its steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md) in the same change: `Section.Get` answers the value or `settings.ErrInvalid`, and `Section.Stored` what `Get` answered before.
+
+1. Give `httpwire.FieldsRefused` to each `settings.New`, as its third argument. `settingsapi.Adapter` refuses a set without it at the start of your app.
+2. Where a job acts by a setting, call `Get` with the fields it rests on, as the example in [Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at) does.
+3. Hand `Shorter` of a section with `OwnCalls` what `Stored` has given you.
+
 ## A lost store is told by the store itself
 
 `sqlitestore.Create` answers `ErrLost` when there is no store and the key of your app, or a backup beside the live folder, says that there was one. Keep the question for `calls.Found` before it, which also finds the backups on a mounted share ([Backups over the API](backups.md)).

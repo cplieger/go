@@ -157,7 +157,7 @@ func TestServe_slowClientReceivesReset(t *testing.T) {
 		if got := h.ClientCount(); got != 0 {
 			t.Errorf("ClientCount() = %d, want 0", got)
 		}
-		if !strings.Contains(logged.String(), "sse: evicting slow client") || !strings.Contains(logged.String(), "reason=slow") {
+		if !strings.Contains(logged.String(), "sse.client.evicted") || !strings.Contains(logged.String(), "reason=slow") {
 			t.Errorf("log = %q, want the eviction Warn and the reset Debug with reason=slow", logged)
 		}
 	})
@@ -372,7 +372,7 @@ func TestServe_peerCloseEndsStream(t *testing.T) {
 		requireClients(t, h, 1)
 		resp.Body.Close()
 		awaitClients(t, h, 0)
-		if !strings.Contains(logged.String(), "sse: peer disconnected") {
+		if !strings.Contains(logged.String(), "sse.peer.disconnected") {
 			t.Errorf("log = %q, want the peer-disconnected Debug", logged)
 		}
 	})

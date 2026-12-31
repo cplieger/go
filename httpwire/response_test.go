@@ -566,7 +566,7 @@ func TestAStartedAnswerOverItsUploadCapIsAborted(t *testing.T) {
 	if body, err := io.ReadAll(resp.Body); err == nil || string(body) != "PK" {
 		t.Errorf("the client read %q (err %v), want PK and then a cut", body, err)
 	}
-	if !log.has("ERROR", "a row's producer read past its upload cap after its answer started", "aborted=true") {
+	if !log.has("ERROR", "httpwire.producer.upload_over_cap", "aborted=true") {
 		t.Errorf("log %q, want the cut answer past the cap logged", log.all())
 	}
 }

@@ -18,7 +18,7 @@ import (
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
-		logErrorContext(ctx, "httpwire: RequirePerson called with a context that holds no row's scope", "action_bytes", len(action))
+		logErrorContext(ctx, "httpwire.person.scope_missing", "detail", "RequirePerson was called with a context that belongs to no row, so it answered internal_error: call it in the handler of a row that the guard admits, with the context the handler got.", "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}
 	}
 	if e, _ := s.person(ctx, action); e != nil {
@@ -70,7 +70,7 @@ func (s *scope) decide(ctx context.Context, action string) (e *Error, refused er
 	if !slices.Contains(ep.PersonActions, action) {
 		// An unlisted action may come from the request, so only its length
 		// is logged.
-		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action its row does not list in PersonActions", "row", ep.Name, "action_bytes", len(action))
+		a.log().ErrorContext(ctx, "httpwire.person.action_undeclared", "detail", "RequirePerson was called with an action that the row does not list, so it answered internal_error: pass one of the PersonActions of the row.", "row", ep.Name, "action_bytes", len(action))
 		return &Error{Code: CodeInternalError}, CodeInternalError, false
 	}
 	var err error
@@ -90,13 +90,13 @@ func (s *scope) decide(ctx context.Context, action string) (e *Error, refused er
 	}
 	switch {
 	case !ok || e == nil:
-		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered an error with no non-nil first *Error", "row", ep.Name, "error_type", errType(err))
+		a.log().ErrorContext(ctx, "httpwire.person.error_unmatched", "detail", "The PersonGuard of the guard answered an error that holds no refusal, or a nil one, so its answer was not used: answer a non-nil *httpwire.Error, or nil where the person may go on.", "row", ep.Name, "error_type", errType(err))
 		return &Error{Code: CodeInternalError}, CodeInternalError, false
 	case !slices.Contains(ep.Errors, e.Code):
-		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered a code outside its row's union", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().ErrorContext(ctx, "httpwire.person.code_undeclared", append([]any{attrDetail, "The PersonGuard of the guard refused with a code that the row does not list, so the refusal was not sent: refuse with person_required, or with a code of your own that Codes of the guard lists and that is no 401.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 		return &Error{Code: CodeInternalError}, e.Code, false
 	case e.Code != CodeInternalError && binderOnly(e.Code):
-		a.log().ErrorContext(ctx, "httpwire: the guard's PersonGuard answered a code only the binder answers", attrRow, ep.Name, attrCode, e.Code)
+		a.log().ErrorContext(ctx, "httpwire.person.code_reserved", "detail", "The PersonGuard of the guard refused with a code that only httpwire itself answers, so the refusal was not sent: refuse with person_required, or with a code of your own that Codes of the guard lists and that is no 401.", attrRow, ep.Name, attrCode, e.Code)
 		return &Error{Code: CodeInternalError}, e.Code, false
 	}
 	// A guard may reuse its *Error: copy it before setting Reason or

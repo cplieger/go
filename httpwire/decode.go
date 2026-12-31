@@ -437,7 +437,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 	v, w, err := walkAs(ep.Request, b, jsonshape.SideRead)
 	if len(w.out) > 0 {
 		if err != nil {
-			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error_type", errType(err))
+			a.log().DebugContext(ctx, "httpwire.body.decode_failed", "row", ep.Name, "error_type", errType(err))
 		}
 		return nil, &Error{Code: CodeInvalidBody, Message: "the body does not match this request" + w.takes, Fields: writable(w.out)}
 	}
@@ -460,12 +460,18 @@ func decodeAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, refused []e
 // walkAs is decodeAs answering its walk, whose out is every refusal, and
 // encoding/json's own error.
 func walkAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, w *boundWalk, err error) {
+	w = &boundWalk{side: side}
+	v, err = walkWith(w, t, b)
+	return v, w, err
+}
+
+func walkWith(w *boundWalk, t reflect.Type, b []byte) (v any, err error) {
 	var ptr reflect.Value
-	if side == jsonshape.SideRead {
+	if w.side == jsonshape.SideRead {
 		ptr = reflect.New(t)
 		err = json.Unmarshal(b, ptr.Interface())
 	}
-	w = &boundWalk{refusals: map[string]errcode.Code{}, side: side, own: err != nil}
+	w.refusals, w.own = map[string]errcode.Code{}, err != nil
 	if !w.walk(t, b) {
 		// The walk read no value of b, so nothing names a field; a body
 		// encoding/json accepted is refused rather than left unchecked.
@@ -477,13 +483,13 @@ func walkAs(t reflect.Type, b []byte, side jsonshape.Side) (v any, w *boundWalk,
 	}
 	if len(w.out) > 0 {
 		w.applyRefusals()
-		return nil, w, err
+		return nil, err
 	}
-	if side == jsonshape.SideWrite {
-		return nil, w, nil
+	if w.side == jsonshape.SideWrite {
+		return nil, nil
 	}
 	sortSets(ptr.Elem())
-	return ptr.Elem().Interface(), w, nil
+	return ptr.Elem().Interface(), nil
 }
 
 func isIntegerText(num string) bool {
@@ -699,6 +705,9 @@ type boundWalk struct {
 	// its one refusal places at most one path, and on a union case member
 	// the decode never read as the case's type.
 	own bool
+	// apps is a value of the app's own ([FieldsRefused]): an entry of a map has the name
+	// of its key, and a pointer that is nil is left out.
+	apps bool
 }
 
 // segment is the refusals walking one member added, at fields[start:end].
@@ -1300,6 +1309,9 @@ func (w *boundWalk) member(f jsonMember, at string) {
 	w.register(f, at)
 	kind, quoted := w.peek(), f.QuotedOn(w.side)
 	switch {
+	case kind == 'n' && f.Pointer && w.apps:
+		w.absent(f, at)
+		w.skip()
 	case kind == 'n' && f.Pointer && w.side == jsonshape.SideRead && !isNull(deref(f.t)):
 		w.add(at, errcode.FieldMalformed)
 		w.skip()
@@ -1395,10 +1407,13 @@ func (w *boundWalk) mapMembers(t reflect.Type, path string) {
 	for n := 1; w.more(); n++ {
 		k := w.read().String()
 		at, order, s := entryPath(path, n), fmt.Sprintf("%010d", n), len(w.fields)
+		if w.apps {
+			at, order = path+"["+k+"]", k
+		}
 		key, ok := w.mapKey(plan, t.Key(), k, at)
 		if len(w.fields) > s {
 			failed = append(failed, at)
-		} else if named, may := namedPath(path, k, ok || ownKeys(plan, t.Key(), w.side)); may {
+		} else if named, may := namedPath(path, k, ok || ownKeys(plan, t.Key(), w.side)); may && !w.apps {
 			at, order = named, k
 		}
 		if ok {

@@ -122,7 +122,7 @@ func TestAnOverCapUploadThatReplacedTheAnswerEndsAsTheCaps(t *testing.T) {
 		want []string
 	}{
 		"returning the read error": {func(err error) error { return err }, nil},
-		"panicking":                {func(err error) error { panic(err) }, []string{"ERROR", "a row's handler panicked after reading past its upload cap", "code=upload_over_cap"}},
+		"panicking":                {func(err error) error { panic(err) }, []string{"ERROR", "httpwire.handler.panicked_over_cap", "code=upload_over_cap"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
@@ -152,12 +152,12 @@ func TestAnOverCapUploadThatReplacedTheAnswerEndsAsTheCaps(t *testing.T) {
 // aborted and logged, whether it panics, returns the read error or
 // returns nil.
 func TestAPastCapReadAfterTheAnswerStartedIsLogged(t *testing.T) {
-	const started = "a row's producer read past its upload cap after its answer started"
+	const started = "httpwire.producer.upload_over_cap"
 	for name, tc := range map[string]struct {
 		end  func(error) error
 		want []string
 	}{
-		"panicking":                {func(err error) error { panic(err) }, []string{"a row's handler panicked", "panic_type=*http.MaxBytesError"}},
+		"panicking":                {func(err error) error { panic(err) }, []string{"httpwire.handler.panicked ", "panic_type=*http.MaxBytesError"}},
 		"returning the read error": {func(err error) error { return err }, []string{started}},
 		"returning nil":            {func(error) error { return nil }, []string{started}},
 	} {
