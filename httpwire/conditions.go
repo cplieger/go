@@ -83,7 +83,7 @@ func strangeCondition(ctx context.Context, code string) {
 		code = "" // it can be any text
 	}
 	if _, before := s.api.strange.LoadOrStore(code, true); !before {
-		s.api.log().ErrorContext(ctx, "httpwire: a condition has a code that the app's type for codes does not list, so it is sent and no page has words for it: add it to the health.Codes", "row", s.ep.Name, "condition", code)
+		s.api.log().ErrorContext(ctx, "httpwire.condition.code_unlisted", "detail", "A condition has a code that the app's type for codes does not list. It was sent as it is, so no page has words for it: add it to the health.Codes.", "row", s.ep.Name, "condition", code)
 	}
 }
 
