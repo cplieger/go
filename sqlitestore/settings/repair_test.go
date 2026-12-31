@@ -1,0 +1,62 @@
+package settings_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
+)
+
+// Somebody has shut themselves out by a setting, and nobody can read the section any more. The
+// command on the server is their only way back.
+func TestRepair(t *testing.T) {
+	type reach struct {
+		Proxies []string `json:"proxies"`
+		Port    int      `json:"port"`
+	}
+	section := &settings.Section[reach]{Name: "reach", Default: func() reach { return reach{Port: 443} }}
+	all, err := settings.New("notes", sealed.NewEphemeral(), nil, section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := appWith(t, all, sqlitestore.Part{Name: "app"})
+	trust := func(r *reach) error { r.Proxies = []string{"10.0.0.2"}; return nil }
+	for body, port := range map[string]int{`{"port":8443}`: 8443, `{"port":"x"}`: 443, `[]`: 443, `null`: 443, `{`: 443, "": 443} {
+		if err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			if _, err := tx.ExecContext(ctx, "delete from settings_sections"); err != nil {
+				return err
+			}
+			if body != "" {
+				if _, err := tx.ExecContext(ctx, "insert into settings_sections(name, body, tag, was, mark, who, at) values('reach', ?, 'abc', '', '', '', 1)", body); err != nil {
+					return err
+				}
+			}
+			whole := body == "[]" || body == "null" || body == "{"
+			if _, err := section.Get(ctx, tx, "proxies"); errors.Is(err, settings.ErrInvalid) != whole {
+				t.Errorf("%s: Get() error = %v, want %v: %t", body, err, settings.ErrInvalid, whole)
+			}
+			st, err := section.Repair(ctx, tx, "server", trust)
+			if err != nil {
+				t.Errorf("%s: Repair() error = %v", body, err)
+			}
+			if slices.Contains(st.Changed, "body") != whole || !slices.Contains(st.Changed, "proxies") {
+				t.Errorf("%s: Repair() has changed %v, want the proxies, and the body: %t", body, st.Changed, whole)
+			}
+			got, err := section.Get(ctx, tx, "proxies")
+			if err != nil || len(got.Proxies) != 1 || got.Port != port {
+				t.Errorf("%s: after the repair %+v, %v, want the proxy and the port %d", body, got, err, port)
+			}
+			own := errors.New("no")
+			if _, err := section.Repair(ctx, tx, "server", func(*reach) error { return own }); !errors.Is(err, own) {
+				t.Errorf("%s: Repair() error = %v, want that of the function", body, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+}
