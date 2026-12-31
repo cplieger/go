@@ -212,11 +212,12 @@ func (c *Calls) Apply(ctx context.Context) error {
 	}
 	number := func(field string, n Kept) int {
 		// Nobody knows how many somebody wanted, so none is removed. "body" is all of it.
-		if !confirmed || n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" }) {
-			return mostKept
-		}
-		if n == 0 {
+		unread := n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" })
+		switch {
+		case !unread && n == 0: // no start value says so, and a kind that is off removes none
 			return backup.None
+		case unread || !confirmed:
+			return mostKept
 		}
 		return int(n)
 	}

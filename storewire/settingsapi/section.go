@@ -84,6 +84,7 @@ type Section[T, S any] struct {
 // Row is a [Section] or an [All].
 type Row interface {
 	build(s *Set) (part, error)
+	basis() ([]string, error)
 }
 
 // part is what a Row gives a set.

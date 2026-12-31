@@ -155,11 +155,13 @@ Say it to the store first at each start, before any job runs:
 
 ```go
 err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-	return settingsapi.Begin(ctx, tx, hasData)
+	return set.Begin(ctx, tx, hasData) // set is the settingsapi.Set that Adapter gets
 })
 ```
 
 `hasData` is whether there is anything that the settings could delete, trust or share. A new app without any is confirmed from then on, so nobody is asked at a first start. When all your data is in the store, it is whether you have opened the store and not created it.
+
+A yes counts for the start values that somebody has seen. When a new version of your app begins with fewer days, or deletes, trusts, shares or starts something by a field that is new, `Begin` asks once more. It knows that from `Effects` and the `Default` of each section, so there is nothing to do for it.
 
 Ask before each of the four things, a deletion in the save that deletes. An error counts as no:
 
@@ -168,9 +170,15 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 	if ok, err := settingsapi.Confirmed(ctx, tx); !ok {
 		return err // nothing is deleted yet
 	}
-	return deleteOlder(ctx, tx, days)
+	st, err := history.Get(ctx, tx)
+	if err != nil || len(st.Invalid) > 0 {
+		return err // nobody knows what somebody had chosen
+	}
+	return deleteOlder(ctx, tx, st.Value.Days)
 })
 ```
+
+Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. A stored value that this version cannot read is replaced by the start value, so nothing is deleted by it.
 
 The package `backupapi` does so by itself and removes no old backup before.
 
@@ -182,7 +190,7 @@ The package `backupapi` does so by itself and removes no old backup before.
 
 Name them in `Effects` of the section. One that has `Removes` has to name `deletes`.
 
-To confirm a start value that deletes is the same as to save it. So the call asks for what a save of every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 
 A restore takes the answer away, also when somebody had confirmed the settings of today. The settings of the sign-in are no part of this.
 

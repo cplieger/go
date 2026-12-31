@@ -1,9 +1,9 @@
 package settingsapi
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -67,18 +67,81 @@ func (e *SectionEffect) fits(section reflect.Type) error {
 		return fmt.Errorf("its effect %q names no field", e.Effect)
 	}
 	for _, f := range e.Fields {
-		if first, _, _ := strings.Cut(f, "."); !hasMember(section, first) {
+		if !hasField(section, strings.Split(f, ".")) {
 			return fmt.Errorf("its effect %q names %q, which is no field of the section", e.Effect, f)
 		}
 	}
 	return nil
 }
 
-func hasMember(t reflect.Type, name string) bool {
-	return slices.ContainsFunc(reflect.VisibleFields(t), func(f reflect.StructField) bool {
-		tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		return name != "" && cmp.Or(tag, f.Name) == name
-	})
+// hasField follows a path such as retention.days, up to the key of a map.
+func hasField(t reflect.Type, path []string) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if len(path) == 0 || t.Kind() == reflect.Map {
+		return true
+	}
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	for _, f := range reflect.VisibleFields(t) {
+		if f.IsExported() && !f.Anonymous && memberName(f) == path[0] {
+			return hasField(f.Type, path[1:])
+		}
+	}
+	return false
+}
+
+// basis is what the app does by its start values: each effect, its fields, and what these
+// begin with. A version that begins with fewer days, or deletes by a new field, has another
+// one, so a yes to the version before does not count for it.
+func (s *Set) basis() (string, error) {
+	all := []string{}
+	for _, r := range s.Rows {
+		of, err := r.basis()
+		if err != nil {
+			return "", err
+		}
+		all = append(all, of...)
+	}
+	slices.Sort(all)
+	return strings.Join(all, "\n"), nil
+}
+
+func (s *Section[T, S]) basis() (all []string, _ error) {
+	var start T
+	if s.Section.Default != nil {
+		start = s.Section.Default()
+	}
+	b, err := json.Marshal(start)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range s.Effects {
+		of := s.Section.Name + " " + string(e.Effect) + " "
+		if len(e.Fields) == 0 {
+			all = append(all, of+string(b))
+		}
+		for _, f := range e.Fields {
+			all = append(all, of+f+" "+string(memberAt(b, strings.Split(f, "."))))
+		}
+	}
+	return all, nil
+}
+
+func (All[A]) basis() ([]string, error) { return nil, nil }
+
+// memberAt is the value at path in b, and nothing where a start value does not have it.
+func memberAt(b []byte, path []string) []byte {
+	for _, name := range path {
+		var members map[string]json.RawMessage
+		if json.Unmarshal(b, &members) != nil {
+			return nil
+		}
+		b = members[name]
+	}
+	return b
 }
 
 // Part is the table that says whether somebody has confirmed the settings, for the file that
@@ -89,7 +152,8 @@ func Part() sqlitestore.Part {
 create table settingsapi_confirmed(
   one integer not null primary key check(one = 1),
   confirmed_at integer not null,
-  confirmed_by text not null
+  confirmed_by text not null,
+  basis text not null
 ) strict;`}}}
 }
 
@@ -97,12 +161,24 @@ create table settingsapi_confirmed(
 // older than its settings, as when these were kept elsewhere before, and then goes by start
 // values that nobody has chosen: a history that was to stay for ever is gone after a week. So
 // hasData says whether there is anything that the settings could delete, trust or share.
-// While there is not, they count as confirmed from now on.
-func Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
-	if hasData {
-		return nil
+// While there is not, they count as confirmed from now on. A version of the app that begins
+// with other values in what an effect rests on is asked about once more.
+func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
+	basis, err := s.basis()
+	if err != nil {
+		return err
 	}
-	return confirm(ctx, tx, "")
+	was, is, err := sqlitestore.One(ctx, tx, func(r *sql.Rows) (was string, err error) {
+		err = r.Scan(&was)
+		return was, err
+	}, "select basis from settingsapi_confirmed")
+	if err != nil || is && was == basis {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "delete from settingsapi_confirmed"); err != nil || hasData {
+		return err
+	}
+	return confirm(ctx, tx, "", basis)
 }
 
 // Confirmed says whether the app may go by its settings in what nobody can take back. Before,
@@ -117,14 +193,14 @@ func Confirmed(ctx context.Context, q sqlitestore.Queryer) (bool, error) {
 }
 
 // confirm keeps the first one who has confirmed them.
-func confirm(ctx context.Context, tx *sqlitestore.Tx, who string) error {
-	_, err := tx.ExecContext(ctx, "insert into settingsapi_confirmed values(1, ?, ?) on conflict do nothing", time.Now().UnixMilli(), who)
+func confirm(ctx context.Context, tx *sqlitestore.Tx, who, basis string) error {
+	_, err := tx.ExecContext(ctx, "insert into settingsapi_confirmed values(1, ?, ?, ?) on conflict do nothing", time.Now().UnixMilli(), who, basis)
 	return err
 }
 
 // confirmer is who may confirm the settings, since to confirm a start value that deletes is to
-// save it: whoever could save every section by hand. The rights beside that of access are for
-// May.
+// save it: whoever could read and save every section by hand. The rights beside that of access
+// are for May.
 func (s *Set) confirmer() (access httpwire.Access, rights, actions []string) {
 	access, rights = s.Save, []string{s.Save.Scope}
 	recent := access.RecentAuth
@@ -133,6 +209,9 @@ func (s *Set) confirmer() (access httpwire.Access, rights, actions []string) {
 			access = p.save
 		}
 		recent, rights = max(recent, p.save.RecentAuth), both(rights, []string{p.save.Scope})
+		if s.May != nil { // else reading and saving take one right each, of the same person
+			rights = both(rights, []string{p.readRight})
+		}
 		if p.action != "" {
 			actions = both(actions, []string{p.action})
 		}
@@ -160,7 +239,11 @@ func (s *Set) confirm(ctx context.Context, _ httpwire.NoParts) (none httpwire.No
 			return none, err
 		}
 	}
-	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return confirm(ctx, tx, s.Who(ctx)) })
+	basis, err := s.basis()
+	if err != nil {
+		return none, err
+	}
+	err = s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return confirm(ctx, tx, s.Who(ctx), basis) })
 	if err == nil {
 		err = s.land(ctx)
 	}

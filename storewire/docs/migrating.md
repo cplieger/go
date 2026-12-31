@@ -7,7 +7,7 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 An app that has data from before its settings, or has been restored, deletes, trusts and shares nothing before somebody has confirmed the settings ([Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at)). Without the first step the list of the sections answers an error.
 
 1. Add `settingsapi.Part()` to the parts of the file that your settings are in.
-2. Call `settingsapi.Begin` at each start, after the store is open and before `calls.Apply` and every job.
+2. Call `Begin` of your `settingsapi.Set` at each start, after the store is open and before `calls.Apply` and every job.
 3. Ask `settingsapi.Confirmed` before a job deletes by age or number, before your app trusts or shares something, and before it starts work that changes something outside.
 4. Name in `Effects` of each section what your app does by it, and by which fields. A section with `Removes` is refused without it.
 5. Register `settingsapi.Effect` with `wiregen.StringEnum`.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,6 +69,77 @@ func TestSettingsYoungerThanTheDataAreConfirmedOnce(t *testing.T) {
 	}
 }
 
+// A version of the app begins with fewer hours, or deletes by something new. Nobody has said
+// yes to that.
+func TestAnotherStartValueIsAskedAbout(t *testing.T) {
+	hours := 24
+	effects := byHours
+	version := func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Section.Default, r.Effects = func() scan { return scan{Hours: port(hours)} }, effects
+			}
+		}
+	}
+	a := newApp(t, version) // a new app, so it is confirmed
+	next := func(name string, hasData, want bool) {
+		t.Helper()
+		version(a.of)
+		a.begin(t, hasData)
+		if is := a.confirmed(t); is != want {
+			t.Errorf("%s: confirmed %t, want %t", name, is, want)
+		}
+	}
+	next("the same version", true, true)
+	hours = 12
+	next("fewer hours and no data", false, true)
+	next("the same once more", true, true)
+	hours = 6
+	next("fewer hours and data", true, false)
+	next("the next start of it", true, false)
+	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	next("once somebody has confirmed it", true, true)
+	effects = append(slices.Clone(byHours), settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{"report"}})
+	next("something new that it shares", true, false)
+}
+
+// A section that only a person saves is confirmed by a person, and Saving is asked as in every
+// write.
+func TestAConfirmationIsHeldLikeASave(t *testing.T) {
+	stops := false
+	a := anew(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.SaveAccess = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "admin", PersonOnly: true}
+			}
+		}
+		s.Codes = []errcode.Code{"scan_no_mail"}
+		s.Saving = func(context.Context, *sqlitestore.Tx) error {
+			if stops {
+				return &httpwire.Error{Code: "scan_no_mail", Message: "no longer an owner"}
+			}
+			return nil
+		}
+	})
+	a.key = true
+	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.code != "auth_forbidden" {
+		t.Errorf("a key: %d %s", got.status, got.body)
+	}
+	a.key, stops = false, true
+	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.code != "scan_no_mail" {
+		t.Errorf("while Saving refuses: %d %s", got.status, got.body)
+	}
+	stops = false
+	if a.confirmed(t) {
+		t.Fatal("they are confirmed after two refusals")
+	}
+	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Errorf("a person: %d %s", got.status, got.body)
+	}
+}
+
 // To confirm a start value that deletes is to save it.
 func TestWhoMayConfirm(t *testing.T) {
 	deletes := func(byKey bool) func(*settingsapi.Set) {
@@ -75,6 +147,9 @@ func TestWhoMayConfirm(t *testing.T) {
 			for _, r := range s.Rows {
 				if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
 					r.Removes, r.Effects, r.RemoveRight, r.RemoveAction, r.RemoveByKey = fewerHours, byHours, "history.delete", "shorten_history", byKey
+				}
+				if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+					r.ReadRight = "site_read"
 				}
 			}
 		}
@@ -92,6 +167,7 @@ func TestWhoMayConfirm(t *testing.T) {
 		"without the right to delete":             {lacks: "history.delete", code: settingsapi.CodeRightMissing, wantReason: "history.delete"},
 		"a key where only a person deletes":       {key: true, code: httpwire.CodePersonRequired},
 		"a key that may delete":                   {key: true, byKey: true},
+		"without the right to read one section":   {lacks: "site_read", code: settingsapi.CodeRightMissing, wantReason: "site_read"},
 		"a key without the right that this takes": {key: true, byKey: true, lacks: "history.delete", code: settingsapi.CodeRightMissing, wantReason: "history.delete"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -130,6 +206,7 @@ func TestTheEffectsOfASection(t *testing.T) {
 		"an effect there is not": {Effect: "burns", Fields: []string{"hours"}},
 		"no field":               {Effect: settingsapi.Deletes},
 		"a field there is not":   {Effect: settingsapi.Deletes, Fields: []string{"days"}},
+		"a field below a number": {Effect: settingsapi.Deletes, Fields: []string{"hours.days"}},
 	} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
