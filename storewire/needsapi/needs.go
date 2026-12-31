@@ -149,7 +149,7 @@ func mutes(ctx context.Context, tx *sqlitestore.Tx) ([]mute, error) {
 
 // Judge says of each entry whether it is muted, and whether it is new to a person. all is
 // what that person may see. The answer has the order of all.
-func (n *Needs) Judge(ctx context.Context, person string, all []Entry) ([]Need, error) {
+func (n *Needs) Judge[C Codes](ctx context.Context, person string, all []Entry) ([]Need[C], error) {
 	db, err := n.db()
 	if err != nil {
 		return nil, err
@@ -168,13 +168,13 @@ func (n *Needs) Judge(ctx context.Context, person string, all []Entry) ([]Need, 
 	if err != nil {
 		return nil, err
 	}
-	now, out := time.Now(), make([]Need, len(all))
+	now, out := time.Now(), make([]Need[C], len(all))
 	last = min(last, now.UnixMilli()) // the clock can have been ahead
 	var back []key
 	for i := range all {
 		e := &all[i]
 		up, x := e.Up, &out[i]
-		*x = Need{Since: when(e.Since), Code: Code(e.Code), ID: ID(e.ID), Mark: Mark(e.Mark), Level: e.Level}
+		*x = Need[C]{Since: when(e.Since), Code: C(e.Code), ID: ID(e.ID), Mark: Mark(e.Mark), Level: e.Level}
 		m, is := muted[key{e.Code, e.ID}]
 		switch {
 		case !is || !m.of(e):

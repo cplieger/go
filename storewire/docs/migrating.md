@@ -2,6 +2,16 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The document lists what can wait for you
+
+The answer of `needs.list` has your own type for its codes, so the API document names each of them. On the wire nothing changes.
+
+1. Take the type that your `status.get` has for its codes, or write one with `Values`, `Open` and `Bytes` as [What waits for you](needs.md#set-it-up) shows it. If your list has more than conditions in it, let `Values` list those codes too.
+2. Write `needs.Adapter[Code]()` in place of `needs.Adapter()`.
+3. If you serve `needs.list` yourself, embed `needsapi.Need[Code]` and call `needs.Judge[Code]`.
+4. A `needsapi.Marked` or `needsapi.Which` has a plain `needsapi.Code`, as before.
+5. In a client that wiregen writes, the types are `List_Code` and `Row_Code` now, after your own type. `TSNames` gives them other names.
+
 ## A check says what a save deletes
 
 Where a section has `Removes`, the check of its save warns with `save_deletes` at each field that would delete something.

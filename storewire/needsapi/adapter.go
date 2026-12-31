@@ -22,7 +22,7 @@ const (
 )
 
 // Adapter answers the calls, for the Adapters of a table.
-func (n *Needs) Adapter() *httpwire.Adapter {
+func (n *Needs) Adapter[C Codes]() *httpwire.Adapter {
 	a := &httpwire.Adapter{
 		Name: adapterName, Areas: []httpwire.Area{{Name: area, Description: "What waits for a person: what is wrong, and what somebody has to decide."}},
 		Endpoints: []httpwire.Endpoint{
@@ -48,10 +48,10 @@ func (n *Needs) Adapter() *httpwire.Adapter {
 	if n.c.Entries == nil {
 		a.Endpoints = append(a.Endpoints, httpwire.Endpoint{
 			Name: area + ".list", Method: http.MethodGet, Path: "/needs", Access: n.c.Read, Adapter: adapterName, List: true, Personal: true,
-			Query: reflect.TypeFor[query](), Response: reflect.TypeFor[List](),
+			Query: reflect.TypeFor[query](), Response: reflect.TypeFor[List[C]](),
 			Summary: "List what waits for you", Description: "Answers what is wrong first, then what somebody has to decide, then what has stood still for long, and in each the oldest first.",
 		})
-		a.Bindings = append(a.Bindings, httpwire.Bind(area+".list", n.list))
+		a.Bindings = append(a.Bindings, httpwire.Bind(area+".list", n.list[C]))
 		if n.c.Changes != "" {
 			a.Endpoints[len(a.Endpoints)-1].Changes = []string{n.c.Changes}
 		}
@@ -78,8 +78,8 @@ func (n *Needs) watch(moved func(kind string, persons ...string)) (stop func()) 
 	}
 }
 
-func (n *Needs) list(ctx context.Context, c httpwire.Call[none, query, none, none]) (List, error) {
-	out := List{At: time.Now().UTC()}
+func (n *Needs) list[C Codes](ctx context.Context, c httpwire.Call[none, query, none, none]) (List[C], error) {
+	out := List[C]{At: time.Now().UTC()}
 	found, _, err := n.Conditions(ctx)
 	if err != nil {
 		return out, err
@@ -89,16 +89,16 @@ func (n *Needs) list(ctx context.Context, c httpwire.Call[none, query, none, non
 		all[i] = OfCondition(&found[i])
 	}
 	person, _ := n.c.Caller(ctx)
-	told, err := n.Judge(ctx, person, all)
+	told, err := n.Judge[C](ctx, person, all)
 	if err != nil {
 		return out, err
 	}
-	rows := []Row{}
+	rows := []Row[C]{}
 	counts := map[string]map[string]int64{filterCode: {}, filterLevel: {}, filterNew: {}}
 	for i := range told {
 		t := &told[i]
 		if c.Query.takes(t, "") {
-			rows = append(rows, Row{Need: *t, Facts: found[i].Facts})
+			rows = append(rows, Row[C]{Need: *t, Facts: found[i].Facts})
 		}
 		for filter, value := range map[string]string{filterCode: string(t.Code), filterLevel: string(t.Level), filterNew: strconv.FormatBool(t.New)} {
 			if c.Query.Counts && c.Query.takes(t, filter) {
@@ -111,14 +111,14 @@ func (n *Needs) list(ctx context.Context, c httpwire.Call[none, query, none, non
 			out.Count(filter, of)
 		}
 	}
-	slices.SortFunc(rows, func(a, b Row) int { return Compare(&a.Need, &b.Need) })
+	slices.SortFunc(rows, func(a, b Row[C]) int { return Compare(&a.Need, &b.Need) })
 	out.List, err = page(&c, rows)
 	return out, err
 }
 
 // page cuts the page out of a list that is worked out whole each time. A cursor is the
 // place in it.
-func page(c *httpwire.Call[none, query, none, none], all []Row) (l httpwire.List[Row], err error) {
+func page[T any](c *httpwire.Call[none, query, none, none], all []T) (l httpwire.List[T], err error) {
 	pos, back, err := c.OpenCursor(nil)
 	if err != nil {
 		return l, err

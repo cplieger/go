@@ -26,8 +26,18 @@ func (Level) Values() []string { return []string{string(Broken), string(Decide),
 // Bytes bounds a level.
 func (Level) Bytes() (lo, hi int) { return 1, 16 }
 
+// Codes is what waits, as the app's own type. Its Values list the codes of the app's conditions
+// and of its own entries, so the document names each and a page knows which words it needs.
+// Its Open answers true, so that an older page shows a new code, and Bytes answers 1 and 64.
+type Codes interface {
+	~string
+	Values() []string
+	Open() bool
+	Bytes() (lo, hi int)
+}
+
 type (
-	// Code is what waits, one of the app's own words.
+	// Code is one of [Codes] as somebody sends it back.
 	Code string
 	// ID is which one of its kind, empty where there can be only one.
 	ID string
@@ -47,14 +57,14 @@ func (Mark) Bytes() (lo, hi int) { return 0, 255 }
 
 // Need is an entry as a page and a program read it. An app with a list of its own embeds
 // it in its rows.
-type Need struct {
+type Need[C Codes] struct {
 	// Since is when it began. It is left out where nobody can say.
 	Since *time.Time `json:"since,omitempty"`
 	// MutedAt is left out where nobody has muted it, and MutedUntil where the mute ends only
 	// with something new.
 	MutedAt    *time.Time `json:"muted_at,omitempty"`
 	MutedUntil *time.Time `json:"muted_until,omitempty"`
-	Code       Code       `json:"code"`
+	Code       C          `json:"code"`
 	ID         ID         `json:"id"`
 	Mark       Mark       `json:"mark"`
 	Level      Level      `json:"level"`
@@ -64,18 +74,18 @@ type Need struct {
 }
 
 // Row is a condition of the app in the list.
-type Row struct {
+type Row[C Codes] struct {
 	Facts health.Facts `json:"facts,omitempty"`
-	Need
+	Need[C]
 }
 
 // List is what waits for a person, the most pressing first and the oldest before the
 // others.
-type List struct {
+type List[C Codes] struct {
 	// At is the server's time of this answer, for needs.seen.
 	At time.Time `json:"at"`
 	httpwire.Counted
-	httpwire.List[Row]
+	httpwire.List[Row[C]]
 }
 
 type (
@@ -100,9 +110,9 @@ type query struct {
 }
 
 // takes reports whether q chooses n, by all its filters but the one named.
-func (q *query) takes(n *Need, but string) bool {
+func (q *query) takes[C Codes](n *Need[C], but string) bool {
 	return (n.MutedAt != nil) == q.Muted && (but == filterNew || n.New || !q.New) &&
-		(but == filterCode || len(q.Code) == 0 || slices.Contains(q.Code, n.Code)) &&
+		(but == filterCode || len(q.Code) == 0 || slices.Contains(q.Code, Code(n.Code))) &&
 		(but == filterLevel || len(q.Level) == 0 || slices.Contains(q.Level, n.Level))
 }
 
@@ -113,9 +123,9 @@ const (
 )
 
 // Compare orders the list: the most pressing first, and the oldest before the others.
-func Compare(a, b *Need) int {
-	rank := func(n *Need) int { return slices.Index(Level("").Values(), string(n.Level)) }
-	since := func(n *Need) time.Time {
+func Compare[C Codes](a, b *Need[C]) int {
+	rank := func(n *Need[C]) int { return slices.Index(Level("").Values(), string(n.Level)) }
+	since := func(n *Need[C]) time.Time {
 		if n.Since == nil {
 			return time.Time{}
 		}
