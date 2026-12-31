@@ -120,7 +120,7 @@ Removes:     func(was, now History) bool { return now.Days < was.Days },
 RemoveRight: "history.delete",
 ```
 
-With a `RemoveAction` the save takes a person, and your guard's `Person` says whether their sign-in is recent enough. All other saves need the section's own right alone. Every file of settings asks for the `RemoveRight` of each section it could change, as it asks for the other rights.
+With a `RemoveAction` the save takes a person, and your guard's `Person` says whether their sign-in is recent enough. A field whose stored value this version cannot read any more counts as one that deletes, since nobody knows what it was. All other saves need the section's own right alone. Every file of settings asks for the `RemoveRight` of each section it could change, as it asks for the other rights.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 

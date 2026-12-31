@@ -146,6 +146,10 @@ func New(c Config) (*Calls, error) { //nolint:gocritic // once, at the start
 			return nil, fmt.Errorf("backupapi: Counts of %q names no file of the store or no table", word)
 		}
 	}
+	// Apply knows the saved numbers, and until it has gone well no backup is removed.
+	if err := c.Backups.SetKeep(keepEach(&c, backup.Keep{Nightly: mostKept, ByHand: mostKept, ByKey: mostKept})); err != nil {
+		return nil, err
+	}
 	return &Calls{c: c, tell: map[int]func(string, ...string){}}, nil
 }
 

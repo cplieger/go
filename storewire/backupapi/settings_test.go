@@ -325,6 +325,88 @@ func TestTheSettingsOfABackupThatIsBroken(t *testing.T) {
 	refused("a trigger that somebody has added")
 }
 
+// After an update a saved number can be one that this version does not read. Then nobody knows
+// how many somebody wanted, and none may go until a person has said it again.
+func TestANumberThatCannotBeReadRemovesNoBackup(t *testing.T) {
+	for name, stored := range map[string]string{
+		"a word":            `json_set(body, '$.by_hand', 'nine')`,
+		"less than nothing": `json_set(body, '$.by_hand', -5)`,
+		"no section at all": `'[]'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t)
+			section := func() settingsapi.View[backupapi.Settings] {
+				return as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+			}
+			save := func(byHand string, by ...string) answer {
+				return a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":`+byHand+`,"by_key":3}}`, append([]string{"If-Match", `"` + section().Tag + `"`}, by...)...)
+			}
+			if got := save("9"); got.status != http.StatusOK {
+				t.Fatalf("%d %s", got.status, got.body)
+			}
+			for range 8 {
+				a.made(t)
+			}
+			a.stored(t, stored)
+			if err := a.calls.Apply(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			a.made(t)
+			if n := len(a.runs(t)); n != 9 {
+				t.Errorf("%d backups are left, want all 9", n)
+			}
+			if got := save("7", "Authorization", "Bearer made-up", "Account-Expect", ""); got.code != httpwire.CodePersonRequired {
+				t.Errorf("a key sets it to the default: %d %s", got.status, got.body)
+			}
+			if got := save("2"); got.status != http.StatusOK {
+				t.Errorf("a person sets it: %d %s", got.status, got.body)
+			}
+			a.made(t)
+			if n := len(a.runs(t)); n != 2 {
+				t.Errorf("after a person has set it to 2 there are %d", n)
+			}
+		})
+	}
+}
+
+// stored puts something into the row of the section that no save of this version writes.
+func (a *app) stored(t *testing.T, body string) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settings_sections set body = "+body+" where name = 'backups'")
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An app that has not taken the saved numbers over, or could not, goes on all the same. Its
+// backups stay.
+func TestWithoutTheSavedNumbersNoBackupIsRemoved(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":9,"by_key":3}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	for range 8 {
+		a.made(t)
+	}
+	a.stored(t, `'{'`)
+	a.goesOn = true
+	a.again(t)
+	if a.applied == nil {
+		t.Fatal("a section that is no JSON is taken over")
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 9 {
+		t.Errorf("%d backups are left, want all 9", n)
+	}
+}
+
 // An agent sets the backups up. Fewer of them take a person who has just signed in, since
 // the next run removes the older ones.
 func TestAKeySetsTheBackups(t *testing.T) {
