@@ -152,29 +152,29 @@ func (h *Hub) DigestHandler(grant func(r *http.Request) Scope, resolve Resolver,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			h.log().Debug("sse: digest method refused")
+			h.log().Debug("sse.digest.method_refused")
 			w.Header().Set("Allow", http.MethodPost)
 			h.cfg.errs(w, r, http.StatusMethodNotAllowed, "digest_method", "POST required")
 			return
 		}
 		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-			h.log().Debug("sse: digest content type refused", "length", len(r.Header.Get("Content-Type")))
+			h.log().Debug("sse.digest.content_type_refused", "length", len(r.Header.Get("Content-Type")))
 			h.cfg.errs(w, r, http.StatusUnsupportedMediaType, "digest_content_type", "Content-Type must be application/json")
 			return
 		}
 		var req digestRequest
 		if err := httpserver.DecodeJSONInto(w, r, &req, cfg.maxBody); err != nil {
 			if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-				h.log().Debug("sse: digest body over cap", "max_body", cfg.maxBody)
+				h.log().Debug("sse.digest.body_too_large", "max_body", cfg.maxBody)
 				h.cfg.errs(w, r, http.StatusRequestEntityTooLarge, "digest_too_large", fmt.Sprintf("body exceeds %d bytes", cfg.maxBody))
 				return
 			}
-			h.log().Debug("sse: digest body malformed")
+			h.log().Debug("sse.digest.body_malformed")
 			h.cfg.errs(w, r, http.StatusBadRequest, "digest_invalid", "malformed JSON body")
 			return
 		}
 		if msg := validateDigestRequest(&req, cfg.maxSubjects); msg != "" {
-			h.log().Debug("sse: digest request invalid", "rule", msg)
+			h.log().Debug("sse.digest.request_invalid", "rule", msg)
 			h.cfg.errs(w, r, http.StatusBadRequest, "digest_invalid", msg)
 			return
 		}
@@ -204,7 +204,7 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 		return
 	}
 	if epoch := h.Position(grant).Epoch; req.Epoch != epoch {
-		h.log().Debug("sse: digest epoch mismatch", "epoch", epoch)
+		h.log().Debug("sse.digest.epoch_mismatched", "detail", "The digest request is of another epoch, so the answer tells the client to fetch everything again.", "epoch", epoch)
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
@@ -214,13 +214,13 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 	}
 	states, err := resolve(r.Context(), held)
 	if err != nil {
-		h.log().Warn("sse: digest resolver failed", "subjects", len(held))
+		h.log().Warn("sse.digest.resolver_failed", "detail", "The Resolver returned an error, so the answer tells the client to fetch everything again.", "subjects", len(held))
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
 	changed, removed, mismatch := matchByKey(held, states)
 	if mismatch != "" {
-		h.log().Error("sse: digest resolver output does not match request",
+		h.log().Error("sse.digest.resolver_mismatched", "detail", "The Resolver did not answer exactly the subjects of the request, each once and with a known status, so the answer tells the client to fetch everything again.",
 			"class", mismatch, "request_subjects", len(held), "resolver_states", len(states))
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return

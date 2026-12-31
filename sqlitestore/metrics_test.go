@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"strings"
 	"testing"
 
@@ -41,7 +42,8 @@ func figures(t *testing.T, c *measure.Collector) map[string]float64 {
 func TestMetrics(t *testing.T) {
 	var set *sqlitestore.Set
 	m := sqlitestore.Metrics(func() *sqlitestore.Set { return set })
-	set = create(t, config(t, file("app", people...), file("other", people...)))
+	c := config(t, file("app", people...), file("other", people...))
+	set = create(t, c)
 	d := db(t, set, "app")
 	d.SoftLimit(1 << 30)
 	own := errors.New("no")
@@ -67,6 +69,19 @@ func TestMetrics(t *testing.T) {
 	}
 	if _, is := got["notes_store_max_bytes other"]; is {
 		t.Error("a file without a limit has one")
+	}
+	// The folder goes away while the app runs. Whoever looks then needs the page most.
+	if err := os.RemoveAll(c.Dir); err != nil {
+		t.Fatal(err)
+	}
+	got = figures(t, sqlitestore.Metrics(func() *sqlitestore.Set { return set })) // each is for one registry
+	if v, is := got["notes_store_saves_total app saved"]; !is || v != 1 {
+		t.Errorf("without its folder the store has %v, want its saves all the same", got)
+	}
+	for _, name := range []string{"notes_store_file_bytes app", "notes_store_disk_free_bytes"} {
+		if v, is := got[name]; is {
+			t.Errorf("%s = %v without its folder, want no sample, since nobody can tell", name, v)
+		}
 	}
 	set = nil
 	if got := figures(t, sqlitestore.Metrics(func() *sqlitestore.Set { return nil })); len(got) != 0 {
