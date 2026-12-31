@@ -197,12 +197,10 @@ func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (
 	}
 	out.Confirmed = new(len(out.Waits) == 0)
 	if slices.Contains(out.Waits, Deletes) {
-		if err := s.count(ctx, q, out.Sections); err != nil {
-			return err
-		}
+		err = s.count(ctx, q, out.Sections)
 	}
-	if s.hasAll(ctx, s.readAll) != nil {
-		return nil
+	if err != nil || s.hasAll(ctx, s.readAll) != nil {
+		return err
 	}
 	now, err := s.bases(ctx, q)
 	if err == nil {
