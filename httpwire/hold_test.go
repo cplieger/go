@@ -309,7 +309,7 @@ func TestARefusalBeforeTheDecodeTakesTheRowsFieldCodes(t *testing.T) {
 			if tc.code != "internal_not_run" && (len(env.Fields) != 1 || env.Fields[0].Path != "name" || env.Fields[0].Code != "job_running") {
 				t.Errorf("fields %+v, want the one name field coded job_running", env.Fields)
 			}
-			if logged := f.log.has("ERROR", "field code"); f.runs != 0 || logged != (tc.code == "internal_not_run") {
+			if logged := f.log.has("ERROR", "httpwire.refusal.field_code_undeclared"); f.runs != 0 || logged != (tc.code == "internal_not_run") {
 				t.Errorf("%d handler entries, the field code's ERROR line %v: %q; want none and %v", f.runs, logged, f.log.all(), tc.code == "internal_not_run")
 			}
 		})
@@ -448,7 +448,7 @@ func TestAPanicAtTheEndChangesNoAnswer(t *testing.T) {
 	if rec.Code != http.StatusOK || ends != 2 {
 		t.Errorf("%d after %d ends, want 200 and both", rec.Code, ends)
 	}
-	if !log.has("ERROR", "at the end of a call panicked") {
+	if !log.has("ERROR", "httpwire.release.panicked") {
 		t.Errorf("the log says %q", log.all())
 	}
 }

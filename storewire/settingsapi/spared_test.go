@@ -124,6 +124,43 @@ func TestAShorterTimeSparesWhatIsThereForADay(t *testing.T) {
 	}
 }
 
+// The version before kept everything, and this one goes by 24 hours until somebody has said yes
+// to that. Then everything stays for a day all the same.
+func TestAYesSparesWhatIsThereForADay(t *testing.T) {
+	a := anew(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.Effects = []settingsapi.SectionEffect{{Effect: settingsapi.Trusts, Fields: []string{"address"}}}
+			}
+		}
+	})
+	spared := func(section string) bool {
+		t.Helper()
+		var at time.Time
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			at, err = settingsapi.SparedBefore(ctx, tx, section)
+			return err
+		})
+		return !at.IsZero()
+	}
+	if spared("scan") {
+		t.Error("before the yes nothing may be deleted at all, and the day has begun")
+	}
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	if !spared("scan") || spared("site") {
+		t.Errorf("after the yes: the scan is spared %t, the site, which deletes nothing, %t", spared("scan"), spared("site"))
+	}
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = ?", time.Now().Add(-24*time.Hour).UnixMilli())
+		return err
+	})
+	if spared("scan") {
+		t.Error("a day later the scan is still spared")
+	}
+}
+
 // Somebody types 3 hours in place of 30 on Friday, and the server is off until Monday.
 func TestADayThatEndsWhileTheAppIsOffComesOnceMore(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {

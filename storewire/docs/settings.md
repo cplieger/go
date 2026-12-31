@@ -54,7 +54,7 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
 | `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing, and what the app does by it that nobody can take back. And what the app lacks to work, and whether somebody has confirmed the settings |
-| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, under the tag of `settings.sections`, so that the app goes by them in everything |
+| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, under the tag of `settings.sections`, so that the app goes by them in everything, and deletes by them a day later |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
@@ -98,11 +98,11 @@ Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, 
 },
 ```
 
-A rule runs in the turn of the save, and all other saves wait for it. So look at everything outside of the store before, in `Look`: whether a file is there, or a folder on a share that can hang. `Rule` finds the answer with `settingsapi.Looked(ctx)`. A check does not run `Look`, and `Looked` is nil then: a check runs while somebody types and asks for no recent sign-in, so it must not tell what your server has. The person reads it when they save.
+A rule runs in the turn of the save, and all other saves wait for it. So look at everything outside of the store before, in `Look`: whether a file is there, or a folder on a share that can hang. `Rule` finds the answer with `settingsapi.Looked(ctx)`. A check and an import do not run `Look`, and `Looked` is nil then: a check runs while somebody types and asks for no recent sign-in, so it must not tell what your server has. The person reads it when they save.
 
 The codes you refuse with, here `mail_no_password`, stand in the `Codes` of the row and in the catalog of your table, and those you warn with in `Warns`. That goes for the section's own `Check` too. A code that is missing there fails the call with `internal_error`, and the log says which row it was.
 
-It runs in the save, in the check and in an import, so all three say the same. It reads and changes nothing. It finds the rows of your app as they were, since every `Saved` runs after it, also in an import. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
+It runs in the save, in the check and in an import, so all three say the same, but for what `Look` finds. It reads and changes nothing. It finds the rows of your app as they were, since every `Saved` runs after it, also in an import. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
 
 The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else. A limit in a type, such as `Range`, has no such mercy: a stored value that is outside of it has to be put right with the next save. Refuse with `RefuseRange` where stored values may break the limit.
 
@@ -147,7 +147,7 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 delete from runs where ended_at < :limit and ended_at > :spared
 ```
 
-It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+It is the moment of the last save, or file, that deletes something by `Removes`, or of the last yes to `deletes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
 
 Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "In a day this deletes 212 runs, the oldest from 3 March. Until then you can set it back".
 
@@ -227,7 +227,7 @@ With `Losses` in the section it also says how much goes, as `deletes`, so that n
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }], "deletes": [{ "field": "days", "count": 212, "oldest_at": "2026-03-03T08:00:00Z" }] }
 ```
 
-A yes gives no day to think it over, as a save does, since whoever says it has read this. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
+**After a yes to `deletes` everything stays for a day,** as after a save that shortens: `SparedBefore` has the moment of the yes. Nobody has chosen these values, and the version before can have kept everything for ever. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
 
 Name them in `Effects` of the section. In a section that is a map the fields are those of each entry, such as `hours` of each machine, and without `Fields` the whole map counts. A section with `Removes` has to name `deletes`. **What is in no `Effects` is never asked about,** so name each one.
 

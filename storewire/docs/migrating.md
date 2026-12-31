@@ -4,7 +4,7 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 ## A stored setting that is not valid gives no value
 
-This release goes with `sqlitestore` v1.0.0-dev.40. Do [its steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md) in the same change: `Section.Get` answers the value or `settings.ErrInvalid`, and `Section.Stored` what `Get` answered before.
+This release goes with `sqlitestore` v1.0.0-dev.42 and `httpwire` v1.0.0-dev.138. An older `httpwire` does not find a wrong value in a map, and refuses a default that is a nil pointer. Do [its steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md) in the same change: `Section.Get` answers the value or `settings.ErrInvalid`, and `Section.Stored` what `Get` answered before.
 
 1. Give `httpwire.FieldsRefused` to each `settings.New`, as its third argument. `settingsapi.Adapter` refuses a set without it at the start of your app.
 2. Where a job acts by a setting, call `Get` with the fields it rests on, as the example in [Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at) does.

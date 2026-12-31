@@ -3,9 +3,11 @@ package sse
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -72,6 +74,28 @@ func (b *logBuffer) String() string {
 func captureLog() (*slog.Logger, *logBuffer) {
 	buf := &logBuffer{}
 	return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})), buf
+}
+
+// captureJSON is captureLog with a JSON line for each record, for recordsOf.
+func captureJSON() (*slog.Logger, *logBuffer) {
+	buf := &logBuffer{}
+	return slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})), buf
+}
+
+// recordsOf is the fields of each record in log whose message is exactly name.
+func recordsOf(t *testing.T, log *logBuffer, name string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for line := range strings.Lines(log.String()) {
+		var r map[string]any
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("the log line %q is no JSON: %v", line, err)
+		}
+		if r["msg"] == name {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // replayTTL is a TTL above the floor at every keepalive the tests use.

@@ -148,6 +148,7 @@ type sectionPart struct {
 	owners    []*httpwire.Owner
 	local     bool
 	person    bool   // no key makes an offer for it
+	deletes   bool   // it has the effect
 	action    string // what a file asks a person for when it deletes something
 }
 
@@ -230,7 +231,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, deletes: slices.ContainsFunc(effects, func(e SectionEffect) bool { return e.Effect == Deletes }), person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Stored(ctx, q)
 				state := stateOf(name, title, st)
@@ -314,7 +315,17 @@ type lookedKey struct{}
 
 // Looked is what the Look of the section that is being saved has answered, for its Rule, and
 // nil in a check and in an import.
-func Looked(ctx context.Context) any { return ctx.Value(lookedKey{}) }
+func Looked(ctx context.Context) any {
+	l, _ := ctx.Value(lookedKey{}).(looked)
+	return l.found
+}
+
+// looked is what Look has answered. Its error waits for the turn of Rule: a save that is sent
+// again has landed already, and is no failure where the share has gone meanwhile.
+type looked struct {
+	found any
+	err   error
+}
 
 // ready is what a save does before its turn.
 func (s *Section[T, S]) ready(ctx context.Context, set *Set, now T, tag string) (context.Context, error) {
@@ -322,7 +333,7 @@ func (s *Section[T, S]) ready(ctx context.Context, set *Set, now T, tag string) 
 		return ctx, err
 	}
 	found, err := s.Look(ctx, now)
-	return context.WithValue(ctx, lookedKey{}, found), err
+	return context.WithValue(ctx, lookedKey{}, looked{found: found, err: err}), nil
 }
 
 // deleting are the fields by which a save deletes something, in the body of a call.
@@ -622,6 +633,9 @@ func (*Section[T, S]) judge(ctx context.Context, body Save[T, S], old *settings.
 }
 
 func (s *Section[T, S]) rule(ctx context.Context, q sqlitestore.Queryer, f *Findings, old *settings.Stored[T], now T) error {
+	if l, _ := ctx.Value(lookedKey{}).(looked); l.err != nil {
+		return l.err
+	}
 	if s.Rule == nil {
 		return nil
 	}

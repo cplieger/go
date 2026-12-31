@@ -2,8 +2,10 @@ package httpwire
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -76,8 +78,8 @@ type wireWriter struct {
 	r        *http.Request
 	ep       *Endpoint
 	body     *cappedBody
-	log      func(msg string, args ...any)
-	ends     []func() // what a guard and a hold wait to do (onEnd)
+	log      func() (context.Context, *slog.Logger) // for a line about the request as it is then
+	ends     []func()                               // what a guard and a hold wait to do (onEnd)
 	version  string
 	link     string // added at the final status, never set
 	id       string
@@ -163,7 +165,8 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
-			w.log("httpwire: a handler wrote 101 Switching Protocols, which only a Socket row's function does; not sent")
+			ctx, log := w.log()
+			log.ErrorContext(ctx, "httpwire.handler.switch_dropped", "detail", "The handler tried to write the status 101, which was not sent: only the function of a Socket row changes the protocol, on the connection it takes.")
 		}
 		return
 	}
@@ -174,10 +177,10 @@ func (w *wireWriter) WriteHeader(code int) {
 		w.replace(overCap(w.body.limit))
 	// Before route no row answers, and replace's own answer is never late.
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
-		w.a.failRow(w, msgLateRefusal)
+		w.a.failRow(w, "httpwire.refusal.late", "detail", "The handler tried to write a refusal that is not the whole answer, since the answer had begun, has another status or holds a second refusal: write one refusal and nothing else.")
 	case w.status != 0:
 	case w.own && !refused && w.mark.unchallenged(code):
-		w.a.failRow(w, msgUnchallenged)
+		w.a.failRow(w, nameUnchallenged, "detail", textUnchallenged)
 	default:
 		w.refusal, w.answered, w.code = f.owed, f.token, f.code
 		if w.own && !refused {
@@ -406,7 +409,8 @@ func (w *wireWriter) free() {
 		func() {
 			defer func() {
 				if v := recover(); v != nil {
-					w.log("httpwire: what a guard or a hold does at the end of a call panicked", logArgs(slogx.PanicAttrs(v))...)
+					ctx, log := w.log()
+					log.ErrorContext(ctx, "httpwire.release.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The function that a guard or a hold runs at the end of a call panicked, and the answer stands: what it was to give back may still be held.")...)
 				}
 			}()
 			f()
@@ -570,14 +574,14 @@ func (w *wireWriter) untouched() bool {
 func (w *wireWriter) checkStatus(code int) {
 	ctx := w.r.Context()
 	if p := w.conditionalProblem(code); p != "" {
-		w.a.log().ErrorContext(ctx, "httpwire: a handler's answer breaks its row's conditional rule", "row", w.ep.Name, "status", code, "problem", p)
+		w.a.log().ErrorContext(ctx, "httpwire.answer.condition_broken", "detail", "The producer chose this status against the rule for a 304 or an ETag that the problem names.", "row", w.ep.Name, "status", code, "problem", p)
 		return
 	}
 	if code == http.StatusTooManyRequests && w.Header().Get(headerRetryAfter) == "" {
-		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a 429 with no Retry-After, so its caller cannot tell when to come back", "row", w.ep.Name)
+		w.a.log().ErrorContext(ctx, "httpwire.producer.retry_after_missing", "detail", "The producer wrote the status 429 without a Retry-After, which was sent as it is, so the caller cannot tell when to come back: set the header.", "row", w.ep.Name)
 	}
 	if w.undeclared(code) {
-		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a success status its row does not declare", "row", w.ep.Name, "status", code)
+		w.a.log().ErrorContext(ctx, "httpwire.producer.status_undeclared", "detail", "The producer chose a success status that the row does not declare: answer the Status of the row or one of its Successes.", "row", w.ep.Name, "status", code)
 	}
 }
 

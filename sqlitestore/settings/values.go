@@ -31,7 +31,7 @@ func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err erro
 }
 
 // decodeOver is decode with v in the place of the default.
-func (s *Section[T]) decodeOver(v T, body string) (_ T, bad errcode.FieldErrors, err error) {
+func (*Section[T]) decodeOver(v T, body string) (_ T, bad errcode.FieldErrors, err error) {
 	if body == "" {
 		return v, nil, nil
 	}
@@ -54,7 +54,7 @@ func (s *Section[T]) decodeOver(v T, body string) (_ T, bad errcode.FieldErrors,
 const wholeBody = "body"
 
 // broken reports a stored body that nobody can read any of. A field can be named "body" too.
-func (s *Section[T]) broken(body string, bad errcode.FieldErrors) bool {
+func (*Section[T]) broken(body string, bad errcode.FieldErrors) bool {
 	var fields map[string]json.RawMessage
 	switch {
 	case body == "":
