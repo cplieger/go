@@ -58,7 +58,7 @@ type ChangedTable struct {
 // errOnlyChecked takes back what a check has brought in.
 var errOnlyChecked = errors.New("settingsapi: this was a check")
 
-func (s *Set) checkRow(row, path string, of *httpwire.Endpoint) httpwire.Endpoint {
+func checkRow(row, path string, of *httpwire.Endpoint) httpwire.Endpoint {
 	access := of.Access
 	access.RecentAuth = 0
 	return httpwire.Endpoint{

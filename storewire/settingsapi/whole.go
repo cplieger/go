@@ -173,7 +173,7 @@ func (s *Set) whole() part {
 		},
 	}
 	bringsIn := &out.endpoints[len(out.endpoints)-1]
-	out.endpoints = append(out.endpoints, s.checkRow(row, path, bringsIn))
+	out.endpoints = append(out.endpoints, checkRow(row, path, bringsIn))
 	if s.confirmable() {
 		access, rights, actions := s.confirmer()
 		s.confirms = rights

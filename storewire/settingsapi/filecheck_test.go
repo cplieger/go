@@ -34,7 +34,7 @@ func (a *app) checked(t *testing.T, file string) settingsapi.CheckedFile {
 	return out
 }
 
-func (a *app) deletesByHours(right string) func(*settingsapi.Set) {
+func deletesByHours(right string) func(*settingsapi.Set) {
 	return func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
@@ -49,8 +49,7 @@ func (a *app) deletesByHours(right string) func(*settingsapi.Set) {
 
 // Somebody has the file of another server and wants to know what it does here before they say yes.
 func TestACheckSaysWhatAFileWouldChange(t *testing.T) {
-	var a *app
-	a = newApp(t, a.deletesByHours("history.delete"))
+	a := newApp(t, deletesByHours("history.delete"))
 	view[mail](t, a.call(t, http.MethodPut, "mail", view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"host":"mail.example.com","port":587,"user":"ada","headers":null},"secrets":{"password":"made-up"}}`))
 	view[scan](t, a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":40,"report":false}}`))
 	file := a.call(t, http.MethodGet, "export", "", "").body
