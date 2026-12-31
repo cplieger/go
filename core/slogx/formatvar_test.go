@@ -96,7 +96,7 @@ func TestFormatVar_whileOthersLog(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for i := range 200 {
-				made.Info("app.job.done", "n", i, "text", strings.Repeat("x", 300))
+				made.Info("app.job.done", "n", i, "text", strings.Repeat("z", 300))
 			}
 		})
 	}
@@ -122,7 +122,7 @@ func TestFormatVar_whileOthersLog(t *testing.T) {
 	seen := map[Format]bool{}
 	for _, l := range lines {
 		seen[isForm(t, l)] = true
-		if strings.Count(l, "x") != 300 {
+		if strings.Count(l, "z") != 300 {
 			t.Fatalf("%q is not whole", l)
 		}
 	}
