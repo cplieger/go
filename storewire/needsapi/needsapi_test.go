@@ -651,25 +651,34 @@ func TestMute_ofOnePersonAlone(t *testing.T) {
 // is still there when the repository comes back a year later.
 func TestMutedEntries_handedBackStayMuted(t *testing.T) {
 	entry := needsapi.Entry{Code: "review", ID: "7", Mark: "c1", Level: needsapi.Decide, Up: monday, Person: "ada"}
+	short := needsapi.Entry{Code: "review", ID: "8", Mark: "c1", Up: monday}
 	left := false
 	a := newApp(t, func(c *needsapi.Config) {
 		c.Entries = func(ctx context.Context, tx *sqlitestore.Tx) ([]needsapi.Entry, error) {
 			if left {
 				return needsapi.MutedEntries(ctx, tx)
 			}
-			return []needsapi.Entry{entry}, nil
+			return []needsapi.Entry{entry, short}, nil
 		}
 	})
 	if n := a.mute(t, nil, needsapi.Row{Code: "review", ID: "7", Mark: "c1"}); len(n) != 0 {
 		t.Fatalf("%v refused", n)
 	}
+	soon := time.Now().Add(time.Hour)
+	if n := a.mute(t, &soon, needsapi.Row{Code: "review", ID: "8", Mark: "c1"}); len(n) != 0 {
+		t.Fatalf("%v refused", n)
+	}
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update needs_mutes set until_at = 1 where id = '8'") // its time is over
+		return err
+	})
 	left = true
 	var muted []needsapi.Entry
 	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		muted, err = needsapi.MutedEntries(ctx, tx)
 		return err
 	})
-	if want := (needsapi.Entry{Code: "review", ID: "7", Mark: "c1", Person: "ada"}); len(muted) != 1 || muted[0] != want {
+	if want := []needsapi.Entry{{Code: "review", ID: "7", Mark: "c1", Person: "ada"}, {Code: "review", ID: "8", Mark: "c1"}}; !slices.Equal(muted, want) {
 		t.Errorf("muted are %+v, want %+v", muted, want)
 	}
 	for range 2 { // any mute looks through all of them, and the second one a year later
@@ -685,11 +694,30 @@ func TestMutedEntries_handedBackStayMuted(t *testing.T) {
 	}
 }
 
+// The review waits for everybody now, and the app hands back Ada's old mute of it as well.
+func TestMute_aMuteThatIsHandedBackIsNoNews(t *testing.T) {
+	now := needsapi.Entry{Code: "review", ID: "7", Mark: "c1", Person: "ada", Up: monday}
+	a := newApp(t, func(c *needsapi.Config) {
+		c.Entries = func(ctx context.Context, tx *sqlitestore.Tx) ([]needsapi.Entry, error) {
+			muted, err := needsapi.MutedEntries(ctx, tx)
+			return append([]needsapi.Entry{now}, muted...), err
+		}
+	})
+	row := needsapi.Row{Code: "review", ID: "7", Mark: "c1"}
+	if n := a.mute(t, nil, row); len(n) != 0 {
+		t.Fatalf("%v refused", n)
+	}
+	now.Person, a.person = "", "bob"
+	if n := a.mute(t, nil, row); len(n) != 0 {
+		t.Errorf("Bob cannot mute what waits for everybody: %v refused", n)
+	}
+}
+
 func TestForgetPersons(t *testing.T) {
-	hers, his, all := needsapi.Entry{Code: "review", ID: "7@ada", Up: monday, Person: "ada"}, needsapi.Entry{Code: "review", ID: "7@bob", Up: monday, Person: "bob"}, needsapi.Entry{Code: "issue", ID: "1", Up: monday}
+	adas, bobs, all := needsapi.Entry{Code: "review", ID: "7@ada", Up: monday, Person: "ada"}, needsapi.Entry{Code: "review", ID: "7@bob", Up: monday, Person: "bob"}, needsapi.Entry{Code: "issue", ID: "1", Up: monday}
 	a := newApp(t, func(c *needsapi.Config) {
 		c.Entries = func(context.Context, *sqlitestore.Tx) ([]needsapi.Entry, error) {
-			return []needsapi.Entry{hers, his, all}, nil
+			return []needsapi.Entry{adas, bobs, all}, nil
 		}
 	})
 	for _, person := range []string{"ada", "bob"} {
@@ -704,16 +732,16 @@ func TestForgetPersons(t *testing.T) {
 		t.Fatalf("%v refused", n)
 	}
 	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		return needsapi.ForgetPersons(ctx, tx, "ada", "", "nobody")
+		return needsapi.ForgetPersons(ctx, tx, "nobody", "", "ada")
 	})
-	told, err := a.needs.Judge(t.Context(), "ada", []needsapi.Entry{hers, his, all})
+	told, err := a.needs.Judge(t.Context(), "ada", []needsapi.Entry{adas, bobs, all})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if told[0].MutedBy != "" || told[1].MutedBy != "BOB" || told[2].MutedBy != "ADA" || !told[0].New {
-		t.Errorf("after Ada's account is gone: %+v, want hers unmuted and new, Bob's and everybody's as they were", told)
+		t.Errorf("after Ada's account is gone: %+v, want Ada's unmuted and new, Bob's and everybody's as they were", told)
 	}
-	if told, err = a.needs.Judge(t.Context(), "bob", []needsapi.Entry{his}); err != nil || told[0].New {
+	if told, err = a.needs.Judge(t.Context(), "bob", []needsapi.Entry{bobs}); err != nil || told[0].New {
 		t.Errorf("what Bob has seen is new to him again: %+v, %v", told, err)
 	}
 }

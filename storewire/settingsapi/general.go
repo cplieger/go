@@ -2,6 +2,7 @@ package settingsapi
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
@@ -45,4 +46,17 @@ func (z TimeZone) Location() (*time.Location, error) {
 		return nil, errors.New("settingsapi: Local is no name of a time zone")
 	}
 	return time.LoadLocation(string(z))
+}
+
+// ZoneName is what an app says as time_zone, such as in status.get, so that a page shows the
+// times of the app. It is empty where the container has a clock without a name.
+func ZoneName(zone *time.Location) string {
+	name := zone.String()
+	if _, after, isFile := strings.Cut(name, "/zoneinfo/"); isFile { // as TZ can have it
+		name = after
+	}
+	if name == "Local" || strings.HasPrefix(name, "/") {
+		return ""
+	}
+	return name
 }

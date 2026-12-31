@@ -31,7 +31,7 @@ func TestWithoutATimeZoneTheContainersClockCounts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fmt.Printf("zone=%s hour=%d;", at, time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC).In(at).Hour())
+		fmt.Printf("zone=%s hour=%d;", settingsapi.ZoneName(at), time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC).In(at).Hour())
 		return
 	}
 	for tz, want := range map[string]string{"Europe/Paris": "zone=Europe/Paris hour=14;", "Asia/Tokyo": "zone=Asia/Tokyo hour=21;", "UTC": "zone=UTC hour=12;", "": "zone=UTC hour=12;"} {
@@ -40,6 +40,17 @@ func TestWithoutATimeZoneTheContainersClockCounts(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("with TZ=%q: %s, %v, want %s", tz, out, err, want)
+		}
+	}
+}
+
+func TestZoneName(t *testing.T) {
+	for zone, want := range map[string]string{
+		"Europe/Paris": "Europe/Paris", "UTC": "UTC", "/usr/share/zoneinfo/Asia/Tokyo": "Asia/Tokyo",
+		"Local": "", "/etc/clock": "", // no page can do anything with these
+	} {
+		if name := settingsapi.ZoneName(time.FixedZone(zone, 0)); name != want {
+			t.Errorf("ZoneName of %q is %q, want %q", zone, name, want)
 		}
 	}
 }

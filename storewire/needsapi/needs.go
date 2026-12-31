@@ -208,7 +208,7 @@ func Forget(ctx context.Context, tx *sqlitestore.Tx, code string, ids ...string)
 
 // MutedEntries are the muted entries, each with its Code, ID, Mark and Person alone. An app
 // that no longer reads something, because its settings leave it out, hands those back in
-// [Config.Entries], or their mutes end some time.
+// [Config.Entries] after what waits now, or their mutes end some time.
 func MutedEntries(ctx context.Context, tx *sqlitestore.Tx) ([]Entry, error) {
 	all, err := mutes(ctx, tx)
 	entries := make([]Entry, len(all))
@@ -220,8 +220,8 @@ func MutedEntries(ctx context.Context, tx *sqlitestore.Tx) ([]Entry, error) {
 }
 
 // ForgetPersons deletes when these persons have last seen the list and the mutes of what
-// waited for them alone, in the save in which the app deletes them. What they have muted for
-// everybody stays muted.
+// waited for them alone, for an app that has deleted their accounts. What they have muted for
+// everybody stays muted, with their name.
 func ForgetPersons(ctx context.Context, tx *sqlitestore.Tx, persons ...string) error {
 	for _, p := range persons {
 		if p == "" { // everybody's
@@ -288,7 +288,10 @@ func (n *Needs) waits(ctx context.Context, tx *sqlitestore.Tx, found []health.Co
 			return err
 		}
 		for i := range all {
-			there[key{all[i].Code, all[i].ID}] = all[i]
+			k := key{all[i].Code, all[i].ID}
+			if _, is := there[k]; !is { // a mute that is handed back is no news of its entry
+				there[k] = all[i]
+			}
 		}
 	}
 	for i := range found {

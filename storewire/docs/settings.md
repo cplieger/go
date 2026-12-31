@@ -181,6 +181,17 @@ One with more fields writes a section `general` of its own with a `settingsapi.T
 
 `Location` gives the zone, for the nightly backup and for the days of a chart. Import `time/tzdata` in your app when its image has no time zones, or every name is refused.
 
+Say in the answer of `status.get` which zone your app goes by, so that a page shows its times and not those of the browser. The member is `time_zone` in every app:
+
+```go
+type Status struct {
+	TimeZone string `json:"time_zone,omitempty"` // settingsapi.ZoneName(zone)
+	// what else your app says
+}
+```
+
+`ZoneName` is the name of your setting or else of `TZ`. It is empty where the container has only a clock without a name, and then a page keeps the time of the browser.
+
 ## Calls of your own
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.

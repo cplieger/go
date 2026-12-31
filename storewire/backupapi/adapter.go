@@ -400,10 +400,7 @@ func when(t time.Time) *time.Time {
 // state leaves the RestartNote out unless noted says that somebody is signed in.
 func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
-	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions))}
-	if zone := c.zone().String(); zone != "Local" { // the container has a file without a name
-		out.TimeZone = zone
-	}
+	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions)), TimeZone: settingsapi.ZoneName(c.zone())}
 	out.LastGood, out.LastFailed = c.ends(s)
 	for i, code := range s.Conditions {
 		out.Conditions[i] = Condition(code)
