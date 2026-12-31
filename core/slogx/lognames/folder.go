@@ -32,6 +32,8 @@ type folder struct {
 	locals map[*ast.BlockStmt]map[string]ast.Expr
 	// variables are the types of those that name one: var x T, or x := &T{}.
 	variables map[string][]string
+	// copies are the fields that a variable of the name is given, as in x := s.log.
+	copies map[string][]string
 	// called says how a function without a name of its own is called.
 	called map[*ast.FuncLit]helper
 	// passes are the helpers that hand a parameter on as the message of a line, true once
@@ -180,6 +182,10 @@ func (f *folder) keepValue(to, value ast.Expr) {
 		value = ref.X
 	}
 	switch x := value.(type) {
+	case *ast.SelectorExpr:
+		if id, ok := to.(*ast.Ident); ok {
+			f.copies[id.Name] = append(f.copies[id.Name], x.Sel.Name)
+		}
 	case *ast.CompositeLit:
 		if id, ok := to.(*ast.Ident); ok {
 			f.variables[id.Name] = append(f.variables[id.Name], typeName(x.Type))
@@ -290,7 +296,13 @@ func (f *folder) typeOf(in []scope, e ast.Expr) (string, bool) {
 		if _, _, field := parameter(in, x); field != nil {
 			return typeName(field.Type), true
 		}
-		return only(f.variables[x.Name])
+		types := slices.Clone(f.variables[x.Name])
+		for _, field := range f.copies[x.Name] {
+			for _, o := range f.fields[field] {
+				types = append(types, o.typ)
+			}
+		}
+		return only(types)
 	case *ast.SelectorExpr:
 		owners := f.fields[x.Sel.Name]
 		if typ, known := f.typeOf(in, x.X); known {

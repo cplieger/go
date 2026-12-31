@@ -135,7 +135,7 @@ func look(dir string) (*program, error) {
 		}
 		f := folders[filepath.Dir(path)]
 		if f == nil {
-			f = &folder{program: p, of: file.Name.Name, fields: map[string][]owner{}, aliases: map[string]string{}, locals: map[*ast.BlockStmt]map[string]ast.Expr{}, variables: map[string][]string{}, called: map[*ast.FuncLit]helper{}, passes: map[helper]bool{}, methods: map[string][]string{}}
+			f = &folder{program: p, of: file.Name.Name, fields: map[string][]owner{}, aliases: map[string]string{}, locals: map[*ast.BlockStmt]map[string]ast.Expr{}, variables: map[string][]string{}, copies: map[string][]string{}, called: map[*ast.FuncLit]helper{}, passes: map[helper]bool{}, methods: map[string][]string{}}
 			folders[filepath.Dir(path)] = f
 		}
 		f.collect(file)
