@@ -162,10 +162,13 @@ func third(b *callgate.Binding) func(context.Context) error {
 	return returns(refused())
 }
 
-func refuseThird(t *testing.T, g *callgate.Gate, credential string) error {
+// refuseThird switches credential off.
+func refuseThird(t *testing.T, g *callgate.Gate, credential string) {
 	t.Helper()
 	b := g.Bind(t.Context(), secret(credential))
-	return b.Call(t.Context(), callgate.Person, third(b))
+	if err := b.Call(t.Context(), callgate.Person, third(b)); err == nil {
+		t.Fatal("the third refusal gives no error")
+	}
 }
 
 func limited(a callgate.Answer) error {

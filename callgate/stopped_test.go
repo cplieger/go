@@ -357,7 +357,7 @@ func TestProbe_ofARemovedGateLeavesTheNextOnesRecord(t *testing.T) {
 		cleared, err := old.Probe(t.Context(), secret("key-a"), func(ctx context.Context) error {
 			s.Remove("user:1")
 			next, _ := add(t, &s, st, "user:1", nil)
-			_ = refuseThird(t, next, "key-a")
+			refuseThird(t, next, "key-a")
 			return nil
 		})
 		if fps := st.fingerprints(service + "/user:1"); cleared || err != nil || len(fps) != 1 {
