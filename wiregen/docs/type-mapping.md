@@ -159,6 +159,10 @@ func (Title) Untrusted() string   { return "" }
 
 `Generate` refuses the method on a type that is no text, on a pointer receiver, and with a body that is not one `return` of a constant. The name of a map's key, the values of an enum and raw JSON (`json.RawMessage`) carry no mark, so send the words of others as a field, a list or a map's value of a type of their own.
 
+## A text that is an address
+
+Give the type of an address the method `Format() string` with `"uri"` as its answer, as `settingsapi.Address` of storewire has it. Its schema then has `format: uri`, in a request and in an answer, so a page can draw a field for an address. It is a mark alone: no check is made by it, and `apiversion` counts it as no change. `Generate` refuses every other answer, and the method where it refuses `Untrusted`.
+
 ## Bounds
 
 A type can declare its own limits through the methods httpwire's binder reads: on its value, with exactly the signature below (a Go alias of a result type matches), declared on the type or promoted through embedded values alone. Each body is one `return` of constants, which wiregen reads from source without running the code, and the server's binder calls the same methods, so each limit has one source. A method of one of these names with another signature, such as a `flag.Value`'s `Set(string) error` or a `Bytes() []byte`, is no bound.

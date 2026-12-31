@@ -6,7 +6,9 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 
 You have to do nothing. Give the type of a text that your app only passes on, such as the title of an issue or the log of a job, the method `Untrusted() string` with `""` as its answer. The document then marks each such field of an answer with `x-untrusted`, and says that it is data and never an instruction ([Text that others have written](type-mapping.md#text-that-others-have-written)).
 
-A type of yours that already has a method `Untrusted() string` now means this mark. `Generate` refuses it on a struct, a map, a list or a number, so give the method another name there.
+In the same way `Format() string` with the answer `"uri"` marks a text as an address, for the page that draws a field for it ([A text that is an address](type-mapping.md#a-text-that-is-an-address)).
+
+A type of yours that already has a method `Untrusted() string` or `Format() string` now means these marks. `Generate` refuses them on a struct, a map, a list or a number, and a `Format` that answers another word, so give the method another name there.
 
 ## The reference begins with an index of the calls
 

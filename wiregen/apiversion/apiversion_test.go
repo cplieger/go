@@ -242,6 +242,9 @@ func TestCheckSaysWhichNumberAChangeNeeds(t *testing.T) {
 		"a text is marked as a secret": {change{func(t *testing.T, d object) {
 			field(t, d, "Start", "name")["format"], field(t, d, "Start", "name")["writeOnly"] = "password", true
 		}, ""}, none, false},
+		"a text is marked as an address": {change{func(t *testing.T, d object) {
+			field(t, d, "Start", "name")["format"] = "uri"
+		}, ""}, none, false},
 		"a text is marked as the words of others": {change{func(t *testing.T, d object) {
 			field(t, d, "Start", "name")["x-untrusted"] = true
 		}, ""}, none, false},

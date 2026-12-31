@@ -37,7 +37,39 @@ type Issue struct {
 	Earlier  PreviousTitle    `json:"earlier"`
 	Titles   Titles           `json:"titles"`
 	Name     Name             `json:"name"`
+	Page     Page             `json:"page"`
 }
+
+// Page is the address of a page.
+type Page string
+
+// Bytes bounds an address.
+func (Page) Bytes() (lo, hi int) { return 0, 100 }
+
+// Format says that it is an address.
+func (Page) Format() string { return "uri" }
+
+// Mail has a format that no document takes.
+type Mail string
+
+// Bytes bounds it.
+func (Mail) Bytes() (lo, hi int) { return 0, 100 }
+
+// Format is refused.
+func (Mail) Format() string { return "email" }
+
+// MailHeld holds a Mail.
+type MailHeld struct {
+	V Mail `json:"v"`
+}
+
+// Site marks a struct as an address.
+type Site struct {
+	V Page `json:"v"`
+}
+
+// Format is refused here.
+func (Site) Format() string { return "uri" }
 
 // PreviousTitle is a title that can be missing.
 type PreviousTitle *Title
@@ -48,6 +80,7 @@ type Titles map[string]Title
 // Draft is a request.
 type Draft struct {
 	Title Title `json:"title"`
+	Page  *Page `json:"page"`
 }
 
 // Count is no text.

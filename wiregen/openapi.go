@@ -636,9 +636,12 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	return s
 }
 
-// markText says in s, the schema of f's text, that it is a secret or that others
-// have written it. In a request the caller has written it.
+// markText says in s, the schema of f's text, that it is an address, a secret or that
+// others have written it. In a request the caller has written it.
 func (b *docBuilder) markText(s map[string]any, f *fieldInfo, d direction) {
+	if f.Format != "" {
+		s[kwFormat] = f.Format
+	}
 	if f.Secret {
 		s[kwFormat], s[kwWriteOnly] = "password", true
 	}

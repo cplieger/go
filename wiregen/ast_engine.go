@@ -111,6 +111,8 @@ type fieldInfo struct {
 	ViaEmbedPtr bool
 	// Untrusted is the document's sentence on a text that others have written.
 	Untrusted string
+	// Format is the document's format of a text, "" for none.
+	Format string
 	// Secret: an httpwire.Secret, or a type that embeds one.
 	Secret bool
 	// RawNull: raw JSON typed as another shape (a union payload), whose bytes
@@ -981,7 +983,7 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 // direction of used, a closed set it is not registered for, and each bound
 // (Range, Bytes, Count, Set) it declares when encoding/json writes it by its
 // kind: a struct or a map crosses as an object, which takes none, and no
-// Untrusted either. A type
+// Untrusted or Format either. A type
 // that is only an endpoint's Params or Query crosses as URL text, whose
 // fields alone the binder reads.
 func (e *astEngine) typeRules(used map[Type]map[direction]bool) {
@@ -993,8 +995,10 @@ func (e *astEngine) typeRules(used map[Type]map[direction]bool) {
 		if n, ok := ti.decl.(*types.Named); ok && jsonCodecs(n).Write == jsonshape.CodecKind {
 			_, w := e.declaredBounds(n, crossOther, false)
 			why = append(why, w...)
-			if _, w := e.untrusted(n, crossOther); w != "" {
-				why = append(why, w)
+			for _, method := range []string{methodUntrusted, methodFormat} {
+				if _, _, w := e.wordOf(n, crossOther, method); w != "" {
+					why = append(why, w)
+				}
 			}
 		}
 		for _, w := range why {
@@ -1699,7 +1703,7 @@ func referenceRegistered(ut *types.Named, ref Type, name, fullName string, write
 // applyBounds gives fi the bounds named type t declares that fit the form
 // fi crosses in, refusing every one that does not; a value with no wire
 // shape takes no rule check. A defined pointer type declares no method, so
-// the bounds and the Untrusted its pointee gave fi stay.
+// the bounds, the Untrusted and the Format its pointee gave fi stay.
 func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) {
 	form, ok := fi.crossing()
 	if !ok {
@@ -1720,11 +1724,10 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 			why = append(why, fmt.Sprintf("declares Count of at least %d items over a set whose members take %d values, so no value fills it", b.minItems, members))
 		}
 	}
-	text, w := e.untrusted(t, form)
-	if w != "" {
-		why = append(why, w)
-	}
-	fi.Untrusted = cmp.Or(text, fi.Untrusted)
+	text, w1 := e.untrusted(t, form)
+	format, w2 := e.format(t, form)
+	why = append(why, slices.DeleteFunc([]string{w1, w2}, func(w string) bool { return w == "" })...)
+	fi.Untrusted, fi.Format = cmp.Or(text, fi.Untrusted), cmp.Or(format, fi.Format)
 	for _, w := range why {
 		fi.refuse(fullName + " " + w)
 	}
