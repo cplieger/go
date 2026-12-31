@@ -10,6 +10,8 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 2. If your app has a setup that offers "from a backup", call `sqlitestore.CreateAnew` on `ErrLost` and show the setup.
 3. `calls.Found` stays for your setup: it also looks into the mounted folders that nobody has chosen yet.
 
+A save into a file that was deleted or replaced while your app runs answers `store_unavailable`, since `sqlitestore` returns `ErrGone` and keeps nothing. You have to do nothing for it here. The condition `store_gone` needs its words in your page ([sqlitestore's steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md)).
+
 ## What is there stays for a day after a save that shortens it
 
 A person who types 3 days in place of 30 loses what is older within the hour. `settingsapi.SparedBefore` gives the job that deletes the moment before which everything stays for now ([Who may do what](settings.md#who-may-do-what)).
