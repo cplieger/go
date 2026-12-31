@@ -43,7 +43,8 @@ type Config struct {
 	Restart func()
 	// RestartNote is the app's own sentence on what a restart cuts now, such as jobs
 	// that run, or empty. It is optional, and nobody asks for it during the setup. Hand on an
-	// error of the store as it is: beside a damaged file the page then goes without the note.
+	// error of the store as it is: beside a file that is damaged or missing the page then goes
+	// without the note.
 	RestartNote func(ctx context.Context) (string, error)
 	// Before runs before somebody brings a backup, its settings or an earlier state back,
 	// takes that back, deletes a backup or chooses another folder, for a line in the app's security
@@ -418,11 +419,21 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 		return out, err
 	}
 	if err = c.today(ctx, out.Counts); err == nil && noted && c.c.RestartNote != nil {
-		if out.RestartNote, err = c.c.RestartNote(ctx); isUnreadable(err) {
-			err = nil // no job runs in a file that nobody can read
+		if out.RestartNote, err = c.c.RestartNote(ctx); c.shut(err) {
+			err = nil // no job runs in a file that is not open
 		}
 	}
 	return out, err
+}
+
+// shut says whether err comes from a file that nobody can read or that has gone, or is why one of
+// them did not open.
+func (c *Calls) shut(err error) bool {
+	set := c.c.Open()
+	return isUnreadable(err) || errors.Is(err, sqlitestore.ErrGone) || set != nil && slices.ContainsFunc(c.c.Store.Files, func(f sqlitestore.File) bool {
+		_, why := set.DB(f.Name)
+		return why != nil && !errors.Is(why, sqlitestore.ErrClosed) && errors.Is(err, why)
+	})
 }
 
 // ends are since when every file has a good backup, nil while one has none, and
@@ -483,7 +494,7 @@ func (c *Calls) today(ctx context.Context, counts map[string]Number) error {
 		switch {
 		case err == nil:
 			counts[word] = Number(n)
-		case !errors.Is(err, sqlitestore.ErrDamaged):
+		case !errors.Is(err, sqlitestore.ErrDamaged) && !errors.Is(err, sqlitestore.ErrGone):
 			return err
 		}
 	}
