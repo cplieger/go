@@ -40,18 +40,27 @@ Then the start, each time in this order:
 ```go
 _ = backups.CarryOut(ctx)                             // what a person wants back; the state says how it went
 store, err := sqlitestore.Open(ctx, config)
-if errors.Is(err, sqlitestore.ErrMissing) {
+if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
 	if calls.Found(ctx) {
-		return errors.New("the data is gone and backups are there: use the command store restore") // or see "At the first start"
+		return errors.New("the data is gone and backups are there: see them with store backups --from=FOLDER") // or see "At the first start"
 	}
-	store, err = sqlitestore.Create(ctx, config)      // a new app
+	store, err = sqlitestore.Create(ctx, config)      // a new app, or ErrLost
+}
+if err != nil {
+	logger.Error("store.open.failed", "detail", storecmd.Explain("myapp", err), "error", err)
+	return err
 }
 // app.store() has to return the store from here on, and set.Begin of the settings comes first
 err = calls.Apply(ctx)                                // takes the saved settings over
 go backups.Nights(ctx, calls.Night)
 ```
 
-An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So ask `calls.Found` before `Create`.
+An app that has lost its data and begins with an empty store beside its backups looks like a new one to everybody. So two things ask before there is a new store:
+
+- **`calls.Found` looks for backups,** also in each folder that is mounted below `Place`. It finds the ones on your share when the whole data folder is new.
+- **`Create` answers `ErrLost` when the key of your app is still there,** or a backup beside the live folder. Name the file with the key in `Config.Signs`, and `Dir` when it is another folder than `backups` there. Make a new key only after `Create`, or the first start of all takes it for one from before.
+
+`storecmd.Explain` says which command brings the data back. `--from=FOLDER` names a folder that a person has mounted.
 
 List `calls.Adapter()` in the `Adapters` of your table and mount its rows. Put `calls.Row()` among the rows of your settings and `calls.Apply` into the `Landed` of that set, so that a saved setting takes effect at once:
 
@@ -174,7 +183,7 @@ The scheme stands among the `Schemes` of your table, with the header that carrie
 - **Only the setup has this scheme.** `New` refuses one that `Read`, `Make`, `Settings` or `Restore` has too, and does not know the other rows of your app. Somebody's own key or sign-in must not open these calls.
 - **Your guard refuses this scheme as soon as the app has an owner.**
 
-1. The app makes its new, empty store and shows its setup. If the start above finds backups, it goes on to `Create` too. As long as there is no owner, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.
+1. The app makes its new, empty store and shows its setup. Where the start above ends because there was a store, or on `ErrSilent` because a folder with backups does not answer, it calls `CreateAnew` in place of `Create`. As long as there is no owner, leave `Nights` out, ask `calls.Found` at every start, and let the setup say first that backups are there, or that a folder does not answer.
 2. The page asks for the code, then "fresh" or "from a backup".
 3. For a backup it shows the folders, moves to the chosen one, lists what is there and sends the restore. The backups are of another store, so `other_store` stands in their `asks`.
 4. The app starts again with the data of the backup. If your setup keeps its code in the store, the old one is gone and the command prints a new one. Say so before the person presses the button.

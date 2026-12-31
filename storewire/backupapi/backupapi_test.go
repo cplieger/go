@@ -1128,7 +1128,7 @@ func TestAStoreIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.set = nil
-	a.start(t, sqlitestore.Create)
+	a.start(t, sqlitestore.CreateAnew)
 	r := a.runs(t)
 	if a.chosen(t) != "nas" || len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"other_store"}) {
 		t.Fatalf("%q is chosen, with %+v", a.chosen(t), r)

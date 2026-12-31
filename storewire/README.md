@@ -91,6 +91,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 | no room (`ErrFull`, `ErrNoRoom`) | `store_full` | 507 |
 | the file cannot be read (`ErrDamaged`) | `store_damaged` | 503 |
 | closed, busy, or not opened yet | `store_unavailable` | 503 |
+| the file was deleted or replaced while the app runs (`ErrGone`) | `store_unavailable` | 503 |
 
 Every code but `outcome_unknown` says that nothing was saved. Return an error of the store as it is only from the first save of a request. After a save that has landed, answer with a code of your own.
 
