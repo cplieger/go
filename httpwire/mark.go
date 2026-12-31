@@ -32,6 +32,8 @@ const (
 // refusal reaches the writer that answers only on the header it is written
 // with (markedRefusal).
 type handlerMark struct {
+	// catalog is the serving API's, which judges every refusal of the request.
+	catalog *Catalog
 	// row and ep are the routed request and its row (route).
 	row *http.Request
 	ep  *Endpoint
@@ -50,12 +52,12 @@ type handlerMark struct {
 
 type markKey struct{}
 
-// withMark gives r's request a fresh mark and clears the row scope and the
+// withMark gives r's request, which c's API serves, a fresh mark and clears the row scope and the
 // Keyed run r inherits, such as an outer API's whose handler dispatched
 // it: RequirePerson, Idempotency and KeepAnswer each read their own
 // request's.
-func withMark(r *http.Request) *http.Request {
-	ctx := context.WithValue(r.Context(), markKey{}, &handlerMark{})
+func withMark(r *http.Request, c *Catalog) *http.Request {
+	ctx := context.WithValue(r.Context(), markKey{}, &handlerMark{catalog: c})
 	ctx = context.WithValue(ctx, scopeKey{}, (*scope)(nil))
 	return r.WithContext(context.WithValue(ctx, idemCallKey{}, (*keyedRun)(nil)))
 }
@@ -206,6 +208,9 @@ func (m *handlerMark) resolve(e *Error) (answer *Error, issued, decided bool) {
 	return e, false, false
 }
 
+// msgUnchallenged is the log line of a 401 unchallenged refuses.
+const msgUnchallenged = "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused"
+
 // unchallenged reports whether status is a 401 written after admission:
 // only the guard's Admit answers a 401, with its challenge (RFC 9110
 // section 15.5.2), and it answers before admission.
@@ -320,6 +325,10 @@ type markedRefusal struct {
 	status int
 	token  int
 	poison bool
+	// passed says that an inner API's writer sent it (send): it counts only
+	// beside its own status, since the row may answer something else over
+	// the header it copied.
+	passed bool
 }
 
 // late reports whether f, a refusal whose mark arrived with final status
@@ -348,7 +357,7 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 		return
 	}
 	m.mu.Lock()
-	if _, ok := m.named(held); ok {
+	if was, ok := m.named(held); ok && !was.passed {
 		f = markedRefusal{poison: true}
 	}
 	f.token = len(m.refusals) + 1
@@ -357,14 +366,20 @@ func (m *handlerMark) mark(h http.Header, f markedRefusal) {
 	h[refusalMark] = []string{strconv.Itoa(f.token)}
 }
 
-func (m *handlerMark) unmark(h http.Header) (markedRefusal, bool) {
+// unmark takes the mark off h, about to go out with the final status code,
+// and answers the refusal it names.
+func (m *handlerMark) unmark(h http.Header, code int) (markedRefusal, bool) {
 	held := takeMark(h)
 	if m == nil || len(held) == 0 {
 		return markedRefusal{}, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.named(held)
+	f, ok := m.named(held)
+	if f.passed && f.status != code {
+		return markedRefusal{}, false
+	}
+	return f, ok
 }
 
 // named is the refusal held, a mark's values, names: m's refusal for one
@@ -409,29 +424,28 @@ func (f *owedRefusal) hand() {
 	f.auditor.Refused(f.r, f.row, f.e)
 }
 
-// failBefore is the failure env takes when written for r through c in a
-// routed stage before the row's handler ran, for a refusal with code
-// refused, or "" to keep it: an internal_error, and before stageSlot a
+// failBefore is the code an answer with code takes when written for r
+// through c for a refusal with code refused: its own, but in a routed stage
+// before the row's handler ran an internal_error, and before stageSlot a
 // code c does not flag PreLookup (logged), say nothing ran,
-// internal_not_run, unless c holds refused without NoEffect, whose answer
-// path may have acted: then internal_error. A nil or uncatalogued refusal,
-// and an internal_error of the binder's or the guard's own, say nothing ran.
-func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused errcode.Code, env *Envelope) errcode.Code {
+// internal_not_run, unless the answer path of refused may have acted
+// (mayHaveActed): then internal_error. A nil refusal, and an internal_error
+// of the binder's or the guard's own, say nothing ran.
+func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused, code errcode.Code) errcode.Code {
 	if m == nil {
-		return ""
+		return code
 	}
-	code := env.Code
 	m.mu.Lock()
 	stage := m.stage
 	m.mu.Unlock()
 	switch {
 	case stage == stageRan || stage == stageNone:
-		return ""
+		return code
 	case code == CodeInternalError:
 	case stage != stageSlot && !c.PreLookup(code):
 		logError(r, "httpwire: a code the catalog does not flag PreLookup was attempted before any slot was read", "code", code)
 	default:
-		return ""
+		return code
 	}
 	if c.mayHaveActed(refused) {
 		return CodeInternalError

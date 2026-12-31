@@ -135,7 +135,7 @@ func TestProbeLearnsOnlyLimited(t *testing.T) {
 		g := newGate(t, st)
 		b := g.Bind(t.Context(), secret("key-a"))
 		for range 3 {
-			_, _, _ = probe(t, g, "key-a", attributedRefused())
+			_, _, _ = probe(t, g, "key-a", refused())
 		}
 		for range 5 {
 			_, _, _ = probe(t, g, "key-a", transient(httpclient.CauseDNS))

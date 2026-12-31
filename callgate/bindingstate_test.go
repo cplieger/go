@@ -17,11 +17,11 @@ func TestBindingStateOwnCredential(t *testing.T) {
 		g := newGate(t, newStore())
 		old := g.Bind(t.Context(), secret("key-x"))
 		replaced := g.Bind(t.Context(), secret("key-y"))
-		if err := old.Call(t.Context(), callgate.Person, returns(attributedRefused())); err == nil {
+		if err := old.Call(t.Context(), callgate.Person, third(old)); err == nil {
 			t.Fatal("key-x's refusal returned nil")
 		}
-		if s := old.State(); s.Health != callgate.HealthDisabled || s.Code != callgate.StateCredentialDisabled || s.Disable != callgate.DisableRefused || s.Status != http.StatusUnauthorized || s.Reason == "" {
-			t.Errorf("key-x's State = %+v, want disabled credential_disabled, DisableRefused, 401, with its reason", s)
+		if s := old.State(); s.Health != callgate.HealthDisabled || s.Code != callgate.StateCredentialDisabled || s.Disable != callgate.DisableRepeated || s.Status != http.StatusUnauthorized || s.Reason == "" {
+			t.Errorf("key-x's State = %+v, want disabled credential_disabled, DisableRepeated, 401, with its reason", s)
 		}
 		if s := replaced.State(); s.Health != callgate.HealthOK || s.Code != "" {
 			t.Errorf("key-y's State = %+v, want ok beside its disabled sibling", s)
@@ -87,7 +87,7 @@ func TestBindingStateSharesService(t *testing.T) {
 		g := newGate(t, newStore())
 		old := g.Bind(t.Context(), secret("key-x"))
 		replaced := g.Bind(t.Context(), secret("key-y"))
-		_ = old.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = old.Call(t.Context(), callgate.Person, third(old))
 		cool(t, replaced)
 		if s := old.State(); s.Code != callgate.StateCredentialDisabled {
 			t.Errorf("key-x's State = %+v, want its credential_disabled over the cooldown", s)
@@ -122,7 +122,7 @@ func TestBindingStateDroppedRecord(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
 		first := g.Bind(t.Context(), secret("key-0"))
-		_ = first.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = first.Call(t.Context(), callgate.Person, third(first))
 		if _, ok := st.named(service); !ok {
 			t.Fatal("key-0's disable was not stored")
 		}
@@ -150,7 +150,7 @@ func TestBindingStateDroppedRecord(t *testing.T) {
 			t.Error("key-0's call ran though its stored disable names it")
 		}
 		refusal(t, err, callgate.CodeCredentialDisabled)
-		if s := first.State(); s.Code != callgate.StateCredentialDisabled || s.Disable != callgate.DisableRefused {
+		if s := first.State(); s.Code != callgate.StateCredentialDisabled || s.Disable != callgate.DisableRepeated {
 			t.Errorf("key-0's State after its call checked the records = %+v, want credential_disabled", s)
 		}
 	})
@@ -159,7 +159,7 @@ func TestBindingStateDroppedRecord(t *testing.T) {
 		st.fault(&st.putErr, errBusy)
 		g := newGate(t, st)
 		first := g.Bind(t.Context(), secret("key-0"))
-		_ = first.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = first.Call(t.Context(), callgate.Person, third(first))
 		for _, k := range []string{"key-1", "key-2", "key-3", "key-4"} {
 			g.Bind(t.Context(), secret(k))
 		}

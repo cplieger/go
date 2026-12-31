@@ -1,6 +1,7 @@
 package callgate_test
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -31,20 +32,42 @@ func TestTransientCooldown(t *testing.T) {
 			t.Errorf("the cooldown after a success is %v, want 1m", d)
 		}
 	})
-	inBubble(t, "success_keeps_the_window", func(t *testing.T) {
+	inBubble(t, "success_starts_the_count_over", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
-		for range 4 {
-			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
-			time.Sleep(time.Minute)
+		fail := func(times int) {
+			for range times {
+				_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
+			}
 		}
+		fail(4)
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
-		time.Sleep(time.Minute)
-		_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
-		called, err := ran(t, b, callgate.Background)
-		if called {
-			t.Fatal("four transients, a success and a fifth transient inside ten minutes: Background ran, want a cooldown")
+		fail(4)
+		if called, err := ran(t, b, callgate.Background); !called || err != nil { // it succeeds
+			t.Errorf("eight transients with a success after the fourth: ran %v, err %v; want no cooldown", called, err)
 		}
+		fail(5)
+		_, err := ran(t, b, callgate.Background)
 		refusal(t, err, "upstream_cooling")
+	})
+	inBubble(t, "a_long_read_with_a_fault_now_and_then", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
+		n, failed := 0, 0
+		for range 2000 {
+			_, err := httpclient.Do(t.Context(), func(ctx context.Context) (int, error) {
+				return 0, b.Call(ctx, callgate.Background, func(context.Context) error {
+					if n++; n%200 == 0 {
+						return httpclient.MarkTransient(transient(httpclient.CauseReset))
+					}
+					return nil
+				})
+			})
+			if err != nil {
+				failed++
+			}
+		}
+		if failed != 0 {
+			t.Errorf("%d of 2,000 reads failed at a server that answers 199 of 200, want none", failed)
+		}
 	})
 	inBubble(t, "four_do_not_cool", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))

@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of sealed that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff core/<old tag>..core/<new tag> -- core/sealed/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you. Every release reads the key files earlier releases wrote and opens the values they sealed, as [Versioning](format.md#versioning) promises, so no upgrade migrates a key or a value.
 
+## What to do stands in `detail`
+
+The log lines `sealed.file.reachable` and `sealed.file.no_room` have the advice in the field `detail`, where it was `fix`. If a test or a log query of yours reads `fix`, read `detail`.
+
 ## The warning about a key directory is sealed's own
 
 `Create` and `rotate-key` tell of a directory they make or find with `sealed.file.reachable`, as an open does, and only when everybody can reach it. It was filesafe's line, also for a group.

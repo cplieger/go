@@ -128,11 +128,4 @@ Two machines or two apps can have their backups in the same folder. Each counts 
 
 ## How it stands
 
-`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Running` has no `File` while `Before` runs. `Reach` says who else can read the folder. On a share that is often everybody, so your app decides whether to tell its admin. `Config.Changed` is called when a run has changed that, so an open page needs no timer. Of several conditions the one that says most comes first:
-
-| Code | What it means |
-| --- | --- |
-| `backup_folder_gone` | the chosen folder was not there at the last try |
-| `backup_failed` | the last try has failed |
-| `backup_late` | a nightly backup is two hours late |
-| `backup_old_stay` | a backup that is too old could not be removed, so the folder grows |
+`State` has the time of the last good and the last failed backup of each file, and which one is being made. `Running` has no `File` while `Before` runs. `Reach` says who else can read the folder. On a share that is often everybody, so your app decides whether to tell its admin. `Config.Changed` is called when a run has changed that, so an open page needs no timer. What is wrong stands in `Conditions`, see [Conditions](conditions.md#those-of-the-backups).

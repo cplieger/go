@@ -35,6 +35,25 @@ func scopedQuick(tb *httpwire.Table) {
 	row(tb, "jobs.quick").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "jobs"}
 }
 
+// A key that was used before an update that changed the form of a record runs
+// nothing a second time, and the answer does not claim to know how it went.
+func TestAKeyOutlivesTheFormOfItsRecord(t *testing.T) {
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	if rec := kf.quickJob(testKey("a")); rec.Code != http.StatusOK {
+		t.Fatalf("the first run: %d %s", rec.Code, rec.Body)
+	}
+	defer func(was []string) { *httpwire.Revisions = was }(*httpwire.Revisions)
+	*httpwire.Revisions = append([]string{"made-up-3"}, *httpwire.Revisions...)
+	if rec := kf.quickJob(testKey("a")); rec.Code != http.StatusBadGateway || codeOf(t, rec) != httpwire.CodeOutcomeUnknown || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("the key after the update: %d %s after %d runs, want outcome_unknown and no second run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
+	}
+	for range 2 {
+		if rec := kf.quickJob(testKey("b")); rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 2 {
+			t.Errorf("a new key and its resend: %d %s after %d runs, want one run more", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
+		}
+	}
+}
+
 // One case per clause of the security standard's rule 3.15 (access
 // docs/app-security-standard.md): a kept answer replays only to a retry
 // that passes admission, from the same kind of credential, credential and

@@ -26,6 +26,17 @@ func carriesCredential(r *http.Request, n CredentialNames) bool {
 	return cookieCarriesCredential(r.Header, n.Cookies) || queryCarriesCredential(r.URL.RawQuery, n.QueryParams)
 }
 
+// keyAlone reports whether r's one credential is a key in Authorization: Bearer.
+func keyAlone(r *http.Request, n CredentialNames) bool {
+	fields := r.Header["Authorization"]
+	if len(fields) != 1 {
+		return false
+	}
+	scheme, key, _ := strings.Cut(fields[0], " ")
+	return strings.EqualFold(scheme, "Bearer") && strings.TrimSpace(key) != "" &&
+		!cookieCarriesCredential(r.Header, n.Cookies) && !queryCarriesCredential(r.URL.RawQuery, n.QueryParams)
+}
+
 // queryCarriesCredential scans the raw query's field names, never a value.
 // It does not use url.ParseQuery, which skips a field whose value does not
 // decode; a name that does not decode counts as a credential, since it cannot

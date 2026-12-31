@@ -153,7 +153,7 @@ type Certs struct {
 	gen       atomic.Pointer[generation]
 	files     atomic.Pointer[tls.Certificate] // from outside, nil for none
 	outside   outsideCert
-	hanging   hangingRead // the renewal loop's alone
+	hanging   hangingRead
 	readPair  readPairFunc
 	logger    *slog.Logger
 	done      chan struct{}
@@ -217,7 +217,7 @@ func openCerts(ctx context.Context, cfg CertConfig, a *Authorities, o certOption
 		_ = bundle.root.Close()
 		return nil, err
 	}
-	c.startFiles(ctx, cfg.Files)
+	c.setFiles(ctx, cfg.Files)
 	loopCtx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
 	go c.run(loopCtx)

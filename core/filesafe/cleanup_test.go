@@ -285,11 +285,8 @@ func TestCleanupStaleTemps_ReportsCountsWithoutNarratingThem(t *testing.T) {
 	if got != want {
 		t.Errorf("SweepResult = %+v, want %+v", got, want)
 	}
-	if n := h.CountLevelExact(slog.LevelInfo, msgStaleRemoved); n != 0 {
-		t.Errorf("Info %q count = %d, want 0: the counts are the report", msgStaleRemoved, n)
-	}
-	if n := h.CountLevelExact(slog.LevelWarn, msgStaleRemoveFail); n != 0 {
-		t.Errorf("Warn %q count = %d, want 0: the counts are the report", msgStaleRemoveFail, n)
+	if lines := h.Records(); len(lines) != 0 {
+		t.Errorf("a sweep that removed what it should logs %d lines, first %q, want none: the counts are the report", len(lines), lines[0].Message)
 	}
 }
 
