@@ -440,7 +440,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.events(ep, at)
 	c.offers(ep, at)
 	c.personActions(ep, at)
-	for _, p := range slices.Concat(listProblems(ep), queryProblems(ep)) {
+	for _, p := range slices.Concat(listProblems(ep), queryProblems(ep), statusProblems(ep)) {
 		c.fail("%s: %s", at, p)
 	}
 	c.rowOwners(ep, at)
