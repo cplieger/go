@@ -3,11 +3,11 @@ module github.com/cplieger/go/storewire
 go 1.27.5
 
 require (
-	github.com/cplieger/go/core v1.0.0-dev.12
+	github.com/cplieger/go/core v1.0.0-dev.21
 	github.com/cplieger/go/health/v2 v2.1.0-dev.21
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
-	github.com/cplieger/go/httpwire v1.0.0-dev.137
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.40
+	github.com/cplieger/go/httpwire v1.0.0-dev.138
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.42
 )
 
 require (
