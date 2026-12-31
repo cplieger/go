@@ -2,6 +2,12 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A section is sent back as it is answered
+
+`settingsapi.Adapter` refuses a section with a pointer in it, at the start of your app. A pointer that is nil is answered as `null`, and a save that sends this `null` back was refused.
+
+1. Make each such field a `httpwire.Null`: `Limit httpwire.Null[Days]` in place of `Limit *Days`. In Go it has `Valid` and `V`. What is stored stays as it is, and the client keeps its type.
+
 ## A stored setting that is not valid gives no value
 
 This release goes with `sqlitestore` v1.0.0-dev.42 and `httpwire` v1.0.0-dev.138. An older `httpwire` does not find a wrong value in a map, and refuses a default that is a nil pointer. Do [its steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md) in the same change: `Section.Get` answers the value or `settings.ErrInvalid`, and `Section.Stored` what `Get` answered before.
