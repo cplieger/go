@@ -44,7 +44,7 @@ func TestCheck_isRemembered(t *testing.T) {
 
 	damaged := func(d *sqlitestore.DB) bool {
 		t.Helper()
-		return slices.Contains(state(t, d).Conditions(), sqlitestore.CondDamaged)
+		return slices.Contains(codes(t, state(t, d).Conditions), sqlitestore.CondDamaged)
 	}
 	s = open(t, c)
 	d := db(t, s, "app")

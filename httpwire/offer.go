@@ -313,7 +313,7 @@ func (a *API) blocked(ctx context.Context, ep *Endpoint, err error) (*BlockedOff
 		a.log().ErrorContext(ctx, "httpwire.offer.code_reserved", append([]any{attrDetail, "The rule of an offer refused with a code that cannot block an offer, so the offer was left out of the answer: refuse with one of the OfferCodes of the row.", attrRow, ep.Name}, c.codeAttr(e.Code)...)...)
 		return nil, nil
 	}
-	env, _ := c.envelope((&http.Request{}).WithContext(ctx), ep, e)
+	env := c.envelope((&http.Request{}).WithContext(ctx), ep, e, "")
 	if env.Code != e.Code {
 		a.log().ErrorContext(ctx, "httpwire.offer.refusal_invalid", append([]any{attrDetail, "The refusal of the rule of an offer cannot be written, so the offer was left out of the answer: another line of the same request says why.", attrRow, ep.Name}, c.codeAttr(e.Code)...)...)
 		return nil, nil

@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of envx that asks you to make an edit, and the edit, for a developer moving an app to a newer envx. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff core/<old tag>..core/<new tag> -- core/envx/docs/migrating.md` in a clone of cplieger/go. A change not listed asks nothing of you. Do the edits of every section between your version and the new one, oldest first.
 
+## What to do stands in `detail`
+
+The log line `envx.secret.file_reachable` has the advice in the field `detail`, where it was `fix`. If a test or a log query of yours reads `fix`, read `detail`.
+
 ## A secret file may be a link
 
 With the default opener, envx follows a link at `KEY_FILE` and checks the file it leads to. It refused such a link before. A link that leads nowhere is still `ErrSecretFileUnreadable`, and the message names what is missing on its way.

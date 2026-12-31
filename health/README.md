@@ -121,11 +121,11 @@ RUN CGO_ENABLED=0 GOBIN=/out go install github.com/cplieger/go/health/v2/probe/c
 
 FROM gcr.io/distroless/static-debian12
 COPY --from=probe /out/probe /probe
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-    CMD ["/probe", "-timeout", "4s", "http://127.0.0.1:2019/config/"]
+HEALTHCHECK --interval=30s --timeout=6s --retries=3 \
+    CMD ["/probe", "http://127.0.0.1:2019/config/"]
 ```
 
-Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write its verdict before Docker stops the check. The binary writes every failure line at the end of the run, so a check Docker stops loses them all.
+The probe gives up after five seconds, or after what `-timeout` says. Keep that below Docker's `--timeout`, so the probe can write its verdict before Docker stops the check. The binary writes every failure line at the end of the run, so a check Docker stops loses them all.
 
 ## API
 

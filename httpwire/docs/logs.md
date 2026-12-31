@@ -50,6 +50,7 @@ A line at Error is a fault in the app, its guard or its store, and most name wha
 | `httpwire.answer.encode_failed` | Error | A handler's answer cannot be written as JSON | `row`, `code`, `error_type`, `detail` |
 | `httpwire.answer.condition_broken` | Error | A producer chose a 304 it may not answer, or on a `Conditional` row a 200 with no `ETag` | `row`, `status`, `problem`, `detail` |
 | `httpwire.page.inconsistent` | Error | A `List` row answered a page whose parts do not fit together | `row`, `problem`, `detail` |
+| `httpwire.producer.retry_after_missing` | Error | A producer wrote the status 429 without a `Retry-After`, and it was sent as it is | `row`, `detail` |
 | `httpwire.producer.status_undeclared` | Error | A producer chose a success status that the row does not declare | `row`, `status`, `detail` |
 | `httpwire.producer.failed` | Error | A `Stream` row's producer returned an error, or that of another row did after it had begun its answer. `code` or `aborted` says what became of the answer | `row`, `code` or `aborted`, `error_type`, `detail` |
 | `httpwire.producer.upload_over_cap` | Error | A producer read past the row's upload limit after its answer had begun | `row`, `aborted`, `detail` |

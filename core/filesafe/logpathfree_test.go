@@ -118,7 +118,7 @@ func TestLogPathFree_PendingCleanupCloseDebug(t *testing.T) {
 	if err := p.Cleanup(); err != nil {
 		t.Fatalf("Cleanup = %v, want nil", err)
 	}
-	assertLogLine(t, h, slog.LevelDebug, "filesafe: pending file close during cleanup failed", "path=.atomicfile-")
+	assertLogLine(t, h, slog.LevelDebug, "filesafe.temp.close_failed", "path=.atomicfile-")
 }
 
 // canaryErr is the path-bearing shape an operating-system failure inside a
@@ -200,7 +200,7 @@ func TestLogPathFree_CommitDirSyncWarn(t *testing.T) {
 		}},
 	} {
 		t.Run(form.name, func(t *testing.T) {
-			assertNamedLine(t, form, slog.LevelWarn, "filesafe: parent-directory fsync failed; write is not durable",
+			assertNamedLine(t, form, slog.LevelWarn, "filesafe.write.sync_failed",
 				"path", "f", `reason="input/output error"`)
 		})
 	}
@@ -249,7 +249,7 @@ func TestLogPathFree_CreatedDirParentSyncWarn(t *testing.T) {
 		}},
 	} {
 		t.Run(form.name, func(t *testing.T) {
-			assertNamedLine(t, form, slog.LevelWarn, "filesafe: fsync of a created directory's parent failed; write is not durable",
+			assertNamedLine(t, form, slog.LevelWarn, "filesafe.folder.sync_failed",
 				"dir", "sub", `reason="input/output error"`)
 		})
 	}
@@ -300,13 +300,12 @@ func TestLogPathFree_SweepDebugLines(t *testing.T) {
 		{name: "CleanupStaleTemps"},
 		{name: "CleanupStaleTempsInRoot", inRoot: true},
 	} {
-		const prefix = "filesafe.CleanupStaleTempsInRoot: "
 		t.Run(form.name+"_remove_failed", func(t *testing.T) {
 			dir := canaryDir(t)
 			writeAgedTemp(t, dir, temp)
 			sealDir(t, dir, 0o500)
 			h := sweep(t, form.inRoot, dir)
-			assertLogLine(t, h, slog.LevelDebug, prefix+"remove failed", temp, `reason="`+removeReason(t, filepath.Join(dir, temp))+`"`)
+			assertLogLine(t, h, slog.LevelDebug, "filesafe.cleanup.remove_failed", temp, `reason="`+removeReason(t, filepath.Join(dir, temp))+`"`)
 		})
 		t.Run(form.name+"_unreadable", func(t *testing.T) {
 			dir := canaryDir(t)
@@ -316,7 +315,7 @@ func TestLogPathFree_SweepDebugLines(t *testing.T) {
 			}
 			sealDir(t, sub, 0)
 			h := sweep(t, form.inRoot, dir, WithRecursive(true))
-			assertLogLine(t, h, slog.LevelDebug, prefix+"skipping unreadable path", "path=sub", `reason="permission denied"`)
+			assertLogLine(t, h, slog.LevelDebug, "filesafe.cleanup.read_failed", "path=sub", `reason="permission denied"`)
 		})
 	}
 }
@@ -353,7 +352,7 @@ func TestLogPathFree_SweepPinFailedDebug(t *testing.T) {
 	}
 	h := &captureHandler{}
 	reapStaleTempInRoot(root, filepath.Join("old", temp), temp, time.Now(), slog.New(h))
-	assertLogLine(t, h, slog.LevelDebug, "filesafe.CleanupStaleTempsInRoot: could not pin the parent directory",
+	assertLogLine(t, h, slog.LevelDebug, "filesafe.cleanup.open_failed",
 		"path=old/"+temp)
 }
 
@@ -363,7 +362,7 @@ func TestLogPathFree_ProbeTeardownDebug(t *testing.T) {
 	h := &captureHandler{}
 	r := &ProbeResult{Dir: secretPath, Name: ".atomicfile-1.tmp", Phase: ProbePhaseWrite, Err: canaryErr}
 	r.recordTeardown(ProbePhaseRemove, canaryErr, buildWriteCfg([]WriteOption{WithLogger(slog.New(h))}))
-	assertLogLine(t, h, slog.LevelDebug, "filesafe: writability probe teardown failed",
+	assertLogLine(t, h, slog.LevelDebug, "filesafe.probe.teardown_failed",
 		"name=.atomicfile-1.tmp", `phase="remove probe file"`, `reason="input/output error"`)
 }
 

@@ -59,11 +59,10 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 			opt(&o)
 		}
 	}
-	var guardCodes func(Access) []errcode.Code
 	if o.guard != nil {
-		guardCodes = o.guard.Codes
+		o.guardCodes = readOnce(o.guard.Codes)
 	}
-	d, errs := derive(t, guardCodes)
+	d, errs := derive(t, o.guardCodes)
 	c := &newChecker{t: d, o: &o, errs: errs}
 	bound := c.bindings(bs)
 	c.options()
@@ -110,15 +109,22 @@ type route struct {
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	takeOver(w.Header())
 	takeMark(w.Header())
-	front := w
-	defer func() { takeMark(front.Header()) }()
+	front, outer := w, markFor(w, r)
 	// The copies below carry their own Pattern; a logger or metric outside
 	// the API reads the caller's, also when a row panics.
 	caller, pattern := r, ""
 	defer func() { caller.Pattern = pattern }()
 	r, id := requestIDOf(r)
-	r = withMark(r)
-	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r}
+	r = withMark(r, a.table.Catalog)
+	cw := &wireWriter{w: w, hint: &hintCell{}, mark: markOf(r), version: a.version.String(), link: a.link, id: id, in: r, outer: outer}
+	_, cw.audits = a.o.guard.(RefusalAuditor)
+	defer func() {
+		takeMark(front.Header())
+		if cw.passed != nil {
+			// For a buffering wrapper, which copies the header only now.
+			front.Header()[refusalMark] = cw.passed
+		}
+	}()
 	cw.log = func() (context.Context, *slog.Logger) { return r.Context(), a.log() }
 	defer cw.free()
 	w = cw
@@ -729,20 +735,27 @@ func (a *API) followed(r *http.Request) bool {
 	return ok && (rt.ep.Kind == Redirect || rt.ep.Kind == Socket || isWellKnown(rt.ep.Path))
 }
 
-// hold runs next under the app's hold, writing the hold's refusal, or
-// internal_not_run when the row may not answer it from the hold. The
-// refusal resolves before its code is judged, so an issued one is judged
+// hold runs next under the app's hold, writing the hold's refusal, or a
+// failure in its place when the row may not answer it from the hold, which
+// says that nothing ran only where the catalog holds the code with NoEffect.
+// The refusal resolves before its code is judged, so an issued one is judged
 // by its issued code.
 func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release, e := a.o.hold(bodiless(r))
 		if e != nil {
 			e, _, _ = markFor(w, r).resolve(e)
-			if !a.holdMayAnswer(ep, e.Code) {
-				a.log().ErrorContext(r.Context(), "httpwire.hold.code_undeclared", append([]any{attrDetail, "The hold refused with a code that a hold may not answer on this row, so the request was refused with internal_not_run: refuse with a code that the row lists, which is held_limit or one of your own that is PreLookup, NoEffect and no 401.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
-				e = &Error{Code: CodeInternalNotRun}
+			refused := e.Code
+			if !a.holdMayAnswer(ep, refused) {
+				a.log().ErrorContext(r.Context(), "httpwire.hold.code_undeclared", append([]any{attrDetail, "The hold refused with a code that a hold may not answer on this row, so the request was refused with internal_not_run, or with internal_error where the code does not say that nothing was done: refuse with a code that the row lists, which is held_limit or one of your own that is PreLookup, NoEffect and no 401.", attrRow, ep.Name}, a.table.Catalog.codeAttr(refused)...)...)
+				e = &Error{Code: CodeInternalError}
+				if !a.noEffect(refused) {
+					// A hold's own internal_error, or no code, says nothing
+					// of what it did, where failBefore reads that nothing ran.
+					refused = CodeOutcomeUnknown
+				}
 			}
-			a.table.Catalog.writeError(w, r, e, e.Code)
+			a.table.Catalog.writeError(w, r, e, refused)
 			return
 		}
 		rowWriter(w).onEnd(release)
@@ -1017,7 +1030,7 @@ func (c *newChecker) guardCodes() {
 		if c.t.AdmittedBy(&c.t.Endpoints[i]) != "" {
 			continue
 		}
-		for _, code := range rowGuardCodes(&c.t.Endpoints[i], c.o.guard.Codes) {
+		for _, code := range rowGuardCodes(&c.t.Endpoints[i], c.o.guardCodes) {
 			switch {
 			case named[code]:
 			case binderOnly(code):

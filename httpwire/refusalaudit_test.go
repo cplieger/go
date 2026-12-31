@@ -400,6 +400,20 @@ func TestTheAuditorIsHandedTheRefusalTheWriterSends(t *testing.T) {
 			},
 			row: "auth.sso", status: http.StatusInternalServerError,
 		},
+		"a 403 whose detail cannot be written": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "not yours", Detail: job{ID: "a"}})
+				return nil
+			},
+			row: "archive.export", body: `"code":"internal_error"`, status: http.StatusInternalServerError,
+		},
+		"a 403 whose field cannot be written": {
+			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
+				c.WriteError(w, r, &httpwire.Error{Code: codeNotOwned, Message: "not yours", Fields: []errcode.Field{{Path: "id", Code: "no_such_code"}}})
+				return nil
+			},
+			row: "archive.export", body: `"code":"internal_error"`, status: http.StatusInternalServerError,
+		},
 		"a refusal an inner http.TimeoutHandler forwards in time": {
 			produce: func(c *httpwire.Catalog, w http.ResponseWriter, r *http.Request) error {
 				inner(func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, refusal()) }).ServeHTTP(w, r)
@@ -600,8 +614,72 @@ func TestOnlyTheGuardAnswersA401(t *testing.T) {
 			if rec.Code != tc.status || env.Code != tc.code || len(*calls) != 0 || rec.Header().Get("WWW-Authenticate") != "" {
 				t.Errorf("answered %d %s, challenge %q; Refused saw %+v, want %d %s and no call", rec.Code, rec.Body, rec.Header().Get("WWW-Authenticate"), *calls, tc.status, tc.code)
 			}
+			if id := rec.Header().Get("X-Request-Id"); id == "" || env.RequestID != id {
+				t.Errorf("the refusal in its place holds the request id %q, want the header's %q", env.RequestID, id)
+			}
 			if !sink.has("ERROR", tc.log) {
 				t.Errorf("logged %q, want a line holding %q", sink.all(), tc.log)
+			}
+		})
+	}
+}
+
+// A producer that writes a 401, 403 or 429 itself, past the catalog, meets
+// the rules of a refusal written through it: a 401 answers internal_error,
+// a 403 reaches the auditor, with no code since it has none, and a 429 goes
+// out as written, logged when it says no time to come back.
+func TestAStatusAProducerWritesItselfMeetsTheRulesOfARefusal(t *testing.T) {
+	writes := func(code int, header ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			for i := 0; i < len(header); i += 2 {
+				w.Header().Set(header[i], header[i+1])
+			}
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte("by hand"))
+		}
+	}
+	const unchallenged, noWait = "httpwire.refusal.unauthorized_late", "httpwire.producer.retry_after_missing"
+	for name, tc := range map[string]struct {
+		row     string
+		produce http.HandlerFunc
+		status  int
+		body    string
+		log     string // part of the one ERROR line, "" for none
+		want    []refusalCall
+	}{
+		"a 401 on a Raw row": {
+			"archive.export", writes(http.StatusUnauthorized, "WWW-Authenticate", "Basic"), http.StatusInternalServerError, `"code":"internal_error"`, unchallenged, nil,
+		},
+		"a 401 on a Stream row": {
+			"live.stream", writes(http.StatusUnauthorized), http.StatusInternalServerError, `"code":"internal_error"`, unchallenged, nil,
+		},
+		"a 403 on a Raw row": {
+			"archive.export", writes(http.StatusForbidden), http.StatusForbidden, "by hand", "", []refusalCall{{row: "archive.export", kind: httpwire.ShapeSession}},
+		},
+		"a 403 on a Stream row": {
+			"live.stream", writes(http.StatusForbidden), http.StatusForbidden, "by hand", "", []refusalCall{{row: "live.stream", kind: httpwire.ShapeSession}},
+		},
+		"a 429 that says no time": {"archive.export", writes(http.StatusTooManyRequests), http.StatusTooManyRequests, "by hand", noWait, nil},
+		"a 429 that says one":     {"archive.export", writes(http.StatusTooManyRequests, "Retry-After", "7"), http.StatusTooManyRequests, "by hand", "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, calls, rec := auditCase(t, session, notOwned)
+			sink := &logSink{}
+			c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+			r := request(http.MethodPost, "/api/archive/export", "", "Cookie", "sid=s1")
+			if tc.row == "live.stream" {
+				c.binds[tc.row] = httpwire.BindStream(tc.row, tc.produce)
+				r = request(http.MethodGet, "/api/stream", "", "Cookie", "sid=s1")
+			} else {
+				c.binds[tc.row] = bindHandler(tc.row, tc.produce)
+			}
+			c.mustBuild(t).ServeHTTP(rec, r)
+			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.body) || rec.Header().Get("WWW-Authenticate") != "" || !slices.EqualFunc(*calls, tc.want, equalCall) {
+				t.Errorf("answered %d %q with %q; Refused saw %+v, want %d holding %q, no challenge and %+v", rec.Code, rec.Body, rec.Header(), *calls, tc.status, tc.body, tc.want)
+			}
+			if sink.has("ERROR") != (tc.log != "") || tc.log != "" && !sink.has("ERROR", tc.log, "row="+tc.row) {
+				t.Errorf("logged %q, want an ERROR line holding %q (none for \"\")", sink.all(), tc.log)
 			}
 		})
 	}
@@ -758,6 +836,31 @@ func TestAKeyedRunHandsTheRefusalItSends(t *testing.T) {
 		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "first", kind: httpwire.ShapeSession}}
 		if rec.Code != http.StatusForbidden || envelopeOf(t, rec.ResponseRecorder).Message != "first" || !slices.EqualFunc(*calls, want, equalCall) {
 			t.Errorf("answered %d %s; Refused saw %+v, want the committed refusal %+v", rec.Code, rec.Body, *calls, want)
+		}
+	})
+	t.Run("a refusal committed, then one returned that reads the same", func(t *testing.T) {
+		// The writer sends the byte that is no UTF-8 as U+FFFD.
+		c, calls, rec := keyedAudit(t, func(ctx context.Context, store committer) error {
+			_ = keepRefusal(ctx, store, &httpwire.Error{Code: codeNotOwned, Message: "kept \xff"})
+			return &httpwire.Error{Code: codeNotOwned, Message: "kept \uFFFD"}
+		})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "g"))
+		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "kept \xff", kind: httpwire.ShapeSession}}
+		if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
+			t.Errorf("answered %d %s; Refused saw %+v, want the committed refusal %+v", rec.Code, rec.Body, *calls, want)
+		}
+	})
+	t.Run("a refusal rolled back, then one returned that reads the same", func(t *testing.T) {
+		c, calls, rec := keyedAudit(t, func(ctx context.Context, _ committer) error {
+			_, _, _ = httpwire.KeepAnswer(ctx, nil, &httpwire.Error{Code: codeNotOwned, Message: "kept \xff"})
+			return &httpwire.Error{Code: codeNotOwned, Message: "kept \uFFFD"}
+		})
+		api := c.mustBuild(t)
+		api.ServeHTTP(rec, startJob(api, "h"))
+		want := []refusalCall{{row: "jobs.start", code: codeNotOwned, message: "kept \uFFFD", kind: httpwire.ShapeSession}}
+		if rec.Code != http.StatusForbidden || !slices.EqualFunc(*calls, want, equalCall) {
+			t.Errorf("answered %d %s; Refused saw %+v, want the returned refusal, which was kept, %+v", rec.Code, rec.Body, *calls, want)
 		}
 	})
 	t.Run("a kept refusal and its replay", func(t *testing.T) {

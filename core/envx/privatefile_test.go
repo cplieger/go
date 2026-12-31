@@ -126,7 +126,7 @@ func wantReachable(t *testing.T, rec *recorder, reason string) {
 		t.Fatalf("logged %q at %v, want envx.secret.file_reachable once at WARN", rec.msgs, rec.levels)
 	}
 	fix := "run chown " + strconv.Itoa(os.Geteuid()) + " and chmod 600 on the file, or move it to a disk that keeps file modes"
-	if want := map[string]string{"key": "ENVX_PF", "file_key": "ENVX_PF_FILE", "reason": reason, "fix": fix}; !maps.Equal(rec.attrs[0], want) {
+	if want := map[string]string{"key": "ENVX_PF", "file_key": "ENVX_PF_FILE", "reason": reason, "detail": fix}; !maps.Equal(rec.attrs[0], want) {
 		t.Errorf("attrs = %v, want %v", rec.attrs[0], want)
 	}
 }
