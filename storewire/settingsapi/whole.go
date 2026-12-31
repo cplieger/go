@@ -29,13 +29,14 @@ type Sections struct {
 	// again while something of it is not valid or a secret has to be typed again. It names
 	// sections that the caller may not read, too.
 	Missing [][]string `json:"missing"`
-	// Confirmed is false while the app has data that is older than its settings and nobody
-	// has said that these are right. Waits are the effects it leaves alone until then. The set
-	// of the sign-in leaves both out.
+	// Confirmed is false until somebody has said that the settings are right: the app has data
+	// from before them, or a restore, a file or a new version has changed what it goes by.
+	// Waits are the effects it leaves alone until then. The set of the sign-in leaves both out.
 	Confirmed *bool    `json:"confirmed,omitempty"`
 	Waits     []Effect `json:"waits,omitzero"`
 	// Tag is what a yes is about: all values that an effect rests on. Send it with
-	// settings.confirm. It is left out where the caller may not read each section.
+	// settings.confirm, and read the values after this list. It is left out where the caller
+	// may not read each section.
 	Tag string `json:"tag,omitempty"`
 }
 
@@ -172,7 +173,7 @@ func (s *Set) whole() part {
 		out.endpoints = append(out.endpoints, httpwire.Endpoint{
 			Name: row + "confirm", Method: http.MethodPost, Path: path + "confirm", Access: access, Adapter: adapterName, Owners: fromApp, IfMatch: true,
 			Summary:     "Say that the settings are right",
-			Description: "The app may go by its settings from now on. After a restore, and where its data is older than its settings, it deletes, trusts and shares nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. If-Match has the tag of the list of the sections that they have looked at, so nobody says yes to a value they have not seen. Once more changes nothing.",
+			Description: "The app may go by its settings from now on. Where its data is older than its settings, and after a restore, a file or a new version has changed what it goes by, it deletes, trusts, shares and starts nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. If-Match has the tag of the list of the sections. Read that list first and the values after it, and show them, also after stale_version: then nobody says yes to a value they have not seen. Once more changes nothing.",
 			Codes:       both(s.Codes, []errcode.Code{CodeRightMissing}), PersonActions: actions, Reasons: rightReasons,
 		})
 		out.bindings = append(out.bindings, httpwire.Bind(row+"confirm", s.confirm))
@@ -196,7 +197,7 @@ func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (
 	}
 	now, err := s.bases(ctx, q)
 	if err == nil {
-		out.Tag, err = tagOf(now)
+		out.Tag, err = s.tag(ctx, q, now)
 	}
 	return err
 }

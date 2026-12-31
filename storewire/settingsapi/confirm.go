@@ -1,6 +1,7 @@
 package settingsapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -233,7 +234,7 @@ func placeOf(names ...string) string {
 // holds says that a yes to b, of the time seen, is one to now as well: no field is new, and
 // each value is the same or somebody has saved it since. The version of the app that ran at
 // seen had all fields, and a save has each of them, so none of them is a start value then. A
-// file of settings can lack one: see fromFile.
+// file of settings can lack one, and the store fills it in: see changedBy.
 func (b *basis) holds(seen int64, now *basis) bool {
 	for _, f := range now.Fields {
 		if !slices.Contains(b.Fields, f) {
@@ -349,11 +350,16 @@ func (s *Set) changedBy(ctx context.Context, tx *sqlitestore.Tx, was map[Effect]
 	return err
 }
 
-// tagOf is another one for each other basis.
-func tagOf(all map[Effect]*basis) (string, error) {
-	b, err := json.Marshal(all)
+// tag is what a yes is about: all values that an effect rests on, and since when each effect
+// waits. So one from before a restore is no yes after it, also where the values are the same.
+func (s *Set) tag(ctx context.Context, q sqlitestore.Queryer, now map[Effect]*basis) (string, error) {
+	waits, err := sqlitestore.All(ctx, q, func(r *sql.Rows) (w string, err error) {
+		err = r.Scan(&w)
+		return w, err
+	}, "select effect || ' ' || since from settingsapi_waits order by effect")
+	b, e := json.Marshal([]any{now, waits})
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:16]), err
+	return hex.EncodeToString(sum[:16]), errors.Join(err, e)
 }
 
 // wait takes the yes to an effect back. One that waits already waits since then.
@@ -363,8 +369,9 @@ func wait(ctx context.Context, tx *sqlitestore.Tx, effect Effect) error {
 	return errors.Join(e1, e2)
 }
 
-// AskAgain takes each yes back, for an app whose data is in another file than its settings:
-// when a restore has brought that one back alone, call it before [Set.Begin].
+// AskAgain takes each yes back, for an app that has other data under its settings than somebody
+// has said yes to: a restore has brought back a file with data alone, or its WentBack carries
+// the data of today into the state of before. Call it before [Set.Begin].
 func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
 	_, err := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
 	return err
@@ -400,7 +407,7 @@ const CondUnconfirmed = "settings_unconfirmed"
 func ConditionCodes() health.Codes {
 	return health.Codes{{
 		Name: CondUnconfirmed, Level: health.LevelWarning, Urgent: true,
-		Meaning: "Nobody has confirmed the settings yet, and the app has data that is older. Until then it leaves alone what it would do by them that nobody can take back.",
+		Meaning: "Somebody has to say that the settings are right: the app has data from before them, or a restore, a file or a new version has changed what it goes by. Until then it leaves alone what it would do by them that nobody can take back.",
 		Facts:   []health.FactSpec{{Name: "effects", Kind: health.FactText, Meaning: "What waits, of deletes, trusts, shares and starts, with a comma and a blank between two."}},
 	}}
 }
@@ -484,24 +491,30 @@ func (s *Set) confirm(ctx context.Context, c httpwire.NoParts) (none httpwire.No
 			return none, err
 		}
 	}
-	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		now, err := s.bases(ctx, tx)
-		if err != nil {
-			return err
-		}
-		tag, err := tagOf(now)
-		if err == nil && tag != c.IfMatch {
-			err = settings.ErrStale // they have seen something else
-		}
-		for effect, b := range now {
-			if err == nil {
-				err = confirm(ctx, tx, effect, s.Who(ctx), b, "nothing")
-			}
-		}
-		return err
-	})
+	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return s.yes(ctx, tx, c.IfMatch) })
 	if err == nil {
 		err = s.land(ctx)
 	}
 	return none, err
+}
+
+// yes confirms all that waits, for somebody who has seen what tag is of.
+func (s *Set) yes(ctx context.Context, tx *sqlitestore.Tx, tag string) error {
+	open, err := waiting(ctx, tx)
+	if err != nil || len(open) == 0 { // it is sent again, or somebody else was faster
+		return err
+	}
+	now, err := s.bases(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if today, err := s.tag(ctx, tx, now); err != nil || today != tag {
+		return cmp.Or(err, settings.ErrStale)
+	}
+	for _, effect := range open {
+		if err := confirm(ctx, tx, effect, s.Who(ctx), now[effect], "nothing"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

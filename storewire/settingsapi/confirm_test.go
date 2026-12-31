@@ -345,8 +345,20 @@ func TestAYesIsToWhatSomebodyHasSeen(t *testing.T) {
 	if got := c.call(t, http.MethodPost, "confirm", "", ""); got.status < 400 || c.confirmed(t) {
 		t.Errorf("a yes to nothing: %d %s", got.status, got.body)
 	}
-	c.confirm(t)
+	seen = c.tag(t)
+	for range 2 { // the answer to the first one was lost
+		if got := c.call(t, http.MethodPost, "confirm", seen, ""); got.status != http.StatusNoContent {
+			t.Fatalf("%d %s", got.status, got.body)
+		}
+	}
 	c.next(t, "a yes to the hours of now", true)
+
+	time.Sleep(2 * time.Millisecond)
+	c.inSave(t, settingsapi.AskAgain) // as after a restore, with the same hours
+	c.next(t, "other data under the same hours", true, settingsapi.Deletes)
+	if got := c.call(t, http.MethodPost, "confirm", seen, ""); got.code != httpwire.CodeStaleVersion {
+		t.Errorf("a yes from before the restore: %d %s", got.status, got.body)
+	}
 
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
