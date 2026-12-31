@@ -49,6 +49,28 @@ func last(p lifecycle.Part) lifecycle.Part { p.Last = true; return p }
 
 func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
+func TestBegin(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		def := capture.Default(t)
+		logger, rec := capture.New()
+		if !own {
+			logger, rec = nil, def
+		}
+		lifecycle.Begin(logger, "myapp", "v1.2.3")
+		lifecycle.Begin(logger, "myapp", "")
+		var got []string
+		for _, r := range rec.Records() {
+			line := r.Level.String() + " " + r.Message
+			r.Attrs(func(a slog.Attr) bool { line += " " + a.String(); return true })
+			got = append(got, line)
+		}
+		want := []string{"INFO lifecycle.app.started app=myapp version=v1.2.3", "INFO lifecycle.app.started app=myapp version=unknown"}
+		if !slices.Equal(got, want) {
+			t.Errorf("own logger %v: %q, want %q", own, got, want)
+		}
+	}
+}
+
 func TestRun_theOrderOfAStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var d diary
