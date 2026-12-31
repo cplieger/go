@@ -2,6 +2,10 @@
 
 This page lists, newest first, the steps each change to httpwire asks of you. To see the steps between two pins, run `git diff httpwire/v1.0.0-dev.<old>..httpwire/v1.0.0-dev.<new> -- httpwire/docs/migrating.md`.
 
+## A value of your own names an entry of a map by its key
+
+You have to do nothing. `FieldsRefused` names an entry of a map by its key now, as in `[nas].hours`, and finds a wrong value in a section of settings that is a map. A pointer that is nil counts as left out. If you put these fields into an `Error` yourself, look at `errcode.Field.Valid` first: a key can hold what no answer can carry.
+
 ## The status of an app has one form
 
 A row named `status.get` is `GET /status`, and its answer embeds `httpwire.Conditions` ([What is wrong with the app now](binder.md#what-is-wrong-with-the-app-now)). `Derive` refuses any other form. On the wire only the document changes: `code` lists its values under `x-extensible-enum`, since a page has to show a new one too.

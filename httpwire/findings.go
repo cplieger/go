@@ -452,17 +452,27 @@ func (f *Findings) mapEntry(steps []step, first int) bool {
 	}
 }
 
-// FieldsRefused is the fields of v for which a request with v as its body would
-// be refused by v's types, nil for none: for a value that came to the app by
-// another way, such as a file.
+// FieldsRefused is the fields of v that v's types refuse, nil for none: for a value that
+// came to the app by another way than a request, such as a file or its own store. An entry of
+// a map has the name of its key, as in "[nas].hours", which an answer cannot always carry
+// ([errcode.Field.Valid]). A pointer that is nil counts as left out. The error says that no
+// request could have v at all.
 func FieldsRefused(v any) (errcode.FieldErrors, error) {
 	b, err := jsonv2.Marshal(v, comparedAs)
 	if err != nil {
 		return nil, err
 	}
-	_, refused := decodeAs(reflect.TypeOf(v), b, jsonshape.SideRead)
-	return writable(refused), nil
+	w := &boundWalk{side: jsonshape.SideRead, apps: true}
+	if _, err = walkWith(w, reflect.TypeOf(v), b); len(w.out) == 0 {
+		return nil, err
+	}
+	if slices.ContainsFunc(w.out, func(f errcode.Field) bool { return f.Path == "" }) {
+		return nil, cmp.Or(err, errNoField)
+	}
+	return w.out, nil
 }
+
+var errNoField = errors.New("httpwire: the value as a whole is not what its type takes")
 
 var errRule = errors.New("httpwire: a rule of the app made a mistake, as logged before this")
 
