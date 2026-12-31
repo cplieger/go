@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -27,7 +28,7 @@ func TestASaveOfTheAppsOwnSparesToo(t *testing.T) {
 	}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{row}
@@ -35,7 +36,7 @@ func TestASaveOfTheAppsOwnSparesToo(t *testing.T) {
 	for _, hours := range []port{30, 3} {
 		var at time.Time
 		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
-			was, err := section.Get(ctx, tx)
+			was, err := section.Stored(ctx, tx)
 			if err != nil {
 				return err
 			}

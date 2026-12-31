@@ -47,7 +47,11 @@ func (c *Calls) parts(ctx context.Context) (all []*part, sameDisk bool, err erro
 
 // compare says what sets p apart from the app's own files.
 func (c *Calls) compare(p *part, ours map[string]string) {
-	if slices.ContainsFunc(p.all, func(b backup.Backup) bool { return b.File != "" && b.Store != ours[b.File] }) {
+	// A file that is not open, such as a damaged one, says nothing about its backups. Where
+	// that holds for all of them nobody can tell.
+	known := func(b backup.Backup) bool { return ours[b.File] != "" }
+	other := func(b backup.Backup) bool { return known(b) && b.Store != ours[b.File] }
+	if slices.ContainsFunc(p.all, other) || !slices.ContainsFunc(p.all, known) && slices.ContainsFunc(p.all, named) {
 		p.Asks = append(p.Asks, otherStore)
 	}
 	for _, f := range c.c.Store.Files {
@@ -56,6 +60,8 @@ func (c *Calls) compare(p *part, ours map[string]string) {
 		}
 	}
 }
+
+func named(b backup.Backup) bool { return b.File != "" }
 
 // identities are the names of the files that are open now, by which their backups
 // are told from those of another store.

@@ -3,7 +3,6 @@ package settingsapi
 import (
 	"context"
 	"reflect"
-	"slices"
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
@@ -79,7 +78,7 @@ func ViewOf[T any](st settings.Stored[T]) View[T] { //nolint:gocritic // the sto
 	for name, state := range st.Secrets {
 		v.Secrets[name] = SecretState(state)
 	}
-	for _, f := range invalid(st.Value, st.Invalid) {
+	for _, f := range st.Invalid {
 		f.Path = inValue(isForm(reflect.TypeFor[T]()), f.Path)
 		v.Invalid = append(v.Invalid, faultOf(f))
 	}
@@ -92,19 +91,6 @@ func faultOf(f errcode.Field) Fault {
 		x.Range = &httpwire.EnvelopeRange{Min: f.Range.Min, Max: f.Range.Max, Of: f.Range.Of}
 	}
 	return x
-}
-
-// invalid is found, what the store holds against v, and what v's types do, which
-// the store does not ask.
-func invalid[T any](v T, found errcode.FieldErrors) errcode.FieldErrors {
-	all := slices.Clone(found)
-	refused, _ := httpwire.FieldsRefused(v) // it is written as JSON in the answer too, which says what is wrong
-	for _, f := range refused {
-		if !slices.ContainsFunc(all, func(o errcode.Field) bool { return o.Path == f.Path }) {
-			all = append(all, f)
-		}
-	}
-	return all
 }
 
 func savedOf(at time.Time, by string) *Saved {

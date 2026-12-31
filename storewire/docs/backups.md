@@ -12,7 +12,7 @@ No call hands out a file. A backup leaves the server only through the folder it 
 
 ```go
 section := backupapi.Section()                        // the hour, and how many stay
-sections, err := settings.New("notes", sealer, section, mail)
+sections, err := settings.New("notes", sealer, httpwire.FieldsRefused, section, mail)
 
 var calls *backupapi.Calls
 backups, err := backup.New(backup.Config{

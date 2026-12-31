@@ -172,7 +172,7 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	if len(s.Effects) == 0 {
 		return nil
 	}
-	st, err := s.Section.Get(ctx, q)
+	st, err := s.Section.Stored(ctx, q)
 	if err != nil {
 		return err
 	}

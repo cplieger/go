@@ -128,7 +128,7 @@ func TestWhatRemovesAsksFor(t *testing.T) {
 
 	// Without May nobody can say who has another right than the one of the set.
 	one := settings.Section[site]{Name: "site", Local: true}
-	sections, err := settings.New("test", sealed.New([32]byte{1}), &one)
+	sections, err := settings.New("test", sealed.New([32]byte{1}), httpwire.FieldsRefused, &one)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func TestACheckOfAMapSaysOnlyANumberThatHolds(t *testing.T) {
 	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
@@ -456,7 +456,7 @@ func TestADeletionInAMapIsToldAtItsEntry(t *testing.T) {
 	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
@@ -563,7 +563,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	}
 	siteSection := &settings.Section[site]{Name: "site", Local: true}
 	scanSection := &settings.Section[scan]{Name: "scan", Default: func() scan { return scan{Hours: 24} }}
-	sections, err := settings.New("test", seal, a.mail, siteSection, scanSection)
+	sections, err := settings.New("test", seal, httpwire.FieldsRefused, a.mail, siteSection, scanSection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +609,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 				Section: scanSection, Codes: []errcode.Code{"scan_no_mail"},
 				Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, _ *scan, s scan) error {
 					m, err := a.mail.Get(ctx, q)
-					if s.Report && (m.Value.Host == "" || m.Value.Port == 25) {
+					if s.Report && (m.Host == "" || m.Port == 25) {
 						f.Refuse("report", "scan_no_mail", "report")
 					}
 					return err
@@ -1315,7 +1315,9 @@ func TestAStricterVersionLetsTheRestBeSaved(t *testing.T) {
 }
 
 func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
-	section := func(name string) *settings.Section[scan] { return &settings.Section[scan]{Name: name} }
+	section := func(name string) *settings.Section[scan] {
+		return &settings.Section[scan]{Name: name, Default: func() scan { return scan{Hours: 24} }}
+	}
 	type wrong struct {
 		Token httpwire.Secret `json:"token,omitzero"`
 	}
@@ -1323,9 +1325,16 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 		Token string `json:"token"`
 	}
 	for want, edit := range map[string]func(*settingsapi.Set){
-		"it needs Settings, File and Who":  func(s *settingsapi.Set) { s.Who = nil },
-		"the section \"extra\" has no row": func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
-		"the row \"mail\" has no section":  func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
+		"it needs Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
+		"do not know what the types say": func(s *settingsapi.Set) {
+			s.Settings, _ = settings.New("test", nil, nil, section("scan"))
+		},
+		"the section \"extra\" has no row": func(s *settingsapi.Set) {
+			s.Settings, _ = settings.New("test", nil, httpwire.FieldsRefused, section("scan"), section("extra"))
+		},
+		"the row \"mail\" has no section": func(s *settingsapi.Set) {
+			s.Settings, _ = settings.New("test", nil, httpwire.FieldsRefused, section("scan"))
+		},
 		"cannot be named \"import\"": func(s *settingsapi.Set) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("import")})
 		},
@@ -1465,7 +1474,7 @@ func TestASectionThatIsAMap(t *testing.T) {
 			on := false
 			a := newApp(t, func(s *settingsapi.Set) {
 				var err error
-				if s.Settings, err = settings.New("test", nil, kinds); err != nil {
+				if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, kinds); err != nil {
 					t.Fatal(err)
 				}
 				s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[text]scan, settingsapi.NoSecrets]{
@@ -1504,7 +1513,7 @@ func TestASectionThatIsAFormOfTheApp(t *testing.T) {
 	}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, form); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, form); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]any, settingsapi.NoSecrets]{Section: form, Codes: []errcode.Code{"scan_no_mail"}}}
@@ -1576,8 +1585,8 @@ func TestSavingIsAskedInEveryWrite(t *testing.T) {
 	a = newApp(t, func(s *settingsapi.Set) {
 		s.Codes = []errcode.Code{"scan_no_mail"}
 		s.Saving = func(ctx context.Context, tx *sqlitestore.Tx) error {
-			st, err := a.mail.Get(ctx, tx) // it reads the file as it was
-			heard = append(heard, "saving over "+string(st.Value.Host))
+			m, err := a.mail.Get(ctx, tx) // it reads the file as it was
+			heard = append(heard, "saving over "+string(m.Host))
 			if refuses {
 				return &httpwire.Error{Code: "scan_no_mail", Message: "no longer an owner"}
 			}
@@ -1643,11 +1652,11 @@ func TestLandedRunsBeforeTheAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			leave() // the page is gone, and what follows from the save goes on
-			var st settings.Stored[mail]
-			if err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) { st, err = a.mail.Get(ctx, tx); return err }); err != nil {
+			var m mail
+			if err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) { m, err = a.mail.Get(ctx, tx); return err }); err != nil {
 				t.Errorf("what has landed cannot be read: %v", err)
 			}
-			heard = append(heard, string(st.Value.Host))
+			heard = append(heard, string(m.Host))
 			return nil
 		}
 	})

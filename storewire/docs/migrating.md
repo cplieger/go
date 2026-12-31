@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A stored setting that is not valid gives no value
+
+This release goes with `sqlitestore` v1.0.0-dev.40. Do [its steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md) in the same change: `Section.Get` answers the value or `settings.ErrInvalid`, and `Section.Stored` what `Get` answered before.
+
+1. Give `httpwire.FieldsRefused` to each `settings.New`, as its third argument. `settingsapi.Adapter` refuses a set without it at the start of your app.
+2. Where a job acts by a setting, call `Get` with the fields it rests on, as the example in [Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at) does.
+3. Hand `Shorter` of a section with `OwnCalls` what `Stored` has given you.
+
 ## A lost store is told by the store itself
 
 `sqlitestore.Create` answers `ErrLost` when there is no store and the key of your app, or a backup beside the live folder, says that there was one. Keep the question for `calls.Found` before it, which also finds the backups on a mounted share ([Backups over the API](backups.md)).

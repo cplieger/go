@@ -26,7 +26,7 @@ mail := &settings.Section[Mail]{
 	Default: func() Mail { return Mail{Port: 25} },
 	Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port", "user"}}},
 }
-set, err := settings.New("notes", sealer, mail, scan)
+set, err := settings.New("notes", sealer, httpwire.FieldsRefused, mail, scan)
 
 adapter, err := settingsapi.Adapter(settingsapi.Set{
 	Name: "settings", Settings: set,
@@ -195,23 +195,23 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 	if ok, err := settingsapi.Confirmed(ctx, tx, settingsapi.Deletes); !ok {
 		return err // nothing is deleted yet
 	}
-	st, err := history.Get(ctx, tx)
-	if err != nil || len(st.Invalid) > 0 {
-		return err // nobody knows what somebody had chosen
+	h, err := history.Get(ctx, tx, "days")
+	if err != nil {
+		return err // settings.ErrInvalid among them: nobody knows what somebody had chosen
 	}
 	spared, err := settingsapi.SparedBefore(ctx, tx, "history") // see above
 	if err != nil {
 		return err
 	}
-	return deleteOlder(ctx, tx, st.Value.Days, spared)
+	return deleteOlder(ctx, tx, h.Days, spared)
 })
 ```
 
-Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. A stored value that this version cannot read is replaced by the start value. So look at `Invalid` before each of the four things. Such a value waits until somebody has saved another one, also after a yes.
+Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. For a stored value that this version cannot read, or does not take any more, `Get` answers `settings.ErrInvalid` and no value. Name the fields that this place rests on, so that a wrong one elsewhere in the section stops nothing here. Such a value waits until somebody has saved another one, also after a yes.
 
 An app that waits says so, and goes on with the rest. One that runs jobs elsewhere gives them no key before the yes, lets the running ones end and starts none. The package `backupapi` asks by itself and removes no old backup before.
 
-**The status of your app says it too.** `settingsapi.Conditions` answers the condition `settings_unconfirmed` for your [`status.get`](../../httpwire/docs/binder.md), with what waits in its fact `effects` and since when. Add `settingsapi.ConditionCodes()` to your list of codes. So an agent that asks what is wrong meets it, and so does the page "What waits for you".
+**The status of your app says it too.** `settingsapi.Conditions` answers the condition `settings_unconfirmed` for your [`status.get`](../../httpwire/docs/binder.md), with what waits in its fact `effects` and since when. Add `settingsapi.ConditionCodes()` to your list of codes. The store has `settings_invalid` beside it, for a section with a value that is not valid any more: take `settings.ConditionCodes()` and `Settings.Conditions` in too. So an agent that asks what is wrong meets it, and so does the page "What waits for you".
 
 **A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm` with the `tag` of that list in `If-Match`. **Read the list first and the values after it.** Whenever you read the list again, read the values again too and show them. When one of them has changed since, or a restore has come between, the call answers `stale_version` and confirms nothing. So nobody says yes to what they have not seen. Whoever may not read every section gets no `tag`: show them "Ask its owner". Each section says in `effects` what the app does by it, and by which fields:
 

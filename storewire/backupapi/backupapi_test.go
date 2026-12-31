@@ -138,7 +138,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	a.began = true
 	seal := sealed.New([32]byte{1})
 	post := &settings.Section[mail]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
-	sections, err := settings.New("test", seal, section, post)
+	sections, err := settings.New("test", seal, httpwire.FieldsRefused, section, post)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1143,6 +1143,33 @@ func TestAStoreIsLost(t *testing.T) {
 	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", body+`,"agreed":["other_store","today_unreadable:app","today_unreadable:people"]}`))
 	a.again(t)
 	if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["notes"] != 1 {
+		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
+// One file is damaged. Its backups are of this server all the same, and nobody is told that
+// they belong to another.
+func TestADamagedFileKeepsItsBackups(t *testing.T) {
+	a := newApp(t)
+	a.note1(t, "people", "people", "ada")
+	run := a.made(t).Run
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a.root, "live", "people.db"), bytes.Repeat([]byte("no file "), 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	a.start(t, sqlitestore.Open)
+	if _, err := a.set.DB("people"); !errors.Is(err, sqlitestore.ErrDamaged) {
+		t.Fatalf("the file is %v, want it damaged", err)
+	}
+	if r := a.runs(t); len(r) != 1 || len(r[0].Asks) != 0 {
+		t.Fatalf("the backups are %+v, want one that asks nothing", r)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","agreed":["today_unreadable:people"]}`))
+	a.again(t)
+	if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
 		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
 	}
 }

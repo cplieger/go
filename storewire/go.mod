@@ -6,11 +6,12 @@ require (
 	github.com/cplieger/go/core v1.0.0-dev.12
 	github.com/cplieger/go/health/v2 v2.1.0-dev.21
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
-	github.com/cplieger/go/httpwire v1.0.0-dev.136
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.38
+	github.com/cplieger/go/httpwire v1.0.0-dev.137
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.40
 )
 
 require (
+	github.com/cplieger/go/measure/v3 v3.0.0-dev.8 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.4 // indirect
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.52 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 // indirect
