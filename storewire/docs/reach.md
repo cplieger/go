@@ -66,7 +66,7 @@ Call `reach.Apply` after every save of the app's names as well, before the answe
 | --- | --- | --- |
 | `pattern` | an entry of `trusted_proxies` or `monitoring_names` | It is no address or network, it names everybody, or it is no name of a host |
 | `duplicate` | such an entry | It is there twice |
-| `reach_shuts_this_page` | `trusted_proxies` | The page came through a proxy that would no longer be trusted |
+| `reach_shuts_this_page` | `trusted_proxies` | The page came through a proxy that would no longer be trusted, or from an address that would count as a proxy |
 | `reach_addresses_unread` | `trusted_proxies` | The app cannot read its machine's own addresses now, so it cannot judge a proxy |
 | `reach_certificate_needs_number` | `certificate_path` | The page was opened by a name of the certificate that would go. A browser that knows the name does not accept your app's own |
 | `certificate_<reason>` | `certificate_path` or `key_path` | The files cannot be used. The reasons are those of [`CertFilesError`](../../httpserver/docs/listener.md#a-certificate-from-outside) |

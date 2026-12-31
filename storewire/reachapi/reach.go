@@ -137,7 +137,7 @@ func (s *Section) OpenPorts(ctx context.Context, c *httpserver.PortsConfig) (*ht
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		s.log().Error("reach.settings.unreadable", "detail", "The app opens by its IP address alone and trusts no proxy, until it can read its settings.", "error", err)
+		s.log().Error("reach.settings.unreadable", "detail", "The app opens without the names or the trusted proxies that it cannot read. It can be opened by its IP address.", "error", err)
 	}
 	with := *c
 	with.Settings = *now

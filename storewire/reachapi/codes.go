@@ -13,7 +13,8 @@ import (
 // What a save answers at a field, and what it warns of. Beside these, each reason of
 // [httpserver.CertFilesError] is a code of its own, which [CertificateCode] names.
 const (
-	// CodeShutsPage: the page came through a proxy that would no longer be trusted.
+	// CodeShutsPage: the page came through a proxy that would no longer be trusted, or from
+	// an address that would be one.
 	CodeShutsPage errcode.Code = "reach_shuts_this_page"
 	// CodeCertificateByName: the page was opened by a name of the certificate, which would
 	// be gone.
@@ -67,7 +68,7 @@ func certificateCodes() map[errcode.Code]string {
 // Specs are the codes of the section for the catalog of the app's table.
 func Specs() map[errcode.Code]httpwire.Spec {
 	says := map[errcode.Code]string{
-		CodeShutsPage:         "With these proxies your app would no longer take this page from the proxy it came through. Keep that proxy in the list and let it send X-Forwarded-Proto, or open the app by its IP address and change it there.",
+		CodeShutsPage:         "With this list your app would refuse the page you are on now. Keep the proxy that you came through in the list and let it send X-Forwarded-Proto, or open the app by its IP address, from a device that is no proxy, and change it there.",
 		CodeCertificateByName: "Open the app by its IP address, and change the certificate there. A browser that knows this name does not accept the app's own.",
 		CodeAddressesUnread:   "The app cannot read the addresses of its machine at the moment. Try again.",
 		CodeGateway:           "This is an address of the machine itself or of its gateway. Trust it only when the proxy runs on the machine and not in a container: whoever reaches the app through it can claim any address.",
