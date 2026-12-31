@@ -1,6 +1,6 @@
 # Conditions
 
-This page is for a Go developer whose app serves conditions. Conditions are the problems and warnings its API returns and its UI shows in the header status. The page covers the wire shape, the code list and the tests that hold derived conditions to it. It also covers the `<prefix>_condition{code, id}` metric family and the API row that publishes the list.
+This page is for a Go developer whose app serves conditions. Conditions are the problems and warnings its API returns and its UI shows in the header status. The page covers the wire shape, the code list and the tests that hold derived conditions to it. It also covers the `<prefix>_condition{code, id}` metric family, the lines in the log and the API row that publishes the list.
 
 health gives the shared part only. Your app writes the one function that derives its conditions at read time from its own state, and stores none. `/healthz` stays independent of conditions: it must answer while a store will not open, so `CheckHandler` never reads them.
 
@@ -220,6 +220,76 @@ func ConditionCollector(codes health.Codes, read func(context.Context) ([]health
 ```
 
 A desc belongs to the one collector that adopts it, so call this once per registry you build. Read from the same derive function the status endpoint reads, so the header and the alert rules never disagree. A store that will not open is not a read failure. The derive function returns that store's own condition, so it reads 1 while the store recovers.
+
+## The log
+
+`health.NewConditionLog` writes your conditions into the app's log, so somebody who reads the log sees what is wrong, and an alert rule over it can fire. Make one at the start, and hand it everything that is wrong each time you derive your conditions:
+
+```go
+said, err := health.NewConditionLog(status.Codes, health.ConditionLogOptions{Logger: log, Detail: status.Detail})
+if err != nil {
+	return err
+}
+// in the loop that derives the conditions
+active, err := derive(ctx)
+if err != nil {
+	said.Record([]health.Condition{storeUnreadable}, status.Codes.Names()...)
+	return err
+}
+said.Record(active)
+```
+
+Call `Record` from the one loop that derives your conditions, since two calls at once could write an end before its begin. It writes a line only for what is new since the call before:
+
+| Line | Level | When |
+| --- | --- | --- |
+| `condition.state.began` | ERROR for a problem, WARN for a warning | The condition is there for the first time. After a restart each one that stands begins once more. |
+| `condition.state.changed` | the same | One of its facts changed. A fact with `Reading: true` moves by itself, so it never counts. |
+| `condition.state.ended` | INFO | The condition is gone. |
+| `condition.state.stands` | INFO | The condition still stands, every `Repeat`. Without a `Repeat` there is no such line. |
+
+Each line has the same fields:
+
+- `code` and `id`, the same two as the labels of the metric family, so an alert reads alike over both. A code with no subject has an empty `id`, and an id that is not a `ValidID` is written as `INVALID`.
+- `condition_level`, which is `problem` or `warning`. The line's own level says it only for a begin and a change.
+- `standing`, which is 1, and 0 in the line of an end.
+- `stood_seconds`, counted from the condition's `since`. A condition with a zero `since` counts from the first call that had it, so after a restart from there.
+- `detail`, the sentence your `Detail` answers for the code: what it means for a person, or what helps.
+- `facts`, a group with each fact by its name. The text handler writes them as `facts.max_bytes=1073741824`.
+
+### What could not be asked
+
+A code that nobody could ask this time is not over. When a store cannot be read, its own conditions are missing from your list, and without a word the log would say that all is well in the worst moment. Name such codes after the list. A condition of theirs that is not in the list then stays as it was. With a `Repeat` it is still repeated, or an alert over the log would end while nobody can ask. One that is in the list counts as usual.
+
+### A sentence for each code
+
+Hold `Detail` to your list in a test, so that a code a library adds with an update does not reach the log without a sentence:
+
+```go
+func TestEachConditionHasASentence(t *testing.T) {
+	healthtest.CheckDetail(t, status.Codes, status.Detail)
+}
+```
+
+### Alert rules over the log
+
+An app that also ships rules for people who collect logs alone sets `Repeat`. A rule reads the newest `standing` of each condition in its range:
+
+```logql
+last_over_time(
+  {service_name="my-app"} |= `msg=condition.state.`
+    | logfmt code, id, condition_level, standing
+    | condition_level="problem" | unwrap standing [15m]
+) by (code, id) > 0
+```
+
+`Repeat` and the range belong together. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
+
+The rule needs three things to be so:
+
+- The app logs at `info`. Above it the repeats and the ends are missing.
+- The lines are text. For JSON, the filter is `"msg":"condition.state.` and `json` takes the place of `logfmt`.
+- One copy of the app writes them. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
 
 ## Publishing the code list
 

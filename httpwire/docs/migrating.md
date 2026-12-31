@@ -92,6 +92,10 @@ Each message was a sentence that began with `httpwire:`. It is a name now, and w
 
 The `message` of a refusal changes a little too: an error of an owner stands there without the name of its package in front, "there is no such note" in place of "notes: there is no such note". A page goes by the code, so only a test that compares the text has to follow.
 
+## A value of your own names an entry of a map by its key
+
+You have to do nothing. `FieldsRefused` names an entry of a map by its key now, as in `[nas].hours`, and finds a wrong value in a section of settings that is a map. A pointer that is nil counts as left out. If you put these fields into an `Error` yourself, look at `errcode.Field.Valid` first: a key can hold what no answer can carry.
+
 ## The status of an app has one form
 
 A row named `status.get` is `GET /status`, and its answer embeds `httpwire.Conditions` ([What is wrong with the app now](binder.md#what-is-wrong-with-the-app-now)). `Derive` refuses any other form. On the wire only the document changes: `code` lists its values under `x-extensible-enum`, since a page has to show a new one too.
