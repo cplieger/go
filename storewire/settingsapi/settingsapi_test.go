@@ -1454,13 +1454,14 @@ func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
 	}
 }
 
-// A program reads the section, changes one field and sends it back.
+// A program reads the section, changes one field and sends it back. A null that somebody chose,
+// such as "for ever", stays one, also out of a file.
 func TestWhatASectionAnswersCanBeSentBack(t *testing.T) {
 	type agent struct {
 		Memory httpwire.Null[port] `json:"memory"` // null is "by itself"
-		Other  port                `json:"other"`
+		Days   httpwire.Null[port] `json:"days"`   // null is "for ever"
 	}
-	section := &settings.Section[agent]{Name: "agent", Default: func() agent { return agent{Other: 3} }}
+	section := &settings.Section[agent]{Name: "agent", Default: func() agent { return agent{Days: httpwire.Null[port]{V: 30, Valid: true}} }}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
 		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
@@ -1468,16 +1469,32 @@ func TestWhatASectionAnswersCanBeSentBack(t *testing.T) {
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[agent, settingsapi.NoSecrets]{Section: section}}
 	})
-	for _, want := range []string{`"value":{"memory":null,"other":3}`, `"value":{"memory":512,"other":3}`, `"value":{"memory":null,"other":3}`} {
+	holds := func(value string) (tag string) {
+		t.Helper()
 		got := a.call(t, http.MethodGet, "agent", "", "")
-		if tag := view[agent](t, got).Tag; !strings.Contains(got.body, want) || a.call(t, http.MethodPut, "agent", tag, "{"+want+"}").status != http.StatusOK {
-			t.Fatalf("the section answers %s, and %s cannot be sent back", got.body, want)
+		if !strings.Contains(got.body, `"value":`+value) {
+			t.Fatalf("the section answers %s, want %s", got.body, value)
 		}
-		other := strings.NewReplacer("null", "512", "512", "null").Replace(want)
-		if saved := a.call(t, http.MethodPut, "agent", view[agent](t, a.call(t, http.MethodGet, "agent", "", "")).Tag, "{"+other+"}"); saved.status != http.StatusOK {
-			t.Fatalf("%s is refused: %s", other, saved.body)
+		return view[agent](t, got).Tag
+	}
+	save := func(tag, value string) {
+		t.Helper()
+		if got := a.call(t, http.MethodPut, "agent", tag, `{"value":`+value+`}`); got.status != http.StatusOK {
+			t.Fatalf("%s is refused: %s", value, got.body)
 		}
 	}
+	first, forEver, week := `{"memory":null,"days":30}`, `{"memory":512,"days":null}`, `{"memory":null,"days":7}`
+	save(holds(first), first)
+	save(holds(first), forEver)
+	save(holds(forEver), forEver)
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	save(holds(forEver), week)
+	holds(week)
+	got := a.call(t, http.MethodPost, "import", "", file)
+	if want := `"changed":{"agent":["days","memory"]}`; got.status != http.StatusOK || !strings.Contains(got.body, want) {
+		t.Errorf("the file: %d %s, want %s", got.status, got.body, want)
+	}
+	holds(forEver)
 }
 
 func TestAdapterRefusesAPointerInASection(t *testing.T) {
@@ -1544,17 +1561,6 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 	}
 	for want, edit := range map[string]func(*settingsapi.Set){
 		"it needs Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
-		`the pointer "retry.times" is answered as null`: func(s *settingsapi.Set) {
-			type retry struct {
-				Times *port `json:"times"`
-			}
-			type job struct {
-				Retry []retry `json:"retry"`
-			}
-			jobs := &settings.Section[job]{Name: "jobs"}
-			s.Settings, _ = settings.New("test", nil, httpwire.FieldsRefused, jobs)
-			s.Rows = []settingsapi.Row{&settingsapi.Section[job, settingsapi.NoSecrets]{Section: jobs}}
-		},
 		"do not know what the types say": func(s *settingsapi.Set) {
 			s.Settings, _ = settings.New("test", nil, nil, section("scan"))
 		},

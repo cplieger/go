@@ -4,9 +4,11 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 ## A section is sent back as it is answered
 
+This release goes with `sqlitestore` v1.0.0-dev.43 and `httpwire` v1.0.0-dev.140. With an older one of either, a stored `null` in a `httpwire.Null` reads as your start value, so "for ever" becomes a number of days. Take all three in the same change.
+
 `settingsapi.Adapter` refuses a section with a pointer in it, at the start of your app. A pointer that is nil is answered as `null`, and a save that sends this `null` back was refused.
 
-1. Make each such field a `httpwire.Null`: `Limit httpwire.Null[Days]` in place of `Limit *Days`. In Go it has `Valid` and `V`. In a list or a map take the value itself.
+1. Make each such field a `httpwire.Null`: `Limit httpwire.Null[Days]` in place of `Limit *Days`. In Go it has `Valid` and `V`. In a list or a map take the value itself. What is stored stays as it is. Only where your start value is another one, a stored `null` was read as that value, and is `null` from now on.
 2. A save has to send the field now, as `null` where nobody has chosen. Until now it was left out. Generate your client again, and change the pages and scripts that leave it out. The answer keeps its type.
 
 ## A stored setting that is not valid gives no value
