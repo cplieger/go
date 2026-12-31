@@ -178,7 +178,8 @@ func (s *Section) Apply(ctx context.Context) error {
 // AddProxy trusts one more address or network, for a command on the server before anybody
 // can open the app through its proxy. It refuses what the page refuses, as an
 // errcode.FieldErrors, and answers what the page would warn of, [CodeGateway] or
-// [CodeNetwork], so that the command can say it. One that is there already changes nothing.
+// [CodeNetwork], so that the command can say it. One that is there already changes nothing. Where
+// nobody can read what is stored, it begins with an empty section: the new proxy is all it has.
 func (s *Section) AddProxy(ctx context.Context, proxy string) (warns []errcode.Code, err error) {
 	return s.change(ctx, func(v *Reach) {
 		if !slices.Contains(v.TrustedProxies, Proxy(proxy)) {
