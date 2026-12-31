@@ -93,13 +93,13 @@ func (g *Gate) save(ctx context.Context, s *disableSave) {
 		"detail", "it was refused "+strconv.Itoa(maxAuthFailures)+" times and is not sent any more, until it is tested or replaced")
 	old, err := g.store(ctx, s)
 	for _, r := range old.dropped {
-		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential may be sent again", "gate", g.name, "age", time.Since(r.At))
+		logger.WarnContext(ctx, "callgate.record.dropped", "detail", "over 64 refused credentials are on record: the oldest was dropped and may be sent again", "gate", g.name, "age", time.Since(r.At))
 	}
 	if old.err != nil {
-		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest could not be dropped; the next refusal drops it", "gate", g.name, "err_class", storeErrClass(old.err))
+		logger.WarnContext(ctx, "callgate.record.drop_failed", "detail", "over 64 refused credentials are on record, and the oldest could not be dropped; the next refusal tries it again", "gate", g.name, "err_class", storeErrClass(old.err))
 	}
 	if err != nil {
-		logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again", "gate", g.name, "err_class", storeErrClass(err))
+		logger.ErrorContext(ctx, "callgate.record.write_failed", "detail", "the credential stays refused until the app restarts, which sends it again", "gate", g.name, "err_class", storeErrClass(err))
 	}
 }
 
@@ -188,7 +188,7 @@ func (g *Gate) saved(s *disableSave, err error) error {
 
 // msgRecordsUnread is the log line of a record check that could not read
 // the store.
-const msgRecordsUnread = "callgate: the credential's disable records could not be read"
+const msgRecordsUnread = "callgate.record.read_failed"
 
 // errUnchecked is a record check that could not read or verify the store;
 // checkRecord has logged it.
@@ -210,18 +210,18 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	if done {
 		return nil
 	}
-	msg, err := b.readRecord(ctx)
-	if msg == "" {
+	step, err := b.readRecord(ctx)
+	if step == "" {
 		return err
 	}
-	g.logger().ErrorContext(ctx, msg, "gate", g.name, "err_class", storeErrClass(err))
+	g.logger().ErrorContext(ctx, msgRecordsUnread, "gate", g.name, "step", step, "err_class", storeErrClass(err))
 	return errUnchecked
 }
 
 // readRecord is checkRecord under the records lock. A store's failure under a live
-// ctx comes with msg, its log line, for checkRecord to write once the lock is given
+// ctx comes with the step that failed, for checkRecord to log once the lock is given
 // back.
-func (b *Binding) readRecord(ctx context.Context) (msg string, err error) {
+func (b *Binding) readRecord(ctx context.Context) (step string, err error) {
 	g := b.g
 	if ended := g.lockRecords(ctx); ended != nil {
 		return "", ended
@@ -235,11 +235,11 @@ func (b *Binding) readRecord(ctx context.Context) (msg string, err error) {
 	}
 	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
-		return unread(ctx, msgRecordsUnread, err)
+		return unread(ctx, "read", err)
 	}
 	found, err := naming(ctx, st, recs, b.credential)
 	if err != nil {
-		return unread(ctx, "callgate: the credential could not be checked against its disable records", err)
+		return unread(ctx, "compare", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -273,12 +273,12 @@ func (b *Binding) recall(ctx context.Context) bool {
 }
 
 // unread is a record check's store failure: ctx's error alone once ctx has ended,
-// which Bind logs, else msg with err.
-func unread(ctx context.Context, msg string, err error) (string, error) {
+// which Bind logs, else step with err.
+func unread(ctx context.Context, step string, err error) (string, error) {
 	if cerr := ctx.Err(); cerr != nil {
 		return "", cerr
 	}
-	return msg, err
+	return step, err
 }
 
 // naming returns the records of recs whose fingerprint is credential's.

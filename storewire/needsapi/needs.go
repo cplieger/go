@@ -239,6 +239,15 @@ func ForgetPersons(ctx context.Context, tx *sqlitestore.Tx, persons ...string) e
 	return nil
 }
 
+// Persons are all of whom something is kept that [ForgetPersons] deletes, for an app that
+// compares them with its accounts in another file.
+func Persons(ctx context.Context, tx *sqlitestore.Tx) ([]string, error) {
+	return sqlitestore.All(ctx, tx, func(r *sql.Rows) (p string, err error) {
+		err = r.Scan(&p)
+		return p, err
+	}, "select person from (select person from needs_seen union select person from needs_mutes) where person <> '' order by person")
+}
+
 func (n *Needs[C]) db() (*sqlitestore.DB, error) {
 	set := n.c.Open()
 	if set == nil {

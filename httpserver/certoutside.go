@@ -24,10 +24,10 @@ const (
 	// maxCertFile is far more than a chain of certificates takes.
 	maxCertFile = 1 << 20
 
-	msgFilesUsed      = "httpserver: a certificate from outside is in use"
-	msgFilesFailing   = "httpserver: the certificate from outside cannot be used"
-	msgFilesOK        = "httpserver: the certificate from outside can be used again"
-	msgFilesReachable = "httpserver: everybody on this machine can read the key of the certificate from outside"
+	msgFilesUsed      = "httpserver.outside_certificate.used"
+	msgFilesFailing   = "httpserver.outside_certificate.failed"
+	msgFilesOK        = "httpserver.outside_certificate.recovered"
+	msgFilesReachable = "httpserver.outside_certificate.reachable"
 )
 
 // CertFiles names a certificate and its key that another program renews, such as certbot's
@@ -395,7 +395,7 @@ func (c *Certs) useFiles(now time.Time, found foundFiles) {
 	}
 	open := found.reach.Anyone()
 	if open && !c.outside.open {
-		c.logger.Warn(msgFilesReachable, "reach", found.reach.String())
+		c.logger.Warn(msgFilesReachable, "detail", "everybody on this machine can read its key", "reach", found.reach.String())
 	}
 	c.outside.open = open
 }

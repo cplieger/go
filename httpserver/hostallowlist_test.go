@@ -561,8 +561,8 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 					t.Fatalf("got %d records, want 1", len(recs))
 				}
 				r := recs[0]
-				if r.Level != slog.LevelWarn || r.Message != "httpserver: host not allowed" {
-					t.Errorf("record = %v %q, want WARN %q", r.Level, r.Message, "httpserver: host not allowed")
+				if r.Level != slog.LevelWarn || r.Message != "httpserver.host.refused" {
+					t.Errorf("record = %v %q, want WARN %q", r.Level, r.Message, "httpserver.host.refused")
 				}
 				want := map[string]any{"remote": "203.0.113.9:5000"}
 				maps.Copy(want, tc.want)
@@ -605,8 +605,8 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 		if len(recs) != 1 {
 			t.Fatalf("got %d records on the later slog.Default, want 1", len(recs))
 		}
-		if recs[0].Level != slog.LevelWarn || recs[0].Message != "httpserver: host not allowed" {
-			t.Errorf("record = %v %q, want Warn %q", recs[0].Level, recs[0].Message, "httpserver: host not allowed")
+		if recs[0].Level != slog.LevelWarn || recs[0].Message != "httpserver.host.refused" {
+			t.Errorf("record = %v %q, want Warn %q", recs[0].Level, recs[0].Message, "httpserver.host.refused")
 		}
 		if got := attrsOf(recs[0])["reason"]; got != "host not in allowlist" {
 			t.Errorf("reason = %v, want %q", got, "host not in allowlist")
@@ -636,8 +636,8 @@ func TestHostPolicy_LogRefusal_isMiddlewaresLine(t *testing.T) {
 			if len(recs) != 1 {
 				t.Fatalf("LogRefusal wrote %d records, want 1", len(recs))
 			}
-			if recs[0].Level != slog.LevelWarn || recs[0].Message != "httpserver: host not allowed" {
-				t.Errorf("record = %v %q, want Warn %q", recs[0].Level, recs[0].Message, "httpserver: host not allowed")
+			if recs[0].Level != slog.LevelWarn || recs[0].Message != "httpserver.host.refused" {
+				t.Errorf("record = %v %q, want Warn %q", recs[0].Level, recs[0].Message, "httpserver.host.refused")
 			}
 			want := map[string]any{
 				"reason": tc.reason,
@@ -664,8 +664,8 @@ func TestHostPolicy_LogRefusal_noBuiltPolicyLogsThroughDefault(t *testing.T) {
 			r.Host = "evil.example"
 			policy.LogRefusal(r)
 			recs := logCap.snapshot()
-			if len(recs) != 1 || recs[0].Level != slog.LevelWarn || recs[0].Message != "httpserver: host not allowed" {
-				t.Fatalf("records = %+v, want one Warn %q", recs, "httpserver: host not allowed")
+			if len(recs) != 1 || recs[0].Level != slog.LevelWarn || recs[0].Message != "httpserver.host.refused" {
+				t.Fatalf("records = %+v, want one Warn %q", recs, "httpserver.host.refused")
 			}
 			if got := attrsOf(recs[0]); got["reason"] != "host not in allowlist" {
 				t.Errorf("attrs = %v, want reason host not in allowlist", got)

@@ -2,6 +2,16 @@
 
 This page lists, newest first, each change of ownersock that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff ownersock/<old tag>..ownersock/<new tag> -- ownersock/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `ownersock: others can reach the socket's directory` | `ownersock.folder.reachable` |
+| `ownersock: others can change the socket's directory, so they can take the socket away; no command goes to a server of theirs` | `ownersock.folder.writable` |
+| `ownersock: refused a connection from another user` | `ownersock.peer.refused` |
+
 ## Listen warns of a socket directory others can change
 
 `Listen` refused a socket directory that others can write, or that lies in a folder others can write, and a lock file that others can open. It serves there now and logs one warning, `ownersock: others can change the socket's directory`. Make this edit:

@@ -3,7 +3,7 @@ module github.com/cplieger/go/httpserver/v3
 go 1.27.5
 
 require (
-	github.com/cplieger/go/core v1.0.0-dev.12
+	github.com/cplieger/go/core v1.0.0-dev.19
 	github.com/cplieger/go/health/v2 v2.1.0-dev.21
 	github.com/cplieger/go/keyenc v1.4.0-dev.4
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29

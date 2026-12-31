@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	msgRootStaged    = "httpserver: TLS root staged"
-	msgRootActivated = "httpserver: TLS root activated"
+	msgRootStaged    = "httpserver.root.staged"
+	msgRootActivated = "httpserver.root.activated"
 )
 
 // stopAfterRootCommit makes ActivateRoot return right after it writes the

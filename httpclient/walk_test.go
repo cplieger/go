@@ -298,7 +298,7 @@ func TestAValuesOwnHintStandsOverItsAsAnswer(t *testing.T) {
 
 func retryLine(logs string) string {
 	for line := range strings.Lines(logs) {
-		if strings.Contains(line, `msg="httpclient: request failed, retrying"`) {
+		if strings.Contains(line, `msg=httpclient.request.retrying`) {
 			return line
 		}
 	}

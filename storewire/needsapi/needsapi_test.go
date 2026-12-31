@@ -743,9 +743,23 @@ func TestForgetPersons(t *testing.T) {
 	if n := a.mute(t, nil, needsapi.Marked{Code: "issue", ID: "1"}); len(n) != 0 {
 		t.Fatalf("%v refused", n)
 	}
+	a.person = "eve" // has only looked
+	a.call(t, http.StatusNoContent, http.MethodPost, "needs/seen", map[string]any{"at": time.Now()})
+	persons := func(want ...string) {
+		t.Helper()
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			got, err := needsapi.Persons(ctx, tx)
+			if !slices.Equal(got, want) {
+				t.Errorf("something is kept of %q, want %q", got, want)
+			}
+			return err
+		})
+	}
+	persons("ada", "bob", "eve")
 	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		return needsapi.ForgetPersons(ctx, tx, "nobody", "", "ada")
+		return needsapi.ForgetPersons(ctx, tx, "nobody", "", "ada", "eve")
 	})
+	persons("bob")
 	told, err := a.needs.Judge(t.Context(), "ada", []needsapi.Entry{adas, bobs, all})
 	if err != nil {
 		t.Fatal(err)

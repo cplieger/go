@@ -52,6 +52,19 @@ final, err := trigger.Submit(ctx, "/run/myapp/trigger.sock", payload{Repos: repo
 - The server never logs payload contents, because a forwarded environment can carry secrets. The `OnAccepted` and `OnRejected` hooks let your app log acceptance and rejection in its own words.
 - What a job does, how its result maps to health and the wording of lifecycle log lines stay in your app.
 
+## Log lines
+
+The lines go to `Server.Logger`, and the client's one line to `slog.Default()`.
+
+| Line | Level | When | Fields |
+| --- | --- | --- | --- |
+| `trigger.run.queued` | INFO | A request was accepted, and `OnAccepted` is not set | none |
+| `trigger.request.rejected` | WARN | A request could not be read, or was refused and `OnRejected` is not set | `reason` |
+| `trigger.socket.accept_failed` | WARN | The socket could not take a connection | `reason` |
+| `trigger.connection.unused` | DEBUG | A connection ended without a request, as a check for a running daemon does | none |
+| `trigger.event.write_failed` | DEBUG | An event could not be written to the client, most often because it had left | `event`, `reason` |
+| `trigger.event.unknown` | DEBUG | The client got an event it does not know, from a newer daemon | none |
+
 ## The socket
 
 Bind the socket with [ownersock](https://github.com/cplieger/go/tree/main/ownersock) and pass the listener to `Server.Serve`. `Serve` trusts every connection the listener accepts, so the listener decides who may trigger a run. `ownersock.Listen` checks each connection's peer credentials and closes one from any other user before reading it. It also refuses a second start beside a live daemon and replaces a socket a killed daemon left behind.

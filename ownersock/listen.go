@@ -111,10 +111,10 @@ func Listen(c Config) (net.Listener, error) {
 		return nil, newFileError("socket directory", err)
 	}
 	if cerr := (filesafe.Trust{}).CheckCustody(dir, true); cerr != nil {
-		logger.Warn("ownersock: others can change the socket's directory, so they can take the socket away; no command goes to a server of theirs",
-			"error", newFileError("socket directory", cerr))
+		logger.Warn("ownersock.folder.writable", "detail", "others can change the socket's folder, so they can take the socket away; no command goes to a server of theirs",
+			"path", path, "error", newFileError("socket directory", cerr))
 	} else if reach != nil {
-		logger.Warn("ownersock: others can reach the socket's directory", "reach", reach.String())
+		logger.Warn("ownersock.folder.reachable", "path", path, "reach", reach.String())
 	}
 	name := filepath.Base(path)
 	ul, own, err := bindOwn(root, path, name)
@@ -439,7 +439,7 @@ func (l *listener) warn(uid int, cause error) {
 		args = append(args, "reason", reason)
 	}
 	l.warns.Log(context.Background(), l.log, slog.LevelWarn, strconv.Itoa(uid),
-		"ownersock: refused a connection from another user", args...)
+		"ownersock.peer.refused", args...)
 }
 
 // unixConn is a *net.UnixConn as a net.Conn and the closeWriter net/http
