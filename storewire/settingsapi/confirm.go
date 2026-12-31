@@ -172,7 +172,7 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	if len(s.Effects) == 0 {
 		return nil
 	}
-	st, err := s.Section.Get(ctx, q)
+	st, err := s.Section.Stored(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -244,8 +244,8 @@ func placeOf(names ...string) string {
 
 // holds says that a yes to b, of the time seen, is one to now as well: no field is new, and
 // each value is the same or somebody has saved it since. The version of the app that ran at
-// seen had all fields, and a save has each of them, so none of them is a start value then. A
-// file of settings can lack one, and the store fills it in: see changedBy.
+// seen had all fields, and a save has each of them, so none of them is a start value then. What
+// a file of settings changes is no save of this kind: see changedBy.
 func (b *basis) holds(seen int64, now *basis) bool {
 	for _, f := range now.Fields {
 		if !slices.Contains(b.Fields, f) {

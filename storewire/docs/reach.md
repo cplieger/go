@@ -19,7 +19,7 @@ reach := reachapi.New(reachapi.Config{
 		return []string{string(at.Address)}, furtherNames(at), err
 	},
 })
-all, err := settings.New("notes", sealer, reach.Definition(), mail)
+all, err := settings.New("notes", sealer, httpwire.FieldsRefused, reach.Definition(), mail)
 ```
 
 Then the rows and the codes, beside those of your other sections:

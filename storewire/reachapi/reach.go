@@ -153,17 +153,18 @@ func (s *Section) AddProxy(ctx context.Context, proxy string) error {
 
 // Reset empties the section, for an app that nobody can open any more because of it.
 func (s *Section) Reset(ctx context.Context) error {
-	return s.change(ctx, func(v *Reach) { *v = nothing() })
+	return s.change(ctx, func(v *Reach) { *v = nothing() }, atProxies, atMonitoring, atCertificate, atKey)
 }
 
 // change saves what do makes of the section, for a command on the server.
-func (s *Section) change(ctx context.Context, do func(*Reach)) error {
+// seen are fields that do sets also where nobody can read what is stored.
+func (s *Section) change(ctx context.Context, do func(*Reach), seen ...string) error {
 	o := s.open.Load()
 	if o == nil {
 		return errNotOpen
 	}
 	err := o.db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		st, err := s.stored.Change(ctx, tx, "server", func(v *Reach) error { do(v); return nil })
+		st, err := s.stored.Change(ctx, tx, "server", func(v *Reach) error { do(v); return nil }, seen...)
 		if err != nil {
 			return err
 		}
@@ -190,7 +191,9 @@ func (s *Section) change(ctx context.Context, do func(*Reach)) error {
 
 func (s *Section) read(ctx context.Context, db *sqlitestore.DB) (all *httpserver.PortSettings, err error) {
 	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		st, bad := s.stored.Get(ctx, tx)
+		// All that is stored, also what a later version no longer takes: the app has to open,
+		// or nobody could set it right.
+		st, bad := s.stored.Stored(ctx, tx)
 		if bad == nil {
 			all, bad = s.with(ctx, tx, &st.Value)
 		}
@@ -244,9 +247,6 @@ func check(f settings.Findings, v Reach) {
 }
 
 func twice[S ~string](f settings.Findings, list string, all []S) {
-	if len(all) > maxEntries { // Count binds the calls alone, and the command on the server adds one too
-		f.RefuseRange(list, errcode.Range{Max: new(int64(maxEntries)), Of: errcode.RangeItems}, list)
-	}
 	for i, x := range all {
 		if slices.Contains(all[:i], x) {
 			f.Refuse(entry(list, i), errcode.FieldDuplicate, entry(list, i))

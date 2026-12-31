@@ -57,7 +57,7 @@ func newHome(t *testing.T) *home {
 		},
 	})
 	seal := sealed.New([32]byte{1})
-	all, err := settings.New("test", seal, h.section.Definition())
+	all, err := settings.New("test", seal, httpwire.FieldsRefused, h.section.Definition())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,5 +340,37 @@ func TestSection_beforeThePortsAreOpen(t *testing.T) {
 	s := reachapi.New(reachapi.Config{})
 	if s.Apply(t.Context()) == nil || s.AddProxy(t.Context(), "192.0.2.9") == nil || s.Reset(t.Context()) == nil {
 		t.Error("a section without ports answers that it did something")
+	}
+}
+
+// A later version of the app, or a hand in the file, has left what nobody can read. The app
+// opens all the same, and the command on the server sets it right.
+func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
+	h := newHome(t)
+	if err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := h.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, '$.trusted_proxies', 'many') where name = 'reach'")
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.section.Apply(t.Context()); err != nil {
+		t.Errorf("the ports say %v, want that they go on", err)
+	}
+	if err := h.section.Reset(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	err = db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
+	})
+	if err != nil || strings.Contains(body, "many") {
+		t.Errorf("after the command the file has %s, %v", body, err)
 	}
 }

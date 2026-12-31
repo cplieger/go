@@ -480,7 +480,7 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.S
 	taken := func(p *sectionPart) bool { return err == nil && slices.Contains(rep.Sections, p.name) }
 	for i, p := range s.sections {
 		if taken(p) {
-			err = p.imported(ctx, tx, before[i], rep.Changed[p.name], lacks[i])
+			err = p.imported(ctx, tx, before[i], lacks[i])
 		}
 	}
 	if err == nil { // before the app's own Saved, which can already go by the new values

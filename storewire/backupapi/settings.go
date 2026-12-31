@@ -203,7 +203,7 @@ func (c *Calls) Apply(ctx context.Context) error {
 	var confirmed bool
 	var spared time.Time
 	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		if st, err = c.c.Section.Get(ctx, tx); err != nil {
+		if st, err = c.c.Section.Stored(ctx, tx); err != nil {
 			return err
 		}
 		if spared, err = settingsapi.SparedBefore(ctx, tx, c.c.Section.Name); err != nil {
