@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore/settings"
 )
@@ -28,6 +29,9 @@ const (
 	// CodeRightMissing: the call would read, change or delete something for which the
 	// caller lacks a right. The reason names it.
 	CodeRightMissing errcode.Code = "right_missing"
+	// CodeNoKey: a save has a secret, and the app has started without its key file. It is the
+	// word of the condition for the same.
+	CodeNoKey errcode.Code = "key_file_missing"
 )
 
 // codeSpecs are the codes [Adapter] brings into the table.
@@ -52,6 +56,10 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		CodeRightMissing: {
 			Status: http.StatusForbidden, NoEffect: true,
 			Remediation: "Ask an administrator for the right that the message names.",
+		},
+		CodeNoKey: {
+			Status: http.StatusServiceUnavailable, NoEffect: true,
+			Remediation: "Put the key file back and start the app again, then save. What has no password or key in it can be saved now.",
 		},
 		settings.FieldOpenSecret: {
 			Status: http.StatusUnprocessableEntity, NoEffect: true,
@@ -88,10 +96,12 @@ func Owner() *httpwire.Owner {
 		Sentinels: map[string]error{
 			"ErrStale": settings.ErrStale, "ErrOtherForm": settings.ErrOtherForm,
 			"ErrDoesNotOpen": settings.ErrDoesNotOpen, "ErrConfig": settings.ErrConfig,
+			"ErrNoKey": sealed.ErrNoKey,
 		},
 		Codes: []httpwire.OwnerCode{
 			{Err: settings.ErrStale, Code: httpwire.CodeStaleVersion},
 			{Err: settings.ErrOtherForm, Code: CodeOtherFile},
+			{Err: sealed.ErrNoKey, Code: CodeNoKey},
 		},
 		Outside: map[string]string{
 			"ErrDoesNotOpen": "the app meets it when it opens a secret of its own rows, and says which one has to be typed again",

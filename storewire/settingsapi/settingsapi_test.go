@@ -1581,6 +1581,35 @@ func TestASecretIsNowhere(t *testing.T) {
 	}
 }
 
+// The app has started without its key file. A password cannot be kept, and everything else can.
+func TestASecretWithoutAKeyIsRefusedByItsOwnCode(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		all := make([]settings.Definition, 0, len(s.Rows))
+		for _, r := range s.Rows {
+			switch r := r.(type) {
+			case *settingsapi.Section[mail, mailSecrets]:
+				all = append(all, r.Section)
+			case *settingsapi.Section[site, settingsapi.NoSecrets]:
+				all = append(all, r.Section)
+			case *settingsapi.Section[scan, settingsapi.NoSecrets]:
+				all = append(all, r.Section)
+			}
+		}
+		var err error
+		if s.Settings, err = settings.New("test", sealed.New([32]byte{}), httpwire.FieldsRefused, all...); err != nil {
+			t.Fatal(err)
+		}
+	})
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	value := `"value":{"host":"one","user":"","port":26,"headers":{}}`
+	if got := a.call(t, http.MethodPut, "mail", tag, `{`+value+`,"secrets":{"password":"made-up"}}`); got.status != http.StatusServiceUnavailable || got.code != settingsapi.CodeNoKey {
+		t.Errorf("with a password: %d %s, want key_file_missing", got.status, got.body)
+	}
+	if v := view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{`+value+`}`)).Value; v.Host != "one" {
+		t.Errorf("without one: %+v", v)
+	}
+}
+
 // The kit serves each row and holds its answers to what the table declares.
 func TestTheCallsKeepTheirContract(t *testing.T) {
 	a := newApp(t)
