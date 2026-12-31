@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
@@ -25,7 +24,7 @@ type State struct {
 	// Bytes is the size of the data with what is still in the log, FreeBytes what
 	// of it is unused and will be used again, LogBytes the size of the log.
 	Bytes, FreeBytes, LogBytes int64
-	// MaxBytes is the limit, or [NoLimit].
+	// MaxBytes is the limit, the smaller one of [DB.Limit] and [DB.SoftLimit], or [NoLimit].
 	MaxBytes int64
 	// DiskBytes is the room left on the disk.
 	DiskBytes int64
@@ -104,9 +103,7 @@ func (d *DB) tryDisk() {
 		return
 	}
 	// Where the room is short, something small would fit and what the app saves would not.
-	if err == nil && slices.ContainsFunc(s.Conditions, func(c health.Condition) bool {
-		return slices.Contains([]string{CondFull, CondNearFull, CondDiskLow}, c.Code)
-	}) {
+	if err == nil && d.short(&s) {
 		err = ErrFull
 	}
 	if err == nil {
@@ -137,7 +134,7 @@ func (d *DB) tryDisk() {
 // has all that could be read.
 func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
-	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max, DamagedSince: d.damaged}
+	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.limit(), DamagedSince: d.damaged}
 	d.mu.Unlock()
 	s.Gone = d.inPlace() != nil
 	if ctx.Value(saving{}) == nil { // the logger of the app can use the store
@@ -168,6 +165,15 @@ func (d *DB) State(ctx context.Context) (State, error) {
 	}
 	d.wrong(&s)
 	return s, errors.Join(noRoom, noSize, plain(noLog))
+}
+
+// short says that the disk or SQLite may refuse a save for want of room. The limit of the app
+// refuses nothing here.
+func (d *DB) short(s *State) bool {
+	d.mu.Lock()
+	most := d.max
+	d.mu.Unlock()
+	return s.DiskBytes < max(s.Bytes, lowDisk) || most > 0 && s.Bytes-s.FreeBytes >= most/5*4
 }
 
 // asks is a connection or a transaction.
@@ -229,6 +235,24 @@ func (d *DB) saveOwn(ctx context.Context, do func(*conn) error) error {
 	return d.inTurn(ctx, func() error {
 		return d.save(ctx, func(_ context.Context, tx *Tx) error { return tx.own(func() error { return do(tx.c) }) })
 	})
+}
+
+// SoftLimit names the size from which on the app itself takes nothing new, for an app whose
+// file still has to take what makes room, such as a deletion. Nothing holds it here: only
+// [State.MaxBytes], the conditions and the figures go by it, where it is below that of
+// [DB.Limit]. [NoLimit] takes it back.
+func (d *DB) SoftLimit(bytes int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.soft = bytes
+}
+
+// limit is the smaller of the two limits, or [NoLimit]. d.mu is held.
+func (d *DB) limit() int64 {
+	if d.max > 0 && d.soft > 0 {
+		return min(d.max, d.soft)
+	}
+	return max(d.max, d.soft)
 }
 
 // inTurn runs do where a save would run, outside a transaction.

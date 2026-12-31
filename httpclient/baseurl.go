@@ -18,8 +18,9 @@ type BaseURLReason string
 
 // The reasons a [BaseURLError] holds.
 const (
-	// BaseURLMalformed is a text that is no absolute address, or that holds a line
-	// break or begins or ends with a space.
+	// BaseURLMalformed is a text that is no absolute address, such as one with a letter in
+	// its port or a space in its host, or that holds a line break or begins or ends with a
+	// space.
 	BaseURLMalformed BaseURLReason = "malformed"
 	// BaseURLScheme is a scheme other than https and http.
 	BaseURLScheme BaseURLReason = "scheme"
@@ -41,7 +42,7 @@ const (
 )
 
 var baseURLText = map[BaseURLReason]string{
-	BaseURLMalformed: "write it in full, such as https://nas.example:8989/sonarr, with no space before or after it and an IPv6 address in brackets",
+	BaseURLMalformed: "write it in full, such as https://nas.example:8989/sonarr, or http://192.168.1.20:8989 where the app allows http, with only digits in the port, no space in it and an IPv6 address in brackets",
 	BaseURLScheme:    "it has to begin with https://, or with http:// where the app allows that",
 	BaseURLPlaintext: "it has to begin with https://, since http sends everything unencrypted",
 	BaseURLUserInfo:  "move the user name and password out of the address, to their own setting, and write any other @ as %40",

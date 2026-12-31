@@ -12,7 +12,7 @@ No call hands out a file. A backup leaves the server only through the folder it 
 
 ```go
 section := backupapi.Section()                        // the hour, and how many stay
-sections, err := settings.New("notes", sealer, section, mail)
+sections, err := settings.New("notes", sealer, httpwire.FieldsRefused, section, mail)
 
 var calls *backupapi.Calls
 backups, err := backup.New(backup.Config{
@@ -82,7 +82,7 @@ When this version of your app cannot read a saved number any more, such as after
 
 **After a save with fewer, all backups stay for a day.** Whoever has typed 3 in place of 30 sets it right and has lost none. Whoever needs the room at once deletes single backups by hand, so say that where your page warns of a full disk.
 
-No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run.
+No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run. After the yes they stay for one more day.
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
@@ -117,7 +117,7 @@ Write it as something that was asked for: a damaged backup, for example, is refu
 | `backups.folders` | `GET /backups/folders` | The folders to choose from, and the chosen one |
 | `backups.move` | `POST /backups/move` | Sends the backups to another folder from now on |
 
-A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". `without` names what no backup holds, and `missing` a file of your app that this one does not have.
+A backup is one line, also when your app has several files. `counts` says how many notes are in it, and `counts` of the state how many there are now, so your page can say "1,204 notes now, 1,180 then". Of a file of today that cannot be read the state has no number. `without` names what no backup holds, and `missing` a file of your app that this one does not have.
 
 The hour of the nightly backup is one in your app's own time zone, which `Zone` gives. Without it the hour follows the clock of the container, which is UTC in most images. Take a new zone over before you call `calls.Apply`, which tells the open pages, and call it too where the zone is saved by another set or by a call of your own. A change of the zone or the hour holds within an hour, and on the days when the clocks change one backup is made as on every other day. The state names the zone in `time_zone`, such as `Europe/Paris`, so show it beside the hour. Embed `time/tzdata` in your app when its image has no time zones.
 
@@ -126,7 +126,7 @@ The hour of the nightly backup is one in your app's own time zone, which `Zone` 
 ## Bringing one back
 
 1. The page shows what will be gone, and sends `backups.restore` with the run and a `wish`, a random name of 16 to 64 characters that it makes up for this one try. It notes what `change` in the state was before.
-2. Where the list has something in `asks`, or the call answers `backup_not_agreed`, the page asks the person and sends what they agreed to in `agreed`.
+2. Where the list has something in `asks`, or the call answers `backup_not_agreed`, the page asks the person and sends what they agreed to in `agreed`. For a restore of some files it asks `today_unreadable` about those alone.
 3. The call writes the wish down, calls your `Restart` and answers 202 with the time of the wish. `Restart` begins to end the app and returns at once. An app that ends its process needs somebody to start it again, such as `restart: unless-stopped` in its compose file.
 4. At its start the app carries the wish out before it opens the store.
 5. The page asks `backups.state` until `change` has the time of step 3 and an `ended`. Without `refused` it was done. With it nothing has changed, and the word says why. A later time means that somebody else has asked for another one since.
@@ -139,7 +139,7 @@ The hour of the nightly backup is one in your app's own time zone, which `Zone` 
 
 After a refusal the next try needs a new name.
 
-The refusal `today_unreadable` is a question: today's file cannot be read, so what only it has would be lost. `file` names it. Ask the person, and send the call again with `today_unreadable:<file>` in `agreed` and a new `wish`.
+`today_unreadable:<file>` in `asks` is a question: today's file cannot be read, so what only it has would be lost. Ask the person, and send it back in `agreed`. It counts for a restore alone, and only for the files that this one takes. Without it the call is refused with `backup_not_agreed` and the reason `today_unreadable`, before your app ends: read the list again, and `asks` names the file. When a file turns out to be damaged only at the next start, the state says `today_unreadable` in `refused` and names the `file`. Ask then, and send the call again with a new `wish`.
 
 While a backup is made or a wish waits, a second one, a backup and a deletion are refused with `backup_running`. A wish waits for an hour at most. `backups.withdraw` takes it back before that, for an app that did not start again. It names the wish by its time, `asked`, as the page got it, with all its digits. If that one does not wait any more, it is refused with `backup_unknown`, so an old page never takes back what somebody else has asked for since.
 
@@ -149,7 +149,7 @@ While a backup is made or a wish waits, a second one, a backup and a deletion ar
 
 Somebody has changed many settings and wants those of last night back, but not lose what the app has collected since. Or they begin with a new server and want only the settings of the old one.
 
-1. The page sends `backups.settings` with the run, and with `agreed` where the list has something in `asks`. The call answers 202 with the name of the attempt.
+1. The page sends `backups.settings` with the run, and with `other_store` in `agreed` where the list has that in `asks`. A `today_unreadable` there is about a restore alone, since this call replaces no file. The call answers 202 with the name of the attempt.
 2. The app copies the backup to its own disk, reads the settings out of it and saves them as [a file of settings](settings.md#a-file-of-settings), all of it or nothing. The data of today stays, and nothing starts again. With some gigabytes that takes minutes.
 3. The page asks `backups.attempts.get` until it has an `ended`. This needs the right of `Make`, so give it to everybody who has that of `Restore`.
 

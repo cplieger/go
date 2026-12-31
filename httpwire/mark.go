@@ -208,8 +208,11 @@ func (m *handlerMark) resolve(e *Error) (answer *Error, issued, decided bool) {
 	return e, false, false
 }
 
-// msgUnchallenged is the log line of a 401 unchallenged refuses.
-const msgUnchallenged = "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused"
+// The log line of a 401 that unchallenged refuses.
+const (
+	nameUnchallenged = "httpwire.refusal.unauthorized_late"
+	textUnchallenged = "A 401 was answered after the caller had been admitted, so it was not sent: only Admit of a guard answers a 401."
+)
 
 // unchallenged reports whether status is a 401 written after admission:
 // only the guard's Admit answers a 401, with its challenge (RFC 9110
@@ -418,7 +421,7 @@ func marked(h http.Header) bool { return len(field.Values(h, refusalMark)) > 0 }
 func (f *owedRefusal) hand() {
 	defer func() {
 		if v := recover(); v != nil {
-			f.api.log().ErrorContext(f.r.Context(), "httpwire: the guard's RefusalAuditor panicked; the refusal is sent", logArgs(slogx.PanicAttrs(v), attrRow, f.row)...)
+			f.api.log().ErrorContext(f.r.Context(), "httpwire.auditor.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The RefusalAuditor of the guard panicked, so this refusal may be missing from its record, while the answer is not affected.", attrRow, f.row)...)
 		}
 	}()
 	f.auditor.Refused(f.r, f.row, f.e)
@@ -443,7 +446,7 @@ func (m *handlerMark) failBefore(r *http.Request, c *Catalog, refused, code errc
 		return code
 	case code == CodeInternalError:
 	case stage != stageSlot && !c.PreLookup(code):
-		logError(r, "httpwire: a code the catalog does not flag PreLookup was attempted before any slot was read", "code", code)
+		logError(r, "httpwire.refusal.code_unflagged", "detail", "A refusal before the handler has a code that is not flagged PreLookup, so it was not sent: refuse with a code that is PreLookup.", "code", code)
 	default:
 		return code
 	}

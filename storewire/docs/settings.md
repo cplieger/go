@@ -26,7 +26,7 @@ mail := &settings.Section[Mail]{
 	Default: func() Mail { return Mail{Port: 25} },
 	Secrets: []settings.Secret{{Name: "password", For: []string{"host", "port", "user"}}},
 }
-set, err := settings.New("notes", sealer, mail, scan)
+set, err := settings.New("notes", sealer, httpwire.FieldsRefused, mail, scan)
 
 adapter, err := settingsapi.Adapter(settingsapi.Set{
 	Name: "settings", Settings: set,
@@ -54,7 +54,7 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
 | `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing, and what the app does by it that nobody can take back. And what the app lacks to work, and whether somebody has confirmed the settings |
-| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, under the tag of `settings.sections`, so that the app goes by them in everything |
+| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, under the tag of `settings.sections`, so that the app goes by them in everything, and deletes by them a day later |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
@@ -98,9 +98,11 @@ Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, 
 },
 ```
 
+A rule runs in the turn of the save, and all other saves wait for it. So look at everything outside of the store before, in `Look`: whether a file is there, or a folder on a share that can hang. `Rule` finds the answer with `settingsapi.Looked(ctx)`. A check and an import do not run `Look`, and `Looked` is nil then: a check runs while somebody types and asks for no recent sign-in, so it must not tell what your server has. The person reads it when they save.
+
 The codes you refuse with, here `mail_no_password`, stand in the `Codes` of the row and in the catalog of your table, and those you warn with in `Warns`. That goes for the section's own `Check` too. A code that is missing there fails the call with `internal_error`, and the log says which row it was.
 
-It runs in the save, in the check and in an import, so all three say the same. It reads and changes nothing. It finds the rows of your app as they were, since every `Saved` runs after it, also in an import. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
+It runs in the save, in the check and in an import, so all three say the same, but for what `Look` finds. It reads and changes nothing. It finds the rows of your app as they were, since every `Saved` runs after it, also in an import. `was` is the section from before, nil the first time. `q` holds the new one already during a save, so compare with `was`.
 
 The names at the end say what a finding rests on. When none of them has changed, the finding was there before and only warns. So a rule that is new after an update keeps nobody from changing something else. A limit in a type, such as `Range`, has no such mercy: a stored value that is outside of it has to be put right with the next save. Refuse with `RefuseRange` where stored values may break the limit.
 
@@ -145,7 +147,7 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 delete from runs where ended_at < :limit and ended_at > :spared
 ```
 
-It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+It is the moment of the last save, or file, that deletes something by `Removes`, or of the last yes to `deletes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
 
 Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "In a day this deletes 212 runs, the oldest from 3 March. Until then you can set it back".
 
@@ -195,23 +197,23 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 	if ok, err := settingsapi.Confirmed(ctx, tx, settingsapi.Deletes); !ok {
 		return err // nothing is deleted yet
 	}
-	st, err := history.Get(ctx, tx)
-	if err != nil || len(st.Invalid) > 0 {
-		return err // nobody knows what somebody had chosen
+	h, err := history.Get(ctx, tx, "days")
+	if err != nil {
+		return err // settings.ErrInvalid among them: nobody knows what somebody had chosen
 	}
 	spared, err := settingsapi.SparedBefore(ctx, tx, "history") // see above
 	if err != nil {
 		return err
 	}
-	return deleteOlder(ctx, tx, st.Value.Days, spared)
+	return deleteOlder(ctx, tx, h.Days, spared)
 })
 ```
 
-Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. A stored value that this version cannot read is replaced by the start value. So look at `Invalid` before each of the four things. Such a value waits until somebody has saved another one, also after a yes.
+Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. For a stored value that this version cannot read, or does not take any more, `Get` answers `settings.ErrInvalid` and no value. Name the fields that this place rests on, so that a wrong one elsewhere in the section stops nothing here. Such a value waits until somebody has saved another one, also after a yes.
 
 An app that waits says so, and goes on with the rest. One that runs jobs elsewhere gives them no key before the yes, lets the running ones end and starts none. The package `backupapi` asks by itself and removes no old backup before.
 
-**The status of your app says it too.** `settingsapi.Conditions` answers the condition `settings_unconfirmed` for your [`status.get`](../../httpwire/docs/binder.md), with what waits in its fact `effects` and since when. Add `settingsapi.ConditionCodes()` to your list of codes. So an agent that asks what is wrong meets it, and so does the page "What waits for you".
+**The status of your app says it too.** `settingsapi.Conditions` answers the condition `settings_unconfirmed` for your [`status.get`](../../httpwire/docs/binder.md), with what waits in its fact `effects` and since when. Add `settingsapi.ConditionCodes()` to your list of codes. The store has `settings_invalid` beside it, for a section with a value that is not valid any more: take `settings.ConditionCodes()` and `Settings.Conditions` in too. So an agent that asks what is wrong meets it, and so does the page "What waits for you".
 
 **A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm` with the `tag` of that list in `If-Match`. **Read the list first and the values after it.** Whenever you read the list again, read the values again too and show them. When one of them has changed since, or a restore has come between, the call answers `stale_version` and confirms nothing. So nobody says yes to what they have not seen. Whoever may not read every section gets no `tag`: show them "Ask its owner". Each section says in `effects` what the app does by it, and by which fields:
 
@@ -225,7 +227,7 @@ With `Losses` in the section it also says how much goes, as `deletes`, so that n
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }], "deletes": [{ "field": "days", "count": 212, "oldest_at": "2026-03-03T08:00:00Z" }] }
 ```
 
-A yes gives no day to think it over, as a save does, since whoever says it has read this. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
+**After a yes to `deletes` everything stays for a day,** as after a save that shortens: `SparedBefore` has the moment of the yes. Nobody has chosen these values, and the version before can have kept everything for ever. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
 
 Name them in `Effects` of the section. In a section that is a map the fields are those of each entry, such as `hours` of each machine, and without `Fields` the whole map counts. A section with `Removes` has to name `deletes`. **What is in no `Effects` is never asked about,** so name each one.
 
@@ -269,7 +271,7 @@ The file has every section that somebody has saved, less those of the installati
 
 A file counts as newer when it has gone through more steps than your app has. So never take a step out and never put two together.
 
-An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks gets its default, and what was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
+An import puts the sections of the file in the place of what is there and asks for no tag. It is held to the same types and rules as a save, and a field that is refused is named by its section, such as `mail.port`. A field that the file lacks stays as it is here, or has its default in a section that nobody has saved. What was wrong here before and is the same in the file passes. `Saved` runs for each section that was taken. An import is never refused at a secret, because a file has none. The answer says which sections were taken, which belong to this installation and were kept, which the file does not hold, and which secrets a person has to type. Show the ones that the file does not hold: whoever wrote it may have lacked the right to read them.
 
 ## The time zone of your app
 

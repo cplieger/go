@@ -329,7 +329,7 @@ func TestWhatOpensNoSocket(t *testing.T) {
 		t.Errorf("HEAD: %d, want 405", res.status)
 	}
 	s.ungated = true
-	if res := s.dial(t, "/api/screens/a/open"+ownAccount, "Cookie", "sid=a"); res.code != "internal_not_run" || !strings.Contains(strings.Join(s.log.all(), "\n"), "a write or a WebSocket reached the API with no HTTPSGate") {
+	if res := s.dial(t, "/api/screens/a/open"+ownAccount, "Cookie", "sid=a"); res.code != "internal_not_run" || !strings.Contains(strings.Join(s.log.all(), "\n"), "httpwire.gate.missing") {
 		t.Errorf("behind no gate: %d, log %s", res.status, strings.Join(s.log.all(), "\n"))
 	}
 }
@@ -388,9 +388,9 @@ func TestHowASocketsFunctionEnds(t *testing.T) {
 		log    string
 	}{
 		"it returns":                    {func(t *testing.T, w http.ResponseWriter) { take(t, w) }, http.StatusSwitchingProtocols, "", ""},
-		"it panics":                     {func(t *testing.T, w http.ResponseWriter) { take(t, w); panic("boom") }, http.StatusSwitchingProtocols, "", "a socket's function panicked"},
-		"it panics before":              {func(*testing.T, http.ResponseWriter) { panic("boom") }, http.StatusInternalServerError, "internal_error", "a row's handler panicked"},
-		"it takes nothing":              {func(*testing.T, http.ResponseWriter) {}, http.StatusInternalServerError, "internal_error", "took no connection"},
+		"it panics":                     {func(t *testing.T, w http.ResponseWriter) { take(t, w); panic("boom") }, http.StatusSwitchingProtocols, "", "httpwire.socket.panicked"},
+		"it panics before":              {func(*testing.T, http.ResponseWriter) { panic("boom") }, http.StatusInternalServerError, "internal_error", "httpwire.handler.panicked "},
+		"it takes nothing":              {func(*testing.T, http.ResponseWriter) {}, http.StatusInternalServerError, "internal_error", "httpwire.socket.not_taken"},
 		"its library refuses by itself": {func(_ *testing.T, w http.ResponseWriter) { http.Error(w, "no", http.StatusForbidden) }, http.StatusForbidden, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

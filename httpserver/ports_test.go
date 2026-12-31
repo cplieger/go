@@ -531,8 +531,8 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 	c := portsOf(t)
 	p, app, _ := openPorts(t, c)
 	next := httpserver.PortSettings{Files: httpserver.CertFiles{Certificate: filepath.Join(c.DataDir, "fullchain.pem"), Key: filepath.Join(c.DataDir, "privkey.pem")}}
-	if got := p.Check(t.Context(), &next).Files; got == nil || got.Reason != "missing" {
-		t.Errorf("Check of files that are not there = %v", got)
+	if got := p.CheckFiles(t.Context(), next.Files).Wrong; got == nil || got.Reason != "missing" {
+		t.Errorf("CheckFiles of files that are not there = %v", got)
 	}
 	if err := p.Apply(t.Context(), &next); err != nil {
 		t.Fatal(err)
@@ -547,8 +547,8 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := p.Check(t.Context(), &next).Files; got != nil {
-		t.Errorf("Check of good files = %v", got)
+	if got := p.CheckFiles(t.Context(), next.Files).Wrong; got != nil {
+		t.Errorf("CheckFiles of good files = %v", got)
 	}
 	if err := errors.Join(p.Apply(t.Context(), &httpserver.PortSettings{}), app.handshake(t, "app.internal")); err != nil {
 		t.Fatal(err)
@@ -567,17 +567,21 @@ func TestPortsApply_aCertificateFromOutside(t *testing.T) {
 		r.TLS.ServerName = name
 		return httpserver.WithRequest(r)
 	}
-	if !p.Check(by("app.example"), &httpserver.PortSettings{}).LosesCertificate {
-		t.Error("a browser that remembers app.example is shut out, and Check does not say so")
+	if !p.CheckFiles(by("app.example"), httpserver.CertFiles{}).LosesName {
+		t.Error("a browser that remembers app.example is shut out, and CheckFiles does not say so")
 	}
-	if p.Check(by("app.example"), &next).LosesCertificate || p.Check(by("app.internal"), &httpserver.PortSettings{}).LosesCertificate {
-		t.Error("Check warns of a certificate that stays, or of a name that never had it")
+	if p.CheckFiles(by("app.example"), next.Files).LosesName || p.CheckFiles(by("app.internal"), httpserver.CertFiles{}).LosesName {
+		t.Error("CheckFiles warns of a certificate that stays, or of a name that never had it")
+	}
+	mistyped := httpserver.CertFiles{Certificate: next.Files.Certificate + "x", Key: next.Files.Key}
+	if got := p.CheckFiles(by("app.example"), mistyped); got.LosesName || got.Wrong == nil || got.Wrong.Reason != "missing" {
+		t.Errorf("CheckFiles of a mistyped path = %+v, want the file and not the name", got)
 	}
 	if err := os.Remove(next.Files.Key); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.Check(by("app.example"), &next); got.LosesCertificate || got.Files != nil {
-		t.Errorf("Check blames a save that leaves the files as they are for a file that is gone: %+v", got)
+	if got := p.CheckFiles(by("app.example"), next.Files); got.LosesName || got.Wrong != nil {
+		t.Errorf("CheckFiles blames a save that leaves the files as they are for a file that is gone: %+v", got)
 	}
 }
 

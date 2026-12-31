@@ -172,7 +172,7 @@ func (s *Section[T, S]) rests(ctx context.Context, q sqlitestore.Queryer, all ma
 	if len(s.Effects) == 0 {
 		return nil
 	}
-	st, err := s.Section.Get(ctx, q)
+	st, err := s.Section.Stored(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -244,8 +244,8 @@ func placeOf(names ...string) string {
 
 // holds says that a yes to b, of the time seen, is one to now as well: no field is new, and
 // each value is the same or somebody has saved it since. The version of the app that ran at
-// seen had all fields, and a save has each of them, so none of them is a start value then. A
-// file of settings can lack one, and the store fills it in: see changedBy.
+// seen had all fields, and a save has each of them, so none of them is a start value then. What
+// a file of settings changes is no save of this kind: see changedBy.
 func (b *basis) holds(seen int64, now *basis) bool {
 	for _, f := range now.Fields {
 		if !slices.Contains(b.Fields, f) {
@@ -394,8 +394,10 @@ func wait(ctx context.Context, tx *sqlitestore.Tx, effect Effect) error {
 // has said yes to: a restore has brought back a file with data alone, or its WentBack carries
 // the data of today into the state of before. Call it before [Set.Begin].
 func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
-	_, err := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
-	return err
+	_, e1 := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
+	// What waits already waits anew, or a page from before could still say yes to other data.
+	_, e2 := tx.ExecContext(ctx, "delete from settingsapi_waits")
+	return errors.Join(e1, e2)
 }
 
 // Confirmed says whether the app may do by its settings what nobody can take back: delete by
@@ -534,6 +536,23 @@ func (s *Set) yes(ctx context.Context, tx *sqlitestore.Tx, tag string) error {
 	}
 	for _, effect := range open {
 		if err := confirm(ctx, tx, effect, s.Who(ctx), now[effect], "nothing"); err != nil {
+			return err
+		}
+	}
+	return s.spareAll(ctx, tx, open)
+}
+
+// spareAll gives the day of [SparedBefore] after a yes to what deletes: nobody has chosen these
+// values, and the version before can have kept everything for ever.
+func (s *Set) spareAll(ctx context.Context, tx *sqlitestore.Tx, confirmed []Effect) error {
+	if !slices.Contains(confirmed, Deletes) {
+		return nil
+	}
+	for _, p := range s.sections {
+		if !p.deletes {
+			continue
+		}
+		if err := spare(ctx, tx, p.name); err != nil {
 			return err
 		}
 	}

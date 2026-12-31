@@ -15,7 +15,7 @@ import (
 
 func hostBindings() []httpwire.Binding {
 	return []httpwire.Binding{
-		stub[none, none, none, hosttable.Status]("status.get"),
+		stub[none, none, none, hosttable.Status]("machine.get"),
 		stub[none, none, none, hosttable.RunnerList]("runners.all"),
 		httpwire.BindProducer("runners.delete", notFound[hosttable.RunnerParams]),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
@@ -67,7 +67,7 @@ func TestTwoListeners(t *testing.T) {
 		}
 	})
 	t.Run("the host document holds only the host rows, under its prefix", func(t *testing.T) {
-		want := []string{httpwire.DocumentRow, httpwire.VersionRow, "events.stream", "runners.all", "runners.delete", "status.get"}
+		want := []string{httpwire.DocumentRow, httpwire.VersionRow, "events.stream", "machine.get", "runners.all", "runners.delete"}
 		if got := operationIDs(t, hostDoc); !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
@@ -90,11 +90,11 @@ func TestTwoListeners(t *testing.T) {
 		})
 	}
 	t.Run("the host listener answers its own rows", func(t *testing.T) {
-		if got := answerOf(t, host, "/api/status").Code; got != http.StatusOK {
-			t.Errorf("host GET /api/status = %d, want 200", got)
+		if got := answerOf(t, host, "/api/machine").Code; got != http.StatusOK {
+			t.Errorf("host GET /api/machine = %d, want 200", got)
 		}
-		if got := answerOf(t, ops, "/api/status").Code; got != http.StatusNotFound {
-			t.Errorf("ops GET /api/status = %d, want 404", got)
+		if got := answerOf(t, ops, "/api/machine").Code; got != http.StatusNotFound {
+			t.Errorf("ops GET /api/machine = %d, want 404", got)
 		}
 	})
 }
