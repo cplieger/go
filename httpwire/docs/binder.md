@@ -357,7 +357,7 @@ A finding that names nothing always stands. `full_rights_need_a_list` above name
 
 ### What a check answers
 
-`Checked` holds each field by the path a refused save names it with. The save would refuse exactly where a field has a `code`. `closed` says only what cannot be chosen now. A warning can name its field, for a finding that was there before.
+`Checked` holds each field by the path a refused save names it with. The save would refuse exactly where a field has a `code`. `closed` says only what cannot be chosen now. A warning can name its field, for a finding that was there before. It can have a `count` and an `oldest_at`, for a page that says "This deletes 212 runs, the oldest from 3 March".
 
 What the types refuse, such as a field that is missing, stands there as well. The rule runs all the same. It gets a field with a fault as if it were empty, and what it says of such a field is dropped, so it has to bear empty fields. Which values are closed it still says, since a person wants to know that before they choose. A body that is no object, or holds a member the row does not take, is refused as the save refuses it.
 
