@@ -283,7 +283,7 @@ A Go client reads them with `Offers.Read`, which answers the struct: `Held` is w
 
 ## What is wrong with the app now
 
-A page, a script and an agent ask every app in the same way what is wrong: `GET /status`, the row `status.get`. Its answer has `conditions`, each with a code, its level and since when it holds ([conditions of `health`](../../health/docs/conditions.md)). What else it says is yours.
+A page, a script and an agent ask every app in the same way what is wrong: `GET /status`, the row `status.get`. Its answer has `conditions`, each with a code, its level and since when it holds ([conditions of `health`](../../health/docs/conditions.md)). What else it says is yours. When your app has a time zone, say its name as `time_zone`, so that a page shows the times of the app and not those of the browser.
 
 ```go
 // ConditionCode is what can be wrong with the app.
@@ -295,11 +295,12 @@ func (ConditionCode) Bytes() (lo, hi int) { return 1, 64 }
 
 type Status struct {
 	httpwire.Conditions[ConditionCode]
-	Version string `json:"version"`
+	Version  string `json:"version"`
+	TimeZone string `json:"time_zone,omitempty"` // the zone your app goes by, such as Europe/Paris
 }
 
 httpwire.Bind("status.get", func(ctx context.Context, _ httpwire.NoParts) (Status, error) {
-	return Status{Conditions: httpwire.ConditionsOf[ConditionCode](ctx, app.conditions()), Version: version}, nil
+	return Status{Conditions: httpwire.ConditionsOf[ConditionCode](ctx, app.conditions()), Version: version, TimeZone: app.zoneName()}, nil
 })
 ```
 
