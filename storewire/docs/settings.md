@@ -245,7 +245,7 @@ Name them in `Effects` of the section. In a section that is a map the fields are
 
 When your data is in another file than the settings, a restore can bring that one back alone. What it brings can be older than the settings allow, so it would be gone within the hour. Give that file a table with one row that no backup has (`Part.NoBackup`). When the row is missing at a start and there is data, call `settingsapi.AskAgain` before `Begin`, and write the row again once the save of the settings has gone through.
 
-The way back to the state before a restore brings the yes of then along, which is right for the data of then. When the `WentBack` of your part carries data of today into it, call `settingsapi.AskAgain` there.
+The way back to an earlier state, such as by `store back`, is asked about too. What was new in that state is weeks older now, so a yes of then would let it go at once.
 
 To confirm a start value that deletes is the same as to save it. So the call asks for what reading and saving every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. Whoever lacks one of these is refused. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
 

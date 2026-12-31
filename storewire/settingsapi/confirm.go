@@ -296,9 +296,10 @@ func memberAt(b []byte, path string) []byte {
 
 // Part is the table that says for which effects somebody has confirmed the settings, for the
 // file that they are in. A restore begins without its rows, so the app asks once more: what a
-// backup brings back can keep less than the settings of today, and trust more.
+// backup brings back can keep less than the settings of today, and trust more. The way back to an
+// earlier state asks too, since what was new then has grown old.
 func Part() sqlitestore.Part {
-	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits", "settingsapi_shorter"}, Steps: []sqlitestore.Step{{SQL: `
+	return sqlitestore.Part{Name: "settingsapi", WentBack: func(ctx context.Context, _, tx *sqlitestore.Tx) error { return AskAgain(ctx, tx) }, NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits", "settingsapi_shorter"}, Steps: []sqlitestore.Step{{SQL: `
 create table settingsapi_confirmed(
   effect text not null primary key,
   confirmed_at integer not null,
@@ -410,8 +411,7 @@ func wait(ctx context.Context, tx *sqlitestore.Tx, effect Effect) error {
 }
 
 // AskAgain takes each yes back, for an app that has other data under its settings than somebody
-// has said yes to: a restore has brought back a file with data alone, or its WentBack carries
-// the data of today into the state of before. Call it before [Set.Begin].
+// has said yes to: a restore has brought back a file with data alone. Call it before [Set.Begin].
 func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
 	_, e1 := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
 	// What waits already waits anew, or a page from before could still say yes to other data.

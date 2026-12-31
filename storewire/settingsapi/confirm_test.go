@@ -514,6 +514,43 @@ func TestAYesIsToWhatSomebodyHasSeen(t *testing.T) {
 	}
 }
 
+// Somebody goes back to the state before an update. The yes in it is of then, and what was new
+// then is old now, so the job would delete it at once.
+func TestTheWayBackAsksOnceMore(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Effects = byHours
+			}
+		}
+	})
+	a.begin(t, true)
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	a.later = []sqlitestore.Step{{SQL: "create table links(text text primary key) strict"}}
+	a.again(t)
+	a.begin(t, true)
+	if !a.confirmed(t) {
+		t.Fatal("the update asks, though nothing has changed")
+	}
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.later = nil
+	if err := sqlitestore.Back(t.Context(), a.config(), ""); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if a.set, err = sqlitestore.Open(t.Context(), a.config()); err != nil {
+		t.Fatal(err)
+	}
+	a.begin(t, true)
+	if open := a.waits(t); !slices.Equal(open, []settingsapi.Effect{settingsapi.Deletes}) {
+		t.Errorf("after the way back %v wait, want deletes", open)
+	}
+}
+
 // An app deletes in its own Saved, in the save that a file comes in with. The file has fewer
 // hours than somebody has chosen, so it deletes nothing yet.
 func TestTheAppsSavedFindsThatAFileWaits(t *testing.T) {
