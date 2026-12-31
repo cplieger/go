@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/core/ratelimit.svg)](https://pkg.go.dev/github.com/cplieger/go/core/ratelimit) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=core%2Fgo.mod)](https://github.com/cplieger/go/blob/main/core/go.mod)
 
-ratelimit caps how many wrong passwords your Go app checks per client, per account and per known device in each window, for the keys it tracks. A guessing attack on one account runs out of tries long before it runs out of guesses, and your app bounds traffic spread across many keys.
+ratelimit caps how many wrong passwords your Go app checks per client and per account in each window, for the keys it tracks, and leaves the browsers of your users out of what a stranger does. A guessing attack on one account runs out of tries long before it runs out of guesses, and your app bounds traffic spread across many keys.
 
 It replaces a hand-written map of failure counters next to a sign-in handler. It uses only the standard library and is licensed under Apache-2.0.
 
@@ -11,7 +11,7 @@ It replaces a hand-written map of failure counters next to a sign-in handler. It
 ratelimit is built for an app that checks a password, an API key or a one-time code itself.
 
 - An attempt reserves its slot before you check the secret, so concurrent guesses cannot slip past the count. An unsettled reservation still counts.
-- Failures count per client address, per account and per device that signed in before, so a locked account still works from its owner's device, as [OWASP's device-cookie protocol](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies) describes.
+- Failures count per client address and per account. A browser that signed in before is outside of the account's window, so somebody who guesses at an account never locks its owner out, as [OWASP's device-cookie protocol](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies) describes.
 - IPv6 clients count per /64, so one host cannot rotate through its addresses.
 - Every account key it keeps has one fixed size, so megabyte usernames cost no more memory than short ones once hashed.
 - A refusal says how long until it frees, for a `Retry-After` header.
@@ -67,9 +67,29 @@ if !found || !user.PasswordMatches(password) { // the same user the key names
 r.Succeed()
 ```
 
-`UserKey` keys a known user by its ID. Your IDs must never change or be reused, so a rename moves no failures or trusted devices to a new user. A name no user holds counts on `NameKey` after your normalization, and a name it refuses on `RawNameKey`. `IdentityKey(issuer, subject)` keys an OpenID Connect identity. A `Device` counts only with a `UserKey`.
+`UserKey` keys a known user by its ID. Your IDs must never change or be reused, so a rename moves no failures or known browsers to a new user. A name no user holds counts on `NameKey` after your normalization, and a name it refuses on `RawNameKey`. `IdentityKey(issuer, subject)` keys an OpenID Connect identity.
 
-`Cancel` takes an attempt back without counting it, for a refusal before any secret was checked. `Request` counts a call on a route that needs no sign-in.
+### Browsers you know
+
+Keep a row for each browser a person has signed in with, and give the browser a cookie that finds it. When the cookie of a request belongs to the user it names, ask `Known` first and pass the row's ID:
+
+```go
+browser := browsers.Of(user.ID, r) // "" when the request has no such cookie
+if browser != "" && !limiter.Known(browser) {
+    browser = "" // too many sign-ins from it: from here on it is a new browser
+}
+r, err := limiter.Attempt(ratelimit.Attempt{IP: client, Account: account, Browser: browser})
+```
+
+The attempt is then not in the account's window, and you count wrong passwords on the row yourself. After a few of them, forget the browser. `Known` counts right passwords too, so a stolen cookie is no way around the limits. The ID is always your own, never a value of the request.
+
+A sign-in with two steps passes the first step's `Reservation.Binding()` in the second one's `Attempt`. A browser that was new at the password is then new at the code as well.
+
+### An answer that does not tell
+
+With `MaskAccountLimit`, a full account's window does not refuse. The `Reservation` is `Masked`, counts on the client address alone, and your app answers as for a wrong password. So nobody can find out by the answer that an account is under attack, or that it exists.
+
+`Cancel` takes an attempt back without counting it, for a refusal before any secret was checked. `Request` counts a call on a route that needs no sign-in, and `Lookup` a call your app makes for an account, such as one to a service that knows stolen passwords.
 
 ratelimit logs nothing. Past `MaxEntries` keys, a new key drops the key used longest ago. After each `Prune` and at stop, `Config.Evicted` gets one `Eviction` per dimension that dropped keys still at their limit, with their count. Log it as a warning, since a spray of keys is wider than the limiter remembers. Keep `Evicted` quick, because it runs on the limiter's own goroutine.
 
@@ -77,11 +97,11 @@ ratelimit logs nothing. Past `MaxEntries` keys, a new key drops the key used lon
 
 ## API
 
-- `New(ctx, cfg)` returns a `*Limiter` whose prune loop runs until ctx ends or `Shutdown`. `DefaultConfig()` gives 10 failures per 15 minutes per IP, 100 per hour per account, 10 per hour per device, 60 requests per minute per IP, an IPv6 /64 and 10,000 keys per dimension.
-- `(*Limiter).Attempt(Attempt)` returns a `*Reservation`, settled by `Succeed`, `Fail` or `Cancel`. `Reservation.Trusted()` reports whether the attempt counted on a device's own bucket.
+- `New(ctx, cfg)` returns a `*Limiter` whose prune loop runs until ctx ends or `Shutdown`. `DefaultConfig()` gives 10 failures per 15 minutes per IP, 100 per hour per account, 10 sign-ins per minute per known browser, 60 requests per minute per IP, 20 lookups per hour per account, an IPv6 /64 and 10,000 keys per dimension.
+- `(*Limiter).Attempt(Attempt)` returns a `*Reservation`, settled by `Succeed`, `Fail` or `Cancel`. `Known()`, `Masked()` and `Binding()` say how it was counted.
 - `(*Limiter).CheckIP(IP)` refuses when the IP's failure window is full and reserves nothing.
-- `(*Limiter).Request(IP)` counts one call on an anonymous route.
-- `IPKey(addr)`, `UserKey(id)`, `NameKey(canonical)`, `RawNameKey(raw)` and `IdentityKey(issuer, subject)` build the keys. `Device` is a 16-byte id your app gives a device it verified, and the zero `Device` is none.
+- `(*Limiter).Request(IP)` counts one call on an anonymous route, `(*Limiter).Lookup(Account)` one lookup, and `(*Limiter).Known(id)` one sign-in from a known browser.
+- `IPKey(addr)`, `UserKey(id)`, `NameKey(canonical)`, `RawNameKey(raw)` and `IdentityKey(issuer, subject)` build the keys.
 - `*RefusedError` carries `Dimension` and `RetryAfter` and matches `ErrRefused`. `*ConfigError` names the `Config` field `New` refused and matches `ErrConfigInvalid`.
 - `NewBucket(every, burst)` returns a full `*Bucket`, and `Take(now)` spends one token.
 
@@ -89,7 +109,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Unsupported by design
 
-The windows live in memory and start over when the app restarts, and two replicas of an app count apart. ratelimit does not issue or verify device cookies. Your app signs each one for a user ID, checks that binding, and passes the `Device` only for that user. It does not normalize names, since what counts as one account is your app's rule. Past `MaxEntries` keys, a new key replaces the one used longest ago and is never refused, so bound a spray across many keys elsewhere on the route.
+The windows live in memory and start over when the app restarts, and two replicas of an app count apart. ratelimit keeps no browsers and issues no cookies. Your app does, and it passes the ID of a browser only for the user that browser belongs to. It does not normalize names, since what counts as one account is your app's rule. Past `MaxEntries` keys, a new key replaces the one used longest ago and is never refused, so bound a spray across many keys elsewhere on the route.
 
 ## Contributing
 
