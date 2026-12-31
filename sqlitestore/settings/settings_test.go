@@ -1965,7 +1965,7 @@ func TestSealed(t *testing.T) {
 		t.Errorf("Sealed() of a new store = %d, %v, want 0", n, err)
 	}
 	if err := a.db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, `insert into connections values('a', 'https://a', 1, 'sealed'), ('b', 'https://b', 1, null);
+		_, err := tx.ExecContext(ctx, `insert into connections values('a', 'https://a', 1, 'sealed'), ('b', 'https://b', 1, null), ('c', 'https://c', 1, '');
 			insert into settings_secrets values('mail', 'password', 1, 'sealed', 1), ('mail', 'relay_key', 1, null, 1)`)
 		return err
 	}); err != nil {
@@ -1975,7 +1975,7 @@ func TestSealed(t *testing.T) {
 		t.Errorf("Sealed() = %d, %v, want the one of the section", n, err)
 	}
 	if n, err := count("connections.token"); err != nil || n != 2 {
-		t.Errorf("Sealed() with a column = %d, %v, want 2: one row has no token and one secret was taken out of a backup", n, err)
+		t.Errorf("Sealed() with a column = %d, %v, want 2: two rows have no token and one secret was left out of a backup", n, err)
 	}
 	for _, wrong := range []string{"connections", "connections.nothing", "nothing.token"} {
 		if n, err := count(wrong); err == nil {

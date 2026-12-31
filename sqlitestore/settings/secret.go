@@ -100,8 +100,8 @@ func OpenSealed(s *sealed.Sealer, table, row string, binding int64, text string)
 
 // Sealed counts the sealed secrets that are stored: those of all sections, and the values in
 // columns, "connections.token", which have what [Seal] gave. It opens nothing, so it needs no
-// key. An app whose key file is missing makes a new one only when this is 0: with an error
-// nobody knows, and with a new key no secret opens any more.
+// key. An app whose key file is missing makes a new one only when this is 0 for each file of
+// its store: with an error nobody knows, and with a new key no secret opens any more.
 func Sealed(ctx context.Context, q sqlitestore.Queryer, columns ...string) (all int, err error) {
 	for _, column := range append([]string{secretsTable + ".text"}, columns...) {
 		table, name, named := strings.Cut(column, ".")
@@ -109,7 +109,7 @@ func Sealed(ctx context.Context, q sqlitestore.Queryer, columns ...string) (all 
 			return 0, fmt.Errorf("%w: a secret is named table.column, not %q", ErrConfig, column)
 		}
 		n, _, e := sqlitestore.One(ctx, q, func(r *sql.Rows) (n int, err error) { err = r.Scan(&n); return n, err },
-			"select count("+quoted(name)+") from "+quoted(table))
+			"select count(nullif("+quoted(name)+", '')) from main."+quoted(table))
 		if e != nil {
 			return 0, e
 		}

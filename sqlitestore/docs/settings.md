@@ -102,6 +102,8 @@ if err == nil && n == 0 {
 }
 ```
 
+`OpenKeyFile` of `sealed` makes no key. So open the store with its sealer first, then count, and only then call `Create` of the key file. When `OpenKeyFile` gives an error, the file is there and cannot be read: go on with `&sealed.Sealer{}`, which has no key, and do not call `Create`. Count in each file of your store that has secrets, for one key seals them all.
+
 With an error nobody knows, so make none then either. Otherwise go on without the secrets, and say which file is missing. When it is back, everything opens as before. Only a person decides that the key is lost. Leave the old values where they are, since a key can turn up later: the secrets of a section are `again` until somebody has given them, and `OpenSealed` answers `ErrDoesNotOpen` for those of your own. `n` is how many have to be given again.
 
 ## After an update
