@@ -46,8 +46,10 @@ type (
 	Mark string
 )
 
+const maxCode = 64
+
 // Bytes bounds a code.
-func (Code) Bytes() (lo, hi int) { return 1, 64 }
+func (Code) Bytes() (lo, hi int) { return 1, maxCode }
 
 // Bytes bounds an id.
 func (ID) Bytes() (lo, hi int) { return 0, 1024 }

@@ -101,8 +101,8 @@ type Config struct {
 	Read, Mute, See httpwire.Access
 }
 
-// Needs is what people did with what waits.
-type Needs struct {
+// Needs is what people did with what waits. C is what can wait in the app.
+type Needs[C Codes] struct {
 	tell    map[int]func(kind string, persons ...string)
 	timer   *time.Timer
 	ends    time.Time // when timer tells the open pages that a mute is over
@@ -113,14 +113,17 @@ type Needs struct {
 }
 
 // New refuses a Config that cannot work.
-func New(c Config) (*Needs, error) { //nolint:gocritic // once, at the start
+func New[C Codes](c Config) (*Needs[C], error) { //nolint:gocritic // once, at the start
 	if c.Open == nil || c.File == "" || c.Conditions == nil || c.Caller == nil {
 		return nil, errors.New("needsapi: Config needs Open, File, Conditions and Caller")
 	}
 	if c.See.Class != httpwire.Session || !c.See.PersonOnly {
 		return nil, errors.New("needsapi: See is a Session with PersonOnly, or a key could say what its person has seen")
 	}
-	return &Needs{c: c, tell: map[int]func(string, ...string){}, first: firstSight{start: time.Now()}}, nil
+	if lo, hi := C("").Bytes(); lo != 1 || hi != maxCode || !C("").Open() || len(C("").Values()) == 0 {
+		return nil, errors.New("needsapi: the type of the codes needs Values that list them, an Open that answers true and Bytes of 1 and 64")
+	}
+	return &Needs[C]{c: c, tell: map[int]func(string, ...string){}, first: firstSight{start: time.Now()}}, nil
 }
 
 type key struct{ code, id string }
@@ -149,7 +152,7 @@ func mutes(ctx context.Context, tx *sqlitestore.Tx) ([]mute, error) {
 
 // Judge says of each entry whether it is muted, and whether it is new to a person. all is
 // what that person may see. The answer has the order of all.
-func (n *Needs) Judge[C Codes](ctx context.Context, person string, all []Entry) ([]Need[C], error) {
+func (n *Needs[C]) Judge(ctx context.Context, person string, all []Entry) ([]Need[C], error) {
 	db, err := n.db()
 	if err != nil {
 		return nil, err
@@ -236,7 +239,7 @@ func ForgetPersons(ctx context.Context, tx *sqlitestore.Tx, persons ...string) e
 	return nil
 }
 
-func (n *Needs) db() (*sqlitestore.DB, error) {
+func (n *Needs[C]) db() (*sqlitestore.DB, error) {
 	set := n.c.Open()
 	if set == nil {
 		return nil, sqlitestore.ErrClosed
@@ -249,7 +252,7 @@ const muteLife = 30 * 24 * time.Hour
 
 // mute mutes what is still as the person saw it, and answers what is not, and whether any of
 // it is not theirs alone.
-func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, person, by string) (refused []Which, others bool, _ error) {
+func (n *Needs[C]) mute(ctx context.Context, want []Marked, until time.Time, person, by string) (refused []Which, others bool, _ error) {
 	found, _, err := n.Conditions(ctx)
 	if err != nil {
 		return nil, false, err
@@ -281,7 +284,7 @@ func (n *Needs) mute(ctx context.Context, want []Marked, until time.Time, person
 
 // waits puts into there all that waits. It runs in the save of a mute: an entry that ended a
 // moment ago has to be gone here, since a mute after its [Forget] would hold for the next one.
-func (n *Needs) waits(ctx context.Context, tx *sqlitestore.Tx, found []health.Condition, there map[key]Entry) error {
+func (n *Needs[C]) waits(ctx context.Context, tx *sqlitestore.Tx, found []health.Condition, there map[key]Entry) error {
 	if n.c.Entries != nil {
 		all, err := n.c.Entries(ctx, tx)
 		if err != nil {
@@ -324,7 +327,7 @@ func settle(ctx context.Context, tx *sqlitestore.Tx, there map[key]Entry, now ti
 }
 
 // unmute ends mutes, and answers whether any of them was not of an entry of person alone.
-func (n *Needs) unmute(ctx context.Context, which []Which, person string) (others bool, _ error) {
+func (n *Needs[C]) unmute(ctx context.Context, which []Which, person string) (others bool, _ error) {
 	err := n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		for _, w := range which {
 			done, err := tx.ExecContext(ctx, "delete from needs_mutes where code = ? and id = ? and person = ''", w.Code, w.ID)
@@ -358,7 +361,7 @@ func put(ctx context.Context, tx *sqlitestore.Tx, w *Marked, person string, unti
 
 // areBack writes down that entries which were gone are there again, or a short absence weeks
 // later would count from the first one. Where the disk takes nothing, the next reading does it.
-func (n *Needs) areBack(ctx context.Context, all []key) {
+func (n *Needs[C]) areBack(ctx context.Context, all []key) {
 	if len(all) == 0 {
 		return
 	}
@@ -374,7 +377,7 @@ func (n *Needs) areBack(ctx context.Context, all []key) {
 
 // seen keeps that a person saw at at what waited. The time never goes back, but for one from
 // a clock that was ahead, and one that has not come yet is now.
-func (n *Needs) seen(ctx context.Context, person string, at time.Time) error {
+func (n *Needs[C]) seen(ctx context.Context, person string, at time.Time) error {
 	if person == "" {
 		return errors.New("needsapi: the app does not say who makes this call")
 	}
@@ -388,7 +391,7 @@ func (n *Needs) seen(ctx context.Context, person string, at time.Time) error {
 	})
 }
 
-func (n *Needs) save(ctx context.Context, do func(ctx context.Context, tx *sqlitestore.Tx) error) error {
+func (n *Needs[C]) save(ctx context.Context, do func(ctx context.Context, tx *sqlitestore.Tx) error) error {
 	db, err := n.db()
 	if err != nil {
 		return err
@@ -399,10 +402,10 @@ func (n *Needs) save(ctx context.Context, do func(ctx context.Context, tx *sqlit
 // Changed tells the open pages that something else waits than before. The app calls it when
 // its conditions or its entries have changed, with the persons where the entries are theirs
 // alone. A mute tells them by itself.
-func (n *Needs) Changed(persons ...string) { n.moved(persons...) }
+func (n *Needs[C]) Changed(persons ...string) { n.moved(persons...) }
 
 // moved tells the open pages, those of persons alone where there are any.
-func (n *Needs) moved(persons ...string) {
+func (n *Needs[C]) moved(persons ...string) {
 	n.mu.Lock()
 	all := slices.Collect(maps.Values(n.tell))
 	n.mu.Unlock()
@@ -412,7 +415,7 @@ func (n *Needs) moved(persons ...string) {
 }
 
 // tellAt sees to it that the open pages read the list again when a mute is over.
-func (n *Needs) tellAt(until time.Time) {
+func (n *Needs[C]) tellAt(until time.Time) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if until.IsZero() || !n.ends.IsZero() && !until.Before(n.ends) {

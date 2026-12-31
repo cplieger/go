@@ -6,11 +6,12 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 The answer of `needs.list` has your own type for its codes, so the API document names each of them. On the wire nothing changes.
 
-1. Take the type that your `status.get` has for its codes, or write one with `Values`, `Open` and `Bytes` as [What waits for you](needs.md#set-it-up) shows it. If your list has more than conditions in it, let `Values` list those codes too.
-2. Write `needs.Adapter[Code]()` in place of `needs.Adapter()`.
-3. If you serve `needs.list` yourself, embed `needsapi.Need[Code]` and call `needs.Judge[Code]`.
-4. A `needsapi.Marked` or `needsapi.Which` has a plain `needsapi.Code`, as before.
-5. In a client that wiregen writes, the types are `List_Code` and `Row_Code` now, after your own type. `TSNames` gives them other names.
+1. If your list has only conditions in it, take the type that your `status.get` has for its codes. Otherwise write a second type, `NeedCode`, as [What waits for you](needs.md#set-it-up) shows it. Its `Values` are the codes of your conditions and those of your own. The type of `status.get` stays as it is.
+2. Register it with `wiregen.StringEnum` where you call wiregen.
+3. Write `needsapi.New[NeedCode]` in place of `needsapi.New`, and `*needsapi.Needs[NeedCode]` where you keep it.
+4. If you serve `needs.list` yourself, embed `needsapi.Need[NeedCode]`. `needsapi.List` and `needsapi.Row` take the type too.
+5. A `needsapi.Marked` or `needsapi.Which` has a plain `needsapi.Code`, as before. Where you fill one from a row, write `needsapi.Code(row.Code)`.
+6. In a client that wiregen writes, the types of the package's own list are `List_NeedCode` and `Row_NeedCode` now. `TSNames` gives them other names.
 
 ## A check says what a save deletes
 

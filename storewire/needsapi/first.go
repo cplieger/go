@@ -29,7 +29,7 @@ type firstSight struct {
 // it, or when the app says so by another Since. An app with a list of its own takes them
 // from here, and its status can too. Beside an error of the store they are as the app has
 // them.
-func (n *Needs) Conditions(ctx context.Context) (active []health.Condition, unasked []string, err error) {
+func (n *Needs[C]) Conditions(ctx context.Context) (active []health.Condition, unasked []string, err error) {
 	n.first.mu.Lock()
 	defer n.first.mu.Unlock()
 	active, unasked, err = n.c.Conditions(ctx)
@@ -87,7 +87,7 @@ func (f *firstSight) anew(k key, since time.Time) bool {
 	return f.last != nil && (!looked || !before.IsZero() && !before.Equal(since))
 }
 
-func (n *Needs) stored(ctx context.Context) (map[key]time.Time, error) {
+func (n *Needs[C]) stored(ctx context.Context) (map[key]time.Time, error) {
 	db, err := n.db()
 	if err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func (n *Needs) stored(ctx context.Context) (map[key]time.Time, error) {
 }
 
 // keep writes what is new in is over was.
-func (n *Needs) keep(ctx context.Context, was, is map[key]time.Time) error {
+func (n *Needs[C]) keep(ctx context.Context, was, is map[key]time.Time) error {
 	return n.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		var err error
 		for k := range was {

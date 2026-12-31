@@ -22,7 +22,7 @@ const (
 )
 
 // Adapter answers the calls, for the Adapters of a table.
-func (n *Needs) Adapter[C Codes]() *httpwire.Adapter {
+func (n *Needs[C]) Adapter() *httpwire.Adapter {
 	a := &httpwire.Adapter{
 		Name: adapterName, Areas: []httpwire.Area{{Name: area, Description: "What waits for a person: what is wrong, and what somebody has to decide."}},
 		Endpoints: []httpwire.Endpoint{
@@ -51,7 +51,7 @@ func (n *Needs) Adapter[C Codes]() *httpwire.Adapter {
 			Query: reflect.TypeFor[query](), Response: reflect.TypeFor[List[C]](),
 			Summary: "List what waits for you", Description: "Answers what is wrong first, then what somebody has to decide, then what has stood still for long, and in each the oldest first.",
 		})
-		a.Bindings = append(a.Bindings, httpwire.Bind(area+".list", n.list[C]))
+		a.Bindings = append(a.Bindings, httpwire.Bind(area+".list", n.list))
 		if n.c.Changes != "" {
 			a.Endpoints[len(a.Endpoints)-1].Changes = []string{n.c.Changes}
 		}
@@ -65,7 +65,7 @@ func (n *Needs) Adapter[C Codes]() *httpwire.Adapter {
 	return a
 }
 
-func (n *Needs) watch(moved func(kind string, persons ...string)) (stop func()) {
+func (n *Needs[C]) watch(moved func(kind string, persons ...string)) (stop func()) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.telling++
@@ -78,7 +78,7 @@ func (n *Needs) watch(moved func(kind string, persons ...string)) (stop func()) 
 	}
 }
 
-func (n *Needs) list[C Codes](ctx context.Context, c httpwire.Call[none, query, none, none]) (List[C], error) {
+func (n *Needs[C]) list(ctx context.Context, c httpwire.Call[none, query, none, none]) (List[C], error) {
 	out := List[C]{At: time.Now().UTC()}
 	found, _, err := n.Conditions(ctx)
 	if err != nil {
@@ -89,7 +89,7 @@ func (n *Needs) list[C Codes](ctx context.Context, c httpwire.Call[none, query, 
 		all[i] = OfCondition(&found[i])
 	}
 	person, _ := n.c.Caller(ctx)
-	told, err := n.Judge[C](ctx, person, all)
+	told, err := n.Judge(ctx, person, all)
 	if err != nil {
 		return out, err
 	}
@@ -144,7 +144,7 @@ func page[T any](c *httpwire.Call[none, query, none, none], all []T) (l httpwire
 	return l, err
 }
 
-func (n *Needs) callMute(ctx context.Context, c httpwire.Call[none, none, muteRequest, none]) (Muted, error) {
+func (n *Needs[C]) callMute(ctx context.Context, c httpwire.Call[none, none, muteRequest, none]) (Muted, error) {
 	var until time.Time
 	if c.Body.Until != nil {
 		if until = *c.Body.Until; !until.After(time.Now()) {
@@ -166,7 +166,7 @@ func (n *Needs) callMute(ctx context.Context, c httpwire.Call[none, none, muteRe
 	return Muted{Refused: refused}, err
 }
 
-func (n *Needs) callUnmute(ctx context.Context, c httpwire.Call[none, none, unmuteRequest, none]) (none, error) {
+func (n *Needs[C]) callUnmute(ctx context.Context, c httpwire.Call[none, none, unmuteRequest, none]) (none, error) {
 	person, _ := n.c.Caller(ctx)
 	others, err := n.unmute(ctx, c.Body.Needs, person)
 	switch {
@@ -179,7 +179,7 @@ func (n *Needs) callUnmute(ctx context.Context, c httpwire.Call[none, none, unmu
 	return none{}, err
 }
 
-func (n *Needs) callSeen(ctx context.Context, c httpwire.Call[none, none, seenRequest, none]) (none, error) {
+func (n *Needs[C]) callSeen(ctx context.Context, c httpwire.Call[none, none, seenRequest, none]) (none, error) {
 	person, _ := n.c.Caller(ctx)
 	err := n.seen(ctx, person, c.Body.At)
 	if err == nil {

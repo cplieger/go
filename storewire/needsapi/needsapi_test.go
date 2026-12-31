@@ -41,7 +41,7 @@ type app struct {
 	silent []string // the codes that it cannot ask
 	set    *sqlitestore.Set
 	api    *httpwire.API
-	needs  *needsapi.Needs
+	needs  *needsapi.Needs[code]
 	person string
 	mu     sync.Mutex // a mute that is over tells from a timer
 	told   []string
@@ -95,7 +95,7 @@ func newApp(t *testing.T, edit ...func(*needsapi.Config)) *app {
 	for _, e := range edit {
 		e(&c)
 	}
-	if a.needs, err = needsapi.New(c); err != nil {
+	if a.needs, err = needsapi.New[code](c); err != nil {
 		t.Fatal(err)
 	}
 	catalog, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Ask.", NoEffect: true, PreLookup: true}})
@@ -106,7 +106,7 @@ func newApp(t *testing.T, edit ...func(*needsapi.Config)) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter := a.needs.Adapter[code]()
+	adapter := a.needs.Adapter()
 	var lists httpwire.Access
 	if watch := adapter.Watch; watch != nil {
 		lists = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
@@ -433,34 +433,34 @@ func TestConditions_firstSeen(t *testing.T) {
 		found := func() []health.Condition {
 			return []health.Condition{condition("disk_low", "", health.LevelWarning, time.Now().UTC().Truncate(time.Second))}
 		}
-		look := func(n *needsapi.Needs) (since time.Time, muted bool) {
+		look := func(n *needsapi.Needs[code]) (since time.Time, muted bool) {
 			t.Helper()
 			all, _, err := n.Conditions(t.Context())
 			if err != nil || len(all) != 1 {
 				t.Fatalf("Conditions() = %v, %v, want the one", all, err)
 			}
-			told, err := n.Judge[code](t.Context(), "ada", []needsapi.Entry{needsapi.OfCondition(&all[0])})
+			told, err := n.Judge(t.Context(), "ada", []needsapi.Entry{needsapi.OfCondition(&all[0])})
 			if err != nil {
 				t.Fatal(err)
 			}
 			return all[0].Since, told[0].MutedAt != nil
 		}
-		none := func(n *needsapi.Needs) {
+		none := func(n *needsapi.Needs[code]) {
 			t.Helper()
 			a.wrong = nil
 			if all, _, err := n.Conditions(t.Context()); err != nil || len(all) != 0 {
 				t.Fatalf("Conditions() = %v, %v, want none", all, err)
 			}
 		}
-		again := func() *needsapi.Needs {
+		again := func() *needsapi.Needs[code] {
 			t.Helper()
-			n, err := needsapi.New(config)
+			n, err := needsapi.New[code](config)
 			if err != nil {
 				t.Fatal(err)
 			}
 			return n
 		}
-		same := func(when string, n *needsapi.Needs, first time.Time) {
+		same := func(when string, n *needsapi.Needs[code], first time.Time) {
 			t.Helper()
 			if since, muted := look(n); !since.Equal(first) || !muted {
 				t.Errorf("%s: since %v and muted %t, want since %v and still muted", when, since, muted, first)
@@ -534,14 +534,14 @@ func TestJudge_aListOfItsOwn(t *testing.T) {
 			return entries, err
 		}
 	})
-	for _, ep := range a.needs.Adapter[code]().Endpoints {
+	for _, ep := range a.needs.Adapter().Endpoints {
 		if ep.Name == "needs.list" {
 			t.Error("the package serves needs.list, too")
 		}
 	}
 	judge := func() (all []string) {
 		t.Helper()
-		told, err := a.needs.Judge[code](t.Context(), a.person, entries)
+		told, err := a.needs.Judge(t.Context(), a.person, entries)
 		if err != nil || len(told) != len(entries) {
 			t.Fatal(told, err)
 		}
@@ -595,7 +595,7 @@ func TestMute_ofOnePersonAlone(t *testing.T) {
 	row := needsapi.Marked{Code: "review", ID: "7", Mark: "c1"}
 	mutedBy := func(e needsapi.Entry) string {
 		t.Helper()
-		told, err := a.needs.Judge[code](t.Context(), e.Person, []needsapi.Entry{e})
+		told, err := a.needs.Judge(t.Context(), e.Person, []needsapi.Entry{e})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -700,7 +700,7 @@ func TestMutedEntries_handedBackStayMuted(t *testing.T) {
 			return err
 		})
 	}
-	told, err := a.needs.Judge[code](t.Context(), "ada", []needsapi.Entry{entry})
+	told, err := a.needs.Judge(t.Context(), "ada", []needsapi.Entry{entry})
 	if err != nil || told[0].MutedBy != "ADA" {
 		t.Errorf("after a year it is muted by %+v, %v, want ADA", told, err)
 	}
@@ -746,14 +746,14 @@ func TestForgetPersons(t *testing.T) {
 	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		return needsapi.ForgetPersons(ctx, tx, "nobody", "", "ada")
 	})
-	told, err := a.needs.Judge[code](t.Context(), "ada", []needsapi.Entry{adas, bobs, all})
+	told, err := a.needs.Judge(t.Context(), "ada", []needsapi.Entry{adas, bobs, all})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if told[0].MutedBy != "" || told[1].MutedBy != "BOB" || told[2].MutedBy != "ADA" || !told[0].New {
 		t.Errorf("after Ada's account is gone: %+v, want Ada's unmuted and new, Bob's and everybody's as they were", told)
 	}
-	if told, err = a.needs.Judge[code](t.Context(), "bob", []needsapi.Entry{bobs}); err != nil || told[0].New {
+	if told, err = a.needs.Judge(t.Context(), "bob", []needsapi.Entry{bobs}); err != nil || told[0].New {
 		t.Errorf("what Bob has seen is new to him again: %+v, %v", told, err)
 	}
 }
@@ -769,15 +769,39 @@ func (a *app) inSave(t *testing.T, do func(context.Context, *sqlitestore.Tx) err
 	}
 }
 
+// The document reads the codes from the type of the answer.
+func TestTheListNamesTheCodesOfTheApp(t *testing.T) {
+	all := newApp(t).needs.Adapter().Endpoints
+	i := slices.IndexFunc(all, func(e httpwire.Endpoint) bool { return e.Name == "needs.list" })
+	items, _ := all[i].Response.FieldByName("Items")
+	if of, _ := items.Type.Elem().FieldByName("Code"); of.Type != reflect.TypeFor[code]() {
+		t.Errorf("an entry has a code of the type %v, want the app's own", of.Type)
+	}
+}
+
+// short is a type of an app whose codes a page from before could not read.
+type short string
+
+func (short) Values() []string    { return []string{"disk_low"} }
+func (short) Open() bool          { return true }
+func (short) Bytes() (lo, hi int) { return 1, 8 }
+
 func TestNew_refuses(t *testing.T) {
-	if _, err := needsapi.New(needsapi.Config{}); err == nil {
+	if _, err := needsapi.New[code](needsapi.Config{}); err == nil {
 		t.Error("New() takes a Config with nothing in it")
 	}
 	c := needsapi.Config{
 		File: "app", Open: func() *sqlitestore.Set { return nil }, Caller: func(context.Context) (person, name string) { return "", "" },
 		Conditions: func(context.Context) ([]health.Condition, []string, error) { return nil, nil, nil }, See: httpwire.Access{Class: httpwire.Session},
 	}
-	if _, err := needsapi.New(c); err == nil {
+	if _, err := needsapi.New[code](c); err == nil {
 		t.Error("New() lets a key say what its person has seen")
+	}
+	c.See.PersonOnly = true
+	if _, err := needsapi.New[code](c); err != nil {
+		t.Error(err)
+	}
+	if _, err := needsapi.New[short](c); err == nil {
+		t.Error("New() takes a type that a new code of 9 bytes would not fit")
 	}
 }
