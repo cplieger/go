@@ -847,6 +847,10 @@ func TestTheSettings(t *testing.T) {
 	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":4,"nightly":0,"by_hand":1,"by_key":0}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK || a.hour() != 4 {
 		t.Fatalf("%d %s, and the hour is %d", got.status, got.body, a.hour())
 	}
+	a.saved(t, 24*time.Hour)
+	if err := a.calls.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	a.made(t)
 	time.Sleep(1100 * time.Millisecond) // the name of a file has its second
 	a.made(t)
