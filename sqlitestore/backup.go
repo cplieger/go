@@ -49,6 +49,9 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		return err
 	}
 	defer done()
+	if e := d.inPlace(); e != nil {
+		return e
+	}
 	// The first copy still holds every secret, so it lies in the live folder,
 	// which no backup tool takes, and goes at the next start at the latest.
 	room := filepath.Join(d.dir, scratchName)
@@ -70,6 +73,7 @@ func (d *DB) BackupWith(ctx context.Context, to string, about func(ctx context.C
 		},
 		func() error { return enoughFor(room, d.path, walOf(d.path)) },
 		func() error { return copyInto(ctx, d.path, writing, all) },
+		d.inPlace, // else it can have been another file
 		func() error { return d.strip(ctx, all) },
 		func() error { return enoughForUsed(ctx, room, all) },
 		// Written anew, so that no page of a row taken out is left in it.
@@ -435,10 +439,16 @@ func (d *DB) Check(ctx context.Context) (problems []string, err error) {
 		return nil, err
 	}
 	defer done()
+	if e := d.inPlace(); e != nil {
+		return nil, e
+	}
 	err = with(ctx, d.path, reading, func(c *conn) (err error) {
 		problems, err = check(ctx, c)
 		return err
 	})
+	if e := d.inPlace(); e != nil { // it can have been another file
+		return nil, e
+	}
 	switch {
 	case err == nil:
 		d.found(problems)

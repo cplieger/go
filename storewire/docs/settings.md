@@ -139,6 +139,33 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 
 **A page can say it before anybody saves.** The check of the save, `settings.<name>.save.check`, warns with the code `save_deletes` and the `field` of each, such as `value.days`. It warns everybody who may read the section, also those who may delete, once nothing else in the form is wrong.
 
+**Whoever mistypes a number has a day to set it right.** Give the job that deletes one more condition: what was there before `settingsapi.SparedBefore` stays for now.
+
+```sql
+delete from runs where ended_at < :limit and ended_at > :spared
+```
+
+It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+
+Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "In a day this deletes 212 runs, the oldest from 3 March. Until then you can set it back".
+
+```go
+Losses: func(ctx context.Context, q sqlitestore.Queryer, now History, field string) (settingsapi.Loss, error) {
+	loss, _, err := sqlitestore.One(ctx, q, func(r *sql.Rows) (l settingsapi.Loss, err error) {
+		var oldest sql.NullInt64 // no rows, no oldest
+		if err = r.Scan(&l.Count, &oldest); oldest.Valid {
+			l.OldestAt = time.UnixMilli(oldest.Int64)
+		}
+		return l, err
+	}, "select count(*), min(ended_at) from runs where ended_at < ?", keepsSince(time.Now().Add(settingsapi.SpareTime), now.Days).UnixMilli())
+	return loss, err
+},
+```
+
+Count by the same condition as the job that deletes, here `keepsSince`, for the moment at which the day is over: what is not old enough yet can be by then. Where nothing would go, the check does not warn, and the save still asks for its right. A check runs while somebody types, so count by an index. Everybody who may read the section learns the number. If your history asks for a right of its own, give the section that `ReadRight`, or leave `Losses` out.
+
+Two entries of a map whose keys no path can hold are told at the map, as one warning without a number.
+
 A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something. In a set whose `Save` is `PersonOnly` every save asks for its action and every file for those of all sections, since a row that only a person may call asks first.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
@@ -172,7 +199,11 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 	if err != nil || len(st.Invalid) > 0 {
 		return err // nobody knows what somebody had chosen
 	}
-	return deleteOlder(ctx, tx, st.Value.Days)
+	spared, err := settingsapi.SparedBefore(ctx, tx, "history") // see above
+	if err != nil {
+		return err
+	}
+	return deleteOlder(ctx, tx, st.Value.Days, spared)
 })
 ```
 

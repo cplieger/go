@@ -24,7 +24,7 @@ import (
 func TestWithoutATimeZoneTheContainersClockCounts(t *testing.T) {
 	const child = "SETTINGSAPI_ZONE_CHILD"
 	if os.Getenv(child) != "" {
-		if settingsapi.General().Default != nil {
+		if settingsapi.General().Default() != (settingsapi.GeneralSettings{}) {
 			t.Fatal("the section has a zone that nobody has chosen")
 		}
 		at, err := settingsapi.GeneralSettings{}.TimeZone.Location()

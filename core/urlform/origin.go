@@ -126,7 +126,9 @@ func originHost(host string, bracketed bool) (string, OriginReason) {
 	if strings.HasSuffix(host, ".") {
 		return "", OriginTrailingDot
 	}
-	switch CheckHostname(host) {
+	// A hyphen may stand anywhere in a host that a browser opens (the URL Standard sets
+	// CheckHyphens to false), so another letter stands for it in the check.
+	switch CheckHostname(strings.ReplaceAll(host, "-", "z")) {
 	case "":
 		return asciiLower(host), ""
 	case HostnameEmptyLabel:

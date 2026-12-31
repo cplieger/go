@@ -1,0 +1,124 @@
+package settingsapi_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire/settingsapi"
+)
+
+// One machine of a map is saved by a call of the app's own.
+func TestASaveOfTheAppsOwnSparesToo(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	row := &settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+		Section: section, OwnCalls: true, RemoveAction: "shorten_history", Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"hours"}}},
+		Removes: func(was, now map[string]scan) (fields []string) {
+			for name, m := range was {
+				if now[name].Hours < m.Hours {
+					fields = append(fields, "["+name+"].hours")
+				}
+			}
+			return fields
+		},
+	}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{row}
+	})
+	for _, hours := range []port{30, 3} {
+		var at time.Time
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			was, err := section.Get(ctx, tx)
+			if err != nil {
+				return err
+			}
+			now := map[string]scan{"nas": {Hours: hours}}
+			if _, err = section.Set(ctx, tx, "ada", settings.Input[map[string]scan]{Tag: was.Tag, Value: now}); err != nil {
+				return err
+			}
+			if err = row.Shorter(ctx, tx, &was, now); err != nil {
+				return err
+			}
+			at, err = settingsapi.SparedBefore(ctx, tx, "machines")
+			return err
+		})
+		if at.IsZero() != (hours == 30) {
+			t.Errorf("after %d hours everything before %v is spared", hours, at)
+		}
+	}
+}
+
+// Somebody types 3 hours in place of 30. What is there stays for a day.
+func TestAShorterTimeSparesWhatIsThereForADay(t *testing.T) {
+	var inSaved []time.Time
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.Effects = fewerHours, "history.delete", byHours
+				r.Saved = func(ctx context.Context, tx *sqlitestore.Tx, _ settings.Stored[scan]) error {
+					at, err := settingsapi.SparedBefore(ctx, tx, "scan")
+					inSaved = append(inSaved, at)
+					return err
+				}
+			}
+		}
+	})
+	spared := func() (at time.Time) {
+		t.Helper()
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			at, err = settingsapi.SparedBefore(ctx, tx, "scan")
+			return err
+		})
+		return at
+	}
+	save := func(hours string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+hours+`,"report":false}}`)
+	}
+	view[scan](t, save("30")) // the default is 24
+	if at := spared(); !at.IsZero() {
+		t.Errorf("after a longer time everything before %v is spared", at)
+	}
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.lacks = "history.delete"
+	if got := save("3"); got.status == http.StatusOK || !spared().IsZero() {
+		t.Errorf("a save that is refused: %d, and %v", got.status, spared())
+	}
+	a.lacks = "nothing"
+	before := time.Now().Add(-time.Millisecond)
+	view[scan](t, save("3"))
+	first := spared()
+	if first.Before(before) || time.Since(first) > time.Minute {
+		t.Errorf("what is there is spared before %v, want about now", first)
+	}
+	if last := inSaved[len(inSaved)-1]; !last.Equal(first) {
+		t.Errorf("the app's Saved finds %v, want %v", last, first)
+	}
+	view[scan](t, save("40"))
+	if at := spared(); !at.Equal(first) {
+		t.Errorf("a longer time changes it to %v", at)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK || !spared().After(first) {
+		t.Errorf("a file with fewer hours: %d %s, and %v, want the day to begin anew after %v", got.status, got.body, spared(), first)
+	}
+	for hours, want := range []bool{23: true, 24: false} {
+		if hours < 23 {
+			continue
+		}
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = ?", time.Now().Add(-time.Duration(hours)*time.Hour).UnixMilli())
+			return err
+		})
+		if at := spared(); at.IsZero() == want {
+			t.Errorf("%d hours later everything before %v is spared, want something: %t", hours, at, want)
+		}
+	}
+}

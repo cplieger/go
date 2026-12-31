@@ -26,7 +26,7 @@ Your program holds only the packages you import.
 | [`xmlx`](xmlx) | Caps what an untrusted XML document can cost |
 | [`pathinside`](pathinside) | Checks that an untrusted path stays inside its root |
 | [`secretscan`](secretscan) | Tells whether a text someone is about to send holds a credential |
-| [`ratelimit`](ratelimit) | Caps wrong passwords per client, account and device |
+| [`ratelimit`](ratelimit) | A token bucket for one loop, such as the one that reads a WebSocket |
 
 ### What an app holds
 
