@@ -2,6 +2,23 @@
 
 This page lists, newest first, each change of sqlitestore that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff sqlitestore/<your version>..sqlitestore/<new version> -- sqlitestore/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The store counts what is sealed
+
+`settings.Sealed` is gone. `Set.CheckKey` counts in all files and parts, and says as well when the key file is that of another installation. See [The key of your app](key.md).
+
+1. Name each column that your key has sealed in `Part.Sealed`.
+2. Call `set.CheckKey(ctx, sealer)` after `Open`, outside of a save, in place of `settings.Sealed`. You need no names of columns and no numbers of other libraries there.
+3. Where a person gives the old key up, call `set.NewKey` with the sealer of the new one.
+
+## Settings that are not valid give no value
+
+`Section.Get` returns the value alone, and `settings.ErrInvalid` in place of one that your version does not take or cannot read. `Section.Stored` returns what `Get` returned before.
+
+1. Give `settings.New` the check of your types as its third argument, `httpwire.FieldsRefused`, or `nil` without httpwire. A default that this check refuses ends the start.
+2. Where your app acts by a setting, call `Get` with the names of the fields that this place rests on, and stop that one thing with `ErrInvalid`. The compiler finds each place, since `st.Value` no longer builds after `Get`.
+3. Where a page shows the section, call `Stored` in place of `Get`.
+4. Add `settings.ConditionCodes()` to the codes of your app, and `Settings.Conditions` to its conditions.
+
 ## A file that goes away while it is open
 
 A save into a file that somebody has deleted or replaced said that all was well, and at the next start the data was gone. It returns the new error `ErrGone` now, and the condition `store_gone` tells your people. See [Files and errors](files.md#when-the-folder-goes-away-while-your-app-runs).

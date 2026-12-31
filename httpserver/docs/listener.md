@@ -53,7 +53,7 @@ return ports.Run(ctx, &httpserver.Site{
 
 - **What fails a start:** two addresses that would share a socket, a port that is taken, and certificates that do not open. `errors.Is(err, httpserver.ErrPortsCertificates)` tells the last one, for an app that goes on without its ports. A wrong entry in the settings never does: it counts for nothing, the log line `httpserver.settings.refused` names its place, and it is a condition.
 - **The log** says once where the app answers: `httpserver.ports.opened`, with `https`, `plain` and `ops`. An app that logs its version as [`lifecycle.Begin`](https://pkg.go.dev/github.com/cplieger/go/core/lifecycle) does needs no such line of its own.
-- **The limits** are the same in every app: 10 seconds for the header of a request and 64 KiB for its size, 30 seconds for the body, 60 for the answer. A handler that needs longer, for an upload or an open line, moves its own deadline with `http.NewResponseController(w)`.
+- **The limits** are the same in every app: 10 seconds for the header of a request and 64 KiB for its size, 30 seconds for the body, 60 for the answer. A handler that needs longer, for an upload or an open line, moves its own deadline with `http.NewResponseController(w)`. That does not help a call that waits for another server, since nginx gives up after 60 seconds as well. Give the other server 45 seconds, and make a job of what can take longer.
 - **A page** also gets `Cross-Origin-Opener-Policy: same-origin`, so that a window which opened it, or which it opens, cannot send it elsewhere. Its `Permissions-Policy` shuts the camera, the microphone and the location. An app that uses one of them says so in `PagePermissions`. A sign-in at another site has to go by a redirect, since the page loses a window it has opened there.
 - **`Outer`** runs before the access log. A middleware that only adds a value to the context, such as one that resolves the client's address, belongs there. **`Inner`** runs between the gate and `Handler`. Nothing in it may replace the request, or the access log loses the route.
 - **A stop** calls `Drain` once, for what would hold it up: held requests, open lines and every WebSocket. For the held rows of [httpwire](https://github.com/cplieger/go/tree/dev/httpwire) that is `API.Shutdown`. `Drain` and the open requests have five seconds, side by side. When both are done or the time is over, the connections that are left are cut and their contexts end. `Run` returns when no handler runs any more, so nothing you close after it is still in use. A handler that listens neither to its context nor to `Drain` holds `Run` up.
@@ -61,11 +61,15 @@ return ports.Run(ctx, &httpserver.Site{
 
 ### When a person changes the settings
 
-Ask `ports.Check(ctx, &settings)` with the context of the request that saves them, before you store anything. Refuse the save when an entry is wrong (`Hosts`, `OpsHosts`, `Proxies.Positions`) or the person names a certificate from outside that cannot be used (`Files`, whose `Reason` is in the [table below](#a-certificate-from-outside)). Refuse it too when the person would shut themselves out:
+Ask `ports.Check(ctx, &settings)` with the context of the request that saves them, before you store anything. Refuse the save when an entry is wrong (`Hosts`, `OpsHosts`, `Proxies.Positions`), and when the person would shut themselves out:
 
 - `LosesName`: they came by a name that is no longer in the list.
 - `LosesProxy`: they came through a proxy that would no longer be trusted.
-- `LosesCertificate`: their browser remembers that this name has a certificate it trusts, and would refuse your app's own.
+
+A certificate from outside has a check of its own, `ports.CheckFiles(ctx, settings.Files)`. It reads the files, so ask it before your save begins and not inside it: a share that hangs would hold up every other save. Its answer tells which files the machine has, so give it only to an owner who has just signed in, and never while somebody still types. Refuse the save for either of these:
+
+- `Wrong`: the files cannot be used. Its `Reason` is in the [table below](#a-certificate-from-outside).
+- `LosesName`: their browser remembers that this name has a certificate it trusts, and would refuse your app's own.
 
 When the settings are stored, `ports.Apply(ctx, &settings)` puts them in force on every port. It needs no restart, and it fails only when no certificate could be issued, with nothing changed.
 
@@ -142,7 +146,7 @@ Below a gate, `MatchedAuthority(ctx)` answers the entry the request's `Host` mat
 
 `Dir` is an absolute path, and a `Dir` the start finds must be a directory the process owns. The start opens `Dir`'s parent for reading at every start, so the process needs read and search permission on that parent, and write permission too when the start creates `Dir`.
 
-A key file everybody can reach, by its mode or an access-control entry, is read and logged at each read, except the read-back after a write that reported an error, as a Warn `httpserver.file.reachable` with `file`, its name, `reach`, who else can reach it, as filesafe's `CheckDataFile` reports it, and `fix`, the command that closes it. One that only a user or group you admit can reach logs nothing. A `Dir` others can reach is used too, judged on the handle the store opens, and filesafe logs it. Both lines go to `CertConfig.Logger`, with every other line of the filesafe calls the store makes.
+A key file everybody can reach, by its mode or an access-control entry, is read and logged at each read, except the read-back after a write that reported an error, as a Warn `httpserver.file.reachable` with `file`, its name, `reach`, who else can reach it, as filesafe's `CheckDataFile` reports it, and `detail`, the command that closes it. One that only a user or group you admit can reach logs nothing. A `Dir` others can reach is used too, judged on the handle the store opens, and filesafe logs it. Both lines go to `CertConfig.Logger`, with every other line of the filesafe calls the store makes.
 
 On macOS and the BSDs filesafe reads no access-control list, so every reach there is unproven: each key file read but the read-back logs the line, and filesafe warns at each key file write. Each key file read there opens `Dir` for reading, so the process needs read permission on `Dir`, not only search permission, and a link put at a key file's name between the check and the open is followed only when it reaches the file the check inspected. On Windows `OpenCerts` fails at `Dir`, since filesafe makes no owner-only directory there.
 

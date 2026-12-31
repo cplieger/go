@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"reflect"
@@ -36,6 +37,12 @@ type Section[T, S any] struct {
 	// save, so compare with was. An error is answered by the section's Codes and
 	// Owners.
 	Rule func(ctx context.Context, q sqlitestore.Queryer, f *Findings, was *T, now T) error
+	// Look looks at what lies outside of the store and can take long, such as whether a file
+	// on a share is there. It runs before a save takes its turn, so no other save waits for it,
+	// and Rule gets its answer from [Looked]. A check and an import do not run it: a check asks
+	// for no recent sign-in, so it must not tell what the server has. An error is answered as
+	// one of Rule.
+	Look func(ctx context.Context, now T) (any, error)
 	// Saved writes what has to be saved in the same step. st.Changed names the
 	// fields that are new. Its error takes the whole save back. What can be
 	// refused at a field belongs into Rule, since the check does not run Saved.
@@ -69,7 +76,9 @@ type Section[T, S any] struct {
 	// the deletion itself, and where it finds none the check does not warn. A check runs while
 	// somebody types, so let it count by an index. Everybody who may read the section learns
 	// the number, whatever other right the deleted things ask for. It is optional: without it
-	// the warning has no number.
+	// the warning has no number. While the settings are not confirmed, the list of the sections
+	// has the same count for each field that Effects names for [Deletes], so name these as
+	// Removes does.
 	Losses func(ctx context.Context, q sqlitestore.Queryer, now T, field string) (Loss, error)
 	// Effects say what the app does by this section that nobody can take back, and by which
 	// fields. While nobody has confirmed the settings ([Confirmed]) it does none of that, and a
@@ -97,6 +106,14 @@ type Loss struct {
 	Count    int
 }
 
+// SectionLoss is a [Loss] by one field, such as "days", or "[nas].hours" in a map. The key of
+// a map stands in it as it is, such as "/config".
+type SectionLoss struct {
+	OldestAt time.Time `json:"oldest_at,omitzero"`
+	Field    string    `json:"field"`
+	Count    int32     `json:"count"`
+}
+
 // Row is a [Section] or an [All].
 type Row interface {
 	build(s *Set) (part, error)
@@ -113,10 +130,14 @@ type part struct {
 
 // sectionPart is a section for the calls over all of them.
 type sectionPart struct {
+	losses   func(ctx context.Context, q sqlitestore.Queryer) ([]SectionLoss, error)
 	state    func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error)
 	view     func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error)
 	before   func(ctx context.Context, q sqlitestore.Queryer) (any, error)
-	imported func(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string, lacks error) error
+	imported func(ctx context.Context, tx *sqlitestore.Tx, before any, lacks error) error
+	// tried is imported for a check: all that stands against the section, what it warns of and
+	// what it deletes, with the paths of the file.
+	tried func(ctx context.Context, q sqlitestore.Queryer, before any) (httpwire.Checked, error)
 	// lacks is why the caller may delete nothing by a file, nil when they may. ask says
 	// whether they are a person who may take an action.
 	lacks     func(ctx context.Context, ask askPerson) error
@@ -130,6 +151,7 @@ type sectionPart struct {
 	owners    []*httpwire.Owner
 	local     bool
 	person    bool   // no key makes an offer for it
+	deletes   bool   // it has the effect
 	action    string // what a file asks a person for when it deletes something
 }
 
@@ -147,7 +169,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	if slices.Contains(reserved, name) {
 		return part{}, fmt.Errorf("a section cannot be named %q, which is a call over all sections", name)
 	}
-	if err := secretsFit[S](s.Section.Secrets); err != nil {
+	if err := cmp.Or(secretsFit[S](s.Section.Secrets), s.goesBack()); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
 	read, err1 := set.asks(set.Read, s.ReadRight)
@@ -160,7 +182,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	}
 	save, err2 := set.asks(saver, s.SaveRight)
 	actions, err3 := s.removing(set, saver)
-	effects, err4 := s.effects(set.May == nil && read.Scope != save.Scope)
+	effects, err4 := s.effects()
 	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
@@ -187,14 +209,14 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 		bindings: []httpwire.Binding{
 			httpwire.Bind(row+".get", func(ctx context.Context, _ httpwire.NoParts) (v View[T], err error) {
 				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-					v, err = viewed(s.Section.Get(ctx, tx))
+					v, err = viewed(s.Section.Stored(ctx, tx))
 					return err
 				})
 				return v, err
 			}),
 			httpwire.Bind(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (v View[T], err error) {
-				if e := s.mayRemove(ctx, set, c.Body.Value, c.IfMatch); e != nil {
-					return v, e
+				if ctx, err = s.ready(ctx, set, c.Body.Value, c.IfMatch); err != nil {
+					return v, err
 				}
 				err = set.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 					v, err = viewed(s.put(ctx, tx, set.Who(ctx), c.Body, c.IfMatch))
@@ -212,19 +234,21 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, deletes: slices.ContainsFunc(effects, func(e SectionEffect) bool { return e.Effect == Deletes }), person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
-				st, err := s.Section.Get(ctx, q)
+				st, err := s.Section.Stored(ctx, q)
 				state := stateOf(name, title, st)
 				state.Effects = effects
 				return state, err
 			},
+			losses: s.losses,
 			view: func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error) {
-				st, err := s.Section.Get(ctx, q)
+				st, err := s.Section.Stored(ctx, q)
 				return reflect.ValueOf(ViewOf(st)), err
 			},
-			before:   func(ctx context.Context, q sqlitestore.Queryer) (any, error) { return s.Section.Get(ctx, q) },
+			before:   func(ctx context.Context, q sqlitestore.Queryer) (any, error) { return s.Section.Stored(ctx, q) },
 			imported: s.imported,
+			tried:    s.tried,
 			lacks:    func(ctx context.Context, ask askPerson) error { return s.lacks(ctx, set, ask) },
 			landed:   s.landed,
 		},
@@ -279,7 +303,7 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 	}
 	var was settings.Stored[T]
 	err := set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		was, err = s.Section.Get(ctx, tx)
+		was, err = s.Section.Stored(ctx, tx)
 		return err
 	})
 	if err != nil || was.Tag != tag {
@@ -289,6 +313,31 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 		return httpwire.AtFields(ctx, s.lacks(ctx, set, httpwire.RequirePerson), fields...)
 	}
 	return nil
+}
+
+type lookedKey struct{}
+
+// Looked is what the Look of the section that is being saved has answered, for its Rule, and
+// nil in a check and in an import.
+func Looked(ctx context.Context) any {
+	l, _ := ctx.Value(lookedKey{}).(looked)
+	return l.found
+}
+
+// looked is what Look has answered. Its error waits for the turn of Rule: a save that is sent
+// again has landed already, and is no failure where the share has gone meanwhile.
+type looked struct {
+	found any
+	err   error
+}
+
+// ready is what a save does before its turn.
+func (s *Section[T, S]) ready(ctx context.Context, set *Set, now T, tag string) (context.Context, error) {
+	if err := s.mayRemove(ctx, set, now, tag); err != nil || s.Look == nil {
+		return ctx, err
+	}
+	found, err := s.Look(ctx, now)
+	return context.WithValue(ctx, lookedKey{}, looked{found: found, err: err}), nil
 }
 
 // deleting are the fields by which a save deletes something, in the body of a call.
@@ -306,12 +355,17 @@ func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
 func (s *Section[T, S]) removed(was *settings.Stored[T], now T) (fields []string, named int) {
 	fields = both(s.Removes(was.Value, now))
 	named = len(fields)
-	for _, f := range was.Invalid {
-		at := f.Path
+	unread := slices.Clone(was.Unread)
+	for _, f := range was.Invalid { // the app's own Check can say it too, of a value from before
+		if f.Code == errcode.FieldMalformed {
+			unread = append(unread, f.Path)
+		}
+	}
+	for _, at := range unread {
 		if at == "body" { // the store's word for all of it
 			at = ""
 		}
-		if f.Code == errcode.FieldMalformed && !slices.Contains(fields, at) {
+		if !slices.Contains(fields, at) {
 			fields = append(fields, at)
 		}
 	}
@@ -336,7 +390,7 @@ func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *
 			if lost.Count <= 0 {
 				continue
 			}
-			w.Count, w.OldestAt = int32(min(lost.Count, math.MaxInt32)), lost.OldestAt //nolint:gosec // bounded
+			w.Count, w.OldestAt = lost.count(), lost.OldestAt
 		}
 		if at := slices.IndexFunc(all, func(o httpwire.CheckedWarning) bool { return o.Field == w.Field }); at >= 0 {
 			all[at].Count, all[at].OldestAt = 0, time.Time{} // both can mean the same things
@@ -345,6 +399,57 @@ func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *
 		all = append(all, w)
 	}
 	return all, nil
+}
+
+func (l Loss) count() int32 { return int32(min(l.Count, math.MaxInt32)) } //nolint:gosec // bounded
+
+// losses is what goes by the values of now once somebody has confirmed them, nil where
+// nobody counts it, as for an effect that names no field.
+func (s *Section[T, S]) losses(ctx context.Context, q sqlitestore.Queryer) ([]SectionLoss, error) {
+	var named []string
+	for _, e := range s.Effects {
+		if e.Effect == Deletes && len(e.Fields) == 0 {
+			return nil, nil
+		} else if e.Effect == Deletes {
+			named = both(named, e.Fields)
+		}
+	}
+	if s.Losses == nil || len(named) == 0 {
+		return nil, nil
+	}
+	st, err := s.Section.Stored(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := readable(&st, named)
+	if err != nil {
+		return nil, err
+	}
+	all := []SectionLoss{}
+	for _, f := range fields {
+		lost, err := s.Losses(ctx, q, st.Value, f)
+		if err != nil {
+			return nil, err
+		}
+		if lost.Count > 0 {
+			all = append(all, SectionLoss{Field: f, Count: lost.count(), OldestAt: lost.OldestAt})
+		}
+	}
+	return all, nil
+}
+
+// readable are fields in each entry of a section, without those whose stored value this
+// version cannot read: such a one waits for another value, also after a yes.
+func readable[T any](st *settings.Stored[T], fields []string) (all []string, err error) {
+	entries, err := entriesOf(st.Value)
+	for _, entry := range slices.Sorted(maps.Keys(entries)) {
+		for _, f := range fields {
+			if !unread(st, entry, f) {
+				all = append(all, inEntry(entry, f))
+			}
+		}
+	}
+	return all, err
 }
 
 // sayable is a path as a refusal can have it. An entry of a map whose key cannot stand in one,
@@ -387,7 +492,7 @@ func viewed[T any](st settings.Stored[T], err error) (View[T], error) { return V
 
 // put saves body in tx. A repeat of a save that has landed changes nothing.
 func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string, body Save[T, S], tag string) (settings.Stored[T], error) {
-	old, err := s.Section.Get(ctx, tx)
+	old, err := s.Section.Stored(ctx, tx)
 	if err != nil {
 		return old, err
 	}
@@ -421,7 +526,7 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string,
 // check says what put would refuse. The store looks at the section when all its
 // fields are there and of their types, the Rule before that too.
 func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S], reads bool) (httpwire.Checked, error) {
-	old, err := s.Section.Get(ctx, q)
+	old, err := s.Section.Stored(ctx, q)
 	if err != nil {
 		return httpwire.Checked{}, err
 	}
@@ -472,9 +577,9 @@ func refuses(c *httpwire.Checked) bool {
 
 // imported judges the section after an import, with before as it was. lacks is why the
 // caller may delete nothing by it.
-func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before any, changed []string, lacks error) error {
+func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before any, lacks error) error {
 	old, _ := before.(settings.Stored[T])
-	st, err := s.Section.Get(ctx, tx)
+	st, err := s.Section.Stored(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -486,17 +591,7 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 			return httpwire.AtFields(ctx, lacks, fields...)
 		}
 	}
-	refused, err := httpwire.FieldsRefused(st.Value)
-	if err != nil {
-		return err
-	}
-	body := Save[T, S]{Value: st.Value}
-	f, err := s.judge(ctx, body, &old, st.Secrets, func(f *Findings) error {
-		f.file = true
-		// The file was held to no type before. What stood here already is not its doing.
-		f.store(slices.DeleteFunc(refused, func(x errcode.Field) bool { return !touched(x.Path, changed) }))
-		return s.rule(ctx, tx, f, &old, st.Value)
-	})
+	f, _, err := s.judgeFile(ctx, tx, &old, &st)
 	if err != nil {
 		return inFile(s.Section.Name, err)
 	}
@@ -506,12 +601,60 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 	return inFile(s.Section.Name, err)
 }
 
+// judgeFile asks the Rule about a section that a file has brought in, and hands on what it warns of.
+func (s *Section[T, S]) judgeFile(ctx context.Context, q sqlitestore.Queryer, old, st *settings.Stored[T]) (of *httpwire.Findings, warned []httpwire.CheckedWarning, err error) {
+	of, err = s.judge(ctx, Save[T, S]{Value: st.Value}, old, st.Secrets, func(f *Findings) error {
+		f.file = true
+		defer func() { warned = f.warned }()
+		return s.rule(ctx, q, f, old, st.Value)
+	})
+	return of, warned, err
+}
+
+func (s *Section[T, S]) tried(ctx context.Context, q sqlitestore.Queryer, before any) (out httpwire.Checked, err error) {
+	old, _ := before.(settings.Stored[T])
+	st, err := s.Section.Stored(ctx, q)
+	if err != nil {
+		return out, err
+	}
+	f, warned, err := s.judgeFile(ctx, q, &old, &st)
+	if err != nil {
+		return out, inFile(s.Section.Name, err)
+	}
+	said, err := f.Answer()
+	if err != nil {
+		return out, err
+	}
+	if s.Removes != nil && !refuses(&said) {
+		gone, err := s.losing(ctx, q, &old, st.Value)
+		if err != nil {
+			return out, err
+		}
+		said.Warnings = append(said.Warnings, gone...)
+	}
+	out.Fields = map[string]httpwire.CheckedField{}
+	for at, x := range said.Fields {
+		if x.Code != "" { // a value that nobody can choose is no matter here
+			out.Fields[fileAt(s.Section.Name, at)] = httpwire.CheckedField{Code: x.Code, Range: x.Range}
+		}
+	}
+	for _, w := range said.Warnings {
+		w.Field = fileAt(s.Section.Name, w.Field)
+		out.Warnings = append(out.Warnings, w)
+	}
+	for _, w := range warned {
+		w.Field = s.Section.Name
+		out.Warnings = append(out.Warnings, w)
+	}
+	return out, nil
+}
+
 // landed saves what follows from a section that an import has taken.
 func (s *Section[T, S]) landed(ctx context.Context, tx *sqlitestore.Tx, changed []string) error {
 	if s.Saved == nil {
 		return nil
 	}
-	st, err := s.Section.Get(ctx, tx)
+	st, err := s.Section.Stored(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -538,6 +681,9 @@ func (*Section[T, S]) judge(ctx context.Context, body Save[T, S], old *settings.
 }
 
 func (s *Section[T, S]) rule(ctx context.Context, q sqlitestore.Queryer, f *Findings, old *settings.Stored[T], now T) error {
+	if l, _ := ctx.Value(lookedKey{}).(looked); l.err != nil {
+		return l.err
+	}
 	if s.Rule == nil {
 		return nil
 	}
@@ -618,6 +764,54 @@ func memberName(f reflect.StructField) string {
 		return f.Name
 	}
 	return name
+}
+
+// goesBack refuses a section that cannot be sent back as it is answered.
+func (s *Section[T, S]) goesBack() error {
+	if s.OwnCalls {
+		return nil
+	}
+	if at := pointerIn(reflect.TypeFor[T](), ""); at != "" {
+		return fmt.Errorf("the pointer %q is answered as null, and a save that sends that null back is refused: make it a httpwire.Null", at)
+	}
+	return nil
+}
+
+// pointerIn is the first member in t that is a pointer, and "" where there is none. The null of
+// an entry in a list or a map is taken.
+func pointerIn(t reflect.Type, at string, within ...reflect.Type) string {
+	t = opened(t)
+	switch t.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return pointerIn(t.Elem(), at, within...)
+	case reflect.Struct:
+	default:
+		return ""
+	}
+	if slices.Contains(within, t) {
+		return ""
+	}
+	for f := range t.Fields() {
+		if in := pointerAt(f, at, append(within, t)...); in != "" {
+			return in
+		}
+	}
+	return ""
+}
+
+func pointerAt(f reflect.StructField, at string, within ...reflect.Type) string {
+	if f.Tag.Get("json") == "-" || !f.IsExported() && !isPart(f) {
+		return ""
+	}
+	if !isPart(f) {
+		at = strings.TrimPrefix(at+"."+memberName(f), ".")
+	}
+	if f.Type.Kind() == reflect.Pointer {
+		if _, is := nullOf(f.Type.Elem()); !is { // the null of a *Null is taken
+			return cmp.Or(at, f.Type.String())
+		}
+	}
+	return pointerIn(f.Type, at, within...)
 }
 
 // touched reports whether path stands in one of changed, or one of them in it.

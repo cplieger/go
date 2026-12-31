@@ -110,6 +110,7 @@ callgate has no retry loop, status table, budget reserve, counter shared across 
 - [Writes and their outcome](docs/actions.md): `Act`, `Settle`, cooldowns.
 - [The write cap and the time cap](docs/write-cap.md): counted writes, response time.
 - [The cache and open checks](docs/cache-and-open-checks.md): `Cache`, `Checker`.
+- [Log lines](docs/logs.md): every line callgate writes.
 - [Refusal codes](docs/codes.md): the codes a refusal carries.
 - [Unsupported by design](docs/non-goals.md): what is left out.
 - [Upgrading](docs/migrating.md): the edits each breaking release needs.

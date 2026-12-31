@@ -187,8 +187,10 @@ func TestWriteNeedsAGateCoveringTheTable(t *testing.T) {
 					logged = append(logged, line)
 				}
 			}
-			short := slices.IndexFunc(logged, func(l string) bool { return strings.Contains(l, c.want) })
-			ungated := slices.IndexFunc(logged, func(l string) bool { return strings.Contains(l, "no HTTPSGate or HTTPGate") })
+			short := slices.IndexFunc(logged, func(l string) bool {
+				return strings.Contains(l, "httpwire.gate.credential_uncovered") && strings.Contains(l, c.want)
+			})
+			ungated := slices.IndexFunc(logged, func(l string) bool { return strings.Contains(l, "httpwire.gate.missing") })
 			if len(logged) != 2 || short < 0 || ungated < 0 {
 				t.Errorf("logged %q for archive.export, want one line holding %s and one for the write no gate passed", logged, c.want)
 			}

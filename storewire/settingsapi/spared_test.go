@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -27,7 +28,7 @@ func TestASaveOfTheAppsOwnSparesToo(t *testing.T) {
 	}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{row}
@@ -35,7 +36,7 @@ func TestASaveOfTheAppsOwnSparesToo(t *testing.T) {
 	for _, hours := range []port{30, 3} {
 		var at time.Time
 		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
-			was, err := section.Get(ctx, tx)
+			was, err := section.Stored(ctx, tx)
 			if err != nil {
 				return err
 			}
@@ -121,4 +122,101 @@ func TestAShorterTimeSparesWhatIsThereForADay(t *testing.T) {
 			t.Errorf("%d hours later everything before %v is spared, want something: %t", hours, at, want)
 		}
 	}
+}
+
+// The version before kept everything, and this one goes by 24 hours until somebody has said yes
+// to that. Then everything stays for a day all the same.
+func TestAYesSparesWhatIsThereForADay(t *testing.T) {
+	a := anew(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.Effects = []settingsapi.SectionEffect{{Effect: settingsapi.Trusts, Fields: []string{"address"}}}
+			}
+		}
+	})
+	spared := func(section string) bool {
+		t.Helper()
+		var at time.Time
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+			at, err = settingsapi.SparedBefore(ctx, tx, section)
+			return err
+		})
+		return !at.IsZero()
+	}
+	if spared("scan") {
+		t.Error("before the yes nothing may be deleted at all, and the day has begun")
+	}
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	if !spared("scan") || spared("site") {
+		t.Errorf("after the yes: the scan is spared %t, the site, which deletes nothing, %t", spared("scan"), spared("site"))
+	}
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = ?", time.Now().Add(-24*time.Hour).UnixMilli())
+		return err
+	})
+	if spared("scan") {
+		t.Error("a day later the scan is still spared")
+	}
+}
+
+// Somebody types 3 hours in place of 30 on Friday, and the server is off until Monday.
+func TestADayThatEndsWhileTheAppIsOffComesOnceMore(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.Effects = fewerHours, "history.delete", byHours
+			}
+		}
+	})
+	save := func() {
+		t.Helper()
+		for _, hours := range []string{"30", "3"} {
+			view[scan](t, a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+hours+`,"report":false}}`))
+		}
+	}
+	passed := time.Duration(0) // since the save
+	later := func(name string, spared bool) {
+		t.Helper()
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			at, err := settingsapi.SparedBefore(ctx, tx, "scan")
+			if at.IsZero() == spared {
+				t.Errorf("%s: everything before %v is spared, want something: %t", name, at, spared)
+			}
+			if ago := time.Since(at); spared && (ago < passed || ago > passed+time.Minute) {
+				t.Errorf("%s: what is older than %v is spared, want what is older than the save %v ago", name, ago, passed)
+			}
+			return err
+		})
+	}
+	pass := func(hours int) {
+		t.Helper()
+		passed += time.Duration(hours) * time.Hour
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			ms := time.Duration(hours) * time.Hour / time.Millisecond
+			_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = saved_at - ?1, again_at = max(again_at - ?1, 0)", int64(ms))
+			return err
+		})
+	}
+	save()
+	pass(20)
+	a.begin(t, true)
+	pass(5)
+	later("the day is over, and the app was on", false)
+	pass(40)
+	a.begin(t, true)
+	later("the first start after the day", true)
+	pass(23)
+	a.begin(t, true)
+	later("the second day goes on", true)
+	pass(1)
+	later("the second day is over", false)
+	a.begin(t, true)
+	later("the next start", false)
+	save()
+	passed = 0
+	pass(25)
+	a.begin(t, true)
+	later("the first start after the day of another save", true)
 }

@@ -27,7 +27,11 @@ func (s *Section[T]) fresh() (v T) {
 // decode reads a stored body. What it does not have comes from the default, and so
 // does a field that has another type now: bad names it.
 func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err error) {
-	v = s.fresh()
+	return s.decodeOver(s.fresh(), body)
+}
+
+// decodeOver is decode with v in the place of the default.
+func (*Section[T]) decodeOver(v T, body string) (_ T, bad errcode.FieldErrors, err error) {
 	if body == "" {
 		return v, nil, nil
 	}
@@ -35,11 +39,30 @@ func (s *Section[T]) decode(body string) (v T, bad errcode.FieldErrors, err erro
 	if err != nil {
 		return v, nil, err
 	}
+	broken := errcode.FieldErrors{{Path: wholeBody, Code: errcode.FieldMalformed}}
+	if !json.Valid([]byte(body)) {
+		return v, broken, nil
+	}
 	var next T // decoding into the default would bring back deleted entries of its maps
-	if !json.Valid([]byte(body)) || read(overlay(reflect.TypeFor[T](), def, []byte(body), "", &bad), &next) != nil {
-		return v, nil, fmt.Errorf("settings: section %q is no valid JSON", s.Name)
+	if read(overlay(reflect.TypeFor[T](), def, []byte(body), "", &bad), &next) != nil {
+		return v, broken, nil
 	}
 	return next, bad, nil
+}
+
+// wholeBody is the path of a section that nobody can read any of.
+const wholeBody = "body"
+
+// broken reports a stored body that nobody can read any of. A field can be named "body" too.
+func (*Section[T]) broken(body string, bad errcode.FieldErrors) bool {
+	var fields map[string]json.RawMessage
+	switch {
+	case body == "":
+		return false
+	case fieldTypes(reflect.TypeFor[T]()) == nil: // the value is one, such as a list or a map
+		return slices.ContainsFunc(bad, func(f errcode.Field) bool { return f.Path == wholeBody })
+	}
+	return json.Unmarshal([]byte(body), &fields) != nil || fields == nil
 }
 
 // overlay puts what is stored over the default, field by field. Only a struct has
@@ -76,7 +99,7 @@ func whole(t reflect.Type, def, stored json.RawMessage, at string, bad *errcode.
 	if left := entries(t, stored, at, bad); left != nil && fits(t, left) {
 		return left
 	}
-	*bad = append(*bad, errcode.Field{Path: cmp.Or(at, "body"), Code: errcode.FieldMalformed})
+	*bad = append(*bad, errcode.Field{Path: cmp.Or(at, wholeBody), Code: errcode.FieldMalformed})
 	return def
 }
 
@@ -123,9 +146,7 @@ func read(b []byte, v any) error {
 // entries goes through a list or a map of which some entry does not fit. One that
 // cannot even be empty goes. It is nil for whatever is neither.
 func entries(t reflect.Type, stored json.RawMessage, at string, bad *errcode.FieldErrors) json.RawMessage {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	var m map[string]json.RawMessage
 	var l []json.RawMessage
 	switch {
@@ -156,6 +177,25 @@ func joined(v any, otherwise json.RawMessage) json.RawMessage {
 	return b
 }
 
+// without takes the fields at these paths out of a value.
+func without(t reflect.Type, body json.RawMessage, paths []string, at string) json.RawMessage {
+	fields := fieldTypes(t)
+	var all map[string]json.RawMessage
+	if fields == nil || len(paths) == 0 || json.Unmarshal(body, &all) != nil {
+		return body
+	}
+	for name, v := range all {
+		p := below(t, at, name)
+		switch in := func(lost string) bool { return touches(lost, p) }; {
+		case slices.Contains(paths, p):
+			delete(all, name)
+		case fields[name] != nil && slices.ContainsFunc(paths, in):
+			all[name] = without(fields[name], v, paths, p)
+		}
+	}
+	return joined(all, body)
+}
+
 func isNull(b []byte) bool { return string(bytes.TrimSpace(b)) == "null" }
 
 func canBeNull(t reflect.Type) bool {
@@ -163,7 +203,24 @@ func canBeNull(t reflect.Type) bool {
 	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
 		return true
 	}
-	return false
+	return t.Implements(reflect.TypeFor[orNull]())
+}
+
+// orNull is a type whose null is a value and no missing one, such as httpwire.Null.
+type orNull interface{ NullOf() reflect.Type }
+
+// held is what a pointer or such a type is of.
+func held(t reflect.Type) reflect.Type {
+	for {
+		switch n, is := reflect.TypeAssert[orNull](reflect.Zero(t)); {
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		case is:
+			t = n.NullOf()
+		default:
+			return t
+		}
+	}
 }
 
 var (
@@ -186,9 +243,7 @@ func fieldTypes(t reflect.Type) map[string]reflect.Type {
 }
 
 func structFields(t reflect.Type) map[string]reflect.StructField {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	if t.Kind() != reflect.Struct || t.Implements(jsonText) || t.Implements(text) || reflect.PointerTo(t).Implements(jsonText) || reflect.PointerTo(t).Implements(text) {
 		return nil
 	}
@@ -212,7 +267,7 @@ func structFields(t reflect.Type) map[string]reflect.StructField {
 // the app runs. It refuses a type that would keep a secret in the open.
 func fieldsOf(v any) ([]string, error) {
 	t := reflect.TypeOf(v)
-	if t == nil {
+	if t == nil || t.Implements(reflect.TypeFor[orNull]()) {
 		return nil, errors.New("its type is no struct and no map")
 	}
 	fields := fieldTypes(t)
@@ -264,10 +319,15 @@ func find(t reflect.Type, at string, deep int, is func(f reflect.StructField, na
 
 // bare is what a pointer, a list or a map is of.
 func bare(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map || t.Kind() == reflect.Array {
-		t = t.Elem()
+	for {
+		t = held(t)
+		switch t.Kind() {
+		case reflect.Slice, reflect.Map, reflect.Array:
+			t = t.Elem()
+		default:
+			return t
+		}
 	}
-	return t
 }
 
 // openText returns the paths of all values named like a secret. The names of fields were
@@ -360,7 +420,7 @@ func anyOf(b []byte) (v any, err error) {
 func differ(t reflect.Type, a, b any, at string, all *[]string) {
 	x, isX := a.(map[string]any)
 	y, isY := b.(map[string]any)
-	if isMapOf(t) && (isX || a == nil) && (isY || b == nil) { // no map is one without entries
+	if isMapOf(t) && !t.Implements(reflect.TypeFor[orNull]()) && (isX || a == nil) && (isY || b == nil) { // no map is one without entries
 		isX, isY = true, true
 	}
 	if !isX || !isY {
@@ -408,9 +468,7 @@ func below(t reflect.Type, at, name string) string {
 }
 
 func isMapOf(t reflect.Type) bool {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	return t.Kind() == reflect.Map
 }
 
@@ -445,9 +503,7 @@ func sayable(t reflect.Type, path string) string {
 
 // has says whether a value of type t can have something at path.
 func has(t reflect.Type, path string) bool {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	switch {
 	case path == "", t.Kind() == reflect.Interface, isForm(t): // the last two are known while the app runs
 		return true
@@ -475,9 +531,7 @@ func touches(changed, path string) bool {
 
 // inside is the type of what a map or a list has, or one without fields.
 func inside(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = held(t)
 	switch t.Kind() {
 	case reflect.Map, reflect.Slice, reflect.Array:
 		return t.Elem()

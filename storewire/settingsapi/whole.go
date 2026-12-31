@@ -30,7 +30,7 @@ type Sections struct {
 	// sections that the caller may not read, too.
 	Missing [][]string `json:"missing"`
 	// Confirmed is false until somebody has said that the settings are right: the app has data
-	// from before them, or a restore, a file or a new version has changed what it goes by.
+	// from before them, or a restore, the way back to an earlier state, a file or a new version has changed what it goes by.
 	// Waits are the effects it leaves alone until then. The set of the sign-in leaves both out.
 	Confirmed *bool    `json:"confirmed,omitempty"`
 	Waits     []Effect `json:"waits,omitzero"`
@@ -57,6 +57,10 @@ type SectionState struct {
 	// what is older than a number of days. It does none of it before somebody has confirmed
 	// the settings.
 	Effects []SectionEffect `json:"effects"`
+	// Deletes is how much goes by the values of now as soon as somebody confirms them. It is
+	// there while that waits, and empty where nothing goes. It is left out where the app
+	// does not count, or where the effect names no field.
+	Deletes []SectionLoss `json:"deletes,omitzero"`
 }
 
 func stateOf[T any](name, title string, st settings.Stored[T]) SectionState { //nolint:gocritic // the store gives it by value
@@ -83,7 +87,7 @@ type ChangesQuery struct {
 	httpwire.Page
 }
 
-// Imported is what came of a file.
+// Imported is what came of a file, or in a check what would.
 type Imported struct {
 	// Changed are the fields that are new, by the section that was taken in.
 	Changed map[string][]string `json:"changed"`
@@ -156,8 +160,8 @@ func (s *Set) whole() part {
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something. What the app deletes, trusts, shares or starts by a value that the file has changed waits until somebody confirms the settings.",
-				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something. What the app deletes, trusts, shares or starts by a value that the file has changed waits until somebody confirms the settings. With the tag of " + row + "import.check it is refused for another file, and when anything has been saved since that check.",
+				Query:       reflect.TypeFor[ImportQuery](), Response: reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
 			},
 		},
 		bindings: []httpwire.Binding{
@@ -165,15 +169,18 @@ func (s *Set) whole() part {
 			httpwire.Bind(row+"changes", s.changes),
 			httpwire.BindProducer(row+"export", s.export),
 			httpwire.Bind(row+"import", s.take),
+			httpwire.Bind(row+"import.check", s.checkFile),
 		},
 	}
+	bringsIn := &out.endpoints[len(out.endpoints)-1]
+	out.endpoints = append(out.endpoints, checkRow(row, path, bringsIn))
 	if s.confirmable() {
 		access, rights, actions := s.confirmer()
 		s.confirms = rights
 		out.endpoints = append(out.endpoints, httpwire.Endpoint{
 			Name: row + "confirm", Method: http.MethodPost, Path: path + "confirm", Access: access, Adapter: adapterName, Owners: fromApp, IfMatch: true,
 			Summary:     "Say that the settings are right",
-			Description: "The app may go by its settings from now on. Where its data is older than its settings, and after a restore, a file or a new version has changed what it goes by, it deletes, trusts, shares and starts nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. If-Match has the tag of the list of the sections. Read that list first and the values after it, and show them, also after stale_version: then nobody says yes to a value they have not seen. Once more changes nothing.",
+			Description: "The app may go by its settings from now on. Where its data is older than its settings, and after a restore, the way back to an earlier state, a file or a new version has changed what it goes by, it deletes, trusts, shares and starts nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. If-Match has the tag of the list of the sections. Read that list first and the values after it, and show them, also after stale_version: then nobody says yes to a value they have not seen. Once more changes nothing.",
 			Codes:       both(s.Codes, []errcode.Code{CodeRightMissing}), PersonActions: actions, Reasons: rightReasons,
 		})
 		out.bindings = append(out.bindings, httpwire.Bind(row+"confirm", s.confirm))
@@ -192,8 +199,11 @@ func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (
 		return err
 	}
 	out.Confirmed = new(len(out.Waits) == 0)
-	if s.hasAll(ctx, s.readAll) != nil {
-		return nil
+	if slices.Contains(out.Waits, Deletes) {
+		err = s.count(ctx, q, out.Sections)
+	}
+	if err != nil || s.hasAll(ctx, s.readAll) != nil {
+		return err
 	}
 	now, err := s.bases(ctx, q)
 	if err == nil {
@@ -226,6 +236,18 @@ func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 		return err
 	})
 	return out, err
+}
+
+// count says in each section of the list how much goes by it after a yes.
+func (s *Set) count(ctx context.Context, q sqlitestore.Queryer, sections []SectionState) (err error) {
+	for _, p := range s.sections {
+		if i := slices.IndexFunc(sections, func(o SectionState) bool { return o.Name == p.name }); i >= 0 {
+			if sections[i].Deletes, err = p.losses(ctx, q); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // missing are the groups of Needs of which nothing is set.
@@ -364,7 +386,7 @@ func (s *Set) tableNames() []string {
 	return names
 }
 
-func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err error) {
+func (s *Set) take(ctx context.Context, c httpwire.Call[httpwire.None, ImportQuery, httpwire.None, httpwire.None]) (out Imported, err error) {
 	if e := s.hasAll(ctx, s.saveFile); e != nil {
 		return out, e
 	}
@@ -372,17 +394,17 @@ func (s *Set) take(ctx context.Context, c httpwire.NoParts) (out Imported, err e
 	if err != nil {
 		return out, err
 	}
-	if out, err = s.bringIn(ctx, b, httpwire.RequirePerson); err == nil {
+	if out, err = s.bringIn(ctx, b, c.Query.Tag, httpwire.RequirePerson); err == nil {
 		err = s.land(ctx)
 	}
 	return out, err
 }
 
-// bringIn saves the file b. The app does not go by it before land. ask is for what a file
-// deletes.
-func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, error) {
-	out := Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
-	b, err := s.ofToday(ctx, b)
+// bringIn saves the file sent, where nothing has changed since the check of it with tag. The app does not
+// go by it before land. ask is for what a file deletes.
+func (s *Set) bringIn(ctx context.Context, sent []byte, tag FileTag, ask askPerson) (Imported, error) {
+	out := nothingYet()
+	b, err := s.ofToday(ctx, sent)
 	if err != nil {
 		return out, err
 	}
@@ -395,12 +417,24 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 		}
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		rep, err = s.takeFile(ctx, tx, mine, b, lacks)
+		if err = s.unchanged(ctx, tx, sent, tag); err == nil {
+			rep, err = s.takeFile(ctx, tx, mine, b, lacks)
+		}
 		return err
 	})
 	if err != nil {
 		return out, err
 	}
+	return s.cameOf(&rep), nil
+}
+
+func nothingYet() Imported {
+	return Imported{Changed: map[string][]string{}, Unknown: map[string]Count{}, Sections: []string{}, Kept: []string{}, Absent: []string{}, SecretsMissing: []string{}}
+}
+
+// cameOf is what the store says of a file, as a page gets it.
+func (s *Set) cameOf(rep *settings.Report) Imported {
+	out := nothingYet()
 	out.Sections, out.Kept, out.SecretsMissing = append(out.Sections, rep.Sections...), append(out.Kept, rep.Kept...), append(out.SecretsMissing, rep.Again...)
 	maps.Copy(out.Changed, rep.Changed)
 	for _, p := range s.sections {
@@ -411,7 +445,7 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 	for name, n := range rep.Unknown {
 		out.Unknown[name] = Count(n)
 	}
-	return out, nil
+	return out
 }
 
 // ofToday is the file b as this version of the app writes it.
@@ -438,30 +472,45 @@ func (s *Set) ofToday(ctx context.Context, b []byte) ([]byte, error) {
 	return nil, err
 }
 
-// takeFile brings the file b in, and holds each section it takes to its Rule.
-func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte, lacks []error) (rep settings.Report, err error) {
+// before are the sections as they are now.
+func (s *Set) before(ctx context.Context, q sqlitestore.Queryer) (all []any, err error) {
+	all = make([]any, len(s.sections))
+	for i, p := range s.sections {
+		if all[i], err = p.before(ctx, q); err != nil {
+			return nil, err
+		}
+	}
+	return all, nil
+}
+
+// fromFile puts the file b into the store, which holds it to its own rules.
+func (s *Set) fromFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte) (settings.Report, error) {
 	rows := map[string]settings.TakeRows{}
 	for _, t := range s.Tables {
 		rows[t.Name] = t.Take
 	}
-	before := make([]any, len(s.sections))
-	for i, p := range s.sections {
-		if before[i], err = p.before(ctx, tx); err != nil {
-			return rep, err
-		}
+	rep, err := mine.Import(ctx, tx, s.Who(ctx), b, rows)
+	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
+		err = &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
+	}
+	return rep, err
+}
+
+// takeFile brings the file b in, and holds each section it takes to its Rule.
+func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.Settings, b []byte, lacks []error) (rep settings.Report, err error) {
+	before, err := s.before(ctx, tx)
+	if err != nil {
+		return rep, err
 	}
 	was, err := s.bases(ctx, tx)
 	if err != nil {
 		return rep, err
 	}
-	rep, err = mine.Import(ctx, tx, s.Who(ctx), b, rows)
-	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
-		return rep, &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
-	}
+	rep, err = s.fromFile(ctx, tx, mine, b)
 	taken := func(p *sectionPart) bool { return err == nil && slices.Contains(rep.Sections, p.name) }
 	for i, p := range s.sections {
 		if taken(p) {
-			err = p.imported(ctx, tx, before[i], rep.Changed[p.name], lacks[i])
+			err = p.imported(ctx, tx, before[i], lacks[i])
 		}
 	}
 	if err == nil { // before the app's own Saved, which can already go by the new values

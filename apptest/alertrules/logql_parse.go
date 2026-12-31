@@ -23,6 +23,7 @@ type aggNode struct {
 	inner    logExpr
 	op       string
 	grouping []string
+	without  bool
 }
 
 // rangeNode is a range aggregation over one log pipeline; by is set when
@@ -276,7 +277,8 @@ func (p *logParser) grouping() (labels []string, by bool) {
 
 func (p *logParser) agg() logExpr {
 	n := &aggNode{op: p.ident()}
-	n.grouping, _ = p.grouping()
+	before, by := p.grouping()
+	n.grouping, n.without = before, before != nil && !by
 	p.expect("(")
 	if n.op == opTopk || n.op == opBottomk {
 		p.number()
@@ -284,8 +286,8 @@ func (p *logParser) agg() logExpr {
 	}
 	n.inner = p.binary(1)
 	p.expect(")")
-	after, _ := p.grouping()
-	n.grouping = append(n.grouping, after...)
+	after, by := p.grouping()
+	n.grouping, n.without = append(n.grouping, after...), n.without || after != nil && !by
 	return n
 }
 

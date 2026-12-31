@@ -880,16 +880,16 @@ func dropReferer(req *http.Request) {
 func (p URLPolicy) judgeRedirect(req *http.Request, via []*http.Request) error {
 	ctx := req.Context()
 	if len(via) >= maxRedirects {
-		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked",
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf.redirect.blocked",
 			"reason", "too_many_redirects", "hops", len(via))
 		return ssrfErr(KindTooManyRedirects, "", fmt.Sprintf("stopped after %d redirects", maxRedirects), nil)
 	}
 	if req.URL == nil {
-		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked", "reason", reasonLabel(KindInvalidURL))
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf.redirect.blocked", "reason", reasonLabel(KindInvalidURL))
 		return ssrfErr(KindInvalidURL, "", "redirect blocked (SSRF): no URL", nil)
 	}
 	if verr := classifyURL(req.URL, p.allowedSchemes); verr != nil {
-		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf redirect blocked", "reason", reasonLabel(verr.Kind))
+		orDefault(p.logger).Log(ctx, slog.LevelWarn, "ssrf.redirect.blocked", "reason", reasonLabel(verr.Kind))
 		return refusedURL("redirect", req.URL, verr)
 	}
 	return nil
@@ -933,14 +933,22 @@ func (j *urlJudge) proxy(req *http.Request) (*url.URL, error) {
 
 func (j *urlJudge) judge(req *http.Request) error {
 	if req.URL == nil {
-		orDefault(j.logger).Log(req.Context(), slog.LevelWarn, "ssrf request blocked", "reason", reasonLabel(KindInvalidURL))
+		orDefault(j.logger).Log(req.Context(), slog.LevelWarn, "ssrf.request.blocked", "reason", reasonLabel(KindInvalidURL))
 		return ssrfErr(KindInvalidURL, "", "request blocked (SSRF): no URL", nil)
 	}
 	if verr := classifyURL(req.URL, j.policy.allowedSchemes); verr != nil {
-		orDefault(j.logger).Log(req.Context(), slog.LevelWarn, "ssrf request blocked", "reason", reasonLabel(verr.Kind))
+		orDefault(j.logger).Log(req.Context(), slog.LevelWarn, "ssrf.request.blocked", "reason", reasonLabel(verr.Kind))
 		return refusedURL("request", req.URL, verr)
 	}
 	return nil
+}
+
+func portBlocked(ctx context.Context, logger *slog.Logger, stage, reason string) {
+	if stage == "control" {
+		orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.control.blocked", "reason", reason)
+		return
+	}
+	orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.dial.blocked", "reason", reason)
 }
 
 // checkAllowedPort verifies portStr is one of the permitted ports. stage
@@ -952,11 +960,11 @@ func (j *urlJudge) judge(req *http.Request) error {
 func checkAllowedPort(ctx context.Context, allowedPorts map[uint16]struct{}, logger *slog.Logger, host, portStr, stage string) error {
 	p, parseErr := strconv.ParseUint(portStr, 10, 16)
 	if parseErr != nil {
-		orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf "+stage+" blocked", "reason", "bad_port")
+		portBlocked(ctx, logger, stage, "bad_port")
 		return ssrfErr(KindBadPort, host, "SSRF "+stage+": invalid port", parseErr).withValue(portStr)
 	}
 	if _, ok := allowedPorts[uint16(p)]; !ok {
-		orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf "+stage+" blocked", "reason", "port_not_allowed")
+		portBlocked(ctx, logger, stage, "port_not_allowed")
 		return ssrfErr(KindBadPort, host, "SSRF "+stage+": port is not allowed", nil).withValue(portStr)
 	}
 	return nil
@@ -977,13 +985,13 @@ func safeControl(policy AddressPolicy, allowedPorts map[uint16]struct{}, logger 
 			// The network is not logged: SafeDialContext is exported, so the
 			// argument is the caller's, and Go hands the hook the UDP variants of
 			// a network too (net/dial.go:206-215,303-317).
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf control blocked", "reason", "disallowed_network")
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.control.blocked", "reason", "disallowed_network")
 			return ssrfErr(KindNonPublicIP, "", "SSRF control: disallowed network", nil).withValue(network)
 		}
 
 		host, portStr, err := net.SplitHostPort(address)
 		if err != nil {
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf control blocked", "reason", "invalid_address")
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.control.blocked", "reason", "invalid_address")
 			return ssrfErr(KindInvalidURL, "", "SSRF control: invalid address", err).withValue(address)
 		}
 
@@ -995,16 +1003,16 @@ func safeControl(policy AddressPolicy, allowedPorts map[uint16]struct{}, logger 
 		// Validate IP at dial time (defense-in-depth).
 		addr, parseErr := netip.ParseAddr(host)
 		if parseErr != nil {
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf control blocked", "reason", "unparseable_ip")
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.control.blocked", "reason", "unparseable_ip")
 			return ssrfErr(KindNonPublicIP, host, "SSRF control: cannot parse IP", parseErr)
 		}
 		if addr.Zone() != "" {
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf control blocked", "reason", "zoned_or_invalid_ip")
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.control.blocked", "reason", "zoned_or_invalid_ip")
 			return ssrfErr(KindNonPublicIP, host, "SSRF control: IP is zoned", nil).withValue(addr.String())
 		}
 		addr = addr.Unmap()
 		if !policy(addr) {
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf control blocked", "reason", reasonLabel(policyDenyKind))
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.control.blocked", "reason", reasonLabel(policyDenyKind))
 			return ssrfErr(policyDenyKind, host, "SSRF control: IP is not public", nil).withValue(addr.String())
 		}
 		return nil
@@ -1036,7 +1044,7 @@ func safeDialContext(dialer *net.Dialer, policy AddressPolicy, resolver Resolver
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", "invalid_address")
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.dial.blocked", "reason", "invalid_address")
 			return nil, ssrfErr(KindInvalidURL, "", "SSRF dial: invalid address", err).withValue(addr)
 		}
 
@@ -1064,11 +1072,11 @@ func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPo
 	ips, err := resolver.LookupNetIP(dnsCtx, "ip", host)
 	cancel()
 	if err != nil {
-		orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf dial failed", "reason", "dns_failed")
+		orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf.dial.failed", "reason", "dns_failed")
 		return nil, ssrfErr(KindDNSFailed, host, "dial: DNS lookup failed", err)
 	}
 	if len(ips) == 0 {
-		orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf dial failed", "reason", "no_ips_resolved")
+		orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf.dial.failed", "reason", "no_ips_resolved")
 		// net.Resolver answers a name with no address as this not-found
 		// *net.DNSError, so a caller's errors.As sees one DNS verdict for both.
 		notFound := &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
@@ -1081,12 +1089,12 @@ func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPo
 		// A zone drops out of every Prefix.Contains match, so it is refused
 		// before the policy, which would judge the address without it.
 		if !ips[i].IsValid() || ips[i].Zone() != "" {
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", "zoned_or_invalid_ip")
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.dial.blocked", "reason", "zoned_or_invalid_ip")
 			return nil, ssrfErr(KindNonPublicIP, host, "SSRF dial: resolved IP is zoned or invalid", nil).withValue(ips[i].String())
 		}
 		safe[i] = ips[i].Unmap()
 		if !policy(safe[i]) {
-			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", reasonLabel(policyDenyKind))
+			orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.dial.blocked", "reason", reasonLabel(policyDenyKind))
 			return nil, ssrfErr(policyDenyKind, host, "SSRF dial: resolved IP is not public", nil).withValue(safe[i].String())
 		}
 	}
@@ -1120,14 +1128,14 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 		}
 		lastErr = dialErr
 	}
-	orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf dial failed", "reason", "all_addresses_failed", "ips_tried", len(dialList))
+	orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf.dial.failed", "reason", "all_addresses_failed", "ips_tried", len(dialList))
 	return nil, &dialError{msg: fmt.Sprintf("dial: all %d addresses failed", len(dialList)), cause: holdCause(lastErr)}
 }
 
 // capDialList returns the first maxDialIPs addresses of ips, logging the cut.
 func capDialList(ctx context.Context, logger *slog.Logger, ips []netip.Addr) []netip.Addr {
 	if len(ips) > maxDialIPs {
-		orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf dial capped", "resolved", len(ips), "dialing", maxDialIPs)
+		orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.dial.capped", "resolved", len(ips), "dialing", maxDialIPs)
 		return ips[:maxDialIPs]
 	}
 	return ips
@@ -1176,7 +1184,7 @@ func addrContext(ctx context.Context, deadline time.Time, left int) (context.Con
 // dialAborted is the error for a dial whose context ended before a
 // connection.
 func dialAborted(ctx context.Context, logger *slog.Logger) error {
-	orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf dial aborted", "reason", "context_cancelled")
+	orDefault(logger).Log(ctx, slog.LevelDebug, "ssrf.dial.aborted", "reason", "context_cancelled")
 	return &dialError{msg: "dial: context done before a connection", cause: holdCause(ctx.Err())}
 }
 
@@ -1205,7 +1213,7 @@ func (e *dialError) Timeout() bool {
 // could reuse a plaintext connection dialed for http.
 func refuseProtocols(ctx context.Context, tr *http.Transport, logger *slog.Logger) error {
 	if pr := tr.Protocols; pr != nil && pr.UnencryptedHTTP2() && !pr.HTTP1() {
-		orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf dial blocked", "reason", reasonLabel(KindProtocolsRefused))
+		orDefault(logger).Log(ctx, slog.LevelWarn, "ssrf.dial.blocked", "reason", reasonLabel(KindProtocolsRefused))
 		return ssrfErr(KindProtocolsRefused, "", "SSRF dial: unencrypted HTTP/2 without HTTP/1 is refused", nil)
 	}
 	return nil

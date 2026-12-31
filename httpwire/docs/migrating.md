@@ -11,6 +11,110 @@ This page lists, newest first, the steps each change to httpwire asks of you. To
 3. Answer a full line with `queue_full` and 429, in place of `job_capacity` and 503.
 4. Answer a cancel of a job that is stopping or cancelled with the job as it is.
 
+## The message of a log line is a name
+
+Each message was a sentence that began with `httpwire:`. It is a name now, and what the sentence said beyond the name stands in the new field `detail`, where the name does not say it by itself. The level and the other fields are as before, but `httpwire.rule.field_unknown` says `code_bytes` in place of `code` for a code that is no field code, when the findings have no row to hold the code against. If a test, an alert or a log query of yours looks for an old message, look for the name. [Log lines](logs.md) says when each one comes.
+
+| Old message | Name |
+| --- | --- |
+| `httpwire: an adapter's SessionTopics answered a topic none of its Topics grants, dropped it` | `httpwire.adapter.topic_ungranted` |
+| `httpwire: a handler's answer breaks its row's conditional rule` | `httpwire.answer.condition_broken` |
+| `httpwire: a handler's answer does not encode as JSON` | `httpwire.answer.encode_failed` |
+| `httpwire: a handler answered a header that breaks its rule` | `httpwire.answer.header_invalid` |
+| `httpwire: a create row answered no Location` | `httpwire.answer.location_missing` |
+| `httpwire: an answer leaves out Offers that OffersOf never filled` | `httpwire.answer.offers_unfilled` |
+| `httpwire: a handler answered a status its row does not declare` | `httpwire.answer.status_undeclared` |
+| `httpwire: the guard's RefusalAuditor panicked; the refusal is sent` | `httpwire.auditor.panicked` |
+| `httpwire: a request body did not decode` | `httpwire.body.decode_failed` |
+| `httpwire: WithCursorOwner answered "" for an admitted principal, answered internal_not_run` | `httpwire.cursor.owner_missing` |
+| `httpwire: a List row's handler answered without opening the cursor its request sent` | `httpwire.cursor.unopened` |
+| `httpwire: an error envelope is over MaxEnvelopeBytes, its fields cut` | `httpwire.envelope.fields_cut` |
+| `httpwire: an error envelope is over MaxEnvelopeBytes without fields` | `httpwire.envelope.too_large` |
+| `httpwire: the gate of a write or a WebSocket does not check it for cross-origin over every credential the table names; build GateConfig.CredentialNames from Table.CredentialNames` | `httpwire.gate.credential_uncovered` |
+| `httpwire: a write or a WebSocket reached the API with no HTTPSGate or HTTPGate in front` | `httpwire.gate.missing` |
+| `httpwire: the guard refused with a 401 and no challenge` | `httpwire.guard.challenge_missing` |
+| `httpwire: the guard refused with a code outside Guard.Codes for the row's Access` | `httpwire.guard.code_undeclared` |
+| `httpwire: the guard admitted a held or streaming row with no context to end it by, answered internal_not_run` | `httpwire.guard.context_missing` |
+| `httpwire: the guard admitted a principal the row does not admit, or by a scheme it does not accept, answered internal_not_run` | `httpwire.guard.principal_ineligible` |
+| `httpwire: a handler answered a code its row answers only before the handler` | `httpwire.handler.code_reserved` |
+| `httpwire: a handler answered a code outside its row's union` | `httpwire.handler.code_undeclared` |
+| `httpwire: a handler returned a nil *Error as its error` | `httpwire.handler.error_nil` |
+| `httpwire: a handler's error matches no code of its row` | `httpwire.handler.error_unmatched` |
+| `httpwire: a row's handler panicked` | `httpwire.handler.panicked` |
+| `httpwire: a row's handler panicked after reading past its upload cap` | `httpwire.handler.panicked_over_cap` |
+| `httpwire: a handler wrote 101 Switching Protocols, which only a Socket row's function does; not sent` | `httpwire.handler.switch_dropped` |
+| `httpwire: SetAccountHint named a hint that is not 128 bits of base64url, ignored` | `httpwire.hint.invalid` |
+| `httpwire: SetAccountHint outside a SetsCredential row's producer run, ignored` | `httpwire.hint.misplaced` |
+| `httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run` | `httpwire.hold.code_undeclared` |
+| `httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing` | `httpwire.idempotency.answer_too_large` |
+| `httpwire: the idempotency store could not confirm an answer` | `httpwire.idempotency.confirm_failed` |
+| `httpwire: the idempotency store could not look up a key` | `httpwire.idempotency.load_failed` |
+| `httpwire: the idempotency store panicked during a lookup` | `httpwire.idempotency.load_panicked` |
+| `httpwire: the committed record differs from the handler's answer, which the record replaces` | `httpwire.idempotency.record_differs` |
+| `httpwire: the record Confirm found holds another credential or request, so the run's outcome is unknown` | `httpwire.idempotency.record_foreign` |
+| `httpwire: handler returned an effectful refusal without a confirmed replay record` | `httpwire.idempotency.refusal_unrecorded` |
+| `httpwire: a Keyed request runs under its own request id` | `httpwire.idempotency.request_id_minted` |
+| `httpwire: handler returned success without a confirmed replay record` | `httpwire.idempotency.success_unrecorded` |
+| `httpwire: the guard cannot say who may read the live lists, so nobody is told of them` | `httpwire.lists.guard_failed` |
+| `httpwire: an offer is left out: its rule refused with a code that is not its handler's to answer` | `httpwire.offer.code_reserved` |
+| `httpwire: an offer is left out: its rule refused with a code outside its row's union` | `httpwire.offer.code_undeclared` |
+| `httpwire: an offer is left out: it ends with no time, no code or a code its call does not answer` | `httpwire.offer.end_invalid` |
+| `httpwire: an offer is left out: its rule's refusal cannot be written, as logged before this` | `httpwire.offer.refusal_invalid` |
+| `httpwire: an offer is left out: no OfferOf made it; a call that is not offered has a rule answering ErrNotOffered` | `httpwire.offer.unset` |
+| `httpwire: an owner's Answer returned nil, answered internal_error` | `httpwire.owner.answer_nil` |
+| `httpwire: an owner's Answer returned another code, answered internal_error` | `httpwire.owner.code_changed` |
+| `httpwire: a handler answered a server-side owner code` | `httpwire.owner.server_fault` |
+| `httpwire: a List row answered an inconsistent page` | `httpwire.page.inconsistent` |
+| `httpwire: RequirePerson called with an action its row does not list in PersonActions` | `httpwire.person.action_undeclared` |
+| `httpwire: the guard's PersonGuard answered a code only the binder answers` | `httpwire.person.code_reserved` |
+| `httpwire: the guard's PersonGuard answered a code outside its row's union` | `httpwire.person.code_undeclared` |
+| `httpwire: the guard's PersonGuard answered an error with no non-nil first *Error` | `httpwire.person.error_unmatched` |
+| `httpwire: RequirePerson called with a context that holds no row's scope` | `httpwire.person.scope_missing` |
+| `httpwire: a row's producer wrote short of or past its Content-Length, or past the held-answer bound` | `httpwire.producer.answer_incomplete` |
+| `httpwire: a row's producer failed` | `httpwire.producer.failed` |
+| `httpwire: a handler wrote a success status its row does not declare` | `httpwire.producer.status_undeclared` |
+| `httpwire: a row's producer read past its upload cap after its answer started` | `httpwire.producer.upload_over_cap` |
+| `httpwire: a code the catalog does not flag PreLookup was attempted before any slot was read` | `httpwire.refusal.code_unflagged` |
+| `httpwire: error code with no catalog row` | `httpwire.refusal.code_unknown` |
+| `httpwire: an error's detail breaks its code's detail type or the detail bounds` | `httpwire.refusal.detail_invalid` |
+| `httpwire: an error's field code is neither a field code nor in the row's union` | `httpwire.refusal.field_code_undeclared` |
+| `httpwire: an error's field breaks errcode's rules` | `httpwire.refusal.field_invalid` |
+| `httpwire: an error's field path is over the envelope's string bound` | `httpwire.refusal.field_path_too_long` |
+| `httpwire: a handler wrote a refusal into an answer it is not the whole of` | `httpwire.refusal.late` |
+| `httpwire: a nil *Error was answered` | `httpwire.refusal.nil` |
+| `httpwire: error reason outside the code grammar or over 64 bytes, left out` | `httpwire.refusal.reason_dropped` |
+| `httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused` | `httpwire.refusal.unauthorized_late` |
+| `httpwire: upstream service outside the code grammar or over 4096 bytes, left out` | `httpwire.refusal.upstream_dropped` |
+| `httpwire: an error's RetryAfter is negative; its code's default, if any, is answered` | `httpwire.refusal.wait_negative` |
+| `httpwire: what a guard or a hold does at the end of a call panicked` | `httpwire.release.panicked` |
+| `httpwire: a rule cannot be used, and its request fails: it closes a value that the field cannot have` | `httpwire.rule.closed_impossible` |
+| `httpwire: a rule cannot be used, and its request fails: it closes a value where no answer can name it, which Refuse can refuse` | `httpwire.rule.closed_unnameable` |
+| `httpwire: a rule cannot be used, and its request fails: a closed value cannot be written as JSON` | `httpwire.rule.closed_unwritable` |
+| `httpwire: a rule cannot be used, and its request fails: it refuses with a code that is none of the row's own` | `httpwire.rule.code_undeclared` |
+| `httpwire: a rule cannot be used, and its request fails: it names a field the body does not have` | `httpwire.rule.field_unknown` |
+| `httpwire: a rule cannot be used, and its request fails: it refuses with a limit that no answer can carry` | `httpwire.rule.limit_invalid` |
+| `httpwire: a rule cannot be used, and its request fails: a value of a rule cannot be written as JSON` | `httpwire.rule.value_unwritable` |
+| `httpwire: a rule cannot be used, and its request fails: it warns with a code outside the row's Warns` | `httpwire.rule.warning_undeclared` |
+| `httpwire: the sealer holds no key` | `httpwire.sealer.key_missing` |
+| `httpwire: a socket's function returned and took no connection` | `httpwire.socket.not_taken` |
+| `httpwire: a socket's function panicked, and its connection is closed` | `httpwire.socket.panicked` |
+
+The `message` of a refusal changes a little too: an error of an owner stands there without the name of its package in front, "there is no such note" in place of "notes: there is no such note". A page goes by the code, so only a test that compares the text has to follow.
+
+## A value of your own names an entry of a map by its key
+
+You have to do nothing. `FieldsRefused` names an entry of a map by its key now, as in `[nas].hours`, and finds a wrong value in a section of settings that is a map. A pointer that is nil counts as left out. If you put these fields into an `Error` yourself, look at `errcode.Field.Valid` first: a key can hold what no answer can carry.
+
+## The status of an app has one form
+
+A row named `status.get` is `GET /status`, and its answer embeds `httpwire.Conditions` ([What is wrong with the app now](binder.md#what-is-wrong-with-the-app-now)). `Derive` refuses any other form. On the wire only the document changes: `code` lists its values under `x-extensible-enum`, since a page has to show a new one too.
+
+1. Give your codes a type of their own with `Values`, `Open` and `Bytes`, if they have none.
+2. In the answer of `status.get`, embed `httpwire.Conditions[YourCode]` with no JSON name in the place of the member `conditions`, and fill it with `httpwire.ConditionsOf`.
+3. Where you call wiregen, register the type of your codes and `health.Level` with `wiregen.StringEnum`. The type of one condition is `Condition_YourCode` in the client. `TSNames` gives it another name.
+4. Generate the document and the client again. A code your page has no words for can come, so show it as it is.
+5. If your row `status.get` says something else, give it another name.
+
 ## A key outlives an update that changes how it is kept
 
 Nothing to do. When a later version keeps the answers of `Keyed` rows in another form, a resend of a write from before that update answers `outcome_unknown` and runs nothing a second time. An `IdempotencyStore` of your own finds each record by `IdempotencyKey.Sum`, as before.

@@ -30,6 +30,10 @@ type Part struct {
 	// Secret names columns, "connections.token", that are NULL in a backup, and
 	// after a restore as well unless Restored fills them.
 	Secret []string
+	// Sealed names those columns whose values the key of the app has sealed, for
+	// [Set.CheckKey]: a new key makes each of them useless. None goes into a backup, so each
+	// stands in Secret too, or its table in NoBackup.
+	Sealed []string
 	// Restored runs after a restore, before the app does, to take over what the
 	// file of today alone has. today only reads, and has gone through just the
 	// steps this part has now. It is nil when it has not, when there is no file of
@@ -263,14 +267,14 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 		func() error { return known(raise(ctx, c, before)) },
 		func() error { return links(ctx, c) },
 		func() error { return leavesOut(ctx, c, f) },
-		func() error { return known(measure(ctx, c, "pragma optimize=0x10002")) },
+		func() error { return known(spread(ctx, c, "pragma optimize=0x10002")) },
 	)
 }
 
-// measure lets SQLite look at how the rows are spread, since it picks its indexes by
+// spread lets SQLite look at how the rows are spread, since it picks its indexes by
 // that. What it has seen of a small table is forgotten again: once such a table has
 // grown, SQLite would go on walking through all of it.
-func measure(ctx context.Context, c *conn, how string) error {
+func spread(ctx context.Context, c *conn, how string) error {
 	if err := c.do(ctx, how); err != nil {
 		return err
 	}

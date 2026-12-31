@@ -22,6 +22,25 @@ type nullBodyQ6 struct {
 	Maybe   *httpwire.Null[expiryMs] `json:"maybe"`
 }
 
+// A library that does not import this one reads the type inside by the method alone.
+func TestNullOf_isTheTypeInside(t *testing.T) {
+	type limits struct {
+		httpwire.Null[expiryMs]
+	}
+	for _, tc := range []struct {
+		of   interface{ NullOf() reflect.Type }
+		want reflect.Type
+	}{
+		{httpwire.Null[expiryMs]{}, reflect.TypeFor[expiryMs]()},
+		{&httpwire.Null[[]string]{}, reflect.TypeFor[[]string]()},
+		{limits{}, reflect.TypeFor[expiryMs]()},
+	} {
+		if got := tc.of.NullOf(); got != tc.want {
+			t.Errorf("%T holds %v, want %v", tc.of, got, tc.want)
+		}
+	}
+}
+
 // Null[T]: as a request member it is required and may
 // be null; through a pointer it may also be left out; bounds and kinds apply
 // to V when Valid. An answer reads it the same way, a nil pointer written as

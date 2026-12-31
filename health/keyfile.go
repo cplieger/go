@@ -17,6 +17,17 @@ func KeyFileForeign() Code {
 		"The key file belongs to another installation, so the app cannot read the passwords and keys it has stored, and goes on without them.")
 }
 
+// KeyFileGone returns the shared code for a key file that went away while the app runs, which
+// still holds the key in memory. It is the opposite of KeyFileMissing for a person: here a
+// restart loses the key and with it every stored value, so the file has to be written again
+// first. It is urgent. It is listed as KeyFileMissing is.
+func KeyFileGone() Code {
+	c := keyFileCode("key_file_gone", "Where the key file has to be, as the app is set up.",
+		"The key file went away while the app runs. The app still has the key in memory, so write the file again before the app stops: after a restart the stored passwords and keys cannot be read any more. Until then no new one can be stored.")
+	c.Urgent = true
+	return c
+}
+
 func keyFileCode(name, path, meaning string) Code {
 	return Code{
 		Name: name, Level: LevelProblem, Meaning: meaning,

@@ -44,8 +44,11 @@ func (n *Null[T]) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// NullOf is T. By this method a library that reads types and does not import
+// this one, as sqlitestore's settings, knows a type whose null is a value.
+func (Null[T]) NullOf() reflect.Type { return reflect.TypeFor[T]() }
+
 func (Null[T]) nullType() reflect.Type { return reflect.TypeFor[Null[T]]() }
-func (Null[T]) nullOf() reflect.Type   { return reflect.TypeFor[T]() }
 
 func (n Null[T]) held() (any, bool) { return n.V, n.Valid }
 
@@ -53,7 +56,7 @@ func (n Null[T]) held() (any, bool) { return n.V, n.Valid }
 // its T or null, and by a type embedding one, which nullElem tells apart.
 type nullBox interface {
 	nullType() reflect.Type
-	nullOf() reflect.Type
+	NullOf() reflect.Type
 	held() (any, bool)
 }
 
@@ -92,7 +95,7 @@ func nullElem(t reflect.Type, side jsonshape.Side) (reflect.Type, bool) {
 	}
 	var elem reflect.Type
 	if ok {
-		elem = n.nullOf()
+		elem = n.NullOf()
 	}
 	nullElems.Store(key, elem)
 	return elem, ok
