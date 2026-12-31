@@ -2,6 +2,16 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A section is sent back as it is answered
+
+`settingsapi.Adapter` refuses a section with a field that is a pointer, at the start of your app, unless the section has `OwnCalls`. Such a field is answered as `null` while it is nil, and a save that sends this `null` back was refused.
+
+1. Make each such field a `httpwire.Null`: `Limit httpwire.Null[Days]` in place of `Limit *Days`. What is stored stays as it is, and so does the type in the answer. A pointer in a list or a map can stay.
+2. In Go it has `Valid` and `V`, and `V` is 0 where the value is `null`. So look at `Valid` first, above all in `Removes` and in the job that deletes: from "for ever" to 30 days is a shorter time, though 30 is more than 0.
+3. A save has to send the field now, as `null` where nobody has chosen. Until now it was left out. Generate your client again, and change the pages and scripts that leave it out. Where a script of your users does, make the field a `*httpwire.Null[Days]`: one that is left out goes on to be `null`. In Go it is a nil then, so ask `d != nil && d.Valid`.
+
+Do not use `httpwire.Null` in a section with an older release. It takes `sqlitestore` v1.0.0-dev.44 and `httpwire` v1.0.0-dev.140, which this one brings. Before them a stored `null` reads as your start value, so "for ever" becomes a number of days.
+
 ## A stored setting that is not valid gives no value
 
 This release goes with `sqlitestore` v1.0.0-dev.42 and `httpwire` v1.0.0-dev.138. An older `httpwire` does not find a wrong value in a map, and refuses a default that is a nil pointer. Do [its steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md) in the same change: `Section.Get` answers the value or `settings.ErrInvalid`, and `Section.Stored` what `Get` answered before.
