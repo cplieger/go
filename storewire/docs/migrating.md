@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The address of another service has one check in every app
+
+You have to do nothing. If your app has a check and codes of its own for such an address, you can take them out and use `settingsapi.Address` with `AddressCodes` and `AddressSpecs` ([The address of another service](settings.md#the-address-of-another-service)). The eight codes are the same in every app, and the shared pages get their sentences.
+
 ## A lost store is told by the store itself
 
 `sqlitestore.Create` answers `ErrLost` when there is no store and the key of your app, or a backup beside the live folder, says that there was one. Keep the question for `calls.Found` before it, which also finds the backups on a mounted share ([Backups over the API](backups.md)).

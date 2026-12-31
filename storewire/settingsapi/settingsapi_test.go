@@ -636,7 +636,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 		t.Fatal(err)
 	}
 	own := httpwire.Spec{Status: http.StatusUnprocessableEntity, Remediation: "Change it.", NoEffect: true}
-	catalog, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
+	catalog, err := httpwire.NewCatalog(settingsapi.AddressSpecs(), map[errcode.Code]httpwire.Spec{
 		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Ask.", NoEffect: true, PreLookup: true},
 		"mail_no_root":   own, "mail_no_password": own, "mail_unknown_host": own, "mail_in_the_open": own, "scan_no_mail": own,
 	})

@@ -295,6 +295,32 @@ type Status struct {
 
 `ZoneName` is the name of your setting or else of `TZ`. It is empty where the container has only a clock without a name, and then a page keeps the time of the browser.
 
+## The address of another service
+
+`settingsapi.Address` is the address of a service that your app talks to, in a section or in a row of your own. Call its `Check` in that of the section, or in the rule of your call, and let `http://` through where people run the service at home:
+
+```go
+&settings.Section[Sonarr]{
+	Name:  "sonarr",
+	Check: func(f settings.Findings, v Sonarr) { v.Address.Check(f, "address", httpclient.AllowPlaintext(true)) },
+}
+```
+
+Put `settingsapi.AddressCodes()` into the `Codes` of the section or the call, and `settingsapi.AddressSpecs()` into your catalog once.
+
+| Code | What is wrong |
+| --- | --- |
+| `address_malformed` | it is no full address, such as `192.168.1.20` alone |
+| `address_scheme` | it begins with something else than `https://` or `http://` |
+| `address_plaintext` | it begins with `http://`, and you have not allowed that |
+| `address_user_info` | a name or a password stands in it, which belongs into a setting of its own |
+| `address_host` | the host is no name and no IP address |
+| `address_port` | the port is no number from 1 to 65535 |
+| `address_query` | it holds a `?` or a `#` |
+| `address_path` | its path has a part that is `.` or `..`, a backslash or an encoded slash |
+
+`Check` looks at the text alone and changes nothing. Whether the service answers there is for your "Test" button. An empty address is none, so refuse it yourself where your app needs one. Your client reads the address with `httpclient.ParseBaseURL`, which has the same rules.
+
 ## Calls of your own
 
 - `ViewOf` makes the answer of a section, and `Save.Input` what the store takes, with the mark by which it knows a repeat.
