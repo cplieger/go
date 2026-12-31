@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of sqlitestore that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff sqlitestore/<your version>..sqlitestore/<new version> -- sqlitestore/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The store counts what is sealed
+
+`settings.Sealed` is gone. `Set.CheckKey` counts in all files and parts, and says as well when the key file is that of another installation. See [The key of your app](key.md).
+
+1. Name each column that your key has sealed in `Part.Sealed`.
+2. Call `set.CheckKey(ctx, sealer)` after `Open`, outside of a save, in place of `settings.Sealed`. You need no names of columns and no numbers of other libraries there.
+3. Where a person gives the old key up, call `set.NewKey` with the sealer of the new one.
+
 ## Settings that are not valid give no value
 
 `Section.Get` returns the value alone, and `settings.ErrInvalid` in place of one that your version does not take or cannot read. `Section.Stored` returns what `Get` returned before.
