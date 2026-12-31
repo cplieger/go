@@ -138,6 +138,7 @@ func TestADayThatEndsWhileTheAppIsOffComesOnceMore(t *testing.T) {
 			view[scan](t, a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+hours+`,"report":false}}`))
 		}
 	}
+	passed := time.Duration(0) // since the save
 	later := func(name string, spared bool) {
 		t.Helper()
 		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
@@ -145,11 +146,15 @@ func TestADayThatEndsWhileTheAppIsOffComesOnceMore(t *testing.T) {
 			if at.IsZero() == spared {
 				t.Errorf("%s: everything before %v is spared, want something: %t", name, at, spared)
 			}
+			if ago := time.Since(at); spared && (ago < passed || ago > passed+time.Minute) {
+				t.Errorf("%s: what is older than %v is spared, want what is older than the save %v ago", name, ago, passed)
+			}
 			return err
 		})
 	}
 	pass := func(hours int) {
 		t.Helper()
+		passed += time.Duration(hours) * time.Hour
 		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
 			ms := time.Duration(hours) * time.Hour / time.Millisecond
 			_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = saved_at - ?1, again_at = max(again_at - ?1, 0)", int64(ms))
@@ -172,6 +177,7 @@ func TestADayThatEndsWhileTheAppIsOffComesOnceMore(t *testing.T) {
 	a.begin(t, true)
 	later("the next start", false)
 	save()
+	passed = 0
 	pass(25)
 	a.begin(t, true)
 	later("the first start after the day of another save", true)

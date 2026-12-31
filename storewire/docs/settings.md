@@ -145,7 +145,7 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 delete from runs where ended_at < :limit and ended_at > :spared
 ```
 
-It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. If your app was switched off when the day ended, its next start gives one more day, once. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
 
 Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "In a day this deletes 212 runs, the oldest from 3 March. Until then you can set it back".
 

@@ -308,7 +308,7 @@ alter table settingsapi_shorter add column again_at integer not null default 0;`
 // goes by another value that nobody has saved, such as fewer days. So a Default gives the same
 // each time. What is in no Effects is never asked about.
 //
-// It also gives the day of [SparedBefore] once more where it has ended while the app was off.
+// It also gives the day of [SparedBefore] once more, at the first start after it.
 func (s *Set) Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
 	if err := spareAgain(ctx, tx); err != nil {
 		return err
