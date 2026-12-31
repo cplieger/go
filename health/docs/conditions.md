@@ -119,6 +119,35 @@ c.Facts.SetText("path_kind", "folder")
 c.Facts.SetText("grant", "other")
 ```
 
+## The shared codes of the key file
+
+`health.KeyFileMissing()` is the one code for a key file that is gone while something sealed with its key is still stored, such as the password of another service. It is a `problem` without a subject. Its text fact `path` says where the file has to be, so a person can put it back.
+
+A key file that is not there can mean three things, so ask your store before you make a key:
+
+| Sealed values in the store | What it is | What your app does |
+| --- | --- | --- |
+| none, in a store that was just made or has never held one | a first start | makes the key |
+| some | a lost key file | makes no key, raises this condition and goes on without these values |
+| the store cannot be asked | not known | makes no key, and shows the store's own condition |
+
+With [`sealed`](../../core/sealed/docs/key-file.md), the key file is not there when `OpenKeyFile` returns no error and its `Sealer` has no current key in `KeyIDs`. Any error of `OpenKeyFile` is another fault, such as a file of another user or a second program that holds it: the file can be there, so do not raise this condition for it. A `Sealer` answers `ErrNoKey` in both cases, so do not go by that.
+
+```go
+keys, err := sealed.OpenKeyFile(ctx, keyPath, opts...)
+if err == nil && keys.Sealer().KeyIDs().Current == "" && sealedValues > 0 {
+	c := health.Condition{Code: "key_file_missing", Level: health.LevelProblem, Since: since}
+	c.Facts.SetText("path", health.Text(keyPath))
+}
+```
+
+`health.KeyFileForeign()` is the code `key_file_foreign`, for a key file that is there and holds another key, such as that of another installation. It has the same level and the same fact. Nothing stored opens then, and without this condition the app looks healthy. A sealed value does not name its key, so keep the id of the key you seal with beside the values: `KeyIDs().Current`, which is no secret. When it is neither the `Current` nor the `Previous` id at the start, the key file is a foreign one. Write the new id after each rotation.
+
+Two ways lead out of both:
+
+- **The right file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
+- **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
+
 ## Testing derived conditions
 
 Call `Validate` once in a test. It checks the list itself and returns every problem joined. It wants:

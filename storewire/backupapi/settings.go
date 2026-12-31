@@ -69,8 +69,16 @@ func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
 		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
 		RemoveRight: c.c.Restore.Scope, RemoveAction: keepFewer,
-		Removes: func(was, now Settings) bool {
-			return removes(was.Nightly, now.Nightly) || removes(was.ByHand, now.ByHand) || removes(was.ByKey, now.ByKey)
+		Removes: func(was, now Settings) (fields []string) {
+			for _, k := range []struct {
+				field    string
+				was, now Kept
+			}{{"nightly", was.Nightly, now.Nightly}, {"by_hand", was.ByHand, now.ByHand}, {"by_key", was.ByKey, now.ByKey}} {
+				if removes(k.was, k.now) {
+					fields = append(fields, k.field)
+				}
+			}
+			return fields
 		},
 	}
 }
