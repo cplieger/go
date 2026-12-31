@@ -25,11 +25,12 @@ func NewSeriesKeeper(codes Codes) *SeriesKeeper { return &SeriesKeeper{codes: co
 // series such a code had in the answer before is there again with its value,
 // also when configured no longer has its id. It is active at once when active
 // has the condition. A series that no answer had yet is as Codes.Series gives
-// it, so after a restart a code that nobody can ask is at 0.
+// it: after a restart 0, and none at all for an id that is not in configured.
+// Of two calls at the same time the one that ends last is kept.
 func (k *SeriesKeeper) Series(active []Condition, configured map[string][]string, unknown ...string) []Series {
+	now := k.codes.Series(active, configured) // it logs, so not under the lock
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	now := k.codes.Series(active, configured)
 	for _, was := range k.last {
 		if !slices.Contains(unknown, was.Code) {
 			continue
