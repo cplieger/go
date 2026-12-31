@@ -75,7 +75,7 @@ A cancel is a request, and a running job stops at the next place where it can. S
 
 ## After a restart
 
-Every job that was `queued`, `running` or `ending` when your app ended is `interrupted`, with the time, but for one whose outcome is `unknown`. It is never "running" for good, and it stays in the list. What the clock or your app itself has started comes again as a new job. A person starts their own work again when they still want it.
+Every job that was `queued`, `running` or `ending` when your app ended is `interrupted`, with the time, but for one whose outcome is `unknown`. It is never "running" for good, and it stays in the list. If your app takes its waiting work up again after a start, that job is `queued` as before, under its old number, and not `interrupted`. Say on your page which of the two it does. What the clock or your app itself has started comes again as a new job. A person starts their own work again when they still want it.
 
 Start only what is due, 30 seconds after your app is up. The time at which a large job has ended is stored, also when it failed, so a restart does not begin it anew. If a job had an effect outside your app, such as a file that was moved, look at what is there before you start it again ([2.3](app-api-layer.md#23-commit-an-outside-writes-intent-before-dispatch)).
 
