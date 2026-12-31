@@ -211,7 +211,7 @@ said.Record(active)
 Call `Record` from the one loop that derives your conditions, since two calls at once could write an end before its begin. It writes a line only for what is new since the call before:
 
 | Line | Level | When |
-|---|---|---|
+| --- | --- | --- |
 | `condition.state.began` | ERROR for a problem, WARN for a warning | The condition is there for the first time. After a restart each one that stands begins once more. |
 | `condition.state.changed` | the same | One of its facts changed. A fact with `Reading: true` moves by itself, so it never counts. |
 | `condition.state.ended` | INFO | The condition is gone. |
