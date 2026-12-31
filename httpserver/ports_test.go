@@ -105,8 +105,12 @@ func TestPorts_sayWhereTheyAre(t *testing.T) {
 		c.Logger = log
 		if !ops {
 			c.Addrs.Ops, c.Metrics, c.Healthz, c.Readyz = "", nil, nil, nil
+			c.Settings.OpsHosts = []string{"prometheus"}
 		}
-		_, _, stop := openPorts(t, c)
+		p, _, stop := openPorts(t, c)
+		if !ops && (p.Addrs().Ops != "" || p.OpsHosts().Size() != 1) {
+			t.Errorf("an app with an operations port of its own: Addrs().Ops %q, %d names for it, want none and 1", p.Addrs().Ops, p.OpsHosts().Size())
+		}
 		if err := stop(); err != nil {
 			t.Fatal(err)
 		}
