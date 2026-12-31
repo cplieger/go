@@ -28,11 +28,11 @@ func mounted(dir string) error {
 	return err
 }
 
-// orNotMounted is err, or [ErrNotMounted] where a folder cannot be entered that is a part of
-// the container: an image can bring one along that belongs to another user, and on the
-// machine there is none whose rights a person could change.
+// orNotMounted is err, or [ErrNotMounted] where a folder is a part of the container that has no
+// store, or cannot be entered: an image can bring one along that belongs to another user, and
+// on the machine there is none whose rights a person could change.
 func orNotMounted(dir string, err error) error {
-	if errors.Is(err, fs.ErrPermission) {
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrMissing) {
 		if e := mounted(dir); errors.Is(e, ErrNotMounted) {
 			return e
 		}

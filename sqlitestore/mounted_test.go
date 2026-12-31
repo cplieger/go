@@ -67,6 +67,13 @@ func TestCreate_inAContainer(t *testing.T) {
 			if err := os.RemoveAll(c.Dir); err != nil { // the reset has made one
 				t.Fatal(err)
 			}
+			missing := sqlitestore.ErrMissing
+			if tt.refused {
+				missing = sqlitestore.ErrNotMounted
+			}
+			if _, err := sqlitestore.Open(t.Context(), c); !errors.Is(err, missing) {
+				t.Errorf("Open() error = %v, want %v", err, missing)
+			}
 			s, err := sqlitestore.Create(t.Context(), c)
 			if err == nil {
 				closed(t, s)

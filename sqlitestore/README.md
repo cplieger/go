@@ -60,7 +60,7 @@ One `Save` can hold thousands of rows: loop over `ExecContext`, or pass them as 
 
 A read inside a save of the same file is refused with `ErrNested`, because it would not see what the save has done. So a library that asks your app something in the middle of a save hands over the open transaction: `func(ctx context.Context, tx *sqlitestore.Tx) error`.
 
-`Open` never makes a file that was there before, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`. A file that is new in a version of your app is made by the update.
+`Open` never makes a file that was there before, because a disk that is not mounted looks like a first start. Your app decides that, and calls `Create`, which refuses when a backup or a key says that there was a store. A file that is new in a version of your app is made by the update.
 
 ## API
 

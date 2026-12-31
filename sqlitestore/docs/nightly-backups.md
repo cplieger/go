@@ -102,7 +102,13 @@ A restore replaces everything since the backup. Let only an admin start it, say 
 
 `Source` says from which backup a file was restored and when, also when that was done by the command on the server. Use it to tell the person once what they see now.
 
-Before a first start look into the list. An app that has lost its store and still has backups is not new: offer them, and do not call `Create`.
+An app that has lost its store and still has backups is not new. `Create` returns `sqlitestore.ErrLost` then: when the folder `backups` beside the live one has a backup or names another folder, and when one of `Config.Signs` is there. Name the file with your key in `Signs`, and your folder for the backups if it lies elsewhere:
+
+```go
+config.Signs = []string{"/config/notes.key"}
+```
+
+End the start with that error, and log `storecmd.Explain`. It names the commands to take a backup back and to begin with nothing. An app whose setup shows the backups to whoever sets it up goes on with `CreateAnew`.
 
 ## The settings of a backup alone
 
