@@ -44,6 +44,8 @@ type State struct {
 	Waiting int
 	// Unknown is set after a save whose end nobody knows.
 	Unknown bool
+	// Gone is set while the file or its log is not in its place, and saves are [ErrGone].
+	Gone bool
 	// DamagedSince is when [DB.Check] has first found the damage that the last one found
 	// too, also before a restart, and zero without any.
 	DamagedSince time.Time
@@ -137,14 +139,18 @@ func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
 	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max, DamagedSince: d.damaged}
 	d.mu.Unlock()
+	s.Gone = d.inPlace() != nil
+	if ctx.Value(saving{}) == nil { // the logger of the app can use the store
+		defer d.say()
+	}
 	var noRoom, noSize error
 	s.DiskBytes, noRoom = room(d.dir)
-	if !s.Unknown { // else it answers nothing
+	if !s.Unknown && !s.Gone { // else it answers nothing, or only once a read has ended
 		noSize = d.asStore(ctx, func(q asks) error {
 			return q.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
 		})
 	}
-	unsized := s.Unknown || noSize != nil
+	unsized := s.Unknown || s.Gone || noSize != nil
 	if unsized {
 		s.Unasked = append(s.Unasked, CondFull, CondNearFull)
 	}

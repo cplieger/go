@@ -59,9 +59,22 @@ No text of an error holds a path or a stored value. When a function of your app 
 | an error of your function | no | what it meant |
 | the context's error | no | nothing |
 | `ErrFull`, `ErrBusy` | no | answers "try again later" |
+| `ErrGone` | no | goes on with what it can do without a save, and says that the data folder is not in its place |
 | `Conflict(err)` is true | no | answers what was not unique, or what a row still points at |
 | `ErrClosed` | no | nothing, it is closing |
 | `ErrUnknown` | nobody knows | ends itself, or closes the set and opens it again |
+
+### When the folder goes away while your app runs
+
+Somebody deletes the folder, moves it, or the disk below it is gone. SQLite does not see that and would save on into a file that nobody finds again. So each save looks at its end whether the file and its log are still the ones that were opened. If not, it is `ErrGone`, nothing is kept, and the file has the condition `store_gone`.
+
+Reads go on over the connections that are open. Nothing new is made in the old place, and nothing is read from another file that lies there. `Backup` and `Check` are `ErrGone` too. When the same file is back, saves go on by themselves. To take up another file, such as a backup, close the store and open it again.
+
+On a file system in user space (FUSE), such as mergerfs, the number of a file can change while it is open. There only a missing file counts, and not another one in its place.
+
+A share that somebody mounts over the folder on the host is not seen in a container, which goes on in the folder below.
+
+### When nobody knows
 
 After `ErrUnknown` every save and read of the file is refused, and `DB.Stopped` is closed. The reason is a disk that failed at the last step of a save. What the system then shows can differ from what the disk has. Opening again writes the log anew first, so what your app reads afterwards is on the disk.
 

@@ -12,6 +12,9 @@ import (
 const (
 	// CondUnknown: nobody knows how a save ended, and the file takes no more.
 	CondUnknown = "store_end_unknown"
+	// CondGone: the file or its log was deleted or replaced while it was open, or its disk
+	// has gone. No save is taken until it is back.
+	CondGone = "store_gone"
 	// CondDamaged: the last [DB.Check] has found damage. A backup brings the data back.
 	CondDamaged = "store_damaged"
 	// CondFailing: for two minutes SQLite or the disk has refused every save.
@@ -38,6 +41,7 @@ func ConditionCodes() health.Codes {
 	const file = "store_file"
 	return health.Codes{
 		{Name: CondUnknown, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "Nobody knows whether the last save is on the disk, and the file takes no more saves and reads until it is opened anew."},
+		{Name: CondGone, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The file is no longer in its place, so nothing can be saved. Bring the disk or the folder back."},
 		{Name: CondDamaged, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The last check has found damage in the data. A backup brings it back."},
 		{Name: CondFailing, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "For two minutes or more nothing could be saved."},
 		{Name: CondFull, Subject: file, Level: health.LevelProblem, Urgent: true, Facts: size, Meaning: "The file has reached its limit, or has a hundredth of it left. It takes nothing, or soon nothing, that needs more room."},
@@ -63,6 +67,7 @@ func (d *DB) wrong(s *State) {
 		}
 	}
 	add(s.Unknown, CondUnknown, time.Time{})
+	add(s.Gone, CondGone, time.Time{})
 	add(!s.DamagedSince.IsZero(), CondDamaged, s.DamagedSince)
 	add(!s.FailingSince.IsZero() && time.Since(s.FailingSince) >= failing, CondFailing, s.FailingSince)
 	add(full, CondFull, time.Time{})

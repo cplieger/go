@@ -49,6 +49,7 @@ slog.Error("store.export.failed", "detail", err.Error()) // the text of an error
 
 - **A logger is known by its type or its name:** a parameter, a field or a variable of a type such as `*slog.Logger`, and else anything called `log`, `logger`, `slog` or `...Log`. So `s.toasts.Error("could not save")` is none.
 - **Anything else counts by the form of the call:** `InfoContext` and its like, or a constant message with the name of a field after it.
+- **`Log` of a [`slogx.Limited`](../README.md)** is a line too. Its message is the fifth argument.
 
 ### Where the name may come from
 
