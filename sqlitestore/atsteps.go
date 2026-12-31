@@ -36,10 +36,11 @@ func (d *DB) AtSteps(ctx context.Context, steps map[string]int, fill, read func(
 		x.step = steps[p.Name]
 		at[p.Name], then[i].Steps = x, p.Steps[:x.step]
 	}
-	if e := d.enter(); e != nil {
+	u, e := d.enter("read")
+	if e != nil {
 		return e
 	}
-	defer d.leave()
+	defer d.leave(u)
 	ctx, ended := d.long(ctx)
 	defer ended(&err)
 	room := filepath.Join(d.dir, scratchName)
