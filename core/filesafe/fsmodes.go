@@ -24,6 +24,7 @@ const (
 	smbMagic   uint32 = 0x517b
 	cifsMagic  uint32 = 0xff534d42
 	smb2Magic  uint32 = 0xfe534d42
+	fuseMagic  uint32 = 0x65735546
 )
 
 // fsMagicOf returns the type of the filesystem f's object lives on.
@@ -35,11 +36,18 @@ func fsMagicOf(f *os.File) (magic uint32, err error) {
 	return magic, err
 }
 
-// onSMB reports that f's object lives on an SMB share, or that nobody can tell. Both
-// callers take the careful way then: a move by a link, and a lock that counts as held.
+// onSMB reports that f's object lives on an SMB share, or that nobody can tell: a move by
+// a link is right everywhere.
 func onSMB(f *os.File) bool {
 	magic, err := fsMagicOf(f)
 	return err != nil || magic == cifsMagic || magic == smb2Magic
+}
+
+// deniesHeldLocks reports that EACCES from flock can mean on f's filesystem that somebody
+// holds the lock: SMB says it so, and a FUSE program can hand on what a share below it says.
+func deniesHeldLocks(f *os.File) bool {
+	magic, err := fsMagicOf(f)
+	return err != nil || magic == cifsMagic || magic == smb2Magic || magic == fuseMagic
 }
 
 // modesEnforced reports whether the filesystem f's object lives on stores

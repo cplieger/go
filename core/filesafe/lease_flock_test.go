@@ -656,6 +656,42 @@ func TestTryLease_heldByAnotherAccount(t *testing.T) {
 	}
 }
 
+// The directory above moves to another one while the owner is judged. The holder of the file
+// that was opened says nothing about the file now at the name.
+func TestTryLease_heldByAnotherAccountUnderAnotherName(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to chown the lock file to another uid")
+	}
+	base := t.TempDir()
+	path := filepath.Join(base, "dir", "app.lock")
+	for _, dir := range []string{"dir", "other"} {
+		name := filepath.Join(base, dir, "app.lock")
+		if err := errors.Join(os.Mkdir(filepath.Dir(name), 0o700), os.WriteFile(name, nil, 0o600), os.Chown(name, 65534, 65534)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	orig := leaseOpenedHook
+	t.Cleanup(func() { leaseOpenedHook = orig })
+	leaseOpenedHook = func(string) {
+		if err := errors.Join(os.Rename(filepath.Join(base, "dir"), filepath.Join(base, "away")), os.Rename(filepath.Join(base, "other"), filepath.Join(base, "dir"))); err != nil {
+			t.Error(err)
+		}
+	}
+	l, err := TryLease(path)
+	closeIfLease(l)
+	if !errors.Is(err, ErrNotOwned) || errors.Is(err, ErrLeaseHeld) {
+		t.Errorf("err = %v, want ErrNotOwned alone", err)
+	}
+}
+
 // Linux's SMB client answers EACCES for a lock that somebody holds, where flock(2) has
 // EWOULDBLOCK. Elsewhere EACCES is a refusal, such as a security module's.
 func TestTryLease_whatAFilesystemAnswersForAHeldLock(t *testing.T) {
@@ -683,6 +719,7 @@ func TestTryLease_whatAFilesystemAnswersForAHeldLock(t *testing.T) {
 	}{
 		{name: "EACCES on SMB 1", magic: cifsMagic, answered: syscall.EACCES, held: true},
 		{name: "EACCES on SMB 2 and 3", magic: smb2Magic, answered: syscall.EACCES, held: true},
+		{name: "EACCES on FUSE", magic: fuseMagic, answered: syscall.EACCES, held: true},
 		{name: "EACCES on ext4", magic: ext4Magic, answered: syscall.EACCES},
 		{name: "EACCES on a filesystem that cannot be told", magicErr: syscall.EIO, answered: syscall.EACCES, held: true},
 		{name: "another error on SMB", magic: smb2Magic, answered: syscall.ENOLCK},

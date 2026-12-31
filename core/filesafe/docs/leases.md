@@ -26,7 +26,7 @@ Before it locks, every form refuses, from its look at the name or from the open 
 
 - a symlink at the path, with `ErrSymlinkTarget`, without touching the file it points to;
 - a directory, FIFO, socket or device, with `ErrNotRegular` (a `*NotRegularError`);
-- a file another user owns, with `ErrNotOwned` (a `*NotOwnedError`), since its owner could swap it. When somebody holds that file's lock, the error matches `ErrLeaseHeld` as well. `ErrNotOwned` alone does not show that nobody holds it, because a file you may not open cannot be asked, so do not start a second server on it.
+- a file another user owns, with `ErrNotOwned` (a `*NotOwnedError`), since its owner could swap it. When somebody holds that file's lock, the error matches `ErrLeaseHeld` as well. `ErrNotOwned` alone does not show that nobody holds it, because a file you may not open cannot be asked, and a shared form does not see another shared holder. So do not start a second server on it. The look takes the lock for an instant where it is free.
 
 A wider mode, an access-control grant, a list that cannot be read and a created file whose 0600 the filesystem did not store are all leased.
 
@@ -109,13 +109,13 @@ A lease gives no access to its lock file's content. Keep your data in its own fi
 
 The exclusive forms open the lock file for writing, because NFS and SMB emulate `flock` with byte-range locks, and an exclusive one needs a file opened for writing ([flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html), "NFS details" and "CIFS details"). A directory cannot be opened for writing, which is why a lease never locks one. The shared forms open it read-only, which a shared byte-range lock allows. Nobody reads or writes the lock file, so SMB's mandatory locks touch nothing.
 
-Linux answers `EACCES` for a lock that somebody holds on an SMB share, where every other filesystem answers `EWOULDBLOCK`. Both are `ErrLeaseHeld`. A security module that refuses the lock on such a share looks the same, so a waiting form waits until its context ends.
+Linux answers `EACCES` for a lock that somebody holds on an SMB share, where its other filesystems answer `EWOULDBLOCK`. A FUSE filesystem can hand on either. So `EACCES` is `ErrLeaseHeld` too on SMB, on FUSE and where the filesystem cannot be told. A security module that refuses the lock there looks the same, so a waiting form waits until its context ends.
 
 Every form checks the lock file's owner on every filesystem, so a mount must report it. An SMB mount without Unix extensions needs `uid=` set to the process's user, or every form fails with `ErrNotOwned`. A root process on a `root_squash` NFS export fails with `ErrNotOwned`.
 
 A lease is meant for processes on one host. Across hosts it excludes only where the mount carries locks to the server. These mounts keep it on one client, so two hosts would not exclude each other:
 
-- SMB before Linux 5.5, which does not send `flock` to the server;
+- SMB before Linux 5.5, which does not send `flock` to the server, and SMB mounted with `nobrl` ([mount.cifs(8)](https://man7.org/linux/man-pages/man8/mount.cifs.8.html));
 - NFS mounted with `local_lock=flock` or `local_lock=all`, and NFS mounted with `nolock` ([nfs(5)](https://man7.org/linux/man-pages/man5/nfs.5.html), `local_lock` and `lock / nolock`).
 
 ## Platforms
