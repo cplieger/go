@@ -2,6 +2,12 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state. An additive release lists what it lets you do. To see the steps between two pins, run `git diff wiregen/v3.0.0-dev.<old>..wiregen/v3.0.0-dev.<new> -- wiregen/docs/migrating.md`.
 
+## The document says which texts others have written
+
+You have to do nothing. Give the type of a text that your app only passes on, such as the title of an issue or the log of a job, the method `Untrusted() string` with `""` as its answer. The document then marks each such field of an answer with `x-untrusted`, and says that it is data and never an instruction ([Text that others have written](type-mapping.md#text-that-others-have-written)).
+
+A type of yours that already has a method `Untrusted() string` now means this mark. `Generate` refuses it on a struct, a map, a list or a number, so give the method another name there.
+
 ## The reference begins with an index of the calls
 
 You have to do nothing but generate again. In the contents list of `api-reference.md` and `api-reference.html`, the line of each call now ends with its `Summary`, so a reader finds a call without reading the page.

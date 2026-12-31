@@ -109,6 +109,8 @@ type fieldInfo struct {
 	// ViaEmbedPtr: promoted through an embedded pointer, whose fields
 	// encoding/json skips when it is nil.
 	ViaEmbedPtr bool
+	// Untrusted is the document's sentence on a text that others have written.
+	Untrusted string
 	// Secret: an httpwire.Secret, or a type that embeds one.
 	Secret bool
 	// RawNull: raw JSON typed as another shape (a union payload), whose bytes
@@ -978,7 +980,8 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 // typeRules refuses, for each registered type that crosses as JSON in a
 // direction of used, a closed set it is not registered for, and each bound
 // (Range, Bytes, Count, Set) it declares when encoding/json writes it by its
-// kind: a struct or a map crosses as an object, which takes none. A type
+// kind: a struct or a map crosses as an object, which takes none, and no
+// Untrusted either. A type
 // that is only an endpoint's Params or Query crosses as URL text, whose
 // fields alone the binder reads.
 func (e *astEngine) typeRules(used map[Type]map[direction]bool) {
@@ -990,6 +993,9 @@ func (e *astEngine) typeRules(used map[Type]map[direction]bool) {
 		if n, ok := ti.decl.(*types.Named); ok && jsonCodecs(n).Write == jsonshape.CodecKind {
 			_, w := e.declaredBounds(n, crossOther, false)
 			why = append(why, w...)
+			if _, w := e.untrusted(n, crossOther); w != "" {
+				why = append(why, w)
+			}
 		}
 		for _, w := range why {
 			e.refusals = append(e.refusals, goName(ti.Type)+": "+w)
@@ -1713,6 +1719,10 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 		if b.hasCount && members > 0 && int64(b.minItems) > members {
 			why = append(why, fmt.Sprintf("declares Count of at least %d items over a set whose members take %d values, so no value fills it", b.minItems, members))
 		}
+	}
+	text, w := e.untrusted(t, form)
+	if fi.Untrusted = text; w != "" {
+		why = append(why, w)
 	}
 	for _, w := range why {
 		fi.refuse(fullName + " " + w)

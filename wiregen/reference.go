@@ -137,9 +137,9 @@ type refBuilder struct {
 // its rendering.
 var (
 	schemaKeywords = []string{
-		kwRef, kwAddlProps, kwAnyOf, kwConst, kwEncoding, kwDefault, kwDiscrim, kwEnum, kwOpenEnum, kwOpenUnion, kwOfferHolds,
+		kwRef, kwAddlProps, kwAnyOf, kwConst, kwDescription, kwEncoding, kwDefault, kwDiscrim, kwEnum, kwOpenEnum, kwOpenUnion, kwOfferHolds,
 		kwFormat, kwItems, "maxItems", kwMaxLength, "maximum", "minItems", kwMinLength, "minimum", kwNot, kwOneOf,
-		kwPattern, kwProperties, "propertyNames", kwRequired, kwType, kwUniqueItems, kwWriteOnly, maxBytesKeyword, minBytesKeyword,
+		kwPattern, kwProperties, "propertyNames", kwRequired, kwType, kwUniqueItems, kwUntrusted, kwWriteOnly, maxBytesKeyword, minBytesKeyword,
 	}
 	operationMembers = []string{
 		kwDescription, "operationId", kwParameters, "requestBody", "responses", "security", "summary", "tags",
@@ -1184,6 +1184,24 @@ func (b *refBuilder) namedType(t string, s map[string]any) []refInline {
 	return []refInline{text(t)}
 }
 
+// untrustedIn is what s says of the words of others that its value holds,
+// itself or as the members of a list or a map, and "" where it holds none.
+func untrustedIn(s map[string]any) string {
+	if s == nil {
+		return ""
+	}
+	if s[kwUntrusted] == true {
+		says, _ := s[kwDescription].(string)
+		if says == untrustedText {
+			says = "w" + says[1:]
+		}
+		return strings.TrimSuffix(says, ".")
+	}
+	items, _ := s[kwItems].(map[string]any)
+	values, _ := s[kwAddlProps].(map[string]any)
+	return cmp.Or(untrustedIn(items), untrustedIn(values))
+}
+
 // constraintRuns renders a schema's bounds and annotations as one run.
 func constraintRuns(s map[string]any) []refInline {
 	s = unwrapNull(s)
@@ -1212,6 +1230,9 @@ func constraintRuns(s map[string]any) []refInline {
 	}
 	if s[kwWriteOnly] == true {
 		parts = append(parts, []refInline{text("a secret, sent and never answered")})
+	}
+	if says := untrustedIn(s); says != "" {
+		parts = append(parts, []refInline{text(says)})
 	}
 	for _, k := range []struct{ key, label string }{{kwPattern, "pattern "}, {kwFormat, "format "}, {kwEncoding, "encoding "}, {kwDefault, "default "}} {
 		if v, ok := s[k.key]; ok {

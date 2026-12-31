@@ -136,7 +136,7 @@ func (c *check) schema(what string, was, is any, answer bool) {
 	c.nested("the names in "+what, "propertyNames", old, now, answer)
 	c.nested(what+"{}", "additionalProperties", old, now, answer)
 	known := append([]string{
-		"type", "description", "title", "example", "examples", "enum", kwOpenEnum, "required", "properties",
+		"type", "description", "x-untrusted", "title", "example", "examples", "enum", kwOpenEnum, "required", "properties",
 		"oneOf", "discriminator", kwOpenUnion, "x-offer-holds", "items", "propertyNames", "additionalProperties",
 	}, lowerLimits...)
 	c.rest(what, notSecret(old), notSecret(now), append(known, upperLimits...)...)
