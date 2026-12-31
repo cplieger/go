@@ -96,25 +96,12 @@ func TestFormatVar_whileOthersLog(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for i := range 200 {
+				form.Set(Format(i % 2))
 				made.Info("app.job.done", "n", i, "text", strings.Repeat("z", 300))
 			}
 		})
 	}
-	stop := make(chan struct{})
-	var turns sync.WaitGroup
-	turns.Go(func() {
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			default:
-				form.Set(Format(i % 2))
-			}
-		}
-	})
 	wg.Wait()
-	close(stop)
-	turns.Wait()
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	if len(lines) != 800 {
 		t.Errorf("%d lines, want 800", len(lines))
