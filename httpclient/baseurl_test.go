@@ -90,6 +90,7 @@ func TestParseBaseURLNamesTheFault(t *testing.T) {
 		"https://secret\u2488.example":      httpclient.BaseURLHost,
 		"https://secret.example/a ":         httpclient.BaseURLMalformed,
 		"https://sec ret.example":           httpclient.BaseURLMalformed,
+		"https://secret.example:898O":       httpclient.BaseURLMalformed,
 		"https://secret.example/a\x7f":      httpclient.BaseURLMalformed,
 		"https://secret.example/a\xff":      httpclient.BaseURLMalformed,
 		"https://secret..x":                 httpclient.BaseURLHost,
