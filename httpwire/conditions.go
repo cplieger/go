@@ -74,6 +74,9 @@ func strangeCondition(ctx context.Context, code string) {
 	if s == nil {
 		return
 	}
+	if !isCode(code) || len(code) > maxCondition {
+		code = "" // it can be any text
+	}
 	if _, before := s.api.strange.LoadOrStore(code, true); !before {
 		s.api.log().ErrorContext(ctx, "httpwire: a condition has a code that the app's type for codes does not list, so it is sent and no page has words for it: add it to the health.Codes", "row", s.ep.Name, "condition", code)
 	}
@@ -94,14 +97,27 @@ func statusProblems(ep *Endpoint) (out []string) {
 	switch {
 	case !ok:
 		out = append(out, "its Response embeds httpwire.Conditions, with no JSON name of its own and no other member conditions beside it")
-	case !EnumOpen(codes) || !hasMethod[enumerated](codes):
-		out = append(out, "the type of its codes, "+codes.String()+", needs Values that list them, such as health.Codes.Names, and an Open that answers true, so that an older page shows a new code")
+	case !codesGrow(codes):
+		out = append(out, "the type of its codes, "+codes.String()+", needs Values that list them, such as health.Codes.Names, an Open that answers true and Bytes of 1 to 64, so that an older page reads a new code, and no writing method of its own")
 	}
 	return out
 }
 
+// codesGrow says that an answer can carry each code there will ever be in the type codes.
+func codesGrow(codes reflect.Type) bool {
+	b, bounded := methodOf[byteBound](codes)
+	if !bounded || !EnumOpen(codes) || !hasMethod[enumerated](codes) {
+		return false
+	}
+	lo, hi := b.Bytes()
+	return lo == 1 && hi == maxCondition && jsonshape.CodecsOf(codes).Write == jsonshape.CodecKind
+}
+
+// maxCondition is how many bytes the code of a condition has at most.
+const maxCondition = 64
+
 // strangeConditions refuses a code that is in no list, for a test: the document lets it pass,
-// since a page has to.
+// since a page has to. It also refuses null in the place of the list.
 func strangeConditions(t reflect.Type, body []byte) (out []errcode.Field) {
 	codes, ok := conditionCodes(t)
 	if !ok {
@@ -115,6 +131,9 @@ func strangeConditions(t reflect.Type, body []byte) (out []errcode.Field) {
 	}
 	if known == nil || json.Unmarshal(body, &got) != nil {
 		return nil
+	}
+	if got.Conditions == nil { // which ConditionsOf never answers
+		return []errcode.Field{{Path: "conditions", Code: errcode.FieldMalformed}}
 	}
 	for i := range got.Conditions {
 		if !slices.Contains(known.Values(), got.Conditions[i].Code) {

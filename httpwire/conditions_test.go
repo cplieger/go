@@ -48,6 +48,14 @@ type (
 		httpwire.Conditions[troubleCode]
 		*extra
 	}
+	shortCode   string
+	shortStatus struct {
+		httpwire.Conditions[shortCode]
+	}
+	writtenCode   string
+	writtenStatus struct {
+		httpwire.Conditions[writtenCode]
+	}
 	heldStatus struct {
 		Now httpwire.Conditions[troubleCode] `json:"now"`
 	}
@@ -58,6 +66,15 @@ func (troubleCode) Open() bool          { return true }
 func (troubleCode) Bytes() (lo, hi int) { return 1, 64 }
 
 func (closedCode) Values() []string { return []string{"disk_low"} }
+
+func (shortCode) Values() []string    { return []string{"disk_low"} }
+func (shortCode) Open() bool          { return true }
+func (shortCode) Bytes() (lo, hi int) { return 1, 8 }
+
+func (writtenCode) Values() []string             { return []string{"disk_low"} }
+func (writtenCode) Open() bool                   { return true }
+func (writtenCode) Bytes() (lo, hi int)          { return 1, 64 }
+func (writtenCode) MarshalText() ([]byte, error) { return []byte("disk_low"), nil }
 
 func statusTable(t *testing.T, response reflect.Type, edit func(*httpwire.Endpoint)) *httpwire.Table {
 	t.Helper()
@@ -125,6 +142,8 @@ func TestDeriveHoldsTheStatusToOneForm(t *testing.T) {
 		"by a pointer":                 {reflect.TypeFor[pointerStatus](), nil, "embeds httpwire.Conditions"},
 		"beside another pointer":       {reflect.TypeFor[besideAPointer](), nil, ""},
 		"codes that nobody lists":      {reflect.TypeFor[namelessStatus](), nil, "needs Values"},
+		"too short for a later code":   {reflect.TypeFor[shortStatus](), nil, "Bytes of 1 to 64"},
+		"one that writes itself":       {reflect.TypeFor[writtenStatus](), nil, "no writing method"},
 		"a list that is closed":        {reflect.TypeFor[closedStatus](), nil, "an Open that answers true"},
 		"at another address":           {reflect.TypeFor[appStatus](), func(ep *httpwire.Endpoint) { ep.Path = "/state" }, "GET /status"},
 		"under another name, freely":   {reflect.TypeFor[bareStatus](), func(ep *httpwire.Endpoint) { ep.Name = "state.get" }, ""},
@@ -143,5 +162,8 @@ func TestATestRefusesACodeThatNobodyLists(t *testing.T) {
 	got := httpwire.CheckAnswerAs(reflect.TypeFor[appStatus](), []byte(body))
 	if len(got) != 1 || got[0].Path != "conditions[1].code" || got[0].Code != "enum" {
 		t.Errorf("refused %+v, want the second code", got)
+	}
+	if got := httpwire.CheckAnswerAs(reflect.TypeFor[appStatus](), []byte(`{"version":"1","conditions":null}`)); len(got) != 1 || got[0].Path != "conditions" {
+		t.Errorf("refused %+v, want the null", got)
 	}
 }

@@ -9,7 +9,8 @@ A row named `status.get` is `GET /status`, and its answer embeds `httpwire.Condi
 1. Give your codes a type of their own with `Values`, `Open` and `Bytes`, if they have none.
 2. In the answer of `status.get`, embed `httpwire.Conditions[YourCode]` with no JSON name in the place of the member `conditions`, and fill it with `httpwire.ConditionsOf`.
 3. Where you call wiregen, register the type of your codes and `health.Level` with `wiregen.StringEnum`. The type of one condition is `Condition_YourCode` in the client. `TSNames` gives it another name.
-4. If your row `status.get` says something else, give it another name.
+4. Generate the document and the client again. A code your page has no words for can come, so show it as it is.
+5. If your row `status.get` says something else, give it another name.
 
 ## A whole number needs no Range of its own
 
