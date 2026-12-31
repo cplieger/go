@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -280,6 +281,102 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	a.lacks = "nothing"
 	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
 		t.Errorf("after the checks there are %d hours", v.Value.Hours)
+	}
+}
+
+// "212 runs, the oldest from 3 March", and nothing where nothing goes.
+func TestACheckSaysHowMuchTheSaveDeletes(t *testing.T) {
+	march := time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)
+	broken := errors.New("the disk does not answer")
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight = fewerHours, "history.delete"
+				r.Losses = func(ctx context.Context, q sqlitestore.Queryer, now scan, field string) (l settingsapi.Loss, err error) {
+					if field != "hours" {
+						t.Errorf("asked for the field %q", field)
+					}
+					switch now.Hours {
+					case 23: // nothing is that old yet
+						return l, nil
+					case 22:
+						return settingsapi.Loss{Count: 1}, nil
+					case 21:
+						return l, broken
+					}
+					l, _, err = sqlitestore.One(ctx, q, func(r *sql.Rows) (settingsapi.Loss, error) {
+						l := settingsapi.Loss{OldestAt: march}
+						return l, r.Scan(&l.Count)
+					}, "select 212")
+					return l, err
+				}
+			}
+		}
+	})
+	for hours, want := range map[string]string{
+		"20": `{"fields":{},"warnings":[{"oldest_at":"2026-03-03T08:00:00Z","code":"save_deletes","field":"value.hours","count":212}]}`,
+		"22": `{"fields":{},"warnings":[{"code":"save_deletes","field":"value.hours","count":1}]}`,
+		"23": `{"fields":{},"warnings":[]}`,
+	} {
+		var got, wanted any
+		body := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":`+hours+`,"report":false}}`).body
+		if err := errors.Join(json.Unmarshal([]byte(body), &got), json.Unmarshal([]byte(want), &wanted)); err != nil || !reflect.DeepEqual(got, wanted) {
+			t.Errorf("%s hours: %s, %v, want %s", hours, body, err, want)
+		}
+	}
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":21,"report":false}}`); got.status != http.StatusInternalServerError {
+		t.Errorf("a count that fails: %d %s", got.status, got.body)
+	}
+	a.lacks = "history.delete"
+	if got := a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":23,"report":false}}`); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a save that deletes nothing yet asks for its right as well: %d %s", got.status, got.body)
+	}
+}
+
+// Two entries that no path can name are told at the map, as one warning.
+func TestACheckSaysHowMuchGoesFromAMap(t *testing.T) {
+	first := time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)
+	losses := map[string]settingsapi.Loss{"[/config]": {Count: 3, OldestAt: first.Add(time.Hour)}, "[/data]": {Count: 4, OldestAt: first}, "[nas]": {Count: 5}}
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+			Section: section, RemoveAction: "shorten_history",
+			Removes: func(_, now map[string]scan) (fields []string) {
+				for name := range now {
+					fields = append(fields, "["+name+"]")
+				}
+				return fields
+			},
+			Losses: func(_ context.Context, _ sqlitestore.Queryer, _ map[string]scan, field string) (settingsapi.Loss, error) {
+				return losses[field], nil
+			},
+		}}
+	})
+	check := func() map[string]httpwire.CheckedWarning {
+		var c httpwire.Checked
+		body := a.call(t, http.MethodPost, "machines/check", "", `{"value":{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false},"/data":{"hours":9,"report":false}}}`).body
+		if err := json.Unmarshal([]byte(body), &c); err != nil {
+			t.Fatal(err)
+		}
+		by := map[string]httpwire.CheckedWarning{}
+		for _, w := range c.Warnings {
+			by[w.Field] = w
+		}
+		if len(by) != len(c.Warnings) {
+			t.Errorf("a field is told twice: %s", body)
+		}
+		return by
+	}
+	if got := check(); got["value"].Count != 7 || !got["value"].OldestAt.Equal(first) || got["value[nas]"].Count != 5 {
+		t.Errorf("warnings are %+v, want 7 at the map, the oldest from %v, and 5 at the machine", got, first)
+	}
+	losses["[/data]"] = settingsapi.Loss{Count: 4}
+	if got := check()["value"]; got.Count != 7 || !got.OldestAt.IsZero() {
+		t.Errorf("nobody knows how old one of them is, and the warning is %+v", got)
 	}
 }
 
