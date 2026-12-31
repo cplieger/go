@@ -57,6 +57,10 @@ type SectionState struct {
 	// what is older than a number of days. It does none of it before somebody has confirmed
 	// the settings.
 	Effects []SectionEffect `json:"effects"`
+	// Deletes is how much goes by the values of now as soon as somebody confirms them. It is
+	// there while that waits, and empty where nothing goes. It is left out where the app
+	// does not count, or where the effect names no field.
+	Deletes []SectionLoss `json:"deletes,omitzero"`
 }
 
 func stateOf[T any](name, title string, st settings.Stored[T]) SectionState { //nolint:gocritic // the store gives it by value
@@ -192,8 +196,11 @@ func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (
 		return err
 	}
 	out.Confirmed = new(len(out.Waits) == 0)
-	if s.hasAll(ctx, s.readAll) != nil {
-		return nil
+	if slices.Contains(out.Waits, Deletes) {
+		err = s.count(ctx, q, out.Sections)
+	}
+	if err != nil || s.hasAll(ctx, s.readAll) != nil {
+		return err
 	}
 	now, err := s.bases(ctx, q)
 	if err == nil {
@@ -226,6 +233,18 @@ func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 		return err
 	})
 	return out, err
+}
+
+// count says in each section of the list how much goes by it after a yes.
+func (s *Set) count(ctx context.Context, q sqlitestore.Queryer, sections []SectionState) (err error) {
+	for _, p := range s.sections {
+		if i := slices.IndexFunc(sections, func(o SectionState) bool { return o.Name == p.name }); i >= 0 {
+			if sections[i].Deletes, err = p.losses(ctx, q); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // missing are the groups of Needs of which nothing is set.
