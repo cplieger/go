@@ -21,7 +21,7 @@ import (
 func TestNewHandlerTextToBuffer(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, lv := NewHandler(Options{Output: &buf, Format: Text})
+	handler, lv, _ := NewHandler(Options{Output: &buf, Format: Text})
 	if lv.Level() != slog.LevelInfo {
 		t.Errorf("default level = %v, want Info", lv.Level())
 	}
@@ -36,7 +36,7 @@ func TestNewHandlerTextToBuffer(t *testing.T) {
 func TestNewHandlerJSONToBuffer(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf})
+	handler, _, _ := NewHandler(Options{Output: &buf})
 	slog.New(handler).Info("hello")
 	var line map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &line); err != nil || line["msg"] != "hello" || line["level"] != "INFO" {
@@ -50,7 +50,7 @@ func TestNewHandlerDurations(t *testing.T) {
 	t.Parallel()
 	log := func(form Format) string {
 		var buf bytes.Buffer
-		handler, _ := NewHandler(Options{Output: &buf, Format: form})
+		handler, _, _ := NewHandler(Options{Output: &buf, Format: form})
 		slog.New(handler).With("every", time.Hour).Info("app.job.waited", "after", time.Minute, "back", -time.Second,
 			"lazy", lazyWait(2*time.Second), slog.Group("try", "wait", 1500*time.Millisecond), "duration_ms", 1500)
 		return buf.String()
@@ -97,7 +97,7 @@ func TestNewHandlerStringers(t *testing.T) {
 	} {
 		var text, js bytes.Buffer
 		for form, buf := range map[Format]*bytes.Buffer{Text: &text, JSON: &js} {
-			handler, _ := NewHandler(Options{Output: buf, Format: form})
+			handler, _, _ := NewHandler(Options{Output: buf, Format: form})
 			slog.New(handler).Info("app.value.seen", "v", v)
 		}
 		var line struct{ V any }
@@ -114,7 +114,7 @@ func TestNewHandlerStringers(t *testing.T) {
 	}
 	// What says itself how it stands in JSON is left alone, a level and an error included.
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf})
+	handler, _, _ := NewHandler(Options{Output: &buf})
 	slog.New(handler).Info("app.value.seen", "at", netip.MustParseAddr("10.0.0.4"), "error", errors.New("boom"), "raw", json.RawMessage(`{"n":1}`), "level_was", slog.LevelWarn)
 	for _, want := range []string{`"at":"10.0.0.4"`, `"error":"boom"`, `"raw":{"n":1}`, `"level_was":"WARN"`} {
 		if !strings.Contains(buf.String(), want) {
@@ -134,7 +134,7 @@ func TestNewHandlerUTCNormalizesTime(t *testing.T) {
 	record := slog.NewRecord(time.Date(2026, 7, 10, 12, 0, 0, 0, zone), slog.LevelInfo, "hi", 0)
 	for form, want := range map[Format]string{Text: "time=2026-07-10T07:00:00.000Z ", JSON: `{"time":"2026-07-10T07:00:00Z",`} {
 		var buf bytes.Buffer
-		handler, _ := NewHandler(Options{Output: &buf, Format: form})
+		handler, _, _ := NewHandler(Options{Output: &buf, Format: form})
 		if err := handler.Handle(t.Context(), record); err != nil {
 			t.Fatalf("Handle: %v", err)
 		}
@@ -147,7 +147,7 @@ func TestNewHandlerUTCNormalizesTime(t *testing.T) {
 func TestNewHandlerLevelFiltering(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, lv := NewHandler(Options{Output: &buf, Format: Text, Level: slog.LevelWarn})
+	handler, lv, _ := NewHandler(Options{Output: &buf, Format: Text, Level: slog.LevelWarn})
 	logger := slog.New(handler)
 
 	logger.Info("suppressed")
@@ -171,7 +171,7 @@ func TestNewHandlerLevelFiltering(t *testing.T) {
 func TestNewHandlerAddSource(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf, Format: Text, AddSource: true})
+	handler, _, _ := NewHandler(Options{Output: &buf, Format: Text, AddSource: true})
 	slog.New(handler).Info("hi")
 	if !strings.Contains(buf.String(), "source=") {
 		t.Errorf("AddSource did not add a source attr: %q", buf.String())
@@ -214,7 +214,7 @@ func TestSetupInstallsDefault(t *testing.T) {
 	restoreLoggingDefaults(t)
 
 	var buf bytes.Buffer
-	lv := Setup(Options{Output: &buf, Format: Text})
+	lv, _ := Setup(Options{Output: &buf, Format: Text})
 	if lv == nil {
 		t.Fatal("Setup returned a nil LevelVar")
 	}
@@ -229,7 +229,7 @@ func TestSetupLevelVarControlsInstalledLogger(t *testing.T) {
 	restoreLoggingDefaults(t)
 
 	var buf bytes.Buffer
-	lv := Setup(Options{Output: &buf, Format: Text})
+	lv, _ := Setup(Options{Output: &buf, Format: Text})
 
 	slog.Debug("suppressed")
 	if buf.Len() != 0 {
@@ -254,7 +254,7 @@ func TestNewHandlerNilOutputDefaultsToStderr(t *testing.T) {
 	t.Cleanup(func() { os.Stderr = old })
 	t.Cleanup(func() { _ = r.Close() })
 
-	handler, _ := NewHandler(Options{}) // nil Output must default to os.Stderr
+	handler, _, _ := NewHandler(Options{}) // nil Output must default to os.Stderr
 	slog.New(handler).Info("to-stderr")
 
 	if err := w.Close(); err != nil {
@@ -370,7 +370,7 @@ func TestEmitAllocationsAreBoundedRegardlessOfAttributeCount(t *testing.T) {
 	// so a parallel sibling's work would be charged here.
 	for _, f := range emitFormats {
 		t.Run(f.name, func(t *testing.T) {
-			handler, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
+			handler, _, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
 			logger := slog.New(handler)
 
 			// The floor every comparison below is made against: one record with
@@ -438,7 +438,7 @@ func TestEmitAllocationsDoNotScaleWithValueSize(t *testing.T) {
 	sizes := []int{8, 64, 512, 4096, 8192}
 	for _, f := range emitFormats {
 		t.Run(f.name, func(t *testing.T) {
-			handler, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
+			handler, _, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
 			logger := slog.New(handler)
 
 			measured := make([]float64, len(sizes))
@@ -475,7 +475,7 @@ func TestWithPreformatsOncePerLoggerNotPerRecord(t *testing.T) {
 	widths := []int{1, 5, 10, 50, 200}
 	for _, f := range emitFormats {
 		t.Run(f.name, func(t *testing.T) {
-			handler, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
+			handler, _, _ := NewHandler(Options{Output: io.Discard, Format: f.format})
 			logger := slog.New(handler)
 
 			bare := testing.AllocsPerRun(emitRuns, func() {
@@ -543,7 +543,7 @@ func TestWithPreformatsOncePerLoggerNotPerRecord(t *testing.T) {
 func TestBelowLevelCallIsAllocationFree(t *testing.T) {
 	for _, f := range emitFormats {
 		t.Run(f.name, func(t *testing.T) {
-			handler, levelVar := NewHandler(Options{Output: io.Discard, Format: f.format, Level: slog.LevelInfo})
+			handler, levelVar, _ := NewHandler(Options{Output: io.Discard, Format: f.format, Level: slog.LevelInfo})
 			logger := slog.New(handler)
 
 			// Fixture guard: the whole test is vacuous if Debug is enabled, and
@@ -619,7 +619,7 @@ func TestBelowLevelCallIsAllocationFree(t *testing.T) {
 // for their arguments, downward means escape analysis improved and this contract
 // should be tightened.
 func TestBelowLevelCallChargesTheCallerForBoxedArguments(t *testing.T) {
-	handler, _ := NewHandler(Options{Output: io.Discard, Level: slog.LevelInfo})
+	handler, _, _ := NewHandler(Options{Output: io.Discard, Level: slog.LevelInfo})
 	logger := slog.New(handler)
 	ctx := t.Context()
 	// Built in setup: measuring time.Now() inside the closure would measure the
@@ -682,7 +682,7 @@ func TestBelowLevelCallChargesTheCallerForBoxedArguments(t *testing.T) {
 func TestDerivingALoggerPerCallCostsEvenBelowTheLevel(t *testing.T) {
 	for _, f := range emitFormats {
 		t.Run(f.name, func(t *testing.T) {
-			handler, _ := NewHandler(Options{Output: io.Discard, Format: f.format, Level: slog.LevelInfo})
+			handler, _, _ := NewHandler(Options{Output: io.Discard, Format: f.format, Level: slog.LevelInfo})
 			logger := slog.New(handler)
 			if logger.Enabled(t.Context(), slog.LevelDebug) {
 				t.Fatalf("Logger.Enabled(Debug) at level Info = true, want false: the fixture must suppress Debug")

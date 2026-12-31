@@ -46,7 +46,7 @@ func TestOptionsCause(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var b strings.Builder
-			h, _ := NewHandler(Options{Output: &b, Format: Text, Cause: word})
+			h, _, _ := NewHandler(Options{Output: &b, Format: Text, Cause: word})
 			c.log(slog.New(h))
 			if _, got, _ := strings.Cut(b.String(), "msg=m "); got != c.want+"\n" {
 				t.Errorf("the line ends in %q, want %q", got, c.want)

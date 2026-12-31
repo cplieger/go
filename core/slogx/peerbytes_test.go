@@ -177,7 +177,7 @@ func TestReplaceAttrScope(t *testing.T) {
 func TestJSONHandlerWithholdsPeerBytes(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf, Format: JSON})
+	handler, _, _ := NewHandler(Options{Output: &buf, Format: JSON})
 	slog.NewLogLogger(handler, slog.LevelInfo).Printf(unsolicitedFormat, []byte("secret"), errors.New("boom"))
 	if got := buf.String(); strings.Contains(got, "secret") || !strings.Contains(got, `[6 bytes]; err=boom`) {
 		t.Errorf("JSON output = %q, want the bytes counted and withheld", got)

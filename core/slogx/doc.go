@@ -5,8 +5,8 @@
 //
 //   - Setup installs slog's default logger the standard way: a leveled JSON
 //     or text (logfmt) handler with UTC-normalized timestamps, returning the
-//     *slog.LevelVar so the level can be set after config is read or flipped at
-//     runtime. NewHandler is the same without the SetDefault, for composition.
+//     *slog.LevelVar and the *FormatVar, so the level and the form can be set after
+//     config is read or changed at runtime. NewHandler is the same without the SetDefault, for composition.
 //     The handler writes the byte count in place of the server's bytes in
 //     net/http's unsolicited-response line, which reaches the log package only.
 //   - ParseLevel maps a LOG_LEVEL string to an slog.Level, adding the long-form

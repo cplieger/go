@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of slogx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff core/<old tag>..core/<new tag> -- core/slogx/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## Setup gives the form beside the level
+
+`Setup` returns a `*FormatVar` beside the `*slog.LevelVar`, and `NewHandler` returns it as its third value. `form.Set(slogx.Text)` changes the form of every line from then on.
+
+1. Write `level, _ := slogx.Setup(...)` where you took the level, and `h, _, _ := slogx.NewHandler(...)` where you took the handler. A call whose result you do not use stays as it is.
+2. If your app has settings of its own, make the form one of them and call `form.Set` where you call `level.Set`. The variable `LOG_FORMAT` can go then.
+
 ## JSON is the form of a log unless somebody asks for text
 
 `Options{}` builds a JSON handler, where it built a text one, and `ParseFormat` has no second argument any more: a form that nobody set, or that it does not know, is `JSON`.
