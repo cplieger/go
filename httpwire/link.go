@@ -131,5 +131,5 @@ func answerRefusals(t reflect.Type, body []byte) []errcode.Field {
 		return []errcode.Field{*f}
 	}
 	_, refused := decodeAs(t, body, jsonshape.SideWrite)
-	return refused
+	return append(refused, strangeConditions(t, body)...)
 }

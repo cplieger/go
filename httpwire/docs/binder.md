@@ -281,6 +281,33 @@ The offers say nothing about what the caller may do, which the document and the 
 
 A Go client reads them with `Offers.Read`, which answers the struct: `Held` is what an open offer has, and `Blocked` why one is not open. [`httpwiretest.Offers`](testing.md#offers) holds each blocked offer to what its call answers.
 
+## What is wrong with the app now
+
+A page, a script and an agent ask every app in the same way what is wrong: `GET /status`, the row `status.get`. Its answer has `conditions`, each with a code, its level and since when it holds ([conditions of `health`](../../health/docs/conditions.md)). What else it says is yours. When your app has a time zone, say its name as `time_zone`, so that a page shows the times of the app and not those of the browser.
+
+```go
+// ConditionCode is what can be wrong with the app.
+type ConditionCode string
+
+func (ConditionCode) Values() []string    { return codes.Names() } // your health.Codes
+func (ConditionCode) Open() bool          { return true }          // an older page shows a new code
+func (ConditionCode) Bytes() (lo, hi int) { return 1, 64 }
+
+type Status struct {
+	httpwire.Conditions[ConditionCode]
+	Version  string `json:"version"`
+	TimeZone string `json:"time_zone,omitempty"` // the zone your app goes by, such as Europe/Paris
+}
+
+httpwire.Bind("status.get", func(ctx context.Context, _ httpwire.NoParts) (Status, error) {
+	return Status{Conditions: httpwire.ConditionsOf[ConditionCode](ctx, app.conditions()), Version: version, TimeZone: app.zoneName()}, nil
+})
+```
+
+`Derive` refuses a `status.get` at another address, one whose answer embeds no `Conditions`, and a type for the codes that does not list them. So the document names every code, and a page can check that it has words for each. Embed `Conditions` with no JSON name, and register `ConditionCode` and `health.Level` with `wiregen.StringEnum`.
+
+A code that your list does not have goes out as it is, because a problem without words is better than none, and the log names it once. So show a code that your page does not know as it is. `httpwiretest.Contract` fails on it, so give the row a case for each code.
+
 ## What a form learns before it is sent
 
 A save refuses what is wrong and names the field. Some rules hang on several fields at once, and a person wants to know them while they fill in the form: a choice that is closed because of another one, a number that is too large for the machine they chose. The save has to hold such a rule anyway, so one function of your app decides both.

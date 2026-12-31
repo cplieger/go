@@ -75,10 +75,12 @@ var Codes = health.Codes{
 	},
 }
 
-func (ConditionCode) Values() []string { return Codes.Names() }
+func (ConditionCode) Values() []string    { return Codes.Names() }
+func (ConditionCode) Open() bool          { return true } // an older client keeps a newer code
+func (ConditionCode) Bytes() (lo, hi int) { return 1, 64 }
 ```
 
-An app with no generated client declares no code type: its names are plain string constants.
+httpwire's row `status.get` asks for this type ([its guide](../../httpwire/docs/binder.md#what-is-wrong-with-the-app-now)). An app without that row declares none: its names are plain string constants.
 
 A `Code` declares:
 
@@ -225,4 +227,4 @@ Serve your `Codes` value as it is, as the JSON answer of the custom method `stat
 
 Register your code type with `wiregen.StringEnum[status.ConditionCode]()`. Its `Values` method returns `Codes.Names()`, so the generated client's union and `ENUM_VALUES.ConditionCode` hold exactly the list's names, in its order. Register the library's two wire enums the same way, `wiregen.StringEnum[health.Level]()` and `wiregen.StringEnum[health.FactKind]()`. Their `Values` methods list their constants, so the client types `level` and a fact's `kind` as unions instead of plain strings.
 
-The wire fields `Condition.Code` and `Code.Name` stay plain strings. A field of the enum type would make an older client refuse a newer code when it decodes. The client decodes `code` as a string and narrows it against `ENUM_VALUES.ConditionCode`. It words a known code in an exhaustive switch. It shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.
+In the answer of `status.get`, `code` has your type. Its `Open` lets an older client read a newer code: the client's type takes any string, and `ENUM_VALUES.ConditionCode` has the listed ones. `Code.Name` in the code list stays a plain string. The client words a known code in an exhaustive switch over the listed ones. It shows an unknown one as a visible problem, ranked by the code row's `level` and `urgent`.
