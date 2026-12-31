@@ -39,6 +39,7 @@ type DB struct {
 	n       counts
 	trial   *time.Timer          // the store's own try, while the disk refuses saves
 	max     int64                // the limit of the file
+	soft    int64                // that of the app
 	damaged time.Time            // since when, by the last check
 	away    bool                 // the file was not in its place at the last look
 	since   map[string]time.Time // of each condition that holds

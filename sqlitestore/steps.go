@@ -263,14 +263,14 @@ func (s *Set) steps(ctx context.Context, c *conn, f File, h have, isNew bool) er
 		func() error { return known(raise(ctx, c, before)) },
 		func() error { return links(ctx, c) },
 		func() error { return leavesOut(ctx, c, f) },
-		func() error { return known(measure(ctx, c, "pragma optimize=0x10002")) },
+		func() error { return known(spread(ctx, c, "pragma optimize=0x10002")) },
 	)
 }
 
-// measure lets SQLite look at how the rows are spread, since it picks its indexes by
+// spread lets SQLite look at how the rows are spread, since it picks its indexes by
 // that. What it has seen of a small table is forgotten again: once such a table has
 // grown, SQLite would go on walking through all of it.
-func measure(ctx context.Context, c *conn, how string) error {
+func spread(ctx context.Context, c *conn, how string) error {
 	if err := c.do(ctx, how); err != nil {
 		return err
 	}
