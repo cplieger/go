@@ -310,6 +310,12 @@ func TestMoveAside(t *testing.T) {
 		for i, name := range append(all, path) {
 			wantFile(t, name, strconv.Itoa(i))
 		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := MoveAside(path); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrExist) {
+			t.Errorf("MoveAside of nothing beside five = %v, want fs.ErrNotExist", err)
+		}
 		wantFile(t, path+".unreadable", "another program's")
 		if _, err := MoveAside(filepath.Join(dir, "missing")); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("MoveAside of nothing = %v, want fs.ErrNotExist", err)

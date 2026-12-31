@@ -132,6 +132,9 @@ func moveAside(open func(string) (*os.Root, error), path string) (string, error)
 			return aside, nil
 		}
 	}
+	if _, err := dir.root.Lstat(filepath.Base(path)); err != nil {
+		return "", derivedErr(path, "move the file", err) // gone, as another start can have moved it
+	}
 	return "", &NameError{name: new(path), Class: fs.ErrExist, Detail: "five files of this name are kept aside already"}
 }
 
