@@ -48,9 +48,9 @@ type (
 		httpwire.Conditions[troubleCode]
 		*extra
 	}
-	shortCode   string
-	shortStatus struct {
-		httpwire.Conditions[shortCode]
+	tightCode   string
+	tightStatus struct {
+		httpwire.Conditions[tightCode]
 	}
 	writtenCode   string
 	writtenStatus struct {
@@ -67,9 +67,9 @@ func (troubleCode) Bytes() (lo, hi int) { return 1, 64 }
 
 func (closedCode) Values() []string { return []string{"disk_low"} }
 
-func (shortCode) Values() []string    { return []string{"disk_low"} }
-func (shortCode) Open() bool          { return true }
-func (shortCode) Bytes() (lo, hi int) { return 1, 8 }
+func (tightCode) Values() []string    { return []string{"disk_low"} }
+func (tightCode) Open() bool          { return true }
+func (tightCode) Bytes() (lo, hi int) { return 1, 8 }
 
 func (writtenCode) Values() []string             { return []string{"disk_low"} }
 func (writtenCode) Open() bool                   { return true }
@@ -142,7 +142,7 @@ func TestDeriveHoldsTheStatusToOneForm(t *testing.T) {
 		"by a pointer":                 {reflect.TypeFor[pointerStatus](), nil, "embeds httpwire.Conditions"},
 		"beside another pointer":       {reflect.TypeFor[besideAPointer](), nil, ""},
 		"codes that nobody lists":      {reflect.TypeFor[namelessStatus](), nil, "needs Values"},
-		"too short for a later code":   {reflect.TypeFor[shortStatus](), nil, "Bytes of 1 to 64"},
+		"too short for a later code":   {reflect.TypeFor[tightStatus](), nil, "Bytes of 1 to 64"},
 		"one that writes itself":       {reflect.TypeFor[writtenStatus](), nil, "no writing method"},
 		"a list that is closed":        {reflect.TypeFor[closedStatus](), nil, "an Open that answers true"},
 		"at another address":           {reflect.TypeFor[appStatus](), func(ep *httpwire.Endpoint) { ep.Path = "/state" }, "GET /status"},
