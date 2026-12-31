@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -26,66 +27,67 @@ type Key struct {
 // CheckKey looks at the start of the app whether its key is one that the store was sealed
 // with, and keeps its name for the next start, which is no secret. It looks at all files and
 // parts, and opens nothing. A sealer without a key is never foreign: the app knows from its key
-// file that it is missing. With an error nobody knows, so no new key may be made then either. It
-// is called outside of a save.
+// file that it is missing. Beside a damaged file it answers by the others and gives the error too:
+// Foreign can be true then as well, and any other answer says nothing, so no new key may be made.
+// It is called outside of a save.
 func (s *Set) CheckKey(ctx context.Context, k *sealed.Sealer) (Key, error) {
 	var all Key
 	var had []string
+	var damaged error
 	for _, f := range s.c.Files {
 		d, err := s.DB(f.Name)
-		if err != nil {
-			return Key{}, err
+		var n int
+		var ids []string
+		if err == nil {
+			err = d.asStore(ctx, func(q asks) error {
+				var e, e2 error
+				n, e = d.sealed(ctx, q)
+				ids, e2 = knownKeys(ctx, q)
+				return errors.Join(e, e2)
+			})
 		}
-		err = d.asStore(ctx, func(q asks) error {
-			n, e := d.sealed(ctx, q)
-			names, e2 := knownKeys(ctx, q)
+		if err == nil { // half of a file says nothing
 			all.Sealed += n
-			had = append(had, names...)
-			return errors.Join(e, e2)
-		})
-		if err != nil {
-			return Key{}, err
+			had = append(had, ids...)
 		}
+		damaged = errors.Join(damaged, err)
 	}
 	names := keyNames(k)
-	if all.Sealed == 0 { // the keys from before no longer matter
-		return all, s.noteKeys(ctx, names, true)
+	fits := slices.ContainsFunc(names, func(id string) bool { return slices.Contains(had, id) })
+	all.Foreign = all.Sealed > 0 && len(names) > 0 && len(had) > 0 && !fits
+	switch {
+	case all.Foreign, all.Sealed > 0 && len(names) == 0:
+		return all, damaged
+	case damaged == nil:
+		return all, s.noteKeys(ctx, names, all.Sealed == 0) // with nothing sealed the keys from before no longer matter
+	case fits: // while the key is changed the store has to know the new one too
+		return all, cmp.Or(s.noteKeys(ctx, names, false), damaged)
 	}
-	if len(names) == 0 {
-		return all, nil
-	}
-	if all.Foreign = len(had) > 0 && !slices.ContainsFunc(names, func(id string) bool { return slices.Contains(had, id) }); all.Foreign {
-		return all, nil
-	}
-	return all, s.noteKeys(ctx, names, false)
+	return all, damaged
 }
 
 // NewKey is for a person who has given up the key from before and begins with that of k. What
 // is stored stays, and no longer opens until the old key file is back. The app asks for each
-// secret again.
+// secret again. A damaged file is left out, and its error is given.
 func (s *Set) NewKey(ctx context.Context, k *sealed.Sealer) error {
 	return s.noteKeys(ctx, keyNames(k), false)
 }
 
 // noteKeys keeps these names in each file, beside those from before or in their place.
-func (s *Set) noteKeys(ctx context.Context, names []string, anew bool) error {
+func (s *Set) noteKeys(ctx context.Context, names []string, anew bool) (all error) {
 	for _, f := range s.c.Files {
 		d, err := s.DB(f.Name)
-		if err != nil {
-			return err
-		}
 		var had []string
-		if err := d.asStore(ctx, func(q asks) (err error) { had, err = knownKeys(ctx, q); return err }); err != nil {
-			return err
+		if err == nil {
+			err = d.asStore(ctx, func(q asks) (err error) { had, err = knownKeys(ctx, q); return err })
 		}
-		if !slices.ContainsFunc(names, func(id string) bool { return !slices.Contains(had, id) }) && (!anew || len(had) == len(names)) {
-			continue // as at nearly every start
+		same := !slices.ContainsFunc(names, func(id string) bool { return !slices.Contains(had, id) }) && (!anew || len(had) == len(names))
+		if err == nil && !same { // at nearly every start they are the same
+			err = d.saveOwn(ctx, func(c *conn) error { return noteKeys(ctx, c, names, anew) })
 		}
-		if err := d.saveOwn(ctx, func(c *conn) error { return noteKeys(ctx, c, names, anew) }); err != nil {
-			return err
-		}
+		all = errors.Join(all, err)
 	}
-	return nil
+	return all
 }
 
 // sealed counts what is stored in the columns of all parts.
@@ -142,7 +144,7 @@ func carryKeys(ctx context.Context, c *conn, today string) error {
 	}
 	var names []string
 	if err := with(ctx, today, reading, func(old *conn) (err error) { names, err = knownKeys(ctx, old); return err }); err != nil || len(names) == 0 {
-		return nil //nolint:nilerr // damaged further in, and then no secret comes along either
+		return nil //nolint:nilerr // damaged further in: the next CheckKey notes the key again
 	}
 	return noteKeys(ctx, c, names, false)
 }
