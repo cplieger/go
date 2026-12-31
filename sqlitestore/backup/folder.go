@@ -80,22 +80,32 @@ func (b *Backups) folder(create bool) (string, error) {
 		return dir, b.marked(dir, word)
 	}
 	if create {
-		if err := b.makeDir(); err != nil {
-			return b.c.Dir, err
-		}
+		return b.c.Dir, b.makeDir()
 	}
-	return b.c.Dir, nil
+	return b.c.Dir, b.away()
 }
 
-// makeDir makes the app's own folder. Where the data folder has gone from under the open store,
-// a new one in its place would keep a person from moving it back.
+// makeDir makes the app's own folder. Where that is away, a new one in its place would keep a
+// person from moving it back.
 func (b *Backups) makeDir() error {
-	if b.c.Open() != nil {
-		if _, err := os.Stat(b.c.Store.Dir); errors.Is(err, fs.ErrNotExist) {
-			return ErrFolderGone
-		}
+	if err := b.away(); err != nil {
+		return err
 	}
 	return filesafe.ReduceOSError(os.MkdirAll(b.c.Dir, 0o700))
+}
+
+// away is [ErrFolderGone] when the app's own folder is not there because the data folder has gone
+// from under the open store. Else a folder that is not there has no backups yet.
+func (b *Backups) away() error {
+	if b.c.Open() == nil {
+		return nil
+	}
+	for _, dir := range []string{b.c.Dir, b.c.Store.Dir} {
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	return ErrFolderGone
 }
 
 // apart refuses a folder for backups that lies in the live one, which a backup tool
