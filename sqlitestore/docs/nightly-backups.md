@@ -108,6 +108,8 @@ An app that has lost its store and still has backups is not new. `Create` return
 config.Signs = []string{"/config/notes.key"}
 ```
 
+Make the key of a first start after `Create`, as [The key of your app](key.md) has it. A key that is made before is a sign itself, and the app would say at its very first start that its data is gone. Where other apps can have their backups in the same folder, name yours alone: `/backups/notes-*.db`.
+
 End the start with that error, and log `storecmd.Explain`. It names the commands to take a backup back and to begin with nothing. An app whose setup shows the backups to whoever sets it up goes on with `CreateAnew`.
 
 ## The settings of a backup alone

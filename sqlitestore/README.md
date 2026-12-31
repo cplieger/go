@@ -72,7 +72,7 @@ A read inside a save of the same file is refused with `ErrNested`, because it wo
 - Nightly backups: the package [backup](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/backup), `DB.BackupWith` and `Look`.
 - Commands: the package [storecmd](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/storecmd), `Examine` and `Reset`.
 - Settings: the package [settings](https://pkg.go.dev/github.com/cplieger/go/sqlitestore/settings).
-- How a file is: `DB.State`, `ConditionCodes`, `DB.Stopped`, `DB.Limit`, `DB.Rewrite`.
+- How a file is: `DB.State`, `ConditionCodes`, `Metrics`, `DB.Stopped`, `DB.Limit`, `DB.SoftLimit`, `DB.Rewrite`.
 - For the memory limit of a container: `MemoryPerFile`, which is not Go's memory.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sqlitestore).
@@ -97,6 +97,9 @@ sqlitestore writes no SQL for you, builds no lists or pages, deletes no old rows
 - [Settings](docs/settings.md): stored, checked and sealed.
 - [Conditions](docs/conditions.md): what is wrong with the store or its backups, for your status, metrics and log.
 - [Testing your app](docs/testing.md): failing saves, your queries and tables, and the last release's files.
+- [The key of your app](docs/key.md): a key file that is missing, or that of another installation.
+- [Metrics](docs/metrics.md): the figures of the store and its backups, ready for your registry.
+- [Log lines](docs/log-lines.md): each line that sqlitestore writes, for the page on monitoring of your app.
 - [Upgrading](docs/migrating.md): what to edit for a newer version.
 
 ## Contributing
