@@ -225,7 +225,7 @@ With `Losses` in the section it also says how much goes, as `deletes`, so that n
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }], "deletes": [{ "field": "days", "count": 212, "oldest_at": "2026-03-03T08:00:00Z" }] }
 ```
 
-A yes gives no day to think it over, as a save does, since whoever says it has read this. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
+A yes gives no day to think it over, as a save does, since whoever says it has read this. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
 
 Name them in `Effects` of the section. In a section that is a map the fields are those of each entry, such as `hours` of each machine, and without `Fields` the whole map counts. A section with `Removes` has to name `deletes`. **What is in no `Effects` is never asked about,** so name each one.
 

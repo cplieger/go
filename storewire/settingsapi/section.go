@@ -100,7 +100,8 @@ type Loss struct {
 	Count    int
 }
 
-// SectionLoss is a [Loss] by one field, such as "days", or "[nas].hours" in a map.
+// SectionLoss is a [Loss] by one field, such as "days", or "[nas].hours" in a map. The key of
+// a map stands in it as it is, such as "/config".
 type SectionLoss struct {
 	OldestAt time.Time `json:"oldest_at,omitzero"`
 	Field    string    `json:"field"`
@@ -362,17 +363,24 @@ func (s *Section[T, S]) losing(ctx context.Context, q sqlitestore.Queryer, was *
 func (l Loss) count() int32 { return int32(min(l.Count, math.MaxInt32)) } //nolint:gosec // bounded
 
 // losses is what goes by the values of now once somebody has confirmed them, nil where
-// nobody counts it.
+// nobody counts it, as for an effect that names no field.
 func (s *Section[T, S]) losses(ctx context.Context, q sqlitestore.Queryer) ([]SectionLoss, error) {
-	i := slices.IndexFunc(s.Effects, func(e SectionEffect) bool { return e.Effect == Deletes })
-	if s.Losses == nil || len(s.Effects[i].Fields) == 0 {
+	var named []string
+	for _, e := range s.Effects {
+		if e.Effect == Deletes && len(e.Fields) == 0 {
+			return nil, nil
+		} else if e.Effect == Deletes {
+			named = both(named, e.Fields)
+		}
+	}
+	if s.Losses == nil || len(named) == 0 {
 		return nil, nil
 	}
 	st, err := s.Section.Get(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	fields, err := readable(&st, s.Effects[i].Fields)
+	fields, err := readable(&st, named)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +391,7 @@ func (s *Section[T, S]) losses(ctx context.Context, q sqlitestore.Queryer) ([]Se
 			return nil, err
 		}
 		if lost.Count > 0 {
-			all = append(all, SectionLoss{Field: sayable(f), Count: lost.count(), OldestAt: lost.OldestAt})
+			all = append(all, SectionLoss{Field: f, Count: lost.count(), OldestAt: lost.OldestAt})
 		}
 	}
 	return all, nil

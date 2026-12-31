@@ -59,7 +59,7 @@ type SectionState struct {
 	Effects []SectionEffect `json:"effects"`
 	// Deletes is how much goes by the values of now as soon as somebody confirms them. It is
 	// there while that waits, and empty where nothing goes. It is left out where the app
-	// does not count.
+	// does not count, or where the effect names no field.
 	Deletes []SectionLoss `json:"deletes,omitzero"`
 }
 
