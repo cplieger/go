@@ -35,6 +35,11 @@ type Condition[C ~string] struct {
 
 func (Condition[C]) codeType() reflect.Type { return reflect.TypeFor[C]() }
 
+// conditioned is a [Condition], whatever its codes.
+type conditioned interface{ codeType() reflect.Type }
+
+var _ conditioned = Condition[string]{}
+
 // conditionCodes is the type of the codes in the member conditions of an answer of type t, as
 // it is written, and false when that is no list of Condition: a JSON name on the embedded
 // field, a member that hides it and a type that writes itself all give another form.
@@ -46,7 +51,7 @@ func conditionCodes(t reflect.Type) (codes reflect.Type, ok bool) {
 	if !ok || m.MayOmitOnWrite() || m.t.Kind() != reflect.Slice {
 		return nil, false
 	}
-	c, ok := methodOf[interface{ codeType() reflect.Type }](m.t.Elem())
+	c, ok := methodOf[conditioned](m.t.Elem())
 	if !ok {
 		return nil, false
 	}
