@@ -29,6 +29,8 @@ var (
 	// ErrNetworkFolder: the folder lies on NFS or SMB, where SQLite's log does
 	// not work.
 	ErrNetworkFolder = errors.New("sqlitestore: the folder is on a network share, move it to a local disk")
+	// ErrLost: there is no store, and a backup or a key beside it says that there was one.
+	ErrLost = errors.New("sqlitestore: the data is gone, and a backup or a key of it is still there")
 	// ErrExists: Create found files of a store.
 	ErrExists = errors.New("sqlitestore: there is a store already")
 	// ErrMissing: a file that has to be there is not. It is never a first start.

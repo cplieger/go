@@ -224,6 +224,7 @@ func tryLease(t leaseTarget, shared bool) (*Lease, error) {
 func (l *Lease) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	unlock(l.f)
 	return derivedErr(l.target.name, "close the lease", l.f.Close())
 }
 
