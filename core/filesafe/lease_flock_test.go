@@ -720,6 +720,7 @@ func TestTryLease_whatAFilesystemAnswersForAHeldLock(t *testing.T) {
 		{name: "EACCES on SMB 1", magic: cifsMagic, answered: syscall.EACCES, held: true},
 		{name: "EACCES on SMB 2 and 3", magic: smb2Magic, answered: syscall.EACCES, held: true},
 		{name: "EACCES on FUSE", magic: fuseMagic, answered: syscall.EACCES, held: true},
+		{name: "EACCES on a filesystem without a type", answered: syscall.EACCES, held: true},
 		{name: "EACCES on ext4", magic: ext4Magic, answered: syscall.EACCES},
 		{name: "EACCES on a filesystem that cannot be told", magicErr: syscall.EIO, answered: syscall.EACCES, held: true},
 		{name: "another error on SMB", magic: smb2Magic, answered: syscall.ENOLCK},

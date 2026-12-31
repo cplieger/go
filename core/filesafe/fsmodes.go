@@ -1,6 +1,7 @@
 package filesafe
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -33,8 +34,14 @@ func fsMagicOf(f *os.File) (magic uint32, err error) {
 		magic, err = fsMagicFn(fd)
 		return err
 	})
+	if err == nil && magic == 0 {
+		// Linux 5.10's SMB client answers so when it could not ask the server.
+		err = errNoMagic
+	}
 	return magic, err
 }
+
+var errNoMagic = errors.New("filesafe: the filesystem does not say what it is")
 
 // onSMB reports that f's object lives on an SMB share, or that nobody can tell: a move by
 // a link is right everywhere.

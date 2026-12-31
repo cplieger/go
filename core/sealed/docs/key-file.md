@@ -29,7 +29,7 @@ Call `Create` only at the app's first start, or when the app gives up what a los
 
 ## One process holds the file
 
-Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added. `Create`, or an `OpenKeyFile` of an existing key file, creates it at 0600 when it is missing, and nothing removes it. Leave it in place at that mode. A lock file that is a symlink, not a regular file or another user's is refused with `ErrUnsafeKeyFile`. Its mode is not judged, as filesafe's lease does not judge it: keep the key directory one only the app's user can enter, as [Where to put it](#where-to-put-it) asks, and no other user reaches the lock file.
+Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added. `Create`, or an `OpenKeyFile` of an existing key file, creates it at 0600 when it is missing, and nothing removes it. Leave it in place at that mode. A lock file that is a symlink, not a regular file or another user's is refused with `ErrUnsafeKeyFile`. When that user holds it as well, the error also matches `filesafe.ErrLeaseHeld`. Its mode is not judged, as filesafe's lease does not judge it: keep the key directory one only the app's user can enter, as [Where to put it](#where-to-put-it) asks, and no other user reaches the lock file.
 
 A `KeyFile` that holds a key holds an exclusive lease on the lock file, from `OpenKeyFile` or `Create` until `Close`. While the key directory and its lock file stay in place, a second `KeyFile` on the same path waits for the lease. In the same process or another, it waits until its context ends, then answers `ErrKeyFileInUse`. So:
 
@@ -116,7 +116,7 @@ An error from a done context wraps the context's error. Only a file operation's 
 
 - The lease is an exclusive `flock(2)` on the lock file, opened for writing, which works on local filesystems, NFS and SMB.
 - One host only. In three setups the lease excludes only processes on the same host, as flock(2) and nfs(5) describe:
-  - SMB before Linux 5.5.
+  - SMB before Linux 5.5, or mounted with `nobrl`.
   - An NFS mount with `local_lock=flock` or `local_lock=all`.
   - An NFS mount with `nolock`.
 - An NFS server exported with `async` may lose a key file it reported written, as exports(5) warns.

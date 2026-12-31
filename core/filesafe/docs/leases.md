@@ -26,7 +26,7 @@ Before it locks, every form refuses, from its look at the name or from the open 
 
 - a symlink at the path, with `ErrSymlinkTarget`, without touching the file it points to;
 - a directory, FIFO, socket or device, with `ErrNotRegular` (a `*NotRegularError`);
-- a file another user owns, with `ErrNotOwned` (a `*NotOwnedError`), since its owner could swap it. When somebody holds that file's lock, the error matches `ErrLeaseHeld` as well. `ErrNotOwned` alone does not show that nobody holds it, because a file you may not open cannot be asked, and a shared form does not see another shared holder. So do not start a second server on it. The look takes the lock for an instant where it is free.
+- a file another user owns, with `ErrNotOwned` (a `*NotOwnedError`), since its owner could swap it. When somebody holds that file's lock, the error matches `ErrLeaseHeld` as well. `ErrNotOwned` alone does not show that nobody holds it, because a file you may not open cannot be asked, and a shared form does not see another shared holder. So do not start a second server on it. The look takes the lock for an instant where it is free, and a `TryLease` of the rightful owner at that instant answers `ErrLeaseHeld`.
 
 A wider mode, an access-control grant, a list that cannot be read and a created file whose 0600 the filesystem did not store are all leased.
 
