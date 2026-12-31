@@ -271,7 +271,7 @@ func (c *Cache) scan(ents []fs.DirEntry) []*entry {
 	}
 	if len(bad) > 0 {
 		c.dropFiles(bad)
-		c.log().Warn("imagecache.files.dropped", "count", len(bad))
+		c.log().Warn("imagecache.files.refused", "detail", "these files of the cache hold no image that it would keep", "count", len(bad))
 	}
 	return found
 }
@@ -321,7 +321,7 @@ func (c *Cache) store(fl *flight, img Image, at time.Time) {
 	file := append(appendHeader(make([]byte, 0, headerCap+len(img.Data)), &h), img.Data...)
 	size := int64(len(file))
 	if size > c.maxBytes {
-		c.log().Warn("imagecache.image.too_large",
+		c.log().Warn("imagecache.image.too_large", "detail", "it is larger than MaxBytes, so it was served and not kept",
 			"space", forLog(fl.key.Space), "file", forLog(fl.key.File), "size", len(img.Data))
 		return
 	}

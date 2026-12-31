@@ -33,15 +33,20 @@ func captureLogger() (*slog.Logger, *bytes.Buffer) {
 func assertLogged(t *testing.T, buf *bytes.Buffer, msg string) {
 	t.Helper()
 	want := "msg=" + msg
-	if !strings.Contains(buf.String(), want) {
+	if !hasMessage(buf, msg) {
 		t.Errorf("log = %q, want it to contain %s", buf.String(), want)
 	}
+}
+
+// hasMessage reports a line with exactly this message: a space or the line's end follows it.
+func hasMessage(buf *bytes.Buffer, msg string) bool {
+	return strings.Contains(buf.String(), "msg="+msg+" ") || strings.Contains(buf.String(), "msg="+msg+"\n")
 }
 
 // assertNotLogged fails the test if the buffer contains the pinned message.
 func assertNotLogged(t *testing.T, buf *bytes.Buffer, msg string) {
 	t.Helper()
-	if strings.Contains(buf.String(), "msg="+msg) {
+	if hasMessage(buf, msg) {
 		t.Errorf("log = %q, must not contain message %q", buf.String(), msg)
 	}
 }

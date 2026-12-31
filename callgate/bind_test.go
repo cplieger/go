@@ -70,7 +70,7 @@ func TestBindStoreReadFails(t *testing.T) {
 		if got := obs.got(); len(got) != 0 {
 			t.Errorf("Observer.State codes after a failed Bind check = %q, want none", got)
 		}
-		if n := strings.Count(buf.String(), "level=ERROR"); n != 1 || !strings.Contains(buf.String(), "msg=callgate.record.read_failed ") {
+		if n := strings.Count(buf.String(), "level=ERROR"); n != 1 || !strings.Contains(buf.String(), "msg=callgate.record.read_failed ") || !strings.Contains(buf.String(), " step=read ") {
 			t.Errorf("logs after a failed Bind check = %q, want one ERROR line naming the unread records", buf.String())
 		}
 		called, err := ran(t, b, callgate.Person)

@@ -191,7 +191,7 @@ func opsHostPolicy(setting string, hosts []string, logger *slog.Logger) *HostPol
 		if blankName(setting) {
 			label = "OpsConfig.Hosts"
 		}
-		orDefault(logger).Warn("httpserver.ops_hosts.dropped", "detail", "no Host can match these entries; the others still count", "setting", label, "positions", loggedPositions(refused.Setting))
+		orDefault(logger).Warn("httpserver.ops_hosts.dropped", "detail", "no Host can match these entries; the Host check stays on without them", "setting", label, "positions", loggedPositions(refused.Setting))
 	}
 	return p
 }

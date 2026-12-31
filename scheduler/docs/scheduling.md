@@ -21,12 +21,12 @@ The default must be positive, and `ParseInterval` panics otherwise. A `ModeBuilt
 
 - `WithZeroAsOnce(true)` makes a zero duration select `ModeOnce`. `false` keeps the default, `ModeExternal`.
 - `WithBounds(low, high)` clamps a positive cadence and logs a warning when it changes the value. A non-positive bound is ignored, so `WithBounds(time.Minute, 0)` sets only a floor. Bounds given in the wrong order are swapped.
-- `WithName(env)` names the variable in warnings. It defaults to `interval`.
-- `WithIntervalLogger(l)` sends warnings to a specific logger instead of `slog.Default()`.
+- `WithName(env)` names the variable in the log lines. It defaults to `interval`.
+- `WithIntervalLogger(l)` sends the lines to a specific logger instead of `slog.Default()`.
 
 When a bool option is passed more than once, the last one wins.
 
-No `ParseInterval` warning renders the value it was given. The interval field can be fed by config expansion that holds secrets, and a typo there places an expanded secret in the field. A warning names the field and the default it applied instead, and the clamp warning names the field and the bound it applied.
+No line of `ParseInterval` renders the value it was given. The interval field can be fed by config expansion that holds secrets, and a typo there places an expanded secret in the field. Each line names the field and the default it applied instead, and the one for `WithBounds` names the field and the bound it applied.
 
 | Line | Level | When | Fields |
 | --- | --- | --- | --- |

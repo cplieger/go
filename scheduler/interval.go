@@ -113,9 +113,9 @@ func WithIntervalLogger(l *slog.Logger) IntervalOption {
 //   - "off" / "disabled" -> def, ModeExternal (case-insensitive)
 //   - a positive Go duration -> that duration (clamped by WithBounds), ModeBuiltin
 //   - a zero duration ("0"/"0s") -> def, ModeExternal (or ModeOnce with WithZeroAsOnce(true))
-//   - a negative duration -> def, ModeBuiltin, with a warning (a likely typo;
+//   - a negative duration -> def, ModeBuiltin, with an ERROR line (a likely typo;
 //     falling back to the default cadence beats silently disabling the job)
-//   - anything unparseable -> def, ModeBuiltin, with a warning
+//   - anything unparseable -> def, ModeBuiltin, with an ERROR line
 //
 // def is the fallback for every non-positive outcome and must be positive;
 // ParseInterval panics otherwise, because def becomes the Interval of every

@@ -53,11 +53,11 @@ The message of a line is a name that never changes with the case. The field `det
 | `httpserver.root.staged` | Info | A next root waits to be activated | `root_fingerprint` |
 | `httpserver.root.activated` | Info | The next root is the one in use | `root_fingerprint`, `final_window_seconds` |
 | `httpserver.root.remove_failed` | Warn | A copy of the root in use could not be removed | `file`, `error`, `detail` |
-| `httpserver.file.reachable` | Warn | Everybody on the machine can read a key file | `file`, `reach`, `detail` |
+| `httpserver.file.reachable` | Warn | Others can read a key file, or nobody can tell whether they can | `file`, `reach`, `detail` |
 | `httpserver.key_folder.reachable` | Warn | Others can reach the folder of the keys | `reach` |
 | `httpserver.key_file.write_unclear` | Warn | A key file is written, and the disk reported an error after it | `file`, `phase`, `error`, `detail` |
-| `httpserver.key_file.moved_aside` | Warn | Another key stood where the app had written its own, and lies beside it now | `file`, `sibling`, `intended`, `found`, `error`, `detail` |
-| `httpserver.key_file.move_unconfirmed` | Warn | The same, and it could not be moved | `file`, `intended`, `found`, `error`, `detail` |
+| `httpserver.key_file.moved_aside` | Warn | A key file did not hold the key that the app had written, and lies beside it now | `file`, `sibling`, `intended`, `found`, `error`, `detail` |
+| `httpserver.key_file.move_unconfirmed` | Warn | The same, and nobody can tell whether it was moved | `file`, `intended`, `found`, `error`, `detail` |
 
 ## Start and stop
 
@@ -75,13 +75,13 @@ The message of a line is a name that never changes with the case. The field `det
 | `imagecache.fetch.failed` | Debug | Your `Fetch` returned an error | `space`, `file`, `reason` |
 | `imagecache.fetch.panicked` | Error | Your `Fetch` panicked | `space`, `file`, the type and the place of the panic |
 | `imagecache.image.dropped` | Warn | What came is no image the cache takes, or is too large | `space`, `file`, `reason`, `type`, `sniffed`, `size` |
-| `imagecache.image.too_large` | Warn | One image is larger than the whole cache may be | `space`, `file`, `size` |
-| `imagecache.key.too_long` | Warn | A part of a key is over 128 bytes | `part`, `len` |
+| `imagecache.image.too_large` | Warn | One image is larger than the whole cache may be, so it was served and not kept | `space`, `file`, `size`, `detail` |
+| `imagecache.key.too_long` | Warn | A part of a key is over 128 bytes | `part`, `len`, `detail` |
 | `imagecache.file.write_failed` | Warn | An image was served and could not be kept | `space`, `file`, `reason` |
 | `imagecache.file.open_failed` | Warn | A kept image could not be opened, and is fetched again | `file`, `reason` |
 | `imagecache.file.read_failed` | Warn | A kept image could not be read, and is fetched again | `file`, `reason` |
 | `imagecache.file.damaged` | Warn | A kept image is damaged, and is fetched again | `file` |
 | `imagecache.file.load_failed` | Warn | A file could not be read at the start | `file`, `reason` |
-| `imagecache.files.dropped` | Warn | Files at the start were none the cache can keep | `count` |
+| `imagecache.files.refused` | Warn | Files at the start were none the cache can keep | `count`, `detail` |
 | `imagecache.files.remove_failed` | Warn | Files the cache let go could not be removed | `count`, `reason` |
 | `imagecache.temps.remove_failed` | Warn | Unfinished files of an earlier start could not be removed | `failed` |

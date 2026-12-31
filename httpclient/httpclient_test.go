@@ -1180,8 +1180,8 @@ func TestDoRateLimitOnly_exhaustion_warn_message(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected exhaustion error")
 	}
-	if !strings.Contains(buf.String(), "httpclient.request.exhausted") {
-		t.Errorf("terminal warn = %q, want httpclient.request.exhausted", buf.String())
+	if !strings.Contains(buf.String(), "httpclient.request.exhausted") || !strings.Contains(buf.String(), "status=429") {
+		t.Errorf("terminal warn = %q, want httpclient.request.exhausted with status=429", buf.String())
 	}
 }
 

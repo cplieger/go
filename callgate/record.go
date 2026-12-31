@@ -96,7 +96,7 @@ func (g *Gate) save(ctx context.Context, s *disableSave) {
 		logger.WarnContext(ctx, "callgate.record.dropped", "detail", "over 64 refused credentials are on record: the oldest was dropped and may be sent again", "gate", g.name, "age", time.Since(r.At))
 	}
 	if old.err != nil {
-		logger.WarnContext(ctx, "callgate.record.drop_failed", "detail", "the next refusal drops it", "gate", g.name, "err_class", storeErrClass(old.err))
+		logger.WarnContext(ctx, "callgate.record.drop_failed", "detail", "over 64 refused credentials are on record, and the oldest could not be dropped; the next refusal tries it again", "gate", g.name, "err_class", storeErrClass(old.err))
 	}
 	if err != nil {
 		logger.ErrorContext(ctx, "callgate.record.write_failed", "detail", "the credential stays refused until the app restarts, which sends it again", "gate", g.name, "err_class", storeErrClass(err))

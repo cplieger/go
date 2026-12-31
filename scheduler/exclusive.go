@@ -246,7 +246,7 @@ func (e *Exclusive) acquire(h *holding, queue bool) (cleared int, out Outcome, e
 	case OutcomeSkipped:
 		e.log().Warn("scheduler.run.skipped", "detail", "the job is still running")
 	case OutcomeGated:
-		e.log().Info("scheduler.run.gated")
+		e.log().Info("scheduler.run.gated", "detail", "the gate is closed, so this run is skipped")
 	}
 	return 0, d.out, err
 }
@@ -310,7 +310,7 @@ func (e *Exclusive) settle(h *holding) error {
 
 func (e *Exclusive) runHolding(h *holding, cleared int, job func() error) (Outcome, error) {
 	if cleared > 0 {
-		e.log().Warn("scheduler.queue.cleared", "detail", "runs still waited when the app last stopped, and this run serves them", "pending", cleared)
+		e.log().Warn("scheduler.queue.cleared", "detail", "requests still waited from before, and this run serves them", "pending", cleared)
 	}
 	outcome := OutcomeRan
 	var errs []error
@@ -359,10 +359,10 @@ func (e *Exclusive) next(h *holding, mayRerun bool) (bool, error) {
 	}
 	switch {
 	case gated:
-		e.log().Info("scheduler.queue.gated",
+		e.log().Info("scheduler.queue.gated", "detail", "the gate is closed, so what waits stays queued",
 			"pending", deferred)
 	case deferred > 0:
-		e.log().Warn("scheduler.queue.capped", "detail", "what still waits runs after the next run",
+		e.log().Warn("scheduler.queue.capped", "detail", "the next run serves what still waits",
 			"pending", deferred, "cap", maxCoalescedReruns)
 	}
 	return h.owed, nil

@@ -63,7 +63,7 @@ Two rules are deliberate. A request a rule defers stays in the counter file.
 
 Set the logger with `WithLogger`. The message is a name that never changes with the case, so an alert rule can match it. A new name for a line is listed in [Upgrading](migrating.md). The field `detail` says what the line means for you, where the name does not say it.
 
-Every attribute added by `Exclusive` is an integer. `pending` is the new count when `Run` records a request, and the count read from the counter file otherwise. `capacity` is the queue capacity in effect, `cap` is the rerun cap, and `attempt` numbers the reruns from 1. When your log handler panics on either line logged just before the job is called, that job is not called.
+Every attribute added by `Exclusive` but `detail` is an integer. `pending` is the new count when `Run` records a request, and the count read from the counter file otherwise. `capacity` is the queue capacity in effect, `cap` is the rerun cap, and `attempt` numbers the reruns from 1. When your log handler panics on either line logged just before the job is called, that job is not called.
 
 | Line | Level | When |
 | --- | --- | --- |

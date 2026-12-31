@@ -69,7 +69,7 @@ func TestScanSkipsUnreadableFile(t *testing.T) {
 	if got := logs.String(); !strings.Contains(got, "msg=imagecache.file.load_failed ") || !strings.Contains(got, name) {
 		t.Errorf("log = %q, want a Warn naming %s", got, name)
 	}
-	if got := logs.String(); strings.Contains(got, "imagecache.files.dropped") {
+	if got := logs.String(); strings.Contains(got, "imagecache.files.refused") {
 		t.Errorf("log = %q, want the unreadable file not counted as one it cannot keep", got)
 	}
 	if _, ok := c.orphans[name]; !ok {

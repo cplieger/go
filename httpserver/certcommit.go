@@ -120,13 +120,13 @@ func (d *keyDir) moveAside(name string, b []byte, readable bool, intended, found
 	if moved {
 		_, serr := filesafe.SyncDirInRoot(d.root, ".", filesafe.WithLogger(d.logger))
 		rr.cause = holdCause(errors.Join(werr, mverr, serr))
-		log.Warn("httpserver.key_file.moved_aside", "detail", "another key stood in its place after the write",
+		log.Warn("httpserver.key_file.moved_aside", "detail", "the file did not hold the key that the app had written",
 			"file", name, "sibling", rr.Sibling(), "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 		return rr
 	}
 	rr.reason, rr.sibling = RootKeyFileNotMoved, nil
 	rr.cause = holdCause(errors.Join(werr, mverr))
-	log.Warn("httpserver.key_file.move_unconfirmed", "detail", "another key stood in its place after the write",
+	log.Warn("httpserver.key_file.move_unconfirmed", "detail", "the file did not hold the key that the app had written",
 		"file", name, "intended", hex.EncodeToString(intended[:]), "found", foundValue(rr), "error", rr.Unwrap())
 	return rr
 }

@@ -62,7 +62,7 @@ The lines go to `Server.Logger`, and the client's one line to `slog.Default()`.
 | `trigger.request.rejected` | WARN | A request could not be read, or was refused and `OnRejected` is not set | `reason` |
 | `trigger.socket.accept_failed` | WARN | The socket could not take a connection | `reason` |
 | `trigger.connection.unused` | DEBUG | A connection ended without a request, as a check for a running daemon does | none |
-| `trigger.event.write_failed` | DEBUG | The client had left before it got an event | `event`, `reason` |
+| `trigger.event.write_failed` | DEBUG | An event could not be written to the client, most often because it had left | `event`, `reason` |
 | `trigger.event.unknown` | DEBUG | The client got an event it does not know, from a newer daemon | none |
 
 ## The socket

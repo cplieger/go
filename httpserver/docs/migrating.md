@@ -56,7 +56,7 @@ Each message was a sentence, or began with one. It is a name now, and what the s
 | `imagecache: open failed` | `imagecache.file.open_failed` |
 | `imagecache: read failed` | `imagecache.file.read_failed` |
 | `imagecache: write failed` | `imagecache.file.write_failed` |
-| `imagecache: cache files it cannot keep` | `imagecache.files.dropped` |
+| `imagecache: cache files it cannot keep` | `imagecache.files.refused` |
 | `imagecache: remove failed` | `imagecache.files.remove_failed` |
 | `imagecache: image dropped` | `imagecache.image.dropped` |
 | `imagecache: image larger than MaxBytes not kept` | `imagecache.image.too_large` |

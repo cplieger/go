@@ -1573,7 +1573,7 @@ func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
 				t.Fatalf("logged %d lines, want %d:\n%s", len(lines), len(tc.msgs), buf.String())
 			}
 			for i, line := range lines {
-				if !strings.Contains(line, "msg="+tc.msgs[i]) {
+				if !strings.Contains(line+" ", "msg="+tc.msgs[i]+" ") {
 					t.Errorf("line %d = %q, want msg=%s", i, line, tc.msgs[i])
 				}
 				want := 0

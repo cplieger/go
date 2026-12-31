@@ -42,7 +42,7 @@ func NewChecker[K comparable, R any](check func(ctx context.Context, key K) (R, 
 		o.logger = slog.Default()
 	}
 	unseen := func(ctx context.Context, key K, p *coalesce.PanicError) {
-		o.logger.LogAttrs(ctx, slog.LevelError, "callgate.check.panicked", append([]slog.Attr{slog.Any("key", key)}, p.Attrs...)...)
+		o.logger.LogAttrs(ctx, slog.LevelError, "callgate.check.panicked", append([]slog.Attr{slog.Any("key", key), slog.String("detail", "every caller had left, so nobody got it as an error")}, p.Attrs...)...)
 	}
 	return &Checker[K, R]{check: check, runs: coalesce.New[K, R](unseen, nil)}
 }

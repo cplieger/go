@@ -316,12 +316,19 @@ func TestServerHandlesADecoderPanic(t *testing.T) {
 	if len(warns) != 1 || warns[0].Message != want {
 		t.Fatalf("WARN lines = %v, want exactly one %q", warns, want)
 	}
+	var reason string
 	warns[0].Attrs(func(a slog.Attr) bool {
+		if a.Key == "reason" {
+			reason = a.Value.String()
+		}
 		if strings.Contains(a.Value.String(), decoderPanicValue) {
 			t.Errorf("warning attribute %s=%s, must not render the decoder's panic value", a.Key, a.Value)
 		}
 		return true
 	})
+	if reason != "undecodable" {
+		t.Errorf("the warning's reason = %q, want undecodable", reason)
+	}
 
 	_ = ln.Close()
 	select {
@@ -716,12 +723,15 @@ func TestServer_LostRequestBytesStayWarned(t *testing.T) {
 			}
 			warned := false
 			for _, r := range rec.snapshot() {
-				if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger.request.rejected") {
-					warned = true
+				if r.Level == slog.LevelWarn && r.Message == "trigger.request.rejected" {
+					r.Attrs(func(a slog.Attr) bool {
+						warned = warned || a.Key == "reason" && a.Value.String() == "undecodable"
+						return true
+					})
 				}
 			}
 			if !warned {
-				t.Errorf("no WARN for a %s request; records = %v", tc.name, rec.snapshot())
+				t.Errorf("no WARN with reason=undecodable for a %s request; records = %v", tc.name, rec.snapshot())
 			}
 		})
 	}

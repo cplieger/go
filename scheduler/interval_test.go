@@ -93,15 +93,15 @@ func TestParseIntervalBounds(t *testing.T) {
 	}
 }
 
-func TestParseIntervalWarns(t *testing.T) {
+func TestParseIntervalFallsBackLoudly(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name        string
 		raw         string
 		wantMessage string
 	}{
-		{name: "unparseable warns", raw: "banana", wantMessage: "scheduler.interval.unreadable"},
-		{name: "negative warns", raw: "-5m", wantMessage: "scheduler.interval.negative"},
+		{name: "unparseable", raw: "banana", wantMessage: "scheduler.interval.unreadable"},
+		{name: "negative", raw: "-5m", wantMessage: "scheduler.interval.negative"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,8 +110,8 @@ func TestParseIntervalWarns(t *testing.T) {
 			logger := slog.New(slog.NewTextHandler(&buf, nil))
 			ParseInterval(tc.raw, testDefault, WithIntervalLogger(logger), WithName("TEST_INTERVAL"))
 			out := buf.String()
-			if !strings.Contains(out, tc.wantMessage) {
-				t.Errorf("ParseInterval(%q) log = %q, want it to contain %q", tc.raw, out, tc.wantMessage)
+			if !strings.Contains(out, "level=ERROR msg="+tc.wantMessage+" ") {
+				t.Errorf("ParseInterval(%q) log = %q, want %q at ERROR", tc.raw, out, tc.wantMessage)
 			}
 			if !strings.Contains(out, "TEST_INTERVAL") {
 				t.Errorf("ParseInterval(%q) log = %q, want it to name the env var", tc.raw, out)

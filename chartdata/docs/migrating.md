@@ -11,6 +11,8 @@ Each message was a sentence, or began with one. It is a name now, and what the s
 | `chartdata: a sampled frame was refused, so its set event was not sent` | `chartdata.frame.refused` |
 | `chartdata: a sampled track has more label sets or series than the sampler holds; new ones are dropped, or old baselines forgotten` | `chartdata.track.full` |
 
+The cause of `chartdata.frame.refused` stands in the field `error` now. It was `err`.
+
 ## chartdata builds on `measure/v3`
 
 chartdata now builds on `measure/v3`. Its constructors, its `Sampler` and its reading functions take `measure/v3` declarations and a `measure/v3` registry, so your service moves both modules in one change. Frames, events and the wire do not change.

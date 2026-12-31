@@ -26,7 +26,7 @@ const cacheControl = "private, max-age=86400"
 // it cannot give one now and nothing is kept.
 func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, k Key) {
 	if part, n := longPart(k); part != "" {
-		c.log().Warn("imagecache.key.too_long", "part", part, "len", n)
+		c.log().Warn("imagecache.key.too_long", "detail", "a part of a key may have 128 bytes", "part", part, "len", n)
 		c.notFound(w, r)
 		return
 	}
