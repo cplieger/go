@@ -41,6 +41,8 @@ func Describe(err error) string {
 		trip = trip || s.kind == kURL
 	}
 	switch cause := f.cause(); {
+	case f.found&foundSocket != 0 && socketSays[f.errno.v][1] != "":
+		return socketSays[f.errno.v][1]
 	case cause != CauseUnknown:
 		return cause.Describe()
 	case f.errno.ok, f.has(noRouteBits):
@@ -77,19 +79,27 @@ var systemSays = map[syscall.Errno][2]string{
 	syscall.ECONNABORTED:    {"aborted", causeSentences[CauseReset]},
 }
 
+// socketSays are those of a call to a socket file.
+var socketSays = map[syscall.Errno][2]string{
+	syscall.EACCES:       {"permission_denied", "The app may not open the socket: its owner or group is another."},
+	syscall.ENOENT:       {"not_found", "The socket is not there."},
+	syscall.ECONNREFUSED: {"refused", "Nothing answers at the socket."},
+}
+
 const noRoute = "The server's machine cannot be reached over the network."
 
-// systemWord is the word for the log, "system" for an errno without one of its own.
+// systemWord is the word for the log. An errno without one of its own has none: it is often
+// that of a file or a port, in a line about no call at all.
 func systemWord(f facts) string {
-	switch says, ok := systemSays[f.errno.v]; {
+	switch {
 	case f.has(noRouteBits):
 		return noWay[0]
-	case !f.errno.ok:
-		return ""
-	case ok:
-		return says[0]
+	case f.found&foundSocket != 0 && socketSays[f.errno.v][0] != "":
+		return socketSays[f.errno.v][0]
+	case f.errno.ok:
+		return systemSays[f.errno.v][0]
 	}
-	return "system"
+	return ""
 }
 
 // systemSentence is the sentence for a person. Of an errno without one of its own it has the
