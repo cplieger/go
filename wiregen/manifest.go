@@ -16,8 +16,7 @@ const (
 	manifestFile = "wiregen-manifest.json"
 	// manifestVersion changes only with what a pair means or how it is
 	// spelled; a reader refuses a version it does not know.
-	manifestVersion   = 1
-	manifestGenerator = "github.com/cplieger/go/wiregen/v3"
+	manifestVersion = 1
 )
 
 // manifestMaxBytes is the schema's cap, which a reader may enforce before
@@ -53,7 +52,7 @@ func (g *generator) renderManifest(engine *astEngine) (string, error) {
 		return "", fmt.Errorf("wiregen: encode %s: %w", manifestFile, err)
 	}
 	out := "{\n  \"wiregen_manifest\": " + strconv.Itoa(manifestVersion) +
-		",\n  \"generator\": " + strconv.Quote(manifestGenerator) +
+		",\n  \"generator\": " + strconv.Quote(ownPath) +
 		",\n  \"pairs\": " + string(list) + "\n}\n"
 	if len(out) > manifestMaxBytes {
 		return "", fmt.Errorf("wiregen: %s would be %d bytes, over the manifest's %d-byte cap; split the registry over several TS directories", manifestFile, len(out), manifestMaxBytes)

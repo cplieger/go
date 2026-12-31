@@ -1260,7 +1260,7 @@ func formatterImports(endpoints []endpoint) []string {
 	return nil
 }
 
-// formatTag is the @cplieger/httpwire formatter of the If-Match value.
+// formatTag is the formatter in httpwire's npm package of the If-Match value.
 const formatTag = "ifMatchHeader"
 
 // emitFormatted writes the statements that set header from args.<arg>
@@ -1549,7 +1549,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transportModule + "\";\n")
 	}
 	if formatters := formatterImports(g.endpoints); len(formatters) > 0 {
-		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
+		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"" + wireModule + "\";\n")
 	}
 	var helpers []string
 	for _, h := range validatorsExports {
