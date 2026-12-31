@@ -2,6 +2,8 @@ package settingsapi
 
 import (
 	"net/http"
+	"slices"
+	"strconv"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
@@ -20,8 +22,8 @@ const (
 	// CodeRuleFile: something in the file breaks a rule of the app's tables, such as one
 	// that is newer than the file.
 	CodeRuleFile errcode.Code = "settings_file_breaks_rule"
-	// CodeRightMissing: a file of settings holds something for which the caller
-	// lacks a right.
+	// CodeRightMissing: the call would read, change or delete something for which the
+	// caller lacks a right. The reason names it.
 	CodeRightMissing errcode.Code = "right_missing"
 )
 
@@ -53,6 +55,24 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 			Remediation: "Leave this entry out: its name is that of a secret, and it would stand in every backup as plain text.",
 		},
 	}
+}
+
+// rightReasons says that right_missing names a right of the app's.
+var rightReasons = map[errcode.Code]httpwire.ReasonSet{CodeRightMissing: {Open: true}}
+
+func reasonsOf(codes []errcode.Code) map[errcode.Code]httpwire.ReasonSet {
+	if !slices.Contains(codes, CodeRightMissing) {
+		return nil
+	}
+	return rightReasons
+}
+
+func rightMissing(why, right string) *httpwire.Error {
+	e := &httpwire.Error{Code: CodeRightMissing, Message: why + strconv.Quote(right)}
+	if len(right) <= 64 && errcode.Code(right).Valid() { // what a reason can be
+		e.Reason = right
+	}
+	return e
 }
 
 // Owner answers the errors of [settings], for the Owners of a call of the app's

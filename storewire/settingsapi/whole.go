@@ -138,13 +138,13 @@ func (s *Set) whole() part {
 				Name: row + "export", Method: http.MethodGet, Path: path + "export", Access: s.Read, Adapter: adapterName, Owners: owners, Kind: httpwire.Raw, ContentTypes: []string{mediaJSON},
 				Summary:     "Take the settings away as a file",
 				Description: "Answers one JSON file with every section, and the tables of the app that belong to its settings. No secret is in it, only which ones there were. It asks for the right of each section, and leaves out one that belongs to this installation when the caller may not read it.",
-				Codes:       []errcode.Code{CodeRightMissing},
+				Codes:       []errcode.Code{CodeRightMissing}, Reasons: rightReasons,
 			},
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
 				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something.",
-				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions,
+				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
 			},
 		},
 		bindings: []httpwire.Binding{

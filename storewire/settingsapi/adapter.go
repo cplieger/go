@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -244,7 +243,7 @@ func (s *Set) rights() error {
 func (s *Set) hasAll(ctx context.Context, rights []string) error {
 	for _, r := range rights {
 		if !s.May(ctx, r) {
-			return &httpwire.Error{Code: CodeRightMissing, Message: "this file holds settings for which you need the right " + strconv.Quote(r)}
+			return rightMissing("this file holds settings for which you need the right ", r)
 		}
 	}
 	return nil
@@ -347,7 +346,7 @@ func (All[A]) build(set *Set) (part, error) {
 			Name: row, Method: http.MethodGet, Path: "/" + set.Name + "/all", Access: set.Read, Adapter: adapterName, Owners: []*httpwire.Owner{Owner(), storewire.Owner()},
 			Summary:     "Read all settings",
 			Description: "Answers every section with its values, as the calls of each one do. It asks for the right of each.",
-			Response:    t, Codes: []errcode.Code{CodeRightMissing},
+			Response:    t, Codes: []errcode.Code{CodeRightMissing}, Reasons: rightReasons,
 		}},
 		bindings: []httpwire.Binding{httpwire.Bind(row, func(ctx context.Context, _ httpwire.NoParts) (all A, err error) {
 			if e := set.hasAll(ctx, set.readAll); e != nil {

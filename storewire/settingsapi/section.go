@@ -157,7 +157,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				Summary:     "Save the settings " + title,
 				Description: "Saves the section whole and answers it as it is then. A secret that is left out or empty stays, and clear removes one.",
 				Request:     reflect.TypeFor[Save[T, S]](), Response: reflect.TypeFor[View[T]](),
-				Codes: codes, Check: true, Warns: s.Warns, PersonActions: actions,
+				Codes: codes, Check: true, Warns: s.Warns, PersonActions: actions, Reasons: reasonsOf(codes),
 			},
 		},
 		bindings: []httpwire.Binding{
@@ -295,7 +295,7 @@ func (s *Section[T, S]) lacks(ctx context.Context, set *Set, ask askPerson) erro
 		return ask(ctx, s.RemoveAction)
 	}
 	if s.RemoveRight != "" && !set.may(ctx, s.RemoveRight) {
-		return &httpwire.Error{Code: CodeRightMissing, Message: "this deletes something, for which you need the right " + strconv.Quote(s.RemoveRight)}
+		return rightMissing("this deletes something, for which you need the right ", s.RemoveRight)
 	}
 	if !person || key {
 		return nil
