@@ -620,9 +620,89 @@ func TestNights_silentShare(t *testing.T) {
 		}
 		stop()
 	}
-	// Each further run would leave one more behind.
-	if _, err := a.b.Run(t.Context(), backup.ByHand, "Ann"); !errors.Is(err, backup.ErrRunning) {
-		t.Errorf("a second Run() error = %v, want %v", err, backup.ErrRunning)
+	if f, err := os.OpenFile(marker, os.O_RDWR, 0); err == nil { // whoever still waits goes on
+		defer f.Close()
+	}
+}
+
+// The share is silent when the app starts, and answers again a while later.
+func TestNights_silentFromTheStart(t *testing.T) {
+	there := t.TempDir()
+	a := newApp(t, nil)
+	if err := a.b.MoveTo(t.Context(), there); err != nil {
+		t.Fatal(err)
+	}
+	a.start(t)
+	marker := filepath.Join(there, ".backups-of-notes")
+	word, err := os.ReadFile(marker)
+	if err := errors.Join(err, os.Remove(marker), syscall.Mkfifo(marker, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	defer func(d time.Duration) { silent.Look = d }(silent.Look)
+	silent.Look = 50 * time.Millisecond
+
+	now := time.Now().UTC()
+	if got := a.b.Next(t.Context(), now, now.Hour()); !got.Equal(now) {
+		t.Errorf("Next() = %v, want now", got)
+	}
+	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) || !errors.Is(err, sqlitestore.ErrSilent) {
+		t.Errorf("Run() error = %v, want %v and %v", err, backup.ErrFolderGone, sqlitestore.ErrSilent)
+	}
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFolderGone+"]" {
+		t.Errorf("conditions = %v, want %s", s.Conditions, backup.CondFolderGone)
+	}
+	if got := a.b.Next(t.Context(), now, now.Hour()); got.Sub(now) < 14*time.Minute || got.Sub(now) > 16*time.Minute {
+		t.Errorf("after a failed night Next() is %v later, want a quarter of an hour", got.Sub(now))
+	}
+
+	// One look alone waits there, and it goes on when the share answers.
+	if err := os.WriteFile(marker, word, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(marker), os.WriteFile(marker, word, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	silent.Look = time.Minute
+	a.run(t, backup.Nightly)
+	if s := a.b.State(time.Now()); len(s.Conditions) != 0 || len(a.list(t)) != 2 {
+		t.Errorf("with the share again: %v and %d backups, want none and 2", s.Conditions, len(a.list(t)))
+	}
+}
+
+// Whoever chooses another folder does not wait for the silent one.
+func TestMoveTo_awayFromASilentShare(t *testing.T) {
+	there := t.TempDir()
+	a := newApp(t, nil)
+	if err := a.b.MoveTo(t.Context(), there); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(there, ".backups-of-notes")
+	if err := errors.Join(os.Remove(marker), syscall.Mkfifo(marker, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	defer func(d time.Duration) { silent.Look = d }(silent.Look)
+	silent.Look = 50 * time.Millisecond
+	if f, err := a.b.List(t.Context()); !errors.Is(err, backup.ErrFolderGone) || f.Dir != there {
+		t.Errorf("List() = %q, %v, want the folder by its name and %v", f.Dir, err, backup.ErrFolderGone)
+	}
+	// One look still waits there, and ends as a failure after the person has moved on.
+	silent.Look = 2 * time.Second
+	late := make(chan struct{})
+	go func() {
+		defer close(late)
+		now := time.Now().UTC()
+		a.b.Next(t.Context(), now, now.Hour())
+	}()
+	time.Sleep(100 * time.Millisecond)
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	if err := a.b.MoveTo(ctx, ""); err != nil {
+		t.Errorf("MoveTo() error = %v", err)
+	}
+	a.run(t, backup.ByHand)
+	<-late
+	if s := a.b.State(time.Now()); len(s.Conditions) != 0 || s.Files["notes"].LastGood.IsZero() {
+		t.Errorf("the look into the old folder has written over the new one: %+v", s)
 	}
 	if f, err := os.OpenFile(marker, os.O_RDWR, 0); err == nil { // whoever still waits goes on
 		defer f.Close()

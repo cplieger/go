@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -128,26 +127,36 @@ func (b *Backups) lastGood() (t time.Time) {
 // refresh works out from the folder when the last good backups were made. A person
 // can have removed some, or brought others.
 func (b *Backups) refresh(ctx context.Context) error {
-	f, err := b.List(ctx)
-	var reach *filesafe.Reach
+	s, err := b.see(ctx, false)
+	b.learn(&s, err)
+	return err
+}
+
+// learn takes over what a look has found, unless a person has chosen another folder since.
+func (b *Backups) learn(s *seen, err error) {
+	b.learning.Lock()
+	defer b.learning.Unlock()
+	b.mu.Lock()
+	old := b.looks != s.by
+	b.mu.Unlock()
+	if old {
+		return
+	}
 	if err == nil {
-		b.stand(f.Backups)
-		b.lookAgain(f.Dir)
-		var e error
-		if reach, e = filesafe.CheckDataDir(f.Dir); e != nil && !errors.Is(e, fs.ErrNotExist) {
-			reach = &filesafe.Reach{Kind: filesafe.ReachUnproven}
-		}
+		b.stand(s.Backups)
 	}
 	b.mu.Lock()
-	b.gone, b.reach = errors.Is(err, ErrFolderGone), reach
+	b.dir, b.gone, b.reach = s.Dir, errors.Is(err, ErrFolderGone), s.reach
+	for _, name := range s.removed {
+		delete(b.stay, name)
+	}
 	first := err == nil && !b.looked
 	b.looked = b.looked || first
 	b.wrong(time.Now())
 	b.mu.Unlock()
-	if first && reach != nil {
-		b.c.log().Warn("backup.folder.reach_wide", "reach", reach.String())
+	if first && s.reach != nil {
+		b.c.log().Warn("backup.folder.reach_wide", "reach", s.reach.String())
 	}
-	return err
 }
 
 // stand takes over how the files stand, and keeps when the last try has failed.
