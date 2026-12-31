@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,6 +216,76 @@ func TestPorts_nameTheVisitorAsItCame(t *testing.T) {
 	}
 	if !rec.HasAttr("httpserver.request.answered", "client_ip", "203.0.113.9") {
 		t.Errorf("the log says %q, want the visitor that the proxy named", rec.Messages())
+	}
+}
+
+// signIn has the fields of access.ClientAddr. Visitor turns into it only while both have the
+// same ones.
+type signIn struct {
+	Peer      netip.Addr
+	Forwarded netip.Addr
+	Direct    bool
+	Secure    bool
+}
+
+func TestPorts_Visitor(t *testing.T) {
+	const far = "203.0.113.9"
+	home, visitor := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr(far)
+	proxied := []string{"X-Forwarded-For", far, "X-Forwarded-Proto", "https"}
+	for name, tt := range map[string]struct {
+		trusted []string
+		plain   bool // to the HTTP port
+		headers []string
+		want    signIn
+	}{
+		"nobody between":                      {nil, false, nil, signIn{Peer: home, Direct: true, Secure: true}},
+		"a proxy that nobody named":           {nil, false, proxied, signIn{Peer: home, Secure: true}},
+		"only a word of a proxy":              {nil, false, []string{"Via", "1.1 x"}, signIn{Peer: home, Secure: true}},
+		"a trusted proxy":                     {[]string{"127.0.0.1"}, false, proxied, signIn{Peer: home, Forwarded: visitor, Secure: true}},
+		"a trusted proxy to the HTTP port":    {[]string{"127.0.0.1"}, true, proxied, signIn{Peer: home, Forwarded: visitor, Secure: true}},
+		"a trusted proxy that names nobody":   {[]string{"127.0.0.1"}, false, proxied[2:], signIn{Peer: home, Secure: true}},
+		"a neighbour of the proxy, by itself": {[]string{"127.0.0.0/8"}, false, nil, signIn{Peer: home, Secure: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := portsOf(t)
+			c.Settings.TrustedProxies = tt.trusted
+			var p *httpserver.Ports
+			var got []signIn
+			look := func(r *http.Request) { got = append(got, signIn(p.Visitor(r))) }
+			c.Outer = []httpserver.Middleware{func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { look(r); next.ServeHTTP(w, r) })
+			}}
+			c.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if err := p.Apply(r.Context(), &httpserver.PortSettings{TrustedProxies: []string{"192.0.2.1"}}); err != nil {
+					t.Error(err)
+				}
+				r.Header.Set("X-Forwarded-For", "198.51.100.1")
+				look(r)
+			})
+			_, app, _ := openPorts(t, c, func(open *httpserver.Ports) { p = open })
+			url := app.https("/")
+			if tt.plain {
+				url = app.plain("/")
+			}
+			if resp := app.send(t, http.MethodGet, url, "", tt.headers...); resp.StatusCode != http.StatusOK {
+				t.Fatalf("the port answers %d %s", resp.StatusCode, resp.Body)
+			}
+			if want := []signIn{tt.want, tt.want}; !slices.Equal(got, want) {
+				t.Errorf("before the log and in the handler: %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// A request that came by no port, such as one of a test or of the operations port.
+func TestPorts_Visitor_ofAnotherRequest(t *testing.T) {
+	c := portsOf(t)
+	c.Settings.TrustedProxies = []string{"192.0.2.1"}
+	p, _, _ := openPorts(t, c)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://app.internal/", http.NoBody)
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if got, want := signIn(p.Visitor(r)), (signIn{Peer: netip.MustParseAddr("192.0.2.1"), Forwarded: netip.MustParseAddr("203.0.113.9")}); got != want {
+		t.Errorf("Visitor = %+v, want %+v", got, want)
 	}
 }
 
