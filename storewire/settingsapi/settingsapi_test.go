@@ -245,6 +245,35 @@ func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
 	}
 }
 
+// A page says what a save deletes before anybody presses Save.
+func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight = fewerHours, "history.delete"
+			}
+		}
+	})
+	for hours, want := range map[string]string{ // the default is 24
+		"23": `{"fields":{},"warnings":[{"code":"save_deletes","field":"value.hours"}]}`,
+		"24": `{"fields":{},"warnings":[]}`,
+		"25": `{"fields":{},"warnings":[]}`,
+	} {
+		for _, lacks := range []string{"nothing", "history.delete"} {
+			a.lacks = lacks
+			if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":`+hours+`,"report":false}}`); got.body != want {
+				t.Errorf("%s hours, without the right %q: %s, want %s", hours, lacks, got.body, want)
+			}
+		}
+	}
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"report":false}}`); got.status != http.StatusOK || strings.Contains(got.body, "save_deletes") {
+		t.Errorf("a form that is not finished: %d %s", got.status, got.body)
+	}
+	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
+		t.Errorf("after the checks there are %d hours", v.Value.Hours)
+	}
+}
+
 // "Delete the history" takes a key with the right, or a person who has just signed in. A
 // shorter time for it asks for the same.
 func TestAKeyWithTheRightDeletesByASaveToo(t *testing.T) {

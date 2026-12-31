@@ -135,6 +135,8 @@ RemoveAction: "shorten_history",
 
 With a `RemoveAction` your guard's `Person` says whether the sign-in is recent enough. All other saves need the section's own right alone. The refusal has the code `right_missing`, `person_required` or the one of your guard, and it stands at each field that would delete something, such as `value.days`. Nothing of the save is taken, so whoever sends it leaves these fields as they were and sends it again. A field whose stored value this version cannot read any more counts as one that deletes, since nobody knows what it was.
 
+**A page can say it before anybody saves.** The check of the save, `settings.<name>.save.check`, warns with the code `save_deletes` and the `field` of each, such as `value.days`. It warns everybody, also those who may delete.
+
 A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something. In a set whose `Save` is `PersonOnly` every save asks for its action and every file for those of all sections, since a row that only a person may call asks first.
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.

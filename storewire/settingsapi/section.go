@@ -52,9 +52,10 @@ type Section[T, S any] struct {
 	// what the deletion itself asks for: for RemoveRight, and with a RemoveAction for a
 	// person, as [httpwire.RequirePerson] does. At least one of the two is set. The refusal
 	// names the fields, and nothing is saved. A file of settings that deletes something asks
-	// for the same. was has the defaults while nobody has saved the section. A check asks for
-	// none of it. Where the saves are PersonOnly, each of them asks for the action, and each
-	// file for the actions of all sections.
+	// for the same. A check asks for none of it and warns of each field with [CodeDeletes].
+	// was has the defaults while nobody has saved the section. Where the saves are
+	// PersonOnly, each of them asks for the action, and each file for the actions of all
+	// sections.
 	Removes      func(was, now T) []string
 	RemoveRight  string
 	RemoveAction string
@@ -157,7 +158,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				Summary:     "Save the settings " + title,
 				Description: "Saves the section whole and answers it as it is then. A secret that is left out or empty stays, and clear removes one.",
 				Request:     reflect.TypeFor[Save[T, S]](), Response: reflect.TypeFor[View[T]](),
-				Codes: codes, Check: true, Warns: s.Warns, PersonActions: actions, Reasons: reasonsOf(codes),
+				Codes: codes, Check: true, Warns: s.warns(), PersonActions: actions, Reasons: reasonsOf(codes),
 			},
 		},
 		bindings: []httpwire.Binding{
@@ -376,7 +377,21 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 	if err != nil {
 		return httpwire.Checked{}, err
 	}
-	return f.Answer()
+	out, err := f.Answer()
+	if err == nil && s.Removes != nil && !f.Unfinished() {
+		for _, at := range s.deleting(&old, body.Value) {
+			out.Warnings = append(out.Warnings, httpwire.CheckedWarning{Code: CodeDeletes, Field: at})
+		}
+	}
+	return out, err
+}
+
+// warns are the codes that a check of the section warns with.
+func (s *Section[T, S]) warns() []errcode.Code {
+	if s.Removes == nil {
+		return s.Warns
+	}
+	return append(slices.Clone(s.Warns), CodeDeletes)
 }
 
 // imported judges the section after an import, with before as it was. lacks is why the

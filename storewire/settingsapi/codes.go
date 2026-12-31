@@ -22,6 +22,8 @@ const (
 	// CodeRuleFile: something in the file breaks a rule of the app's tables, such as one
 	// that is newer than the file.
 	CodeRuleFile errcode.Code = "settings_file_breaks_rule"
+	// CodeDeletes: a check warns that the save would delete something by this field.
+	CodeDeletes errcode.Code = "save_deletes"
 	// CodeRightMissing: the call would read, change or delete something for which the
 	// caller lacks a right. The reason names it.
 	CodeRightMissing errcode.Code = "right_missing"
@@ -45,6 +47,10 @@ func codeSpecs() map[errcode.Code]httpwire.Spec {
 		CodeRuleFile: {
 			Status: http.StatusUnprocessableEntity, NoEffect: true,
 			Remediation: "Change what breaks the rule in the app that has written the file, and take a new file from there.",
+		},
+		CodeDeletes: {
+			Status: http.StatusUnprocessableEntity, NoEffect: true,
+			Remediation: "Save it only when what this field no longer keeps may go for good.",
 		},
 		CodeRightMissing: {
 			Status: http.StatusForbidden, NoEffect: true,

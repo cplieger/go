@@ -2,6 +2,10 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A check says what a save deletes
+
+You have to do nothing. Where a section has `Removes`, the check of its save warns with `save_deletes` at each field that would delete something. Give that code its words in your page.
+
 ## A settings file of an older version comes in
 
 `settings.import` takes a file that an older version of your app has written. Three cases that were `settings_file_foreign` have a code of their own now: `settings_file_newer`, `settings_file_too_old` and `settings_file_breaks_rule`.
