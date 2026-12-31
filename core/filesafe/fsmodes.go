@@ -26,14 +26,26 @@ const (
 	smb2Magic  uint32 = 0xfe534d42
 )
 
-// modesEnforced reports whether the filesystem f's object lives on stores
-// and enforces its mode bits, false when fstatfs does not answer.
-func modesEnforced(f *os.File) bool {
-	var magic uint32
-	err := withFD(f, func(fd int) (err error) {
+// fsMagicOf returns the type of the filesystem f's object lives on.
+func fsMagicOf(f *os.File) (magic uint32, err error) {
+	err = withFD(f, func(fd int) (err error) {
 		magic, err = fsMagicFn(fd)
 		return err
 	})
+	return magic, err
+}
+
+// onSMB reports that f's object lives on an SMB share, or that nobody can tell. Both
+// callers take the careful way then: a move by a link, and a lock that counts as held.
+func onSMB(f *os.File) bool {
+	magic, err := fsMagicOf(f)
+	return err != nil || magic == cifsMagic || magic == smb2Magic
+}
+
+// modesEnforced reports whether the filesystem f's object lives on stores
+// and enforces its mode bits, false when fstatfs does not answer.
+func modesEnforced(f *os.File) bool {
+	magic, err := fsMagicOf(f)
 	if err != nil {
 		return false
 	}

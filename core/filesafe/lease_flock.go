@@ -50,8 +50,12 @@ func takeLease(t leaseTarget, shared bool) (*Lease, error) {
 		return nil, err
 	}
 	fi, err := a.confirm(f, before)
-	if err == nil {
+	switch {
+	case err == nil:
 		err = a.lock(f, fi, t, shared)
+	case errors.Is(err, ErrNotOwned) && errors.Is(flockNonBlocking(f, a.name, shared), errLeaseBusy):
+		// The other account runs beside this one, which the caller has to know.
+		err = &NameError{name: new(a.name), Class: ErrLeaseHeld, cause: holdCause(err)}
 	}
 	if err == nil {
 		if leaseLockedHook != nil {
@@ -406,21 +410,25 @@ func (a leaseAttempt) raced(what string, cause error) error {
 	return &NameError{name: new(a.name), Class: ErrRaced, Detail: what, cause: holdCause(a.cause(cause))}
 }
 
+// flock is syscall.Flock, a package var so a test can answer as another filesystem does.
+var flock = syscall.Flock
+
 // flockNonBlocking takes flock(2) with LOCK_NB, retrying EINTR. A lock held
-// elsewhere is errLeaseBusy.
+// elsewhere is errLeaseBusy. Linux's SMB client answers EACCES for one
+// (cifs_lock_add_if, and STATUS_LOCK_NOT_GRANTED from the server).
 func flockNonBlocking(f *os.File, name string, shared bool) error {
 	how := syscall.LOCK_EX
 	if shared {
 		how = syscall.LOCK_SH
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
+		err := flock(int(f.Fd()), how|syscall.LOCK_NB)
 		switch {
 		case err == nil:
 			return nil
 		case errors.Is(err, syscall.EINTR):
 			continue
-		case errors.Is(err, syscall.EWOULDBLOCK):
+		case errors.Is(err, syscall.EWOULDBLOCK), errors.Is(err, syscall.EACCES) && onSMB(f):
 			return errLeaseBusy
 		default:
 			return &NameError{

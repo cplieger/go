@@ -634,6 +634,83 @@ func TestAcquireLease_RefusesAForeignOwner(t *testing.T) {
 	}
 }
 
+// A server that runs under another account and holds the lease is told as both, so that
+// nobody starts beside it on a warning about the owner.
+func TestTryLease_heldByAnotherAccount(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to chown the lock file to another uid")
+	}
+	for _, form := range allLeaseForms {
+		t.Run(form.name, func(t *testing.T) {
+			path := newLockFile(t)
+			mustTryLease(t, path)
+			if err := os.Chown(path, 65534, 65534); err != nil {
+				t.Fatalf("chown: %v", err)
+			}
+			l, err := form.take(t.Context(), path)
+			closeIfLease(l)
+			if _, ok := errors.AsType[*NotOwnedError](err); !ok || !errors.Is(err, ErrLeaseHeld) || !errors.Is(err, ErrNotOwned) {
+				t.Errorf("err = %v, want ErrLeaseHeld and a *NotOwnedError", err)
+			}
+		})
+	}
+}
+
+// Linux's SMB client answers EACCES for a lock that somebody holds, where flock(2) has
+// EWOULDBLOCK. Elsewhere EACCES is a refusal, such as a security module's.
+func TestTryLease_whatAFilesystemAnswersForAHeldLock(t *testing.T) {
+	answer := func(t *testing.T, magic uint32, magicErr error, errs ...error) {
+		t.Helper()
+		origFlock, origMagic := flock, fsMagicFn
+		t.Cleanup(func() { flock, fsMagicFn = origFlock, origMagic })
+		fsMagicFn = func(int) (uint32, error) { return magic, magicErr }
+		flock = func(fd, how int) error {
+			if len(errs) == 0 {
+				return origFlock(fd, how)
+			}
+			err := errs[0]
+			errs = errs[1:]
+			return err
+		}
+	}
+	const ext4Magic = 0xef53
+	for _, tc := range []struct {
+		name     string
+		magicErr error
+		answered error
+		magic    uint32
+		held     bool
+	}{
+		{name: "EACCES on SMB 1", magic: cifsMagic, answered: syscall.EACCES, held: true},
+		{name: "EACCES on SMB 2 and 3", magic: smb2Magic, answered: syscall.EACCES, held: true},
+		{name: "EACCES on ext4", magic: ext4Magic, answered: syscall.EACCES},
+		{name: "EACCES on a filesystem that cannot be told", magicErr: syscall.EIO, answered: syscall.EACCES, held: true},
+		{name: "another error on SMB", magic: smb2Magic, answered: syscall.ENOLCK},
+		{name: "EWOULDBLOCK on ext4", magic: ext4Magic, answered: syscall.EWOULDBLOCK, held: true},
+	} {
+		for _, form := range singleTryLeaseForms {
+			t.Run(tc.name+", "+form.name, func(t *testing.T) {
+				answer(t, tc.magic, tc.magicErr, tc.answered)
+				l, err := form.take(t.Context(), newLockFile(t))
+				closeIfLease(l)
+				if err == nil || errors.Is(err, ErrLeaseHeld) != tc.held || !tc.held && !errors.Is(err, tc.answered) {
+					t.Errorf("err = %v, want held %t, or else %v", err, tc.held, tc.answered)
+				}
+			})
+		}
+	}
+	for _, form := range blockingLeaseForms {
+		t.Run("the wait goes on over SMB, "+form.name, func(t *testing.T) {
+			answer(t, smb2Magic, nil, syscall.EACCES, syscall.EACCES)
+			l, err := form.take(t.Context(), newLockFile(t))
+			if err != nil {
+				t.Fatalf("err = %v, want the lease once it is free", err)
+			}
+			closeIfLease(l)
+		})
+	}
+}
+
 func TestAcquireLease_CreatesTheLockFileAt0600AndLeavesIt(t *testing.T) {
 	for _, form := range exclusiveLeaseForms {
 		t.Run(form.name, func(t *testing.T) {
