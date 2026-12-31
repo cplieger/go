@@ -2,7 +2,9 @@ package settingsapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -331,19 +333,12 @@ func confirmedFor(ctx context.Context, tx *sqlitestore.Tx, effect Effect, now *b
 	return b.holds(was.seen, now), nil
 }
 
-// fromFile runs take, which brings a file of settings in, and takes the yes back for each
-// effect that it changes: the file can come from an older version or an old backup, and nobody
-// has seen what it does to the data of today.
-func (s *Set) fromFile(ctx context.Context, tx *sqlitestore.Tx, take func() error) error {
+// changedBy takes the yes back for each effect that a file of settings has changed, was being
+// what it rested on before. The file can come from an older version or an old backup, and
+// nobody has seen what it does to the data of today.
+func (s *Set) changedBy(ctx context.Context, tx *sqlitestore.Tx, was map[Effect]*basis) error {
 	if !s.confirmable() {
-		return take()
-	}
-	was, err := s.bases(ctx, tx)
-	if err == nil {
-		err = take()
-	}
-	if err != nil {
-		return err
+		return nil
 	}
 	now, err := s.bases(ctx, tx)
 	for effect, b := range now {
@@ -352,6 +347,13 @@ func (s *Set) fromFile(ctx context.Context, tx *sqlitestore.Tx, take func() erro
 		}
 	}
 	return err
+}
+
+// tagOf is another one for each other basis.
+func tagOf(all map[Effect]*basis) (string, error) {
+	b, err := json.Marshal(all)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16]), err
 }
 
 // wait takes the yes to an effect back. One that waits already waits since then.
@@ -473,7 +475,7 @@ func strictness(a httpwire.Access) int {
 	return 0
 }
 
-func (s *Set) confirm(ctx context.Context, _ httpwire.NoParts) (none httpwire.None, _ error) {
+func (s *Set) confirm(ctx context.Context, c httpwire.NoParts) (none httpwire.None, _ error) {
 	if err := s.hasAll(ctx, s.confirms); err != nil {
 		return none, err
 	}
@@ -484,6 +486,13 @@ func (s *Set) confirm(ctx context.Context, _ httpwire.NoParts) (none httpwire.No
 	}
 	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		now, err := s.bases(ctx, tx)
+		if err != nil {
+			return err
+		}
+		tag, err := tagOf(now)
+		if err == nil && tag != c.IfMatch {
+			err = settings.ErrStale // they have seen something else
+		}
 		for effect, b := range now {
 			if err == nil {
 				err = confirm(ctx, tx, effect, s.Who(ctx), b, "nothing")

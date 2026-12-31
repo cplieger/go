@@ -54,7 +54,7 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
 | `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing, and what the app does by it that nobody can take back. And what the app lacks to work, and whether somebody has confirmed the settings |
-| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, so that the app goes by them in everything |
+| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, under the tag of `settings.sections`, so that the app goes by them in everything |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
@@ -143,7 +143,7 @@ A file of settings is asked in the same way, at `history.days`: only when a valu
 
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
-Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
+`Adapter` takes two sets: `settings`, and `signin` for those of the sign-in, over a file of their own.
 
 ## Settings that nobody has looked at
 
@@ -176,13 +176,13 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 })
 ```
 
-Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. A stored value that this version cannot read is replaced by the start value. So look at `Invalid` before each of the four things.
+Read the number there too, as the example does, and not from memory: somebody can have saved another one a moment ago. A stored value that this version cannot read is replaced by the start value. So look at `Invalid` before each of the four things. Such a value waits until somebody has saved another one, also after a yes.
 
 An app that waits says so, and goes on with the rest. One that runs jobs elsewhere gives them no key before the yes, lets the running ones end and starts none. The package `backupapi` asks by itself and removes no old backup before.
 
 **The status of your app says it too.** `settingsapi.Conditions` answers the condition `settings_unconfirmed` for your [`status.get`](../../httpwire/docs/binder.md), with what waits in its fact `effects` and since when. Add `settingsapi.ConditionCodes()` to your list of codes. So an agent that asks what is wrong meets it, and so does the page "What waits for you".
 
-**A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm`. Each section says in `effects` what the app does by it, and by which fields:
+**A page shows one line above everything** while `confirmed` of `settings.sections` is false, and `waits` has what the app leaves alone until then. The line leads to the settings in question, and "These are right" there calls `settings.confirm` with the `tag` of that list in `If-Match`. When somebody has changed one of these values since, the call answers `stale_version` and confirms nothing, so nobody says yes to what they have not seen. Each section says in `effects` what the app does by it, and by which fields:
 
 ```json
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }] }
@@ -193,7 +193,7 @@ Name them in `Effects` of the section. In a section that is a map the fields are
 **One yes is for all that waits, and it holds until something is new:**
 
 - After a restore each effect that your app names is asked about, also when somebody had confirmed the settings of today.
-- A file of settings that is brought in, and the settings of a backup, can be older than what somebody has chosen since, or lack a field. What they change is asked about. A program that brings a file in calls `settings.confirm` after it.
+- A file of settings that is brought in, and the settings of a backup, can be older than what somebody has chosen since, or lack a field. What they change is asked about. A program that brings a file in looks at what has changed before it calls `settings.confirm`.
 - When a new version of your app goes by another value, such as fewer days, or by a field that is new, the effect that rests on it is asked about. The others go on. A field that has more below it, such as `retention`, counts with all of that.
 - What somebody has saved is not asked about again. Whoever has chosen 400 days goes by 400 before and after an update.
 

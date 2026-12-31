@@ -961,7 +961,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) { s.Needs = [][]string{{"scan", "site"}, {"hosts"}, {"mail"}} })
 	lacks := func(when, want string) {
 		t.Helper()
-		if got := a.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":`+want+`,"confirmed":true}`) {
+		if got := a.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":`+want+`,"confirmed":true`) {
 			t.Errorf("%s: %s, want %s missing", when, got.body, want)
 		}
 	}
@@ -987,7 +987,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 		s.Needs = [][]string{{"hosts"}}
 		s.Tables[0].IsSet = func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil }
 	})
-	if got := all.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[],"confirmed":true}`) {
+	if got := all.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":[],"confirmed":true`) {
 		t.Errorf("a table that says itself that it is set: %s", got.body)
 	}
 	fussy := newApp(t, func(s *settingsapi.Set) {
@@ -995,7 +995,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 		s.Tables[0].IsSet = func(context.Context, *sqlitestore.Tx) (bool, error) { return false, nil }
 	})
 	view[mail](t, fussy.call(t, http.MethodPut, "mail", view[mail](t, fussy.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"headers":{},"host":"one.example.org","user":"","port":25}}`))
-	if got := fussy.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[["hosts"]],"confirmed":true}`) {
+	if got := fussy.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":[["hosts"]],"confirmed":true`) {
 		t.Errorf("a table with a row that says itself that it is not set: %s", got.body)
 	}
 
@@ -1004,8 +1004,8 @@ func TestWhatTheAppLacks(t *testing.T) {
 		s.Needs = [][]string{{"machine", "scan"}, {"machine"}}
 		s.Has = map[string]func(context.Context, *sqlitestore.Tx) (bool, error){"machine": func(context.Context, *sqlitestore.Tx) (bool, error) { return joined, nil }}
 	})
-	for want := `"missing":[["machine","scan"],["machine"]],"confirmed":true}`; ; want, joined = `"missing":[],"confirmed":true}`, true {
-		if got := hosts.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, want) {
+	for want := `"missing":[["machine","scan"],["machine"]],"confirmed":true`; ; want, joined = `"missing":[],"confirmed":true`, true {
+		if got := hosts.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, want) {
 			t.Errorf("what the app answers for itself, %v: %s", joined, got.body)
 		}
 		if joined {
@@ -1025,7 +1025,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 		t.Fatalf("the import: %d %s", got.status, got.body)
 	}
 	other.lacks = "secrets"
-	if got := other.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[["mail"]],"confirmed":true}`) || strings.Contains(got.body, `"name":"mail"`) {
+	if got := other.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":[["mail"]],"confirmed":true`) || strings.Contains(got.body, `"name":"mail"`) {
 		t.Errorf("a section whose secret has to be typed again: %s", got.body)
 	}
 

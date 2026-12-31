@@ -88,6 +88,19 @@ func (a *app) condition(t *testing.T, open []settingsapi.Effect) {
 	}
 }
 
+// tag is that of the list, for whoever may read all of it.
+func (a *app) tag(t *testing.T) string {
+	t.Helper()
+	lacks := a.lacks
+	a.lacks = "nothing"
+	defer func() { a.lacks = lacks }()
+	var s settingsapi.Sections
+	if got := a.call(t, http.MethodGet, "sections", "", ""); json.Unmarshal([]byte(got.body), &s) != nil || s.Tag == "" {
+		t.Fatalf("no tag in %s", got.body)
+	}
+	return s.Tag
+}
+
 func (a *app) confirmed(t *testing.T) bool {
 	t.Helper()
 	return len(a.waits(t)) == 0
@@ -110,7 +123,7 @@ func TestSettingsYoungerThanTheDataAreConfirmedOnce(t *testing.T) {
 		t.Error("a save of one section confirms all")
 	}
 	for range 2 {
-		if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
 			t.Fatalf("%d %s", got.status, got.body)
 		}
 	}
@@ -157,7 +170,7 @@ func (c *changing) next(t *testing.T, name string, hasData bool, want ...setting
 
 func (c *changing) confirm(t *testing.T) {
 	t.Helper()
-	if got := c.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent {
+	if got := c.call(t, http.MethodPost, "confirm", c.tag(t), ""); got.status != http.StatusNoContent {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
 }
@@ -318,6 +331,64 @@ func TestWhatAFileChangesIsAskedAbout(t *testing.T) {
 	c.next(t, "once it is confirmed", true)
 }
 
+// Somebody looks at the settings, another person changes them, and the first one says yes. That
+// is a yes to something they have not seen.
+func TestAYesIsToWhatSomebodyHasSeen(t *testing.T) {
+	c := newChanging(t)
+	c.hours = 6
+	c.next(t, "a version with fewer hours", true, settingsapi.Deletes)
+	seen := c.tag(t)
+	c.save(t, `{"hours":2,"report":false}`)
+	if got := c.call(t, http.MethodPost, "confirm", seen, ""); got.code != httpwire.CodeStaleVersion || c.confirmed(t) {
+		t.Errorf("a yes to the hours of before: %d %s", got.status, got.body)
+	}
+	if got := c.call(t, http.MethodPost, "confirm", "", ""); got.status < 400 || c.confirmed(t) {
+		t.Errorf("a yes to nothing: %d %s", got.status, got.body)
+	}
+	c.confirm(t)
+	c.next(t, "a yes to the hours of now", true)
+
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.ReadRight = "site_read"
+			}
+		}
+	})
+	a.lacks = "site_read"
+	if got := a.call(t, http.MethodGet, "sections", "", ""); strings.Contains(got.body, `"tag"`) {
+		t.Errorf("whoever may not read all of it hears a tag made of all: %s", got.body)
+	}
+}
+
+// An app deletes in its own Saved, in the save that a file comes in with. The file has fewer
+// hours than somebody has chosen, so it deletes nothing yet.
+func TestTheAppsSavedFindsThatAFileWaits(t *testing.T) {
+	var asked []bool
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Effects = byHours
+				r.Saved = func(ctx context.Context, tx *sqlitestore.Tx, _ settings.Stored[scan]) error {
+					is, err := settingsapi.Confirmed(ctx, tx, settingsapi.Deletes)
+					asked = append(asked, is)
+					return err
+				}
+			}
+		}
+	})
+	c := &changing{app: a, hours: 24, effects: byHours}
+	c.save(t, `{"hours":30,"report":false}`)
+	file := c.call(t, http.MethodGet, "export", "", "").body
+	c.save(t, `{"hours":400,"report":false}`)
+	if got := c.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	if !slices.Equal(asked, []bool{true, true, false}) {
+		t.Errorf("Saved hears that the settings are confirmed: %v, want yes for both saves and no for the file", asked)
+	}
+}
+
 // In a map each entry has the fields. A new entry is somebody's doing, a new field is not.
 func TestTheEntriesOfAMapAreConfirmed(t *testing.T) {
 	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
@@ -366,18 +437,18 @@ func TestAConfirmationIsHeldLikeASave(t *testing.T) {
 		}
 	})
 	a.key = true
-	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.code != "auth_forbidden" {
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.code != "auth_forbidden" {
 		t.Errorf("a key: %d %s", got.status, got.body)
 	}
 	a.key, stops = false, true
-	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.code != "scan_no_mail" {
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.code != "scan_no_mail" {
 		t.Errorf("while Saving refuses: %d %s", got.status, got.body)
 	}
 	stops = false
 	if a.confirmed(t) {
 		t.Fatal("they are confirmed after two refusals")
 	}
-	if got := a.call(t, http.MethodPost, "confirm", "", ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
 		t.Errorf("a person: %d %s", got.status, got.body)
 	}
 }
@@ -418,7 +489,7 @@ func TestWhoMayConfirm(t *testing.T) {
 			if tc.lacks != "" {
 				a.lacks = tc.lacks
 			}
-			got := a.call(t, http.MethodPost, "confirm", "", "")
+			got := a.call(t, http.MethodPost, "confirm", a.tag(t), "")
 			if got.code != tc.code || !strings.Contains(got.body, tc.wantReason) {
 				t.Errorf("%d %s, want the code %q and %q", got.status, got.body, tc.code, tc.wantReason)
 			}
