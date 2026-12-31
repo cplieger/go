@@ -142,6 +142,7 @@ func (b *Backups) refresh(ctx context.Context) error {
 	b.gone, b.reach = errors.Is(err, ErrFolderGone), reach
 	first := err == nil && !b.looked
 	b.looked = b.looked || first
+	b.wrong(time.Now())
 	b.mu.Unlock()
 	if first && reach != nil {
 		b.c.log().Warn("backup.folder.reach_wide", "reach", reach.String())

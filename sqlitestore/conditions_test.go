@@ -1,14 +1,18 @@
 package sqlitestore_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/internal/testhook"
 )
 
 // codes are the codes of these conditions, each of which has to be as the list says.
@@ -32,8 +36,8 @@ func TestConditionCodes(t *testing.T) {
 // A file near its limit says so with its name, its sizes and since when. Then the folder is
 // gone, so nobody can tell the room on the disk any more.
 func TestState_conditions(t *testing.T) {
-	c := config(t, file("People", people...))
-	d := db(t, create(t, c), "People")
+	c := config(t, file("people", people...))
+	d := db(t, create(t, c), "people")
 	const limit = 1 << 20
 	if err := d.Limit(t.Context(), limit); err != nil {
 		t.Fatal(err)
@@ -60,12 +64,32 @@ func TestState_conditions(t *testing.T) {
 	if err := os.Rename(c.Dir, c.Dir+"-away"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Rename(c.Dir+"-away", c.Dir) })
+	defer func() { _ = os.Rename(c.Dir+"-away", c.Dir) }()
 	gone, err := d.State(t.Context())
 	if err == nil || !reflect.DeepEqual(gone.Unasked, []string{sqlitestore.CondDiskLow}) {
 		t.Errorf("State() without its folder: %v and nothing told of %v, want an error and %s", err, gone.Unasked, sqlitestore.CondDiskLow)
 	}
 	if !reflect.DeepEqual(gone.Conditions, first.Conditions) {
 		t.Errorf("a second later State() has %+v, want what it had: %+v", gone.Conditions, first.Conditions)
+	}
+}
+
+// A caller that gives up leaves the size of the file unknown. A large file could need all the
+// room that the disk has left.
+func TestState_unknownSize(t *testing.T) {
+	d := db(t, create(t, config(t, file("app", people...))), "app")
+	left := int64(500 << 20)
+	free := func() int64 { return left }
+	testhook.FreeRoom.Store(&free)
+	defer testhook.FreeRoom.Store(nil)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	s, err := d.State(ctx)
+	if !errors.Is(err, context.Canceled) || len(s.Conditions) != 0 || !slices.Contains(s.Unasked, sqlitestore.CondDiskLow) {
+		t.Errorf("State() = %v and nothing told of %v, %v, want %s among what is not told", s.Conditions, s.Unasked, err, sqlitestore.CondDiskLow)
+	}
+	left = 100 << 20
+	if s, _ = d.State(ctx); !slices.Equal(codes(t, s.Conditions), []string{sqlitestore.CondDiskLow}) {
+		t.Errorf("State() has %v with 100 MB left, want %s for a file of any size", s.Conditions, sqlitestore.CondDiskLow)
 	}
 }

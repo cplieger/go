@@ -9,3 +9,4 @@ This page lists, newest first, each change of sqlitestore that asks you to edit 
 1. Put `sqlitestore.ConditionCodes()` and `backup.ConditionCodes()` into the list of your app's codes. They take the place of the functions `Conditions()` of both packages.
 2. Take `State.Conditions` as it is where you made a condition of each code yourself. Where you need the code alone, it is the field `Code`.
 3. Do not say that a condition is over when its code is in `State.Unasked`.
+4. The name of a `File` stands in its conditions, so it has lower case letters, digits, `-` and `_` alone. With another one the store does not open. If yours is another, rename the file and its log while your app is stopped.

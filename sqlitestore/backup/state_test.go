@@ -56,5 +56,19 @@ func TestState_sinceWhen(t *testing.T) {
 		if !all[0].Since.Equal(first.Truncate(time.Second)) || !is || last.Sub(good).Abs() > time.Second {
 			t.Errorf("failing since %v with the last good one at %v, want %v and %v", all[0].Since, last, first, good)
 		}
+
+		// Switched off and on again, and nobody has looked in between.
+		for _, k := range []backup.Keep{none, {}} {
+			if err := a.b.SetKeep(map[string]backup.Keep{"accounts": none, "notes": k}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again := time.Now()
+		if _, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, fails) {
+			t.Fatalf("Run() error = %v, want %v", err, fails)
+		}
+		if all = a.b.State(time.Now()).Conditions; len(all) != 1 || !all[0].Since.Equal(again.Truncate(time.Second)) {
+			t.Errorf("after they were off = %+v, want failing since %v", all, again)
+		}
 	})
 }

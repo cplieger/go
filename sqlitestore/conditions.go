@@ -3,7 +3,6 @@ package sqlitestore
 import (
 	"cmp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
@@ -17,7 +16,7 @@ const (
 	CondDamaged = "store_damaged"
 	// CondFailing: for two minutes SQLite or the disk has refused every save.
 	CondFailing = "store_saves_failing"
-	// CondFull: the file has reached its limit.
+	// CondFull: the file has reached its limit, or has a hundredth of it left.
 	CondFull = "store_limit_reached"
 	// CondNearFull: the file holds more than four fifths of its limit.
 	CondNearFull = "store_limit_near"
@@ -30,7 +29,7 @@ const (
 )
 
 // ConditionCodes are the codes of [State.Conditions], for the list of the app. The ID of a
-// condition is the name of its file, in lower case.
+// condition is the name of its file.
 func ConditionCodes() health.Codes {
 	size := []health.FactSpec{
 		{Name: "in_use_bytes", Kind: health.FactNumber, Reading: true, Meaning: "What the file holds."},
@@ -41,10 +40,10 @@ func ConditionCodes() health.Codes {
 		{Name: CondUnknown, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "Nobody knows whether the last save is on the disk, and the file takes no more saves and reads until it is opened anew."},
 		{Name: CondDamaged, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "The last check has found damage in the data. A backup brings it back."},
 		{Name: CondFailing, Subject: file, Level: health.LevelProblem, Urgent: true, Meaning: "For two minutes or more nothing could be saved."},
-		{Name: CondFull, Subject: file, Level: health.LevelProblem, Urgent: true, Facts: size, Meaning: "The file has reached its limit, and takes nothing that needs more room."},
+		{Name: CondFull, Subject: file, Level: health.LevelProblem, Urgent: true, Facts: size, Meaning: "The file has reached its limit, or has a hundredth of it left. It takes nothing, or soon nothing, that needs more room."},
 		{Name: CondNearFull, Subject: file, Level: health.LevelWarning, Facts: size, Meaning: "The file holds more than four fifths of its limit."},
 		{Name: CondDiskLow, Subject: file, Level: health.LevelWarning, Meaning: "The disk has little room left, so an update or a backup may not fit.", Facts: []health.FactSpec{
-			{Name: "free_bytes", Kind: health.FactNumber, Reading: true, Meaning: "The room left on the disk."},
+			{Name: "disk_free_bytes", Kind: health.FactNumber, Reading: true, Meaning: "The room left on the disk."},
 			{Name: "needed_bytes", Kind: health.FactNumber, Reading: true, Meaning: "The room that an update or a backup can need."},
 		}},
 		{Name: CondLogLong, Subject: file, Level: health.LevelWarning, Meaning: "The log of the file does not get shorter, because a read stays open or the disk is slow.", Facts: []health.FactSpec{
@@ -71,7 +70,7 @@ func (d *DB) wrong(s *State) {
 	add(s.DiskBytes < need, CondDiskLow, time.Time{})
 	add(s.LogBytes > longLog, CondLogLong, time.Time{})
 
-	facts := map[string]float64{"in_use_bytes": used, "max_bytes": float64(s.MaxBytes), "free_bytes": float64(s.DiskBytes), "needed_bytes": float64(need), "log_bytes": float64(s.LogBytes)}
+	facts := map[string]float64{"in_use_bytes": used, "max_bytes": float64(s.MaxBytes), "disk_free_bytes": float64(s.DiskBytes), "needed_bytes": float64(need), "log_bytes": float64(s.LogBytes)}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, code := range ConditionCodes() {
@@ -85,7 +84,7 @@ func (d *DB) wrong(s *State) {
 		}
 		since = cmp.Or(since, d.since[code.Name], time.Now())
 		d.since[code.Name] = since
-		c := health.Condition{Code: code.Name, ID: strings.ToLower(d.name), Level: code.Level, Since: since.UTC().Truncate(time.Second)}
+		c := health.Condition{Code: code.Name, ID: d.name, Level: code.Level, Since: since.UTC().Truncate(time.Second)}
 		for _, f := range code.Facts {
 			c.Facts.SetNumber(f.Name, facts[f.Name])
 		}

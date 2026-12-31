@@ -182,6 +182,7 @@ func (b *Backups) SetKeep(keep map[string]Keep) error {
 			b.files[name] = s
 		}
 	}
+	b.wrong(time.Now()) // what ends here begins anew the next time
 	return nil
 }
 

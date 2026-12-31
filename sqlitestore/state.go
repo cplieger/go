@@ -137,31 +137,31 @@ func (d *DB) State(ctx context.Context) (State, error) {
 	d.mu.Lock()
 	s := State{Saves: d.n.saves, NotSaved: d.n.notSaved, Failed: d.n.failed, FailingSince: d.n.failingSince, Long: d.n.long, SaveTime: d.n.took, Waiting: d.n.waiting, Unknown: d.failed != nil, MaxBytes: d.max, DamagedSince: d.damaged}
 	d.mu.Unlock()
-	var err error
-	if s.DiskBytes, err = room(d.dir); err != nil {
-		s.Unasked = append(s.Unasked, CondDiskLow)
-	}
-	st, e := os.Stat(walOf(d.path))
-	switch {
-	case e == nil:
-		s.LogBytes = st.Size()
-	case !errors.Is(e, fs.ErrNotExist):
-		err = errors.Join(err, plain(e))
-		s.Unasked = append(s.Unasked, CondLogLong)
-	}
-	if !s.Unknown { // else it answers nothing, and what it holds says nothing more
-		e = d.asStore(ctx, func(q asks) error {
+	var noRoom, noSize error
+	s.DiskBytes, noRoom = room(d.dir)
+	if !s.Unknown { // else it answers nothing
+		noSize = d.asStore(ctx, func(q asks) error {
 			return q.QueryRowContext(ctx, "select page_count * page_size, freelist_count * page_size from pragma_page_count, pragma_freelist_count, pragma_page_size").Scan(&s.Bytes, &s.FreeBytes)
 		})
 	}
-	if s.Unknown || e != nil {
+	unsized := s.Unknown || noSize != nil
+	if unsized {
 		s.Unasked = append(s.Unasked, CondFull, CondNearFull)
 	}
-	if !s.Unknown {
-		err = errors.Join(err, e)
+	if noRoom != nil || unsized && s.DiskBytes >= lowDisk { // a large file needs more
+		s.Unasked = append(s.Unasked, CondDiskLow)
+	}
+	st, noLog := os.Stat(walOf(d.path))
+	switch {
+	case noLog == nil:
+		s.LogBytes = st.Size()
+	case errors.Is(noLog, fs.ErrNotExist):
+		noLog = nil
+	default:
+		s.Unasked = append(s.Unasked, CondLogLong)
 	}
 	d.wrong(&s)
-	return s, err
+	return s, errors.Join(noRoom, noSize, plain(noLog))
 }
 
 // asks is a connection or a transaction.
