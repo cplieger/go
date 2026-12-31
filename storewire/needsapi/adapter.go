@@ -80,7 +80,7 @@ func (n *Needs) watch(moved func(kind string, persons ...string)) (stop func()) 
 
 func (n *Needs) list(ctx context.Context, c httpwire.Call[none, query, none, none]) (List, error) {
 	out := List{At: time.Now().UTC()}
-	found, err := n.c.Conditions(ctx)
+	found, _, err := n.Conditions(ctx)
 	if err != nil {
 		return out, err
 	}

@@ -31,6 +31,7 @@ const hint = "AAAAAAAAAAAAAAAAAAAAAA"
 // app is an app that says what is wrong with it. Ada and Bob sign in, and a key is Ada's.
 type app struct {
 	wrong  []health.Condition
+	silent []string // the codes that it cannot ask
 	set    *sqlitestore.Set
 	api    *httpwire.API
 	needs  *needsapi.Needs
@@ -79,7 +80,7 @@ func newApp(t *testing.T, edit ...func(*needsapi.Config)) *app {
 	both := []string{"session", "key"}
 	c := needsapi.Config{
 		Open: func() *sqlitestore.Set { return a.set }, File: "app", Changes: "needs",
-		Conditions: func(context.Context) ([]health.Condition, error) { return a.wrong, nil },
+		Conditions: func(context.Context) ([]health.Condition, []string, error) { return a.wrong, a.silent, nil },
 		Caller:     func(context.Context) (person, name string) { return a.person, strings.ToUpper(a.person) },
 		Read:       httpwire.Access{Class: httpwire.Scoped, Schemes: both, Scope: "read"}, Mute: httpwire.Access{Class: httpwire.Scoped, Schemes: both, Scope: "mute"},
 		See: httpwire.Access{Class: httpwire.Session, Schemes: both[:1], PersonOnly: true},
@@ -411,6 +412,90 @@ func TestMute_anotherRight(t *testing.T) {
 	}
 }
 
+// Somebody knows that the disk is nearly full. What the app does after that is no news.
+func TestConditions_firstSeen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var config needsapi.Config
+		a := newApp(t, func(c *needsapi.Config) { config = *c })
+		defer func() { _ = a.set.Close(context.Background()) }()
+		found := func() []health.Condition {
+			return []health.Condition{condition("disk_low", "", health.LevelWarning, time.Now().UTC().Truncate(time.Second))}
+		}
+		look := func(n *needsapi.Needs) (since time.Time, muted bool) {
+			t.Helper()
+			all, _, err := n.Conditions(t.Context())
+			if err != nil || len(all) != 1 {
+				t.Fatalf("Conditions() = %v, %v, want the one", all, err)
+			}
+			told, err := n.Judge(t.Context(), "ada", []needsapi.Entry{needsapi.OfCondition(&all[0])})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return all[0].Since, told[0].MutedAt != nil
+		}
+		none := func(n *needsapi.Needs) {
+			t.Helper()
+			a.wrong = nil
+			if all, _, err := n.Conditions(t.Context()); err != nil || len(all) != 0 {
+				t.Fatalf("Conditions() = %v, %v, want none", all, err)
+			}
+		}
+		again := func() *needsapi.Needs {
+			t.Helper()
+			n, err := needsapi.New(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		same := func(when string, n *needsapi.Needs, first time.Time) {
+			t.Helper()
+			if since, muted := look(n); !since.Equal(first) || !muted {
+				t.Errorf("%s: since %v and muted %t, want since %v and still muted", when, since, muted, first)
+			}
+		}
+
+		a.wrong = found()
+		first := a.wrong[0].Since
+		if n := a.mute(t, nil, a.list(t, "").Items...); len(n) != 0 {
+			t.Fatalf("%v refused", n)
+		}
+		time.Sleep(48 * time.Hour)
+		same("two days later", a.needs, first)
+
+		a.wrong = found() // an update has started the app anew
+		same("after a restart", again(), first)
+
+		time.Sleep(time.Hour)
+		n := again()
+		none(n) // it has not looked at the disk yet
+		time.Sleep(5 * time.Minute)
+		a.wrong = found()
+		same("found some minutes after a restart", n, first)
+
+		time.Sleep(time.Hour)
+		a.silent = []string{"disk_low"}
+		none(n)
+		a.silent = nil
+		a.wrong = found()
+		same("after a look that could not ask", n, first)
+
+		time.Sleep(time.Hour)
+		none(n)
+		time.Sleep(time.Hour)
+		a.wrong = found()
+		second := a.wrong[0].Since
+		if since, muted := look(n); !since.Equal(second) || muted {
+			t.Errorf("after it was over: since %v and muted %t, want since %v and not muted", since, muted, second)
+		}
+		time.Sleep(time.Hour)
+		a.wrong = found() // it was over in between, and nobody has looked
+		if since, _ := look(n); !since.Equal(a.wrong[0].Since) {
+			t.Errorf("begun anew by its own word: since %v, want %v", since, a.wrong[0].Since)
+		}
+	})
+}
+
 func TestSeen_noKey(t *testing.T) {
 	a := newApp(t)
 	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
@@ -568,7 +653,7 @@ func TestNew_refuses(t *testing.T) {
 	}
 	c := needsapi.Config{
 		File: "app", Open: func() *sqlitestore.Set { return nil }, Caller: func(context.Context) (person, name string) { return "", "" },
-		Conditions: func(context.Context) ([]health.Condition, error) { return nil, nil }, See: httpwire.Access{Class: httpwire.Session},
+		Conditions: func(context.Context) ([]health.Condition, []string, error) { return nil, nil, nil }, See: httpwire.Access{Class: httpwire.Session},
 	}
 	if _, err := needsapi.New(c); err == nil {
 		t.Error("New() lets a key say what its person has seen")
