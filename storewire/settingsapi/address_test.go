@@ -26,7 +26,7 @@ func TestAnAddressSaysWhyItIsRefused(t *testing.T) {
 	}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[service, settingsapi.NoSecrets]{Section: section, Codes: settingsapi.AddressCodes()}}
