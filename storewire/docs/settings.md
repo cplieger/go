@@ -135,7 +135,7 @@ RemoveAction: "shorten_history",
 
 With a `RemoveAction` your guard's `Person` says whether the sign-in is recent enough. All other saves need the section's own right alone. The refusal has the code `right_missing`, `person_required` or the one of your guard, and it stands at each field that would delete something, such as `value.days`. Nothing of the save is taken, so whoever sends it leaves these fields as they were and sends it again. A field whose stored value this version cannot read any more counts as one that deletes, since nobody knows what it was.
 
-**A page can say it before anybody saves.** The check of the save, `settings.<name>.save.check`, warns with the code `save_deletes` and the `field` of each, such as `value.days`. It warns everybody, also those who may delete.
+**A page can say it before anybody saves.** The check of the save, `settings.<name>.save.check`, warns with the code `save_deletes` and the `field` of each, such as `value.days`. It warns everybody who may read the section, also those who may delete, once nothing else in the form is wrong.
 
 A file of settings is asked in the same way, at `history.days`: only when a value in it really deletes something. In a set whose `Save` is `PersonOnly` every save asks for its action and every file for those of all sections, since a row that only a person may call asks first.
 

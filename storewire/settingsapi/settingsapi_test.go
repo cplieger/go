@@ -250,7 +250,8 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Removes, r.RemoveRight = fewerHours, "history.delete"
+				r.Removes, r.RemoveRight, r.ReadRight = fewerHours, "history.delete", "history_read"
+				r.Warns = []errcode.Code{settingsapi.CodeDeletes} // as an app that had it before
 			}
 		}
 	})
@@ -269,6 +270,14 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"report":false}}`); got.status != http.StatusOK || strings.Contains(got.body, "save_deletes") {
 		t.Errorf("a form that is not finished: %d %s", got.status, got.body)
 	}
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":true}}`); !strings.Contains(got.body, "scan_no_mail") || strings.Contains(got.body, "save_deletes") {
+		t.Errorf("a form that is refused deletes nothing: %d %s", got.status, got.body)
+	}
+	a.lacks = "history_read"
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":23,"report":false}}`); got.status != http.StatusOK || strings.Contains(got.body, "save_deletes") {
+		t.Errorf("whoever may not read the section learns how many hours it has: %d %s", got.status, got.body)
+	}
+	a.lacks = "nothing"
 	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
 		t.Errorf("after the checks there are %d hours", v.Value.Hours)
 	}
@@ -346,11 +355,14 @@ func TestADeletionInAMapIsToldAtItsEntry(t *testing.T) {
 		t.Helper()
 		return a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":`+value+`}`)
 	}
-	view[map[string]scan](t, save(`{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false}}`))
+	view[map[string]scan](t, save(`{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false},"/data":{"hours":9,"report":false}}`))
+	if got := a.call(t, http.MethodPost, "machines/check", "", `{"value":{}}`); strings.Count(got.body, `"field":"value"`) != 1 || strings.Count(got.body, "save_deletes") != 2 {
+		t.Errorf("the check says %s, want one warning at the machine and one at the map", got.body)
+	}
 	file := a.call(t, http.MethodGet, "export", "", "").body
 	a.old = true
 	for _, tc := range []struct{ nas, config, save, file string }{{"8", "9", "value[nas].hours", "machines[nas].hours"}, {"9", "8", "value", "machines"}} {
-		got := save(`{"nas":{"hours":` + tc.nas + `,"report":false},"/config":{"hours":` + tc.config + `,"report":false}}`)
+		got := save(`{"nas":{"hours":` + tc.nas + `,"report":false},"/config":{"hours":` + tc.config + `,"report":false},"/data":{"hours":9,"report":false}}`)
 		if want := (map[string]errcode.Code{tc.save: "auth_forbidden"}); got.code != "auth_forbidden" || !reflect.DeepEqual(got.fields, want) {
 			t.Errorf("%d %s, want it at %s", got.status, got.body, tc.save)
 		}

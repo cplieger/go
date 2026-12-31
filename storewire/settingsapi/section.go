@@ -180,8 +180,9 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.BindCheck(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (out httpwire.Checked, err error) {
+				reads := read.Scope == save.Scope || set.may(ctx, read.Scope)
 				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-					out, err = s.check(ctx, tx, c.Body)
+					out, err = s.check(ctx, tx, c.Body, reads)
 					return err
 				})
 				return out, err
@@ -235,6 +236,9 @@ func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, err
 	case s.RemoveByKey && (s.RemoveRight == "" || s.RemoveAction == ""):
 		return nil, errors.New("its RemoveByKey is for a RemoveAction that a key with the RemoveRight need not take")
 	}
+	if set.May == nil && set.Read.Scope != saver.Scope {
+		return nil, errors.New("its Removes needs the May of the set, since a check tells what a save deletes only to whoever may read the section")
+	}
 	if _, err := set.asks(saver, s.RemoveRight); err != nil {
 		return nil, fmt.Errorf("its RemoveRight: %w", err)
 	}
@@ -281,7 +285,7 @@ func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
 	for i, f := range fields {
 		fields[i] = inValue(isForm(reflect.TypeFor[T]()), sayable(f))
 	}
-	return fields
+	return both(fields) // two entries can be told at the same map
 }
 
 // sayable is a path as a refusal can have it. An entry of a map whose key cannot stand in one,
@@ -357,7 +361,7 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string,
 
 // check says what put would refuse. The store looks at the section when all its
 // fields are there and of their types, the Rule before that too.
-func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S]) (httpwire.Checked, error) {
+func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S], reads bool) (httpwire.Checked, error) {
 	old, err := s.Section.Get(ctx, q)
 	if err != nil {
 		return httpwire.Checked{}, err
@@ -378,7 +382,8 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 		return httpwire.Checked{}, err
 	}
 	out, err := f.Answer()
-	if err == nil && s.Removes != nil && !f.Unfinished() {
+	// Whoever may not read the section would learn from the warnings what is stored.
+	if err == nil && s.Removes != nil && reads && !refuses(&out) {
 		for _, at := range s.deleting(&old, body.Value) {
 			out.Warnings = append(out.Warnings, httpwire.CheckedWarning{Code: CodeDeletes, Field: at})
 		}
@@ -391,7 +396,17 @@ func (s *Section[T, S]) warns() []errcode.Code {
 	if s.Removes == nil {
 		return s.Warns
 	}
-	return append(slices.Clone(s.Warns), CodeDeletes)
+	return both(s.Warns, []errcode.Code{CodeDeletes})
+}
+
+// refuses says that the save would be refused at a field, so it deletes nothing.
+func refuses(c *httpwire.Checked) bool {
+	for _, f := range c.Fields {
+		if f.Code != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // imported judges the section after an import, with before as it was. lacks is why the

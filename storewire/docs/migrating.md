@@ -4,7 +4,11 @@ This page lists, newest first, each change of storewire that asks you to edit yo
 
 ## A check says what a save deletes
 
-You have to do nothing. Where a section has `Removes`, the check of its save warns with `save_deletes` at each field that would delete something. Give that code its words in your page.
+Where a section has `Removes`, the check of its save warns with `save_deletes` at each field that would delete something.
+
+1. Give that code its words in your page.
+2. If a `Rule` of yours warns of the same deletion, take that out, or the page says it twice.
+3. If a set with `Removes` has no `May`, and reading takes another right than saving, give it one.
 
 ## A settings file of an older version comes in
 
