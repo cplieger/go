@@ -647,6 +647,88 @@ func TestMute_ofOnePersonAlone(t *testing.T) {
 	}
 }
 
+// The settings leave a repository out, and the app no longer reads what waits there. Its mute
+// is still there when the repository comes back a year later.
+func TestMutedEntries_handedBackStayMuted(t *testing.T) {
+	entry := needsapi.Entry{Code: "review", ID: "7", Mark: "c1", Level: needsapi.Decide, Up: monday, Person: "ada"}
+	left := false
+	a := newApp(t, func(c *needsapi.Config) {
+		c.Entries = func(ctx context.Context, tx *sqlitestore.Tx) ([]needsapi.Entry, error) {
+			if left {
+				return needsapi.MutedEntries(ctx, tx)
+			}
+			return []needsapi.Entry{entry}, nil
+		}
+	})
+	if n := a.mute(t, nil, needsapi.Row{Code: "review", ID: "7", Mark: "c1"}); len(n) != 0 {
+		t.Fatalf("%v refused", n)
+	}
+	left = true
+	var muted []needsapi.Entry
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		muted, err = needsapi.MutedEntries(ctx, tx)
+		return err
+	})
+	if want := (needsapi.Entry{Code: "review", ID: "7", Mark: "c1", Person: "ada"}); len(muted) != 1 || muted[0] != want {
+		t.Errorf("muted are %+v, want %+v", muted, want)
+	}
+	for range 2 { // any mute looks through all of them, and the second one a year later
+		a.mute(t, nil, needsapi.Row{Code: "gone", ID: "1"})
+		a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update needs_mutes set gone_at = gone_at - 31622400000")
+			return err
+		})
+	}
+	told, err := a.needs.Judge(t.Context(), "ada", []needsapi.Entry{entry})
+	if err != nil || told[0].MutedBy != "ADA" {
+		t.Errorf("after a year it is muted by %+v, %v, want ADA", told, err)
+	}
+}
+
+func TestForgetPersons(t *testing.T) {
+	hers, his, all := needsapi.Entry{Code: "review", ID: "7@ada", Up: monday, Person: "ada"}, needsapi.Entry{Code: "review", ID: "7@bob", Up: monday, Person: "bob"}, needsapi.Entry{Code: "issue", ID: "1", Up: monday}
+	a := newApp(t, func(c *needsapi.Config) {
+		c.Entries = func(context.Context, *sqlitestore.Tx) ([]needsapi.Entry, error) {
+			return []needsapi.Entry{hers, his, all}, nil
+		}
+	})
+	for _, person := range []string{"ada", "bob"} {
+		a.person = person
+		a.call(t, http.StatusNoContent, http.MethodPost, "needs/seen", map[string]any{"at": time.Now()})
+		if n := a.mute(t, nil, needsapi.Row{Code: "review", ID: needsapi.ID("7@" + person)}); len(n) != 0 {
+			t.Fatalf("%v refused", n)
+		}
+	}
+	a.person = "ada"
+	if n := a.mute(t, nil, needsapi.Row{Code: "issue", ID: "1"}); len(n) != 0 {
+		t.Fatalf("%v refused", n)
+	}
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return needsapi.ForgetPersons(ctx, tx, "ada", "", "nobody")
+	})
+	told, err := a.needs.Judge(t.Context(), "ada", []needsapi.Entry{hers, his, all})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if told[0].MutedBy != "" || told[1].MutedBy != "BOB" || told[2].MutedBy != "ADA" || !told[0].New {
+		t.Errorf("after Ada's account is gone: %+v, want hers unmuted and new, Bob's and everybody's as they were", told)
+	}
+	if told, err = a.needs.Judge(t.Context(), "bob", []needsapi.Entry{his}); err != nil || told[0].New {
+		t.Errorf("what Bob has seen is new to him again: %+v, %v", told, err)
+	}
+}
+
+func (a *app) inSave(t *testing.T, do func(context.Context, *sqlitestore.Tx) error) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), do)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNew_refuses(t *testing.T) {
 	if _, err := needsapi.New(needsapi.Config{}); err == nil {
 		t.Error("New() takes a Config with nothing in it")
