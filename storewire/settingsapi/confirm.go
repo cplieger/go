@@ -394,8 +394,10 @@ func wait(ctx context.Context, tx *sqlitestore.Tx, effect Effect) error {
 // has said yes to: a restore has brought back a file with data alone, or its WentBack carries
 // the data of today into the state of before. Call it before [Set.Begin].
 func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
-	_, err := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
-	return err
+	_, e1 := tx.ExecContext(ctx, "delete from settingsapi_confirmed")
+	// What waits already waits anew, or a page from before could still say yes to other data.
+	_, e2 := tx.ExecContext(ctx, "delete from settingsapi_waits")
+	return errors.Join(e1, e2)
 }
 
 // Confirmed says whether the app may do by its settings what nobody can take back: delete by

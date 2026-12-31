@@ -242,6 +242,22 @@ func TestTheListCountsByEveryEffectThatDeletes(t *testing.T) {
 	}
 }
 
+// The question is on a page already when somebody brings the data of last week back. Whoever
+// says yes there has not seen that.
+func TestAYesFromBeforeARestoreCountsForNothing(t *testing.T) {
+	a := anew(t)
+	before := a.tag(t)
+	time.Sleep(2 * time.Millisecond) // the store keeps whole ones
+	a.inSave(t, settingsapi.AskAgain)
+	a.begin(t, true)
+	if got := a.call(t, http.MethodPost, "confirm", before, ""); got.code != httpwire.CodeStaleVersion || a.confirmed(t) {
+		t.Errorf("the page from before the restore: %d %s, confirmed %t", got.status, got.body, a.confirmed(t))
+	}
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Errorf("one from after it: %d %s", got.status, got.body)
+	}
+}
+
 // changing is an app whose versions begin with other values, and do other things by them.
 type changing struct {
 	*app
