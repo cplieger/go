@@ -166,7 +166,7 @@ func (n *Needs[C]) callMute(ctx context.Context, c httpwire.Call[none, none, mut
 	return Muted{Refused: refused}, err
 }
 
-func (n *Needs[C]) callUnmute(ctx context.Context, c httpwire.Call[none, none, unmuteRequest, none]) (none, error) {
+func (n *Needs[C]) callUnmute(ctx context.Context, c httpwire.Call[none, none, unmuteRequest, none]) (none, error) { //nolint:unparam // the form of a handler
 	person, _ := n.c.Caller(ctx)
 	others, err := n.unmute(ctx, c.Body.Needs, person)
 	switch {
@@ -179,7 +179,7 @@ func (n *Needs[C]) callUnmute(ctx context.Context, c httpwire.Call[none, none, u
 	return none{}, err
 }
 
-func (n *Needs[C]) callSeen(ctx context.Context, c httpwire.Call[none, none, seenRequest, none]) (none, error) {
+func (n *Needs[C]) callSeen(ctx context.Context, c httpwire.Call[none, none, seenRequest, none]) (none, error) { //nolint:unparam // the form of a handler
 	person, _ := n.c.Caller(ctx)
 	err := n.seen(ctx, person, c.Body.At)
 	if err == nil {
