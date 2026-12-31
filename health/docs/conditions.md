@@ -187,6 +187,26 @@ Its errors name the code and the fact, never an `id` or a fact's value. A produc
 
 `health/testdata/conditions.golden.json` holds a list of codes and the conditions built from them, including one whose code the list does not hold. A client test can read the same bytes from the directory `go list -m -f '{{.Dir}}' github.com/cplieger/go/health/v2` prints. Such a test shows that a client meeting a code it does not know still shows a visible problem.
 
+## What nobody can judge now
+
+When a store goes away while your app runs, its own conditions can no longer be asked: whether it is full, for example. They are missing from your list then, and without a word the problem looks solved in the worst moment. The alert that fires over it ends.
+
+`health.LastKnown` keeps such conditions. Put it into the one function that derives your conditions, so the status page, the metric family and the log say the same:
+
+```go
+var known health.LastKnown // one for the app
+
+func (s *Status) Conditions(ctx context.Context) []health.Condition {
+	active, unknown := s.look(ctx) // store_gone is in active, and store_full in unknown
+	return known.Fill(active, unknown...)
+}
+```
+
+- Name each code that the lost source can hold, a code it shares with another source too. `sqlitestore` tells you its own in `State.Unasked`.
+- Every condition of such a code stays with the facts it had, also one of another source, until a call no longer names the code. One that begins is there at once.
+- Put a condition into your list that says what went away. Its text is what helps, and the others stand beside it.
+- What is kept is in memory. After a restart the codes that nobody can ask are not in the list.
+
 ## The metric family
 
 `Series` turns the derived conditions into the series of `<prefix>_condition{code, id}`, every code seeded at 0:
@@ -199,22 +219,19 @@ Its errors name the code and the fact, never an `id` or a fact's value. A produc
 
 The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so there a code with no subject has no `id` label.
 
-The collector is your app's, in `internal/obs`, written against `github.com/cplieger/go/measure/v3`. Your read returns the conditions, the configured ids by subject and the codes that could not be asked this time. It also returns an error when the read itself failed, which makes measure serve the last good run again:
+The collector is your app's, in `internal/obs`, written against `github.com/cplieger/go/measure/v3`. Your read returns the conditions and the configured ids by subject. It also returns an error when the read itself failed, which makes measure serve the last good run again:
 
 ```go
-type ConditionRead func(context.Context) (active []health.Condition, configured map[string][]string, unknown []string, err error)
-
-func ConditionCollector(codes health.Codes, read ConditionRead) *measure.Collector {
-	kept := health.NewSeriesKeeper(codes)
+func ConditionCollector(codes health.Codes, read func(context.Context) ([]health.Condition, map[string][]string, error)) *measure.Collector {
 	conditionDesc := measure.NewGaugeDesc("condition",
 		"1 while the condition with this code and instance id is active, 0 otherwise.",
 		measure.UnitNone, []string{"code", "id"})
 	return measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
-		active, configured, unknown, err := read(ctx)
+		active, configured, err := read(ctx)
 		if err != nil {
 			return err
 		}
-		for _, s := range kept.Series(active, configured, unknown...) {
+		for _, s := range codes.Series(active, configured) {
 			v := 0.0
 			if s.Active {
 				v = 1
@@ -226,13 +243,7 @@ func ConditionCollector(codes health.Codes, read ConditionRead) *measure.Collect
 }
 ```
 
-A desc belongs to the one collector that adopts it, so call this once per registry you build. Read from the same derive function the status endpoint reads, so the header and the alert rules never disagree. A store that will not open is not a read failure. The derive function returns that store's own condition without an error, so it reads 1 while the store recovers.
-
-### A code nobody can judge now
-
-When a store goes away, its other conditions are missing from your list too. `Codes.Series` alone would put them at 0, and an alert that fires over one of them would end in the worst moment. `SeriesKeeper` answers as `Codes.Series` does and takes the codes that could not be asked after the two lists, as [the log](#what-could-not-be-asked) does. Every series of such a code keeps its last value, and its ids are kept as well, for the case that the store with your settings is the one that is gone. A condition of such a code that is in your list counts at once.
-
-What is kept is in memory. After a restart a code that nobody can ask is at 0, beside the condition that says why nobody can. A code with a subject then has a series only for the ids that you still know.
+A desc belongs to the one collector that adopts it, so call this once per registry you build. Read from the same derive function the status endpoint reads, so the header and the alert rules never disagree. A store that will not open is not a read failure. The derive function returns that store's own condition, so it reads 1 while the store recovers.
 
 ## The log
 
@@ -243,12 +254,13 @@ said, err := health.NewConditionLog(status.Codes, health.ConditionLogOptions{Log
 if err != nil {
 	return err
 }
-// in the loop that derives the conditions, by the read of the metric family
-active, _, unknown, err := read(ctx)
+// in the loop that derives the conditions
+active, err := derive(ctx)
 if err != nil {
-	unknown = status.Codes.Names() // nobody can tell anything, so all stays as it was
+	said.Record([]health.Condition{storeUnreadable}, status.Codes.Names()...)
+	return err
 }
-said.Record(active, unknown...)
+said.Record(active)
 ```
 
 Call `Record` from the one loop that derives your conditions, since two calls at once could write an end before its begin. Call it for the first time when your app has started. A look before that finds faults that are none, such as a machine that had no time to connect yet, and every start would write them at ERROR. It writes a line only for what is new since the call before:
@@ -271,7 +283,7 @@ Each line has the same fields:
 
 ### What could not be asked
 
-A code that nobody could ask this time is not over. When a store cannot be read, its own conditions are missing from your list, and without a word the log would say that all is well in the worst moment. So put the store's own condition into your list, and name the codes that it alone knows after the list. A condition of theirs that is not in the list then stays as it was. With a `Repeat` it is still repeated, or an alert over the log would end while nobody can ask. One that is in the list counts as usual.
+A code that nobody could ask this time is not over. When a store cannot be read, its own conditions are missing from your list, and without a word the log would say that all is well in the worst moment. With [`LastKnown`](#what-nobody-can-judge-now) in the function that derives your conditions they are in the list, and you have nothing to do here. Without it, name such codes after the list. A condition of theirs that is not in the list then stays as it was. With a `Repeat` it is still repeated, or an alert over the log would end while nobody can ask. One that is in the list counts as usual.
 
 ### A sentence for each code
 
@@ -303,7 +315,7 @@ last_over_time(
 ) by (code, id) > 0
 ```
 
-The level is a filter on the line and stands before the parser, because Loki [misreads a label filter](https://github.com/grafana/loki/issues/11334) behind one that names its keys.
+The level is a filter on the line and stands before the parser, because Loki [misreads a label filter](https://github.com/grafana/loki/issues/11334) behind a `logfmt` that names its keys.
 
 `Repeat` and the range belong together. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 

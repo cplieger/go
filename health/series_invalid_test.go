@@ -1,12 +1,9 @@
 package health
 
 import (
-	"context"
-	"log/slog"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // invalidWarns counts the health.series.invalid_id records naming code.
@@ -95,40 +92,5 @@ func TestSeriesInvalidIDWarnsOncePerCall(t *testing.T) {
 		if len(lines) != 1 || !strings.HasSuffix(lines[0], " level=WARN msg=health.series.invalid_id code=connection_failing") {
 			t.Errorf("call %d logged %q, want one WARN with code=connection_failing alone", call+1, buf)
 		}
-	}
-}
-
-// handlerFunc is called for each line, whatever it says.
-type handlerFunc func()
-
-func (handlerFunc) Enabled(context.Context, slog.Level) bool { return true }
-
-func (f handlerFunc) Handle(context.Context, slog.Record) error { f(); return nil }
-
-func (f handlerFunc) WithAttrs([]slog.Attr) slog.Handler { return f }
-
-func (f handlerFunc) WithGroup(string) slog.Handler { return f }
-
-// An app's log handler may read the figures itself, so the warning about an id
-// must not be written under the keeper's lock.
-//
-// Not parallel: captureLogs swaps the process-wide slog default.
-func TestSeriesKeeper_WarnsOutsideItsLock(t *testing.T) {
-	captureLogs(t) // for what it puts back
-	k := NewSeriesKeeper(invalidCodes)
-	inner := make(chan int, 1)
-	slog.SetDefault(slog.New(handlerFunc(func() { inner <- len(k.Series(nil, nil)) })))
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		k.Series(nil, map[string][]string{"connection": {"not an id"}})
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Series() hangs when a reader of the figures handles its warning")
-	}
-	if got := <-inner; got != 1 {
-		t.Errorf("the handler's own read gave %d series, want the one of store_full", got)
 	}
 }

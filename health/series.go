@@ -52,13 +52,10 @@ func (cs Codes) Series(active []Condition, configured map[string][]string) []Ser
 		s.Active = on
 		out = append(out, s)
 	}
-	slices.SortFunc(out, compareSeries)
+	slices.SortFunc(out, func(a, b Series) int {
+		return cmp.Or(cmp.Compare(a.Code, b.Code), cmp.Compare(a.ID, b.ID))
+	})
 	return out
-}
-
-// compareSeries is the order of an answer: by code, then id.
-func compareSeries(a, b Series) int {
-	return cmp.Or(cmp.Compare(a.Code, b.Code), cmp.Compare(a.ID, b.ID))
 }
 
 // seriesIDs maps a condition id to its series id, noting each code that had
