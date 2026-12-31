@@ -57,7 +57,7 @@ const keepFewer = "keep_fewer_backups"
 // removes says that a run removes old backups of a kind after this change. While none is
 // made the old ones stay, however many there are, and the first run after that leaves only
 // as many as it is told.
-func removes(was, now Kept) bool { return now < was || was == 0 && now > 0 }
+func removes(was, now Kept) bool { return now < was || was <= 0 && now > 0 }
 
 // Row is the calls of the section, for the Rows of the set that holds it. Who may save
 // the app's settings may save it, an API key among them. A save after which the next run
@@ -182,7 +182,8 @@ func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 // Apply takes over what is saved. Call it at the app's start once the store is
 // open, and from the Landed of the settings' set. It does not look at the folder
 // of the backups, so a share that is away holds nothing up. While a number is saved that this
-// version cannot read, no backup of its kind is removed.
+// version cannot read, no backup of its kind is removed, and before Apply has gone well once
+// none at all.
 func (c *Calls) Apply(ctx context.Context) error {
 	set := c.c.Open()
 	if set == nil {
@@ -204,8 +205,8 @@ func (c *Calls) Apply(ctx context.Context) error {
 		c.log().WarnContext(ctx, "backup.settings_unreadable", "fields", len(st.Invalid))
 	}
 	number := func(field string, n Kept) int {
-		// Nobody knows any more how many somebody wanted, so none is removed.
-		if slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "" }) {
+		// Nobody knows any more how many somebody wanted, so none is removed. "body" is all of it.
+		if n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" }) {
 			return mostKept
 		}
 		if n == 0 {
@@ -213,15 +214,21 @@ func (c *Calls) Apply(ctx context.Context) error {
 		}
 		return int(n)
 	}
-	now, keep := st.Value, map[string]backup.Keep{}
-	for _, f := range c.c.Store.Files {
-		keep[f.Name] = backup.Keep{Nightly: number("nightly", now.Nightly), ByHand: number("by_hand", now.ByHand), ByKey: number("by_key", now.ByKey)}
-	}
+	now := st.Value
 	c.hour.Store(int64(now.Hour))
-	if err = c.c.Backups.SetKeep(keep); err == nil {
+	keep := backup.Keep{Nightly: number("nightly", now.Nightly), ByHand: number("by_hand", now.ByHand), ByKey: number("by_key", now.ByKey)}
+	if err = c.c.Backups.SetKeep(keepEach(&c.c, keep)); err == nil {
 		c.Changed() // the state names the time zone, which can be another one now
 	}
 	return err
+}
+
+func keepEach(c *Config, k backup.Keep) map[string]backup.Keep {
+	all := map[string]backup.Keep{}
+	for _, f := range c.Store.Files {
+		all[f.Name] = k
+	}
+	return all
 }
 
 // Night is the hour of the nightly backup and the time zone it is in, for

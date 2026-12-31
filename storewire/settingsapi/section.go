@@ -269,8 +269,12 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
 	fields := slices.Clone(s.Removes(was.Value, now))
 	for _, f := range was.Invalid {
-		if !slices.Contains(fields, f.Path) {
-			fields = append(fields, f.Path)
+		at := f.Path
+		if at == "body" { // the store's word for all of it
+			at = ""
+		}
+		if f.Code == errcode.FieldMalformed && !slices.Contains(fields, at) {
+			fields = append(fields, at)
 		}
 	}
 	for i, f := range fields {

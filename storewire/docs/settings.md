@@ -113,6 +113,7 @@ Two functions of the `Set` stand around every write:
 ## Who may do what
 
 `Read` and `Save` say it for all sections. A section that asks for another right names it in `ReadRight` or `SaveRight`, and a table of yours likewise. The set then needs `May`, which says whether whoever makes the call has a right. A section that belongs to the installation (`Local`) can name its whole access in `SaveAccess`, such as only a person who has just signed in.
+
 **A save that deletes something asks for what the deletion asks for.** A shorter time for a history is such a save. `Removes` names the fields that delete something, and none when nothing is deleted. The words beside it say what that takes:
 
 ```go
