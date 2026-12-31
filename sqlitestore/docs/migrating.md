@@ -2,6 +2,13 @@
 
 This page lists, newest first, each change of sqlitestore that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff sqlitestore/<your version>..sqlitestore/<new version> -- sqlitestore/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A file that goes away while it is open
+
+A save into a file that somebody has deleted or replaced said that all was well, and at the next start the data was gone. It returns the new error `ErrGone` now, and the condition `store_gone` tells your people. See [Files and errors](files.md#when-the-folder-goes-away-while-your-app-runs).
+
+1. Give the code `store_gone` its words in your page.
+2. If your app does something by itself after a save that failed, look whether that is right for `ErrGone` too.
+
 ## A store that is gone is no first start
 
 `Create` returns the new error `ErrLost` when there is no store, and a backup or a key beside its place says that there was one.

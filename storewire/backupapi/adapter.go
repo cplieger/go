@@ -119,8 +119,10 @@ type Calls struct {
 	settings settingsapi.Importer
 	c        Config
 	telling  int
-	mu       sync.Mutex // attempts, lastKey, tell
-	acting   sync.Mutex // see alone
+	dayOver  *time.Timer // when fewer backups count, see again
+	mu       sync.Mutex  // attempts, lastKey, tell, dayOver
+	acting   sync.Mutex  // see alone
+	applying sync.Mutex  // see Apply
 	hour     atomic.Int64
 	hung     atomic.Int32 // looks at the folder that nobody has answered
 	looking  atomic.Int32 // the same for Found
@@ -402,8 +404,8 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
 	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions)), TimeZone: settingsapi.ZoneName(c.zone())}
 	out.LastGood, out.LastFailed = c.ends(s)
-	for i, code := range s.Conditions {
-		out.Conditions[i] = Condition(code)
+	for i := range s.Conditions {
+		out.Conditions[i] = Condition(s.Conditions[i].Code)
 	}
 	if s.Running != nil {
 		out.Running = &s.Running.Since
@@ -571,8 +573,23 @@ func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
 	return a, nil
 }
 
+// A backup that somebody asked for waits an hour for its turn, and looks each second. It is
+// not longer than a page would believe that it still runs.
+const (
+	turnWaits = time.Hour
+	turnLooks = time.Second
+)
+
 func (c *Calls) run(ctx context.Context, a Attempt, why backup.Reason, who string) {
 	made, err := c.c.Backups.Run(ctx, why, who)
+	// The call has said yes, so this one waits for the nightly one that has the turn.
+	for look, until := time.NewTicker(turnLooks), a.Began.Add(turnWaits); errors.Is(err, backup.ErrRunning) && time.Now().Before(until); {
+		<-look.C
+		made, err = c.c.Backups.Run(ctx, why, who)
+	}
+	if errors.Is(err, backup.ErrRunning) {
+		c.log().WarnContext(ctx, "backup.no_turn", "waited", turnWaits, "attempt", a.Attempt)
+	}
 	a.Failed = troubleOf(err)
 	if len(made) > 0 {
 		a.Run = idOf(&made[0], made[0].Run)

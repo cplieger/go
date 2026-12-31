@@ -18,8 +18,9 @@ type GeneralSettings struct {
 // with a [TimeZone] in the field "time_zone": both names are the same in every app.
 func General() *settings.Section[GeneralSettings] {
 	return &settings.Section[GeneralSettings]{
-		Name:  "general",
-		Check: func(f settings.Findings, v GeneralSettings) { v.TimeZone.Check(f, "time_zone") },
+		Name:    "general",
+		Default: func() GeneralSettings { return GeneralSettings{} }, // for an app that asks each section
+		Check:   func(f settings.Findings, v GeneralSettings) { v.TimeZone.Check(f, "time_zone") },
 	}
 }
 

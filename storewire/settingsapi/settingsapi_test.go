@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -249,6 +250,21 @@ func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
 	}
 }
 
+// breakStored puts a text in the place of a stored number, as another version may have it.
+func (a *app) breakStored(t *testing.T, path string) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, ?, 'many')", path)
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A page says what a save deletes before anybody presses Save.
 func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
@@ -285,6 +301,106 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
 		t.Errorf("after the checks there are %d hours", v.Value.Hours)
 	}
+}
+
+// "212 runs, the oldest from 3 March", and nothing where nothing goes.
+func TestACheckSaysHowMuchTheSaveDeletes(t *testing.T) {
+	march := time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)
+	broken := errors.New("the disk does not answer")
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.Effects = fewerHours, "history.delete", byHours
+				r.Losses = func(ctx context.Context, q sqlitestore.Queryer, now scan, field string) (l settingsapi.Loss, err error) {
+					if field != "hours" {
+						t.Errorf("asked for the field %q", field)
+					}
+					switch now.Hours {
+					case 23: // nothing is that old yet
+						return l, nil
+					case 22:
+						return settingsapi.Loss{Count: 1}, nil
+					case 21:
+						return l, broken
+					}
+					l, _, err = sqlitestore.One(ctx, q, func(r *sql.Rows) (settingsapi.Loss, error) {
+						l := settingsapi.Loss{OldestAt: march}
+						return l, r.Scan(&l.Count)
+					}, "select 212")
+					return l, err
+				}
+			}
+		}
+	})
+	for hours, want := range map[string]string{
+		"20": `{"fields":{},"warnings":[{"oldest_at":"2026-03-03T08:00:00Z","code":"save_deletes","field":"value.hours","count":212}]}`,
+		"22": `{"fields":{},"warnings":[{"code":"save_deletes","field":"value.hours","count":1}]}`,
+		"23": `{"fields":{},"warnings":[]}`,
+	} {
+		var got, wanted any
+		body := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":`+hours+`,"report":false}}`).body
+		if err := errors.Join(json.Unmarshal([]byte(body), &got), json.Unmarshal([]byte(want), &wanted)); err != nil || !reflect.DeepEqual(got, wanted) {
+			t.Errorf("%s hours: %s, %v, want %s", hours, body, err, want)
+		}
+	}
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":21,"report":false}}`); got.status != http.StatusInternalServerError {
+		t.Errorf("a count that fails: %d %s", got.status, got.body)
+	}
+	a.lacks = "history.delete"
+	if got := a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":23,"report":false}}`); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a save that deletes nothing yet asks for its right as well: %d %s", got.status, got.body)
+	}
+	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
+		t.Errorf("after the refused save there are %d hours, want 24", v.Value.Hours)
+	}
+}
+
+// Two entries that no path can name are told at the map, and nobody knows whether they mean
+// the same things. Of a stored value that cannot be read nobody knows how much goes either.
+func TestACheckOfAMapSaysOnlyANumberThatHolds(t *testing.T) {
+	var removes []string
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+			Section: section, RemoveAction: "shorten_history",
+			Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes}},
+			Removes: func(_, _ map[string]scan) []string { return removes },
+			Losses: func(_ context.Context, _ sqlitestore.Queryer, _ map[string]scan, field string) (settingsapi.Loss, error) {
+				if !slices.Contains(removes, field) {
+					t.Errorf("asked for %q, which Removes does not name", field)
+				}
+				return settingsapi.Loss{Count: 5, OldestAt: time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)}, nil
+			},
+		}}
+	})
+	const value = `{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false}}`
+	const number, none = `,"count":5,"oldest_at":"2026-03-03T08:00:00Z"`, ""
+	check := func(name string, want map[string]string) {
+		t.Helper()
+		body := a.call(t, http.MethodPost, "machines/check", "", `{"value":`+value+`}`).body
+		for field, more := range want {
+			if w := `{"code":"save_deletes","field":"` + field + `"` + more + `}`; !strings.Contains(body, w) {
+				t.Errorf("%s: %s, want %s in it", name, body, w)
+			}
+		}
+		if n := strings.Count(body, "save_deletes"); n != len(want) {
+			t.Errorf("%s: %d warnings in %s, want %d", name, n, body, len(want))
+		}
+	}
+	view[map[string]scan](t, a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":`+value+`}`))
+	removes = []string{"[nas]", "[/config]", "[nas]"} // one of them by two conditions
+	check("each at a place of its own", map[string]string{"value[nas]": number, "value": number})
+	removes = []string{"[/config].hours", "[/config].report"}
+	check("two at the map", map[string]string{"value": none})
+	a.breakStored(t, `$."/config".hours`)
+	removes = nil
+	check("one that cannot be read", map[string]string{"value": none})
+	removes = []string{"[/data]"}
+	check("and another at the same place", map[string]string{"value": none})
 }
 
 // "Delete the history" takes a key with the right, or a person who has just signed in. A

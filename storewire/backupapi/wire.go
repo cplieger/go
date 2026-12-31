@@ -70,7 +70,7 @@ func (Outcome) Values() (all []string) {
 }
 
 // Values are the conditions of the store.
-func (Condition) Values() []string { return backup.Conditions() }
+func (Condition) Values() []string { return backup.ConditionCodes().Names() }
 
 // The troubles of an attempt.
 const (
