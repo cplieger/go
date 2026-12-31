@@ -33,7 +33,8 @@ var row = regexp.MustCompile("(?m)^\\| *`([a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+
 //
 // It knows a logger by its name (log, logger, slog, or one that ends in Log or Logger) or by
 // its type, and any other by the form of slog's calls: InfoContext and its like, or a constant
-// message with the name of a field after it. A function that hands its parameter on as the
+// message with the name of a field after it. A call of slogx's Limited.Log is a line as well.
+// A function that hands its parameter on as the
 // message is followed to its callers in the same package, and a message that is read from the
 // field of a struct to the values that the program gives to it. A message that is put together
 // while the program runs is reported too: what changes belongs into a field.
