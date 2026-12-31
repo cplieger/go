@@ -80,6 +80,12 @@ type hidden struct{ Key string }
 
 func (hidden) String() string { return "[hidden]" }
 
+// coded has a word for programs beside the one for people.
+type coded struct{}
+
+func (coded) String() string               { return "for people" }
+func (coded) MarshalText() ([]byte, error) { return []byte("for-programs"), nil }
+
 // A value with a String method reads the same in both forms, so what it hides stays hidden.
 func TestNewHandlerStringers(t *testing.T) {
 	t.Parallel()
@@ -87,6 +93,7 @@ func TestNewHandlerStringers(t *testing.T) {
 	for name, v := range map[string]any{
 		"hidden": hidden{Key: "KEY-made-up"}, "pointer": &hidden{Key: "KEY-made-up"}, "signal": syscall.SIGTERM,
 		"address": &net.TCPAddr{IP: net.IPv4(10, 0, 0, 4), Port: 80}, "nil": none,
+		"a word for programs": coded{},
 	} {
 		var text, js bytes.Buffer
 		for form, buf := range map[Format]*bytes.Buffer{Text: &text, JSON: &js} {
