@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
@@ -54,7 +55,37 @@ func (a *app) waits(t *testing.T) (open []settingsapi.Effect) {
 	if got := a.call(t, http.MethodGet, "sections", "", ""); json.Unmarshal([]byte(got.body), &s) != nil || s.Confirmed == nil || *s.Confirmed != (len(open) == 0) || !slices.Equal(s.Waits, open) {
 		t.Errorf("the list says %s, and Confirmed that %v wait", got.body, open)
 	}
+	a.condition(t, open)
 	return open
+}
+
+// condition holds the condition for the status to the same.
+func (a *app) condition(t *testing.T, open []settingsapi.Effect) {
+	t.Helper()
+	var all []health.Condition
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		all, err = settingsapi.Conditions(ctx, tx)
+		return err
+	})
+	if len(open) == 0 {
+		if len(all) != 0 {
+			t.Errorf("nothing waits, and the status says %+v", all)
+		}
+		return
+	}
+	var want []string
+	for _, e := range open {
+		want = append(want, string(e))
+	}
+	if len(all) != 1 {
+		t.Fatalf("the conditions are %+v, want one", all)
+	}
+	if err := settingsapi.ConditionCodes().Check(all[0]); err != nil {
+		t.Error(err)
+	}
+	if effects, _ := all[0].Facts.Text("effects"); effects != strings.Join(want, ", ") || time.Since(all[0].Since) > time.Minute {
+		t.Errorf("the status says %+v, want %v", all[0], want)
+	}
 }
 
 func (a *app) confirmed(t *testing.T) bool {
