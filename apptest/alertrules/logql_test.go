@@ -157,6 +157,49 @@ func TestCheckLogQLShippedShapes(t *testing.T) {
 	}
 }
 
+// The answers of a real Loki to the same forms are in TestLokiIntegration.
+func TestCheckLogQL_keysThatHoldAllTheQueryReads(t *testing.T) {
+	const early = "alertrules: X: pipeline 1 names in | logfmt every label the query reads, so Loki stops at the first of them that a line has and leaves the others empty; write | logfmt without names"
+	text := func(t *testing.T) []string {
+		return render(t, slogx.Text, func(l *slog.Logger) {
+			l.Error("condition.state.began", "code", "store_full", "id", "main", "standing", 1)
+		})
+	}
+	json := func(t *testing.T) []string {
+		return render(t, slogx.JSON, func(l *slog.Logger) {
+			l.Error("condition.state.began", "code", "store_full", "id", "main", "standing", 1)
+		})
+	}
+	for name, c := range map[string]struct {
+		expr  string
+		lines func(*testing.T) []string
+		early bool
+	}{
+		"a state by all its keys":            {"last_over_time({app=\"a\"} | logfmt code, id, standing | unwrap standing [15m]) by (code, id) > 0", text, true},
+		"one key more than it reads":         {"last_over_time({app=\"a\"} | logfmt code, id, standing | unwrap standing [15m]) by (code) > 0", text, true},
+		"a sum around a count":               {"sum by (code, id) (count_over_time({app=\"a\"} | logfmt code, id [15m])) > 0", text, true},
+		"a sum with its grouping behind it":  {"sum(count_over_time({app=\"a\"} | logfmt code, id [15m])) by (code) > 0", text, true},
+		"a sum by nothing":                   {"sum(sum_over_time({app=\"a\"} | logfmt code, standing | unwrap standing [15m])) > 0", text, true},
+		"a template that reads a key":        {"last_over_time({app=\"a\"} | logfmt code, standing | label_format up=`{{ .standing }}` | unwrap standing [15m]) by (code) > 0", text, true},
+		"no names":                           {"last_over_time({app=\"a\"} | logfmt | unwrap standing [15m]) by (code, id) > 0", text, false},
+		"a label of the stream besides":      {"last_over_time({app=\"a\"} | logfmt code, id, standing | unwrap standing [15m]) by (app, code, id) > 0", text, false},
+		"one key":                            {"last_over_time({app=\"a\"} | logfmt standing | unwrap standing [15m]) by (standing) > 0", text, false},
+		"no grouping":                        {"last_over_time({app=\"a\"} | logfmt code, standing | unwrap standing [15m]) > 0", text, false},
+		"a max around it":                    {"max by (code) (last_over_time({app=\"a\"} | logfmt code, standing | unwrap standing [15m])) > 0", text, false},
+		"a sum without some":                 {"sum without (id) (count_over_time({app=\"a\"} | logfmt code, id [15m])) > 0", text, false},
+		"a sum around a state":               {"sum by (code) (last_over_time({app=\"a\"} | logfmt code, standing | unwrap standing [15m])) > 0", text, false},
+		"JSON, which reads each path itself": {"last_over_time({app=\"a\"} | json code=\"code\", id=\"id\", standing=\"standing\" | unwrap standing [15m]) by (code, id) > 0", json, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var want []string
+			if c.early {
+				want = []string{early}
+			}
+			report(t, checkLogQL(t, []alertRule{{"X", c.expr}}, alertrules.LogQL{Lines: c.lines(t)}), want)
+		})
+	}
+}
+
 func TestCheckLogQLSelection(t *testing.T) {
 	t.Run("each pipeline of a joined rule must select a line", func(t *testing.T) {
 		lines := render(t, slogx.Text, func(l *slog.Logger) {
