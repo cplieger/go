@@ -148,6 +148,10 @@ Two ways lead out of both:
 - **The right file is put back,** with the app stopped. The condition stays until the next start, since the app holds no key before.
 - **It is lost for good,** and a person says so. Delete the sealed values from the store first, and then call `Create`. The person enters the passwords again. Do both under one lock, and look first whether the key is still missing: a second click would otherwise delete what was entered since the first.
 
+`health.KeyFileGone()` is the code `key_file_gone`, for a key file that went away while the app runs: somebody deleted its folder, or a disk went. **It asks for the opposite of `key_file_missing`.** The key is still in memory, and a restart loses it for good. So its words begin with that: write the file again before the app stops. It is a `problem` with the fact `path`, and urgent, so it reaches every screen.
+
+`KeyFile.InPlace` of [`sealed`](../../core/sealed/docs/key-file.md) finds it. Ask it as often as your other conditions, and raise this one while the answer matches `sealed.ErrKeyFileGone`. Offer `KeyFile.PutBack` beside it, and never raise `key_file_missing` for it.
+
 ## Testing derived conditions
 
 Call `Validate` once in a test. It checks the list itself and returns every problem joined. It wants:
