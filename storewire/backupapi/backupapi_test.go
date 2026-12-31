@@ -1144,7 +1144,7 @@ func TestTheNumbersCountOnceTheyAreConfirmed(t *testing.T) {
 	if n := len(a.runs(t)); n != 9 || a.confirmed(t) {
 		t.Errorf("after the restore there are %d backups, confirmed %t, want all 9 and nobody who has confirmed", n, a.confirmed(t))
 	}
-	if got := a.call(t, http.MethodPost, "settings/confirm", ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+	if got := a.call(t, http.MethodPost, "settings/confirm", "", "If-Match", `"`+as[settingsapi.Sections](t, http.StatusOK, a.call(t, http.MethodGet, "settings/sections", "")).Tag+`"`); got.status != http.StatusNoContent || !a.confirmed(t) {
 		t.Fatalf("%d %s, confirmed %t", got.status, got.body, a.confirmed(t))
 	}
 	a.made(t)

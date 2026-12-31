@@ -33,7 +33,10 @@ type Sections struct {
 	// has said that these are right. Waits are the effects it leaves alone until then. The set
 	// of the sign-in leaves both out.
 	Confirmed *bool    `json:"confirmed,omitempty"`
-	Waits     []Effect `json:"waits,omitempty"`
+	Waits     []Effect `json:"waits,omitzero"`
+	// Tag is what a yes is about: all values that an effect rests on. Send it with
+	// settings.confirm. It is left out where the caller may not read each section.
+	Tag string `json:"tag,omitempty"`
 }
 
 // SectionState is a section without its values.
@@ -167,9 +170,9 @@ func (s *Set) whole() part {
 		access, rights, actions := s.confirmer()
 		s.confirms = rights
 		out.endpoints = append(out.endpoints, httpwire.Endpoint{
-			Name: row + "confirm", Method: http.MethodPost, Path: path + "confirm", Access: access, Adapter: adapterName, Owners: fromApp,
+			Name: row + "confirm", Method: http.MethodPost, Path: path + "confirm", Access: access, Adapter: adapterName, Owners: fromApp, IfMatch: true,
 			Summary:     "Say that the settings are right",
-			Description: "The app may go by its settings from now on. After a restore, and where its data is older than its settings, it deletes, trusts and shares nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. Once more changes nothing.",
+			Description: "The app may go by its settings from now on. After a restore, and where its data is older than its settings, it deletes, trusts and shares nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. If-Match has the tag of the list of the sections that they have looked at, so nobody says yes to a value they have not seen. Once more changes nothing.",
 			Codes:       both(s.Codes, []errcode.Code{CodeRightMissing}), PersonActions: actions, Reasons: rightReasons,
 		})
 		out.bindings = append(out.bindings, httpwire.Bind(row+"confirm", s.confirm))
@@ -181,9 +184,19 @@ func (s *Set) whole() part {
 func (s *Set) confirmable() bool { return s.Name == ownSet }
 
 func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (err error) {
-	if s.confirmable() {
-		out.Waits, err = waiting(ctx, q)
-		out.Confirmed = new(len(out.Waits) == 0)
+	if !s.confirmable() {
+		return nil
+	}
+	if out.Waits, err = waiting(ctx, q); err != nil {
+		return err
+	}
+	out.Confirmed = new(len(out.Waits) == 0)
+	if s.hasAll(ctx, s.readAll) != nil {
+		return nil
+	}
+	now, err := s.bases(ctx, q)
+	if err == nil {
+		out.Tag, err = tagOf(now)
 	}
 	return err
 }
@@ -381,10 +394,8 @@ func (s *Set) bringIn(ctx context.Context, b []byte, ask askPerson) (Imported, e
 		}
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		return s.fromFile(ctx, tx, func() (err error) {
-			rep, err = s.takeFile(ctx, tx, mine, b, lacks)
-			return err
-		})
+		rep, err = s.takeFile(ctx, tx, mine, b, lacks)
+		return err
 	})
 	if err != nil {
 		return out, err
@@ -438,6 +449,10 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.S
 			return rep, err
 		}
 	}
+	was, err := s.bases(ctx, tx)
+	if err != nil {
+		return rep, err
+	}
 	rep, err = mine.Import(ctx, tx, s.Who(ctx), b, rows)
 	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
 		return rep, &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
@@ -447,6 +462,9 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.S
 		if taken(p) {
 			err = p.imported(ctx, tx, before[i], rep.Changed[p.name], lacks[i])
 		}
+	}
+	if err == nil { // before the app's own Saved, which can already go by the new values
+		err = s.changedBy(ctx, tx, was)
 	}
 	for _, p := range s.sections {
 		if taken(p) {
