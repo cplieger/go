@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1210,6 +1212,72 @@ func TestADamagedFileKeepsItsBackups(t *testing.T) {
 	a.again(t)
 	if s = a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
 		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
+// One file is gone. Whoever opens the page can bring it back, also when the app counts its jobs in it.
+func TestTheStateAnswersBesideAMissingFile(t *testing.T) {
+	for _, file := range []string{"people", "app"} {
+		t.Run(file, func(t *testing.T) {
+			a := newApp(t)
+			a.note1(t, "people", "people", "ada")
+			a.note1(t, "app", "notes", "a note")
+			run := a.made(t).Run
+			if err := a.set.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			for _, end := range []string{"", "-wal", "-shm"} {
+				if err := os.Remove(filepath.Join(a.root, "live", file+".db"+end)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			a.set, a.goesOn = nil, true
+			note := func(context.Context) (string, error) { _, err := a.set.DB(file); return "", err }
+			a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+				c.RestartNote = func(ctx context.Context) (string, error) { return note(ctx) }
+			})
+			if _, err := a.set.DB(file); !errors.Is(err, sqlitestore.ErrMissing) {
+				t.Fatalf("the file is %v, want it missing", err)
+			}
+			left := map[string]backupapi.Number{"people": 1, "notes": 1}
+			delete(left, map[string]string{"people": "people", "app": "notes"}[file])
+			if s := a.state(t); !maps.Equal(s.Counts, left) {
+				t.Errorf("the state counts %v, want %v", s.Counts, left)
+			}
+			note = func(context.Context) (string, error) { return "", errors.New("the jobs cannot be counted") }
+			if got := a.call(t, http.MethodGet, "backups/state", ""); got.status == http.StatusOK {
+				t.Errorf("another error of the app: %d %s, want it told", got.status, got.body)
+			}
+			as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"}`))
+			a.again(t)
+			if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 || s.Counts["notes"] != 1 {
+				t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+			}
+		})
+	}
+}
+
+// Somebody deletes a file under the running app, which has not read it since its start.
+func TestTheStateAnswersWhenAFileHasGone(t *testing.T) {
+	a := newApp(t)
+	a.note1(t, "people", "people", "ada")
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+		c.RestartNote = func(ctx context.Context) (string, error) {
+			db, err := a.set.DB("people")
+			if err == nil {
+				err = db.Read(ctx, func(context.Context, *sqlitestore.Tx) error { return nil })
+			}
+			return "", err
+		}
+	})
+	if err := os.Remove(filepath.Join(a.root, "live", "people.db")); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.state(t); !maps.Equal(s.Counts, map[string]backupapi.Number{"notes": 0}) {
+		t.Errorf("the state counts %v, want the notes alone", s.Counts)
 	}
 }
 
