@@ -747,9 +747,10 @@ func publish(ctx context.Context, root *os.Root, path string, data []byte, mode 
 
 // leaseErr maps an AcquireLease error for the lock file at lockPath: a
 // refusal for permission is the key directory's when it has one
-// (dirRefusal).
+// (dirRefusal). A lock file of another account that is held as well stays the refusal
+// it is, since no wait repairs its owner.
 func leaseErr(lockPath string, err error) error {
-	if errors.Is(err, filesafe.ErrLeaseHeld) {
+	if errors.Is(err, filesafe.ErrLeaseHeld) && !errors.Is(err, filesafe.ErrNotOwned) {
 		return lockFileAt(lockPath).err(ErrKeyFileInUse, "", err)
 	}
 	if derr := dirRefusal(filepath.Dir(lockPath), reduce(err)); derr != nil {

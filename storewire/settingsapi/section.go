@@ -240,7 +240,9 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 		was, err = s.Section.Get(ctx, tx)
 		return err
 	})
-	if err != nil || was.Tag != tag || !s.Removes(was.Value, now) {
+	// A stored value that nobody can read any more can have been anything.
+	unread := slices.ContainsFunc(was.Invalid, func(f errcode.Field) bool { return f.Code == errcode.FieldMalformed })
+	if err != nil || was.Tag != tag || !unread && !s.Removes(was.Value, now) {
 		return err
 	}
 	// To a key it says first that this takes a person, whatever its rights are.

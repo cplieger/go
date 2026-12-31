@@ -69,6 +69,8 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 Another folder can have backups of this app from before, more than the numbers of now allow. The next run there keeps the newest ones and removes the rest, as in every folder.
 
+When this version of your app cannot read a saved number any more, such as after an update, no backup of that kind is removed until a person has set the number again. The same holds for all of them while `calls.Apply` has not gone well since the start. They need room meanwhile, and a backup for which there is none is not made. The list of the sections shows `backups` as `invalid`, and the log has the line `backup.settings_unreadable`.
+
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
 `Restore` brings a backup back and deletes one. It replaces everything people have made, so `New` refuses an access that an API key could use, that does not ask for a full sign-in of a moment ago (`RecentFullSignIn`), or that names no right.

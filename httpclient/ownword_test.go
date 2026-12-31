@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -116,5 +117,27 @@ func TestDescribe_whatTheSystemSays(t *testing.T) {
 		if !isWord(say[0]) || !strings.HasSuffix(say[1], ".") {
 			t.Errorf("%v: %q", errno, say)
 		}
+	}
+}
+
+// A socket file is no server at an address, and what helps there is something else.
+func TestDescribe_aSocketFile(t *testing.T) {
+	for errno, want := range map[syscall.Errno]struct{ word, sentence string }{
+		syscall.EACCES:       {"permission_denied", "The app may not open the socket: its owner or group is another."},
+		syscall.ENOENT:       {"not_found", "The socket is not there."},
+		syscall.ECONNREFUSED: {"refused", "Nothing answers at the socket."},
+		syscall.EMFILE:       {"too_many_open_files", "This machine has no room for one more connection."},
+	} {
+		op := &net.OpError{Op: "dial", Net: "unix", Addr: &net.UnixAddr{Name: "/run/made-up.sock", Net: "unix"}, Err: os.NewSyscallError("connect", errno)}
+		err := &url.Error{Op: "Get", URL: "http://docker/version", Err: op}
+		for _, err := range []error{err, LogSafeError(err)} {
+			if word, sentence := CauseWord(err), Describe(err); word != want.word || sentence != want.sentence {
+				t.Errorf("%v: %q, %q; want %q, %q", errno, word, sentence, want.word, want.sentence)
+			}
+		}
+	}
+	_, err := net.Dial("unix", filepath.Join(t.TempDir(), "none.sock"))
+	if got := CauseWord(err); got != "not_found" {
+		t.Errorf("CauseWord(%v) = %q, want not_found", err, got)
 	}
 }
