@@ -2,11 +2,13 @@ package slogx
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"log/slog"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,29 +35,47 @@ func TestNewHandlerJSONToBuffer(t *testing.T) {
 	var buf bytes.Buffer
 	handler, _ := NewHandler(Options{Output: &buf})
 	slog.New(handler).Info("hello")
-	out := strings.TrimSpace(buf.String())
-	if !strings.HasPrefix(out, "{") || !strings.Contains(out, `"msg":"hello"`) {
-		t.Errorf("JSON output is not JSON-shaped: %q", out)
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil || line["msg"] != "hello" || line["level"] != "INFO" {
+		t.Errorf("%q is no JSON line for hello at INFO: %v", buf.String(), err)
 	}
 }
 
-// A length of time reads the same in both forms, also inside a group. A number stays one.
+// A length of time reads the same in both forms, also from With, from a value that makes it
+// and inside a group. A number stays one.
 func TestNewHandlerDurations(t *testing.T) {
 	t.Parallel()
-	for form, want := range map[Format][]string{
-		Text: {" after=1m0s ", " try.wait=1.5s ", " duration_ms=1500"},
-		JSON: {`,"after":"1m0s",`, `"try":{"wait":"1.5s"}`, `"duration_ms":1500`},
-	} {
+	log := func(form Format) string {
 		var buf bytes.Buffer
 		handler, _ := NewHandler(Options{Output: &buf, Format: form})
-		slog.New(handler).Info("app.job.waited", "after", time.Minute, slog.Group("try", "wait", 1500*time.Millisecond), "duration_ms", 1500)
-		for _, s := range want {
-			if !strings.Contains(buf.String(), s) {
-				t.Errorf("%v: %s does not have %s", form, buf.String(), s)
-			}
+		slog.New(handler).With("every", time.Hour).Info("app.job.waited", "after", time.Minute, "back", -time.Second,
+			"lazy", lazyWait(2*time.Second), slog.Group("try", "wait", 1500*time.Millisecond), "duration_ms", 1500)
+		return buf.String()
+	}
+	text := log(Text)
+	for _, s := range []string{" every=1h0m0s ", " after=1m0s ", " back=-1s ", " lazy=2s ", " try.wait=1.5s ", " duration_ms=1500"} {
+		if !strings.Contains(text, s) {
+			t.Errorf("text %q does not have %q", text, s)
 		}
 	}
+	var line map[string]any
+	if err := json.Unmarshal([]byte(log(JSON)), &line); err != nil {
+		t.Fatal(err)
+	}
+	delete(line, "time")
+	want := map[string]any{
+		"level": "INFO", "msg": "app.job.waited", "every": "1h0m0s", "after": "1m0s", "back": "-1s", "lazy": "2s",
+		"try": map[string]any{"wait": "1.5s"}, "duration_ms": 1500.0,
+	}
+	if !reflect.DeepEqual(line, want) {
+		t.Errorf("JSON is %v, want %v", line, want)
+	}
 }
+
+// lazyWait is a value that says only when it is logged what it is.
+type lazyWait time.Duration
+
+func (w lazyWait) LogValue() slog.Value { return slog.DurationValue(time.Duration(w)) }
 
 func TestNewHandlerUTCNormalizesTime(t *testing.T) {
 	t.Parallel()
