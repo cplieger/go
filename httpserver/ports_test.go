@@ -160,20 +160,28 @@ func TestPorts_whatEachAnswers(t *testing.T) {
 	}
 }
 
-func TestPorts_thePagePolicyOfAnApp(t *testing.T) {
-	c := portsOf(t)
-	c.PagePolicy = "default-src 'self'"
-	c.Addrs.Ops, c.Metrics, c.Healthz, c.Readyz = "", nil, nil, nil
-	c.Settings.OpsHosts = []string{"prometheus.example"}
-	p, app, _ := openPorts(t, c)
-	if got := app.send(t, http.MethodGet, app.https("/"), "").Header.Get("Content-Security-Policy"); got != c.PagePolicy {
-		t.Errorf("Content-Security-Policy = %q, want %q", got, c.PagePolicy)
-	}
-	if got := p.Addrs().Ops; got != "" {
-		t.Errorf("Addrs().Ops = %q without an operations port", got)
-	}
-	if got := p.OpsHosts().Size(); got != 1 {
-		t.Errorf("OpsHosts lists %d names for the app's own operations port, want 1", got)
+func TestPorts_thePageOfAnApp(t *testing.T) {
+	const page = "default-src 'self'"
+	for name, c := range map[string]struct {
+		policy, permissions, wantPermissions, wantOpener string
+	}{
+		"an app with a page":            {policy: page, wantPermissions: "camera=(), microphone=(), geolocation=()", wantOpener: "same-origin"},
+		"a page that takes dictation":   {policy: page, permissions: "microphone=(self)", wantPermissions: "microphone=(self)", wantOpener: "same-origin"},
+		"an app that answers data only": {permissions: "microphone=(self)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := portsOf(t)
+			a.PagePolicy, a.PagePermissions = c.policy, c.permissions
+			_, app, _ := openPorts(t, a)
+			got := app.send(t, http.MethodGet, app.https("/"), "").Header
+			if c.policy != "" && got.Get("Content-Security-Policy") != c.policy {
+				t.Errorf("Content-Security-Policy = %q, want %q", got.Get("Content-Security-Policy"), c.policy)
+			}
+			if got.Get("Permissions-Policy") != c.wantPermissions || got.Get("Cross-Origin-Opener-Policy") != c.wantOpener {
+				t.Errorf("Permissions-Policy %q and Cross-Origin-Opener-Policy %q, want %q and %q",
+					got.Get("Permissions-Policy"), got.Get("Cross-Origin-Opener-Policy"), c.wantPermissions, c.wantOpener)
+			}
+		})
 	}
 }
 

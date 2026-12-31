@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ const (
 
 	// noPagePolicy is for an app that answers with data alone.
 	noPagePolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	// noDevices is what a page may use of the machine it is opened on, unless it says so.
+	noDevices = "camera=(), microphone=(), geolocation=()"
 	// opsHostsSetting is what a refusal of the operations port tells to look for.
 	opsHostsSetting = "the host names for monitoring in the app's settings"
 )
@@ -91,6 +94,10 @@ type Site struct {
 	// PagePolicy is the Content-Security-Policy of an app with a page, which [SPAPolicy]
 	// builds. "" is for an app without one.
 	PagePolicy string
+	// PagePermissions is the page's Permissions-Policy. Empty shuts the camera, the
+	// microphone and the place it is opened at; an app that takes dictation passes
+	// "camera=(), microphone=(self), geolocation=()". It counts with a PagePolicy alone.
+	PagePermissions string
 	// Outer runs before the access log, such as what resolves a client's address, and
 	// Inner between the gate and Handler, such as [Gzip].
 	Outer, Inner []Middleware
@@ -220,13 +227,16 @@ func fromOne(positions []int) []int {
 
 // gates are those of both product ports, the HTTPS one first.
 func (p *Ports) gates(s *Site) (https, plain Middleware, err error) {
-	policy := s.PagePolicy
-	if policy == "" {
-		policy = noPagePolicy
+	security := []SecurityOption{WithReferrerPolicy("no-referrer")}
+	if s.PagePolicy == "" {
+		security = append(security, WithCSP(noPagePolicy))
+	} else {
+		// The window that opened the page, or that it opens, cannot steer it.
+		security = append(security, WithCSP(s.PagePolicy), WithCOOP("same-origin"), WithPermissionsPolicy(cmp.Or(s.PagePermissions, noDevices)))
 	}
 	c := GateConfig{
 		Certs: p.certs, Trusted: p.trusted, CredentialNames: s.CredentialNames, Errors: s.Errors, Logger: p.logger,
-		Security: []SecurityOption{WithCSP(policy), WithReferrerPolicy("no-referrer")}, Surfaces: s.Surfaces,
+		Security: security, Surfaces: s.Surfaces,
 		HSTS: HSTS{MaxAge: portsHSTSMaxAge}, HomeKeys: s.HomeKeys,
 	}
 	https, err1 := HTTPSGate(c)
