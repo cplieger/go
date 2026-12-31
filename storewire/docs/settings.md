@@ -42,7 +42,7 @@ adapter, err := settingsapi.Adapter(settingsapi.Set{
 
 List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` and `settingsapi.Effect` with `wiregen.StringEnum`, so that your document names their words. The file of the settings needs `settingsapi.Part()` beside the part of the sections, for [what an app does before anybody has looked](#settings-that-nobody-has-looked-at).
 
-A field that can be without a value is a `httpwire.Null`, as in `Limit httpwire.Null[Days]`. Its `null` says what your page says with it, such as "for ever" or "nobody has chosen", and a program can send the section back as it was answered. `Adapter` refuses a pointer in a section, whose `null` a save does not take.
+A field that can be without a value is a `httpwire.Null`, as in `Limit httpwire.Null[Days]`. Its `null` says what your page says with it, such as "for ever" or "nobody has chosen", and a program can send the section back as it was answered. Look at its `Valid` before its `V`, which is 0 beside a `null`: in `Removes` a step from "for ever" to 30 days is a shorter time. A `*httpwire.Null[Days]` may be left out of a save as well, and is `null` then. `Adapter` refuses any other field that is a pointer, since a save does not take its `null`. An entry of a list or a map can be a pointer.
 
 Each section of `settings.New` needs a row, and `Adapter` refuses a set where one has none: the file of the settings holds every section, so it would bring one in with no right and no rule in front of it. Where your app reads and saves a section by calls of its own, such as one machine out of a map, set `OwnCalls` in its row: then it gets none of the three calls, and its rights and its `Rule` still hold for the file.
 

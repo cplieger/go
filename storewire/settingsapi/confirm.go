@@ -116,13 +116,28 @@ func memberType(t reflect.Type, name string) reflect.Type {
 	return nil
 }
 
-// opened is t, and the T of a [httpwire.Null].
+// opened is t, and what a pointer or a [httpwire.Null] is of.
 func opened(t reflect.Type) reflect.Type {
-	if t.Kind() == reflect.Struct && t.PkgPath() == nullPkg && strings.HasPrefix(t.Name(), "Null[") {
-		v, _ := t.FieldByName("V")
-		return v.Type
+	for {
+		v, is := nullOf(t)
+		switch {
+		case is:
+			t = v
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		default:
+			return t
+		}
 	}
-	return t
+}
+
+// nullOf is the T of a [httpwire.Null].
+func nullOf(t reflect.Type) (reflect.Type, bool) {
+	if t.Kind() != reflect.Struct || t.PkgPath() != nullPkg || !strings.HasPrefix(t.Name(), "Null[") {
+		return nil, false
+	}
+	v, _ := t.FieldByName("V")
+	return v.Type, true
 }
 
 var nullPkg = reflect.TypeFor[httpwire.Null[int]]().PkgPath()
