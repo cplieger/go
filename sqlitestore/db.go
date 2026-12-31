@@ -526,7 +526,9 @@ func (d *DB) close(ctx context.Context) error {
 		select {
 		case <-idle:
 		case <-ctx.Done():
-			return fmt.Errorf("%w: %s still has %s: %w", ErrBusy, d.name, d.inUse(), ctx.Err())
+			if open := d.inUse(); open != "" { // else the last one has just left
+				return fmt.Errorf("%w: %s still has %s: %w", ErrBusy, d.name, open, ctx.Err())
+			}
 		}
 	}
 	d.endListeners()
