@@ -33,7 +33,7 @@ Go gets the container's memory, less a tenth of it for what is not Go's, such as
 
 - A container without a limit changes nothing, and neither does a program whose `GOMEMLIMIT` is set.
 - **An app that starts large programs beside itself** says in `Share` which part of the container is for its own Go, such as `0.25`.
-- **`Beside`** takes off what else needs memory of its own, in bytes and as measured: a small program that the app starts, or SQLite, whose memory Go does not see. Leave it at 0 when nobody can say. Go keeps a quarter of its share in any case.
+- **`Beside`** takes off what else needs memory of its own, in bytes and as measured: a small program that the app starts, or SQLite, whose memory Go does not see. For the files of [sqlitestore](https://github.com/cplieger/go/tree/dev/sqlitestore) that is `sqlitestore.MemoryPerFile` for each one. Leave it at 0 when nobody can say. Go keeps a quarter of its share in any case.
 - A program that starts itself again as a helper calls `Set` in the first one alone, and gives the helper a limit of its own with [`debug.SetMemoryLimit`](https://pkg.go.dev/runtime/debug#SetMemoryLimit).
 - The limit is soft. An app that needs more gets it from Go and becomes slow, since Go cleans up all the time.
 
