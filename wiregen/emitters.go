@@ -1244,12 +1244,12 @@ func (g *generator) generateConstants(w *strings.Builder) {
 // the Decoder<T> alias the generated decoders import. Its content depends on
 // the registry only through instants, whether a time.Time crosses
 // (carriesInstant): then it also holds the instant checks, which read with
-// @cplieger/httpwire's parseInstant, so a registry with none needs no
-// @cplieger/httpwire.
+// the parseInstant of httpwire's npm package, so a registry with none does
+// not need it.
 func generateValidators(w *strings.Builder, instants bool) {
 	w.WriteString(headerComment)
 	if instants {
-		w.WriteString("import { parseInstant } from \"@cplieger/httpwire\";\n\n")
+		w.WriteString("import { parseInstant } from \"" + wireModule + "\";\n\n")
 	}
 	w.WriteString(validatorsBody)
 	if instants {
