@@ -2,6 +2,69 @@
 
 This page lists, newest first, what each breaking change of httpserver changed and the edits a consumer makes for it. To find the steps between your pin and the new one, run `git diff httpserver/<your version>..httpserver/<new version> -- httpserver/docs/migrating.md` in a clone of cplieger/go, such as `git diff httpserver/v3.0.0-dev.39..httpserver/v3.0.0-dev.42 -- httpserver/docs/migrating.md`, and do the edits it adds oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `httpserver: json encode failed after status committed` | `httpserver.answer.encode_failed` |
+| `httpserver: TLS serving certificate re-issue failed` | `httpserver.certificate.renew_failed` |
+| `httpserver: TLS serving certificate re-issue recovered` | `httpserver.certificate.renew_recovered` |
+| `httpserver: TLS serving certificate re-issued` | `httpserver.certificate.renewed` |
+| `httpserver: TLS serving certificate file not written` | `httpserver.certificate.write_failed` |
+| `httpserver: TLS serving certificate file written again` | `httpserver.certificate.write_recovered` |
+| `httpserver: client_ip resolver failed` | `httpserver.client_ip.panicked` |
+| `httpserver: malformed error code replaced in the error envelope; a code is a machine token [a-z0-9_], and a sentence belongs in the message` | `httpserver.error_code.malformed` |
+| `httpserver: recover responder failed` | `httpserver.error_responder.panicked` |
+| `httpserver: forwarder check could not read the host's network, so every peer counts as a forwarder` | `httpserver.forwarder.read_failed` |
+| `httpserver: recovered from panic` | `httpserver.handler.panicked` |
+| `httpserver: host not allowed` | `httpserver.host.refused` |
+| `httpserver: HSTS preload directive dropped from the header` | `httpserver.hsts.preload_dropped` |
+| `httpserver: a key file found after a commit write was not confirmed moved aside` | `httpserver.key_file.move_unconfirmed` |
+| `httpserver: a key file found after a commit write was moved aside` | `httpserver.key_file.moved_aside` |
+| `httpserver: a key file write reported an error after it took effect` | `httpserver.key_file.write_unclear` |
+| `httpserver: others can reach the folder of the certificate keys` | `httpserver.key_folder.reachable` |
+| `httpserver: log level hook failed` | `httpserver.log_level.panicked` |
+| `httpserver: metric hook failed` | `httpserver.metric_hook.panicked` |
+| `httpserver: dropped the ops host entries no Host can match; the Host check stays active` | `httpserver.ops_hosts.dropped` |
+| `httpserver: the ops listener closed before it was served; the run context has ended` | `httpserver.ops_listener.unserved` |
+| `httpserver: ops requests still in flight at the end of the ops listener's grace were cut off` | `httpserver.ops_requests.cut` |
+| `httpserver: the certificate from outside cannot be used` | `httpserver.outside_certificate.failed` |
+| `httpserver: everybody on this machine can read the key of the certificate from outside` | `httpserver.outside_certificate.reachable` |
+| `httpserver: the certificate from outside can be used again` | `httpserver.outside_certificate.recovered` |
+| `httpserver: a certificate from outside is in use` | `httpserver.outside_certificate.used` |
+| `httpserver: panic hook failed` | `httpserver.panic_hook.panicked` |
+| `httpserver: path transform failed` | `httpserver.path_transform.panicked` |
+| `httpserver: the default gateway or an address of this host is trusted as a proxy, so whoever reaches the app through a published port may be able to name any client` | `httpserver.proxy.gateway_trusted` |
+| `httpserver: a whole network is trusted as a proxy, so every machine in it can name any client` | `httpserver.proxy.network_trusted` |
+| `http` | `httpserver.request.answered` |
+| `httpserver: TLS root activated` | `httpserver.root.activated` |
+| `httpserver: TLS root entered its final window` | `httpserver.root.ending` |
+| `httpserver: a copy of the live root left as the candidate root file could not be removed` | `httpserver.root.remove_failed` |
+| `httpserver: TLS root staged` | `httpserver.root.staged` |
+| `httpserver: the host's routes and addresses cannot be read, so no trusted network counts until they can` | `httpserver.routes.read_failed` |
+| `httpserver: route watch lost, so no trusted network counts until it reopens` | `httpserver.routes.watch_lost` |
+| `httpserver: route watch reopened and the routes re-read` | `httpserver.routes.watch_recovered` |
+| `httpserver: the web UI is not built, so every page answers ui_unbuilt; build it with go generate ./...` | `httpserver.web_ui.unbuilt` |
+| `httpserver: WebSocket not allowed` | `httpserver.websocket.refused` |
+| `imagecache: fetch failed` | `imagecache.fetch.failed` |
+| `imagecache: Fetch panicked` | `imagecache.fetch.panicked` |
+| `imagecache: fetch not started` | `imagecache.fetch.unstarted` |
+| `imagecache: cache file unreadable` | `imagecache.file.damaged` |
+| `imagecache: cache file not read` | `imagecache.file.load_failed` |
+| `imagecache: open failed` | `imagecache.file.open_failed` |
+| `imagecache: read failed` | `imagecache.file.read_failed` |
+| `imagecache: write failed` | `imagecache.file.write_failed` |
+| `imagecache: cache files it cannot keep` | `imagecache.files.refused` |
+| `imagecache: remove failed` | `imagecache.files.remove_failed` |
+| `imagecache: image dropped` | `imagecache.image.dropped` |
+| `imagecache: image larger than MaxBytes not kept` | `imagecache.image.too_large` |
+| `imagecache: key part over 128 bytes` | `imagecache.key.too_long` |
+| `imagecache: stale temps not removed` | `imagecache.temps.remove_failed` |
+
+The field `fix` of three lines is `detail`.
+
 ## A stop before the ops port is served is logged at Info
 
 The line `httpserver: the ops listener closed before it was served; the run context has ended` was a warning. A requested stop is no fault, so it is at Info now.
@@ -257,7 +320,7 @@ One change asks for no edit: with `HostsSetting` set and `Errors` nil, the ops l
 
 ## Upgrading to v3.0.0-dev.27
 
-This release adds the [two-port listener](listener.md): an HTTPS port under a local root your app creates once and keeps, and a plain HTTP port behind a gate. An app moves onto it by the steps in that page's [Wiring it](listener.md#wiring-it). Every app, on the listener or not, makes these edits:
+This release adds the [two-port listener](listener.md): an HTTPS port under a local root your app creates once and keeps, and a plain HTTP port behind a gate. An app moves onto it by the steps in that page's [Wiring it](listener.md#opening-it). Every app, on the listener or not, makes these edits:
 
 1. Remove `WithHSTS` from every `SecurityHeaders` call. `SecurityHeaders` no longer sends `Strict-Transport-Security` at all. Pass the `HSTS` policy as `GateConfig.HSTS` to `HTTPSGate` and `HTTPGate`, which send it on every answer to a request that counts as HTTPS: one that arrived over TLS from a peer outside the trusted-proxy set, or one a trusted proxy forwarded with exactly one `X-Forwarded-Proto: https`. A gate is not built from a policy whose `MaxAge` is under one year.
 2. Fill in every host allowlist you parse with `ParseHostList`. A policy it returns now checks whatever its entries, so an allowlist that was nil or all blank, which admitted every `Host`, now admits only what its options admit, such as IP literals with `WithIPLiteralHosts`. A nil `*HostPolicy` still lets every request pass.

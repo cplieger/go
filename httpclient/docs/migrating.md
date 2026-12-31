@@ -12,6 +12,23 @@ This page lists, newest first, each change of httpclient that asks you to edit y
 4. If you run such a call inside `Do` with `WithAttemptTimeout`, a 429 that asks for a longer wait now ends `Do`. The attempt's timeout used to hide it, and `Do` tried again. Add `WithRateLimitRetry` when you want that.
 5. The line of `Do` and `GetBytes` about used up attempts is now written in this case too, and `attempts` is the number that was made.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `failed to drain response body` | `httpclient.body.drain_failed` |
+| `httpclient: rate limit retries exhausted` | `httpclient.request.exhausted` |
+| `httpclient: retries exhausted` | `httpclient.request.exhausted` |
+| `http retries exhausted` | `httpclient.request.exhausted` |
+| `httpclient: request succeeded after retry` | `httpclient.request.recovered` |
+| `httpclient: request failed, retrying` | `httpclient.request.retrying` |
+| `http request failed, will retry` | `httpclient.request.retrying` |
+| `slow upstream response` | `httpclient.response.slow` |
+
+Where the attempts of a rate limit ran out, `status` is 429: the line has the same name as every other.
+
 ## httpclient takes no secret out of a text any more
 
 `Secret`, `RedactSecret`, `RedactSecretString` and `RedactTransportError` are gone. [textsafe](https://github.com/cplieger/go/tree/main/core/textsafe) version 2 (`github.com/cplieger/go/textsafe/v2`) cleans a text, caps it and takes your secrets out of it in one step. It finds a secret as it stands and as JSON or a URL writes it, as `RedactSecretString` did.

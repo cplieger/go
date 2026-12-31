@@ -487,7 +487,7 @@ func TestSamplerKeepsAtMostMaxLabelSets(t *testing.T) {
 
 // dropLog is the warning a track logs when it drops a new label set or
 // series.
-const dropLog = "more label sets or series than the sampler holds"
+const dropLog = "chartdata.track.full"
 
 // churn registers an ExportChartdata gauge of an unbounded agent label whose
 // collector emits the agents agents returns at each read.

@@ -850,7 +850,8 @@ func caseMemberProblem(t reflect.Type, side jsonshape.Side, v, tag, name string,
 	case deref(own.t) == rawMessageType:
 		return ""
 	case deref(own.t) != deref(m.t):
-		return fmt.Sprintf("type %s has case %q with member %q of type %s, but it carries %s", t, v, name, m.t, own.t)
+		member, carried := typeNames(m.t, own.t)
+		return fmt.Sprintf("type %s has case %q with member %q of type %s, but it carries %s", t, v, name, member, carried)
 	case own.QuotedOn(side) != m.QuotedOn(side):
 		return fmt.Sprintf("type %s has case %q with member %q, whose ,string option differs from its own, so the case carries it in another form; give both the same option", t, v, name)
 	}

@@ -40,7 +40,7 @@ func WriteJSONStatus(w http.ResponseWriter, status int, v any) {
 	JSONHeaders(w)
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
-		slog.Warn("httpserver: json encode failed after status committed", "status", status, "error", err)
+		slog.Warn("httpserver.answer.encode_failed", "detail", "the status was sent already", "status", status, "error", err)
 	}
 }
 
@@ -178,7 +178,7 @@ func checkedCode(code errcode.Code) errcode.Code {
 	if code.Valid() {
 		return code
 	}
-	malformedCodeWarn.warn("httpserver: malformed error code replaced in the error envelope; a code is a machine token [a-z0-9_], and a sentence belongs in the message",
+	malformedCodeWarn.warn("httpserver.error_code.malformed", "detail", "a code is a machine token [a-z0-9_], and a sentence belongs in the message",
 		"code", string(code), "replacement", string(InvalidErrorCode))
 	return InvalidErrorCode
 }

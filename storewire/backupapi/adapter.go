@@ -42,7 +42,8 @@ type Config struct {
 	// "restart: unless-stopped" in its compose file.
 	Restart func()
 	// RestartNote is the app's own sentence on what a restart cuts now, such as jobs
-	// that run, or empty. It is optional, and nobody asks for it during the setup.
+	// that run, or empty. It is optional, and nobody asks for it during the setup. Hand on an
+	// error of the store as it is: beside a damaged file the page then goes without the note.
 	RestartNote func(ctx context.Context) (string, error)
 	// Before runs before somebody brings a backup, its settings or an earlier state back,
 	// takes that back, deletes a backup or chooses another folder, for a line in the app's security
@@ -119,8 +120,10 @@ type Calls struct {
 	settings settingsapi.Importer
 	c        Config
 	telling  int
-	mu       sync.Mutex // attempts, lastKey, tell
-	acting   sync.Mutex // see alone
+	dayOver  *time.Timer // when fewer backups count, see again
+	mu       sync.Mutex  // attempts, lastKey, tell, dayOver
+	acting   sync.Mutex  // see alone
+	applying sync.Mutex  // see Apply
 	hour     atomic.Int64
 	hung     atomic.Int32 // looks at the folder that nobody has answered
 	looking  atomic.Int32 // the same for Found
@@ -208,7 +211,7 @@ func (c *Calls) Found(ctx context.Context) bool {
 }
 
 func (c *Calls) found(ctx context.Context) bool {
-	ours := c.identities()
+	ours, _ := c.identities()
 	other := func(f backup.Folder) bool {
 		return slices.ContainsFunc(f.Backups, func(b backup.Backup) bool {
 			return b.Store == "" || b.Store != ours[b.File] // one that cannot be read has no Store
@@ -402,8 +405,8 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 	s := c.c.Backups.State(time.Now())
 	out := State{Counts: map[string]Number{}, Conditions: make([]Condition, len(s.Conditions)), TimeZone: settingsapi.ZoneName(c.zone())}
 	out.LastGood, out.LastFailed = c.ends(s)
-	for i, code := range s.Conditions {
-		out.Conditions[i] = Condition(code)
+	for i := range s.Conditions {
+		out.Conditions[i] = Condition(s.Conditions[i].Code)
 	}
 	if s.Running != nil {
 		out.Running = &s.Running.Since
@@ -415,7 +418,9 @@ func (c *Calls) state(ctx context.Context, noted bool) (State, error) {
 		return out, err
 	}
 	if err = c.today(ctx, out.Counts); err == nil && noted && c.c.RestartNote != nil {
-		out.RestartNote, err = c.c.RestartNote(ctx)
+		if out.RestartNote, err = c.c.RestartNote(ctx); isUnreadable(err) {
+			err = nil // no job runs in a file that nobody can read
+		}
 	}
 	return out, err
 }
@@ -457,6 +462,8 @@ func (c *Calls) change(ctx context.Context) (*Change, error) {
 	return out, err
 }
 
+// today counts what is in the files of now. What cannot be read has no number: whoever has a
+// damaged file opens this page to bring a backup back.
 func (c *Calls) today(ctx context.Context, counts map[string]Number) error {
 	set := c.c.Open()
 	if set == nil {
@@ -464,17 +471,21 @@ func (c *Calls) today(ctx context.Context, counts map[string]Number) error {
 	}
 	for word, t := range c.c.Counts {
 		db, err := set.DB(t.File)
-		if err != nil {
-			return err
+		if err != nil && !errors.Is(err, sqlitestore.ErrClosed) {
+			continue // it does not open
 		}
 		var n int64
-		err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-			return tx.QueryRowContext(ctx, `select count(*) from "`+strings.ReplaceAll(t.Table, `"`, `""`)+`"`).Scan(&n)
-		})
-		if err != nil {
+		if err == nil {
+			err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+				return tx.QueryRowContext(ctx, `select count(*) from "`+strings.ReplaceAll(t.Table, `"`, `""`)+`"`).Scan(&n)
+			})
+		}
+		switch {
+		case err == nil:
+			counts[word] = Number(n)
+		case !errors.Is(err, sqlitestore.ErrDamaged):
 			return err
 		}
-		counts[word] = Number(n)
 	}
 	return nil
 }
@@ -571,8 +582,23 @@ func (c *Calls) make(ctx context.Context, _ httpwire.NoParts) (Attempt, error) {
 	return a, nil
 }
 
+// A backup that somebody asked for waits an hour for its turn, and looks each second. It is
+// not longer than a page would believe that it still runs.
+const (
+	turnWaits = time.Hour
+	turnLooks = time.Second
+)
+
 func (c *Calls) run(ctx context.Context, a Attempt, why backup.Reason, who string) {
 	made, err := c.c.Backups.Run(ctx, why, who)
+	// The call has said yes, so this one waits for the nightly one that has the turn.
+	for look, until := time.NewTicker(turnLooks), a.Began.Add(turnWaits); errors.Is(err, backup.ErrRunning) && time.Now().Before(until); {
+		<-look.C
+		made, err = c.c.Backups.Run(ctx, why, who)
+	}
+	if errors.Is(err, backup.ErrRunning) {
+		c.log().WarnContext(ctx, "backup.no_turn", "waited", turnWaits, "attempt", a.Attempt)
+	}
 	a.Failed = troubleOf(err)
 	if len(made) > 0 {
 		a.Run = idOf(&made[0], made[0].Run)
@@ -668,7 +694,7 @@ func (c *Calls) restore(ctx context.Context, call httpwire.Call[httpwire.None, h
 			}
 		}
 	}
-	if e := p.agreed(call.Body.Agreed); e != nil {
+	if e := cmp.Or(p.agreed(call.Body.Agreed), p.overUnreadable(call.Body.Files, call.Body.Agreed)); e != nil {
 		return Asked{}, e
 	}
 	choice.Wish = string(call.Body.Wish)

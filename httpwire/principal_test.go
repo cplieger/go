@@ -269,7 +269,7 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 		"a 403 with a blank challenge":         {admit: refuse(key, "auth_scope_required", " "), path: "/api/jobs/x", status: 403, code: "auth_scope_required", hint: `""`},
 		"a 401 with no challenge":              {admit: refuse(httpwire.Anonymous(), "auth_required", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
 		"a code off the row's Codes":           {admit: refuse(httpwire.Anonymous(), "auth_forbidden", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
-		"a code no catalog row holds":          {admit: refuse(httpwire.Anonymous(), "no_such_code", ""), path: "/api/jobs", status: 500, code: "internal_not_run", hint: `""`},
+		"a code no catalog row holds":          {admit: refuse(httpwire.Anonymous(), "no_such_code", ""), path: "/api/jobs", status: 500, code: "internal_error", hint: `""`},
 		"a key on a Session row":               {admit: admit(key, "session"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: "-"},
 		"anonymous on a Session row":           {admit: admit(httpwire.Anonymous(), "session"), path: "/api/jobs", status: 500, code: "internal_not_run", hint: "-"},
 		"a session on a Public row":            {admit: admit(session, ""), path: "/api/sso", status: 500, code: "internal_not_run", hint: "-"},
@@ -352,17 +352,17 @@ func TestAGuardsUnwritableRefusalKeepsItsEffect(t *testing.T) {
 		code errcode.Code
 		log  string
 	}{
-		"an effectful code with a detail it does not declare": {&httpwire.Error{Code: "app_counting", Detail: undeclared{1}}, "internal_error", "detail"},
-		"a NoEffect code with a detail it does not declare":   {&httpwire.Error{Code: "app_quiet", Detail: undeclared{1}}, "internal_not_run", "detail"},
-		"an effectful code with a field it cannot carry":      {&httpwire.Error{Code: "app_counting", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_error", "field code is neither"},
-		"a NoEffect code with a field it cannot carry":        {&httpwire.Error{Code: "app_quiet", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_not_run", "field code is neither"},
-		"an effectful code over the envelope's size":          {&httpwire.Error{Code: "app_bulky_counting", Message: long, Detail: big}, "internal_error", "over MaxEnvelopeBytes"},
-		"a NoEffect code over the envelope's size":            {&httpwire.Error{Code: "app_bulky", Message: long, Detail: big}, "internal_not_run", "over MaxEnvelopeBytes"},
-		"an effectful code off the row's Codes":               {&httpwire.Error{Code: "app_unlisted"}, "internal_error", "outside Guard.Codes"},
-		"a NoEffect code off the row's Codes":                 {&httpwire.Error{Code: "auth_forbidden"}, "internal_not_run", "outside Guard.Codes"},
-		"an effectful 401 with no challenge":                  {&httpwire.Error{Code: "auth_counted"}, "internal_error", "a 401 and no challenge"},
-		"a NoEffect 401 with no challenge":                    {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
-		"a NoEffect 401 with a blank challenge":               {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "a 401 and no challenge"},
+		"an effectful code with a detail it does not declare": {&httpwire.Error{Code: "app_counting", Detail: undeclared{1}}, "internal_error", "httpwire.refusal.detail_invalid"},
+		"a NoEffect code with a detail it does not declare":   {&httpwire.Error{Code: "app_quiet", Detail: undeclared{1}}, "internal_not_run", "httpwire.refusal.detail_invalid"},
+		"an effectful code with a field it cannot carry":      {&httpwire.Error{Code: "app_counting", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_error", "httpwire.refusal.field_code_undeclared"},
+		"a NoEffect code with a field it cannot carry":        {&httpwire.Error{Code: "app_quiet", Fields: []errcode.Field{{Path: "n", Code: "app_unlisted"}}}, "internal_not_run", "httpwire.refusal.field_code_undeclared"},
+		"an effectful code over the envelope's size":          {&httpwire.Error{Code: "app_bulky_counting", Message: long, Detail: big}, "internal_error", "httpwire.envelope.too_large"},
+		"a NoEffect code over the envelope's size":            {&httpwire.Error{Code: "app_bulky", Message: long, Detail: big}, "internal_not_run", "httpwire.envelope.too_large"},
+		"an effectful code off the row's Codes":               {&httpwire.Error{Code: "app_unlisted"}, "internal_error", "httpwire.guard.code_undeclared"},
+		"a NoEffect code off the row's Codes":                 {&httpwire.Error{Code: "auth_forbidden"}, "internal_not_run", "httpwire.guard.code_undeclared"},
+		"an effectful 401 with no challenge":                  {&httpwire.Error{Code: "auth_counted"}, "internal_error", "httpwire.guard.challenge_missing"},
+		"a NoEffect 401 with no challenge":                    {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "httpwire.guard.challenge_missing"},
+		"a NoEffect 401 with a blank challenge":               {&httpwire.Error{Code: "auth_required"}, "internal_not_run", "httpwire.guard.challenge_missing"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var admits atomic.Int64

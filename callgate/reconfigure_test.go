@@ -77,6 +77,7 @@ func TestReconfigureLeavesCallInFlight(t *testing.T) {
 			flying  error
 			flyDone bool
 		)
+		callgate.LastTry(b)
 		wg.Go(func() {
 			flying = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 				<-release
@@ -84,7 +85,7 @@ func TestReconfigureLeavesCallInFlight(t *testing.T) {
 					return ctx.Err()
 				}
 				flyDone = true
-				return attributedRefused()
+				return refused()
 			})
 		})
 		synctest.Wait()
@@ -104,7 +105,7 @@ func TestReconfigureLeavesCallInFlight(t *testing.T) {
 			t.Error("the call admitted before Reconfigure was not classified under its own Config")
 		}
 		other := g.Bind(t.Context(), secret("key-b"))
-		_ = other.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		_ = other.Call(t.Context(), callgate.Person, third(other))
 		if called, err := ran(t, other, callgate.Person); !called || err != nil {
 			t.Errorf("a call after Reconfigure: ran %v, err %v; want the new classifier's OK", called, err)
 		}

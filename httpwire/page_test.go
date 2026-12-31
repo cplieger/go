@@ -1261,7 +1261,7 @@ func TestUnopenedSentCursorAnswersInternalError(t *testing.T) {
 			if strings.Contains(rec.Body.String(), "items") {
 				t.Errorf("the page was written: %s", rec.Body.String())
 			}
-			if !sink.has("ERROR", "row=items.list", "without opening") {
+			if !sink.has("ERROR", "row=items.list", "httpwire.cursor.unopened") {
 				t.Errorf("no ERROR line naming the row: %q", sink.all())
 			}
 		})
@@ -1471,7 +1471,7 @@ func TestUnopenedSentCursorAnswersInternalErrorOnABodilessSuccess(t *testing.T) 
 		r.Header.Set("Principal", sessionA)
 		return answer(api, r)
 	}
-	if rec := get(); rec.Code != http.StatusInternalServerError || envelopeOf(t, rec).Code != "internal_error" || !sink.has("ERROR", "row=items.list", "without opening") {
+	if rec := get(); rec.Code != http.StatusInternalServerError || envelopeOf(t, rec).Code != "internal_error" || !sink.has("ERROR", "row=items.list", "httpwire.cursor.unopened") {
 		t.Errorf("an unopened cursor's 204 answered %d %q, log %q; want 500 internal_error and the ERROR line", rec.Code, rec.Body, sink.all())
 	}
 	open = true

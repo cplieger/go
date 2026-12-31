@@ -126,12 +126,12 @@ func (a *API) SessionTopics(p Principal) []string {
 				out = append(out, topic)
 			default:
 				// The answer may hold an account id, so only its family is named.
-				args := []any{"adapter", ad.Name}
+				args := []any{attrDetail, "The SessionTopics of an adapter answered a topic that none of its Topics grants, so the session does not get it: this is a fault of the adapter.", "adapter", ad.Name}
 				family, _, _ := strings.Cut(topic, ":")
 				if slices.ContainsFunc(ad.Topics, func(t Topic) bool { return t.Name == family }) {
 					args = append(args, "family", family)
 				}
-				a.log().Error("httpwire: an adapter's SessionTopics answered a topic none of its Topics grants, dropped it", args...)
+				a.log().Error("httpwire.adapter.topic_ungranted", args...)
 			}
 		}
 	}

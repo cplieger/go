@@ -366,11 +366,11 @@ func (c *Catalog) PreLookup(code errcode.Code) bool {
 }
 
 // mayHaveActed reports whether a refusal with code may have acted before
-// it was answered: c holds code without NoEffect. A bare internal_error
-// stands for no refusal, so it answers false.
+// it was answered: c does not hold code with NoEffect, a code c does not hold
+// at all included. No code and a bare internal_error stand for no refusal, so
+// they answer false.
 func (c *Catalog) mayHaveActed(code errcode.Code) bool {
-	s, ok := c.specs[code]
-	return ok && !s.NoEffect && code != CodeInternalError
+	return code != "" && code != CodeInternalError && !c.specs[code].NoEffect
 }
 
 // Detail returns code's Spec.Detail.
@@ -441,17 +441,13 @@ func checkLine(what, s string) error {
 	return nil
 }
 
-// msgLateRefusal is the log line of a refusal that reached its row's
-// writer after the answer took its final status, with another status, or
-// in one answer with another refusal.
-const msgLateRefusal = "httpwire: a handler wrote a refusal into an answer it is not the whole of"
-
 // WriteError answers e as the error envelope, taking w's header over, with
 // no trailer: an accepted refusal at its code's status (docs/binder.md
 // "Answers and errors" says what the writer accepts and what replaces the
 // rest). r may be nil. Inside an API, pass the API's writer or one that
-// unwraps to it, else the row's request as r: a refusal the binder issued
-// is written from the binder's copy.
+// unwraps to it, else the row's request as r: the API's own catalog then
+// judges and words e, whichever catalog it is written through, and a refusal
+// the binder issued is written from the binder's copy.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	e, _, _ = markFor(w, r).resolve(e)
 	var refused errcode.Code
@@ -464,6 +460,9 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 // writeError is WriteError for a refusal with code refused (failBefore).
 func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, refused errcode.Code) {
 	m := markFor(w, r)
+	if m != nil {
+		c = m.catalog
+	}
 	e, issued, decided := m.resolve(e)
 	// The row's request holds the id; the caller's r, which may carry the
 	// Guard's admitted values, keeps the log lines.
@@ -472,25 +471,11 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	row = cmp.Or(row, r)
 	h := w.Header()
 	takeOver(h)
-	env, status := c.envelope(r, ep, e)
-	if m.unchallenged(status) {
-		logError(r, "httpwire: a 401 was written after admission, which only the guard's Admit answers, so it is refused", "code", env.Code)
-		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
+	env := c.envelope(r, ep, e, requestID(row, h))
+	if code := c.answerCode(r, m, &env, refused, issued && env.Code == e.Code); code != env.Code {
+		env = c.failure(code, env.RequestID)
 	}
-	if m.mayHaveRun(c, env.Code, issued && env.Code == e.Code) {
-		logError(r, "httpwire: a handler answered a code its row answers only before the handler", "code", env.Code)
-		env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
-	}
-	env.RequestID = requestID(row, h)
-	status = c.fit(r, &env, status)
-	if failure := m.failBefore(r, c, refused, &env); failure != "" && failure != env.Code {
-		id, f := env.RequestID, &Error{Code: failure}
-		if failure == CodeInternalNotRun {
-			f.Message = notRunMessage
-		}
-		env, status = c.envelope(r, nil, f)
-		env.RequestID = id
-	}
+	status := c.specs[env.Code].Status
 	m.mark(h, markedRefusal{owed: m.owed(r, status, env.Code, e, decided), code: env.Code, status: status})
 	// Inside an API its writer names the refusal it sends, read from this
 	// mark, on the access line (send); outside one it is named here.
@@ -515,6 +500,35 @@ func (c *Catalog) writeError(w http.ResponseWriter, r *http.Request, e *Error, r
 	// here, as the row writer drops them.
 	dropTrailers(h)
 	httpserver.WriteJSONStatus(w, status, env)
+}
+
+// answerCode is the code env's refusal, written for a refusal with code
+// refused, is answered with: env's own, its fields cut to fit, or the
+// failure that takes its place. issued says that the binder issued it under
+// that code.
+func (c *Catalog) answerCode(r *http.Request, m *handlerMark, env *Envelope, refused errcode.Code, issued bool) errcode.Code {
+	code := env.Code
+	switch {
+	case m.unchallenged(c.specs[code].Status):
+		logError(r, nameUnchallenged, "detail", textUnchallenged, "code", code)
+		code = CodeInternalError
+	case m.mayHaveRun(c, code, issued):
+		logError(r, "httpwire.handler.code_reserved", "detail", "The handler refused with a code that is answered only before a handler runs, so the answer became internal_error: refuse with a code of your own that the Codes of the row list.", "code", code)
+		code = CodeInternalError
+	case !fit(r, env):
+		code = CodeInternalError
+	}
+	return m.failBefore(r, c, refused, code)
+}
+
+// failure is the envelope of internal_error or internal_not_run, in
+// httpwire's words alone.
+func (c *Catalog) failure(code errcode.Code, id string) Envelope {
+	message := internalMessage
+	if code == CodeInternalNotRun {
+		message = notRunMessage
+	}
+	return Envelope{Code: code, Message: message, Remediation: c.specs[code].Remediation, RequestID: id}
 }
 
 // markFor is the mark of the request a refusal written through w for r
@@ -545,75 +559,64 @@ func (c *Catalog) codeAttr(code errcode.Code) []any {
 }
 
 // fit cuts env to MaxEnvelopeBytes encoded, as WriteJSONStatus encodes it
-// with its newline: its fields halved until it fits, else internal_error,
-// whose status it answers.
-func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
+// with its newline: its fields halved until it fits. It answers false for
+// one that does not fit without any.
+func fit(r *http.Request, env *Envelope) bool {
 	had := len(env.Fields)
 	for {
 		b, err := json.Marshal(env)
 		switch {
 		case err == nil && len(b) < MaxEnvelopeBytes:
 			if len(env.Fields) < had {
-				logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes, its fields cut", "code", env.Code, "fields", had, "kept", len(env.Fields))
+				logError(r, "httpwire.envelope.fields_cut", "detail", "A refusal was over MaxEnvelopeBytes, so fields were left out from the end: kept says how many are left.", "code", env.Code, "fields", had, "kept", len(env.Fields))
 			}
-			return status
+			return true
 		case len(env.Fields) > 0:
 			env.Fields = env.Fields[:len(env.Fields)/2]
 		default:
-			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields", "code", env.Code, "fields", had)
-			id := env.RequestID
-			*env, status = c.envelope(r, nil, &Error{Code: CodeInternalError})
-			env.RequestID = id
-			return status
+			logError(r, "httpwire.envelope.too_large", "detail", "A refusal is over MaxEnvelopeBytes also without its fields, so it was not sent: make its Detail smaller.", "code", env.Code, "fields", had)
+			return false
 		}
 	}
 }
 
 // envelope is e as written for row ep, nil outside an API, whose union a
-// field's code may come from.
-func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error) (env Envelope, status int) {
+// field's code may come from: internal_error, logged, for one it cannot write.
+func (c *Catalog) envelope(r *http.Request, ep *Endpoint, e *Error, id string) Envelope {
 	if e == nil {
-		logError(r, "httpwire: a nil *Error was answered")
-		e = &Error{Code: CodeInternalError}
+		logError(r, "httpwire.refusal.nil", "detail", "A nil *httpwire.Error was given as a refusal, so it was not sent.")
+		return c.failure(CodeInternalError, id)
 	}
 	spec, ok := c.Lookup(e.Code)
 	if !ok {
-		logError(r, "httpwire: error code with no catalog row", c.codeAttr(e.Code)...)
-		spec, _ = c.Lookup(CodeInternalError)
-		e = &Error{Code: CodeInternalError}
+		logError(r, "httpwire.refusal.code_unknown", append([]any{attrDetail, "A refusal has a code that the catalog does not hold, so it was not sent: refuse with a code that you gave to NewCatalog or that httpwire brings."}, c.codeAttr(e.Code)...)...)
+		return c.failure(CodeInternalError, id)
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
-		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds", "code", e.Code, "problem", problem)
-		spec, _ = c.Lookup(CodeInternalError)
-		e = &Error{Code: CodeInternalError}
+		logError(r, "httpwire.refusal.detail_invalid", "detail", "The Detail of a refusal cannot be written, is not what its code declares or breaks a limit, so the refusal was not sent: problem gives the cause.", "code", e.Code, "problem", problem)
+		return c.failure(CodeInternalError, id)
 	}
 	fields, ok := c.fieldsOf(r, ep, e)
-	if !ok {
-		spec, _ = c.Lookup(CodeInternalError)
-		e = &Error{Code: CodeInternalError}
+	if !ok || e.Code == CodeInternalError {
+		return c.failure(CodeInternalError, id)
 	}
-	env = Envelope{Code: e.Code, Remediation: cmp.Or(e.remediation, spec.Remediation)}
-	if e.Code == CodeInternalError {
-		env.Message = internalMessage
-		return env, spec.Status
+	env := Envelope{
+		Code: e.Code, Message: boundText(e.Message), Remediation: cmp.Or(e.remediation, spec.Remediation), RequestID: id,
+		Reason: reasonOf(r, e), Fields: fields, Detail: detail,
 	}
-	env.Message = boundText(e.Message)
-	env.Reason = reasonOf(r, e)
-	env.Fields = fields
 	if wait := c.waitOf(r, e); wait > 0 {
 		env.RetryAfterMS = ceilDiv(wait, time.Millisecond)
 	}
 	env.Upstream = upstreamOf(r, e)
-	env.Detail = detail
-	return env, spec.Status
+	return env
 }
 
 // waitOf is the wait e's answer carries: e's own when positive, else its
 // code's default (Spec.RetryAfter), which may be none.
 func (c *Catalog) waitOf(r *http.Request, e *Error) time.Duration {
 	if e.RetryAfter < 0 {
-		logError(r, "httpwire: an error's RetryAfter is negative; its code's default, if any, is answered", "code", e.Code)
+		logError(r, "httpwire.refusal.wait_negative", "detail", "The RetryAfter of a refusal is negative, so the default of its code counts, if it has one.", "code", e.Code)
 		return c.specs[e.Code].RetryAfter
 	}
 	return cmp.Or(e.RetryAfter, c.specs[e.Code].RetryAfter)
@@ -646,7 +649,7 @@ func reasonOf(r *http.Request, e *Error) string {
 	if e.Reason == "" || isCode(e.Reason) && len(e.Reason) <= maxReason {
 		return e.Reason
 	}
-	logError(r, "httpwire: error reason outside the code grammar or over 64 bytes, left out", "code", e.Code, "reason_bytes", len(e.Reason))
+	logError(r, "httpwire.refusal.reason_dropped", "detail", "The Reason of a refusal is no word like disk_full or is over 64 bytes, so it was left out.", "code", e.Code, "reason_bytes", len(e.Reason))
 	return ""
 }
 
@@ -663,10 +666,10 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 		}
 		switch {
 		case !f.Valid():
-			logError(r, "httpwire: an error's field breaks errcode's rules", append(args, "problem", "invalid")...)
+			logError(r, "httpwire.refusal.field_invalid", append(args, "detail", "A field of a refusal breaks the rules of errcode, so the refusal was not sent: field says which one, counted from 0.", "problem", "invalid")...)
 			return nil, false
 		case len(f.Path) > maxEnvelopeString:
-			logError(r, "httpwire: an error's field path is over the envelope's string bound", append(args, "problem", "path over 4096 bytes")...)
+			logError(r, "httpwire.refusal.field_path_too_long", append(args, "detail", "The path of a field in a refusal is over 4096 bytes, so the refusal was not sent: field says which one, counted from 0.", "problem", "path over 4096 bytes")...)
 			return nil, false
 		}
 		message, ok := fixedMessage(f.Code)
@@ -678,7 +681,7 @@ func (c *Catalog) fieldsOf(r *http.Request, ep *Endpoint, e *Error) ([]EnvelopeF
 			if _, listed := c.Lookup(f.Code); listed {
 				fieldCode = []any{"field_code", f.Code}
 			}
-			logError(r, "httpwire: an error's field code is neither a field code nor in the row's union", append(args, fieldCode...)...)
+			logError(r, "httpwire.refusal.field_code_undeclared", append(append(args, "detail", "A field of a refusal has a code that may not stand there, so the refusal was not sent: use a field code of errcode, or a code that the catalog holds and the row lists."), fieldCode...)...)
 			return nil, false
 		}
 		if len(out) < maxFields {
@@ -698,7 +701,7 @@ func envelopeRange(r *errcode.Range) *EnvelopeRange {
 func upstreamOf(r *http.Request, e *Error) *Upstream {
 	out, ok := boundUpstream(e.Upstream)
 	if !ok {
-		logError(r, "httpwire: upstream service outside the code grammar or over 4096 bytes, left out", "code", e.Code, "service_bytes", len(e.Upstream.Service))
+		logError(r, "httpwire.refusal.upstream_dropped", "detail", "The service named in Upstream is no word like tmdb_api or is over 4096 bytes, so Upstream was left out.", "code", e.Code, "service_bytes", len(e.Upstream.Service))
 	}
 	return out
 }
@@ -776,18 +779,18 @@ func withLogger(r *http.Request, l *slog.Logger) *http.Request {
 // serving r, else to slog's default logger as it is when the line is
 // written. The logger rides r's context because one Catalog may serve
 // several APIs, each with its own logger.
-func logError(r *http.Request, msg string, args ...any) {
+func logError(r *http.Request, name string, args ...any) {
 	ctx := context.Background()
 	if r != nil {
 		ctx = r.Context()
 	}
-	logErrorContext(ctx, msg, args...)
+	logErrorContext(ctx, name, args...)
 }
 
-func logErrorContext(ctx context.Context, msg string, args ...any) {
+func logErrorContext(ctx context.Context, name string, args ...any) {
 	l, _ := ctx.Value(loggerKey{}).(*slog.Logger)
 	if l == nil {
 		l = slog.Default()
 	}
-	l.ErrorContext(ctx, msg, args...)
+	l.ErrorContext(ctx, name, args...)
 }

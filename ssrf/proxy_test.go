@@ -729,12 +729,12 @@ func TestWithProxy_answerReasons(t *testing.T) {
 				if jsonErr := json.Unmarshal([]byte(line), &rec); jsonErr != nil {
 					t.Fatalf("log line %q: %v", line, jsonErr)
 				}
-				if rec.Msg == "ssrf proxy failed" {
+				if rec.Msg == "ssrf.proxy.failed" {
 					failed = append(failed, rec.Level+" "+rec.Reason)
 				}
 			}
 			if want := wantLevel.String() + " " + tc.want.String(); len(failed) != 1 || failed[0] != want {
-				t.Errorf("ssrf proxy failed records = %q, want one %q", failed, want)
+				t.Errorf("ssrf.proxy.failed records = %q, want one %q", failed, want)
 			}
 			text := "ssrf proxy " + u.Host + ": " + tc.want.String()
 			renderings := map[string][2]string{

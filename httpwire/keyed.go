@@ -44,7 +44,10 @@ type keyedRuns struct {
 
 type settled struct {
 	rec *KeptAnswer
-	err *Error
+	// from is the capture rec was made from, the handler's own answer or the
+	// one KeepAnswer kept.
+	from *answerBuffer
+	err  *Error
 }
 
 // lookupResult is what one lookup read for its (row, key) at the wall
@@ -55,6 +58,7 @@ type lookupResult struct {
 	rec    KeptAnswer
 	failed bool
 	broke  bool // a store call panicked
+	former bool // rec is of a former revision
 	admit  bool
 }
 
@@ -169,29 +173,36 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 }
 
 // lookup reads k's (row, key) record at the wall time, bounded by
-// storeTimeout beside the request's context. A panicking store call
-// answers broke.
+// storeTimeout beside the request's context, then one under a former
+// revision, whose digests nothing of now compares with. A panicking store
+// call answers broke.
 func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey) (out lookupResult) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", logArgs(slogx.PanicAttrs(v), "row", ep.Name)...)
+			a.log().ErrorContext(r.Context(), "httpwire.idempotency.load_panicked", logArgs(slogx.PanicAttrs(v), "detail", "The idempotency store panicked while it looked up a key, so nothing ran and the request was refused with internal_not_run.", "row", ep.Name)...)
 			out = lookupResult{broke: true}
 		}
 	}()
 	ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
 	defer cancel()
 	at := wholeMilli(time.Now())
-	rec, found, err := a.idem.store.Load(ctx, k)
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err != nil {
-		if r.Context().Err() == nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not look up a key", "row", ep.Name, "error_type", errType(err))
+	for i, revision := range revisions {
+		k.revision = revision
+		rec, found, err := a.idem.store.Load(ctx, k)
+		if err == nil {
+			err = ctx.Err()
 		}
-		return lookupResult{failed: true}
+		if err != nil {
+			if r.Context().Err() == nil {
+				a.log().ErrorContext(r.Context(), "httpwire.idempotency.load_failed", "detail", "The idempotency store could not look up a key, so nothing ran and the request was refused with store_unavailable.", "row", ep.Name, "error_type", errType(err))
+			}
+			return lookupResult{failed: true}
+		}
+		if found {
+			return lookupResult{at: at, rec: rec, former: i > 0}
+		}
 	}
-	return lookupResult{at: at, rec: rec, admit: !found}
+	return lookupResult{at: at, admit: true}
 }
 
 func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]byte, ev *lookupResult) {
@@ -203,6 +214,8 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, cred, fp [32]by
 			Code: CodeStoreUnavailable, Message: "the server could not read its data store, and nothing ran",
 			remediation: "Resend with the same Idempotency-Key.",
 		})
+	case ev.former:
+		a.table.Catalog.WriteError(w, r, unknownOutcome())
 	case ev.rec.Credential != cred:
 		a.table.Catalog.WriteError(w, r, &Error{Code: CodeIdempotencyCredentialChanged, Message: "this Idempotency-Key is held under another credential"})
 	case ev.rec.Fingerprint != fp:
@@ -250,7 +263,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, kr *keyedRun, end
 		a.table.Catalog.WriteError(w, r, out.err)
 		return
 	}
-	a.markKept(w, r, out.rec, kr.owedFor(out.rec, buf))
+	a.markKept(w, r, out.rec, owedFor(out.rec, out.from))
 	writeKept(w, out.rec, out.rec.Body)
 }
 
@@ -260,7 +273,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	defer func() {
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", logArgs(slogx.PanicAttrs(v), "row", buf.run.ep.Name)...)
+				a.log().ErrorContext(r.Context(), "httpwire.handler.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The code that serves this row panicked: the stack names the place.", "row", buf.run.ep.Name)...)
 			}
 			buf.failed = true
 		}
@@ -279,7 +292,7 @@ func (a *API) keepsNothing(ans *KeptAnswer) bool {
 	return slices.Contains(storeCodes, ans.Code) || ans.RetryAfter > 0 && a.noEffect(ans.Code)
 }
 
-// settle reads the run's outcome from one Confirm, inserting a kept
+// settle reads the run's outcome from Confirm, inserting a kept
 // typed-stage or NoEffect refusal, and answers the record found when its
 // credential and fingerprint are the run's, as Load requires of a replay,
 // internal_not_run when Confirm succeeds with no record after KeepAnswer
@@ -288,53 +301,74 @@ func (a *API) keepsNothing(ans *KeptAnswer) bool {
 // for anything else the store does not establish, another request's record
 // included, since the handler may have acted.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
-	s, ep, r := a.idem, kr.ep, kr.r
+	ep, r := kr.ep, kr.r
 	ans, captured := buf.answer()
 	insert, owed := a.insertRule(ep, &ans, captured, buf.typed)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
 	defer cancel()
-	got, found, err := confirm(ctx, s.store, kr.call.Key, &ans, insert)
-	found = found && err == nil
+	got, from, err := a.confirmRun(ctx, kr, buf, &ans, insert)
 	switch {
-	case found:
+	case from != nil:
 	case err == nil && kr.tooLarge.Load():
-		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.answer_too_large", "detail", "The handler tried to keep an answer larger than MaxAnswer and no record was found, so the answer became internal_not_run: roll back when KeepAnswer returns an error, and answer less, such as an id.", "row", ep.Name)
 		return settled{err: &Error{Code: CodeInternalNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
 	case captured && !buf.typed && a.keepsNothing(&ans):
 		// The handler's first save did not happen, and a Confirm failing on
 		// the same store says no more.
-		return settled{rec: &ans}
+		return settled{rec: &ans, from: buf}
 	default:
-		a.logUnsettled(kr, owed, err)
+		a.logUnsettled(kr, ans.Status, owed, err)
 		return settled{err: unknownOutcome()}
 	}
 	if got.Credential != kr.cred || got.Fingerprint != kr.call.Fingerprint {
-		a.log().ErrorContext(r.Context(), "httpwire: the record Confirm found holds another credential or request, so the run's outcome is unknown", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_foreign", "detail", "The record under the key belongs to another credential or request, so the answer became outcome_unknown, and the request may have run.", "row", ep.Name)
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
-		a.log().ErrorContext(r.Context(), "httpwire: the committed record differs from the handler's answer, which the record replaces", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.idempotency.record_differs", "detail", "The saved record differs from the answer of the handler, so the record was chosen for the caller.", "row", ep.Name)
 	}
-	return settled{rec: &got}
+	return settled{rec: &got, from: from}
+}
+
+// confirmRun is Confirm for the run whose handler answered ans, captured in
+// buf, and the capture the record found was made from, nil for no record.
+// With an answer KeepAnswer kept, the store is read before the insert: a
+// record it holds then is that one, committed, and one inserted after is the
+// returned one, also where the two are equal on the wire.
+func (a *API) confirmRun(ctx context.Context, kr *keyedRun, buf *answerBuffer, ans *KeptAnswer, insert bool) (KeptAnswer, *answerBuffer, error) {
+	store, k, from := a.idem.store, kr.call.Key, buf
+	kept := kr.keptAnswer.Load()
+	got, found, err := confirm(ctx, store, k, ans, insert && kept == nil)
+	switch {
+	case kept == nil || err != nil:
+	case found:
+		from = kept
+	case insert:
+		got, found, err = confirm(ctx, store, k, ans, true)
+	}
+	if !found || err != nil {
+		from = nil
+	}
+	return got, from, err
 }
 
 // insertRule reports whether settlement inserts ans, a typed-stage or
-// NoEffect kept refusal, and owed, the log line for a missing record the
-// handler should have committed. An effectful refusal is the handler's to
+// NoEffect kept refusal, and whether a missing record is owed: the handler
+// should have committed it. An effectful refusal is the handler's to
 // commit with its effect: an insert after the effect could be lost to a
 // restart and the run repeated.
-func (a *API) insertRule(ep *Endpoint, ans *KeptAnswer, captured, typed bool) (insert bool, owed string) {
+func (a *API) insertRule(ep *Endpoint, ans *KeptAnswer, captured, typed bool) (insert, owed bool) {
 	switch {
 	case !captured:
-		return false, ""
+		return false, false
 	case ans.Status < http.StatusBadRequest:
-		return false, "httpwire: handler returned success without a confirmed replay record"
+		return false, true
 	case !typed && a.keepsNothing(ans), !keepable(a.table.Catalog, ep, ans, typed):
-		return false, ""
+		return false, false
 	case typed || a.noEffect(ans.Code):
-		return true, ""
+		return true, false
 	}
-	return false, "httpwire: handler returned an effectful refusal without a confirmed replay record"
+	return false, true
 }
 
 // confirm is st's Confirm with a panic answered as its error, so a run
@@ -348,13 +382,17 @@ func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *Ke
 	return st.Confirm(ctx, k, *ans, insert)
 }
 
-func (a *API) logUnsettled(kr *keyedRun, owed string, err error) {
+// logUnsettled says why the outcome of kr is unknown: Confirm failed, or no
+// record is there of the answer with status, which owed one.
+func (a *API) logUnsettled(kr *keyedRun, status int, owed bool, err error) {
 	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
 	case err != nil:
-		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not confirm an answer", "row", row, "error_type", errType(err))
-	case owed != "":
-		a.log().ErrorContext(ctx, owed, "row", row)
+		a.log().ErrorContext(ctx, "httpwire.idempotency.confirm_failed", "detail", "The idempotency store could not say whether the answer was kept, so the answer became outcome_unknown, and the request may have run.", "row", row, "error_type", errType(err))
+	case owed && status < http.StatusBadRequest:
+		a.log().ErrorContext(ctx, "httpwire.idempotency.success_unrecorded", "detail", "The handler of a Keyed row answered a success and no record of it was found, so the answer became outcome_unknown: commit a record with KeepAnswer, in one transaction with any change.", "row", row)
+	case owed:
+		a.log().ErrorContext(ctx, "httpwire.idempotency.refusal_unrecorded", "detail", "The handler of a Keyed row answered a refusal that may have changed something and no record of it was found, so the answer became outcome_unknown: commit a record with KeepAnswer, in one transaction with any change.", "row", row)
 	}
 }
 
@@ -385,9 +423,10 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ans *KeptAnswer) {
 
 // markKept marks rec, a kept answer about to be written to w, as a
 // refusal when it is one, so the API's writer names its code on the access
-// line and hands f, its auditor record (nil for none), as it sends it.
-func (a *API) markKept(w http.ResponseWriter, r *http.Request, rec *KeptAnswer, f *owedRefusal) {
-	if _, ok := a.table.Catalog.Lookup(rec.Code); f != nil || ok && rec.Status >= http.StatusBadRequest {
+// line and hands f, its auditor record (nil for none), as it sends it. The
+// catalog held the code when the record was kept, and need not any more.
+func (*API) markKept(w http.ResponseWriter, r *http.Request, rec *KeptAnswer, f *owedRefusal) {
+	if f != nil || isCode(string(rec.Code)) && rec.Status >= http.StatusBadRequest {
 		markOf(r).mark(w.Header(), markedRefusal{owed: f, code: rec.Code, status: rec.Status})
 	}
 }

@@ -243,7 +243,7 @@ func TestGetBytes_permanent_status_on_final_attempt_is_not_exhaustion(t *testing
 	if strings.Contains(err.Error(), "retries exhausted") {
 		t.Errorf("GetBytes(503 then 404) err = %q, want no exhaustion wrap", err)
 	}
-	if strings.Contains(buf.String(), "retries exhausted") {
+	if strings.Contains(buf.String(), "httpclient.request.exhausted") {
 		t.Errorf("log = %q, want no exhaustion line", buf.String())
 	}
 	if got := calls.Load(); got != 2 {
@@ -474,7 +474,7 @@ func TestDrain_small_body(t *testing.T) {
 	// A sub-limit body drains via io.CopyN returning io.EOF, which Drain must
 	// treat as a clean drain (the !errors.Is(err, io.EOF) guard), never a failure.
 	httpclient.Drain(io.NopCloser(strings.NewReader("small")))
-	if strings.Contains(buf.String(), "failed to drain") {
+	if strings.Contains(buf.String(), "httpclient.body.drain_failed") {
 		t.Errorf("clean small-body drain logged a failure:\n%s", buf.String())
 	}
 }
@@ -742,7 +742,7 @@ func TestGetBytes_logs_slow_successful_attempt(t *testing.T) {
 		if err != nil || string(body) != "ok" {
 			t.Fatalf("GetBytes = %q, %v, want \"ok\", nil", body, err)
 		}
-		if !strings.Contains(buf.String(), "slow upstream response") {
+		if !strings.Contains(buf.String(), "httpclient.response.slow") {
 			t.Errorf("log = %q, want the slow-upstream line", buf.String())
 		}
 	})
@@ -761,7 +761,7 @@ func TestGetBytes_slow_headers_are_not_upstream_latency(t *testing.T) {
 		if err != nil || string(body) != "ok" {
 			t.Fatalf("GetBytes = %q, %v, want \"ok\", nil", body, err)
 		}
-		if strings.Contains(buf.String(), "slow upstream response") {
+		if strings.Contains(buf.String(), "httpclient.response.slow") {
 			t.Errorf("log = %q, want no slow-upstream line for a slow WithHeaders", buf.String())
 		}
 	})
@@ -1092,7 +1092,7 @@ func TestGetBytes_fast_response_does_not_log_slow_upstream(t *testing.T) {
 		t.Fatalf("body = %q, want %q", body, "ok")
 	}
 	// A sub-second response must NOT trigger the >10s "slow upstream" warning.
-	if strings.Contains(buf.String(), "slow upstream response") {
+	if strings.Contains(buf.String(), "httpclient.response.slow") {
 		t.Errorf("fast response logged slow-upstream warning:\n%s", buf.String())
 	}
 }
@@ -1115,7 +1115,7 @@ func TestGetBytes_retry_debug_log_reports_one_indexed_attempt(t *testing.T) {
 		t.Fatalf("Retry = %v, want nil", err)
 	}
 	logged := buf.String()
-	if !strings.Contains(logged, "http request failed, will retry") {
+	if !strings.Contains(logged, "httpclient.request.retrying") {
 		t.Fatalf("expected retry debug log, got:\n%s", logged)
 	}
 	// The first failure logs the human (1-indexed) attempt number, attempt+1 == 1.
@@ -1131,7 +1131,7 @@ func TestDrain_clean_drain_does_not_log_failure(t *testing.T) {
 
 	// A body larger than the 64KB drain limit: CopyN returns nil (no EOF).
 	httpclient.Drain(io.NopCloser(strings.NewReader(strings.Repeat("y", 128<<10))))
-	if strings.Contains(buf.String(), "failed to drain") {
+	if strings.Contains(buf.String(), "httpclient.body.drain_failed") {
 		t.Errorf("clean drain logged a failure:\n%s", buf.String())
 	}
 }
@@ -1142,7 +1142,7 @@ func TestDrain_logs_on_non_eof_read_error(t *testing.T) {
 	swapDefaultLogger(t, bufLogger(&buf))
 
 	httpclient.Drain(errDrainBody{})
-	if !strings.Contains(buf.String(), "failed to drain response body") {
+	if !strings.Contains(buf.String(), "httpclient.body.drain_failed") {
 		t.Errorf("Drain(erroring body) logged %q, want drain-failure debug line", buf.String())
 	}
 }
@@ -1467,7 +1467,7 @@ func TestGetBytes_log_lines_carry_the_origin_and_label(t *testing.T) {
 		t.Helper()
 		var line string
 		for l := range strings.SplitSeq(logged, "\n") {
-			if strings.Contains(l, fmt.Sprintf("msg=%q", msg)) {
+			if strings.Contains(l, "msg="+msg) {
 				line = l
 			}
 		}
@@ -1499,8 +1499,8 @@ func TestGetBytes_log_lines_carry_the_origin_and_label(t *testing.T) {
 		if strings.Contains(err.Error(), marker) {
 			t.Errorf("GetBytes err = %q, renders the marker", err)
 		}
-		check(t, buf.String(), "http request failed, will retry", srv.URL)
-		check(t, buf.String(), "http retries exhausted", srv.URL)
+		check(t, buf.String(), "httpclient.request.retrying", srv.URL)
+		check(t, buf.String(), "httpclient.request.exhausted", srv.URL)
 	})
 	t.Run("slow upstream", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -1513,7 +1513,7 @@ func TestGetBytes_log_lines_carry_the_origin_and_label(t *testing.T) {
 				httpclient.WithLogger(bufLogger(&buf)), httpclient.WithLabel(label)); err != nil {
 				t.Fatalf("GetBytes = %v, want nil", err)
 			}
-			check(t, buf.String(), "slow upstream response", srv.URL)
+			check(t, buf.String(), "httpclient.response.slow", srv.URL)
 		})
 	})
 }
@@ -1534,7 +1534,7 @@ func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
 		{
 			"retry then exhaustion", func(int) error { return httpclient.MarkTransient(fail) },
 			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
-			[]string{"httpclient: request failed, retrying", "httpclient: retries exhausted"},
+			[]string{"httpclient.request.retrying", "httpclient.request.exhausted"},
 			true,
 		},
 		{
@@ -1545,19 +1545,19 @@ func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
 				return nil
 			},
 			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
-			[]string{"httpclient: request failed, retrying", "httpclient: request succeeded after retry"},
+			[]string{"httpclient.request.retrying", "httpclient.request.recovered"},
 			true,
 		},
 		{
 			"rate-limit-only exhaustion", func(int) error { return &httpclient.StatusError{Code: http.StatusTooManyRequests} },
 			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label), httpclient.WithRateLimitOnly(time.Millisecond)},
-			[]string{"httpclient: request failed, retrying", "httpclient: rate limit retries exhausted"},
+			[]string{"httpclient.request.retrying", "httpclient.request.exhausted"},
 			true,
 		},
 		{
 			"no label", func(int) error { return httpclient.MarkTransient(fail) },
 			[]httpclient.DoOption{httpclient.WithMaxAttempts(2)},
-			[]string{"httpclient: request failed, retrying", "httpclient: retries exhausted"},
+			[]string{"httpclient.request.retrying", "httpclient.request.exhausted"},
 			false,
 		},
 	}
@@ -1575,8 +1575,8 @@ func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
 				t.Fatalf("logged %d lines, want %d:\n%s", len(lines), len(tc.msgs), buf.String())
 			}
 			for i, line := range lines {
-				if !strings.Contains(line, fmt.Sprintf("msg=%q", tc.msgs[i])) {
-					t.Errorf("line %d = %q, want msg=%q", i, line, tc.msgs[i])
+				if !strings.Contains(line+" ", "msg="+tc.msgs[i]+" ") {
+					t.Errorf("line %d = %q, want msg=%s", i, line, tc.msgs[i])
 				}
 				want := 0
 				if tc.label {

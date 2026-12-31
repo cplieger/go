@@ -27,7 +27,7 @@ Each has a different owner for the request, the body and the response. All three
 | `WithMaxAttempts(n)` | both | 3 | Total attempts, the first included. A value below 1 means exactly one attempt |
 | `WithBaseDelay(d)` | both | 1s | First backoff delay. A value of zero or less takes the default |
 | `WithLogger(l)` | both | `slog.Default()` | Logger for the retry lines. A nil logger takes the default |
-| `WithExhaustedLevel(level)` | both | see [Logging](#logging) | Level of the final "retries exhausted" line |
+| `WithExhaustedLevel(level)` | both | see [Logging](#logging) | Level of the final line, `httpclient.request.exhausted` |
 | `WithObserver(o)` | both | none | Reports each attempt and the call's outcome, see [Observing calls](#observing-calls) |
 | `WithLabel(s)` | both | none | Operation name written to each log line as its `operation` attribute |
 | `WithAttemptTimeout(d)` | `Do` | none | Bounds each attempt and makes its expiry retryable |
@@ -134,7 +134,7 @@ In `Do`, a transient error that implements `RetryAfterHint` with a positive dura
 `Do` does not retry a 429 `*StatusError` by default, so a generic operation never re-fires a rate-limited call on its own.
 
 - `WithRateLimitRetry(maxWait)` adds rate limits to the retryable set. Before a rate-limit retry, `Do` waits the error's `Retry-After` when it has one, the longest of its 429s', but never longer than `maxWait`. Without a hint it waits `maxWait`.
-- `WithRateLimitOnly(maxWait)` retries rate limits with the same waits and returns every other error at once, transient ones included. Its final log line reads "httpclient: rate limit retries exhausted". The error of the last attempt is returned even when the context was already canceled.
+- `WithRateLimitOnly(maxWait)` retries rate limits with the same waits and returns every other error at once, transient ones included. Its final log line is `httpclient.request.exhausted`, with the limit's `status`. The error of the last attempt is returned even when the context was already canceled.
 
 A `maxWait` of zero or less becomes 60 seconds, so the wait between attempts is never zero.
 
@@ -171,17 +171,17 @@ body, err := httpclient.Do(ctx, func(ctx context.Context) ([]byte, error) {
 
 ## Logging
 
-`Do` and `GetBytes` log through `log/slog`, to `WithLogger` or `slog.Default()`. Each message is fixed text, such as `httpclient: request failed, retrying`. Both write a `WithLabel` value to each line about a call or an attempt as its `operation` attribute and never into the message, so the label is not a place for a secret. The drain line carries no attributes, a label included.
+`Do` and `GetBytes` log through `log/slog`, to `WithLogger` or `slog.Default()`. Each message is a name that never changes with the case. Both write a `WithLabel` value to each line about a call or an attempt as its `operation` attribute and never into the message, so the label is not a place for a secret. The drain line carries no attributes, a label included.
 
 A line about a failed attempt names it by two attributes: `cause`, the `CauseOf` name of the attempt's error, and `status`, the code of a `*StatusError` in that error, 0 when there is none. For `Do` both come from your function's error. For `GetBytes` an observer's `Attempt` reads its `Status` from the response itself, so a response that arrived with an error other than a `*StatusError`, such as a redirect your hook refused, keeps its 3xx there and reads 0 in a line. `GetBytes` writes these lines when it schedules a retry and when the last attempt of a call that ran out of attempts fails, so a refusal that is not retryable ends the call with no line. No line renders the error's text or a wait, because your `Do` function's error and the far end's answer can carry text httpclient cannot vouch for, and a `Retry-After` is a number the far end chose. Log your own error where your code has the context to word it.
 
-| Line | Level |
-| --- | --- |
-| Each failed attempt that will be retried | Debug |
-| A `Do` success after a retry | Debug |
-| Attempts ran out, with more than one attempt allowed | Warn |
-| Attempts ran out under `WithMaxAttempts(1)` | Debug |
-| A successful `GetBytes` attempt that took more than 10 seconds | Warn |
+| Line | Level | When |
+| --- | --- | --- |
+| `httpclient.request.retrying` | Debug | An attempt failed, and the next one follows |
+| `httpclient.request.recovered` | Debug | `Do` succeeded after a retry |
+| `httpclient.request.exhausted` | Warn, Debug under `WithMaxAttempts(1)` | The attempts ran out |
+| `httpclient.response.slow` | Warn | A `GetBytes` attempt succeeded after more than 10 seconds |
+| `httpclient.body.drain_failed` | Debug | The rest of an answer could not be read, so its connection is not used again |
 
 With a single attempt nothing was retried, so the loop around the call owns the warning. `WithExhaustedLevel(level)` sets the level of the final line for any attempt count, and it is the only way to raise it above Warn. Use it to demote the line when your own failure log carries more context, without losing the Debug lines a discard logger would also drop.
 

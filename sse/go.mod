@@ -3,7 +3,7 @@ module github.com/cplieger/go/sse/v3
 go 1.27.5
 
 require (
-	github.com/cplieger/go/core v1.0.0-dev.12
+	github.com/cplieger/go/core v1.0.0-dev.21
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
 	pgregory.net/rapid v1.3.0
 )

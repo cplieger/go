@@ -133,7 +133,7 @@ func (c *ForwarderCheck) IsForwarder(peer netip.Addr) bool {
 
 func (c *ForwarderCheck) warnOnce(warned *atomic.Bool, source string, err error) {
 	if warned.CompareAndSwap(false, true) {
-		orDefault(c.logger).Warn("httpserver: forwarder check could not read the host's network, so every peer counts as a forwarder",
+		orDefault(c.logger).Warn("httpserver.forwarder.read_failed", "detail", "the host's network cannot be read, so every peer counts as a forwarder",
 			"source", source, "reason", readReason(err))
 	}
 }

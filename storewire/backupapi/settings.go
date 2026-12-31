@@ -69,6 +69,7 @@ func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
 		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
 		RemoveRight: c.c.Restore.Scope, RemoveAction: keepFewer,
+		Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"nightly", "by_hand", "by_key"}}},
 		Removes: func(was, now Settings) (fields []string) {
 			for _, k := range []struct {
 				field    string
@@ -183,8 +184,13 @@ func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 // open, and from the Landed of the settings' set. It does not look at the folder
 // of the backups, so a share that is away holds nothing up. While a number is saved that this
 // version cannot read, no backup of its kind is removed, and before Apply has gone well once
-// none at all.
+// none at all. The same holds until somebody has confirmed the settings: the backups can be
+// older than these ([settingsapi.Set.Begin]), and for a day after a save of fewer or that yes, which the
+// first start after it gives once more ([settingsapi.SparedBefore]).
 func (c *Calls) Apply(ctx context.Context) error {
+	// Whoever reads the numbers last hands them over last, also beside the timer of again.
+	c.applying.Lock()
+	defer c.applying.Unlock()
 	set := c.c.Open()
 	if set == nil {
 		return sqlitestore.ErrClosed
@@ -194,8 +200,16 @@ func (c *Calls) Apply(ctx context.Context) error {
 		return err
 	}
 	var st settings.Stored[Settings]
+	var confirmed bool
+	var spared time.Time
 	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		st, err = c.c.Section.Get(ctx, tx)
+		if st, err = c.c.Section.Stored(ctx, tx); err != nil {
+			return err
+		}
+		if spared, err = settingsapi.SparedBefore(ctx, tx, c.c.Section.Name); err != nil {
+			return err
+		}
+		confirmed, err = settingsapi.Confirmed(ctx, tx, settingsapi.Deletes)
 		return err
 	})
 	if err != nil {
@@ -205,22 +219,45 @@ func (c *Calls) Apply(ctx context.Context) error {
 		c.log().WarnContext(ctx, "backup.settings_unreadable", "fields", len(st.Invalid))
 	}
 	number := func(field string, n Kept) int {
-		// Nobody knows any more how many somebody wanted, so none is removed. "body" is all of it.
-		if n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" }) {
-			return mostKept
-		}
-		if n == 0 {
+		// Nobody knows how many somebody wanted, so none is removed. "body" is all of it.
+		unread := n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" })
+		switch {
+		case !unread && n == 0: // no start value says so, and a kind that is off removes none
 			return backup.None
+		case unread || !confirmed || !spared.IsZero():
+			return mostKept
 		}
 		return int(n)
 	}
 	now := st.Value
 	c.hour.Store(int64(now.Hour))
 	keep := backup.Keep{Nightly: number("nightly", now.Nightly), ByHand: number("by_hand", now.ByHand), ByKey: number("by_key", now.ByKey)}
+	c.again(spared)
 	if err = c.c.Backups.SetKeep(keepEach(&c.c, keep)); err == nil {
 		c.Changed() // the state names the time zone, which can be another one now
 	}
 	return err
+}
+
+// again calls Apply once more when the day is over for which a save of fewer spares all.
+func (c *Calls) again(spared time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dayOver != nil {
+		c.dayOver.Stop()
+	}
+	if spared.IsZero() {
+		return
+	}
+	wait := time.Until(spared.Add(settingsapi.SpareTime)) + time.Second
+	if wait <= time.Second { // it is the second day, which began with a start of the app
+		wait = time.Hour
+	}
+	c.dayOver = time.AfterFunc(wait, func() {
+		if err := c.Apply(context.Background()); err != nil && !errors.Is(err, sqlitestore.ErrClosed) {
+			c.log().Warn("backup.fewer_not_kept", "error", err) // all stay until the next start or save
+		}
+	})
 }
 
 func keepEach(c *Config, k backup.Keep) map[string]backup.Keep {

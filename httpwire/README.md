@@ -89,6 +89,7 @@ Every answer the API writes carries `Wire-Version` ([Wire version](docs/concepts
 - [Live lists](docs/live-lists.md) is for an app whose pages show at once what somebody else changed.
 - [Jobs over the API](docs/jobs.md) is for an app that has long work to start, watch and stop.
 - [Coverage of an app's API](docs/testing-coverage.md) covers how an app proves every feature its API serves is tested from outside, on both ports.
+- [Log lines](docs/logs.md) lists every line httpwire writes, for anyone reading an app's log or building an alert on it.
 - [Migrating](docs/migrating.md) lists the upgrade steps for each dev tag, for anyone moving an app to a newer httpwire.
 - [web/README.md](web/README.md) documents the TypeScript package.
 

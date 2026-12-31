@@ -2,6 +2,55 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A stored setting that is not valid gives no value
+
+This release goes with `sqlitestore` v1.0.0-dev.42 and `httpwire` v1.0.0-dev.138. An older `httpwire` does not find a wrong value in a map, and refuses a default that is a nil pointer. Do [its steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md) in the same change: `Section.Get` answers the value or `settings.ErrInvalid`, and `Section.Stored` what `Get` answered before.
+
+1. Give `httpwire.FieldsRefused` to each `settings.New`, as its third argument. `settingsapi.Adapter` refuses a set without it at the start of your app.
+2. Where a job acts by a setting, call `Get` with the fields it rests on, as the example in [Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at) does.
+3. Hand `Shorter` of a section with `OwnCalls` what `Stored` has given you.
+
+## A lost store is told by the store itself
+
+`sqlitestore.Create` answers `ErrLost` when there is no store and the key of your app, or a backup beside the live folder, says that there was one. Keep the question for `calls.Found` before it, which also finds the backups on a mounted share ([Backups over the API](backups.md)).
+
+1. End your start with `ErrLost`, as the page shows it.
+2. Make a new key only after `Create`, when the file with it is in `Config.Signs`.
+3. If your app has a setup that offers "from a backup", call `sqlitestore.CreateAnew` in place of `Create` where `calls.Found` says yes and on `ErrLost`, and show the setup.
+
+When a save finds that its file has gone while your app runs, `sqlitestore` returns `ErrGone` and keeps nothing, and the call answers `store_unavailable`. You have to do nothing for it here. The condition `store_gone` needs its words in your page ([sqlitestore's steps](https://github.com/cplieger/go/blob/dev/sqlitestore/docs/migrating.md)).
+
+## What is there stays for a day after a save that shortens it
+
+A person who types 3 days in place of 30 loses what is older within the hour. `settingsapi.SparedBefore` gives the job that deletes the moment before which everything stays for now ([Who may do what](settings.md#who-may-do-what)).
+
+1. In each job that deletes by a section with `Removes`, delete only what is newer than `SparedBefore`, as the page shows it. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+2. If you want the check to say how much goes, give the section `Losses`.
+3. If you have built such a wait yourself, you can take it out.
+
+## The app asks once whether its settings are right
+
+An app that has data from before its settings, or has been restored, deletes, trusts and shares nothing before somebody has confirmed the settings ([Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at)). Without the first step the list of the sections answers an error.
+
+1. Add `settingsapi.Part()` to the parts of the file that your settings are in.
+2. Call `Begin` of your `settingsapi.Set` at each start, after the store is open and before `calls.Apply` and every job.
+3. Ask `settingsapi.Confirmed` with the effect before a job deletes by age or number, before your app trusts or shares something, and before it starts work that changes something outside.
+4. Name in `Effects` of each section what your app does by it, and by which fields. A section with `Removes` is refused without it.
+5. Register `settingsapi.Effect` with `wiregen.StringEnum`.
+6. Add `settingsapi.ConditionCodes()` to your list of codes, and `settingsapi.Conditions` to the conditions of your status.
+7. In your page, show a line while `confirmed` of `settings.sections` is false, read the values after that list, and call `settings.confirm` with its `tag`.
+
+## The document lists what can wait for you
+
+The answer of `needs.list` has your own type for its codes, so the API document names each of them. On the wire nothing changes.
+
+1. If your list has only conditions in it, take the type that your `status.get` has for its codes. Otherwise write a second type, `NeedCode`, as [What waits for you](needs.md#set-it-up) shows it. Its `Values` are the codes of your conditions and those of your own. The type of `status.get` stays as it is.
+2. Register it with `wiregen.StringEnum` where you call wiregen.
+3. Write `needsapi.New[NeedCode]` in place of `needsapi.New`, and `*needsapi.Needs[NeedCode]` where you keep it.
+4. If you serve `needs.list` yourself, embed `needsapi.Need[NeedCode]`. `needsapi.List` and `needsapi.Row` take the type too.
+5. A `needsapi.Marked` or `needsapi.Which` has a plain `needsapi.Code`, as before. Where you fill one from a row, write `needsapi.Code(row.Code)`.
+6. In a client that wiregen writes, the types of the package's own list are `List_NeedCode` and `Row_NeedCode` now. `TSNames` gives them other names.
+
 ## A check says what a save deletes
 
 Where a section has `Removes`, the check of its save warns with `save_deletes` at each field that would delete something.

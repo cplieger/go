@@ -30,7 +30,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`textfold`](textfold) | Writes a text without case and accents, so that a search in your Go app finds "Pokémon" for "pokemon", and leaves alone what would make another word in Japanese or Russian. |
 | [`keyenc`](keyenc) | Joins untrusted strings into one cache, dedupe or map key with no separator collisions, and builds the same key byte for byte in Go and TypeScript. |
 | [`secretscan`](core/secretscan) | Tells your Go code whether a string someone is about to post or send looks like a credential, and names the gitleaks rule that matched, with a cost that grows with the string's length up to a 64 KiB bound. |
-| [`ratelimit`](core/ratelimit) | Caps how many wrong passwords your Go app checks per client, per account and per signed-in device in each window, for the keys it tracks, and how often one client calls a route that needs no sign-in. |
+| [`ratelimit`](core/ratelimit) | Gives one loop of your Go app a token bucket, such as the loop that reads a WebSocket, so that a client that sends too fast is stopped. |
 
 ### HTTP
 
@@ -67,6 +67,7 @@ Nothing here imports a cplieger repository outside this one.
 | [`storewire`](storewire) | Joins your Go app's SQLite files to its HTTP API, so that a request sent twice takes effect once, also when the app was killed in between. |
 | [`filesafe`](core/filesafe) | Writes files from Go so that a crash or a power loss leaves the complete old content or the complete new content, never a partial file. |
 | [`keylock`](core/keylock) | Gives your Go code one lock per key, so work on one file, user or record waits for itself while work on other keys runs. |
+| [`memlimit`](core/memlimit) | Tells Go how much memory your app's container has, so that Go cleans up before the kernel stops the app, and says in the log when the container needs more. |
 | [`kirocli`](kirocli) | Lets your Go app read kiro-cli's session store, find kiro-cli's data and runtime directories, and start kiro-cli's engine with faster Node.js flags. |
 | [`systembin`](core/systembin) | Runs the binaries baked into your Go app's container image from `/usr/bin` or `/bin`, never from a writable directory earlier on `PATH`. |
 

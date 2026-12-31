@@ -114,8 +114,8 @@ func (o exhaustedLevelOption) applyDo(c *loopConfig) {
 }
 func (o exhaustedLevelOption) applyGet(c *getConfig) { o.applyDo(&c.loopConfig) }
 
-// WithExhaustedLevel overrides the level of the terminal "retries exhausted"
-// line (see exhaustedLevel for the default rule).
+// WithExhaustedLevel overrides the level of the terminal line,
+// httpclient.request.exhausted (see exhaustedLevel for the default rule).
 //
 // It exists for the caller that reports the same terminal failure itself, with
 // more context than this door can have. Such a caller wants the per-attempt
@@ -182,7 +182,7 @@ func WithRateLimitRetry(maxWait time.Duration) DoOption {
 // WithRateLimitOnly makes Do retry ONLY a 429 *[StatusError] (matched through
 // wrapped errors); every other error, including transient transport errors,
 // is returned immediately. The wait semantics match WithRateLimitRetry, the
-// terminal Warn is "rate limit retries exhausted", and the FINAL attempt's
+// terminal Warn is httpclient.request.exhausted, and the FINAL attempt's
 // error wins even under an already-canceled context (cancellation is observed
 // in the always-positive inter-attempt sleep instead). The later of
 // WithRateLimitOnly and WithRateLimitRetry wins.
@@ -345,7 +345,7 @@ func (c *loopConfig) schedule() schedule {
 // retry (attempt is 0-indexed, so attempt > 0 means a prior failure recovered).
 func (c *loopConfig) logRetrySuccess(attempt int) {
 	if attempt > 0 {
-		c.logger.Debug("httpclient: request succeeded after retry", c.withOperation("attempts", attempt+1)...)
+		c.logger.Debug("httpclient.request.recovered", c.withOperation("attempts", attempt+1)...)
 	}
 }
 
@@ -498,14 +498,6 @@ func (c *loopConfig) classify(f facts) (retryable bool, explicitWait time.Durati
 	return true, f.hint.v
 }
 
-// exhaustedMsg is the terminal message for the configured mode.
-func (c *loopConfig) exhaustedMsg() string {
-	if c.rlMode == rlOnly {
-		return "httpclient: rate limit retries exhausted"
-	}
-	return "httpclient: retries exhausted"
-}
-
 // logFailure writes the line msg for a failed attempt, naming it by its
 // [CauseOf] class and the status its caller read. The error's text stays out,
 // because a Do callback's error and a peer's answer can carry text this
@@ -590,7 +582,7 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 		return !retryable, wait
 	}, func(retry int, _ time.Duration) {
 		attrs := cfg.withOperation("attempt", retry, "max", cfg.maxAttempts)
-		cfg.logFailure(ctx, slog.LevelDebug, "httpclient: request failed, retrying", last.f.cause(), last.f.statusCode(), attrs)
+		cfg.logFailure(ctx, slog.LevelDebug, "httpclient.request.retrying", last.f.cause(), last.f.statusCode(), attrs)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
@@ -599,7 +591,7 @@ func Do[T any](ctx context.Context, fn func(ctx context.Context) (T, error), opt
 		return result, obs.finish(nil, nil)
 	case exhausted:
 		attrs := cfg.withOperation("attempts", made)
-		cfg.logFailure(ctx, cfg.exhaustedLevel(), cfg.exhaustedMsg(), last.f.cause(), last.f.statusCode(), attrs)
+		cfg.logFailure(ctx, cfg.exhaustedLevel(), "httpclient.request.exhausted", last.f.cause(), last.f.statusCode(), attrs)
 	}
 	return zero, obs.finish(err, last.view)
 }
@@ -633,7 +625,7 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 		return !r.retry, r.wait
 	}, func(retry int, _ time.Duration) {
 		attrs := cfg.withOperation("url", urlform.LogOrigin(reqURL), "attempt", retry, "max", cfg.maxAttempts)
-		cfg.logFailure(ctx, slog.LevelDebug, "http request failed, will retry", r.f.cause(), r.logStatus(), attrs)
+		cfg.logFailure(ctx, slog.LevelDebug, "httpclient.request.retrying", r.f.cause(), r.logStatus(), attrs)
 	}, obs.settle)
 	switch {
 	case stopErr != nil:
@@ -645,7 +637,7 @@ func GetBytes(ctx context.Context, client *http.Client, reqURL string, opts ...G
 	}
 	elapsed := time.Since(start).Round(time.Millisecond)
 	attrs := cfg.withOperation("url", urlform.LogOrigin(reqURL), "attempts", made, "elapsed", elapsed)
-	cfg.logFailure(ctx, cfg.exhaustedLevel(), "http retries exhausted", r.f.cause(), r.logStatus(), attrs)
+	cfg.logFailure(ctx, cfg.exhaustedLevel(), "httpclient.request.exhausted", r.f.cause(), r.logStatus(), attrs)
 	// The last attempt's Retry-After rides out on the error, so a caller running
 	// this door as one attempt (WithMaxAttempts(1)) inside its own loop can
 	// still honor it; it was capped when the response arrived, as
@@ -692,7 +684,7 @@ func exhaustedText(elapsed time.Duration, cause string) string {
 func (c *loopConfig) logSlowUpstream(reqURL string, sent time.Time) {
 	if elapsed := time.Since(sent); elapsed > 10*time.Second {
 		attrs := c.withOperation("url", urlform.LogOrigin(reqURL), "duration", elapsed.Round(time.Millisecond))
-		c.logger.Warn("slow upstream response", attrs...)
+		c.logger.Warn("httpclient.response.slow", attrs...)
 	}
 }
 

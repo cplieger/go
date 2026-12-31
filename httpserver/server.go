@@ -53,17 +53,21 @@ type ServerOption func(*http.Server)
 // reason. Without it, ErrorLog stays net/http's standard logger.
 func WithSlogErrorLog(level slog.Level) ServerOption {
 	return func(s *http.Server) {
-		s.ErrorLog = log.New(defaultLogWriter(level), "", 0)
+		s.ErrorLog = log.New(errorLogWriter{level: level}, "", 0)
 	}
 }
 
-// defaultLogWriter writes each log.Logger line to slog.Default() at its level,
-// recording the log.Logger caller as the source the way slog.NewLogLogger does.
-type defaultLogWriter slog.Level
+// errorLogWriter writes each log.Logger line to logger at its level, nil being slog.Default
+// at that moment, and records the log.Logger caller as the source the way slog.NewLogLogger
+// does.
+type errorLogWriter struct {
+	logger *slog.Logger
+	level  slog.Level
+}
 
-func (l defaultLogWriter) Write(p []byte) (int, error) {
-	ctx, lvl := context.Background(), slog.Level(l)
-	h := slog.Default().Handler()
+func (l errorLogWriter) Write(p []byte) (int, error) {
+	ctx, lvl := context.Background(), l.level
+	h := orDefault(l.logger).Handler()
 	if !h.Enabled(ctx, lvl) {
 		return len(p), nil
 	}

@@ -33,13 +33,13 @@ func commitTempInRoot(_ context.Context, parent *os.Root, _ *os.File, tmpName, n
 		// persists an entry a crash would bring back.
 		removeTempInRoot(parent, tmpName, c.logger)
 		if syncErr := fsyncRootDir(parent, "."); syncErr != nil {
-			c.logger.Debug("filesafe: directory fsync after a failed rename", "reason", slogx.Reason(syncErr))
+			c.logger.Debug("filesafe.rename.sync_failed", "reason", slogx.Reason(syncErr))
 		}
 		return false, tempErr(PhaseRename, dest, rnErr)
 	}
 	if syncErr := fsyncRootDir(parent, "."); syncErr != nil {
-		c.logger.Warn("filesafe: parent-directory fsync failed; write is not durable",
-			c.nameArgs("path", name, "reason", slogx.Reason(syncErr))...)
+		c.logger.Warn("filesafe.write.sync_failed",
+			c.nameArgs("path", name, "detail", "the file is written, but a power cut now can undo it", "reason", slogx.Reason(syncErr))...)
 		return false, nil
 	}
 	return true, nil

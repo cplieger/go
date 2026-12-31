@@ -116,7 +116,7 @@ func TestOpenOnAFullDisk(t *testing.T) {
 				t.Errorf("the disk was asked %q, want %q", d.steps, want)
 			}
 			want := []string{"WARN sealed.file.no_room file=key_file error=" + tc.reason +
-				" fix=free space or raise the quota on the key file's disk, no key can be made or changed until then"}
+				" detail=free space or raise the quota on the key file's disk, no key can be made or changed until then"}
 			if got := noRoomLines(h); !slices.Equal(got, want) {
 				t.Errorf("the open logged %q, want %q", got, want)
 			}

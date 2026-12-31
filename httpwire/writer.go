@@ -2,8 +2,10 @@ package httpwire
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -60,6 +62,10 @@ type wireWriter struct {
 	hint      *hintCell
 	report    *hintReport  // a SetsCredential producer's, nil elsewhere
 	mark      *handlerMark // the request's
+	// outer is the mark of an outer API's request whose handler dispatched
+	// this one, nil for none, and passed what send named there.
+	outer  *handlerMark
+	passed []string
 	// refusal is the RefusalAuditor's record of the refusal the answer is,
 	// handed when the answer is sent.
 	refusal *owedRefusal
@@ -72,8 +78,8 @@ type wireWriter struct {
 	r        *http.Request
 	ep       *Endpoint
 	body     *cappedBody
-	log      func(msg string, args ...any)
-	ends     []func() // what a guard and a hold wait to do (onEnd)
+	log      func() (context.Context, *slog.Logger) // for a line about the request as it is then
+	ends     []func()                               // what a guard and a hold wait to do (onEnd)
 	version  string
 	link     string // added at the final status, never set
 	id       string
@@ -88,6 +94,7 @@ type wireWriter struct {
 	lifted   time.Duration // the server's WriteTimeout, which a Held row's wait has not
 	status   int
 	answered int  // the token of the refusal the answer is, 0 for none
+	audits   bool // the API's guard is a RefusalAuditor
 	own      bool // a producer writes the status
 	hold     bool // a Raw or Redirect producer's answer
 	head     bool // a HEAD: the final headers wait for finish
@@ -151,26 +158,34 @@ func (w *wireWriter) Header() http.Header { return w.w.Header() }
 // A final status judges the mark the header holds (refusalMark), on the
 // writer's own goroutine: a late refusal fails the row, and one that
 // arrives with its own status is the answer, whose auditor record send
-// hands. A status with no mark is no refusal, whatever its code. An upload
-// read past its cap is the answer while nothing went out (capped).
+// hands. A producer's first final status with no mark meets the rules of a
+// refusal by its code: a 401 after admission fails the row (unchallenged),
+// and a 403 owes the auditor a refusal with no code. An upload read past
+// its cap is the answer while nothing went out (capped).
 func (w *wireWriter) WriteHeader(code int) {
 	if code < http.StatusOK {
 		if code == http.StatusSwitchingProtocols {
-			w.log("httpwire: a handler wrote 101 Switching Protocols, which only a Socket row's function does; not sent")
+			ctx, log := w.log()
+			log.ErrorContext(ctx, "httpwire.handler.switch_dropped", "detail", "The handler tried to write the status 101, which was not sent: only the function of a Socket row changes the protocol, on the connection it takes.")
 		}
 		return
 	}
-	f, refused := w.mark.unmark(w.w.Header())
+	f, refused := w.mark.unmark(w.w.Header(), code)
 	switch {
 	case w.replaced != "":
 	case w.capped():
 		w.replace(overCap(w.body.limit))
 	// Before route no row answers, and replace's own answer is never late.
 	case refused && w.ep != nil && !w.replacing && f.late(w.status, w.answered, code):
-		w.a.failRow(w, msgLateRefusal)
+		w.a.failRow(w, "httpwire.refusal.late", "detail", "The handler tried to write a refusal that is not the whole answer, since the answer had begun, has another status or holds a second refusal: write one refusal and nothing else.")
 	case w.status != 0:
+	case w.own && !refused && w.mark.unchallenged(code):
+		w.a.failRow(w, nameUnchallenged, "detail", textUnchallenged)
 	default:
 		w.refusal, w.answered, w.code = f.owed, f.token, f.code
+		if w.own && !refused {
+			w.refusal = w.mark.owed(w.r, code, "", &Error{}, false)
+		}
 		w.take(code)
 	}
 }
@@ -348,10 +363,19 @@ func (w *wireWriter) send() {
 	}
 	dropTrailers(h)
 	takeMark(h)
+	w.passOn(h)
 	if w.lifted > 0 {
 		_ = w.SetWriteDeadline(time.Now().Add(w.lifted))
 	}
 	w.w.WriteHeader(w.status)
+}
+
+// passOn marks a refusal that was judged here, so the outer row's writer takes it as it is.
+func (w *wireWriter) passOn(h http.Header) {
+	if w.outer != nil && (w.status == http.StatusUnauthorized || w.status == http.StatusForbidden && w.audits) {
+		w.outer.mark(h, markedRefusal{status: w.status, passed: true})
+		w.passed = h[refusalMark]
+	}
 }
 
 // onEnd has f run once the row's handler has returned, or the request ended
@@ -385,7 +409,8 @@ func (w *wireWriter) free() {
 		func() {
 			defer func() {
 				if v := recover(); v != nil {
-					w.log("httpwire: what a guard or a hold does at the end of a call panicked", logArgs(slogx.PanicAttrs(v))...)
+					ctx, log := w.log()
+					log.ErrorContext(ctx, "httpwire.release.panicked", logArgs(slogx.PanicAttrs(v), "detail", "The function that a guard or a hold runs at the end of a call panicked, and the answer stands: what it was to give back may still be held.")...)
 				}
 			}()
 			f()
@@ -544,15 +569,19 @@ func (w *wireWriter) untouched() bool {
 }
 
 // checkStatus logs a status a Raw, Stream or Redirect producer writes off
-// its row: off the conditional rule, else undeclared.
+// its row, off the conditional rule or undeclared, and a 429 that says no
+// time to come back.
 func (w *wireWriter) checkStatus(code int) {
 	ctx := w.r.Context()
 	if p := w.conditionalProblem(code); p != "" {
-		w.a.log().ErrorContext(ctx, "httpwire: a handler's answer breaks its row's conditional rule", "row", w.ep.Name, "status", code, "problem", p)
+		w.a.log().ErrorContext(ctx, "httpwire.answer.condition_broken", "detail", "The producer chose this status against the rule for a 304 or an ETag that the problem names.", "row", w.ep.Name, "status", code, "problem", p)
 		return
 	}
+	if code == http.StatusTooManyRequests && w.Header().Get(headerRetryAfter) == "" {
+		w.a.log().ErrorContext(ctx, "httpwire.producer.retry_after_missing", "detail", "The producer wrote the status 429 without a Retry-After, which was sent as it is, so the caller cannot tell when to come back: set the header.", "row", w.ep.Name)
+	}
 	if w.undeclared(code) {
-		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a success status its row does not declare", "row", w.ep.Name, "status", code)
+		w.a.log().ErrorContext(ctx, "httpwire.producer.status_undeclared", "detail", "The producer chose a success status that the row does not declare: answer the Status of the row or one of its Successes.", "row", w.ep.Name, "status", code)
 	}
 }
 

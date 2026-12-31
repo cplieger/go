@@ -234,6 +234,20 @@ func rowGuardCodes(ep *Endpoint, guardCodes func(Access) []errcode.Code) []errco
 	return codes
 }
 
+// readOnce asks codes once for each Access and answers that list again
+// after, so a row's union, New's check of the codes and the refusals admit
+// takes hold one list. It serves New alone, on one goroutine.
+func readOnce(codes func(Access) []errcode.Code) func(Access) []errcode.Code {
+	read := map[string][]errcode.Code{}
+	return func(a Access) []errcode.Code {
+		key := fmt.Sprintf("%#v", a)
+		if _, ok := read[key]; !ok {
+			read[key] = slices.Clone(codes(a))
+		}
+		return read[key]
+	}
+}
+
 func cloneTable(t *Table) *Table {
 	d := *t
 	owners := map[*Owner]*Owner{}
@@ -440,7 +454,7 @@ func (c *tableChecker) row(ep *Endpoint) {
 	c.events(ep, at)
 	c.offers(ep, at)
 	c.personActions(ep, at)
-	for _, p := range slices.Concat(listProblems(ep), queryProblems(ep)) {
+	for _, p := range slices.Concat(listProblems(ep), queryProblems(ep), statusProblems(ep)) {
 		c.fail("%s: %s", at, p)
 	}
 	c.rowOwners(ep, at)

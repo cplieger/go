@@ -36,7 +36,9 @@ const hint = "AAAAAAAAAAAAAAAAAAAAAA"
 // app is an app with two files, notes and people, that starts anew when a backup
 // is to come back.
 type app struct {
-	root    string // live, own and place lie below it
+	changed atomic.Pointer[func()] // is called when something of the backups has changed
+	began   bool                   // once, so there can be data
+	root    string                 // live, own and place lie below it
 	set     *sqlitestore.Set
 	api     *httpwire.API
 	b       *backup.Backups
@@ -132,10 +134,11 @@ func newApp(t *testing.T, edit ...func(*backupapi.Config)) *app {
 // back, opens the store and serves.
 func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), edit ...func(*backupapi.Config)) {
 	t.Helper()
-	ctx, section := t.Context(), backupapi.Section()
+	ctx, section, hasData := t.Context(), backupapi.Section(), a.began
+	a.began = true
 	seal := sealed.New([32]byte{1})
 	post := &settings.Section[mail]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
-	sections, err := settings.New("test", seal, section, post)
+	sections, err := settings.New("test", seal, httpwire.FieldsRefused, section, post)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +150,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		notes.Steps = append(notes.Steps, sqlitestore.Step{SQL: "create table tags(text text primary key) strict"})
 	}
 	store := sqlitestore.Config{Dir: filepath.Join(a.root, "live"), Version: a.version, Files: []sqlitestore.File{
-		{Name: "app", Parts: []sqlitestore.Part{sections.Part(), notes, table("links")}},
+		{Name: "app", Parts: []sqlitestore.Part{sections.Part(), settingsapi.Part(), notes, table("links")}},
 		{Name: "people", Parts: []sqlitestore.Part{table("people")}},
 	}}
 	a.b, err = backup.New(backup.Config{
@@ -159,7 +162,12 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 			}
 			return a.before()
 		},
-		Changed: func() { a.calls.Changed() },
+		Changed: func() {
+			a.calls.Changed()
+			if f := a.changed.Load(); f != nil {
+				(*f)()
+			}
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -203,15 +211,13 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	if a.calls, err = backupapi.New(config); err != nil {
 		t.Fatal(err)
 	}
-	if a.applied = a.calls.Apply(ctx); a.applied != nil && !a.goesOn {
-		t.Fatal(a.applied)
-	}
-	set, err := settingsapi.Adapter(settingsapi.Set{
+	of := settingsapi.Set{
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
 		Read: mayRead, Save: maySet,
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
 		Rows: []settingsapi.Row{a.calls.Row(), &settingsapi.Section[mail, mailSecrets]{
 			Section: post, Codes: []errcode.Code{"mail_unknown_host"},
+			Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"port"}}},
 			Removes: func(was, now mail) (fields []string) {
 				if now.Port < was.Port {
 					fields = []string{"port"}
@@ -250,7 +256,15 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 			}
 			return a.calls.Apply(ctx)
 		},
-	})
+	}
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return of.Begin(ctx, tx, hasData) })
+	}
+	if a.applied = errors.Join(err, a.calls.Apply(ctx)); a.applied != nil && !a.goesOn {
+		t.Fatal(a.applied)
+	}
+	set, err := settingsapi.Adapter(of)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,6 +487,36 @@ func TestOneBackupAtATime(t *testing.T) {
 	}
 }
 
+// The nightly run has made its backups and still holds the turn, for it gives room back to the
+// disk. Who asks for one then has heard yes, and gets it.
+func TestABackupWaitsForItsTurn(t *testing.T) {
+	a := newApp(t)
+	var once sync.Once
+	var asked backupapi.Attempt
+	ask := func() {
+		if a.b.State(time.Now()).Running != nil || len(a.runs(t)) == 0 {
+			return
+		}
+		once.Do(func() {
+			asked = as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", ""))
+			time.Sleep(200 * time.Millisecond) // it has found the turn taken
+			if v := as[backupapi.Attempt](t, http.StatusOK, a.call(t, http.MethodGet, "backups/attempts/"+string(asked.Attempt), "")); v.Ended != nil {
+				t.Errorf("beside the nightly run: %+v", v)
+			}
+		})
+	}
+	a.changed.Store(&ask)
+	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); err != nil {
+		t.Fatal(err)
+	}
+	if asked.Attempt == "" {
+		t.Fatal("nobody could ask while the nightly run held the turn")
+	}
+	if v := a.ended(t, asked.Attempt); v.Failed != "" || v.Run == "" {
+		t.Errorf("after it: %+v, want a backup", v)
+	}
+}
+
 func TestAKeyMakesOneInFiveMinutes(t *testing.T) {
 	a := newApp(t)
 	key := []string{"Authorization", "Bearer made-up", "Account-Expect", ""}
@@ -571,6 +615,9 @@ func TestABackupComesBack(t *testing.T) {
 	if s.Counts["notes"] != 1 || s.Counts["people"] != 2 {
 		t.Errorf("the app has %v, want the notes of then and the people of today", s.Counts)
 	}
+	if a.confirmed(t) {
+		t.Error("the settings of then count as confirmed, since those of today were")
+	}
 
 	past := as[backupapi.Replaced](t, http.StatusOK, a.call(t, http.MethodGet, "backups/replaced", ""))
 	if len(past.States) != 1 || past.Unread || past.States[0].By != "restore" || past.States[0].Refused != "" || !slices.Equal(past.States[0].Files, []string{"app"}) {
@@ -587,6 +634,9 @@ func TestABackupComesBack(t *testing.T) {
 	}
 	if s := a.state(t); s.Change == nil || s.Change.State != past.States[0].State || s.Change.Refused != "" || s.Counts["notes"] != 2 {
 		t.Errorf("after the way back: %+v, %+v", s.Change, s.Counts)
+	}
+	if !a.confirmed(t) {
+		t.Error("the state of before the restore was confirmed, and is not after the way back")
 	}
 }
 
@@ -796,6 +846,10 @@ func TestTheSettings(t *testing.T) {
 	tag := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", "")).Tag
 	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":4,"nightly":0,"by_hand":1,"by_key":0}}`, "If-Match", `"`+tag+`"`); got.status != http.StatusOK || a.hour() != 4 {
 		t.Fatalf("%d %s, and the hour is %d", got.status, got.body, a.hour())
+	}
+	a.saved(t, 24*time.Hour)
+	if err := a.calls.Apply(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	a.made(t)
 	time.Sleep(1100 * time.Millisecond) // the name of a file has its second
@@ -1074,7 +1128,7 @@ func TestAStoreIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.set = nil
-	a.start(t, sqlitestore.Create)
+	a.start(t, sqlitestore.CreateAnew)
 	r := a.runs(t)
 	if a.chosen(t) != "nas" || len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"other_store"}) {
 		t.Fatalf("%q is chosen, with %+v", a.chosen(t), r)
@@ -1090,6 +1144,146 @@ func TestAStoreIsLost(t *testing.T) {
 	a.again(t)
 	if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["notes"] != 1 {
 		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
+// One file is damaged. Its backups are of this server all the same, and nobody is told that
+// they belong to another.
+func TestADamagedFileKeepsItsBackups(t *testing.T) {
+	a := newApp(t)
+	a.note1(t, "people", "people", "ada")
+	run := a.made(t).Run
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a.root, "live", "people.db"), bytes.Repeat([]byte("no file "), 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	// The app counts its jobs in the file that is damaged.
+	a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+		c.RestartNote = func(context.Context) (string, error) { _, err := a.set.DB("people"); return "", err }
+	})
+	if _, err := a.set.DB("people"); !errors.Is(err, sqlitestore.ErrDamaged) {
+		t.Fatalf("the file is %v, want it damaged", err)
+	}
+	a.state(t)
+	if r := a.runs(t); len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"today_unreadable:people"}) {
+		t.Fatalf("the backups are %+v, want one that asks about the file of today alone", r)
+	}
+	// The other server has the same folder. One file that is open tells its backups apart.
+	other := newApp(t)
+	other.note1(t, "people", "people", "bob")
+	time.Sleep(time.Second) // the names of the files have whole ones
+	other.made(t)
+	hers := other.runs(t)[0]
+	for _, f := range hers.Files {
+		b, err := os.ReadFile(filepath.Join(other.root, "backups", f.Name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(a.root, "backups", f.Name), b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := a.runs(t)
+	i := slices.IndexFunc(runs, func(r backupapi.Run) bool { return r.Run == hers.Run })
+	if i < 0 || !slices.Contains(runs[i].Asks, "other_store") {
+		t.Fatalf("the list is %+v, want the other server's to ask", runs)
+	}
+	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(hers.Run)+`","agreed":["today_unreadable:people"]}`); got.code != backupapi.CodeNotAgreed || got.reason != "other_store" {
+		t.Errorf("the other server's: %d %s", got.status, got.body)
+	}
+	for _, files := range []string{"", `,"files":["app","people"]`} {
+		if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"`+files+`}`); got.code != backupapi.CodeNotAgreed || got.reason != "today_unreadable" || a.restart.Load() != 0 {
+			t.Errorf("without a yes: %d %s, want it asked before the app ends", got.status, got.body)
+		}
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"]}`))
+	a.again(t)
+	s := a.state(t)
+	_, unread := s.Counts["people"]
+	if _, is := s.Counts["notes"]; unread || !is || s.Change == nil || s.Change.Refused != "" {
+		t.Errorf("the other file alone: %+v, with %v now, want the number of the notes alone", s.Change, s.Counts)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","agreed":["today_unreadable:people"]}`))
+	a.again(t)
+	if s = a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
+		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
+func (a *app) confirmed(t *testing.T) bool {
+	t.Helper()
+	s := as[settingsapi.Sections](t, http.StatusOK, a.call(t, http.MethodGet, "settings/sections", ""))
+	return s.Confirmed != nil && *s.Confirmed
+}
+
+// Somebody keeps 30 backups, the store is damaged, and they bring it back. The number belongs to the
+// installation, so it is only offered then, and the 7 of a new one count. No backup goes before
+// somebody has confirmed the settings.
+func TestTheNumbersCountOnceTheyAreConfirmed(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":30,"by_key":3}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	if !a.confirmed(t) {
+		t.Error("a new app without data asks whether its settings are right")
+	}
+	var run backupapi.Name
+	for range 8 {
+		run = a.made(t).Run
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"],"agreed":["today_unreadable:app"]}`))
+	live, err := filepath.Glob(filepath.Join(a.root, "live", "app*"))
+	if err = errors.Join(err, a.set.Close(context.Background())); err != nil || len(live) == 0 {
+		t.Fatal(live, err)
+	}
+	for _, f := range live {
+		if err := os.WriteFile(f, []byte("the disk was full"), 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	a.start(t, sqlitestore.Open)
+	a.made(t)
+	if n := len(a.runs(t)); n != 9 || a.confirmed(t) {
+		t.Errorf("after the restore there are %d backups, confirmed %t, want all 9 and nobody who has confirmed", n, a.confirmed(t))
+	}
+	if got := a.call(t, http.MethodPost, "settings/confirm", "", "If-Match", `"`+as[settingsapi.Sections](t, http.StatusOK, a.call(t, http.MethodGet, "settings/sections", "")).Tag+`"`); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Fatalf("%d %s, confirmed %t", got.status, got.body, a.confirmed(t))
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 10 {
+		t.Errorf("within a day of the yes there are %d, want all 10", n)
+	}
+	a.saved(t, 24*time.Hour)
+	if err := a.calls.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 7 {
+		t.Errorf("a day after they are confirmed there are %d, want 7", n)
+	}
+}
+
+// Somebody makes their backups in another way and has switched a kind off. It stays off after
+// a restore, also before anybody has confirmed the settings.
+func TestAKindThatIsOffStaysOff(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	run := a.made(t).Run
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":7,"by_key":0}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"}`))
+	a.again(t)
+	if a.confirmed(t) {
+		t.Fatal("the restore was confirmed already")
+	}
+	v := as[backupapi.Attempt](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/make", "", "Authorization", "Bearer made-up", "Account-Expect", ""))
+	if v = a.ended(t, v.Attempt); v.Failed != backupapi.TroubleNotKept {
+		t.Errorf("a key makes one: %+v", v)
 	}
 }
 

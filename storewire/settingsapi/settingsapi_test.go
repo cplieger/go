@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +66,7 @@ const hint = "AAAAAAAAAAAAAAAAAAAAAA"
 // app is an app with three sections: one with a secret, one that belongs to the
 // installation, and one whose rule reads the first.
 type app struct {
+	of     *settingsapi.Set
 	set    *sqlitestore.Set
 	api    *httpwire.API
 	mail   *settings.Section[mail]
@@ -86,7 +90,7 @@ func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) h
 	if a.key {
 		p, scheme = httpwire.KeyPrincipal("k:1", nil), "key"
 	}
-	if access.Scope == a.lacks {
+	if access.Scope == a.lacks || !slices.Contains(access.Schemes, scheme) {
 		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
 	}
 	return httpwire.Admitted(r.Context(), p, scheme)
@@ -107,12 +111,12 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 }
 
 func TestWhatRemovesAsksFor(t *testing.T) {
-	yes := func(_, _ site) []string { return []string{"address"} }
+	yes, moves := func(_, _ site) []string { return []string{"address"} }, []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"address"}}}
 	local := func() *settings.Section[site] { return &settings.Section[site]{Name: "site", Local: true} }
 	for name, row := range map[string]settingsapi.Row{
-		"nothing to ask for":          &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
+		"nothing to ask for":          &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes, Effects: moves},
 		"a right and nobody who asks": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
-		"a key and no right for it":   &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes, RemoveAction: "move", RemoveByKey: true},
+		"a key and no right for it":   &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes, Effects: moves, RemoveAction: "move", RemoveByKey: true},
 		"a key and nothing deleted":   &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveByKey: true},
 	} {
 		var set settingsapi.Set
@@ -125,7 +129,7 @@ func TestWhatRemovesAsksFor(t *testing.T) {
 
 	// Without May nobody can say who has another right than the one of the set.
 	one := settings.Section[site]{Name: "site", Local: true}
-	sections, err := settings.New("test", sealed.New([32]byte{1}), &one)
+	sections, err := settings.New("test", sealed.New([32]byte{1}), httpwire.FieldsRefused, &one)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +137,7 @@ func TestWhatRemovesAsksFor(t *testing.T) {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
 		set.Settings, set.Tables, set.May, set.Read.Scope = sections, nil, nil, "settings"
-		set.Rows = []settingsapi.Row{&settingsapi.Section[site, settingsapi.NoSecrets]{Section: &one, Removes: yes, RemoveRight: right}}
+		set.Rows = []settingsapi.Row{&settingsapi.Section[site, settingsapi.NoSecrets]{Section: &one, Removes: yes, Effects: moves, RemoveRight: right}}
 		if _, err := settingsapi.Adapter(set); (err == nil) != want {
 			t.Errorf("the right %q in a set without May: %v", right, err)
 		}
@@ -146,7 +150,7 @@ func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Removes, r.RemoveRight = fewerHours, "history.delete"
+				r.Removes, r.RemoveRight, r.Effects = fewerHours, "history.delete", byHours
 			}
 		}
 	})
@@ -169,6 +173,8 @@ func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	}
 }
 
+var byHours = []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"hours"}}}
+
 func fewerHours(was, now scan) (fields []string) {
 	if now.Hours < was.Hours {
 		fields = []string{"hours"}
@@ -183,7 +189,7 @@ func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Removes, r.RemoveRight, r.RemoveAction, r.Importer = fewerHours, "history.delete", "shorten_history", &importer
+				r.Removes, r.Effects, r.RemoveRight, r.RemoveAction, r.Importer = fewerHours, byHours, "history.delete", "shorten_history", &importer
 			}
 		}
 	})
@@ -245,12 +251,27 @@ func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
 	}
 }
 
+// breakStored puts a text in the place of a stored number, as another version may have it.
+func (a *app) breakStored(t *testing.T, path string) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, ?, 'many')", path)
+			return err
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A page says what a save deletes before anybody presses Save.
 func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Removes, r.RemoveRight, r.ReadRight = fewerHours, "history.delete", "history_read"
+				r.Removes, r.Effects, r.RemoveRight, r.ReadRight = fewerHours, byHours, "history.delete", "history_read"
 				r.Warns = []errcode.Code{settingsapi.CodeDeletes} // as an app that had it before
 			}
 		}
@@ -283,13 +304,113 @@ func TestACheckWarnsOfWhatTheSaveDeletes(t *testing.T) {
 	}
 }
 
+// "212 runs, the oldest from 3 March", and nothing where nothing goes.
+func TestACheckSaysHowMuchTheSaveDeletes(t *testing.T) {
+	march := time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)
+	broken := errors.New("the disk does not answer")
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.Effects = fewerHours, "history.delete", byHours
+				r.Losses = func(ctx context.Context, q sqlitestore.Queryer, now scan, field string) (l settingsapi.Loss, err error) {
+					if field != "hours" {
+						t.Errorf("asked for the field %q", field)
+					}
+					switch now.Hours {
+					case 23: // nothing is that old yet
+						return l, nil
+					case 22:
+						return settingsapi.Loss{Count: 1}, nil
+					case 21:
+						return l, broken
+					}
+					l, _, err = sqlitestore.One(ctx, q, func(r *sql.Rows) (settingsapi.Loss, error) {
+						l := settingsapi.Loss{OldestAt: march}
+						return l, r.Scan(&l.Count)
+					}, "select 212")
+					return l, err
+				}
+			}
+		}
+	})
+	for hours, want := range map[string]string{
+		"20": `{"fields":{},"warnings":[{"oldest_at":"2026-03-03T08:00:00Z","code":"save_deletes","field":"value.hours","count":212}]}`,
+		"22": `{"fields":{},"warnings":[{"code":"save_deletes","field":"value.hours","count":1}]}`,
+		"23": `{"fields":{},"warnings":[]}`,
+	} {
+		var got, wanted any
+		body := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":`+hours+`,"report":false}}`).body
+		if err := errors.Join(json.Unmarshal([]byte(body), &got), json.Unmarshal([]byte(want), &wanted)); err != nil || !reflect.DeepEqual(got, wanted) {
+			t.Errorf("%s hours: %s, %v, want %s", hours, body, err, want)
+		}
+	}
+	if got := a.call(t, http.MethodPost, "scan/check", "", `{"value":{"hours":21,"report":false}}`); got.status != http.StatusInternalServerError {
+		t.Errorf("a count that fails: %d %s", got.status, got.body)
+	}
+	a.lacks = "history.delete"
+	if got := a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":23,"report":false}}`); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("a save that deletes nothing yet asks for its right as well: %d %s", got.status, got.body)
+	}
+	if v := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")); v.Value.Hours != 24 {
+		t.Errorf("after the refused save there are %d hours, want 24", v.Value.Hours)
+	}
+}
+
+// Two entries that no path can name are told at the map, and nobody knows whether they mean
+// the same things. Of a stored value that cannot be read nobody knows how much goes either.
+func TestACheckOfAMapSaysOnlyANumberThatHolds(t *testing.T) {
+	var removes []string
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+			Section: section, RemoveAction: "shorten_history",
+			Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes}},
+			Removes: func(_, _ map[string]scan) []string { return removes },
+			Losses: func(_ context.Context, _ sqlitestore.Queryer, _ map[string]scan, field string) (settingsapi.Loss, error) {
+				if !slices.Contains(removes, field) {
+					t.Errorf("asked for %q, which Removes does not name", field)
+				}
+				return settingsapi.Loss{Count: 5, OldestAt: time.Date(2026, 3, 3, 8, 0, 0, 0, time.UTC)}, nil
+			},
+		}}
+	})
+	const value = `{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false}}`
+	const number, none = `,"count":5,"oldest_at":"2026-03-03T08:00:00Z"`, ""
+	check := func(name string, want map[string]string) {
+		t.Helper()
+		body := a.call(t, http.MethodPost, "machines/check", "", `{"value":`+value+`}`).body
+		for field, more := range want {
+			if w := `{"code":"save_deletes","field":"` + field + `"` + more + `}`; !strings.Contains(body, w) {
+				t.Errorf("%s: %s, want %s in it", name, body, w)
+			}
+		}
+		if n := strings.Count(body, "save_deletes"); n != len(want) {
+			t.Errorf("%s: %d warnings in %s, want %d", name, n, body, len(want))
+		}
+	}
+	view[map[string]scan](t, a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":`+value+`}`))
+	removes = []string{"[nas]", "[/config]", "[nas]"} // one of them by two conditions
+	check("each at a place of its own", map[string]string{"value[nas]": number, "value": number})
+	removes = []string{"[/config].hours", "[/config].report"}
+	check("two at the map", map[string]string{"value": none})
+	a.breakStored(t, `$."/config".hours`)
+	removes = nil
+	check("one that cannot be read", map[string]string{"value": none})
+	removes = []string{"[/data]"}
+	check("and another at the same place", map[string]string{"value": none})
+}
+
 // "Delete the history" takes a key with the right, or a person who has just signed in. A
 // shorter time for it asks for the same.
 func TestAKeyWithTheRightDeletesByASaveToo(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Removes, r.RemoveRight, r.RemoveAction, r.RemoveByKey = fewerHours, "history.delete", "shorten_history", true
+				r.Removes, r.Effects, r.RemoveRight, r.RemoveAction, r.RemoveByKey = fewerHours, byHours, "history.delete", "shorten_history", true
 			}
 		}
 	})
@@ -336,11 +457,12 @@ func TestADeletionInAMapIsToldAtItsEntry(t *testing.T) {
 	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
 			Section: section, RemoveAction: "shorten_history",
+			Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes}},
 			Removes: func(was, now map[string]scan) (fields []string) {
 				for name, m := range was {
 					if now[name].Hours < m.Hours {
@@ -442,7 +564,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	}
 	siteSection := &settings.Section[site]{Name: "site", Local: true}
 	scanSection := &settings.Section[scan]{Name: "scan", Default: func() scan { return scan{Hours: 24} }}
-	sections, err := settings.New("test", seal, a.mail, siteSection, scanSection)
+	sections, err := settings.New("test", seal, httpwire.FieldsRefused, a.mail, siteSection, scanSection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +610,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 				Section: scanSection, Codes: []errcode.Code{"scan_no_mail"},
 				Rule: func(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, _ *scan, s scan) error {
 					m, err := a.mail.Get(ctx, q)
-					if s.Report && (m.Value.Host == "" || m.Value.Port == 25) {
+					if s.Report && (m.Host == "" || m.Port == 25) {
 						f.Refuse("report", "scan_no_mail", "report")
 					}
 					return err
@@ -501,12 +623,15 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 		e(&set)
 	}
 	a.config = func() sqlitestore.Config {
-		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), {Name: "app", Steps: append([]sqlitestore.Step{notes}, a.later...)}}}}}
+		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), settingsapi.Part(), {Name: "app", Steps: append([]sqlitestore.Step{notes}, a.later...)}}}}}
 	}
+	_, fresh := os.Stat(dir)
 	if a.set, err = open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = a.set.Close(context.Background()) })
+	a.of = &set
+	a.begin(t, fresh == nil)
 	adapter, err := settingsapi.Adapter(set)
 	if err != nil {
 		t.Fatal(err)
@@ -514,7 +639,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	own := httpwire.Spec{Status: http.StatusUnprocessableEntity, Remediation: "Change it.", NoEffect: true}
 	catalog, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{
 		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Ask.", NoEffect: true, PreLookup: true},
-		"mail_no_root":   own, "mail_no_password": own, "mail_unknown_host": own, "mail_in_the_open": own, "scan_no_mail": own,
+		"mail_no_root":   own, "mail_no_password": own, "mail_unknown_host": own, "mail_in_the_open": own, "scan_no_mail": own, "scan_no_folder": own,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -529,6 +654,23 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	}
 	a.serve(t)
 	return a
+}
+
+// begin is the first word of the app to its store.
+func (a *app) begin(t testing.TB, hasData bool) {
+	t.Helper()
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error { return a.of.Begin(ctx, tx, hasData) })
+}
+
+func (a *app) inSave(t testing.TB, do func(context.Context, *sqlitestore.Tx) error) {
+	t.Helper()
+	db, err := a.set.DB("app")
+	if err == nil {
+		err = db.Save(t.Context(), do)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // start serves the app, as it does when its program starts.
@@ -719,7 +861,7 @@ func TestTheHistoryTheListAndAllOfThem(t *testing.T) {
 		tag = view[scan](t, a.call(t, http.MethodPut, "scan", tag, `{"value":{"report":false,"hours":`+hours+`}}`)).Tag
 	}
 	list := a.call(t, http.MethodGet, "sections", "", "")
-	if want := `{"name":"scan","title":"scan","invalid":false,"secret_missing":false,"offered":false}`; list.status != http.StatusOK || !strings.Contains(list.body, `"name":"mail","title":"Mail"`) || !strings.Contains(list.body, `"by":"ada"},`+want[1:]) {
+	if want := `{"name":"scan","title":"scan","invalid":false,"secret_missing":false,"offered":false,"effects":[]}`; list.status != http.StatusOK || !strings.Contains(list.body, `"name":"mail","title":"Mail"`) || !strings.Contains(list.body, `"by":"ada"},`+want[1:]) {
 		t.Errorf("the sections: %s", list.body)
 	}
 	type page struct {
@@ -936,7 +1078,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) { s.Needs = [][]string{{"scan", "site"}, {"hosts"}, {"mail"}} })
 	lacks := func(when, want string) {
 		t.Helper()
-		if got := a.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":`+want+`}`) {
+		if got := a.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":`+want+`,"confirmed":true`) {
 			t.Errorf("%s: %s, want %s missing", when, got.body, want)
 		}
 	}
@@ -962,7 +1104,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 		s.Needs = [][]string{{"hosts"}}
 		s.Tables[0].IsSet = func(context.Context, *sqlitestore.Tx) (bool, error) { return true, nil }
 	})
-	if got := all.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[]}`) {
+	if got := all.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":[],"confirmed":true`) {
 		t.Errorf("a table that says itself that it is set: %s", got.body)
 	}
 	fussy := newApp(t, func(s *settingsapi.Set) {
@@ -970,7 +1112,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 		s.Tables[0].IsSet = func(context.Context, *sqlitestore.Tx) (bool, error) { return false, nil }
 	})
 	view[mail](t, fussy.call(t, http.MethodPut, "mail", view[mail](t, fussy.call(t, http.MethodGet, "mail", "", "")).Tag, `{"value":{"headers":{},"host":"one.example.org","user":"","port":25}}`))
-	if got := fussy.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[["hosts"]]}`) {
+	if got := fussy.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":[["hosts"]],"confirmed":true`) {
 		t.Errorf("a table with a row that says itself that it is not set: %s", got.body)
 	}
 
@@ -979,8 +1121,8 @@ func TestWhatTheAppLacks(t *testing.T) {
 		s.Needs = [][]string{{"machine", "scan"}, {"machine"}}
 		s.Has = map[string]func(context.Context, *sqlitestore.Tx) (bool, error){"machine": func(context.Context, *sqlitestore.Tx) (bool, error) { return joined, nil }}
 	})
-	for want := `"missing":[["machine","scan"],["machine"]]}`; ; want, joined = `"missing":[]}`, true {
-		if got := hosts.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, want) {
+	for want := `"missing":[["machine","scan"],["machine"]],"confirmed":true`; ; want, joined = `"missing":[],"confirmed":true`, true {
+		if got := hosts.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, want) {
 			t.Errorf("what the app answers for itself, %v: %s", joined, got.body)
 		}
 		if joined {
@@ -1000,7 +1142,7 @@ func TestWhatTheAppLacks(t *testing.T) {
 		t.Fatalf("the import: %d %s", got.status, got.body)
 	}
 	other.lacks = "secrets"
-	if got := other.call(t, http.MethodGet, "sections", "", ""); !strings.HasSuffix(got.body, `"missing":[["mail"]]}`) || strings.Contains(got.body, `"name":"mail"`) {
+	if got := other.call(t, http.MethodGet, "sections", "", ""); !strings.Contains(got.body, `"missing":[["mail"]],"confirmed":true`) || strings.Contains(got.body, `"name":"mail"`) {
 		t.Errorf("a section whose secret has to be typed again: %s", got.body)
 	}
 
@@ -1173,8 +1315,149 @@ func TestAStricterVersionLetsTheRestBeSaved(t *testing.T) {
 	}
 }
 
+// The version before kept a history for ever as -1, and this one calls that malformed. Whoever
+// puts 30 in its place deletes, though 30 is more.
+func TestAValueThatTheAppNoLongerTakesCanDelete(t *testing.T) {
+	type history struct {
+		Days int `json:"days"`
+	}
+	section := &settings.Section[history]{Name: "history", Default: func() history { return history{Days: 90} }, Check: func(f settings.Findings, v history) {
+		if v.Days < 0 {
+			f.Refuse("days", errcode.FieldMalformed, "days")
+		}
+	}}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[history, settingsapi.NoSecrets]{
+			Section: section, RemoveRight: "history.delete", Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"days"}}},
+			Removes: func(was, now history) []string {
+				if now.Days < was.Days {
+					return []string{"days"}
+				}
+				return nil
+			},
+		}}
+	})
+	tag := func() string { return view[history](t, a.call(t, http.MethodGet, "history", "", "")).Tag }
+	view[history](t, a.call(t, http.MethodPut, "history", tag(), `{"value":{"days":100}}`))
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, '$.days', -1) where name = 'history'")
+		return err
+	})
+	a.lacks = "history.delete"
+	if got := a.call(t, http.MethodPut, "history", tag(), `{"value":{"days":30}}`); got.code != settingsapi.CodeRightMissing {
+		t.Errorf("30 days in place of for ever: %d %s, want that it asks for the right to delete", got.status, got.body)
+	}
+}
+
+// An update has moved the limit of a field that each machine has. One machine has more stored
+// than it takes now: no job goes by that, and all others go on.
+func TestAnEntryBeyondItsLimitIsNotValid(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{Section: section}}
+	})
+	save := func(tag, value string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "machines", tag, `{"value":`+value+`}`)
+	}
+	read := func() settingsapi.View[map[string]scan] {
+		t.Helper()
+		return view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", ""))
+	}
+	view[map[string]scan](t, save(read().Tag, `{"nas":{"hours":9,"report":false},"attic":{"hours":4,"report":false}}`))
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, '$.nas.hours', 0) where name = 'machines'")
+		return err
+	})
+	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if _, err := section.Get(ctx, tx, "[nas].hours"); !errors.Is(err, settings.ErrInvalid) {
+			t.Errorf("a job gets the hours of nas: %v, want ErrInvalid", err)
+		}
+		v, err := section.Get(ctx, tx, "[attic].hours")
+		if err != nil || v["attic"].Hours != 4 {
+			t.Errorf("the hours of the attic are %v, %v, want 4", v["attic"].Hours, err)
+		}
+		return nil
+	})
+	v := read()
+	if len(v.Invalid) != 1 || v.Invalid[0].Path != "value[nas].hours" || v.Invalid[0].Code != errcode.FieldRange {
+		t.Errorf("the page hears of %+v, want the range of value[nas].hours", v.Invalid)
+	}
+	v = view[map[string]scan](t, save(v.Tag, `{"nas":{"hours":3,"report":false},"attic":{"hours":5,"report":false}}`))
+	if len(v.Invalid) != 0 {
+		t.Errorf("a save that sets it right leaves %+v", v.Invalid)
+	}
+	file := regexp.MustCompile(`("hours":\s*)5`).ReplaceAllString(a.call(t, http.MethodGet, "export", "", "").body, "${1}0")
+	if got := a.call(t, http.MethodPost, "import", "", file); got.fields["machines[attic].hours"] != errcode.FieldRange || len(got.fields) != 1 {
+		t.Errorf("a file with another wrong one: %d %s, want the range of machines[attic].hours", got.status, got.body)
+	}
+}
+
+// The report goes into a folder that can lie on a share. The save looks at it before its turn,
+// and the check says nothing about it.
+func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
+	var a *app
+	there, asked, share := false, 0, error(nil)
+	a = newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Look = func(ctx context.Context, now scan) (any, error) {
+					asked++
+					if now.Hours != 7 {
+						t.Errorf("it looks for %+v, want the hours of the save", now)
+					}
+					// Another save has its turn meanwhile.
+					db, err := s.File()
+					if err == nil {
+						err = db.Save(context.WithoutCancel(ctx), func(context.Context, *sqlitestore.Tx) error { return nil })
+					}
+					return there, errors.Join(err, share)
+				}
+				r.Codes = append(r.Codes, "scan_no_folder")
+				r.Rule = func(ctx context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *scan, _ scan) error {
+					if is, looked := settingsapi.Looked(ctx).(bool); looked && !is {
+						f.Refuse("hours", "scan_no_folder", "hours")
+					}
+					return nil
+				}
+			}
+		}
+	})
+	tag := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	const body = `{"value":{"hours":7,"report":false}}`
+	if got := a.call(t, http.MethodPost, "scan/check", "", body); got.body != `{"fields":{},"warnings":[]}` || asked != 0 {
+		t.Errorf("the check says %s and has looked %d times, want nothing", got.body, asked)
+	}
+	if got := a.call(t, http.MethodPut, "scan", tag, body); got.fields["value.hours"] != "scan_no_folder" || asked != 1 {
+		t.Errorf("without the folder: %d %s, looked %d times", got.status, got.body, asked)
+	}
+	there = true
+	if got := a.call(t, http.MethodPut, "scan", tag, body); got.status != http.StatusOK {
+		t.Errorf("with it: %d %s", got.status, got.body)
+	}
+	// The answer was lost, and the share has gone when the page sends the save again.
+	share = errors.New("the share does not answer")
+	if got := a.call(t, http.MethodPut, "scan", tag, body); got.status != http.StatusOK {
+		t.Errorf("sent again, though it has landed: %d %s", got.status, got.body)
+	}
+	tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	if got := a.call(t, http.MethodPut, "scan", tag, `{"value":{"hours":7,"report":true}}`); got.status != http.StatusInternalServerError {
+		t.Errorf("a new save beside a share that is gone: %d %s", got.status, got.body)
+	}
+}
+
 func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
-	section := func(name string) *settings.Section[scan] { return &settings.Section[scan]{Name: name} }
+	section := func(name string) *settings.Section[scan] {
+		return &settings.Section[scan]{Name: name, Default: func() scan { return scan{Hours: 24} }}
+	}
 	type wrong struct {
 		Token httpwire.Secret `json:"token,omitzero"`
 	}
@@ -1182,9 +1465,16 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 		Token string `json:"token"`
 	}
 	for want, edit := range map[string]func(*settingsapi.Set){
-		"it needs Settings, File and Who":  func(s *settingsapi.Set) { s.Who = nil },
-		"the section \"extra\" has no row": func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
-		"the row \"mail\" has no section":  func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
+		"it needs Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
+		"do not know what the types say": func(s *settingsapi.Set) {
+			s.Settings, _ = settings.New("test", nil, nil, section("scan"))
+		},
+		"the section \"extra\" has no row": func(s *settingsapi.Set) {
+			s.Settings, _ = settings.New("test", nil, httpwire.FieldsRefused, section("scan"), section("extra"))
+		},
+		"the row \"mail\" has no section": func(s *settingsapi.Set) {
+			s.Settings, _ = settings.New("test", nil, httpwire.FieldsRefused, section("scan"))
+		},
 		"cannot be named \"import\"": func(s *settingsapi.Set) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("import")})
 		},
@@ -1324,7 +1614,7 @@ func TestASectionThatIsAMap(t *testing.T) {
 			on := false
 			a := newApp(t, func(s *settingsapi.Set) {
 				var err error
-				if s.Settings, err = settings.New("test", nil, kinds); err != nil {
+				if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, kinds); err != nil {
 					t.Fatal(err)
 				}
 				s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[text]scan, settingsapi.NoSecrets]{
@@ -1363,7 +1653,7 @@ func TestASectionThatIsAFormOfTheApp(t *testing.T) {
 	}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, form); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, form); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]any, settingsapi.NoSecrets]{Section: form, Codes: []errcode.Code{"scan_no_mail"}}}
@@ -1435,8 +1725,8 @@ func TestSavingIsAskedInEveryWrite(t *testing.T) {
 	a = newApp(t, func(s *settingsapi.Set) {
 		s.Codes = []errcode.Code{"scan_no_mail"}
 		s.Saving = func(ctx context.Context, tx *sqlitestore.Tx) error {
-			st, err := a.mail.Get(ctx, tx) // it reads the file as it was
-			heard = append(heard, "saving over "+string(st.Value.Host))
+			m, err := a.mail.Get(ctx, tx) // it reads the file as it was
+			heard = append(heard, "saving over "+string(m.Host))
 			if refuses {
 				return &httpwire.Error{Code: "scan_no_mail", Message: "no longer an owner"}
 			}
@@ -1478,7 +1768,7 @@ func TestSavingIsAskedInEveryWrite(t *testing.T) {
 	table := a.api.Table()
 	for i := range table.Endpoints {
 		ep := &table.Endpoints[i]
-		writes := strings.HasSuffix(ep.Name, ".save") || strings.HasSuffix(ep.Name, ".import")
+		writes := strings.HasSuffix(ep.Name, ".save") || strings.HasSuffix(ep.Name, ".import") || strings.HasSuffix(ep.Name, ".confirm")
 		if ep.Checks == "" && ep.Name != "settings.scan.save" && slices.Contains(ep.Errors, "scan_no_mail") != writes {
 			t.Errorf("%s publishes %v, want Saving's code where the call writes", ep.Name, ep.Errors)
 		}
@@ -1502,11 +1792,11 @@ func TestLandedRunsBeforeTheAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			leave() // the page is gone, and what follows from the save goes on
-			var st settings.Stored[mail]
-			if err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) { st, err = a.mail.Get(ctx, tx); return err }); err != nil {
+			var m mail
+			if err := db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) { m, err = a.mail.Get(ctx, tx); return err }); err != nil {
 				t.Errorf("what has landed cannot be read: %v", err)
 			}
-			heard = append(heard, string(st.Value.Host))
+			heard = append(heard, string(m.Host))
 			return nil
 		}
 	})
@@ -1639,7 +1929,7 @@ func TestASectionWithAnAccessOfItsOwn(t *testing.T) {
 	}
 	a := newApp(t, func(s *settingsapi.Set) { siteRow(s).SaveAccess = person })
 	for _, ep := range a.api.Table().Endpoints {
-		if want := ep.Name == "settings.site.save"; (ep.Access.RecentAuth != 0) != want {
+		if want := ep.Name == "settings.site.save" || ep.Name == "settings.confirm"; (ep.Access.RecentAuth != 0) != want {
 			t.Errorf("%s asks for %+v", ep.Name, ep.Access)
 		}
 	}

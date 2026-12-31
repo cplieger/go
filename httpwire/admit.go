@@ -16,7 +16,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 	if g == nil {
 		return a.anonymous(ep, next)
 	}
-	codes := slices.Clone(g.Codes(cloneAccess(ep.Access)))
+	codes := slices.Clone(a.o.guardCodes(cloneAccess(ep.Access)))
 	public, holds := ep.Access.Class == Public, rowHolds(ep)
 	if holds {
 		codes = append(codes, CodeHeldLimit)
@@ -30,8 +30,8 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 			return
 		}
 		if !eligible(ep.Access, adm.p, adm.scheme) {
-			a.log().ErrorContext(r.Context(), "httpwire: the guard admitted a principal the row does not admit, or by a scheme it does not accept, answered internal_not_run",
-				append([]any{attrRow, ep.Name, "kind", adm.p.kind}, a.schemeAttr(adm.scheme)...)...)
+			a.log().ErrorContext(r.Context(), "httpwire.guard.principal_ineligible",
+				append([]any{attrDetail, "The guard admitted a principal that the row does not admit, or one by a scheme that the row does not accept, so the request was refused with internal_not_run: let the guard refuse it.", attrRow, ep.Name, "kind", adm.p.kind}, a.schemeAttr(adm.scheme)...)...)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
@@ -39,7 +39,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		if !public {
 			hintOf(r).resolve(adm.p.hint)
 			if s.p.owner = a.o.cursorOwner(adm.p); s.p.owner == "" {
-				a.log().ErrorContext(r.Context(), "httpwire: WithCursorOwner answered \"\" for an admitted principal, answered internal_not_run", "row", ep.Name)
+				a.log().ErrorContext(r.Context(), "httpwire.cursor.owner_missing", "detail", "The function given to WithCursorOwner answered an empty text for an admitted principal, so the request was refused with internal_not_run: name an owner for each principal.", "row", ep.Name)
 				a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 				return
 			}
@@ -49,7 +49,7 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 		case adm.ctx != nil:
 			ctx = adm.ctx
 		case holds:
-			a.log().ErrorContext(ctx, "httpwire: the guard admitted a held or streaming row with no context to end it by, answered internal_not_run", "row", ep.Name)
+			a.log().ErrorContext(ctx, "httpwire.guard.context_missing", "detail", "The guard admitted a call with holds set and gave no context to end it by, so the request was refused with internal_not_run: pass Admitted a context that ends with the credential.", "row", ep.Name)
 			a.table.Catalog.WriteError(w, r, &Error{Code: CodeInternalNotRun})
 			return
 		}
@@ -87,11 +87,11 @@ func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes
 	challenge := strings.TrimSpace(adm.challenge)
 	switch {
 	case !slices.Contains(codes, e.Code):
-		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		a.log().ErrorContext(r.Context(), "httpwire.guard.code_undeclared", append([]any{attrDetail, "The guard refused with a code that its Codes does not list for the Access of the row, so the refusal was not sent: refuse with a listed code, or for Unknown() list accounts_unavailable there.", attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 		e = &Error{Code: CodeInternalError}
 	case spec.Status == http.StatusUnauthorized && challenge == "":
 		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.
-		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a 401 and no challenge", "row", ep.Name)
+		a.log().ErrorContext(r.Context(), "httpwire.guard.challenge_missing", "detail", "The guard refused with a 401 and gave no challenge for WWW-Authenticate, so the refusal was not sent: pass a challenge to Refuse.", "row", ep.Name)
 		e = &Error{Code: CodeInternalError}
 	case challenge != "":
 		put(w.Header(), fieldValue{headerChallenge, challenge})

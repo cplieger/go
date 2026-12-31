@@ -2,6 +2,21 @@
 
 This page lists, newest first, each change of ssrf that asks you to edit your code, and the edits. To find the steps between your pin and the new one, run `git diff ssrf/<your version>..ssrf/<new version> -- ssrf/docs/migrating.md` in a clone of cplieger/go, such as `git diff ssrf/v2.0.0-dev.9..ssrf/v2.0.0-dev.12 -- ssrf/docs/migrating.md`, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The message of a log line is a name
+
+Each message was a sentence, or began with one. It is a name now, and what the sentence said beyond the name stands in the field `detail`. If a test, an alert or a log query of yours looks for an old message, look for the name. A test that wants an old message to be absent passes without proving anything, so change it too.
+
+| Old message | Name |
+| --- | --- |
+| `ssrf control blocked` | `ssrf.control.blocked` |
+| `ssrf dial aborted` | `ssrf.dial.aborted` |
+| `ssrf dial blocked` | `ssrf.dial.blocked` |
+| `ssrf dial capped` | `ssrf.dial.capped` |
+| `ssrf dial failed` | `ssrf.dial.failed` |
+| `ssrf proxy failed` | `ssrf.proxy.failed` |
+| `ssrf redirect blocked` | `ssrf.redirect.blocked` |
+| `ssrf request blocked` | `ssrf.request.blocked` |
+
 ## Only 2000::/3 is public IPv6 space
 
 `IsPublicAddr`, `IsPublicHost`, `ValidateURL`, the URL policies and `SafeTransport` now refuse every IPv6 address outside `2000::/3`, but for NAT64 with a public IPv4 address inside. An IPv4-mapped address such as `::ffff:8.8.8.8` is still judged as IPv4. Inside `2000::/3` they also refuse the former 6bone `3ffe::/16` and what `2001::/23` holds beside the blocks IANA marks as globally reachable, three anycast addresses among it. [Blocked address ranges](blocked-ranges.md) has the list.

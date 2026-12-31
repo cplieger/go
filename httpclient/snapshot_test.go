@@ -1184,7 +1184,7 @@ func TestTheRetryLineNamesTheDecidingStatus(t *testing.T) {
 			}
 			retry := ""
 			for line := range strings.Lines(buf.String()) {
-				if strings.Contains(line, "request failed, retrying") {
+				if strings.Contains(line, "httpclient.request.retrying") {
 					retry = line
 				}
 			}

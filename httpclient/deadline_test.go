@@ -216,18 +216,19 @@ func TestDeadline_theWaitDoubles(t *testing.T) {
 // The line for the end names the attempts that were made.
 func TestDeadline_theLineCountsWhatWasMade(t *testing.T) {
 	opts := []httpclient.Option{httpclient.WithBaseDelay(8 * time.Second), httpclient.WithMaxAttempts(9)}
-	for line, call := range map[string]func(ctx context.Context, log httpclient.Option) error{
-		"httpclient: retries exhausted": func(ctx context.Context, log httpclient.Option) error {
+	const line = "httpclient.request.exhausted"
+	for name, call := range map[string]func(ctx context.Context, log httpclient.Option) error{
+		"Do": func(ctx context.Context, log httpclient.Option) error {
 			_, err := httpclient.Do(ctx, func(context.Context) (int, error) { return 0, errRefused }, opts[0], opts[1], log)
 			return err
 		},
-		"http retries exhausted": func(ctx context.Context, log httpclient.Option) error {
+		"GetBytes": func(ctx context.Context, log httpclient.Option) error {
 			client := &http.Client{Transport: &always{err: errRefused}, CheckRedirect: httpclient.DefaultRedirectPolicy}
 			_, err := httpclient.GetBytes(ctx, client, "http://jellyfin.example/", opts[0], opts[1], log)
 			return err
 		},
 	} {
-		t.Run(line, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				log, rec := capture.New()
 				ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
@@ -235,7 +236,7 @@ func TestDeadline_theLineCountsWhatWasMade(t *testing.T) {
 				if err := call(ctx, httpclient.WithLogger(log)); httpclient.CauseOf(err) != httpclient.CauseRefused {
 					t.Fatal(err)
 				}
-				if n := rec.Count(line); n != 1 || !rec.HasAttr(capture.Message(line), "attempts", "2") {
+				if n := rec.Count(line); n != 1 || !rec.HasAttr(line, "attempts", "2") {
 					t.Errorf("%d lines, %q, want one with 2 attempts", n, rec.Messages())
 				}
 			})
