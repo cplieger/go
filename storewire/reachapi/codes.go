@@ -31,7 +31,7 @@ const (
 // certificateSays is what to do about each reason.
 var certificateSays = map[httpserver.CertFilesReason]string{
 	httpserver.CertFilesHalf:        "Enter both files, the certificate and its key, or none.",
-	httpserver.CertFilesBadPath:     "Enter the full path, which begins with a slash.",
+	httpserver.CertFilesBadPath:     "Enter the full path, which begins with a slash and has no .. in it.",
 	httpserver.CertFilesMissing:     "Look whether the file is there and whether its folder is mounted into the app.",
 	httpserver.CertFilesLinkBroken:  "It is a link to a file that the app cannot find. Mount the whole folder, for certbot /etc/letsencrypt.",
 	httpserver.CertFilesUnreadable:  "The app cannot read it. Look whether the app may read the file, whether it is a file of 1 MiB at most, and whether its share answers within ten seconds.",
@@ -71,7 +71,7 @@ func Specs() map[errcode.Code]httpwire.Spec {
 		CodeShutsPage:         "With this list your app would refuse the page you are on now. Keep the proxy that you came through in the list and let it send X-Forwarded-Proto, or open the app by its IP address, from a device that is no proxy, and change it there.",
 		CodeCertificateByName: "Open the app by its IP address, and change the certificate there. A browser that knows this name does not accept the app's own.",
 		CodeAddressesUnread:   "The app cannot read the addresses of its machine at the moment. Try again.",
-		CodeGateway:           "This is an address of the machine itself or of its gateway. Trust it only when the proxy runs on the machine and not in a container: whoever reaches the app through it can claim any address.",
+		CodeGateway:           "This is an address of the machine itself or of its gateway. Trust it only when the proxy runs on the machine and not in a container. Whoever reaches the app through it can claim any address, and whoever opens the app from it without the proxy is refused.",
 		CodeNetwork:           "This is a whole network. Every device in it can claim any address. Enter the address of the proxy alone if it keeps one.",
 	}
 	maps.Copy(says, certificateCodes())

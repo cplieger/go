@@ -67,15 +67,15 @@ Call `reach.Apply` after every save of the app's names as well, before the answe
 | `pattern` | an entry of `trusted_proxies` or `monitoring_names` | It is no address or network, it names everybody, or it is no name of a host |
 | `duplicate` | such an entry | It is there twice |
 | `reach_shuts_this_page` | `trusted_proxies` | The page came through a proxy that would no longer be trusted, or from an address that would count as a proxy |
-| `reach_addresses_unread` | `trusted_proxies` | The app cannot read its machine's own addresses now, so it cannot judge a proxy |
+| `reach_addresses_unread` | `trusted_proxies` | The app cannot read its machine's own addresses now, so it cannot judge a new proxy. Every other change is saved |
 | `reach_certificate_needs_number` | `certificate_path` | The page was opened by a name of the certificate that would go. A browser that knows the name does not accept your app's own |
 | `certificate_<reason>` | `certificate_path` or `key_path` | The files cannot be used. The reasons are those of [`CertFilesError`](../../httpserver/docs/listener.md#a-certificate-from-outside) |
 
-The check while somebody types asks for no recent sign-in. So it says nothing of the files but that one of the two paths is missing, and the save says the rest. The save reads the files before it has its turn, so a share that hangs holds up nobody else.
+The check while somebody types asks for no recent sign-in. So it says nothing of the files but that one of the two paths is missing, or that the page was opened by a name that goes with them. The save says the rest. The save reads the files before it has its turn, so a share that hangs holds up nobody else.
 
 Two warnings stop no save. They count the entries that are new, so a person hears each once:
 
-- `reach_gateway_trusted`: the proxy is an address of the machine itself or of its gateway. Whoever comes through it can claim any address, so it is right only for a proxy that runs on the machine and not in a container.
+- `reach_gateway_trusted`: the proxy is an address of the machine itself or of its gateway. Whoever comes through it can claim any address, so it is right only for a proxy that runs on the machine and not in a container. The app takes nobody at this address for a visitor of its own any more: where a container runtime hands on all visitors under it, nobody can open the app without the proxy, and `Reset` is the way back.
 - `reach_network_trusted`: the entry is a whole network, and every device in it can claim any address.
 
 What breaks later, such as a certificate that nobody renews, is a condition of [`Ports.Conditions`](../../httpserver/docs/listener.md#conditions).

@@ -206,7 +206,7 @@ func (s *Section) change(ctx context.Context, do func(*Reach), seen ...string) (
 		}
 		var against refusals
 		c := ports.Check(ctx, portSettings(&st.Value))
-		judge(&against, &c, &st.Value)
+		judge(&against, &c, was.Value.TrustedProxies, &st.Value)
 		// What was wrong before is no reason to refuse the way back.
 		against = slices.DeleteFunc(against, func(x refusal) bool {
 			return !slices.Contains(st.Changed, x.at) || slices.ContainsFunc(was.Value.TrustedProxies, func(p Proxy) bool {
@@ -323,16 +323,16 @@ func (s *Section) rule(ctx context.Context, _ sqlitestore.Queryer, f *settingsap
 		return errNotOpen
 	}
 	c := ports.Check(ctx, portSettings(&now))
-	judge(f, &c, &now)
+	var old Proxies
+	if was != nil {
+		old = was.TrustedProxies
+	}
+	judge(f, &c, old, &now)
 	files, looked := settingsapi.Looked(ctx).(httpserver.CertFilesCheck)
 	if !looked && (now.CertificatePath == "" || now.KeyPath == "") {
 		files = ports.CheckFiles(ctx, certFiles(&now)) // which reads none then
 	}
 	judgeFiles(f, &files)
-	var old Proxies
-	if was != nil {
-		old = was.TrustedProxies
-	}
 	for code, n := range warnings(&c, old, now.TrustedProxies) {
 		f.WarnCount(code, n)
 	}
@@ -344,16 +344,18 @@ type refuser interface {
 	Refuse(path string, code errcode.Code, restsOn ...string)
 }
 
-// judge tells f what c has against v. What c says of the app's names does not count, since v
-// has none.
-func judge(f refuser, c *httpserver.PortsCheck, v *Reach) {
+// judge tells f what c has against v, whose proxies were was before. What c says of the app's
+// names does not count, since v has none.
+func judge(f refuser, c *httpserver.PortsCheck, was Proxies, v *Reach) {
 	for _, i := range c.Proxies.Positions {
 		f.Refuse(entry(atProxies, i), errcode.FieldPattern, entry(atProxies, i))
 	}
 	for _, i := range c.OpsHosts.Setting {
 		f.Refuse(entry(atMonitoring, i), errcode.FieldPattern, entry(atMonitoring, i))
 	}
-	if c.Proxies.RoutesUnreadable && len(v.TrustedProxies) > 0 {
+	// Without the machine's addresses nobody can tell what a new entry is. Those that were
+	// there before are no reason to refuse another change.
+	if c.Proxies.RoutesUnreadable && slices.ContainsFunc(v.TrustedProxies, func(p Proxy) bool { return !slices.Contains(was, p) }) {
 		f.Refuse(atProxies, CodeAddressesUnread, atProxies)
 	}
 	if c.LosesProxy {

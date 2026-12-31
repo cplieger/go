@@ -3,13 +3,18 @@ package reachapi_test
 import (
 	"cmp"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
 	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/core/sealed"
@@ -46,6 +52,8 @@ type home struct {
 	set     *sqlitestore.Set
 	client  *http.Client
 	log     *capture.Recorder
+	by      string   // the name a browser opens the app by, "" for localhost
+	from    string   // the address it comes from, "" for whatever it is
 	asked   sync.Map // what the guard was last asked for each row
 	opened  func()   // called each time the file of the settings is asked for
 	broken  error    // why the file of the settings is not open
@@ -227,11 +235,11 @@ func (h *home) call(through bool, method, path, tag string, body any) (status in
 		req.Header.Set("X-Forwarded-For", "192.0.2.7")
 		req.Header.Set("X-Forwarded-Proto", "https")
 	}
-	client := h.client
-	if through {
-		client = &http.Client{Transport: &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(proxy)}}).DialContext, DisableKeepAlives: true}}
+	if !through && h.by != "" {
+		req.Host = h.by
+		req.Header.Set("Origin", "https://"+h.by)
 	}
-	resp, err := client.Do(req)
+	resp, err := h.browser(through).Do(req)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -244,6 +252,27 @@ func (h *home) call(through bool, method, path, tag string, body any) (status in
 		h.t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, text)
 	}
 	return resp.StatusCode, out
+}
+
+// browser is what sends a call, from the proxy's address where through is set.
+func (h *home) browser(through bool) *http.Client {
+	h.t.Helper()
+	base, ok := h.client.Transport.(*http.Transport)
+	if !ok {
+		h.t.Fatal("the client has another transport")
+	}
+	tr, from := base.Clone(), h.from
+	tr.DisableKeepAlives = true
+	if through {
+		from = proxy
+	}
+	if from != "" {
+		tr.DialContext = (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}).DialContext
+	}
+	if h.by != "" {
+		tr.TLSClientConfig.ServerName = h.by
+	}
+	return &http.Client{Transport: tr}
 }
 
 // save saves v and answers the fields it is refused at with their codes, nil when it is
@@ -399,6 +428,76 @@ func TestSection_nobodyShutsThemselvesOut(t *testing.T) {
 	if bad := h.save(false, nil); bad != nil || len(trusted(h)) != 0 {
 		t.Errorf("at the app's own address the proxy cannot be taken away: refused at %v, trusted %v", bad, trusted(h))
 	}
+}
+
+// nginx without a proxy_set_header line, added on a page that came through it.
+func TestSection_aProxyThatDoesNotSayHowItWasReached(t *testing.T) {
+	h := newHome(t)
+	h.from = proxy
+	if got, want := h.save(false, map[string]any{"trusted_proxies": []string{proxy}}), map[string]string{"value.trusted_proxies": "reach_shuts_this_page"}; !maps.Equal(got, want) {
+		t.Errorf("refused at %v, want %v", got, want)
+	}
+}
+
+// A browser that knows a name by a certificate it trusts takes no other one there.
+func TestSection_theCertificateOfTheNameThatThePageWasOpenedBy(t *testing.T) {
+	h := newHome(t)
+	h.rename(name)
+	cert, key := outside(t, h, name)
+	files := map[string]any{"certificate_path": cert, "key_path": key}
+	if bad := h.save(false, files); bad != nil {
+		t.Fatalf("good files are refused at %v", bad)
+	}
+	h.by = name
+	gone := map[string]string{"value.certificate_path": "reach_certificate_needs_number"}
+	if got := h.save(false, nil); !maps.Equal(got, gone) {
+		t.Errorf("without the certificate: refused at %v, want %v", got, gone)
+	}
+	if got, _ := h.check(nil); !maps.Equal(got, gone) {
+		t.Errorf("the check without the certificate = %v, want %v", got, gone)
+	}
+	want := map[string]string{"value.certificate_path": "certificate_missing"}
+	if got := h.save(false, map[string]any{"certificate_path": cert + "x", "key_path": key}); !maps.Equal(got, want) {
+		t.Errorf("a mistyped path: refused at %v, want %v alone", got, want)
+	}
+	h.by = ""
+	if bad := h.save(false, nil); bad != nil {
+		t.Errorf("at the app's own address the certificate cannot be taken away: %v", bad)
+	}
+}
+
+// outside is a certificate for host in two files, which h's browser trusts.
+func outside(t *testing.T, h *home, host string) (cert, key string) {
+	t.Helper()
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(90 * 24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, private.Public(), private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cert, key = filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem")
+	text := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	for file, b := range map[string][]byte{cert: text, key: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: secret})} {
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr, ok := h.client.Transport.(*http.Transport)
+	if !ok || !tr.TLSClientConfig.RootCAs.AppendCertsFromPEM(text) {
+		t.Fatal("the browser does not take the certificate")
+	}
+	return cert, key
 }
 
 func TestNew_anOwnerAloneSavesTheSection(t *testing.T) {
