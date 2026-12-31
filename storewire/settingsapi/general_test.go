@@ -3,7 +3,11 @@ package settingsapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -15,6 +19,41 @@ import (
 	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire/settingsapi"
 )
+
+// Whoever has set TZ keeps their hour as long as nobody saves another zone.
+func TestWithoutATimeZoneTheContainersClockCounts(t *testing.T) {
+	const child = "SETTINGSAPI_ZONE_CHILD"
+	if os.Getenv(child) != "" {
+		if settingsapi.General().Default != nil {
+			t.Fatal("the section has a zone that nobody has chosen")
+		}
+		at, err := settingsapi.GeneralSettings{}.TimeZone.Location()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("zone=%s hour=%d;", settingsapi.ZoneName(at), time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC).In(at).Hour())
+		return
+	}
+	for tz, want := range map[string]string{"Europe/Paris": "zone=Europe/Paris hour=14;", "Asia/Tokyo": "zone=Asia/Tokyo hour=21;", "UTC": "zone=UTC hour=12;", "": "zone=UTC hour=12;"} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWithoutATimeZoneTheContainersClockCounts$") //nolint:gosec // this test itself
+		cmd.Env = append(os.Environ(), child+"=1", "TZ="+tz)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("with TZ=%q: %s, %v, want %s", tz, out, err, want)
+		}
+	}
+}
+
+func TestZoneName(t *testing.T) {
+	for zone, want := range map[string]string{
+		"Europe/Paris": "Europe/Paris", "UTC": "UTC", "/usr/share/zoneinfo/Asia/Tokyo": "Asia/Tokyo",
+		"Local": "", "/etc/clock": "", // no page can do anything with these
+	} {
+		if name := settingsapi.ZoneName(time.FixedZone(zone, 0)); name != want {
+			t.Errorf("ZoneName of %q is %q, want %q", zone, name, want)
+		}
+	}
+}
 
 func TestTheTimeZoneOfAnApp(t *testing.T) {
 	general := settingsapi.General()

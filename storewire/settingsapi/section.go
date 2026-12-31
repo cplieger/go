@@ -52,9 +52,10 @@ type Section[T, S any] struct {
 	// what the deletion itself asks for: for RemoveRight, and with a RemoveAction for a
 	// person, as [httpwire.RequirePerson] does. At least one of the two is set. The refusal
 	// names the fields, and nothing is saved. A file of settings that deletes something asks
-	// for the same. was has the defaults while nobody has saved the section. A check asks for
-	// none of it. Where the saves are PersonOnly, each of them asks for the action, and each
-	// file for the actions of all sections.
+	// for the same. A check asks for none of it and warns of each field with [CodeDeletes].
+	// was has the defaults while nobody has saved the section. Where the saves are
+	// PersonOnly, each of them asks for the action, and each file for the actions of all
+	// sections.
 	Removes      func(was, now T) []string
 	RemoveRight  string
 	RemoveAction string
@@ -157,7 +158,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				Summary:     "Save the settings " + title,
 				Description: "Saves the section whole and answers it as it is then. A secret that is left out or empty stays, and clear removes one.",
 				Request:     reflect.TypeFor[Save[T, S]](), Response: reflect.TypeFor[View[T]](),
-				Codes: codes, Check: true, Warns: s.Warns, PersonActions: actions, Reasons: reasonsOf(codes),
+				Codes: codes, Check: true, Warns: s.warns(), PersonActions: actions, Reasons: reasonsOf(codes),
 			},
 		},
 		bindings: []httpwire.Binding{
@@ -179,8 +180,9 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.BindCheck(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (out httpwire.Checked, err error) {
+				reads := read.Scope == save.Scope || set.may(ctx, read.Scope)
 				err = set.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-					out, err = s.check(ctx, tx, c.Body)
+					out, err = s.check(ctx, tx, c.Body, reads)
 					return err
 				})
 				return out, err
@@ -234,6 +236,9 @@ func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, err
 	case s.RemoveByKey && (s.RemoveRight == "" || s.RemoveAction == ""):
 		return nil, errors.New("its RemoveByKey is for a RemoveAction that a key with the RemoveRight need not take")
 	}
+	if set.May == nil && set.Read.Scope != saver.Scope {
+		return nil, errors.New("its Removes needs the May of the set, since a check tells what a save deletes only to whoever may read the section")
+	}
 	if _, err := set.asks(saver, s.RemoveRight); err != nil {
 		return nil, fmt.Errorf("its RemoveRight: %w", err)
 	}
@@ -280,7 +285,7 @@ func (s *Section[T, S]) deleting(was *settings.Stored[T], now T) []string {
 	for i, f := range fields {
 		fields[i] = inValue(isForm(reflect.TypeFor[T]()), sayable(f))
 	}
-	return fields
+	return both(fields) // two entries can be told at the same map
 }
 
 // sayable is a path as a refusal can have it. An entry of a map whose key cannot stand in one,
@@ -356,7 +361,7 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string,
 
 // check says what put would refuse. The store looks at the section when all its
 // fields are there and of their types, the Rule before that too.
-func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S]) (httpwire.Checked, error) {
+func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body Save[T, S], reads bool) (httpwire.Checked, error) {
 	old, err := s.Section.Get(ctx, q)
 	if err != nil {
 		return httpwire.Checked{}, err
@@ -376,7 +381,32 @@ func (s *Section[T, S]) check(ctx context.Context, q sqlitestore.Queryer, body S
 	if err != nil {
 		return httpwire.Checked{}, err
 	}
-	return f.Answer()
+	out, err := f.Answer()
+	// Whoever may not read the section would learn from the warnings what is stored.
+	if err == nil && s.Removes != nil && reads && !refuses(&out) {
+		for _, at := range s.deleting(&old, body.Value) {
+			out.Warnings = append(out.Warnings, httpwire.CheckedWarning{Code: CodeDeletes, Field: at})
+		}
+	}
+	return out, err
+}
+
+// warns are the codes that a check of the section warns with.
+func (s *Section[T, S]) warns() []errcode.Code {
+	if s.Removes == nil {
+		return s.Warns
+	}
+	return both(s.Warns, []errcode.Code{CodeDeletes})
+}
+
+// refuses says that the save would be refused at a field, so it deletes nothing.
+func refuses(c *httpwire.Checked) bool {
+	for _, f := range c.Fields {
+		if f.Code != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // imported judges the section after an import, with before as it was. lacks is why the

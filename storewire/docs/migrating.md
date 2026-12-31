@@ -2,6 +2,14 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## A check says what a save deletes
+
+Where a section has `Removes`, the check of its save warns with `save_deletes` at each field that would delete something.
+
+1. Give that code its words in your page.
+2. If a `Rule` of yours warns of the same deletion, take that out, or the page says it twice.
+3. If a set with `Removes` has no `May`, and reading takes another right than saving, give it one.
+
 ## What waits for you remembers when it first saw a condition
 
 `needsapi.Config.Conditions` returns three values. The second one has the codes of which nobody can tell now, such as those of a disk that does not answer.
