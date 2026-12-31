@@ -71,6 +71,10 @@ type Section[T, S any] struct {
 	// the number, whatever other right the deleted things ask for. It is optional: without it
 	// the warning has no number.
 	Losses func(ctx context.Context, q sqlitestore.Queryer, now T, field string) (Loss, error)
+	// Effects say what the app does by this section that nobody can take back, and by which
+	// fields. While nobody has confirmed the settings ([Confirmed]) it does none of that, and a
+	// page shows these fields to whoever confirms them. One with Removes has [Deletes].
+	Effects []SectionEffect
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
@@ -120,6 +124,7 @@ type sectionPart struct {
 	name      string
 	readRight string
 	saveRight string
+	save      httpwire.Access // of the save by hand
 	codes     []errcode.Code
 	owners    []*httpwire.Owner
 	local     bool
@@ -154,7 +159,8 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	}
 	save, err2 := set.asks(saver, s.SaveRight)
 	actions, err3 := s.removing(set, saver)
-	if err := errors.Join(err1, err2, err3); err != nil {
+	effects, err4 := s.effects()
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
 	title := cmp.Or(s.Title, name)
@@ -205,10 +211,12 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Get(ctx, q)
-				return stateOf(name, title, st), err
+				state := stateOf(name, title, st)
+				state.Effects = effects
+				return state, err
 			},
 			view: func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error) {
 				st, err := s.Section.Get(ctx, q)

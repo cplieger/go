@@ -40,7 +40,7 @@ adapter, err := settingsapi.Adapter(settingsapi.Set{
 })
 ```
 
-List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` with `wiregen.StringEnum`, so that your document names its three words.
+List the adapter in the `Adapters` of your table and mount its rows. Register `settingsapi.SecretState` and `settingsapi.Effect` with `wiregen.StringEnum`, so that your document names their words. The file of the settings needs `settingsapi.Part()` beside the part of the sections, for [what an app does before anybody has looked](#settings-that-nobody-has-looked-at).
 
 Each section of `settings.New` needs a row, and `Adapter` refuses a set where one has none: the file of the settings holds every section, so it would bring one in with no right and no rule in front of it. Where your app reads and saves a section by calls of its own, such as one machine out of a map, set `OwnCalls` in its row: then it gets none of the three calls, and its rights and its `Rule` still hold for the file.
 
@@ -53,7 +53,8 @@ Every field of a section is sent with each save, so leave `omitempty` out. A fie
 | `settings.mail.get` | `GET /settings/mail` | The section, its tag, and how each secret is |
 | `settings.mail.save` | `PUT /settings/mail` | Saves it whole, under its tag |
 | `settings.mail.save.check` | `POST /settings/mail/check` | What the save would refuse now, what is closed, what it warns of |
-| `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing. And what the app lacks to work |
+| `settings.sections` | `GET /settings/sections` | Every section that you may read, without its values: never saved, no longer valid, a secret is missing, and what the app does by it that nobody can take back. And what the app lacks to work, and whether somebody has confirmed the settings |
+| `settings.confirm` | `POST /settings/confirm` | Says that the settings are right, so that the app goes by them in everything |
 | `settings.changes` | `GET /settings/changes` | Who changed which fields and when. Never a value |
 | `settings.export` | `GET /settings/export` | One JSON file with every section, less those of the installation that you may not read, and the tables that belong to them. No secret |
 | `settings.import` | `POST /settings/import` | Takes such a file, all of it or nothing |
@@ -117,6 +118,7 @@ Two functions of the `Set` stand around every write:
 **A save that deletes something asks for what the deletion asks for.** A shorter time for a history is such a save. `Removes` names the fields that delete something, and none when nothing is deleted. The words beside it say what that takes:
 
 ```go
+Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"days"}}},
 Removes: func(was, now History) (fields []string) {
 	if now.Days < was.Days {
 		fields = append(fields, "days")
@@ -161,6 +163,47 @@ A file of settings is asked in the same way, at `history.days`: only when a valu
 The calls over the whole file ask for every right that anything in it asks for. So whoever brings a file in changes nothing that they could not save by hand. A section that belongs to the installation (`Local`) is the exception, because a file never changes it: whoever may not read it gets a file without it, and from somebody who may not save it nothing is offered, nor from an API key where a person has to save it or a part of it. The answer names it in `kept`, and the list of the sections says whether something is offered. The list of the sections and the history leave out what the caller may not read.
 
 Other settings that ask for more than a right belong in a set of their own over a file of their own. `Adapter` takes several sets.
+
+## Settings that nobody has looked at
+
+An app can have data that is older than its settings. The version before kept them in a file, or somebody has brought a backup back. The app then goes by start values that nobody has chosen: a history that was to stay for ever is cut to 90 days in the first hour, and a folder that somebody had marked as unsafe counts as safe.
+
+So an app does four things only once somebody has confirmed the settings: it deletes by age or number, it trusts, it shares with others, and it starts work that changes something outside of it. Everything else goes on.
+
+Say it to the store first at each start, before any job runs:
+
+```go
+err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	return settingsapi.Begin(ctx, tx, hasData)
+})
+```
+
+`hasData` is whether there is anything that the settings could delete, trust or share. A new app without any is confirmed from then on, so nobody is asked at a first start. When all your data is in the store, it is whether you have opened the store and not created it.
+
+Ask before each of the four things, a deletion in the save that deletes. An error counts as no:
+
+```go
+err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	if ok, err := settingsapi.Confirmed(ctx, tx); !ok {
+		return err // nothing is deleted yet
+	}
+	return deleteOlder(ctx, tx, days)
+})
+```
+
+The package `backupapi` does so by itself and removes no old backup before.
+
+**A page shows one line above everything** while `confirmed` of `settings.sections` is false. It leads to the settings in question, and "These are right" there calls `settings.confirm`. Each section says in `effects` what the app does by it, and by which fields:
+
+```json
+{ "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }] }
+```
+
+Name them in `Effects` of the section. One that has `Removes` has to name `deletes`.
+
+To confirm a start value that deletes is the same as to save it. So the call asks for what a save of every section asks for: their rights, a person where one of them takes a person, and a recent sign-in where a deletion does. After it `Landed` runs, as after a save. A save of one section confirms nothing, since it says nothing of the others.
+
+A restore takes the answer away, also when somebody had confirmed the settings of today. The settings of the sign-in are no part of this.
 
 ## What the app cannot work without
 

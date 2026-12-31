@@ -1,0 +1,168 @@
+package settingsapi
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
+)
+
+// Effect is what an app does by its settings that nobody can take back.
+type Effect string
+
+// The effects.
+const (
+	Deletes Effect = "deletes" // by age or number
+	Trusts  Effect = "trusts"  // a folder, an address, a sender
+	Shares  Effect = "shares"  // with others
+	Starts  Effect = "starts"  // work that changes something outside of the app
+)
+
+// Values are the effects.
+func (Effect) Values() []string {
+	return []string{string(Deletes), string(Trusts), string(Shares), string(Starts)}
+}
+
+// Bytes bounds an effect.
+func (Effect) Bytes() (lo, hi int) { return 1, 16 }
+
+// SectionEffect is an effect of a section and the fields that decide about it, such as "days".
+// They are none where the section is a map and each entry decides.
+type SectionEffect struct {
+	Effect Effect   `json:"effect"`
+	Fields []string `json:"fields"`
+}
+
+// effects are those of the section as the list of the sections has them.
+func (s *Section[T, S]) effects() ([]SectionEffect, error) {
+	all := make([]SectionEffect, len(s.Effects))
+	for i, e := range s.Effects {
+		if err := e.fits(reflect.TypeFor[T]()); err != nil {
+			return nil, err
+		}
+		all[i] = SectionEffect{Effect: e.Effect, Fields: append([]string{}, e.Fields...)}
+	}
+	if s.Removes != nil && !slices.ContainsFunc(all, func(e SectionEffect) bool { return e.Effect == Deletes }) {
+		return nil, errors.New("its Removes needs the effect deletes in Effects, with the fields")
+	}
+	return all, nil
+}
+
+// fits refuses what a page could not show to whoever confirms the settings.
+func (e *SectionEffect) fits(section reflect.Type) error {
+	switch {
+	case !slices.Contains(e.Effect.Values(), string(e.Effect)):
+		return fmt.Errorf("there is no effect %q", e.Effect)
+	case section.Kind() != reflect.Struct:
+		return nil
+	case len(e.Fields) == 0:
+		return fmt.Errorf("its effect %q names no field", e.Effect)
+	}
+	for _, f := range e.Fields {
+		if first, _, _ := strings.Cut(f, "."); !hasMember(section, first) {
+			return fmt.Errorf("its effect %q names %q, which is no field of the section", e.Effect, f)
+		}
+	}
+	return nil
+}
+
+func hasMember(t reflect.Type, name string) bool {
+	return slices.ContainsFunc(reflect.VisibleFields(t), func(f reflect.StructField) bool {
+		tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		return name != "" && cmp.Or(tag, f.Name) == name
+	})
+}
+
+// Part is the table that says whether somebody has confirmed the settings, for the file that
+// they are in. A restore begins without its row, so the app asks once more: what a backup
+// brings back can keep less than the settings of today, and trust more.
+func Part() sqlitestore.Part {
+	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed"}, Steps: []sqlitestore.Step{{SQL: `
+create table settingsapi_confirmed(
+  one integer not null primary key check(one = 1),
+  confirmed_at integer not null,
+  confirmed_by text not null
+) strict;`}}}
+}
+
+// Begin comes first at each start of the app, before any job. An app can have data that is
+// older than its settings, as when these were kept elsewhere before, and then goes by start
+// values that nobody has chosen: a history that was to stay for ever is gone after a week. So
+// hasData says whether there is anything that the settings could delete, trust or share.
+// While there is not, they count as confirmed from now on.
+func Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
+	if hasData {
+		return nil
+	}
+	return confirm(ctx, tx, "")
+}
+
+// Confirmed says whether the app may go by its settings in what nobody can take back. Before,
+// it deletes nothing by age or number, trusts nothing, shares nothing and changes nothing
+// outside of itself. Beside an error it is false.
+func Confirmed(ctx context.Context, q sqlitestore.Queryer) (bool, error) {
+	_, is, err := sqlitestore.One(ctx, q, func(r *sql.Rows) (one int, err error) {
+		err = r.Scan(&one)
+		return one, err
+	}, "select one from settingsapi_confirmed")
+	return is && err == nil, err
+}
+
+// confirm keeps the first one who has confirmed them.
+func confirm(ctx context.Context, tx *sqlitestore.Tx, who string) error {
+	_, err := tx.ExecContext(ctx, "insert into settingsapi_confirmed values(1, ?, ?) on conflict do nothing", time.Now().UnixMilli(), who)
+	return err
+}
+
+// confirmer is who may confirm the settings, since to confirm a start value that deletes is to
+// save it: whoever could save every section by hand. The rights beside that of access are for
+// May.
+func (s *Set) confirmer() (access httpwire.Access, rights, actions []string) {
+	access, rights = s.Save, []string{s.Save.Scope}
+	recent := access.RecentAuth
+	for _, p := range s.sections {
+		if strictness(p.save) > strictness(access) {
+			access = p.save
+		}
+		recent, rights = max(recent, p.save.RecentAuth), both(rights, []string{p.save.Scope})
+		if p.action != "" {
+			actions = both(actions, []string{p.action})
+		}
+	}
+	access.RecentAuth = recent
+	return access, slices.DeleteFunc(rights, func(r string) bool { return r == "" || r == access.Scope }), actions
+}
+
+func strictness(a httpwire.Access) int {
+	switch {
+	case a.PersonOnly:
+		return 2
+	case a.Class == httpwire.Session:
+		return 1
+	}
+	return 0
+}
+
+func (s *Set) confirm(ctx context.Context, _ httpwire.NoParts) (none httpwire.None, _ error) {
+	if err := s.hasAll(ctx, s.confirms); err != nil {
+		return none, err
+	}
+	for _, p := range s.sections {
+		if err := p.lacks(ctx, httpwire.RequirePerson); err != nil {
+			return none, err
+		}
+	}
+	err := s.write(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return confirm(ctx, tx, s.Who(ctx)) })
+	if err == nil {
+		err = s.land(ctx)
+	}
+	return none, err
+}

@@ -36,6 +36,7 @@ const hint = "AAAAAAAAAAAAAAAAAAAAAA"
 // app is an app with two files, notes and people, that starts anew when a backup
 // is to come back.
 type app struct {
+	began   bool   // once, so there can be data
 	root    string // live, own and place lie below it
 	set     *sqlitestore.Set
 	api     *httpwire.API
@@ -132,7 +133,8 @@ func newApp(t *testing.T, edit ...func(*backupapi.Config)) *app {
 // back, opens the store and serves.
 func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config) (*sqlitestore.Set, error), edit ...func(*backupapi.Config)) {
 	t.Helper()
-	ctx, section := t.Context(), backupapi.Section()
+	ctx, section, hasData := t.Context(), backupapi.Section(), a.began
+	a.began = true
 	seal := sealed.New([32]byte{1})
 	post := &settings.Section[mail]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
 	sections, err := settings.New("test", seal, section, post)
@@ -147,7 +149,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		notes.Steps = append(notes.Steps, sqlitestore.Step{SQL: "create table tags(text text primary key) strict"})
 	}
 	store := sqlitestore.Config{Dir: filepath.Join(a.root, "live"), Version: a.version, Files: []sqlitestore.File{
-		{Name: "app", Parts: []sqlitestore.Part{sections.Part(), notes, table("links")}},
+		{Name: "app", Parts: []sqlitestore.Part{sections.Part(), settingsapi.Part(), notes, table("links")}},
 		{Name: "people", Parts: []sqlitestore.Part{table("people")}},
 	}}
 	a.b, err = backup.New(backup.Config{
@@ -167,6 +169,14 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	a.carried = a.b.CarryOut(ctx)
 	if a.set, err = open(ctx, store); err != nil {
 		t.Fatal(err)
+	}
+	if db, err := a.set.DB("app"); err != nil && !a.goesOn {
+		t.Fatal(err)
+	} else if err == nil {
+		err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return settingsapi.Begin(ctx, tx, hasData) })
+		if err != nil && !a.goesOn {
+			t.Fatal(err)
+		}
 	}
 	config := backupapi.Config{
 		Backups: a.b, Store: store, Open: func() *sqlitestore.Set { return a.set }, Section: section, SettingsFile: "app",
@@ -212,6 +222,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
 		Rows: []settingsapi.Row{a.calls.Row(), &settingsapi.Section[mail, mailSecrets]{
 			Section: post, Codes: []errcode.Code{"mail_unknown_host"},
+			Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"port"}}},
 			Removes: func(was, now mail) (fields []string) {
 				if now.Port < was.Port {
 					fields = []string{"port"}
@@ -571,6 +582,9 @@ func TestABackupComesBack(t *testing.T) {
 	if s.Counts["notes"] != 1 || s.Counts["people"] != 2 {
 		t.Errorf("the app has %v, want the notes of then and the people of today", s.Counts)
 	}
+	if a.confirmed(t) {
+		t.Error("the settings of then count as confirmed, since those of today were")
+	}
 
 	past := as[backupapi.Replaced](t, http.StatusOK, a.call(t, http.MethodGet, "backups/replaced", ""))
 	if len(past.States) != 1 || past.Unread || past.States[0].By != "restore" || past.States[0].Refused != "" || !slices.Equal(past.States[0].Files, []string{"app"}) {
@@ -587,6 +601,9 @@ func TestABackupComesBack(t *testing.T) {
 	}
 	if s := a.state(t); s.Change == nil || s.Change.State != past.States[0].State || s.Change.Refused != "" || s.Counts["notes"] != 2 {
 		t.Errorf("after the way back: %+v, %+v", s.Change, s.Counts)
+	}
+	if !a.confirmed(t) {
+		t.Error("the state of before the restore was confirmed, and is not after the way back")
 	}
 }
 
@@ -1090,6 +1107,52 @@ func TestAStoreIsLost(t *testing.T) {
 	a.again(t)
 	if s := a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["notes"] != 1 {
 		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
+func (a *app) confirmed(t *testing.T) bool {
+	t.Helper()
+	s := as[settingsapi.Sections](t, http.StatusOK, a.call(t, http.MethodGet, "settings/sections", ""))
+	return s.Confirmed != nil && *s.Confirmed
+}
+
+// Somebody keeps 30 backups, the store is damaged, and they bring it back. The number belongs to the
+// installation, so it is only offered then, and the 7 of a new one count. No backup goes before
+// somebody has confirmed the settings.
+func TestTheNumbersCountOnceTheyAreConfirmed(t *testing.T) {
+	a := newApp(t)
+	was := as[settingsapi.View[backupapi.Settings]](t, http.StatusOK, a.call(t, http.MethodGet, "settings/backups", ""))
+	if got := a.call(t, http.MethodPut, "settings/backups", `{"value":{"hour":2,"nightly":7,"by_hand":30,"by_key":3}}`, "If-Match", `"`+was.Tag+`"`); got.status != http.StatusOK {
+		t.Fatalf("%d %s", got.status, got.body)
+	}
+	if !a.confirmed(t) {
+		t.Error("a new app without data asks whether its settings are right")
+	}
+	var run backupapi.Name
+	for range 8 {
+		run = a.made(t).Run
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"],"agreed":["today_unreadable:app"]}`))
+	live, err := filepath.Glob(filepath.Join(a.root, "live", "app*"))
+	if err = errors.Join(err, a.set.Close(context.Background())); err != nil || len(live) == 0 {
+		t.Fatal(live, err)
+	}
+	for _, f := range live {
+		if err := os.WriteFile(f, []byte("the disk was full"), 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	a.start(t, sqlitestore.Open)
+	a.made(t)
+	if n := len(a.runs(t)); n != 9 || a.confirmed(t) {
+		t.Errorf("after the restore there are %d backups, confirmed %t, want all 9 and nobody who has confirmed", n, a.confirmed(t))
+	}
+	if got := a.call(t, http.MethodPost, "settings/confirm", ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Fatalf("%d %s, confirmed %t", got.status, got.body, a.confirmed(t))
+	}
+	a.made(t)
+	if n := len(a.runs(t)); n != 7 {
+		t.Errorf("once they are confirmed there are %d, want 7", n)
 	}
 }
 

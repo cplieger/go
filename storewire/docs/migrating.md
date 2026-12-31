@@ -2,6 +2,17 @@
 
 This page lists, newest first, each change of storewire that asks you to edit your code, and the edits. To find the steps between your version and the new one, run `git diff storewire/<your version>..storewire/<new version> -- storewire/docs/migrating.md` in a clone of cplieger/go, and do the edits it adds oldest first. A release whose diff adds no step needs no change on your side.
 
+## The app asks once whether its settings are right
+
+An app that has data from before its settings, or has been restored, deletes, trusts and shares nothing before somebody has confirmed the settings ([Settings that nobody has looked at](settings.md#settings-that-nobody-has-looked-at)). Without the first step the list of the sections answers an error.
+
+1. Add `settingsapi.Part()` to the parts of the file that your settings are in.
+2. Call `settingsapi.Begin` at each start, after the store is open and before `calls.Apply` and every job.
+3. Ask `settingsapi.Confirmed` before a job deletes by age or number, before your app trusts or shares something, and before it starts work that changes something outside.
+4. Name in `Effects` of each section what your app does by it, and by which fields. A section with `Removes` is refused without it.
+5. Register `settingsapi.Effect` with `wiregen.StringEnum`.
+6. In your page, show a line while `confirmed` of `settings.sections` is false, and call `settings.confirm`.
+
 ## The document lists what can wait for you
 
 The answer of `needs.list` has your own type for its codes, so the API document names each of them. On the wire nothing changes.

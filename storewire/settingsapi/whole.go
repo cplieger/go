@@ -29,6 +29,10 @@ type Sections struct {
 	// again while something of it is not valid or a secret has to be typed again. It names
 	// sections that the caller may not read, too.
 	Missing [][]string `json:"missing"`
+	// Confirmed is false while the app has data that is older than its settings and nobody
+	// has said that these are right. Until then it deletes, trusts and shares nothing by them.
+	// The set of the sign-in leaves it out.
+	Confirmed *bool `json:"confirmed,omitempty"`
 }
 
 // SectionState is a section without its values.
@@ -44,6 +48,10 @@ type SectionState struct {
 	// Offered says that a backup or a file has other values, which wait for a
 	// person.
 	Offered bool `json:"offered"`
+	// Effects are what the app does by this section that nobody can take back, such as deleting
+	// what is older than a number of days. It does none of it before somebody has confirmed
+	// the settings.
+	Effects []SectionEffect `json:"effects"`
 }
 
 func stateOf[T any](name, title string, st settings.Stored[T]) SectionState { //nolint:gocritic // the store gives it by value
@@ -120,12 +128,12 @@ func (s *Set) whole() part {
 		}
 		inFile, fromApp = both(inFile, p.codes), both(fromApp, p.owners)
 	}
-	return part{
+	out := part{
 		endpoints: []httpwire.Endpoint{
 			{
 				Name: row + "sections", Method: http.MethodGet, Path: path + "sections", Access: s.Read, Adapter: adapterName, Owners: owners,
 				Summary:     "List the sections of the settings",
-				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and is not set now.",
+				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and is not set now, and whether somebody has confirmed the settings: until then the app deletes, trusts and shares nothing by them.",
 				Response:    reflect.TypeFor[Sections](),
 			},
 			{
@@ -154,6 +162,29 @@ func (s *Set) whole() part {
 			httpwire.Bind(row+"import", s.take),
 		},
 	}
+	if s.confirmable() {
+		access, rights, actions := s.confirmer()
+		s.confirms = rights
+		out.endpoints = append(out.endpoints, httpwire.Endpoint{
+			Name: row + "confirm", Method: http.MethodPost, Path: path + "confirm", Access: access, Adapter: adapterName, Owners: fromApp,
+			Summary:     "Say that the settings are right",
+			Description: "The app may go by its settings from now on. After a restore, and where its data is older than its settings, it deletes, trusts and shares nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. Once more changes nothing.",
+			Codes:       both(s.Codes, []errcode.Code{CodeRightMissing}), PersonActions: actions, Reasons: rightReasons,
+		})
+		out.bindings = append(out.bindings, httpwire.Bind(row+"confirm", s.confirm))
+	}
+	return out
+}
+
+// confirmable leaves out the set of the sign-in: the app's own settings are confirmed.
+func (s *Set) confirmable() bool { return s.Name == ownSet }
+
+func (s *Set) confirmed(ctx context.Context, q sqlitestore.Queryer) (*bool, error) {
+	if !s.confirmable() {
+		return nil, nil //nolint:nilnil // the answer leaves it out
+	}
+	is, err := Confirmed(ctx, q)
+	return &is, err
 }
 
 func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
@@ -174,7 +205,9 @@ func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 				out.Sections = append(out.Sections, state)
 			}
 		}
-		out.Missing, err = s.missing(ctx, tx, set)
+		if out.Missing, err = s.missing(ctx, tx, set); err == nil {
+			out.Confirmed, err = s.confirmed(ctx, tx)
+		}
 		return err
 	})
 	return out, err

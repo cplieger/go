@@ -46,7 +46,7 @@ if errors.Is(err, sqlitestore.ErrMissing) {
 	}
 	store, err = sqlitestore.Create(ctx, config)      // a new app
 }
-// app.store() has to return the store from here on
+// app.store() has to return the store from here on, and settingsapi.Begin comes first
 err = calls.Apply(ctx)                                // takes the saved settings over
 go backups.Nights(ctx, calls.Night)
 ```
@@ -70,6 +70,8 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 Another folder can have backups of this app from before, more than the numbers of now allow. The next run there keeps the newest ones and removes the rest, as in every folder.
 
 When this version of your app cannot read a saved number any more, such as after an update, no backup of that kind is removed until a person has set the number again. The same holds for all of them while `calls.Apply` has not gone well since the start. They need room meanwhile, and a backup for which there is none is not made. The list of the sections shows `backups` as `invalid`, and the log has the line `backup.settings_unreadable`.
+
+No backup is removed either before somebody has [confirmed the settings](settings.md#settings-that-nobody-has-looked-at). Somebody keeps 30 backups, the store is damaged, and they bring the newest backup back. The number belongs to the installation, so it is only offered then, and the start value 7 would remove the other 23 at the next run.
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
