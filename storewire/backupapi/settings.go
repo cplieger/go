@@ -69,6 +69,7 @@ func (c *Calls) Row() settingsapi.Row {
 	return &settingsapi.Section[Settings, settingsapi.NoSecrets]{
 		Section: c.c.Section, Title: "Backups", Importer: &c.settings,
 		RemoveRight: c.c.Restore.Scope, RemoveAction: keepFewer,
+		Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Deletes, Fields: []string{"nightly", "by_hand", "by_key"}}},
 		Removes: func(was, now Settings) (fields []string) {
 			for _, k := range []struct {
 				field    string
@@ -183,7 +184,8 @@ func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 // open, and from the Landed of the settings' set. It does not look at the folder
 // of the backups, so a share that is away holds nothing up. While a number is saved that this
 // version cannot read, no backup of its kind is removed, and before Apply has gone well once
-// none at all.
+// none at all. The same holds until somebody has confirmed the settings: the backups can be
+// older than these ([settingsapi.Begin]).
 func (c *Calls) Apply(ctx context.Context) error {
 	set := c.c.Open()
 	if set == nil {
@@ -194,8 +196,12 @@ func (c *Calls) Apply(ctx context.Context) error {
 		return err
 	}
 	var st settings.Stored[Settings]
+	var confirmed bool
 	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		st, err = c.c.Section.Get(ctx, tx)
+		if st, err = c.c.Section.Get(ctx, tx); err != nil {
+			return err
+		}
+		confirmed, err = settingsapi.Confirmed(ctx, tx)
 		return err
 	})
 	if err != nil {
@@ -205,8 +211,8 @@ func (c *Calls) Apply(ctx context.Context) error {
 		c.log().WarnContext(ctx, "backup.settings_unreadable", "fields", len(st.Invalid))
 	}
 	number := func(field string, n Kept) int {
-		// Nobody knows any more how many somebody wanted, so none is removed. "body" is all of it.
-		if n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" }) {
+		// Nobody knows how many somebody wanted, so none is removed. "body" is all of it.
+		if !confirmed || n < 0 || slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "body" }) {
 			return mostKept
 		}
 		if n == 0 {
