@@ -310,16 +310,16 @@ Put `settingsapi.AddressCodes()` into the `Codes` of the section or the call, an
 
 | Code | What is wrong |
 | --- | --- |
-| `address_malformed` | it is no full address, such as `192.168.1.20` alone |
+| `address_malformed` | it is no full address, such as `192.168.1.20` alone, or it has a space, or a port with something else than digits |
 | `address_scheme` | it begins with something else than `https://` or `http://` |
 | `address_plaintext` | it begins with `http://`, and you have not allowed that |
 | `address_user_info` | a name or a password stands in it, which belongs into a setting of its own |
 | `address_host` | the host is no name and no IP address |
-| `address_port` | the port is no number from 1 to 65535 |
+| `address_port` | the port is not from 1 to 65535 |
 | `address_query` | it holds a `?` or a `#` |
 | `address_path` | its path has a part that is `.` or `..`, a backslash or an encoded slash |
 
-`Check` looks at the text alone and changes nothing. Whether the service answers there is for your "Test" button. An empty address is none, so refuse it yourself where your app needs one. Your client reads the address with `httpclient.ParseBaseURL`, which has the same rules.
+`Check` looks at the text alone and changes nothing. Whether the service answers there is for your "Test" button. An empty address is none, so refuse it yourself where your app needs one. One of more than 2,048 bytes is refused with `range` before that. Your client reads the address with `httpclient.ParseBaseURL` and the same options, here `AllowPlaintext(true)`, or it refuses what a person has saved.
 
 ## Calls of your own
 

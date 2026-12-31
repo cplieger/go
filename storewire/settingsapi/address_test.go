@@ -36,7 +36,7 @@ func TestAnAddressSaysWhyItIsRefused(t *testing.T) {
 		"": "", "https://nas.example:8989/sonarr": "", "http://192.168.1.20:8989": "", "http://[fd00::20]:8989/": "",
 		"nas.example:8989": "address_scheme", "192.168.1.20": "address_malformed", " https://nas.example": "address_malformed",
 		"ftp://nas.example": "address_scheme", "https://bob:made-up@nas.example": "address_user_info", "https://nas_.example..": "address_host",
-		"https://nas.example:70000": "address_port", "https://nas.example/?key=made-up": "address_query", "https://nas.example/a/../b": "address_path",
+		"https://nas.example:70000": "address_port", "http://192.168.1.20:898O": "address_malformed", "https://nas.example/?key=made-up": "address_query", "https://nas.example/a/../b": "address_path",
 	} {
 		tag := view[service](t, a.call(t, http.MethodGet, "service", "", "")).Tag
 		got := a.call(t, http.MethodPut, "service", tag, `{"value":{"address":"`+address+`"}}`)
@@ -59,20 +59,23 @@ func TestAnAddressSaysWhyItIsRefused(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(said)); !slices.Equal(got, codes) || !slices.Equal(slices.Sorted(maps.Keys(settingsapi.AddressSpecs())), codes) {
 		t.Errorf("the codes are %v, their words are for %v, and the test meets %v", codes, slices.Sorted(maps.Keys(settingsapi.AddressSpecs())), got)
 	}
-	if long, err := httpwire.FieldsRefused(service{Address: settingsapi.Address("https://nas.example/" + strings.Repeat("a", 2048))}); err != nil || len(long) != 1 {
+	if long, err := httpwire.FieldsRefused(service{Address: settingsapi.Address("https://nas.example/" + strings.Repeat("a", 2048))}); err != nil || len(long) != 1 || long[0].Code != errcode.FieldRange {
 		t.Errorf("an address of over 2048 bytes: %v, %v", long, err)
 	}
 }
 
-type found []errcode.Code
+type found []string
 
-func (f *found) Refuse(_ string, code errcode.Code, _ ...string) { *f = append(*f, code) }
-func (f *found) RefuseRange(string, errcode.Range, ...string)    {}
+func (f *found) Refuse(path string, code errcode.Code, restsOn ...string) {
+	*f = append(*f, path+" "+string(code)+" "+strings.Join(restsOn, " "))
+}
+func (f *found) RefuseRange(string, errcode.Range, ...string) {}
 
 func TestOnlyHTTPSUnlessTheAppAllowsMore(t *testing.T) {
 	var f found
 	settingsapi.Address("http://nas.example").Check(&f, "address")
-	if !slices.Equal(f, found{"address_plaintext"}) {
-		t.Errorf("http where the app has not allowed it: %v, want address_plaintext", f)
+	// It rests on its own field, so one that is stored holds up no save of another.
+	if !slices.Equal(f, found{"address address_plaintext address"}) {
+		t.Errorf("http where the app has not allowed it: %v, want address_plaintext at the address, resting on it", f)
 	}
 }
