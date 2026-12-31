@@ -88,6 +88,7 @@ var notes = []string{
 	"CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)",
 	aboutSQL,
 	fromSQL,
+	keysSQL,
 }
 
 const (

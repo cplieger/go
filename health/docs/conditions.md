@@ -197,7 +197,7 @@ Its errors name the code and the fact, never an `id` or a fact's value. A produc
 - A condition whose code is not in the list is dropped.
 - On a code with a subject, an id that is not a `ValidID`, configured or active, is emitted as the id `INVALID`, and the call logs `health.series.invalid_id` at WARN once for each code that had one, with the attribute `code` and never the id. `Check` in your tests catches such an id in a derived condition, and `ValidID` at your setting's read catches it in a configured one.
 
-The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so a code with no subject shows no `id` label on the page.
+The result is sorted by code, then id, with one entry per pair. Prometheus drops a label whose value is empty, so there a code with no subject has no `id` label.
 
 The collector is your app's, in `internal/obs`, written against `github.com/cplieger/go/measure/v3`. Your read returns the conditions, the configured ids by subject and the codes that could not be asked this time. It also returns an error when the read itself failed, which makes measure serve the last good run again:
 
@@ -226,13 +226,13 @@ func ConditionCollector(codes health.Codes, read ConditionRead) *measure.Collect
 }
 ```
 
-A desc belongs to the one collector that adopts it, so call this once per registry you build. Read from the same derive function the status endpoint reads, so the header and the alert rules never disagree. A store that will not open is not a read failure. The derive function returns that store's own condition, so it reads 1 while the store recovers.
+A desc belongs to the one collector that adopts it, so call this once per registry you build. Read from the same derive function the status endpoint reads, so the header and the alert rules never disagree. A store that will not open is not a read failure. The derive function returns that store's own condition without an error, so it reads 1 while the store recovers.
 
 ### A code nobody can judge now
 
 When a store goes away, its other conditions are missing from your list too. `Codes.Series` alone would put them at 0, and an alert that fires over one of them would end in the worst moment. `SeriesKeeper` answers as `Codes.Series` does and takes the codes that could not be asked after the two lists, as [the log](#what-could-not-be-asked) does. Every series of such a code keeps its last value, and its ids are kept as well, for the case that the store with your settings is the one that is gone. A condition of such a code that is in your list counts at once.
 
-What is kept is in memory. After a restart a code that nobody can ask is at 0, beside the condition that says why nobody can.
+What is kept is in memory. After a restart a code that nobody can ask is at 0, beside the condition that says why nobody can. A code with a subject then has a series only for the ids that you still know.
 
 ## The log
 
@@ -243,16 +243,15 @@ said, err := health.NewConditionLog(status.Codes, health.ConditionLogOptions{Log
 if err != nil {
 	return err
 }
-// in the loop that derives the conditions
-active, err := derive(ctx)
+// in the loop that derives the conditions, by the read of the metric family
+active, _, unknown, err := read(ctx)
 if err != nil {
-	said.Record([]health.Condition{storeUnreadable}, status.Codes.Names()...)
-	return err
+	unknown = status.Codes.Names() // nobody can tell anything, so all stays as it was
 }
-said.Record(active)
+said.Record(active, unknown...)
 ```
 
-Call `Record` from the one loop that derives your conditions, since two calls at once could write an end before its begin. It writes a line only for what is new since the call before:
+Call `Record` from the one loop that derives your conditions, since two calls at once could write an end before its begin. Call it for the first time when your app has started. A look before that finds faults that are none, such as a machine that had no time to connect yet, and every start would write them at ERROR. It writes a line only for what is new since the call before:
 
 | Line | Level | When |
 | --- | --- | --- |
@@ -272,7 +271,7 @@ Each line has the same fields:
 
 ### What could not be asked
 
-A code that nobody could ask this time is not over. When a store cannot be read, its own conditions are missing from your list, and without a word the log would say that all is well in the worst moment. Name such codes after the list. A condition of theirs that is not in the list then stays as it was. With a `Repeat` it is still repeated, or an alert over the log would end while nobody can ask. One that is in the list counts as usual.
+A code that nobody could ask this time is not over. When a store cannot be read, its own conditions are missing from your list, and without a word the log would say that all is well in the worst moment. So put the store's own condition into your list, and name the codes that it alone knows after the list. A condition of theirs that is not in the list then stays as it was. With a `Repeat` it is still repeated, or an alert over the log would end while nobody can ask. One that is in the list counts as usual.
 
 ### A sentence for each code
 
@@ -290,18 +289,27 @@ An app that also ships rules for people who collect logs alone sets `Repeat`. A 
 
 ```logql
 last_over_time(
-  {service_name="my-app"} |= `msg=condition.state.`
-    | logfmt code, id, condition_level, standing
-    | condition_level="problem" | unwrap standing [15m]
+  {service_name="my-app"} |= `"msg":"condition.state.` |= `"condition_level":"problem"`
+    | json code="code", id="id", standing="standing" | unwrap standing [15m]
 ) by (code, id) > 0
 ```
 
+That is for lines in JSON. For lines in text it is:
+
+```logql
+last_over_time(
+  {service_name="my-app"} |= `msg=condition.state.` |= `condition_level=problem`
+    | logfmt code, id, standing | unwrap standing [15m]
+) by (code, id) > 0
+```
+
+The level is a filter on the line and stands before the parser, because Loki [misreads a label filter](https://github.com/grafana/loki/issues/11334) behind one that names its keys.
+
 `Repeat` and the range belong together. The range holds at least two repeats and some room, so a line that is lost ends no alert: 5 minutes go with a range of 15. When the app stops, the alert ends with the range, so a rule of its own has to notice that.
 
-The rule needs three things to be so:
+The rule needs two things to be so:
 
 - The app logs at `info`. Above it the repeats and the ends are missing.
-- The lines are text. For JSON, the filter is `"msg":"condition.state.` and `json` takes the place of `logfmt`.
 - One copy of the app writes them. With several, add the label that tells them apart to `by`, or the end in one ends the alert of another.
 
 ## Publishing the code list
