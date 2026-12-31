@@ -1480,6 +1480,58 @@ func TestWhatASectionAnswersCanBeSentBack(t *testing.T) {
 	}
 }
 
+func TestAdapterRefusesAPointerInASection(t *testing.T) {
+	type hours struct {
+		Hours port `json:"hours"`
+	}
+	type limit struct {
+		Limit *port `json:"limit"`
+	}
+	type listed struct {
+		Jobs []*hours `json:"jobs"`
+	}
+	type mapped struct {
+		Jobs map[string]*hours `json:"jobs"`
+	}
+	type embedded struct {
+		*hours
+		Report bool `json:"report"`
+	}
+	type deep struct {
+		Jobs []limit `json:"jobs"`
+	}
+	type good struct {
+		Limit  httpwire.Null[port]            `json:"limit"`
+		Hours  *httpwire.Null[port]           `json:"hours"`
+		Kept   *port                          `json:"-"`
+		Jobs   []hours                        `json:"jobs"`
+		ByName map[string]httpwire.Null[port] `json:"by_name"`
+	}
+	refused(t, limit{}, "limit")
+	refused(t, listed{}, "jobs")
+	refused(t, mapped{}, "jobs")
+	refused(t, embedded{}, "*settingsapi_test.hours")
+	refused(t, deep{}, "jobs.limit")
+	refused(t, good{}, "")
+}
+
+// refused holds a section of v's type to being refused for the pointer at, "" for none.
+func refused[T any](t *testing.T, _ T, at string) {
+	t.Helper()
+	section := &settings.Section[T]{Name: "jobs"}
+	all, err := settings.New("test", nil, func(any) (errcode.FieldErrors, error) { return nil, nil }, section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set settingsapi.Set
+	newApp(t, func(s *settingsapi.Set) { set = *s })
+	set.Settings, set.Tables, set.Rows = all, nil, []settingsapi.Row{&settingsapi.Section[T, settingsapi.NoSecrets]{Section: section}}
+	_, err = settingsapi.Adapter(set)
+	if want := `the pointer "` + at + `" is answered as null`; at == "" && err != nil || at != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+		t.Errorf("Adapter = %v, want the pointer %q", err, at)
+	}
+}
+
 func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 	section := func(name string) *settings.Section[scan] {
 		return &settings.Section[scan]{Name: name, Default: func() scan { return scan{Hours: 24} }}

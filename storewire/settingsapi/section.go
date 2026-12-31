@@ -721,7 +721,7 @@ func memberName(f reflect.StructField) string {
 // goesBack refuses a section that cannot be sent back as it is answered.
 func goesBack(t reflect.Type) error {
 	if at := pointerIn(t, ""); at != "" {
-		return fmt.Errorf("the pointer %q is answered as null, and a save that sends that null back is refused: make it a httpwire.Null", at)
+		return fmt.Errorf("the pointer %q is answered as null, and a save that sends that null back is refused: make a field a httpwire.Null, and take the value itself in a list, a map or a part", at)
 	}
 	return nil
 }
@@ -729,6 +729,11 @@ func goesBack(t reflect.Type) error {
 // pointerIn is the first field in t that is a pointer, and "" where there is none.
 func pointerIn(t reflect.Type, at string, within ...reflect.Type) string {
 	switch t.Kind() {
+	case reflect.Pointer:
+		if v := t.Elem(); opened(v) != v { // the null of a *Null is taken
+			return pointerIn(v, at, within...)
+		}
+		return cmp.Or(at, t.String())
 	case reflect.Slice, reflect.Array, reflect.Map:
 		return pointerIn(t.Elem(), at, within...)
 	case reflect.Struct:
@@ -743,13 +748,11 @@ func pointerIn(t reflect.Type, at string, within ...reflect.Type) string {
 		if !isPart(f) {
 			name = strings.TrimPrefix(at+"."+memberName(f), ".")
 		}
-		switch {
-		case f.IsExported() && f.Type.Kind() == reflect.Pointer:
-			return name
-		case f.IsExported() || isPart(f):
-			if in := pointerIn(f.Type, name, append(within, t)...); in != "" {
-				return in
-			}
+		if f.Tag.Get("json") == "-" || !f.IsExported() && !isPart(f) {
+			continue
+		}
+		if in := pointerIn(f.Type, name, append(within, t)...); in != "" {
+			return in
 		}
 	}
 	return ""
