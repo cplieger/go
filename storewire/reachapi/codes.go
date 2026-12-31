@@ -20,8 +20,11 @@ const (
 	CodeCertificateByName errcode.Code = "reach_certificate_needs_number"
 	// CodeAddressesUnread: the machine's own addresses cannot be read now.
 	CodeAddressesUnread errcode.Code = "reach_addresses_unread"
-	// CodeGateway warns that a trusted proxy is the machine's own gateway.
+	// CodeGateway warns that a new proxy is an address of the machine itself or of its
+	// gateway.
 	CodeGateway errcode.Code = "reach_gateway_trusted"
+	// CodeNetwork warns that a new proxy is a whole network.
+	CodeNetwork errcode.Code = "reach_network_trusted"
 )
 
 // certificateSays is what to do about each reason.
@@ -29,8 +32,8 @@ var certificateSays = map[httpserver.CertFilesReason]string{
 	httpserver.CertFilesHalf:        "Enter both files, the certificate and its key, or none.",
 	httpserver.CertFilesBadPath:     "Enter the full path, which begins with a slash.",
 	httpserver.CertFilesMissing:     "Look whether the file is there and whether its folder is mounted into the app.",
-	httpserver.CertFilesLinkBroken:  "It is a link that leads out of what is mounted. Mount the whole folder, for certbot /etc/letsencrypt.",
-	httpserver.CertFilesUnreadable:  "Let the app read the file. It is no larger than 1 MiB, and a share has to answer within ten seconds.",
+	httpserver.CertFilesLinkBroken:  "It is a link to a file that the app cannot find. Mount the whole folder, for certbot /etc/letsencrypt.",
+	httpserver.CertFilesUnreadable:  "The app cannot read it. Look whether the app may read the file, whether it is a file of 1 MiB at most, and whether its share answers within ten seconds.",
 	httpserver.CertFilesMalformed:   "Choose a file in PEM form that holds the certificate, or a key without a password.",
 	httpserver.CertFilesMismatch:    "Choose the key that belongs to this certificate. For certbot these are fullchain.pem and privkey.pem.",
 	httpserver.CertFilesExpired:     "Let the program that renews the certificate run, and save again.",
@@ -38,8 +41,12 @@ var certificateSays = map[httpserver.CertFilesReason]string{
 	httpserver.CertFilesNoHostName:  "Choose a certificate that names the app's address.",
 }
 
-// CertificateCode is the code a save answers with for r, such as "certificate_mismatch".
+// CertificateCode is the code a save answers with for r, such as "certificate_mismatch". A
+// reason that this version has no sentence for is told as a file that cannot be read.
 func CertificateCode(r httpserver.CertFilesReason) errcode.Code {
+	if _, says := certificateSays[r]; !says {
+		r = httpserver.CertFilesUnreadable
+	}
 	return errcode.Code("certificate_" + r.String())
 }
 
@@ -60,10 +67,11 @@ func certificateCodes() map[errcode.Code]string {
 // Specs are the codes of the section for the catalog of the app's table.
 func Specs() map[errcode.Code]httpwire.Spec {
 	says := map[errcode.Code]string{
-		CodeShutsPage:         "Keep the proxy that this page came through, or open the app by its number in your network and remove it there.",
-		CodeCertificateByName: "Open the app by its number in your network, and remove the certificate there. A browser that knows this name does not accept the app's own.",
+		CodeShutsPage:         "With these proxies your app would no longer take this page from the proxy it came through. Keep that proxy in the list and let it send X-Forwarded-Proto, or open the app by its IP address and change it there.",
+		CodeCertificateByName: "Open the app by its IP address, and change the certificate there. A browser that knows this name does not accept the app's own.",
 		CodeAddressesUnread:   "The app cannot read the addresses of its machine at the moment. Try again.",
-		CodeGateway:           "This is the address of your machine's own gateway. Trust it only when the proxy runs on the machine itself: whoever reaches the app through it can claim any address.",
+		CodeGateway:           "This is an address of the machine itself or of its gateway. Trust it only when the proxy runs on the machine and not in a container: whoever reaches the app through it can claim any address.",
+		CodeNetwork:           "This is a whole network. Every device in it can claim any address. Enter the address of the proxy alone if it keeps one.",
 	}
 	maps.Copy(says, certificateCodes())
 	out := make(map[errcode.Code]httpwire.Spec, len(says))

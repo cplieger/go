@@ -5,14 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -65,12 +69,20 @@ func nothing() Reach { return Reach{TrustedProxies: Proxies{}, MonitoringNames: 
 
 // Config configures a [Section].
 type Config struct {
-	// Names reads the app's address and its further names from the file of the settings, each
-	// an https URL, such as what accesswire/signin holds. They take effect together with this
-	// section: call [Section.Apply] after each save of them. nil is for an app that has none.
-	Names func(ctx context.Context, q sqlitestore.Queryer) (publicURLs, aliases []string, err error)
+	// File gives the open file of the settings, or why it is not open, as File of
+	// settingsapi.Set does.
+	File func() (*sqlitestore.DB, error)
+	// Names reads the app's address and its further names, each an https URL, from the file
+	// that has them, which need not be the one of the settings: accesswire/signin keeps them
+	// beside the accounts. They take effect together with this section: call [Section.Apply]
+	// after each save of them. nil is for an app that has none.
+	Names func(ctx context.Context) (publicURLs, aliases []string, err error)
 	// Logger is slog.Default while nil.
 	Logger *slog.Logger
+	// Save says who may save the section: an owner alone, in their own session, after a
+	// recent full sign-in, as accesswire/signin asks for the settings beside it. The section
+	// decides whom the app believes and what every browser trusts, so [New] refuses less.
+	Save httpwire.Access
 }
 
 // Section is the section with the ports it acts on. Build one with [New], put its
@@ -78,40 +90,54 @@ type Config struct {
 // catalog, and open the ports with [Section.OpenPorts].
 type Section struct {
 	stored *settings.Section[Reach]
-	open   atomic.Pointer[opened]
+	ports  atomic.Pointer[httpserver.Ports]
 	cfg    Config
 	mu     sync.Mutex // one Apply at a time, so that no older read lands last
 }
 
-type opened struct {
-	db    *sqlitestore.DB
-	ports *httpserver.Ports
-}
+// ErrNotInForce is a change by [Section.AddProxy] or [Section.Reset] that is saved, and that
+// the ports could not take over. They take it at the next start.
+var ErrNotInForce = errors.New("reachapi: it is saved, but the ports go on with what was before")
 
 var errNotOpen = errors.New("reachapi: the ports are not open")
 
+// applyEnds is how long the ports have for a change by a command.
+const applyEnds = 30 * time.Second
+
 // New builds a Section.
-func New(cfg Config) *Section {
-	return &Section{cfg: cfg, stored: &settings.Section[Reach]{Name: "reach", Local: true, Default: nothing, Check: check}}
+func New(cfg *Config) (*Section, error) {
+	if cfg.File == nil {
+		return nil, errors.New("reachapi: Config.File is missing")
+	}
+	if a := &cfg.Save; a.Class != httpwire.Session || !a.PersonOnly || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope == "" {
+		return nil, errors.New("reachapi: Config.Save has to ask for a right in a person's session after a recent full sign-in (Scope, Session, PersonOnly, RecentFullSignIn)")
+	}
+	return &Section{cfg: *cfg, stored: &settings.Section[Reach]{Name: "reach", Local: true, Default: nothing, Check: check}}, nil
 }
 
 // Definition is the section for settings.New.
 func (s *Section) Definition() settings.Definition { return s.stored }
 
-// Row is the section's calls. Whoever may save the set it stands in may save it, which has
-// to be an owner alone: it decides whom the app believes, and what every browser trusts.
+// Row is the section's calls. Whoever Config.Save admits may save it, whatever the set it
+// stands in asks for. With another right than the set's, the set needs its May.
 func (s *Section) Row() settingsapi.Row {
 	return &settingsapi.Section[Reach, settingsapi.NoSecrets]{
-		Section: s.stored, Title: "Proxies, certificate and monitoring", Rule: s.rule, Codes: codes(), Warns: []errcode.Code{CodeGateway},
+		Section: s.stored, Title: "Proxies, certificate and monitoring", SaveAccess: s.cfg.Save,
+		Look: s.look, Rule: s.rule, Codes: codes(), Warns: []errcode.Code{CodeGateway, CodeNetwork},
 	}
 }
 
-// OpenPorts is [httpserver.OpenPorts] with c.Settings from the file of the settings, which
-// the section reads and saves from here on.
-func (s *Section) OpenPorts(ctx context.Context, db *sqlitestore.DB, c *httpserver.PortsConfig) (*httpserver.Ports, error) {
-	now, err := s.read(ctx, db)
+// OpenPorts is [httpserver.OpenPorts] with c.Settings from what is saved. The section acts
+// on these ports from here on. When the settings or the names cannot be read, the ports open
+// without them and the log says so, since the page that tells what is wrong needs a port:
+// call [Section.Apply] once they can be read again.
+func (s *Section) OpenPorts(ctx context.Context, c *httpserver.PortsConfig) (*httpserver.Ports, error) {
+	now, err := s.read(ctx)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
-		return nil, err
+		s.log().Error("reach.settings.unreadable", "detail", "The app opens by its IP address alone and trusts no proxy, until it can read its settings.", "error", err)
 	}
 	with := *c
 	with.Settings = *now
@@ -119,31 +145,32 @@ func (s *Section) OpenPorts(ctx context.Context, db *sqlitestore.DB, c *httpserv
 	if err != nil {
 		return nil, err
 	}
-	s.open.Store(&opened{db: db, ports: ports})
+	s.ports.Store(ports)
 	return ports, nil
 }
 
-// Apply puts in force what the file of the settings says now. It belongs behind every save
-// of this section and of the app's names, before the answer goes out: into Landed of
-// settingsapi.Set or of accesswire/signin.
+// Apply puts in force what is saved now. It belongs behind every save of this section and of
+// the app's names, before the answer goes out: into Landed of settingsapi.Set and of
+// accesswire/signin. With an error the ports go on as they are.
 func (s *Section) Apply(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	o := s.open.Load()
-	if o == nil {
+	ports := s.ports.Load()
+	if ports == nil {
 		return errNotOpen
 	}
-	now, err := s.read(ctx, o.db)
+	now, err := s.read(ctx)
 	if err != nil {
 		return err
 	}
-	return o.ports.Apply(ctx, now)
+	return ports.Apply(ctx, now)
 }
 
 // AddProxy trusts one more address or network, for a command on the server before anybody
 // can open the app through its proxy. It refuses what the page refuses, as an
-// errcode.FieldErrors. One that is there already changes nothing.
-func (s *Section) AddProxy(ctx context.Context, proxy string) error {
+// errcode.FieldErrors, and answers what the page would warn of, [CodeGateway] or
+// [CodeNetwork], so that the command can say it. One that is there already changes nothing.
+func (s *Section) AddProxy(ctx context.Context, proxy string) (warns []errcode.Code, err error) {
 	return s.change(ctx, func(v *Reach) {
 		if !slices.Contains(v.TrustedProxies, Proxy(proxy)) {
 			v.TrustedProxies = append(v.TrustedProxies, Proxy(proxy))
@@ -153,69 +180,92 @@ func (s *Section) AddProxy(ctx context.Context, proxy string) error {
 
 // Reset empties the section, for an app that nobody can open any more because of it.
 func (s *Section) Reset(ctx context.Context) error {
-	return s.change(ctx, func(v *Reach) { *v = nothing() }, atProxies, atMonitoring, atCertificate, atKey)
+	_, err := s.change(ctx, func(v *Reach) { *v = nothing() }, atProxies, atMonitoring, atCertificate, atKey)
+	return err
 }
 
-// change saves what do makes of the section, for a command on the server.
-// seen are fields that do sets also where nobody can read what is stored.
-func (s *Section) change(ctx context.Context, do func(*Reach), seen ...string) error {
-	o := s.open.Load()
-	if o == nil {
-		return errNotOpen
+// change saves what do makes of the section, for a command on the server, which names no
+// new certificate. seen are fields that do sets also where nobody can read what is stored.
+func (s *Section) change(ctx context.Context, do func(*Reach), seen ...string) (warns []errcode.Code, err error) {
+	ports := s.ports.Load()
+	if ports == nil {
+		return nil, errNotOpen
 	}
-	err := o.db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		st, err := s.stored.Change(ctx, tx, "server", func(v *Reach) error { do(v); return nil }, seen...)
-		if err != nil {
-			return err
+	db, err := s.cfg.File()
+	if err != nil {
+		return nil, err
+	}
+	err = db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		was, bad := s.stored.Stored(ctx, tx)
+		if bad != nil {
+			return bad
 		}
-		all, err := s.with(ctx, tx, &st.Value)
-		if err != nil {
-			return err
+		st, bad := s.stored.Change(ctx, tx, "server", func(v *Reach) error { do(v); return nil }, seen...)
+		if bad != nil {
+			return bad
 		}
-		var bad refusals
-		if gateways := judge(&bad, o.ports.Check(ctx, all), &st.Value); gateways > 0 && len(st.Changed) > 0 {
-			s.log().Warn("reach.proxy.gateway", "detail", "trust the gateway of this machine only when the proxy runs on it, since whoever comes through it can claim any address")
-		}
+		var against refusals
+		c := ports.Check(ctx, portSettings(&st.Value))
+		judge(&against, &c, &st.Value)
 		// What was wrong before is no reason to refuse the way back.
-		bad = slices.DeleteFunc(bad, func(x refusal) bool { return !slices.Contains(st.Changed, x.at) })
-		if len(bad) > 0 {
-			return bad.fields()
+		against = slices.DeleteFunc(against, func(x refusal) bool {
+			return !slices.Contains(st.Changed, x.at) || slices.ContainsFunc(was.Value.TrustedProxies, func(p Proxy) bool {
+				i := slices.Index(st.Value.TrustedProxies, p)
+				return i >= 0 && x.path == entry(atProxies, i)
+			})
+		})
+		if len(against) > 0 {
+			return against.fields()
 		}
+		warns = slices.Sorted(maps.Keys(warnings(&c, was.Value.TrustedProxies, st.Value.TrustedProxies)))
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return s.Apply(ctx)
+	// It is saved, whatever becomes of the command.
+	ctx, end := context.WithTimeout(context.WithoutCancel(ctx), applyEnds)
+	defer end()
+	if err := s.Apply(ctx); err != nil {
+		return warns, fmt.Errorf("%w: %w", ErrNotInForce, err)
+	}
+	return warns, nil
 }
 
-func (s *Section) read(ctx context.Context, db *sqlitestore.DB) (all *httpserver.PortSettings, err error) {
-	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		// All that is stored, also what a later version no longer takes: the app has to open,
-		// or nobody could set it right.
-		st, bad := s.stored.Stored(ctx, tx)
-		if bad == nil {
-			all, bad = s.with(ctx, tx, &st.Value)
-		}
-		return bad
-	})
+// read is what is saved now. Beside an error it is what can be read all the same.
+func (s *Section) read(ctx context.Context) (*httpserver.PortSettings, error) {
+	v := nothing()
+	db, err := s.cfg.File()
+	if err == nil {
+		err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			// All that is stored, also what a later version no longer takes: the app has to
+			// open, or nobody could set it right.
+			st, bad := s.stored.Stored(ctx, tx)
+			if bad == nil {
+				v = st.Value
+			}
+			return bad
+		})
+	}
+	all := portSettings(&v)
+	if s.cfg.Names == nil {
+		return all, err
+	}
+	public, aliases, bad := s.cfg.Names(ctx)
+	if bad != nil {
+		return all, errors.Join(err, fmt.Errorf("reachapi: the app's names: %w", bad))
+	}
+	all.PublicURLs, all.Aliases = public, aliases
 	return all, err
 }
 
-// with is v beside the app's names in q.
-func (s *Section) with(ctx context.Context, q sqlitestore.Queryer, v *Reach) (*httpserver.PortSettings, error) {
-	all := &httpserver.PortSettings{
-		Files:          httpserver.CertFiles{Certificate: string(v.CertificatePath), Key: string(v.KeyPath)},
-		TrustedProxies: texts(v.TrustedProxies), OpsHosts: texts(v.MonitoringNames),
-	}
-	if s.cfg.Names == nil {
-		return all, nil
-	}
-	var err error
-	if all.PublicURLs, all.Aliases, err = s.cfg.Names(ctx, q); err != nil {
-		return nil, fmt.Errorf("reachapi: the app's names: %w", err)
-	}
-	return all, nil
+// portSettings is v for the ports, without the app's names, which are saved elsewhere.
+func portSettings(v *Reach) *httpserver.PortSettings {
+	return &httpserver.PortSettings{Files: certFiles(v), TrustedProxies: texts(v.TrustedProxies), OpsHosts: texts(v.MonitoringNames)}
+}
+
+func certFiles(v *Reach) httpserver.CertFiles {
+	return httpserver.CertFiles{Certificate: string(v.CertificatePath), Key: string(v.KeyPath)}
 }
 
 func texts[S ~string](list []S) []string {
@@ -256,18 +306,35 @@ func twice[S ~string](f settings.Findings, list string, all []S) {
 
 func entry(list string, i int) string { return list + "[" + strconv.Itoa(i) + "]" }
 
-// rule judges a save by the ports it acts on and by the request that brings it.
-func (s *Section) rule(ctx context.Context, q sqlitestore.Queryer, f *settingsapi.Findings, was *Reach, now Reach) error {
-	o := s.open.Load()
-	if o == nil {
+// look reads the files of a certificate before the save has its turn, since a share can hang.
+func (s *Section) look(ctx context.Context, now Reach) (any, error) {
+	ports := s.ports.Load()
+	if ports == nil {
+		return nil, errNotOpen
+	}
+	return ports.CheckFiles(ctx, certFiles(&now)), nil
+}
+
+// rule judges a save by the ports it acts on and by the request that brings it. A check while
+// somebody types says nothing of files it would have to read: it asks for no recent sign-in.
+func (s *Section) rule(ctx context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, was *Reach, now Reach) error {
+	ports := s.ports.Load()
+	if ports == nil {
 		return errNotOpen
 	}
-	all, err := s.with(ctx, q, &now)
-	if err != nil {
-		return err
+	c := ports.Check(ctx, portSettings(&now))
+	judge(f, &c, &now)
+	files, looked := settingsapi.Looked(ctx).(httpserver.CertFilesCheck)
+	if !looked && (now.CertificatePath == "" || now.KeyPath == "") {
+		files = ports.CheckFiles(ctx, certFiles(&now)) // which reads none then
 	}
-	if gateways := judge(f, o.ports.Check(ctx, all), &now); was == nil || !slices.Equal(was.TrustedProxies, now.TrustedProxies) {
-		f.WarnCount(CodeGateway, gateways)
+	judgeFiles(f, &files)
+	var old Proxies
+	if was != nil {
+		old = was.TrustedProxies
+	}
+	for code, n := range warnings(&c, old, now.TrustedProxies) {
+		f.WarnCount(code, n)
 	}
 	return nil
 }
@@ -277,9 +344,9 @@ type refuser interface {
 	Refuse(path string, code errcode.Code, restsOn ...string)
 }
 
-// judge tells f what c has against v, and answers how many trusted proxies are gateways of
-// the machine.
-func judge(f refuser, c httpserver.PortsCheck, v *Reach) (gateways int) {
+// judge tells f what c has against v. What c says of the app's names does not count, since v
+// has none.
+func judge(f refuser, c *httpserver.PortsCheck, v *Reach) {
 	for _, i := range c.Proxies.Positions {
 		f.Refuse(entry(atProxies, i), errcode.FieldPattern, entry(atProxies, i))
 	}
@@ -292,17 +359,36 @@ func judge(f refuser, c httpserver.PortsCheck, v *Reach) (gateways int) {
 	if c.LosesProxy {
 		f.Refuse(atProxies, CodeShutsPage, atProxies)
 	}
-	if c.LosesCertificate {
+}
+
+func judgeFiles(f refuser, c *httpserver.CertFilesCheck) {
+	if c.LosesName {
 		f.Refuse(atCertificate, CodeCertificateByName, atCertificate, atKey)
 	}
-	if e := c.Files; e != nil {
+	if c.Wrong != nil {
 		at := atCertificate
-		if e.File == httpserver.CertFileKey {
+		if c.Wrong.File == httpserver.CertFileKey {
 			at = atKey
 		}
-		f.Refuse(at, CertificateCode(e.Reason), atCertificate, atKey)
+		f.Refuse(at, CertificateCode(c.Wrong.Reason), atCertificate, atKey)
 	}
-	return len(c.Proxies.Relays)
+}
+
+// warnings are the proxies of now that are not in was and that let more in than one proxy, by
+// what to say of them.
+func warnings(c *httpserver.PortsCheck, was, now Proxies) map[errcode.Code]int {
+	out := map[errcode.Code]int{}
+	for i, p := range now {
+		if slices.Contains(was, p) || slices.Contains(c.Proxies.Positions, i) {
+			continue
+		}
+		if slices.Contains(c.Proxies.Relays, i) {
+			out[CodeGateway]++
+		} else if network, err := netip.ParsePrefix(strings.TrimSpace(string(p))); err == nil && !network.IsSingleIP() {
+			out[CodeNetwork]++
+		}
+	}
+	return out
 }
 
 // refusals are what is wrong with a command on the server.

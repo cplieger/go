@@ -1,22 +1,27 @@
 package reachapi_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
@@ -28,6 +33,8 @@ import (
 const (
 	hint = "AAAAAAAAAAAAAAAAAAAAAA"
 	name = "notes.example" // the app's name at its proxy
+
+	proxy = "127.0.0.2" // the address the proxy comes from, another one than the browser's
 )
 
 // home is an app that runs, with its page of settings behind its own ports.
@@ -35,56 +42,112 @@ type home struct {
 	t       *testing.T
 	section *reachapi.Section
 	ports   *httpserver.Ports
+	config  *httpserver.PortsConfig
 	set     *sqlitestore.Set
 	client  *http.Client
-	aliases []string // the app's names, which another section holds
+	log     *capture.Recorder
+	asked   sync.Map // what the guard was last asked for each row
+	opened  func()   // called each time the file of the settings is asked for
+	broken  error    // why the file of the settings is not open
+	unnamed error    // why the app's names cannot be read
 }
 
-func (*home) Admit(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission {
+func (h *home) Admit(r *http.Request, row string, a httpwire.Access, _ bool) httpwire.Admission {
+	h.asked.Store(row, a)
 	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:1", hint, nil), "session")
 }
 
 func (*home) Codes(httpwire.Access) []errcode.Code { return nil }
 
+// The app's names, in a file of their own as beside the accounts.
+type named struct {
+	Aliases reachapi.Names `json:"aliases"`
+}
+
+var names = &settings.Section[named]{Name: "address", Default: func() named { return named{Aliases: reachapi.Names{}} }}
+
+func (h *home) names(ctx context.Context) (public, aliases []string, err error) {
+	db, err := h.set.DB("accounts")
+	if err != nil || h.unnamed != nil {
+		return nil, nil, cmp.Or(h.unnamed, err)
+	}
+	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		v, err := names.Get(ctx, tx)
+		for _, n := range v.Aliases {
+			aliases = append(aliases, string(n))
+		}
+		return err
+	})
+	return nil, aliases, err
+}
+
+func (h *home) rename(name string) {
+	h.t.Helper()
+	db, err := h.set.DB("accounts")
+	if err == nil {
+		err = db.Save(h.t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := names.Change(ctx, tx, "ada", func(v *named) error { v.Aliases = reachapi.Names{reachapi.Name("https://" + name)}; return nil })
+			return err
+		})
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *home) file() (*sqlitestore.DB, error) {
+	if h.opened != nil {
+		h.opened()
+	}
+	if h.broken != nil {
+		return nil, h.broken
+	}
+	return h.set.DB("app")
+}
+
+// ownerAlone is what accesswire/signin asks for a save.
+var ownerAlone = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "owner", PersonOnly: true, RecentAuth: httpwire.RecentFullSignIn}
+
 func newHome(t *testing.T) *home {
 	t.Helper()
 	h := &home{t: t}
 	quiet := slog.New(slog.DiscardHandler)
-	h.section = reachapi.New(reachapi.Config{
-		Logger: quiet,
-		Names: func(context.Context, sqlitestore.Queryer) (public, aliases []string, err error) {
-			return nil, h.aliases, nil
-		},
-	})
+	log, rec := capture.New()
+	h.log = rec
+	var err error
+	h.section, err = reachapi.New(&reachapi.Config{File: h.file, Names: h.names, Save: ownerAlone, Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
 	seal := sealed.New([32]byte{1})
 	all, err := settings.New("test", seal, httpwire.FieldsRefused, h.section.Definition())
 	if err != nil {
 		t.Fatal(err)
 	}
+	beside, err := settings.New("accounts", seal, httpwire.FieldsRefused, names)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.set, err = sqlitestore.Create(t.Context(), sqlitestore.Config{
-		Dir: filepath.Join(t.TempDir(), "live"), Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}},
+		Dir: filepath.Join(t.TempDir(), "live"), Version: "test",
+		Files: []sqlitestore.File{{Name: "accounts", Parts: []sqlitestore.Part{beside.Part()}}, {Name: "app", Parts: []sqlitestore.Part{all.Part()}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = h.set.Close(context.Background()) })
-	file := func() (*sqlitestore.DB, error) { return h.set.DB("app") }
-	db, err := file()
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	data, ok := t.TempDir(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	h.ports, err = h.section.OpenPorts(t.Context(), db, &httpserver.PortsConfig{
+	h.config = &httpserver.PortsConfig{
 		Name: "app", DataDir: data, Addrs: httpserver.PortAddrs{HTTPS: "127.0.0.1:0", Plain: "127.0.0.1:0", Ops: "127.0.0.1:0"},
 		Metrics: ok, Healthz: ok, Readyz: ok, Logger: quiet,
-	})
+	}
+	h.ports, err = h.section.OpenPorts(t.Context(), h.config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "owner"}
+	session := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "owner"} // which a key may have
 	adapter, err := settingsapi.Adapter(settingsapi.Set{
-		Name: "settings", Settings: all, File: file, Read: session, Save: session,
+		Name: "settings", Settings: all, File: h.file, Read: session, Save: session,
 		Who: func(context.Context) string { return "ada" }, Rows: []settingsapi.Row{h.section.Row()},
 		Landed: h.section.Apply,
 	})
@@ -164,7 +227,11 @@ func (h *home) call(through bool, method, path, tag string, body any) (status in
 		req.Header.Set("X-Forwarded-For", "192.0.2.7")
 		req.Header.Set("X-Forwarded-Proto", "https")
 	}
-	resp, err := h.client.Do(req)
+	client := h.client
+	if through {
+		client = &http.Client{Transport: &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(proxy)}}).DialContext, DisableKeepAlives: true}}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -206,6 +273,49 @@ func (h *home) save(through bool, v map[string]any) map[string]string {
 		h.t.Fatalf("the save answers %d %v", status, out)
 	}
 	return got
+}
+
+// check is the look at v while somebody types, with what it refuses and what it warns of.
+func (h *home) check(v map[string]any) (refused map[string]string, warned map[string]int) {
+	h.t.Helper()
+	whole := map[string]any{"trusted_proxies": []string{}, "monitoring_names": []string{}, "certificate_path": "", "key_path": ""}
+	maps.Copy(whole, v)
+	status, out := h.call(false, http.MethodPost, "/check", "", map[string]any{"value": whole})
+	if status != http.StatusOK {
+		h.t.Fatalf("the check answers %d %v", status, out)
+	}
+	warned = map[string]int{}
+	warnings, _ := out["warnings"].([]any)
+	for _, w := range warnings {
+		x, _ := w.(map[string]any)
+		code, _ := x["code"].(string)
+		n, _ := x["count"].(float64)
+		warned[code] = int(n)
+	}
+	refused = map[string]string{}
+	fields, _ := out["fields"].(map[string]any)
+	for path, f := range fields {
+		x, _ := f.(map[string]any)
+		if code, _ := x["code"].(string); code != "" {
+			refused[path] = code
+		}
+	}
+	return refused, warned
+}
+
+// write puts value into what is stored of the section, as a later version or a hand would.
+func (h *home) write(at, value string) {
+	h.t.Helper()
+	db, err := h.set.DB("app")
+	if err == nil {
+		err = db.Save(h.t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, ?, ?) where name = 'reach'", at, value)
+			return err
+		})
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func (h *home) monitoring(host string) int {
@@ -276,35 +386,226 @@ func TestSection_whatASaveIsRefusedAt(t *testing.T) {
 // Somebody who came through the proxy cannot take it away, and at the app's own address can.
 func TestSection_nobodyShutsThemselvesOut(t *testing.T) {
 	h := newHome(t)
-	h.aliases = []string{"https://" + name}
-	if err := h.section.AddProxy(t.Context(), "127.0.0.1"); err != nil {
+	h.rename(name)
+	if _, err := h.section.AddProxy(t.Context(), proxy); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := h.save(true, nil), map[string]string{"value.trusted_proxies": "reach_shuts_this_page"}; !maps.Equal(got, want) {
 		t.Errorf("refused at %v, want %v", got, want)
 	}
-	if bad := h.save(true, map[string]any{"trusted_proxies": []string{"127.0.0.1", "192.0.2.9"}}); bad != nil {
+	if bad := h.save(true, map[string]any{"trusted_proxies": []string{proxy, "192.0.2.9"}}); bad != nil {
 		t.Errorf("a save that keeps the proxy is refused at %v", bad)
+	}
+	if bad := h.save(false, nil); bad != nil || len(trusted(h)) != 0 {
+		t.Errorf("at the app's own address the proxy cannot be taken away: refused at %v, trusted %v", bad, trusted(h))
+	}
+}
+
+func TestNew_anOwnerAloneSavesTheSection(t *testing.T) {
+	h := newHome(t)
+	if bad := h.save(false, nil); bad != nil {
+		t.Fatalf("refused at %v", bad)
+	}
+	got, _ := h.asked.Load("settings.reach.save")
+	if a, _ := got.(httpwire.Access); !a.PersonOnly || a.RecentAuth != httpwire.RecentFullSignIn || a.Scope != "owner" {
+		t.Errorf("the guard is asked for %+v, want an owner after a recent full sign-in, whatever the set asks for", got)
+	}
+	for about, less := range map[string]func(*httpwire.Access){
+		"a key":                func(a *httpwire.Access) { a.Class, a.PersonOnly, a.RecentAuth = httpwire.Scoped, false, 0 },
+		"a key in a session":   func(a *httpwire.Access) { a.PersonOnly = false },
+		"an old sign-in":       func(a *httpwire.Access) { a.RecentAuth = 0 },
+		"a code alone":         func(a *httpwire.Access) { a.RecentAuth = httpwire.RecentStepUp },
+		"whoever is signed in": func(a *httpwire.Access) { a.Scope = "" },
+	} {
+		save := ownerAlone
+		less(&save)
+		if _, err := reachapi.New(&reachapi.Config{File: h.file, Save: save}); err == nil {
+			t.Errorf("New takes a section that %s may save", about)
+		}
+	}
+	if _, err := reachapi.New(&reachapi.Config{Save: ownerAlone}); err == nil {
+		t.Error("New takes a section without a file")
+	}
+}
+
+// A check asks for no recent sign-in, so it must not tell which files the machine has.
+func TestSection_aCheckReadsNoFiles(t *testing.T) {
+	h := newHome(t)
+	if refused, _ := h.check(map[string]any{"certificate_path": "/nowhere/a.pem", "key_path": "/nowhere/b.pem"}); len(refused) != 0 {
+		t.Errorf("a check tells of files: %v", refused)
+	}
+	want := map[string]string{"value.key_path": "certificate_half"}
+	if refused, _ := h.check(map[string]any{"certificate_path": "/nowhere/a.pem"}); !maps.Equal(refused, want) {
+		t.Errorf("a check of one path = %v, want %v", refused, want)
+	}
+}
+
+func TestSection_whatItWarnsOf(t *testing.T) {
+	h := newHome(t)
+	own := ""
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && n.IP.To4() != nil {
+			own = n.IP.String()
+		}
+	}
+	type warned = map[string]int
+	check := func(want warned, proxies ...string) {
+		t.Helper()
+		if refused, got := h.check(map[string]any{"trusted_proxies": proxies}); len(refused) != 0 || !maps.Equal(got, want) {
+			t.Errorf("a check of %v refuses %v and warns of %v, want %v", proxies, refused, got, want)
+		}
+	}
+	check(warned{}, "192.0.2.9", "2001:db8::9/128")
+	check(warned{"reach_network_trusted": 2}, "192.0.2.0/24", "2001:db8::/64", "192.0.2.9")
+	if own != "" {
+		check(warned{"reach_gateway_trusted": 1}, own)
+	}
+	if bad := h.save(false, map[string]any{"trusted_proxies": []string{"192.0.2.0/24"}}); bad != nil {
+		t.Fatalf("a warning stops the save: %v", bad)
+	}
+	check(warned{}, "192.0.2.0/24", "198.51.100.7")
+	want := map[string]string{"value.trusted_proxies[0]": "pattern"}
+	if refused, got := h.check(map[string]any{"trusted_proxies": []string{"0.0.0.0/0"}}); !maps.Equal(refused, want) || len(got) != 0 {
+		t.Errorf("a check of everybody refuses %v and warns of %v, want %v and no warning", refused, got, want)
+	}
+}
+
+// A code without a spec would fail the save it belongs to, also for a reason that a later
+// version of the ports gives.
+func TestCertificateCode_everyReasonHasASentence(t *testing.T) {
+	specs, seen := reachapi.Specs(), map[errcode.Code]bool{}
+	for _, r := range []httpserver.CertFilesReason{
+		httpserver.CertFilesHalf, httpserver.CertFilesBadPath, httpserver.CertFilesMissing, httpserver.CertFilesLinkBroken, httpserver.CertFilesUnreadable,
+		httpserver.CertFilesMalformed, httpserver.CertFilesMismatch, httpserver.CertFilesExpired, httpserver.CertFilesNotYetValid, httpserver.CertFilesNoHostName,
+	} {
+		code := reachapi.CertificateCode(r)
+		if specs[code].Remediation == "" || seen[code] {
+			t.Errorf("the reason %s has no sentence of its own", r)
+		}
+		seen[code] = true
+	}
+	if code := reachapi.CertificateCode("of_later"); specs[code].Remediation == "" {
+		t.Errorf("an unknown reason is the code %s, which the catalog does not have", code)
 	}
 }
 
 func TestSection_AddProxy(t *testing.T) {
 	h := newHome(t)
 	for range 2 {
-		if err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
-			t.Fatal(err)
+		if warns, err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil || len(warns) != 0 {
+			t.Fatalf("AddProxy = %v, %v", warns, err)
 		}
 	}
 	if got := trusted(h); !slices.Equal(got, []string{"172.20.0.5/32"}) {
 		t.Errorf("trusted after the command: %v", got)
 	}
-	err := h.section.AddProxy(t.Context(), "proxy")
+	_, err := h.section.AddProxy(t.Context(), "proxy")
 	var bad errcode.FieldErrors
 	if !asFields(err, &bad) || len(bad) != 1 || bad[0].Path != "trusted_proxies[1]" || bad[0].Code != errcode.FieldPattern {
 		t.Errorf("AddProxy of no address = %v", err)
 	}
+	if warns, err := h.section.AddProxy(t.Context(), "192.0.2.0/24"); err != nil || !slices.Equal(warns, []errcode.Code{reachapi.CodeNetwork}) {
+		t.Errorf("AddProxy of a network = %v, %v, want the warning of the page", warns, err)
+	}
 	if err := h.section.Reset(t.Context()); err != nil || len(trusted(h)) != 0 {
 		t.Errorf("Reset = %v, trusted %v", err, trusted(h))
+	}
+}
+
+// A later version of the app takes less than the one that saved it.
+func TestSection_AddProxy_besideAnEntryThatIsNoLongerTaken(t *testing.T) {
+	h := newHome(t)
+	if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
+		t.Fatal(err)
+	}
+	h.write("$.trusted_proxies[0]", "::/64")
+	h.write("$.monitoring_names[0]", "a b")
+	if _, err := h.section.AddProxy(t.Context(), "172.20.0.6"); err != nil {
+		t.Errorf("AddProxy beside an old entry = %v", err)
+	}
+	if got := trusted(h); !slices.Equal(got, []string{"172.20.0.6/32"}) {
+		t.Errorf("trusted: %v", got)
+	}
+}
+
+// A command that ends as soon as its change is saved leaves no ports behind that do not know it.
+func TestSection_AddProxy_ofACommandThatIsOver(t *testing.T) {
+	h := newHome(t)
+	ctx, end := context.WithCancel(t.Context())
+	asked := 0
+	h.opened = func() {
+		if asked++; asked == 2 { // the first is for the save
+			end()
+		}
+	}
+	if _, err := h.section.AddProxy(ctx, "172.20.0.5"); err != nil || ctx.Err() == nil {
+		t.Errorf("AddProxy = %v, the command is over: %v", err, ctx.Err())
+	}
+	if got := trusted(h); !slices.Equal(got, []string{"172.20.0.5/32"}) {
+		t.Errorf("trusted: %v", got)
+	}
+}
+
+// The change is on the disk, so nobody may be told that it was not saved.
+func TestSection_aChangeThatThePortsCannotTakeOver(t *testing.T) {
+	h := newHome(t)
+	h.unnamed = errors.New("the accounts are not open")
+	if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); !errors.Is(err, reachapi.ErrNotInForce) || !errors.Is(err, h.unnamed) {
+		t.Errorf("AddProxy = %v, want ErrNotInForce with the cause", err)
+	}
+	if got := trusted(h); len(got) != 0 {
+		t.Errorf("trusted: %v", got)
+	}
+	h.unnamed = nil
+	if err := h.section.Apply(t.Context()); err != nil || !slices.Equal(trusted(h), []string{"172.20.0.5/32"}) {
+		t.Errorf("Apply = %v, trusted %v, want what was saved", err, trusted(h))
+	}
+}
+
+// The page that says what is wrong needs a port, on the very day the settings cannot be read.
+func TestSection_OpenPorts_withoutItsSettings(t *testing.T) {
+	h := newHome(t)
+	h.rename(name)
+	if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
+		t.Fatal(err)
+	}
+	again := *h.config
+	again.DataDir = t.TempDir()
+	open := func() *httpserver.Ports {
+		t.Helper()
+		ports, err := h.section.OpenPorts(t.Context(), &again)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ports.Close() })
+		return ports
+	}
+	h.broken = errors.New("the file is damaged")
+	first := open()
+	if live := first.TrustedProxies().Live(); len(live) != 0 || !h.log.HasAttr("reach.settings.unreadable", "error", "the file is damaged") {
+		t.Errorf("open without the settings: trusted %v, log %q", live, h.log.Messages())
+	}
+	h.broken = nil
+	if err := h.section.Apply(t.Context()); err != nil || len(first.TrustedProxies().Live()) != 1 {
+		t.Errorf("Apply once they can be read = %v, trusted %v", err, first.TrustedProxies().Live())
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.unnamed = errors.New("the accounts are damaged")
+	if live := open().TrustedProxies().Live(); len(live) != 1 {
+		t.Errorf("open without the names: trusted %v, want what can be read", live)
+	}
+	h.unnamed = nil
+	over, end := context.WithCancel(t.Context())
+	end()
+	lines := len(h.log.Messages())
+	if _, err := h.section.OpenPorts(over, &again); !errors.Is(err, context.Canceled) || len(h.log.Messages()) != lines {
+		t.Errorf("OpenPorts of a start that is over = %v, log %q", err, h.log.Messages()[lines:])
 	}
 }
 
@@ -313,10 +614,10 @@ func asFields(err error, to *errcode.FieldErrors) (ok bool) {
 	return ok
 }
 
-// The app's names lie in another section, whose save calls Apply.
+// The app's names lie in another file, whose save calls Apply.
 func TestSection_theNamesOfTheApp(t *testing.T) {
 	h := newHome(t)
-	h.aliases = []string{"https://" + name}
+	h.rename(name)
 	if err := h.section.Apply(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -337,8 +638,11 @@ func TestSection_theNamesOfTheApp(t *testing.T) {
 }
 
 func TestSection_beforeThePortsAreOpen(t *testing.T) {
-	s := reachapi.New(reachapi.Config{})
-	if s.Apply(t.Context()) == nil || s.AddProxy(t.Context(), "192.0.2.9") == nil || s.Reset(t.Context()) == nil {
+	s, err := reachapi.New(&reachapi.Config{File: func() (*sqlitestore.DB, error) { return nil, errors.New("not open") }, Save: ownerAlone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddProxy(t.Context(), "192.0.2.9"); err == nil || s.Apply(t.Context()) == nil || s.Reset(t.Context()) == nil {
 		t.Error("a section without ports answers that it did something")
 	}
 }
@@ -347,19 +651,10 @@ func TestSection_beforeThePortsAreOpen(t *testing.T) {
 // opens all the same, and the command on the server sets it right.
 func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
 	h := newHome(t)
-	if err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
+	if _, err := h.section.AddProxy(t.Context(), "172.20.0.5"); err != nil {
 		t.Fatal(err)
 	}
-	db, err := h.set.DB("app")
-	if err == nil {
-		err = db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-			_, err := tx.ExecContext(ctx, "update settings_sections set body = json_set(body, '$.trusted_proxies', 'many') where name = 'reach'")
-			return err
-		})
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	h.write("$.trusted_proxies", "many")
 	if err := h.section.Apply(t.Context()); err != nil {
 		t.Errorf("the ports say %v, want that they go on", err)
 	}
@@ -367,6 +662,10 @@ func TestSection_whatNobodyCanReadShutsNobodyOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	var body string
+	db, err := h.set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 		return tx.QueryRowContext(ctx, "select body from settings_sections where name = 'reach'").Scan(&body)
 	})
