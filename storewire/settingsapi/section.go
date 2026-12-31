@@ -315,7 +315,17 @@ type lookedKey struct{}
 
 // Looked is what the Look of the section that is being saved has answered, for its Rule, and
 // nil in a check and in an import.
-func Looked(ctx context.Context) any { return ctx.Value(lookedKey{}) }
+func Looked(ctx context.Context) any {
+	l, _ := ctx.Value(lookedKey{}).(looked)
+	return l.found
+}
+
+// looked is what Look has answered. Its error waits for the turn of Rule: a save that is sent
+// again has landed already, and is no failure where the share has gone meanwhile.
+type looked struct {
+	found any
+	err   error
+}
 
 // ready is what a save does before its turn.
 func (s *Section[T, S]) ready(ctx context.Context, set *Set, now T, tag string) (context.Context, error) {
@@ -323,7 +333,7 @@ func (s *Section[T, S]) ready(ctx context.Context, set *Set, now T, tag string) 
 		return ctx, err
 	}
 	found, err := s.Look(ctx, now)
-	return context.WithValue(ctx, lookedKey{}, found), err
+	return context.WithValue(ctx, lookedKey{}, looked{found: found, err: err}), nil
 }
 
 // deleting are the fields by which a save deletes something, in the body of a call.
@@ -623,6 +633,9 @@ func (*Section[T, S]) judge(ctx context.Context, body Save[T, S], old *settings.
 }
 
 func (s *Section[T, S]) rule(ctx context.Context, q sqlitestore.Queryer, f *Findings, old *settings.Stored[T], now T) error {
+	if l, _ := ctx.Value(lookedKey{}).(looked); l.err != nil {
+		return l.err
+	}
 	if s.Rule == nil {
 		return nil
 	}

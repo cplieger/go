@@ -1405,7 +1405,7 @@ func TestAnEntryBeyondItsLimitIsNotValid(t *testing.T) {
 // and the check says nothing about it.
 func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
 	var a *app
-	there, asked := false, 0
+	there, asked, share := false, 0, error(nil)
 	a = newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
@@ -1419,7 +1419,7 @@ func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
 					if err == nil {
 						err = db.Save(context.WithoutCancel(ctx), func(context.Context, *sqlitestore.Tx) error { return nil })
 					}
-					return there, err
+					return there, errors.Join(err, share)
 				}
 				r.Codes = append(r.Codes, "scan_no_folder")
 				r.Rule = func(ctx context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *scan, _ scan) error {
@@ -1442,6 +1442,15 @@ func TestASaveLooksAtTheServerBeforeItsTurn(t *testing.T) {
 	there = true
 	if got := a.call(t, http.MethodPut, "scan", tag, body); got.status != http.StatusOK {
 		t.Errorf("with it: %d %s", got.status, got.body)
+	}
+	// The answer was lost, and the share has gone when the page sends the save again.
+	share = errors.New("the share does not answer")
+	if got := a.call(t, http.MethodPut, "scan", tag, body); got.status != http.StatusOK {
+		t.Errorf("sent again, though it has landed: %d %s", got.status, got.body)
+	}
+	tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
+	if got := a.call(t, http.MethodPut, "scan", tag, `{"value":{"hours":7,"report":true}}`); got.status != http.StatusInternalServerError {
+		t.Errorf("a new save beside a share that is gone: %d %s", got.status, got.body)
 	}
 }
 

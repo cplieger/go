@@ -9,7 +9,8 @@ import (
 	"github.com/cplieger/go/sqlitestore/settings"
 )
 
-// SpareTime is for how long a save that shortens something deletes nothing of what was there.
+// SpareTime is for how long a save that shortens something, or a yes to what deletes, deletes
+// nothing of what was there.
 const SpareTime = 24 * time.Hour
 
 // SparedBefore is the moment before which everything stays for now, for the job that deletes

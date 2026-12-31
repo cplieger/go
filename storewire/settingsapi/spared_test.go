@@ -127,7 +127,13 @@ func TestAShorterTimeSparesWhatIsThereForADay(t *testing.T) {
 // The version before kept everything, and this one goes by 24 hours until somebody has said yes
 // to that. Then everything stays for a day all the same.
 func TestAYesSparesWhatIsThereForADay(t *testing.T) {
-	a := anew(t)
+	a := anew(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[site, settingsapi.NoSecrets]); is {
+				r.Effects = []settingsapi.SectionEffect{{Effect: settingsapi.Trusts, Fields: []string{"address"}}}
+			}
+		}
+	})
 	spared := func(section string) bool {
 		t.Helper()
 		var at time.Time
@@ -143,8 +149,8 @@ func TestAYesSparesWhatIsThereForADay(t *testing.T) {
 	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
-	if !spared("scan") || spared("mail") {
-		t.Errorf("after the yes: the scan is spared %t, the mail, which deletes nothing, %t", spared("scan"), spared("mail"))
+	if !spared("scan") || spared("site") {
+		t.Errorf("after the yes: the scan is spared %t, the site, which deletes nothing, %t", spared("scan"), spared("site"))
 	}
 	a.inSave(t, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, "update settingsapi_shorter set saved_at = ?", time.Now().Add(-24*time.Hour).UnixMilli())
