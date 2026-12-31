@@ -3,6 +3,7 @@ package httpwire
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/httpwire/jsonshape"
@@ -59,6 +60,18 @@ func addressSecretProblems(fields []textField) (out []string) {
 		}
 	}
 	return out
+}
+
+// takesSecret reports whether a request for ep can hold a Secret.
+func takesSecret(ep *Endpoint) bool {
+	if ep.Request != nil && holdsSecret(ep.Request) {
+		return true
+	}
+	if ep.Headers == nil {
+		return false
+	}
+	fields, _ := textFields(ep.Headers)
+	return slices.ContainsFunc(fields, func(f textField) bool { return IsSecret(f.typ) })
 }
 
 // holdsSecret reports whether a value of t can hold a Secret that a request

@@ -189,7 +189,12 @@ type Access struct {
 	// PersonOnly refuses every API key whatever its scopes; valid only on a
 	// Session row.
 	PersonOnly bool
-	Passive    bool // not session activity
+	// TakesSecret says that the row's request can hold a secret, so a guard can refuse it where
+	// nobody may send one, such as over plain HTTP. Derive sets it on a row whose Request or
+	// Headers can hold a [Secret], and on its check. Set it yourself where the secret stands in
+	// no type, such as in an upload.
+	TakesSecret bool
+	Passive     bool // not session activity
 }
 
 // Recency is how recently a row asks a session to have authenticated.

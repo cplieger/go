@@ -57,6 +57,50 @@ func TestASecretIsReadAndNeverShown(t *testing.T) {
 	}
 }
 
+// The guard hears of each row whose request can hold a secret, so it can keep one off a
+// connection that anybody reads.
+func TestTheGuardKnowsWhichRowsTakeASecret(t *testing.T) {
+	type (
+		inside struct {
+			Mail *mailbox `json:"mail,omitempty"`
+		}
+		plain struct {
+			Host string `json:"host"`
+		}
+		header struct {
+			Token httpwire.Secret `header:"X-Token"`
+		}
+	)
+	row := func(name string, edit func(*httpwire.Endpoint)) httpwire.Endpoint {
+		area, _, _ := strings.Cut(name, ".")
+		ep := httpwire.Endpoint{Name: name, Method: http.MethodPost, Path: "/" + area + "/set", Summary: "Set it", Description: "Sets it.", Access: public}
+		edit(&ep)
+		return ep
+	}
+	derived, err := httpwire.Derive(described(&httpwire.Table{Prefix: "/api", Catalog: fixtureCatalog(t), Endpoints: []httpwire.Endpoint{
+		row("mail.set", func(ep *httpwire.Endpoint) { ep.Request, ep.Check = reflect.TypeFor[mailbox](), true }),
+		row("nested.set", func(ep *httpwire.Endpoint) { ep.Request = reflect.TypeFor[inside]() }),
+		row("header.set", func(ep *httpwire.Endpoint) { ep.Headers = reflect.TypeFor[header]() }),
+		row("plain.set", func(ep *httpwire.Endpoint) { ep.Request, ep.Check = reflect.TypeFor[plain](), true }),
+		row("byhand.set", func(ep *httpwire.Endpoint) { ep.Access.TakesSecret = true }),
+		row("nothing.set", func(*httpwire.Endpoint) {}),
+	}}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"mail.set": true, "mail.set.check": true, "nested.set": true, "header.set": true, "plain.set": false, "plain.set.check": false, "byhand.set": true, "nothing.set": false}
+	for i := range derived.Endpoints {
+		ep := &derived.Endpoints[i]
+		if takes, is := want[ep.Name]; is && ep.Access.TakesSecret != takes {
+			t.Errorf("%s takes a secret: %v, want %v", ep.Name, ep.Access.TakesSecret, takes)
+		}
+		delete(want, ep.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("no row %v", want)
+	}
+}
+
 func TestDeriveRefusesASecretInAnAnswer(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"in an answer": {func(tb *httpwire.Table) {
