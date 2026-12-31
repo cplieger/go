@@ -240,7 +240,8 @@ func (s *Section[T, S]) mayRemove(ctx context.Context, set *Set, now T, tag stri
 		was, err = s.Section.Get(ctx, tx)
 		return err
 	})
-	if err != nil || was.Tag != tag || !s.Removes(was.Value, now) {
+	// A stored value that nobody can read any more can have been anything.
+	if err != nil || was.Tag != tag || len(was.Invalid) == 0 && !s.Removes(was.Value, now) {
 		return err
 	}
 	// To a key it says first that this takes a person, whatever its rights are.

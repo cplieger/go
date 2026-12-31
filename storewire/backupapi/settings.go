@@ -28,7 +28,9 @@ type (
 func (Hour) Range() (lo, hi int64) { return 0, 23 }
 
 // Range bounds the number.
-func (Kept) Range() (lo, hi int64) { return 0, 1000 }
+func (Kept) Range() (lo, hi int64) { return 0, mostKept }
+
+const mostKept = 1000
 
 // Settings are what a person sets for the backups. Their folder is none of them:
 // the store remembers it itself, so that it is still known when the store is lost.
@@ -171,7 +173,8 @@ func (c *Calls) log() *slog.Logger { return cmp.Or(c.c.Logger, slog.Default()) }
 
 // Apply takes over what is saved. Call it at the app's start once the store is
 // open, and from the Landed of the settings' set. It does not look at the folder
-// of the backups, so a share that is away holds nothing up.
+// of the backups, so a share that is away holds nothing up. While a number is saved that this
+// version cannot read, no backup of its kind is removed.
 func (c *Calls) Apply(ctx context.Context) error {
 	set := c.c.Open()
 	if set == nil {
@@ -181,24 +184,30 @@ func (c *Calls) Apply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var now Settings
-	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		st, e := c.c.Section.Get(ctx, tx)
-		now = st.Value
-		return e
+	var st settings.Stored[Settings]
+	err = db.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		st, err = c.c.Section.Get(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	number := func(n Kept) int {
+	if len(st.Invalid) > 0 {
+		c.log().WarnContext(ctx, "backup.settings_unreadable", "fields", len(st.Invalid))
+	}
+	number := func(field string, n Kept) int {
+		// Nobody knows any more how many somebody wanted, so none is removed.
+		if slices.ContainsFunc(st.Invalid, func(f errcode.Field) bool { return f.Path == field || f.Path == "" }) {
+			return mostKept
+		}
 		if n == 0 {
 			return backup.None
 		}
 		return int(n)
 	}
-	keep := map[string]backup.Keep{}
+	now, keep := st.Value, map[string]backup.Keep{}
 	for _, f := range c.c.Store.Files {
-		keep[f.Name] = backup.Keep{Nightly: number(now.Nightly), ByHand: number(now.ByHand), ByKey: number(now.ByKey)}
+		keep[f.Name] = backup.Keep{Nightly: number("nightly", now.Nightly), ByHand: number("by_hand", now.ByHand), ByKey: number("by_key", now.ByKey)}
 	}
 	c.hour.Store(int64(now.Hour))
 	if err = c.c.Backups.SetKeep(keep); err == nil {
