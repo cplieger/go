@@ -29,6 +29,15 @@ type Sections struct {
 	// again while something of it is not valid or a secret has to be typed again. It names
 	// sections that the caller may not read, too.
 	Missing [][]string `json:"missing"`
+	// Confirmed is false until somebody has said that the settings are right: the app has data
+	// from before them, or a restore, a file or a new version has changed what it goes by.
+	// Waits are the effects it leaves alone until then. The set of the sign-in leaves both out.
+	Confirmed *bool    `json:"confirmed,omitempty"`
+	Waits     []Effect `json:"waits,omitzero"`
+	// Tag is what a yes is about: all values that an effect rests on. Send it with
+	// settings.confirm, and read the values after this list. It is left out where the caller
+	// may not read each section.
+	Tag string `json:"tag,omitempty"`
 }
 
 // SectionState is a section without its values.
@@ -44,6 +53,10 @@ type SectionState struct {
 	// Offered says that a backup or a file has other values, which wait for a
 	// person.
 	Offered bool `json:"offered"`
+	// Effects are what the app does by this section that nobody can take back, such as deleting
+	// what is older than a number of days. It does none of it before somebody has confirmed
+	// the settings.
+	Effects []SectionEffect `json:"effects"`
 }
 
 func stateOf[T any](name, title string, st settings.Stored[T]) SectionState { //nolint:gocritic // the store gives it by value
@@ -120,12 +133,12 @@ func (s *Set) whole() part {
 		}
 		inFile, fromApp = both(inFile, p.codes), both(fromApp, p.owners)
 	}
-	return part{
+	out := part{
 		endpoints: []httpwire.Endpoint{
 			{
 				Name: row + "sections", Method: http.MethodGet, Path: path + "sections", Access: s.Read, Adapter: adapterName, Owners: owners,
 				Summary:     "List the sections of the settings",
-				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and is not set now.",
+				Description: "Answers each section that the caller may read, without its values: whether anybody has saved it, whether something of it is no longer valid, and whether a secret has to be typed again. It says as well what the app cannot work without and is not set now, and whether somebody has confirmed the settings: until then the app deletes, trusts and shares nothing by them.",
 				Response:    reflect.TypeFor[Sections](),
 			},
 			{
@@ -143,7 +156,7 @@ func (s *Set) whole() part {
 			{
 				Name: row + "import", Method: http.MethodPost, Path: path + "import", Access: s.Save, Adapter: adapterName, Owners: fromApp, RequestTypes: []string{mediaJSON}, MaxBody: largest,
 				Summary:     "Bring a file of settings in",
-				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something.",
+				Description: "Takes a file that this app has written, all of it or nothing, in place of what is there. What belongs to this installation, such as its address, stays, and the values of the file are offered where the caller may save all of them. A field that is refused is named by its section, such as mail.port. It asks for the right of every other section, and for what a deletion asks for when a value of it deletes something. What the app deletes, trusts, shares or starts by a value that the file has changed waits until somebody confirms the settings.",
 				Response:    reflect.TypeFor[Imported](), Codes: inFile, PersonActions: actions, Reasons: rightReasons,
 			},
 		},
@@ -154,6 +167,39 @@ func (s *Set) whole() part {
 			httpwire.Bind(row+"import", s.take),
 		},
 	}
+	if s.confirmable() {
+		access, rights, actions := s.confirmer()
+		s.confirms = rights
+		out.endpoints = append(out.endpoints, httpwire.Endpoint{
+			Name: row + "confirm", Method: http.MethodPost, Path: path + "confirm", Access: access, Adapter: adapterName, Owners: fromApp, IfMatch: true,
+			Summary:     "Say that the settings are right",
+			Description: "The app may go by its settings from now on. Where its data is older than its settings, and after a restore, a file or a new version has changed what it goes by, it deletes, trusts, shares and starts nothing by them until somebody has looked at them. Whoever says it needs what a save of every section needs, since a start value can delete as well. If-Match has the tag of the list of the sections. Read that list first and the values after it, and show them, also after stale_version: then nobody says yes to a value they have not seen. Once more changes nothing.",
+			Codes:       both(s.Codes, []errcode.Code{CodeRightMissing}), PersonActions: actions, Reasons: rightReasons,
+		})
+		out.bindings = append(out.bindings, httpwire.Bind(row+"confirm", s.confirm))
+	}
+	return out
+}
+
+// confirmable leaves out the set of the sign-in: the app's own settings are confirmed.
+func (s *Set) confirmable() bool { return s.Name == ownSet }
+
+func (s *Set) waits(ctx context.Context, q sqlitestore.Queryer, out *Sections) (err error) {
+	if !s.confirmable() {
+		return nil
+	}
+	if out.Waits, err = waiting(ctx, q); err != nil {
+		return err
+	}
+	out.Confirmed = new(len(out.Waits) == 0)
+	if s.hasAll(ctx, s.readAll) != nil {
+		return nil
+	}
+	now, err := s.bases(ctx, q)
+	if err == nil {
+		out.Tag, err = s.tag(ctx, q, now)
+	}
+	return err
 }
 
 func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
@@ -174,7 +220,9 @@ func (s *Set) list(ctx context.Context, _ httpwire.NoParts) (Sections, error) {
 				out.Sections = append(out.Sections, state)
 			}
 		}
-		out.Missing, err = s.missing(ctx, tx, set)
+		if out.Missing, err = s.missing(ctx, tx, set); err == nil {
+			err = s.waits(ctx, tx, &out)
+		}
 		return err
 	})
 	return out, err
@@ -402,6 +450,10 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.S
 			return rep, err
 		}
 	}
+	was, err := s.bases(ctx, tx)
+	if err != nil {
+		return rep, err
+	}
 	rep, err = mine.Import(ctx, tx, s.Who(ctx), b, rows)
 	if bad, is := errors.AsType[errcode.FieldErrors](err); is {
 		return rep, &httpwire.Error{Code: httpwire.CodeInvalidBody, Message: "the file holds values that this app does not take", Fields: bad}
@@ -411,6 +463,9 @@ func (s *Set) takeFile(ctx context.Context, tx *sqlitestore.Tx, mine *settings.S
 		if taken(p) {
 			err = p.imported(ctx, tx, before[i], rep.Changed[p.name], lacks[i])
 		}
+	}
+	if err == nil { // before the app's own Saved, which can already go by the new values
+		err = s.changedBy(ctx, tx, was)
 	}
 	for _, p := range s.sections {
 		if taken(p) {

@@ -71,6 +71,7 @@ type Set struct {
 	readAll  []string // the rights that a call over all sections asks for
 	readFile []string // those that a file asks for, going out and coming in: see without
 	saveFile []string
+	confirms []string // those that confirm asks for beside its own
 	landing  *sync.Mutex
 }
 
@@ -96,6 +97,9 @@ type Table struct {
 	ReadRight, SaveRight string
 }
 
+// ownSet is the name of the set that holds the app's own settings.
+const ownSet = "settings"
+
 // adapterName is the adapter's name, which each of its rows carries.
 const adapterName = "settingsapi"
 
@@ -120,7 +124,7 @@ func Adapter(sets ...Set) (*httpwire.Adapter, error) {
 }
 
 func (s *Set) add(a *httpwire.Adapter) error {
-	if s.Name = cmp.Or(s.Name, "settings"); s.Name != "settings" && s.Name != "signin" {
+	if s.Name = cmp.Or(s.Name, ownSet); s.Name != ownSet && s.Name != "signin" {
 		return errors.New("its Name is settings or signin, the same in every app, since a page finds the calls by it")
 	}
 	if s.Settings == nil || s.File == nil || s.Who == nil {
@@ -243,7 +247,7 @@ func (s *Set) rights() error {
 func (s *Set) hasAll(ctx context.Context, rights []string) error {
 	for _, r := range rights {
 		if !s.May(ctx, r) {
-			return rightMissing("this file holds settings for which you need the right ", r)
+			return rightMissing("some of these settings need the right ", r)
 		}
 	}
 	return nil

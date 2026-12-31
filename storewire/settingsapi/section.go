@@ -62,6 +62,10 @@ type Section[T, S any] struct {
 	// RemoveByKey lets an API key with RemoveRight do it as well. A person is still asked for
 	// the RemoveAction, so a page that somebody has left open deletes nothing.
 	RemoveByKey bool
+	// Effects say what the app does by this section that nobody can take back, and by which
+	// fields. While nobody has confirmed the settings ([Confirmed]) it does none of that, and a
+	// page shows these fields to whoever confirms them. One with Removes has [Deletes].
+	Effects []SectionEffect
 	// Codes are what the section's own Check, Rule and Saved answer with, those of
 	// a field among them. A code that is missing here fails the call.
 	Codes []errcode.Code
@@ -80,6 +84,7 @@ type Section[T, S any] struct {
 // Row is a [Section] or an [All].
 type Row interface {
 	build(s *Set) (part, error)
+	rests(ctx context.Context, q sqlitestore.Queryer, all map[Effect]*basis) error
 }
 
 // part is what a Row gives a set.
@@ -104,6 +109,7 @@ type sectionPart struct {
 	name      string
 	readRight string
 	saveRight string
+	save      httpwire.Access // of the save by hand
 	codes     []errcode.Code
 	owners    []*httpwire.Owner
 	local     bool
@@ -138,7 +144,8 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 	}
 	save, err2 := set.asks(saver, s.SaveRight)
 	actions, err3 := s.removing(set, saver)
-	if err := errors.Join(err1, err2, err3); err != nil {
+	effects, err4 := s.effects(set.May == nil && read.Scope != save.Scope)
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return part{}, fmt.Errorf("section %q: %w", name, err)
 	}
 	title := cmp.Or(s.Title, name)
@@ -189,10 +196,12 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Get(ctx, q)
-				return stateOf(name, title, st), err
+				state := stateOf(name, title, st)
+				state.Effects = effects
+				return state, err
 			},
 			view: func(ctx context.Context, q sqlitestore.Queryer) (reflect.Value, error) {
 				st, err := s.Section.Get(ctx, q)
@@ -235,9 +244,6 @@ func (s *Section[T, S]) removing(set *Set, saver httpwire.Access) ([]string, err
 		return nil, errors.New("its Removes needs a RemoveRight or a RemoveAction, and these need Removes")
 	case s.RemoveByKey && (s.RemoveRight == "" || s.RemoveAction == ""):
 		return nil, errors.New("its RemoveByKey is for a RemoveAction that a key with the RemoveRight need not take")
-	}
-	if set.May == nil && set.Read.Scope != saver.Scope {
-		return nil, errors.New("its Removes needs the May of the set, since a check tells what a save deletes only to whoever may read the section")
 	}
 	if _, err := set.asks(saver, s.RemoveRight); err != nil {
 		return nil, fmt.Errorf("its RemoveRight: %w", err)
