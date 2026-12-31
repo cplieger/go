@@ -138,7 +138,7 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	a.began = true
 	seal := sealed.New([32]byte{1})
 	post := &settings.Section[mail]{Name: "mail", Secrets: []settings.Secret{{Name: "password", For: []string{"host"}}}}
-	sections, err := settings.New("test", seal, section, post)
+	sections, err := settings.New("test", seal, httpwire.FieldsRefused, section, post)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1147,6 +1147,72 @@ func TestAStoreIsLost(t *testing.T) {
 	}
 }
 
+// One file is damaged. Its backups are of this server all the same, and nobody is told that
+// they belong to another.
+func TestADamagedFileKeepsItsBackups(t *testing.T) {
+	a := newApp(t)
+	a.note1(t, "people", "people", "ada")
+	run := a.made(t).Run
+	if err := a.set.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a.root, "live", "people.db"), bytes.Repeat([]byte("no file "), 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.set = nil
+	// The app counts its jobs in the file that is damaged.
+	a.start(t, sqlitestore.Open, func(c *backupapi.Config) {
+		c.RestartNote = func(context.Context) (string, error) { _, err := a.set.DB("people"); return "", err }
+	})
+	if _, err := a.set.DB("people"); !errors.Is(err, sqlitestore.ErrDamaged) {
+		t.Fatalf("the file is %v, want it damaged", err)
+	}
+	a.state(t)
+	if r := a.runs(t); len(r) != 1 || !slices.Equal(r[0].Asks, []backupapi.Agreement{"today_unreadable:people"}) {
+		t.Fatalf("the backups are %+v, want one that asks about the file of today alone", r)
+	}
+	// The other server has the same folder. One file that is open tells its backups apart.
+	other := newApp(t)
+	other.note1(t, "people", "people", "bob")
+	time.Sleep(time.Second) // the names of the files have whole ones
+	other.made(t)
+	hers := other.runs(t)[0]
+	for _, f := range hers.Files {
+		b, err := os.ReadFile(filepath.Join(other.root, "backups", f.Name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(a.root, "backups", f.Name), b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := a.runs(t)
+	i := slices.IndexFunc(runs, func(r backupapi.Run) bool { return r.Run == hers.Run })
+	if i < 0 || !slices.Contains(runs[i].Asks, "other_store") {
+		t.Fatalf("the list is %+v, want the other server's to ask", runs)
+	}
+	if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(hers.Run)+`","agreed":["today_unreadable:people"]}`); got.code != backupapi.CodeNotAgreed || got.reason != "other_store" {
+		t.Errorf("the other server's: %d %s", got.status, got.body)
+	}
+	for _, files := range []string{"", `,"files":["app","people"]`} {
+		if got := a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`"`+files+`}`); got.code != backupapi.CodeNotAgreed || got.reason != "today_unreadable" || a.restart.Load() != 0 {
+			t.Errorf("without a yes: %d %s, want it asked before the app ends", got.status, got.body)
+		}
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","files":["app"]}`))
+	a.again(t)
+	s := a.state(t)
+	_, unread := s.Counts["people"]
+	if _, is := s.Counts["notes"]; unread || !is || s.Change == nil || s.Change.Refused != "" {
+		t.Errorf("the other file alone: %+v, with %v now, want the number of the notes alone", s.Change, s.Counts)
+	}
+	as[backupapi.Asked](t, http.StatusAccepted, a.call(t, http.MethodPost, "backups/restore", `{"run":"`+string(run)+`","agreed":["today_unreadable:people"]}`))
+	a.again(t)
+	if s = a.state(t); s.Change == nil || s.Change.Refused != "" || s.Counts["people"] != 1 {
+		t.Errorf("after it: %+v, %v", s.Change, s.Counts)
+	}
+}
+
 func (a *app) confirmed(t *testing.T) bool {
 	t.Helper()
 	s := as[settingsapi.Sections](t, http.StatusOK, a.call(t, http.MethodGet, "settings/sections", ""))
@@ -1188,8 +1254,16 @@ func TestTheNumbersCountOnceTheyAreConfirmed(t *testing.T) {
 		t.Fatalf("%d %s, confirmed %t", got.status, got.body, a.confirmed(t))
 	}
 	a.made(t)
+	if n := len(a.runs(t)); n != 10 {
+		t.Errorf("within a day of the yes there are %d, want all 10", n)
+	}
+	a.saved(t, 24*time.Hour)
+	if err := a.calls.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a.made(t)
 	if n := len(a.runs(t)); n != 7 {
-		t.Errorf("once they are confirmed there are %d, want 7", n)
+		t.Errorf("a day after they are confirmed there are %d, want 7", n)
 	}
 }
 

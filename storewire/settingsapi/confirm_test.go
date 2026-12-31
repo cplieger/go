@@ -199,7 +199,7 @@ func TestTheListCountsEachEntryOfAMap(t *testing.T) {
 	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
@@ -239,6 +239,22 @@ func TestTheListCountsByEveryEffectThatDeletes(t *testing.T) {
 	})
 	if got := a.call(t, http.MethodGet, "sections", "", "").body; !strings.Contains(got, `"deletes":[{"field":"report","count":212}]`) {
 		t.Errorf("the list says %s, want what goes by the second effect", got)
+	}
+}
+
+// The question is on a page already when somebody brings the data of last week back. Whoever
+// says yes there has not seen that.
+func TestAYesFromBeforeARestoreCountsForNothing(t *testing.T) {
+	a := anew(t)
+	before := a.tag(t)
+	time.Sleep(2 * time.Millisecond) // the store keeps whole ones
+	a.inSave(t, settingsapi.AskAgain)
+	a.begin(t, true)
+	if got := a.call(t, http.MethodPost, "confirm", before, ""); got.code != httpwire.CodeStaleVersion || a.confirmed(t) {
+		t.Errorf("the page from before the restore: %d %s, confirmed %t", got.status, got.body, a.confirmed(t))
+	}
+	if got := a.call(t, http.MethodPost, "confirm", a.tag(t), ""); got.status != http.StatusNoContent || !a.confirmed(t) {
+		t.Errorf("one from after it: %d %s", got.status, got.body)
 	}
 }
 
@@ -356,7 +372,7 @@ func one[T any](t *testing.T, dir string, open func(context.Context, sqlitestore
 	section := &settings.Section[T]{Name: "history", Default: func() T { return start }}
 	return appIn(t, dir, open, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[T, settingsapi.NoSecrets]{
@@ -513,7 +529,7 @@ func TestTheEntriesOfAMapAreConfirmed(t *testing.T) {
 	row := &settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{Section: section, Effects: []settingsapi.SectionEffect{{Effect: settingsapi.Starts, Fields: []string{"hours"}}}}
 	a := newApp(t, func(s *settingsapi.Set) {
 		var err error
-		if s.Settings, err = settings.New("test", nil, section); err != nil {
+		if s.Settings, err = settings.New("test", nil, httpwire.FieldsRefused, section); err != nil {
 			t.Fatal(err)
 		}
 		s.Tables, s.Rows = nil, []settingsapi.Row{row}
@@ -659,8 +675,8 @@ func TestTheEffectsOfASection(t *testing.T) {
 		Pointer *Keep           `json:"pointer"`
 	}
 	for field, want := range map[string]bool{"folder": true, "retention.days": true, "pointer.days": true, "by_host": true, "by_host.nas": false, "days": false, "Plain.folder": false} {
-		section := &settings.Section[nested]{Name: "history"}
-		sections, err := settings.New("test", nil, section)
+		section := &settings.Section[nested]{Name: "history"} // nobody has chosen its pointer
+		sections, err := settings.New("test", nil, httpwire.FieldsRefused, section)
 		if err != nil {
 			t.Fatal(err)
 		}
