@@ -142,6 +142,7 @@ type sectionPart struct {
 	owners    []*httpwire.Owner
 	local     bool
 	person    bool   // no key makes an offer for it
+	deletes   bool   // it has the effect
 	action    string // what a file asks a person for when it deletes something
 }
 
@@ -224,7 +225,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 			}),
 		},
 		section: &sectionPart{
-			name: name, local: s.Section.Local, person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
+			name: name, local: s.Section.Local, deletes: slices.ContainsFunc(effects, func(e SectionEffect) bool { return e.Effect == Deletes }), person: s.takesPerson(save), action: s.RemoveAction, readRight: read.Scope, saveRight: save.Scope, save: save, codes: codes, owners: s.Owners, viewType: reflect.TypeFor[View[T]](),
 			state: func(ctx context.Context, q sqlitestore.Queryer) (SectionState, error) {
 				st, err := s.Section.Stored(ctx, q)
 				state := stateOf(name, title, st)

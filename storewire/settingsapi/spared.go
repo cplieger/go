@@ -13,8 +13,9 @@ import (
 const SpareTime = 24 * time.Hour
 
 // SparedBefore is the moment before which everything stays for now, for the job that deletes
-// by a section: the last save, or file, that deletes something by its [Section.Removes], while
-// that is less than [SpareTime] ago, else the zero time. Whoever has mistyped a number of days
+// by a section: the last save, or file, that deletes something by its [Section.Removes], or the
+// last yes to what the settings delete, while that is less than [SpareTime] ago, else the zero
+// time. Whoever has mistyped a number of days
 // has a day to set it right, and one more from the first start after it, since the server can
 // have been off meanwhile. What is newer than that save goes by the new number alone. The store
 // has whole milliseconds, so what has just this moment stays as well.
@@ -45,6 +46,11 @@ func (s *Section[T, S]) Shorter(ctx context.Context, tx *sqlitestore.Tx, was *se
 	if s.Removes == nil || len(s.deleting(was, now)) == 0 {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, "insert into settingsapi_shorter values(?, ?, 0) on conflict do update set saved_at = excluded.saved_at, again_at = 0", s.Section.Name, time.Now().UnixMilli())
+	return spare(ctx, tx, s.Section.Name)
+}
+
+// spare begins the day of a section anew.
+func spare(ctx context.Context, tx *sqlitestore.Tx, section string) error {
+	_, err := tx.ExecContext(ctx, "insert into settingsapi_shorter values(?, ?, 0) on conflict do update set saved_at = excluded.saved_at, again_at = 0", section, time.Now().UnixMilli())
 	return err
 }

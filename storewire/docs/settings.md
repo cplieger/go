@@ -145,7 +145,7 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 delete from runs where ended_at < :limit and ended_at > :spared
 ```
 
-It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
+It is the moment of the last save, or file, that deletes something by `Removes`, or of the last yes to `deletes`, for 24 hours. The first start of your app after that gives one more day, once for each save, since the server can have been off meanwhile. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too. A section with `OwnCalls` calls `Shorter` of its row in its own save.
 
 Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "In a day this deletes 212 runs, the oldest from 3 March. Until then you can set it back".
 
@@ -225,7 +225,7 @@ With `Losses` in the section it also says how much goes, as `deletes`, so that n
 { "name": "history", "effects": [{ "effect": "deletes", "fields": ["days"] }], "deletes": [{ "field": "days", "count": 212, "oldest_at": "2026-03-03T08:00:00Z" }] }
 ```
 
-A yes gives no day to think it over, as a save does, since whoever says it has read this. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
+**After a yes to `deletes` everything stays for a day,** as after a save that shortens: `SparedBefore` has the moment of the yes. Nobody has chosen these values, and the version before can have kept everything for ever. `Losses` is asked for each field that `Effects` names for `deletes`, so name these as `Removes` does. An effect that names no field gets no number here, and the member is left out. A `Losses` that counts for a day later, as above, says here what is gone by tomorrow.
 
 Name them in `Effects` of the section. In a section that is a map the fields are those of each entry, such as `hours` of each machine, and without `Fields` the whole map counts. A section with `Removes` has to name `deletes`. **What is in no `Effects` is never asked about,** so name each one.
 

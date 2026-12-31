@@ -1254,8 +1254,16 @@ func TestTheNumbersCountOnceTheyAreConfirmed(t *testing.T) {
 		t.Fatalf("%d %s, confirmed %t", got.status, got.body, a.confirmed(t))
 	}
 	a.made(t)
+	if n := len(a.runs(t)); n != 10 {
+		t.Errorf("within a day of the yes there are %d, want all 10", n)
+	}
+	a.saved(t, 24*time.Hour)
+	if err := a.calls.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a.made(t)
 	if n := len(a.runs(t)); n != 7 {
-		t.Errorf("once they are confirmed there are %d, want 7", n)
+		t.Errorf("a day after they are confirmed there are %d, want 7", n)
 	}
 }
 

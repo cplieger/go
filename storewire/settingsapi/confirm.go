@@ -537,5 +537,22 @@ func (s *Set) yes(ctx context.Context, tx *sqlitestore.Tx, tag string) error {
 			return err
 		}
 	}
+	return s.spareAll(ctx, tx, open)
+}
+
+// spareAll gives the day of [SparedBefore] after a yes to what deletes: nobody has chosen these
+// values, and the version before can have kept everything for ever.
+func (s *Set) spareAll(ctx context.Context, tx *sqlitestore.Tx, confirmed []Effect) error {
+	if !slices.Contains(confirmed, Deletes) {
+		return nil
+	}
+	for _, p := range s.sections {
+		if !p.deletes {
+			continue
+		}
+		if err := spare(ctx, tx, p.name); err != nil {
+			return err
+		}
+	}
 	return nil
 }
