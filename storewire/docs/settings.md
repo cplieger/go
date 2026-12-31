@@ -161,12 +161,15 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 
 `hasData` is whether there is anything that the settings could delete, trust or share. A new app without any is confirmed from then on, so nobody is asked at a first start. When all your data is in the store, it is whether you have opened the store and not created it.
 
-Ask before each of the four things. An error counts as no:
+Ask before each of the four things, a deletion in the save that deletes. An error counts as no:
 
 ```go
-if ok, err := settingsapi.Confirmed(ctx, db); !ok {
-	return err // nothing is deleted yet
-}
+err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	if ok, err := settingsapi.Confirmed(ctx, tx); !ok {
+		return err // nothing is deleted yet
+	}
+	return deleteOlder(ctx, tx, days)
+})
 ```
 
 The package `backupapi` does so by itself and removes no old backup before.

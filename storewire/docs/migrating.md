@@ -12,6 +12,7 @@ An app that has data from before its settings, or has been restored, deletes, tr
 4. Name in `Effects` of each section what your app does by it, and by which fields. A section with `Removes` is refused without it.
 5. Register `settingsapi.Effect` with `wiregen.StringEnum`.
 6. In your page, show a line while `confirmed` of `settings.sections` is false, and call `settings.confirm`.
+
 ## The document lists what can wait for you
 
 The answer of `needs.list` has your own type for its codes, so the API document names each of them. On the wire nothing changes.
