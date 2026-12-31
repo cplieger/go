@@ -29,7 +29,11 @@ needs, err := needsapi.New(needsapi.Config{
 
 `Caller` answers the person as your guard names them for the live lists. An app that knows only one person answers the same one each time. Otherwise everything stays new for ever.
 
-Each condition needs a `Since`: the moment your app found it. Keep it over a restart, since it says whether a condition is still the same.
+`Conditions` also answers the codes of which nobody can tell now, such as those of a disk that does not answer. They are not taken for over.
+
+Each condition needs a `Since`: the moment this start of your app found it. You need not keep it. `needsapi` remembers when it first saw each one, so an update of your app ends no mute, and "since when" on the page is the true day. A condition begins anew after a look that could ask and did not find it, or when your app says so with another `Since`. In the first 15 minutes after a start what is missing does not count as over, because an app finds some things only then.
+
+Let `status.get` take its conditions from `needs.Conditions(ctx)` too, so that both say the same day.
 
 Then put `needs.Adapter()` into your table, and call `needs.Changed()` when a condition begins or ends, so that open pages read the list again. An app that has only conditions is done.
 
@@ -112,6 +116,7 @@ In its handler, take the time first, then work out what waits, and ask `Judge` w
 ```go
 at := time.Now()
 entries := app.waiting(ctx)
+conditions, _, err := needs.Conditions(ctx)
 for i := range conditions {
     entries = append(entries, needsapi.OfCondition(&conditions[i]))
 }
