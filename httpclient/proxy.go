@@ -5,8 +5,11 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/cplieger/go/proxyrule"
 	"golang.org/x/net/http/httpproxy"
@@ -26,7 +29,7 @@ func (o proxyOption) applyTransport(t *http.Transport) { t.Proxy = o }
 // request's method, its context and the scheme and host it goes to, and
 // neither the rest of the address nor a header, since a key can stand there.
 // Without it, or with a nil proxy, the transport dials every host direct.
-// [ProxyFunc] builds proxy from an app's proxy settings. A URL whose scheme is not
+// [HomeProxyFunc] and [ProxyFunc] build proxy from an app's proxy settings. A URL whose scheme is not
 // lowercase http, https, socks5 or socks5h fails the request with a
 // *[proxyrule.Error] before anything is dialed: net/http would talk to that
 // proxy without TLS, its password included.
@@ -89,6 +92,42 @@ func ProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url
 	return func(req *http.Request) (*url.URL, error) { return forURL(req.URL) }, nil
 }
 
+// HomeProxyFunc is [ProxyFunc] for an app that calls machines of its own network beside the
+// internet, such as one that asks a media server at home. An address at home is dialed
+// direct in every case, since a proxy that leads to the internet mostly cannot reach it: a
+// private, shared, link-local or loopback address, a name without a dot, and one that ends
+// in .local, .lan, .home.arpa, .internal or .localhost. A name is not looked up. noProxy
+// adds to these.
+func HomeProxyFunc(httpProxy, httpsProxy, noProxy string) (func(*http.Request) (*url.URL, error), error) {
+	proxy, err := ProxyFunc(httpProxy, httpsProxy, noProxy)
+	if err != nil {
+		return nil, err
+	}
+	return func(req *http.Request) (*url.URL, error) {
+		if atHome(req.URL.Hostname()) {
+			return nil, nil //nolint:nilnil // http.Transport.Proxy's word for "no proxy"
+		}
+		return proxy(req)
+	}, nil
+}
+
+// sharedAddrs is what a provider or a private network such as Tailscale gives out, and
+// nobody on the internet has (RFC 6598).
+var sharedAddrs = netip.MustParsePrefix("100.64.0.0/10")
+
+// homeNames end the names that no name server of the internet answers for: RFC 6762, RFC
+// 8375, RFC 6761, ICANN's .internal, and .lan, which many routers use.
+var homeNames = []string{".local", ".lan", ".home.arpa", ".internal", ".localhost"}
+
+func atHome(host string) bool {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || sharedAddrs.Contains(ip)
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return !strings.Contains(host, ".") || slices.ContainsFunc(homeNames, func(end string) bool { return strings.HasSuffix(host, end) })
+}
+
 func checkProxySetting(in ProxyInput, v string) error {
 	if v == "" {
 		return nil
@@ -106,7 +145,7 @@ func settingReason(err error) proxyrule.Reason {
 	return proxyrule.Unparsable
 }
 
-// ProxyInput names the [ProxyFunc] setting a [ProxyError] refuses.
+// ProxyInput names the setting of [ProxyFunc] or [HomeProxyFunc] a [ProxyError] refuses.
 type ProxyInput int
 
 const (
@@ -130,7 +169,7 @@ func (i ProxyInput) String() string {
 	return "ProxyInput(" + strconv.Itoa(int(i)) + ")"
 }
 
-// ProxyError is [ProxyFunc]'s refusal of one setting. It holds the setting
+// ProxyError is the refusal of one setting by [ProxyFunc] or [HomeProxyFunc]. It holds the setting
 // and the rule, never the value or a cause, and unwraps to nothing: a proxy
 // URL can carry a password, url.Parse's own error quotes the whole value, and
 // a caller logs this error at start.

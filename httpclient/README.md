@@ -93,7 +93,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Transports: `Transport` builds a transport with net/http's `DefaultTransport` settings for you to tune, and never reads `http.DefaultTransport`. `StallTimeout` gives up an answer that stops coming in the middle of its body.
 - TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate. `CertPool` builds the same roots for the `RootCAs` of a `tls.Config` of your own. `ReadCAFile` reads the CA file a setting names, with errors that never show its path. The `certtest` package makes CAs and the certificates they sign, for tests.
 - Keys: `CredentialTransport` with its `CredentialConfig` builds a transport that keeps a key out of Go's debug log, and `CleartextCredentialRisk` tells whether a key would cross a network unencrypted.
-- Proxy and dialer: `WithProxy` and `WithDialContext`, the `TransportOption`s that `New`, `Transport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError`. Its `Input`, a `ProxyInput`, names the setting, and its `Reason`, a `proxyrule.Reason`, names the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
+- Proxy and dialer: `WithProxy` and `WithDialContext`, the `TransportOption`s that `New`, `Transport` and `CATransport` take, and `HomeProxyFunc` and `ProxyFunc`, which build its function and refuses a bad value with a `ProxyError`. Its `Input`, a `ProxyInput`, names the setting, and its `Reason`, a `proxyrule.Reason`, names the rule. A failed tunnel returns a `ProxyConnectError`, whose `ProxyConnectReason` names how, and `ProxyConnectErrorOf` reads it from net/http's own error.
 - Errors you can show or log: `Describe` says in one fixed sentence why a call failed, `CauseWord` is the short word for a log line, and `LogSafeError` takes addresses and foreign text out of an error.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
 
@@ -128,16 +128,19 @@ In its log lines and error messages, `GetBytes` renders a URL as its scheme and 
 `New`, `Transport` and `CATransport` build transports that dial every host direct, and so does a `NewRetry` or `NewRetryRoundTripper` given a `nil` base. httpclient never reads `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`. Your app reads them once at start and passes the result:
 
 ```go
-proxy, err := httpclient.ProxyFunc(cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy)
+proxy, err := httpclient.HomeProxyFunc(cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy)
 if err != nil {
     return err // names the setting and the rule, never the value
 }
 client := httpclient.New(30*time.Second, httpclient.WithProxy(proxy))
 ```
 
-A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed word such as `has_path`, for a config layer that names the setting itself. envx's `Proxy` reads the three variables and calls `ProxyFunc` in one line.
+A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed word such as `has_path`, for a config layer that names the setting itself. envx's `Proxy` reads the three variables and calls one of the two functions below in one line, as `envx.Proxy(httpclient.HomeProxyFunc)`.
 
-`ProxyFunc` matches hosts as net/http does for the same three variables: an `https` request takes the HTTPS proxy, an `http` request takes the HTTP proxy, a host `NO_PROXY` names dials direct, and `localhost` and loopback addresses are never proxied. Each value that is not empty is checked with `ParseURL` from [proxyrule](../proxyrule), the one proxy URL grammar httpclient and ssrf share. A value must be a full `http://`, `https://`, `socks5://` or `socks5h://` URL: the four schemes net/http's transport dials, in any case. It needs a valid host and may give a port. It has no path other than `/`, no query and no fragment, though an empty `#` is accepted. Its login must be one its scheme can carry. An IPv6 host goes in brackets, such as `socks5://[::1]:1080`. A bare `host:port` is refused as `no_scheme` rather than read as `http`. proxyrule's README lists each rule and its word.
+- **`HomeProxyFunc`** is for an app that people run at home. It sends calls to the internet through the proxy, and dials an address at home direct: a private, shared, link-local or loopback address, a name without a dot such as `sonarr`, and one that ends in `.local`, `.lan`, `.home.arpa`, `.internal` or `.localhost`. A proxy that leads to the internet mostly cannot reach these. It looks no name up, so `nas.example.com` goes through the proxy even when it leads to your own network. Name such a host in `NO_PROXY`.
+- **`ProxyFunc`** sends everything through the proxy but what `NO_PROXY` names. Take it where a network at home can be reached through the proxy alone.
+
+Both match hosts as net/http does for the same three variables: an `https` request takes the HTTPS proxy, an `http` request takes the HTTP proxy, a host `NO_PROXY` names dials direct, and `localhost` and loopback addresses are never proxied. Each value that is not empty is checked with `ParseURL` from [proxyrule](../proxyrule), the one proxy URL grammar httpclient and ssrf share. A value must be a full `http://`, `https://`, `socks5://` or `socks5h://` URL: the four schemes net/http's transport dials, in any case. It needs a valid host and may give a port. It has no path other than `/`, no query and no fragment, though an empty `#` is accepted. Its login must be one its scheme can carry. An IPv6 host goes in brackets, such as `socks5://[::1]:1080`. A bare `host:port` is refused as `no_scheme` rather than read as `http`. proxyrule's README lists each rule and its word.
 
 Credentials in the URL are sent to the proxy, as `Proxy-Authorization` or as a SOCKS5 username and password, and no error httpclient builds renders them. net/http's own error for a malformed `CONNECT` answer quotes the proxy's bytes, so log a transport error through `LogSafeError`. ssrf's `CheckProxyURL` applies the same grammar, and also refuses `socks5h://` and a zoned IPv6 address as part of its address checks. An empty value is unset, and three empty values give a function that never proxies.
 
