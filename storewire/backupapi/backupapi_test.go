@@ -42,6 +42,8 @@ type app struct {
 	b       *backup.Backups
 	calls   *backupapi.Calls
 	carried error // what CarryOut said at the last start
+	applied error // what Apply said then
+	goesOn  bool  // after an Apply that has failed
 	before  func() error
 	acts    []backupapi.Act
 	stops   error // what Before answers
@@ -201,8 +203,8 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 	if a.calls, err = backupapi.New(config); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.calls.Apply(ctx); err != nil {
-		t.Fatal(err)
+	if a.applied = a.calls.Apply(ctx); a.applied != nil && !a.goesOn {
+		t.Fatal(a.applied)
 	}
 	set, err := settingsapi.Adapter(settingsapi.Set{
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
@@ -210,7 +212,12 @@ func (a *app) start(t *testing.T, open func(context.Context, sqlitestore.Config)
 		Who: config.Who, May: func(_ context.Context, right string) bool { return right != a.lacks },
 		Rows: []settingsapi.Row{a.calls.Row(), &settingsapi.Section[mail, mailSecrets]{
 			Section: post, Codes: []errcode.Code{"mail_unknown_host"},
-			Removes: func(was, now mail) bool { return now.Port < was.Port }, RemoveRight: "mail.delete",
+			Removes: func(was, now mail) (fields []string) {
+				if now.Port < was.Port {
+					fields = []string{"port"}
+				}
+				return fields
+			}, RemoveRight: "mail.delete",
 			Rule: func(_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *mail, now mail) error {
 				if a.rule == nil {
 					return nil

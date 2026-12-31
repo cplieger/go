@@ -63,7 +63,9 @@ var (
 	ErrNotOwned = errors.New("filesafe: not owned by the expected uid")
 	// ErrLeaseHeld is returned by TryLease and TrySharedLease while another
 	// holder has the lease, and by AcquireLease and AcquireSharedLease when ctx
-	// ended while it did, wrapping the context's error. Match with errors.Is.
+	// ended while it did, wrapping the context's error. A lock file of another
+	// account that is held as well matches ErrNotOwned too, and no form waits for
+	// it. Match with errors.Is.
 	ErrLeaseHeld = errors.New("filesafe: lease held by another holder")
 	// ErrModeNotStored is returned when the mode read back after a chmod does
 	// not match what was requested, a mount property rather than a permission

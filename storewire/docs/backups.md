@@ -65,9 +65,11 @@ settingsapi.Set{Rows: []settingsapi.Row{calls.Row(), mailRow}, Landed: calls.App
 
 `Read` and `Make` are what you like, and an API key may make a backup, for a script that does so before an update. It makes one in five minutes. A person is not held back.
 
-`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** The next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run after that removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups`, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
+`Settings` chooses the folder. Give it the `Save` of your settings, an API key among them: the hour and how many backups stay are a section there, so an agent can set all of it up. **Fewer backups take a person.** The next run removes the older ones, so with a stolen key somebody could spoil the data and have every good backup pushed out by a bad one. The same goes for a kind that is switched off or on again: while none is made, the old ones stay, and the first run after that removes all but the number it is told. Such a save by a key is refused with `person_required` and the reason `keep_fewer_backups` at each number that is too low, and changes nothing. A person needs the right of `Restore` for it and a full sign-in of a moment ago, as for deleting a backup. Your guard's `Person` answers that for the action `keep_fewer_backups`.
 
 Another folder can have backups of this app from before, more than the numbers of now allow. The next run there keeps the newest ones and removes the rest, as in every folder.
+
+When this version of your app cannot read a saved number any more, such as after an update, no backup of that kind is removed until a person has set the number again. The same holds for all of them while `calls.Apply` has not gone well since the start. They need room meanwhile, and a backup for which there is none is not made. The list of the sections shows `backups` as `invalid`, and the log has the line `backup.settings_unreadable`.
 
 Give `Settings` to everybody who has `Restore`, or somebody who brings a backup back cannot choose the folder it lies in.
 
@@ -141,7 +143,7 @@ Somebody has changed many settings and wants those of last night back, but not l
 | The attempt has | What it means |
 | --- | --- |
 | `settings` and no `failed` | It is done. `settings` says what `settings.import` says: what changed, what belongs to this installation and is only offered, and in `secrets_missing` what a person has to type, since no backup has a secret |
-| `failed` with `refused` | Nothing has changed. `fields` names what this version does not take, such as `mail.port`. It is left out when the reason is none of a field, and the log has it |
+| `failed` with `refused` | Nothing has changed. `fields` names what this version does not take, such as `mail.port`, and what deletes something without the right for it. It is left out when the reason is none of a field, and the log has it |
 | `failed` with `damaged` | Nothing has changed. The backup cannot be read, or somebody has changed it, so choose another one |
 | `failed` with `unknown` | The disk has failed in the moment of the save, so nobody knows whether they are saved. Read the settings once the app has opened its store again |
 | `failed` with another word, and no `settings` | Nothing has changed. The log says why |

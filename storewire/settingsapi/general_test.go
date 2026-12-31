@@ -1,0 +1,63 @@
+package settingsapi_test
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire/settingsapi"
+)
+
+func TestTheTimeZoneOfAnApp(t *testing.T) {
+	general := settingsapi.General()
+	all, err := settings.New("test", sealed.NewEphemeral(), general)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{Dir: filepath.Join(t.TempDir(), "live"), Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{all.Part()}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = set.Close(context.Background()) })
+	db, err := set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	summer := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	for name, hour := range map[settingsapi.TimeZone]int{"Europe/Paris": 14, "UTC": 12, "America/New_York": 8, "": summer.In(time.Local).Hour(), "Local": -1, "Paris": -1, "../UTC": -1, "/etc/localtime": -1} {
+		err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			was, err := general.Get(ctx, tx)
+			if err == nil {
+				_, err = general.Set(ctx, tx, "ada", settings.Input[settingsapi.GeneralSettings]{Tag: was.Tag, Value: settingsapi.GeneralSettings{TimeZone: name}})
+			}
+			return err
+		})
+		zone, failed := name.Location()
+		if hour < 0 {
+			bad, _ := errors.AsType[errcode.FieldErrors](err)
+			if len(bad) != 1 || bad[0].Path != "time_zone" || bad[0].Code != errcode.FieldMalformed || failed == nil {
+				t.Errorf("%q: the save says %v and the zone %v, want malformed at time_zone", name, err, failed)
+			}
+			continue
+		}
+		if err != nil || failed != nil {
+			t.Errorf("%q: %v, %v", name, err, failed)
+			continue
+		}
+		if at := summer.In(zone).Hour(); at != hour {
+			t.Errorf("noon of UTC is %d o'clock in %q, want %d", at, name, hour)
+		}
+	}
+	long := settingsapi.GeneralSettings{TimeZone: settingsapi.TimeZone(make([]byte, 65))}
+	if refused, err := httpwire.FieldsRefused(long); err != nil || len(refused) != 1 {
+		t.Errorf("a name of 65 bytes: %v, %v", refused, err)
+	}
+}

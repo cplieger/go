@@ -71,16 +71,32 @@ type app struct {
 	serve  func(testing.TB)
 	// lacks is a right that the caller does not have.
 	lacks string
+	// later are steps that a newer version of the app has.
+	later []sqlitestore.Step
+	// key says that an API key makes the call, and old that the person has signed in long ago.
+	key, old bool
+	// last is the context of the last call in which a right was asked for.
+	last context.Context //nolint:containedctx // a test goes on with it after the call
 	// saved are the calls of Saved.
 	saved []string
 }
 
 func (a *app) Admit(r *http.Request, _ string, access httpwire.Access, _ bool) httpwire.Admission {
-	p := httpwire.SessionPrincipal("s:"+cmp.Or(r.Header.Get("Sid"), "1"), hint, nil)
+	p, scheme := httpwire.SessionPrincipal("s:"+cmp.Or(r.Header.Get("Sid"), "1"), hint, nil), "session"
+	if a.key {
+		p, scheme = httpwire.KeyPrincipal("k:1", nil), "key"
+	}
 	if access.Scope == a.lacks {
 		return httpwire.Refuse(p, &httpwire.Error{Code: "auth_forbidden", Message: "no"}, "")
 	}
-	return httpwire.Admitted(r.Context(), p, "session")
+	return httpwire.Admitted(r.Context(), p, scheme)
+}
+
+func (a *app) Person(context.Context, string) error {
+	if a.old {
+		return &httpwire.Error{Code: "auth_forbidden", Message: "sign in again"}
+	}
+	return nil
 }
 
 func (*app) Codes(httpwire.Access) []errcode.Code { return []errcode.Code{"auth_forbidden"} }
@@ -91,12 +107,13 @@ func newApp(t testing.TB, edit ...func(*settingsapi.Set)) *app {
 }
 
 func TestWhatRemovesAsksFor(t *testing.T) {
-	yes := func(_, _ site) bool { return true }
+	yes := func(_, _ site) []string { return []string{"address"} }
 	local := func() *settings.Section[site] { return &settings.Section[site]{Name: "site", Local: true} }
 	for name, row := range map[string]settingsapi.Row{
-		"nothing to ask for":               &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
-		"a right and nobody who asks":      &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
-		"a person for what a file changes": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: &settings.Section[site]{Name: "site"}, Removes: yes, RemoveAction: "move_house"},
+		"nothing to ask for":          &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes},
+		"a right and nobody who asks": &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveRight: "move"},
+		"a key and no right for it":   &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), Removes: yes, RemoveAction: "move", RemoveByKey: true},
+		"a key and nothing deleted":   &settingsapi.Section[site, settingsapi.NoSecrets]{Section: local(), RemoveByKey: true},
 	} {
 		var set settingsapi.Set
 		newApp(t, func(s *settingsapi.Set) { set = *s })
@@ -124,16 +141,15 @@ func TestWhatRemovesAsksFor(t *testing.T) {
 }
 
 // A shorter time for a history deletes some of it, so it asks for the right to delete, in a
-// save as in a file.
+// save. The test after it has the file.
 func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	a := newApp(t, func(s *settingsapi.Set) {
 		for _, r := range s.Rows {
 			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
-				r.Removes, r.RemoveRight = func(was, now scan) bool { return now.Hours < was.Hours }, "history.delete"
+				r.Removes, r.RemoveRight = fewerHours, "history.delete"
 			}
 		}
 	})
-	file := a.call(t, http.MethodGet, "export", "", "").body
 	a.lacks = "history.delete"
 	save := func(hours string) (tag string, status int, code errcode.Code) {
 		tag = view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag
@@ -147,12 +163,182 @@ func TestASaveThatDeletesAsksForItsRight(t *testing.T) {
 	if tag, status, _ := save("30"); status != http.StatusOK || tag != was {
 		t.Errorf("a longer time: %d, and the refused save has left another tag: %v", status, tag != was)
 	}
-	if got := a.call(t, http.MethodPost, "import", "", file); got.code != settingsapi.CodeRightMissing {
-		t.Errorf("a file without the right: %d %s", got.status, got.body)
-	}
 	a.lacks = "nothing"
 	if _, status, _ := save("5"); status != http.StatusOK {
 		t.Errorf("a shorter time with the right: %d", status)
+	}
+}
+
+func fewerHours(was, now scan) (fields []string) {
+	if now.Hours < was.Hours {
+		fields = []string{"hours"}
+	}
+	return fields
+}
+
+// A file that keeps a history for a shorter time deletes as a save does, so it is asked the
+// same. One that does not asks for nothing more.
+func TestAFileThatDeletesAsksForWhatASaveAsksFor(t *testing.T) {
+	var importer settingsapi.Importer
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.RemoveAction, r.Importer = fewerHours, "history.delete", "shorten_history", &importer
+			}
+		}
+	})
+	hours := func() int {
+		t.Helper()
+		return int(view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Value.Hours)
+	}
+	save := func(h string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+h+`,"report":false}}`)
+	}
+	view[scan](t, save("40"))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	shorter, longer := strings.Replace(file, `"hours": 40`, `"hours": 30`, 1), strings.Replace(file, `"hours": 40`, `"hours": 50`, 1)
+	if shorter == file || longer == file {
+		t.Fatalf("the file: %s", file)
+	}
+	for name, tc := range map[string]struct {
+		key, old bool
+		lacks    string
+		code     errcode.Code
+	}{
+		"a key":                             {key: true, code: httpwire.CodePersonRequired},
+		"a key that may delete nothing":     {key: true, lacks: "history.delete", code: httpwire.CodePersonRequired},
+		"a person who may delete nothing":   {lacks: "history.delete", code: settingsapi.CodeRightMissing},
+		"a person who has signed in before": {old: true, code: "auth_forbidden"},
+	} {
+		a.key, a.old, a.lacks = tc.key, tc.old, tc.lacks
+		if got := a.call(t, http.MethodPost, "import", "", shorter); got.code != tc.code || !reflect.DeepEqual(got.fields, map[string]errcode.Code{"scan.hours": tc.code}) {
+			t.Errorf("%s brings a shorter time in: %d %s", name, got.status, got.body)
+		}
+		if got := save("30"); got.code != tc.code || !reflect.DeepEqual(got.fields, map[string]errcode.Code{"value.hours": tc.code}) {
+			t.Errorf("%s saves a shorter time: %d %s", name, got.status, got.body)
+		}
+		if got := a.call(t, http.MethodPost, "import", "", file); got.status != http.StatusOK || hours() != 40 {
+			t.Errorf("%s brings the same time in: %d %s, and there are %d hours", name, got.status, got.body, hours())
+		}
+	}
+
+	a.key, a.old, a.lacks = true, false, "nothing"
+	if got := a.call(t, http.MethodPost, "import", "", longer); got.status != http.StatusOK || hours() != 50 {
+		t.Errorf("a key brings a longer time in: %d %s", got.status, got.body)
+	}
+	key := httpwire.Detached(a.last)
+	read := func(context.Context, *settings.Settings, map[string]settings.GiveRows) ([]byte, error) {
+		return []byte(shorter), nil
+	}
+	_, err := importer.Import(key, read)
+	if e, is := errors.AsType[*settingsapi.RefusedError](err); !is || len(e.Fields) != 1 || e.Fields[0].Path != "scan.hours" || e.Fields[0].Code != httpwire.CodePersonRequired || hours() != 50 {
+		t.Errorf("a key by an Importer: %v", err)
+	}
+	a.key = false
+	if got := a.call(t, http.MethodPost, "import", "", shorter); got.status != http.StatusOK || hours() != 30 {
+		t.Errorf("a person who has just signed in: %d %s", got.status, got.body)
+	}
+	view[scan](t, save("40"))
+	if _, err := importer.Import(httpwire.Detached(a.last), read); err != nil || hours() != 30 {
+		t.Errorf("a person by an Importer: %v", err)
+	}
+}
+
+// "Delete the history" takes a key with the right, or a person who has just signed in. A
+// shorter time for it asks for the same.
+func TestAKeyWithTheRightDeletesByASaveToo(t *testing.T) {
+	a := newApp(t, func(s *settingsapi.Set) {
+		for _, r := range s.Rows {
+			if r, is := r.(*settingsapi.Section[scan, settingsapi.NoSecrets]); is {
+				r.Removes, r.RemoveRight, r.RemoveAction, r.RemoveByKey = fewerHours, "history.delete", "shorten_history", true
+			}
+		}
+	})
+	file := func(hours string) string {
+		t.Helper()
+		b := a.call(t, http.MethodGet, "export", "", "").body
+		was := view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Value.Hours
+		return strings.Replace(b, `"hours": `+strconv.Itoa(int(was)), `"hours": `+hours, 1)
+	}
+	save := func(hours string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "scan", view[scan](t, a.call(t, http.MethodGet, "scan", "", "")).Tag, `{"value":{"hours":`+hours+`,"report":false}}`)
+	}
+	view[scan](t, save("40"))
+	for name, tc := range map[string]struct {
+		key, old bool
+		lacks    string
+		code     errcode.Code
+	}{
+		"a key without the right":           {key: true, lacks: "history.delete", code: settingsapi.CodeRightMissing},
+		"a person without the right":        {lacks: "history.delete", code: settingsapi.CodeRightMissing},
+		"a person who has signed in before": {old: true, code: "auth_forbidden"},
+	} {
+		a.key, a.old, a.lacks = tc.key, tc.old, tc.lacks
+		if got := save("30"); got.code != tc.code || got.fields["value.hours"] != tc.code {
+			t.Errorf("%s: %d %s", name, got.status, got.body)
+		}
+		if got := a.call(t, http.MethodPost, "import", "", file("30")); got.code != tc.code || got.fields["scan.hours"] != tc.code {
+			t.Errorf("%s, by a file: %d %s", name, got.status, got.body)
+		}
+	}
+	a.key, a.old, a.lacks = true, false, "nothing"
+	view[scan](t, save("30"))
+	if got := a.call(t, http.MethodPost, "import", "", file("20")); got.status != http.StatusOK {
+		t.Errorf("a key with the right, by a file: %d %s", got.status, got.body)
+	}
+	a.key = false
+	view[scan](t, save("10"))
+}
+
+// A section that is a map names an entry by its key. One whose key no refusal can hold is told
+// at the map.
+func TestADeletionInAMapIsToldAtItsEntry(t *testing.T) {
+	section := &settings.Section[map[string]scan]{Name: "machines", Default: func() map[string]scan { return map[string]scan{} }}
+	a := newApp(t, func(s *settingsapi.Set) {
+		var err error
+		if s.Settings, err = settings.New("test", nil, section); err != nil {
+			t.Fatal(err)
+		}
+		s.Tables, s.Rows = nil, []settingsapi.Row{&settingsapi.Section[map[string]scan, settingsapi.NoSecrets]{
+			Section: section, RemoveAction: "shorten_history",
+			Removes: func(was, now map[string]scan) (fields []string) {
+				for name, m := range was {
+					if now[name].Hours < m.Hours {
+						fields = append(fields, "["+name+"].hours")
+					}
+				}
+				return fields
+			},
+		}}
+	})
+	save := func(value string) answer {
+		t.Helper()
+		return a.call(t, http.MethodPut, "machines", view[map[string]scan](t, a.call(t, http.MethodGet, "machines", "", "")).Tag, `{"value":`+value+`}`)
+	}
+	view[map[string]scan](t, save(`{"nas":{"hours":9,"report":false},"/config":{"hours":9,"report":false}}`))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+	a.old = true
+	for _, tc := range []struct{ nas, config, save, file string }{{"8", "9", "value[nas].hours", "machines[nas].hours"}, {"9", "8", "value", "machines"}} {
+		got := save(`{"nas":{"hours":` + tc.nas + `,"report":false},"/config":{"hours":` + tc.config + `,"report":false}}`)
+		if want := (map[string]errcode.Code{tc.save: "auth_forbidden"}); got.code != "auth_forbidden" || !reflect.DeepEqual(got.fields, want) {
+			t.Errorf("%d %s, want it at %s", got.status, got.body, tc.save)
+		}
+		var whole map[string]any
+		if err := json.Unmarshal([]byte(file), &whole); err != nil {
+			t.Fatal(err)
+		}
+		machines := whole["sections"].(map[string]any)["machines"].(map[string]any)                                                            //nolint:forcetypeassert // a file of our own
+		machines["nas"].(map[string]any)["hours"], machines["/config"].(map[string]any)["hours"] = json.Number(tc.nas), json.Number(tc.config) //nolint:forcetypeassert // the same
+		shorter, err := json.Marshal(whole)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = a.call(t, http.MethodPost, "import", "", string(shorter))
+		if want := (map[string]errcode.Code{tc.file: "auth_forbidden"}); got.code != "auth_forbidden" || !reflect.DeepEqual(got.fields, want) {
+			t.Errorf("by a file: %d %s, want it at %s", got.status, got.body, tc.file)
+		}
 	}
 }
 
@@ -219,13 +405,13 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 	if err != nil {
 		t.Fatal(err)
 	}
-	notes := sqlitestore.Part{Name: "app", Steps: []sqlitestore.Step{{SQL: "create table hosts(name text primary key) strict"}}}
+	notes := sqlitestore.Step{SQL: "create table hosts(name text primary key) strict"}
 	set := settingsapi.Set{
 		Name: "settings", Settings: sections, File: func() (*sqlitestore.DB, error) { return a.set.DB("app") },
-		Read: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "read"},
-		Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "settings"},
+		Read: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"},
+		Save: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "settings"},
 		Who:  func(context.Context) string { return "ada" },
-		May:  func(_ context.Context, right string) bool { return right != a.lacks },
+		May:  func(ctx context.Context, right string) bool { a.last = ctx; return right != a.lacks },
 		Tables: []settingsapi.Table{{Name: "hosts", Take: func(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]any) error {
 			for _, r := range rows {
 				if _, err := tx.ExecContext(ctx, "insert into hosts values(?) on conflict do nothing", r["name"]); err != nil {
@@ -274,7 +460,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 		e(&set)
 	}
 	a.config = func() sqlitestore.Config {
-		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), notes}}}}
+		return sqlitestore.Config{Dir: dir, Version: "test", Files: []sqlitestore.File{{Name: "app", Parts: []sqlitestore.Part{set.Settings.Part(), {Name: "app", Steps: append([]sqlitestore.Step{notes}, a.later...)}}}}}
 	}
 	if a.set, err = open(t.Context(), a.config()); err != nil {
 		t.Fatal(err)
@@ -293,7 +479,7 @@ func appIn(t testing.TB, dir string, open func(context.Context, sqlitestore.Conf
 		t.Fatal(err)
 	}
 	table := &httpwire.Table{
-		Prefix: "/api", Catalog: catalog, Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
+		Prefix: "/api", Catalog: catalog, Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}},
 		Adapters: []httpwire.AdapterUse{{Adapter: adapter, Mount: rowNames(adapter)}},
 	}
 	a.serve = func(t testing.TB) {
@@ -347,14 +533,16 @@ type answer struct {
 	status int
 }
 
-func (*app) request(t testing.TB, method, path, tag, body string) *http.Request {
+func (a *app) request(t testing.TB, method, path, tag, body string) *http.Request {
 	t.Helper()
 	ctx := httpserver.WithTestAuthorityCovering(t.Context(), "example.com", httpserver.CredentialNames{EveryWrite: true})
 	r := httptest.NewRequestWithContext(ctx, method, "/api/settings/"+path, strings.NewReader(body))
 	if method != http.MethodGet {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Wire-Version", "1.0")
-		r.Header.Set("Account-Expect", `"`+hint+`"`)
+		if !a.key {
+			r.Header.Set("Account-Expect", `"`+hint+`"`)
+		}
 	}
 	if tag != "" {
 		r.Header.Set("If-Match", `"`+tag+`"`)
@@ -569,6 +757,65 @@ func TestAFileGoesOutAndComesIn(t *testing.T) {
 		if got.code != tc.code || tc.field != "" && got.fields[tc.field] == "" {
 			t.Errorf("%s: %d %s, want %s at %q", name, got.status, got.body, tc.code, tc.field)
 		}
+	}
+}
+
+// Somebody saves the settings as a file, and brings them in where the app is newer.
+func TestAFileOfAnOlderVersionComesIn(t *testing.T) {
+	a := newApp(t)
+	tag := view[mail](t, a.call(t, http.MethodGet, "mail", "", "")).Tag
+	view[mail](t, a.call(t, http.MethodPut, "mail", tag, `{"value":{"headers":{},"host":"one.example.org","user":"ada","port":25},"secrets":{"password":"geheim"}}`))
+	file := a.call(t, http.MethodGet, "export", "", "").body
+
+	other := newApp(t)
+	other.later = []sqlitestore.Step{
+		{SQL: "update settings_sections set body = json_set(body, '$.port', 587) where name = 'mail'; update hosts set name = name || '.today'"},
+		{SQL: "create table short(name text primary key check (length(name) < 40)) strict; insert into short select name from hosts"},
+	}
+	other.again(t)
+	got := other.call(t, http.MethodPost, "import", "", file)
+	var said settingsapi.Imported
+	if err := json.Unmarshal([]byte(got.body), &said); err != nil || got.status != http.StatusOK || !slices.Equal(said.Sections, []string{"mail"}) || !slices.Equal(said.SecretsMissing, []string{"mail.password"}) {
+		t.Fatalf("the import: %d %s", got.status, got.body)
+	}
+	if v := view[mail](t, other.call(t, http.MethodGet, "mail", "", "")); v.Value.Host != "one.example.org" || v.Value.Port != 587 {
+		t.Errorf("the section is %+v, want its port as the newer version has it", v.Value)
+	}
+	db, err := other.set.DB("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := db.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		return tx.QueryRowContext(ctx, "select count(*) from hosts where name = 'one.example.org.today'").Scan(&rows)
+	}); err != nil || rows != 1 {
+		t.Errorf("the table has %d rows as the newer version has them, %v", rows, err)
+	}
+
+	for name, tc := range map[string]struct {
+		from, to string
+		code     errcode.Code
+		says     string
+	}{
+		"a row that the table never took":       {`"name": "one.example.org"`, `"name": null`, settingsapi.CodeRuleFile, "hosts.name"},
+		"a row that breaks a rule of the newer": {`"name": "one.example.org"`, `"name": "` + strings.Repeat("a", 50) + `"`, settingsapi.CodeRuleFile, "length(name)"},
+		"a column that never was":               {`"name": "one.example.org"`, `"nobody": "one.example.org"`, settingsapi.CodeOtherFile, ""},
+		"a step that reads differently now":     {`"app": "1 `, `"app": "1 0`, settingsapi.CodeOldFile, ""},
+	} {
+		if !strings.Contains(file, tc.from) {
+			t.Fatalf("%s: the file has no %s: %s", name, tc.from, file)
+		}
+		crafted := strings.NewReplacer(tc.from, tc.to, "one.example.org", "two.example.org").Replace(file)
+		if got := other.call(t, http.MethodPost, "import", "", crafted); got.code != tc.code || !strings.Contains(got.body, tc.says) {
+			t.Errorf("%s: %d %s, want %s about %q", name, got.status, got.body, tc.code, tc.says)
+		}
+	}
+	newer := other.call(t, http.MethodGet, "export", "", "").body
+	if strings.Contains(newer, "two.example.org") {
+		t.Errorf("a refused file has left something: %s", newer)
+	}
+	if got := a.call(t, http.MethodPost, "import", "", newer); got.code != settingsapi.CodeNewerFile {
+		t.Errorf("a file of a newer version: %d %s", got.status, got.body)
 	}
 }
 
@@ -894,9 +1141,9 @@ func TestAdapterRefusesASetThatCannotWork(t *testing.T) {
 		Token string `json:"token"`
 	}
 	for want, edit := range map[string]func(*settingsapi.Set){
-		"it needs a Name, Settings, File and Who": func(s *settingsapi.Set) { s.Who = nil },
-		"the section \"extra\" has no row":        func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
-		"the row \"mail\" has no section":         func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
+		"it needs Settings, File and Who":  func(s *settingsapi.Set) { s.Who = nil },
+		"the section \"extra\" has no row": func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan"), section("extra")) },
+		"the row \"mail\" has no section":  func(s *settingsapi.Set) { s.Settings, _ = settings.New("test", nil, section("scan")) },
 		"cannot be named \"import\"": func(s *settingsapi.Set) {
 			s.Rows = append(s.Rows, &settingsapi.Section[scan, settingsapi.NoSecrets]{Section: section("import")})
 		},

@@ -160,6 +160,8 @@ func (d moveDir) close() {
 
 func moveOne(fromDir moveDir, from string, toDir moveDir, to string) error {
 	errno := syscall.EOPNOTSUPP
+	// On SMB, Linux looks at the new name and then tells the server to replace it, so
+	// another machine's file could be lost.
 	if !onSMB(toDir.file) {
 		errno = renameat2(fromDir.file, filepath.Base(from), toDir.file, filepath.Base(to))
 	}
@@ -167,17 +169,6 @@ func moveOne(fromDir moveDir, from string, toDir moveDir, to string) error {
 		return moveByLink(fromDir, from, toDir, to, errno)
 	}
 	return moveErr(from, to, errno)
-}
-
-// onSMB reports a folder on an SMB share. Linux looks at the new name there and
-// then tells the server to replace it, so another machine's file could be lost.
-func onSMB(dir *os.File) bool {
-	var disk syscall.Statfs_t
-	if err := syscall.Fstatfs(int(dir.Fd()), &disk); err != nil { //nolint:gosec // a descriptor
-		return true // the link is right everywhere
-	}
-	magic := uint32(disk.Type) //nolint:gosec // 32 bits, of a type that differs by machine
-	return magic == 0xff534d42 || magic == 0xfe534d42
 }
 
 // moveByLink moves a regular file by a hard link, which refuses a taken name as the

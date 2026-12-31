@@ -50,8 +50,12 @@ func takeLease(t leaseTarget, shared bool) (*Lease, error) {
 		return nil, err
 	}
 	fi, err := a.confirm(f, before)
-	if err == nil {
+	switch {
+	case err == nil:
 		err = a.lock(f, fi, t, shared)
+	case errors.Is(err, ErrNotOwned) && errors.Is(a.lock(f, fi, t, shared), errLeaseBusy):
+		// The other account runs beside this one, which the caller has to know.
+		err = &NameError{name: new(a.name), Class: ErrLeaseHeld, cause: holdCause(err)}
 	}
 	if err == nil {
 		if leaseLockedHook != nil {
@@ -323,7 +327,8 @@ func (a leaseAttempt) createTemp() (*os.File, string, error) {
 // effective uid, whatever its reach. Identity comes first, so a file swapped
 // into the name between the read and the open is ErrRaced, which a retry
 // cures, rather than a type or owner verdict reported about the caller's lock
-// file. before is nil only when this attempt created the file.
+// file. before is nil only when this attempt created the file. The file info comes with
+// a type or owner verdict too.
 func (a leaseAttempt) confirm(f *os.File, before os.FileInfo) (os.FileInfo, error) {
 	fi, err := f.Stat()
 	if err != nil {
@@ -333,10 +338,8 @@ func (a leaseAttempt) confirm(f *os.File, before os.FileInfo) (os.FileInfo, erro
 	if before != nil && !os.SameFile(before, fi) {
 		return nil, a.raced("the lock file was replaced", nil)
 	}
-	if _, err := checkDataFileHandle(f, fi, a.name); err != nil {
-		return nil, err
-	}
-	return fi, nil
+	_, err = checkDataFileHandle(f, fi, a.name)
+	return fi, err
 }
 
 // lock takes the flock. Contention is reported about the caller's name only
@@ -406,21 +409,25 @@ func (a leaseAttempt) raced(what string, cause error) error {
 	return &NameError{name: new(a.name), Class: ErrRaced, Detail: what, cause: holdCause(a.cause(cause))}
 }
 
+// flock is syscall.Flock, a package var so a test can answer as another filesystem does.
+var flock = syscall.Flock
+
 // flockNonBlocking takes flock(2) with LOCK_NB, retrying EINTR. A lock held
-// elsewhere is errLeaseBusy.
+// elsewhere is errLeaseBusy. Linux's SMB client answers EACCES for one
+// (cifs_lock_add_if, and STATUS_LOCK_NOT_GRANTED from the server).
 func flockNonBlocking(f *os.File, name string, shared bool) error {
 	how := syscall.LOCK_EX
 	if shared {
 		how = syscall.LOCK_SH
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
+		err := flock(int(f.Fd()), how|syscall.LOCK_NB)
 		switch {
 		case err == nil:
 			return nil
 		case errors.Is(err, syscall.EINTR):
 			continue
-		case errors.Is(err, syscall.EWOULDBLOCK):
+		case errors.Is(err, syscall.EWOULDBLOCK), errors.Is(err, syscall.EACCES) && deniesHeldLocks(f):
 			return errLeaseBusy
 		default:
 			return &NameError{
