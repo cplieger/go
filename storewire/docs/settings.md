@@ -139,6 +139,14 @@ With a `RemoveAction` your guard's `Person` says whether the sign-in is recent e
 
 **A page can say it before anybody saves.** The check of the save, `settings.<name>.save.check`, warns with the code `save_deletes` and the `field` of each, such as `value.days`. It warns everybody who may read the section, also those who may delete, once nothing else in the form is wrong.
 
+**Whoever mistypes a number has a day to set it right.** Give the job that deletes one more condition: what was there before `settingsapi.SparedBefore` stays for now.
+
+```sql
+delete from runs where ended_at < :limit and ended_at >= :spared
+```
+
+It is the moment of the last save, or file, that deletes something by `Removes`, for 24 hours. After that it is the zero time, and everything goes by the new number. What is newer than the save goes by the new number at once. A longer time counts at once too.
+
 Say how much goes, so that nobody has to guess what fewer days mean. `Losses` counts for one of these fields, and the warning then has a `count` and an `oldest_at` for the page: "This deletes 212 runs, the oldest from 3 March".
 
 ```go
@@ -191,7 +199,11 @@ err := db.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 	if err != nil || len(st.Invalid) > 0 {
 		return err // nobody knows what somebody had chosen
 	}
-	return deleteOlder(ctx, tx, st.Value.Days)
+	spared, err := settingsapi.SparedBefore(ctx, tx, "history") // see below
+	if err != nil {
+		return err
+	}
+	return deleteOlder(ctx, tx, st.Value.Days, spared)
 })
 ```
 

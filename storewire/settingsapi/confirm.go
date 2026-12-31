@@ -268,7 +268,7 @@ func memberAt(b []byte, path string) []byte {
 // file that they are in. A restore begins without its rows, so the app asks once more: what a
 // backup brings back can keep less than the settings of today, and trust more.
 func Part() sqlitestore.Part {
-	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits"}, Steps: []sqlitestore.Step{{SQL: `
+	return sqlitestore.Part{Name: "settingsapi", NoBackup: []string{"settingsapi_confirmed", "settingsapi_waits", "settingsapi_shorter"}, Steps: []sqlitestore.Step{{SQL: `
 create table settingsapi_confirmed(
   effect text not null primary key,
   confirmed_at integer not null,
@@ -279,6 +279,10 @@ create table settingsapi_confirmed(
 create table settingsapi_waits(
   effect text not null primary key,
   since integer not null
+) strict, without rowid;`}, {SQL: `
+create table settingsapi_shorter(
+  section text not null primary key,
+  saved_at integer not null
 ) strict, without rowid;`}}}
 }
 

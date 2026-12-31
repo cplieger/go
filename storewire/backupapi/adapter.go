@@ -581,8 +581,8 @@ const (
 func (c *Calls) run(ctx context.Context, a Attempt, why backup.Reason, who string) {
 	made, err := c.c.Backups.Run(ctx, why, who)
 	// The call has said yes, so this one waits for the nightly one that has the turn.
-	for until := a.Began.Add(turnWaits); errors.Is(err, backup.ErrRunning) && time.Now().Before(until); {
-		time.Sleep(turnLooks)
+	for look, until := time.NewTicker(turnLooks), a.Began.Add(turnWaits); errors.Is(err, backup.ErrRunning) && time.Now().Before(until); {
+		<-look.C
 		made, err = c.c.Backups.Run(ctx, why, who)
 	}
 	if errors.Is(err, backup.ErrRunning) {

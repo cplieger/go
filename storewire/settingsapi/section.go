@@ -412,7 +412,7 @@ func (s *Section[T, S]) put(ctx context.Context, tx *sqlitestore.Tx, who string,
 	if isBad {
 		return old, bad
 	}
-	if s.Saved != nil {
+	if err = s.shorter(ctx, tx, &old, body.Value); err == nil && s.Saved != nil {
 		err = s.Saved(ctx, tx, st)
 	}
 	return st, err
@@ -500,7 +500,10 @@ func (s *Section[T, S]) imported(ctx context.Context, tx *sqlitestore.Tx, before
 	if err != nil {
 		return inFile(s.Section.Name, err)
 	}
-	return inFile(s.Section.Name, f.Refusal())
+	if err = f.Refusal(); err == nil {
+		err = s.shorter(ctx, tx, &old, st.Value)
+	}
+	return inFile(s.Section.Name, err)
 }
 
 // landed saves what follows from a section that an import has taken.
