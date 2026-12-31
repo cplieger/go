@@ -2,6 +2,7 @@ package slogx
 
 import (
 	"io"
+	"log/slog"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -13,6 +14,16 @@ import (
 // and such a rune stands only inside a string there, where the escape reads back as the
 // same rune.
 type printableJSON struct{ w io.Writer }
+
+// replaceJSON writes a duration as the text form does. slog's JSON has the bare number of
+// nanoseconds, which no reader takes for a time.
+func replaceJSON(groups []string, a slog.Attr) slog.Attr {
+	a = replaceAttr(groups, a)
+	if a.Value.Kind() == slog.KindDuration {
+		a.Value = slog.StringValue(a.Value.Duration().String())
+	}
+	return a
+}
 
 func (p printableJSON) Write(b []byte) (int, error) {
 	if n, err := p.w.Write(escapeUnprintable(b)); err != nil {

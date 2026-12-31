@@ -3,16 +3,17 @@
 // It is a thin helper around log/slog, not a logging framework and not a
 // replacement handler:
 //
-//   - Setup installs slog's default logger the standard way: a leveled text
-//     (logfmt) or JSON handler with UTC-normalized timestamps, returning the
+//   - Setup installs slog's default logger the standard way: a leveled JSON
+//     or text (logfmt) handler with UTC-normalized timestamps, returning the
 //     *slog.LevelVar so the level can be set after config is read or flipped at
 //     runtime. NewHandler is the same without the SetDefault, for composition.
 //     The handler writes the byte count in place of the server's bytes in
 //     net/http's unsolicited-response line, which reaches the log package only.
 //   - ParseLevel maps a LOG_LEVEL string to an slog.Level, adding the long-form
 //     "warning" alias slog lacks and reporting whether the value was recognized.
-//   - ParseFormat is its format sibling, mapping a log-format string ("text" or
-//     "json") to a Format under the same trim/lower/empty/ok contract.
+//   - ParseFormat is its format sibling, mapping a log-format string ("json" or
+//     "text") to a Format under the same trim/lower/ok contract. Without one it
+//     is JSON.
 //   - UTCTime is the exported ReplaceAttr that renders timestamps in UTC, for
 //     consumers that build their own slog.HandlerOptions.
 //   - PanicAttrs returns what a recovery logs about a recovered value: its Go

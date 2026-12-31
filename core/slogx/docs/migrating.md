@@ -2,6 +2,15 @@
 
 This page lists, newest first, each change of slogx that asks you to make an edit, and the edit. A section is named by its change, not by a release. To read the steps between the version you pin and the one you move to, run `git diff core/<old tag>..core/<new tag> -- core/slogx/docs/migrating.md` in a clone of cplieger/go; a change not listed asks nothing of you.
 
+## JSON is the form of a log unless somebody asks for text
+
+`Options{}` builds a JSON handler, where it built a text one, and `ParseFormat` has no second argument any more: a form that nobody set, or that it does not know, is `JSON`.
+
+1. Delete the second argument of each `ParseFormat` call. If your app gave `slogx.Text` there, its log changes to JSON for everybody who has not set the form. Say so in the release notes, with the line that brings text back, such as `LOG_FORMAT=text`.
+2. If an alert, a dashboard or a log query reads your app's lines as text, let it read JSON before that version runs there.
+3. If your app or a test of it relies on text without saying so, write `Format: slogx.Text`.
+4. A `time.Duration` that you hand to a log call is `"1m0s"` in JSON now, as in text. It was the number of nanoseconds. If something reads that number, log a number of your own, such as `"duration_ms", d.Milliseconds()`.
+
 ## A Format is written as a word
 
 `slogx.Format` in JSON or in a log line is now `"text"` or `"json"`. It was the number 0 or 1.

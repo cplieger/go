@@ -19,12 +19,11 @@ func ExampleParseLevel() {
 }
 
 func ExampleParseFormat() {
-	format, ok := slogx.ParseFormat("JSON", slogx.Text)
-	fmt.Println(format == slogx.JSON, ok)
-
-	_, ok = slogx.ParseFormat("yaml", slogx.Text)
-	fmt.Println(ok)
+	fmt.Println(slogx.ParseFormat("TEXT"))
+	fmt.Println(slogx.ParseFormat("")) // not set
+	fmt.Println(slogx.ParseFormat("yaml"))
 	// Output:
-	// true true
-	// false
+	// text true
+	// json true
+	// json false
 }

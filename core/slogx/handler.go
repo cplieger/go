@@ -11,21 +11,19 @@ import (
 type Format int
 
 const (
-	// Text emits canonical logfmt (time=… level=… msg=… k=v). It is the
-	// default for a container's own lifecycle and diagnostic logs.
-	Text Format = iota
-	// JSON emits one JSON object per line, for apps whose structured log events
-	// are the product (shipped to Loki and rendered as dashboard columns).
-	JSON
+	// JSON emits one JSON object per line. It is the default, since most of what
+	// reads a log is a program, such as a log store.
+	JSON Format = iota
+	// Text emits canonical logfmt (time=… level=… msg=… k=v).
+	Text
 )
 
 // Options configures a handler built by NewHandler or Setup. The zero value is
-// valid and yields a text handler at Info level on stderr.
+// valid and yields a JSON handler at Info level on stderr.
 type Options struct {
-	// Output is the destination writer; nil means os.Stderr. Apps whose JSON log
-	// events are the product typically set os.Stdout.
+	// Output is the destination writer; nil means os.Stderr.
 	Output io.Writer
-	// Format is Text (default) or JSON. Any other value is a programmer error
+	// Format is JSON (default) or Text. Any other value is a programmer error
 	// and makes NewHandler and Setup panic; parse untrusted format strings with
 	// ParseFormat, which only produces the two constants.
 	Format Format
@@ -46,8 +44,8 @@ type Options struct {
 // NewHandler builds a leveled slog.Handler with UTCTime applied and returns it
 // alongside the *slog.LevelVar backing its level. The handler also writes the
 // count of the server's bytes in net/http's unsolicited-response line in place
-// of the bytes themselves, and in JSON, as slog does in text, a character that
-// does not print as its escape. Hold the LevelVar to change
+// of the bytes themselves. In JSON it writes, as slog does in text, a character
+// that does not print as its escape and a duration as 1m0s. Hold the LevelVar to change
 // the level after install: install a handler before config is read (so early
 // warnings emit at the default level), then Set the parsed level; or flip it at
 // runtime for a debug toggle. Setup wraps this and installs the result as the
@@ -69,6 +67,7 @@ func NewHandler(opts Options) (slog.Handler, *slog.LevelVar) {
 	case Text:
 		h = slog.NewTextHandler(out, handlerOpts)
 	case JSON:
+		handlerOpts.ReplaceAttr = replaceJSON
 		h = slog.NewJSONHandler(printableJSON{out}, handlerOpts)
 	default:
 		panic("slogx: invalid Format value " + strconv.Itoa(int(opts.Format)))

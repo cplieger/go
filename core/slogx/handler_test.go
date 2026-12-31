@@ -16,7 +16,7 @@ import (
 func TestNewHandlerTextToBuffer(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, lv := NewHandler(Options{Output: &buf})
+	handler, lv := NewHandler(Options{Output: &buf, Format: Text})
 	if lv.Level() != slog.LevelInfo {
 		t.Errorf("default level = %v, want Info", lv.Level())
 	}
@@ -27,10 +27,11 @@ func TestNewHandlerTextToBuffer(t *testing.T) {
 	}
 }
 
+// An app that says nothing about the form writes JSON.
 func TestNewHandlerJSONToBuffer(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf, Format: JSON})
+	handler, _ := NewHandler(Options{Output: &buf})
 	slog.New(handler).Info("hello")
 	out := strings.TrimSpace(buf.String())
 	if !strings.HasPrefix(out, "{") || !strings.Contains(out, `"msg":"hello"`) {
@@ -38,10 +39,28 @@ func TestNewHandlerJSONToBuffer(t *testing.T) {
 	}
 }
 
+// A length of time reads the same in both forms, also inside a group. A number stays one.
+func TestNewHandlerDurations(t *testing.T) {
+	t.Parallel()
+	for form, want := range map[Format][]string{
+		Text: {" after=1m0s ", " try.wait=1.5s ", " duration_ms=1500"},
+		JSON: {`,"after":"1m0s",`, `"try":{"wait":"1.5s"}`, `"duration_ms":1500`},
+	} {
+		var buf bytes.Buffer
+		handler, _ := NewHandler(Options{Output: &buf, Format: form})
+		slog.New(handler).Info("app.job.waited", "after", time.Minute, slog.Group("try", "wait", 1500*time.Millisecond), "duration_ms", 1500)
+		for _, s := range want {
+			if !strings.Contains(buf.String(), s) {
+				t.Errorf("%v: %s does not have %s", form, buf.String(), s)
+			}
+		}
+	}
+}
+
 func TestNewHandlerUTCNormalizesTime(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf})
+	handler, _ := NewHandler(Options{Output: &buf, Format: Text})
 	zone := time.FixedZone("plusfive", 5*60*60)
 	record := slog.NewRecord(time.Date(2026, 7, 10, 12, 0, 0, 0, zone), slog.LevelInfo, "hi", 0)
 
@@ -58,7 +77,7 @@ func TestNewHandlerUTCNormalizesTime(t *testing.T) {
 func TestNewHandlerLevelFiltering(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, lv := NewHandler(Options{Output: &buf, Level: slog.LevelWarn})
+	handler, lv := NewHandler(Options{Output: &buf, Format: Text, Level: slog.LevelWarn})
 	logger := slog.New(handler)
 
 	logger.Info("suppressed")
@@ -82,7 +101,7 @@ func TestNewHandlerLevelFiltering(t *testing.T) {
 func TestNewHandlerAddSource(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	handler, _ := NewHandler(Options{Output: &buf, AddSource: true})
+	handler, _ := NewHandler(Options{Output: &buf, Format: Text, AddSource: true})
 	slog.New(handler).Info("hi")
 	if !strings.Contains(buf.String(), "source=") {
 		t.Errorf("AddSource did not add a source attr: %q", buf.String())
@@ -125,7 +144,7 @@ func TestSetupInstallsDefault(t *testing.T) {
 	restoreLoggingDefaults(t)
 
 	var buf bytes.Buffer
-	lv := Setup(Options{Output: &buf})
+	lv := Setup(Options{Output: &buf, Format: Text})
 	if lv == nil {
 		t.Fatal("Setup returned a nil LevelVar")
 	}
@@ -140,7 +159,7 @@ func TestSetupLevelVarControlsInstalledLogger(t *testing.T) {
 	restoreLoggingDefaults(t)
 
 	var buf bytes.Buffer
-	lv := Setup(Options{Output: &buf})
+	lv := Setup(Options{Output: &buf, Format: Text})
 
 	slog.Debug("suppressed")
 	if buf.Len() != 0 {
@@ -175,7 +194,7 @@ func TestNewHandlerNilOutputDefaultsToStderr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read pipe: %v", err)
 	}
-	if !strings.Contains(string(out), "msg=to-stderr") {
+	if !strings.Contains(string(out), `"msg":"to-stderr"`) {
 		t.Errorf("nil Output did not default to os.Stderr; captured %q", out)
 	}
 }

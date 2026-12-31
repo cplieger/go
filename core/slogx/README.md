@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/core/slogx.svg)](https://pkg.go.dev/github.com/cplieger/go/core/slogx) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=core%2Fgo.mod)](https://github.com/cplieger/go/blob/main/core/go.mod)
 
-slogx gives every Go service the same `log/slog` setup in one call, with text or JSON output, UTC timestamps, a level you can change at run time and `LOG_LEVEL` parsing. It supports Linux only.
+slogx gives every Go service the same `log/slog` setup in one call, with JSON or text output, UTC timestamps, a level you can change at run time and `LOG_LEVEL` parsing. It supports Linux only.
 
 It replaces the handler, level and timestamp code each Go service otherwise writes at startup, and it installs the standard library's `TextHandler` or `JSONHandler`. Its `capture` subpackage records log output for tests. It uses only the standard library and is licensed under Apache-2.0.
 
@@ -10,7 +10,7 @@ It replaces the handler, level and timestamp code each Go service otherwise writ
 
 slogx is built for Go services and containers that log through `log/slog` and want the same logger setup in every app.
 
-- `Setup` installs logfmt text or JSON, with each record's timestamp in UTC whatever the container's time zone.
+- `Setup` installs JSON, or logfmt text where a person wants it, with each record's timestamp in UTC whatever the container's time zone.
 - It returns the `*slog.LevelVar` behind the level. You can install the logger before config is read and set the level later, or turn debug logging on and off at run time.
 - `ParseLevel` accepts `warning` as well as slog's own level names and offsets such as `warn+1`. It reports a bad value for your app to warn about.
 - `capture` passes the `testing/slogtest` handler checks and folds `Logger.With` attributes into each record. `capture.Default` restores the default logger and the `log` package's output after each test.
@@ -25,24 +25,22 @@ go get github.com/cplieger/go/core@latest
 
 ## Usage
 
-The common case parses `LOG_LEVEL` and installs the default logger. Parse first, install, then warn about a bad value, so the warning goes through the new handler:
+The common case parses `LOG_LEVEL` and `LOG_FORMAT` and installs the default logger. Parse first, install, then warn about a bad value, so the warning goes through the new handler:
 
 ```go
 lvl, ok := slogx.ParseLevel(os.Getenv("LOG_LEVEL"), slog.LevelInfo)
-slogx.Setup(slogx.Options{Level: lvl})
+format, formatOK := slogx.ParseFormat(os.Getenv("LOG_FORMAT")) // JSON unless somebody asks for text
+slogx.Setup(slogx.Options{Level: lvl, Format: format})
+if !formatOK {
+	slog.Warn("invalid LOG_FORMAT, using default", "var", "LOG_FORMAT", "default", "json")
+}
 if !ok {
 	// Log the variable's name, never its value, which a bad env expansion could fill with a secret.
 	slog.Warn("invalid LOG_LEVEL, using default", "var", "LOG_LEVEL", "default", "info")
 }
 ```
 
-A title from a stranger can hold characters that move your terminal's cursor or turn the direction of the text. Neither form shows them: every character that does not print stands as a code such as `\u202e`, the joiners inside some emoji and every space but the plain one too. A program that reads a JSON line gets the same characters back.
-
-An app that ships its log events to a log store such as Loki can write JSON to stdout:
-
-```go
-slogx.Setup(slogx.Options{Format: slogx.JSON, Output: os.Stdout})
-```
+A title from a stranger can hold characters that move your terminal's cursor or turn the direction of the text. Neither form shows them: every character that does not print stands as a code such as `\u202e`, the joiners inside some emoji and every space but the plain one too. A program that reads a JSON line gets the same characters back. A duration reads `1m0s` in both forms, where `log/slog` alone writes a number of nanoseconds into JSON.
 
 Install a handler before config is read, so warnings from loading config still print, then set the level once it is known. The returned `*slog.LevelVar` also changes the level at run time for a debug toggle:
 
@@ -82,9 +80,9 @@ The examples for `ParseLevel`, `ParseFormat` and `capture.New` on pkg.go.dev run
 ## API
 
 - `Setup(Options) *slog.LevelVar` builds a handler, installs it as slog's default and returns its `LevelVar`. Each call replaces the default logger. It also routes the `log` package's output through the new handler. The handler replaces the bytes a server sent in net/http's `Unsolicited response received on idle HTTP channel` line with their count, because net/http writes that line on the `log` package and no option of net/http reaches it. A handler you build with only `UTCTime` does not. `NewHandler(Options) (slog.Handler, *slog.LevelVar)` does the same without installing it.
-- `Options{Output, Format, Level, Cause, AddSource}` has a usable zero value, text at Info. With `Cause`, a line that is given an error value as `error` gets a `cause` with a short word, such as `cause=refused`, so that a search finds it whatever the sentence says. An app that calls other servers passes `httpclient.CauseWord`. One `Output` takes every level, and a nil `Output` means stderr for both formats.
-- `Format` is `Text`, the logfmt default, or `JSON`. Any other value makes `NewHandler` and `Setup` panic, and `ParseFormat` returns only those two. It is written and read as `text` or `json`, in a settings file as well. The format of a handler is fixed when `Setup` or `NewHandler` builds it. To change it, call `Setup` again.
-- `ParseLevel(raw, def)` and `ParseFormat(raw, def)` trim the input and ignore case. An empty string returns `(def, true)` and an unrecognized value `(def, false)`. `ParseLevel` maps `warning` to `warn`, so `warning+1` parses like `warn+1`.
+- `Options{Output, Format, Level, Cause, AddSource}` has a usable zero value, JSON at Info. With `Cause`, a line that is given an error value as `error` gets a `cause` with a short word, such as `cause=refused`, so that a search finds it whatever the sentence says. An app that calls other servers passes `httpclient.CauseWord`. One `Output` takes every level, and a nil `Output` means stderr for both formats.
+- `Format` is `JSON`, the default, or `Text` for logfmt. Any other value makes `NewHandler` and `Setup` panic, and `ParseFormat` returns only those two. It is written and read as `text` or `json`, in a settings file as well. The format of a handler is fixed when `Setup` or `NewHandler` builds it. To change it, call `Setup` again.
+- `ParseLevel(raw, def)` and `ParseFormat(raw)` trim the input and ignore case. An empty string returns `(def, true)` and an unrecognized value `(def, false)`. The default of the form is always `JSON`. `ParseLevel` maps `warning` to `warn`, so `warning+1` parses like `warn+1`.
 - `UTCTime(groups, attr)` is the `ReplaceAttr` that renders a record's time in UTC. It rewrites every top-level `time` attribute holding a `time.Time`, yours included, and a `time` attribute inside a group keeps its own time zone.
 - `PanicAttrs(v)` returns the two attributes to log about a recovered value. `panic_type` is its Go type. `stack` reads one `function file:line` line per frame, as `Frames` renders it, starting at your deferred function. It never renders the value. Call it directly from the deferred function that recovered.
 - `Frames(skip)` returns the calling goroutine's frames, one `function file:line` line each, such as `example.com/app/store.(*DB).Put db.go:42`. Files are base names, and no line carries argument words or a `runtime` frame. `skip` counts the way `runtime.Callers` does, from your call, so 1 starts at the function that calls `Frames`.
