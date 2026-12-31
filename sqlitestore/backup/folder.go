@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/internal/silent"
 )
 
 // elsewhere is the file in the app's own folder that names the one a person has
@@ -118,7 +121,7 @@ func (b *Backups) MoveTo(ctx context.Context, dir string) error {
 		if err := forget(p); err != nil {
 			return err
 		}
-		return b.refresh(ctx)
+		return b.moved(ctx)
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() || !filepath.IsAbs(dir) { //nolint:gosec,nolintlint // a person who may set it has chosen this folder
 		return errors.Join(ErrFolderGone, filesafe.ReduceOSError(err))
@@ -133,6 +136,14 @@ func (b *Backups) MoveTo(ctx context.Context, dir string) error {
 	if err := keep(ctx, p, []byte(dir+"\n"+word+"\n")); err != nil {
 		return err
 	}
+	return b.moved(ctx)
+}
+
+// moved looks into the new folder. A look into the old one can still wait there.
+func (b *Backups) moved(ctx context.Context) error {
+	b.mu.Lock()
+	b.looks = make(chan struct{}, 1)
+	b.mu.Unlock()
 	return b.refresh(ctx)
 }
 
@@ -245,14 +256,69 @@ func fit(err error) Fit {
 
 // List reads the folder. Files that are not of this app are passed over. One that
 // has the name of a backup and cannot be read is in the list as damaged, and is
-// never removed by a run.
+// never removed by a run. A share that does not answer within a minute is
+// [ErrFolderGone], and [sqlitestore.ErrSilent] too.
 func (b *Backups) List(ctx context.Context) (Folder, error) {
-	dir, err := b.folder(false)
-	if err != nil {
-		return Folder{Dir: dir}, err
+	s, err := b.see(ctx, false)
+	return s.Folder, err
+}
+
+// seen is what one look has found.
+type seen struct {
+	Folder
+	reach   *filesafe.Reach
+	removed []string      // of those that no run could remove
+	by      chan struct{} // the looks it belongs to
+}
+
+// see looks into the folder, one look at a time and none for longer than a while: a share that
+// has gone silent holds up the first one until it answers, and would hold up each further one.
+// It changes nothing here, since it can end long after everybody has given it up.
+func (b *Backups) see(ctx context.Context, create bool) (seen, error) {
+	b.mu.Lock()
+	none, stay := seen{Dir: b.dir, by: b.looks}, slices.Collect(maps.Keys(b.stay))
+	b.mu.Unlock()
+	silence := fmt.Errorf("%w: %w", ErrFolderGone, sqlitestore.ErrSilent)
+	start := time.Now()
+	t := time.NewTimer(silent.Look)
+	defer t.Stop()
+	select {
+	case none.by <- struct{}{}:
+	case <-t.C:
+		return none, silence
+	case <-ctx.Done():
+		return none, ctx.Err()
 	}
-	all, err := b.list(ctx, dir)
-	return Folder{Dir: dir, Backups: all, SameDisk: device(dir) == device(b.c.Store.Dir)}, err
+	s, err := silent.Call(ctx, silent.Look-time.Since(start), func() (seen, error) {
+		defer func() { <-none.by }()
+		return b.ask(ctx, create, stay)
+	})
+	if errors.Is(err, sqlitestore.ErrSilent) {
+		return none, silence
+	}
+	s.by = none.by
+	return s, err
+}
+
+// ask asks the folder for all that a look has to tell.
+func (b *Backups) ask(ctx context.Context, create bool, stay []string) (s seen, err error) {
+	if s.Dir, err = b.folder(create); err != nil {
+		return s, err
+	}
+	if s.Backups, err = b.list(ctx, s.Dir); err != nil {
+		return s, err
+	}
+	s.SameDisk = device(s.Dir) == device(b.c.Store.Dir)
+	for _, name := range stay {
+		if _, e := os.Lstat(filepath.Join(s.Dir, name)); errors.Is(e, fs.ErrNotExist) {
+			s.removed = append(s.removed, name)
+		}
+	}
+	var e error
+	if s.reach, e = filesafe.CheckDataDir(s.Dir); e != nil && !errors.Is(e, fs.ErrNotExist) {
+		s.reach = &filesafe.Reach{Kind: filesafe.ReachUnproven}
+	}
+	return s, nil
 }
 
 // device is the number of the file system a folder is on, or will be.
