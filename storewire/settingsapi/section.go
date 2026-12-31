@@ -211,10 +211,7 @@ func (s *Section[T, S]) build(set *Set) (part, error) {
 				return v, err
 			}),
 			httpwire.Bind(row+".save", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, Save[T, S], httpwire.None]) (v View[T], err error) {
-				if e := s.mayRemove(ctx, set, c.Body.Value, c.IfMatch); e != nil {
-					return v, e
-				}
-				if ctx, err = s.looks(ctx, c.Body.Value); err != nil {
+				if ctx, err = s.ready(ctx, set, c.Body.Value, c.IfMatch); err != nil {
 					return v, err
 				}
 				err = set.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
@@ -319,9 +316,10 @@ type lookedKey struct{}
 // nil in a check and in an import.
 func Looked(ctx context.Context) any { return ctx.Value(lookedKey{}) }
 
-func (s *Section[T, S]) looks(ctx context.Context, now T) (context.Context, error) {
-	if s.Look == nil {
-		return ctx, nil
+// ready is what a save does before its turn.
+func (s *Section[T, S]) ready(ctx context.Context, set *Set, now T, tag string) (context.Context, error) {
+	if err := s.mayRemove(ctx, set, now, tag); err != nil || s.Look == nil {
+		return ctx, err
 	}
 	found, err := s.Look(ctx, now)
 	return context.WithValue(ctx, lookedKey{}, found), err
