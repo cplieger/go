@@ -90,6 +90,69 @@ func TestLogging_routesInThePath(t *testing.T) {
 	}
 }
 
+// The ports hand a copy of the request to the mux, and the line has the route all the same.
+func TestPorts_routesInThePath(t *testing.T) {
+	c := portsOf(t)
+	log, rec := capture.New()
+	c.Logger = log
+	mux := http.NewServeMux()
+	mux.HandleFunc("/hooks/{key}", func(http.ResponseWriter, *http.Request) {})
+	c.Handler = mux
+	_, app, stop := openPorts(t, c)
+	app.send(t, http.MethodGet, app.https("/hooks/"+hookKey), "")
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.HasAttr("httpserver.request.answered", "path", "/hooks/{key}") || rec.AttrContains("", "", hookKey) {
+		t.Errorf("the log says %q, want the route", rec.Messages())
+	}
+}
+
+// What a handler or a middleware does to the address changes the line no further than to the
+// route.
+func TestLogging_routesOfAnAddressThatChanges(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/{rest...}", func(_ http.ResponseWriter, r *http.Request) { r.URL.Path = r.PathValue("rest") })
+	mux.HandleFunc("/hooks/{key}/{rest...}", func(_ http.ResponseWriter, r *http.Request) { r.URL.Path = "/v1" + r.URL.Path })
+	mux.HandleFunc("/new/{key}/{rest...}", func(http.ResponseWriter, *http.Request) {})
+	moved := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = strings.Replace(r.URL.Path, "/old/api/", "/new/", 1)
+		mux.ServeHTTP(w, r)
+	})
+	got, _ := pathsOf(t, moved, http.MethodGet, []string{"/files/a/b.txt", "/hooks/" + hookKey + "/x", "/old/api/" + hookKey + "/x"})
+	if want := "/files/a/b.txt /hooks/{key}/x /new/{key}/{rest...}"; strings.Join(got, " ") != want {
+		t.Errorf("the paths are %q, want %q", got, want)
+	}
+}
+
+// For a CONNECT without the slash at its end the mux names the address as the pattern.
+func TestLogging_connectWithoutItsSlash(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/lists/{list}/", func(http.ResponseWriter, *http.Request) {})
+	var labels []string
+	metric := httpserver.WithRecordRouteMetric(func(m httpserver.RequestMetric) { labels = append(labels, m.Path) })
+	for name, opts := range map[string][]httpserver.LogOption{"by the route": nil, "by its prefix": {httpserver.WithTemplatePathsUnder("/lists/")}} {
+		log, rec := capture.New()
+		h := httpserver.Logging(append(opts, httpserver.WithLogger(log), metric)...)(mux)
+		for _, p := range []string{"/lists/{", "/lists/" + hookKey} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodConnect, p, http.NoBody))
+			if w.Code != http.StatusTemporaryRedirect {
+				t.Fatalf("CONNECT %s = %d, want the mux to send it on", p, w.Code)
+			}
+		}
+		if rec.Count("httpserver.path_transform.panicked") != 0 {
+			t.Errorf("%s: the log says %q", name, rec.Messages())
+		}
+		if name == "by its prefix" && rec.AttrContains("", "", hookKey) {
+			t.Errorf("%s: a key stands in the log", name)
+		}
+	}
+	if strings.Join(labels, " ") != "unmatched unmatched unmatched unmatched" {
+		t.Errorf("the metric has %q", labels)
+	}
+}
+
 // Behind the gate of a port the mux gets a copy of the request.
 func TestLogging_routesBehindACopy(t *testing.T) {
 	mux := http.NewServeMux()

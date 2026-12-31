@@ -205,8 +205,9 @@ func templatePath(r *http.Request, prefixes []string) string {
 	// ServeMux's pattern is "[METHOD ][HOST]/path"; take everything from the
 	// first "/" so the recorded value is a bare path template. A pattern with no
 	// "/" at all cannot be a path and is treated as no match.
-	if i := strings.Index(r.Pattern, "/"); i >= 0 {
-		return r.Pattern[i:]
+	pattern := routeOf(r)
+	if i := strings.Index(pattern, "/"); i >= 0 {
+		return pattern[i:]
 	}
 	return under + unmatchedTemplateMarker
 }
@@ -359,13 +360,14 @@ func routeMetricMethod(m string) string {
 // http.ServeMux matched, with the method prefix ServeMux includes stripped
 // (the method is its own label), or metricLabelUnmatched when nothing matched.
 func routeMetricPath(r *http.Request) string {
-	if r.Pattern == "" {
+	pattern := routeOf(r)
+	if pattern == "" {
 		return metricLabelUnmatched
 	}
-	if _, template, ok := strings.Cut(r.Pattern, " "); ok {
+	if _, template, ok := strings.Cut(pattern, " "); ok {
 		return template
 	}
-	return r.Pattern
+	return pattern
 }
 
 // routeMetricLabels derives the bounded (method, path) label pair
@@ -452,7 +454,7 @@ func (c *logConfig) resolveClientIP(r *http.Request) string {
 // status. It runs outside Recoverer, so every caller-supplied callback goes
 // through its own recover guard: a panic here would escape to net/http and reset
 // the connection of a request that completed.
-func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id string, start time.Time, added *logAttrs) {
+func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, asked askedPath, id string, start time.Time, added *logAttrs) {
 	// The suppression test comes first, so a suppressed record costs no
 	// path transform, no client-ip resolution, no level policy, and no metric
 	// hook. The fact it reads was latched when the handler wrote 101 (or
@@ -463,7 +465,7 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 	}
 	d := time.Since(start)
 	status := rec.Status()
-	path = c.safeLoggedPath(r, path, id)
+	path := c.safeLoggedPath(r, asked, id)
 	// Bounded here rather than inside each policy, so the raw default, a
 	// template, a caller's transform, and the fail-closed placeholders all pass
 	// through the same cap — and a policy added later cannot forget it.
@@ -500,7 +502,7 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 // transform exists to redact, and the panic's diagnostic carries its type, a
 // stack without argument words and the request id, never the panic value, which
 // can hold that path.
-func (c *logConfig) safeLoggedPath(r *http.Request, whole, id string) (path string) {
+func (c *logConfig) safeLoggedPath(r *http.Request, asked askedPath, id string) (path string) {
 	defer func() {
 		if v := recover(); v != nil {
 			orDefault(c.logger).LogAttrs(context.Background(), slog.LevelError, "httpserver.path_transform.panicked",
@@ -508,16 +510,16 @@ func (c *logConfig) safeLoggedPath(r *http.Request, whole, id string) (path stri
 			path = redactedPathFallback
 		}
 	}()
-	return c.resolvePathValue(r, whole)
+	return c.resolvePathValue(r, asked)
 }
 
 // resolvePathValue runs the app's transform, whose empty return is the fail-closed
-// placeholder, or else the policy of this package. whole is the path as it came.
-func (c *logConfig) resolvePathValue(r *http.Request, whole string) string {
+// placeholder, or else the policy of this package.
+func (c *logConfig) resolvePathValue(r *http.Request, asked askedPath) string {
 	if c.pathFunc != nil {
 		return cmp.Or(c.pathFunc(r), redactedPathFallback)
 	}
-	return cmp.Or(templatePath(r, c.hiddenUnder), c.routePath(r, whole))
+	return cmp.Or(templatePath(r, c.hiddenUnder), c.routePath(r, asked))
 }
 
 // safeClientIP resolves the "client_ip" value in isolation. A panic in the
@@ -628,7 +630,7 @@ func requestLogger(next http.Handler, opts ...LogOption) http.Handler {
 		added := &logAttrs{}
 		r = r.WithContext(context.WithValue(r.Context(), logAttrsKey{}, added))
 		rec := NewStatusRecorder(w)
-		defer c.emitAccessLog(rec, r, path, id, start, added)
+		defer c.emitAccessLog(rec, r, askedPath{plain: path, escaped: r.URL.EscapedPath()}, id, start, added)
 		next.ServeHTTP(rec, r)
 	})
 }
