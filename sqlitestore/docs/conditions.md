@@ -1,0 +1,55 @@
+# Conditions
+
+This page shows how your app tells people what is wrong with its store and its backups. It is for the developer of an app.
+
+sqlitestore works out what is wrong and hands it to you as conditions of [`health`](../../health/docs/conditions.md). You put them beside the conditions of your app, for its status, its metrics and its log.
+
+## Set it up
+
+Add the codes of the store and of the backups to the list of your app:
+
+```go
+var Codes = slices.Concat(sqlitestore.ConditionCodes(), backup.ConditionCodes(), appCodes)
+```
+
+Then ask each file and the backups in the one function that says what is wrong with your app:
+
+```go
+s, err := db.State(ctx)
+if err != nil {
+    logger.Warn("app.state.unread", "error", err)
+}
+all := slices.Concat(s.Conditions, backups.State(time.Now()).Conditions)
+conditionLog.Record(all, s.Unasked...) // of health.NewConditionLog
+```
+
+Beside an error `Conditions` has what is known all the same, such as saves that fail. `Unasked` has the codes of which nobody can tell now, such as the room on a disk that has gone. One of them was perhaps there before, so do not say that it is over.
+
+You write the words for each code on your page. The library has none.
+
+## Those of a file
+
+The `ID` is the name of the file in lower case, so two files of one app stay apart. The one that says most comes first.
+
+| Code | Level | What it means | Facts |
+| --- | --- | --- | --- |
+| `store_end_unknown` | problem | nobody knows how a save ended, and the file takes no more until it is opened anew | |
+| `store_damaged` | problem | the last check has found damage. Bring back a backup | |
+| `store_saves_failing` | problem | for two minutes SQLite or the disk has refused every save | |
+| `store_limit_reached` | problem | the file has reached its limit | `in_use_bytes`, `max_bytes` |
+| `store_limit_near` | warning | the file holds more than four fifths of its limit | `in_use_bytes`, `max_bytes` |
+| `store_disk_low` | warning | the disk has less room than the file is large, or less than 256 MB. An update or a backup may not fit | `free_bytes`, `needed_bytes` |
+| `store_log_long` | warning | SQLite's log is longer than 64 MB, because a read stays open or the disk is slow | `log_bytes` |
+
+`Since` is when the damage was found, also after a restart, and when the first save was refused. For the others it is when `State` first saw them since the file was opened. So ask often enough, such as once a minute.
+
+## Those of the backups
+
+They have no `ID`. `last_good_at` is when the last good backup was made, of the file for which that is longest ago. It is missing when a file has none yet.
+
+| Code | Level | What it means | Facts |
+| --- | --- | --- | --- |
+| `backup_folder_gone` | problem | the chosen folder was not there at the last try | `last_good_at` |
+| `backup_failed` | problem | the last try has failed | `last_good_at` |
+| `backup_late` | problem | a nightly backup is two hours late | `last_good_at` |
+| `backup_old_stay` | warning | a backup that is too old could not be removed, so the folder grows | |

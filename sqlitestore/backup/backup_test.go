@@ -20,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/internal/silent"
@@ -360,7 +361,7 @@ func TestRun_oneFileFails(t *testing.T) {
 	if made != 1 {
 		t.Errorf("the other file was saved %d times in one night, want once", made)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
 }
@@ -380,7 +381,7 @@ func TestNext(t *testing.T) {
 		t.Errorf("right after the first start: %v", s.Conditions)
 	}
 	for _, later := range []time.Duration{3 * time.Hour, 25 * time.Hour, 49 * time.Hour} { // it does not come and go
-		if s := a.b.State(now.Add(later)); fmt.Sprint(s.Conditions) != "["+backup.CondLate+"]" {
+		if s := a.b.State(now.Add(later)); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondLate+"]" {
 			t.Errorf("%v later and still none: %v, want %s", later, s.Conditions, backup.CondLate)
 		}
 	}
@@ -505,7 +506,7 @@ func TestRun_theNightChecksTheLiveFile(t *testing.T) {
 					t.Fatal(err)
 				}
 				s, err := d.State(t.Context())
-				if got := slices.Contains(s.Conditions(), sqlitestore.CondDamaged); err != nil || got != want {
+				if got := slices.ContainsFunc(s.Conditions, func(c health.Condition) bool { return c.Code == sqlitestore.CondDamaged }); err != nil || got != want {
 					t.Errorf("%s is damaged: %t, %v, want %t", file, got, err, want)
 				}
 			}
@@ -759,7 +760,7 @@ func TestSetKeep_onAgain(t *testing.T) {
 		if s := a.b.State(now.Add(time.Hour)); len(s.Conditions) != 0 {
 			t.Errorf("an hour after they were switched on: %v, want none", s.Conditions)
 		}
-		if s := a.b.State(now.Add(3 * time.Hour)); fmt.Sprint(s.Conditions) != "["+backup.CondLate+"]" {
+		if s := a.b.State(now.Add(3 * time.Hour)); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondLate+"]" {
 			t.Errorf("three hours after it and still none: %v, want %s", s.Conditions, backup.CondLate)
 		}
 	})
@@ -799,7 +800,7 @@ func TestSetKeep_forgetsWhatHasFailed(t *testing.T) {
 	if err := a.b.SetKeep(map[string]backup.Keep{"notes": {Nightly: backup.None}}); err != nil {
 		t.Fatal(err)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("one file still has nightly ones: %v, want %s", s.Conditions, backup.CondFailed)
 	}
 	if err := a.b.SetKeep(map[string]backup.Keep{"notes": none, "accounts": none}); err != nil {
@@ -846,7 +847,7 @@ func TestRun_failures(t *testing.T) {
 	if _, err := a.b.Run(t.Context(), backup.Nightly, ""); !errors.Is(err, backup.ErrFolderGone) {
 		t.Errorf("Run() error = %v, want %v", err, backup.ErrFolderGone)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFolderGone+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFolderGone+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
 	if next := a.next(t); next.Before(start.Add(14*time.Minute)) || next.After(time.Now().Add(15*time.Minute)) {
@@ -890,7 +891,7 @@ func TestRun_shareGoesInTheMiddle(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); !errors.Is(err, backup.ErrFolderGone) || len(made) != 0 {
 		t.Errorf("Run() = %v, %v, want %v", made, err, backup.ErrFolderGone)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFolderGone+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFolderGone+"]" {
 		t.Errorf("conditions = %v", s.Conditions)
 	}
 	if left, err := os.ReadDir(there); err != nil || len(left) != 0 {
@@ -936,7 +937,7 @@ func TestState_failedWhileTheClockIsBehind(t *testing.T) {
 		t.Error("Run() without a store has made a backup")
 	}
 	a.set = open
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v, want the failure", s.Conditions)
 	}
 	a.run(t, backup.ByHand)
@@ -1042,7 +1043,7 @@ func TestRun_whatWasMadeCannotBeRead(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil || len(made) != 0 {
 		t.Errorf("Run() = %v, %v, want an error", made, err)
 	}
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v, want the failure", s.Conditions)
 	}
 	var names []string
@@ -1356,18 +1357,18 @@ func TestState_oldOnesThatStay(t *testing.T) {
 	if made, err := a.b.Run(t.Context(), backup.ByHand, ""); err == nil || len(made) != 1 {
 		t.Fatalf("Run() = %v, %v, want one made and an error", made, err)
 	}
-	if got := a.b.State(time.Now()).Conditions; fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
+	if got := codes(t, a.b.State(time.Now()).Conditions); fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
 		t.Errorf("conditions = %v, want %s alone", got, backup.CondOldStay)
 	}
 	a.run(t, backup.ByHand)
-	if got := a.b.State(time.Now()).Conditions; fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
+	if got := codes(t, a.b.State(time.Now()).Conditions); fmt.Sprint(got) != "["+backup.CondOldStay+"]" {
 		t.Errorf("a run that went well has made it forget: %v", got)
 	}
 	if err := os.RemoveAll(filepath.Join(a.c.Dir, made[0].Name)); err != nil {
 		t.Fatal(err)
 	}
 	a.next(t) // it looks, also when no backup is made any more
-	if got := a.b.State(time.Now()).Conditions; len(got) != 0 {
+	if got := codes(t, a.b.State(time.Now()).Conditions); len(got) != 0 {
 		t.Errorf("after a person has removed it: %v", got)
 	}
 }
@@ -1586,7 +1587,7 @@ func TestState_shareAwayAfterAGoodNight(t *testing.T) {
 	}
 	a.set = open
 	a.b.Next(t.Context(), now, now.Hour())
-	if s := a.b.State(time.Now()); fmt.Sprint(s.Conditions) != "["+backup.CondFailed+"]" {
+	if s := a.b.State(time.Now()); fmt.Sprint(codes(t, s.Conditions)) != "["+backup.CondFailed+"]" {
 		t.Errorf("conditions = %v after a failure by hand, want %s", s.Conditions, backup.CondFailed)
 	}
 }
