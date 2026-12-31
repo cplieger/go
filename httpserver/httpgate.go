@@ -15,7 +15,8 @@ import (
 // path, the chain for a loopback or private peer that is none of the host's
 // relay addresses and sends no credential but the surface's own, else the
 // surface's Refuse; with GateConfig.HomeKeys, on any other path, the chain for
-// such a peer whose one credential is a bearer key, whatever its method;
+// such a peer that names no other client and whose one credential is a bearer key,
+// whatever its method;
 // and otherwise a 308 to the matched authority-list entry at httpsPort. An
 // error is a wiring error in c or a port outside 1 to 65535.
 func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) {
@@ -31,10 +32,11 @@ func HTTPGate(c GateConfig, httpsPort int) (Middleware, error) {
 // plainDirect answers a direct peer's plain request. A write and a body are
 // refused from r.Method and r.ContentLength before any cookie or query is
 // read; ContentLength is -1 for a chunked body, whose framing headers the
-// server has already removed. A key from home is the exception, on no surface's path.
+// server has already removed. A key from home is the exception, on no surface's path in
+// any spelling, which ServeMux would route there.
 func (g *gate) plainDirect(w http.ResponseWriter, r *http.Request, a admitted, httpsPort string) {
-	_, onSurface := surfaceMatch(g.surfaces, r.URL)
-	home := g.homeKeys && !onSurface && keyAlone(r, g.names()) && admittedPeer(a.peer, g.trusted)
+	home := g.homeKeys && !a.proxied && !surfaceHeaderMatch(g.surfaces, r.URL) &&
+		keyAlone(r, g.names()) && admittedPeer(a.peer, g.trusted)
 	if !home && (!getOrHead(r.Method) || r.ContentLength != 0) {
 		g.refusePlain(w, r, a)
 		return

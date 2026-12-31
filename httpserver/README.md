@@ -19,7 +19,7 @@ httpserver is built for a Go service on `http.ServeMux` that faces a browser or 
 - The access log caps the path and method it writes, and metric labels stay bounded.
 - `imagecache` serves an upstream's images from your own origin, each one's type checked against its bytes, kept in a bounded directory and answered with an ETag.
 - [`OpenPorts`](docs/listener.md#opening-it) opens an app's HTTPS, HTTP and ops ports with their certificates, checks and limits in one call, takes a change of the settings while they run, and closes everything after the last request.
-- The [two-port listener](docs/listener.md) serves HTTPS from the first start under a root the app creates once and keeps, and answers its plain HTTP port with only a redirect, a trusted proxy's forwarded HTTPS and a protocol surface's read routes, refusing everything else before any route runs and before the body is read.
+- The [two-port listener](docs/listener.md) serves HTTPS from the first start under a root the app creates once and keeps, and answers its plain HTTP port with only a redirect, a trusted proxy's forwarded HTTPS, a protocol surface's read routes and, where you allow it, an API key from home, refusing everything else before any route runs and before the body is read.
 - `New` leaves the write timeout off, so streams stay open. `Run` drains in-flight requests within a grace period, and the ops listener keeps `/healthz` answering through the drain.
 
 Consider [chi](https://github.com/go-chi/chi) for route groups and sub-routers, or [golang.org/x/time/rate](https://pkg.go.dev/golang.org/x/time/rate) for a limiter that waits instead of refusing.

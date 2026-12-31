@@ -173,6 +173,8 @@ type admitted struct {
 	gen   *generation
 	peer  netip.Addr
 	entry string
+	// proxied: an untrusted peer sent a forwarding header, so it asks for somebody else.
+	proxied bool
 }
 
 // gateSpec is what one gate kind adds to the shared engine: its name in
@@ -301,7 +303,7 @@ func (g *gate) serve(w http.ResponseWriter, r *http.Request, next http.Handler) 
 		g.refuse(w, r, http.StatusForbidden, hostRefusalCode, hostRefusal(r))
 		return
 	}
-	a := admitted{next: next, gen: gen, entry: entry, peer: res.Peer}
+	a := admitted{next: next, gen: gen, entry: entry, peer: res.Peer, proxied: res.UntrustedForwarding}
 	switch {
 	case https:
 		if !refusedNonCanonical(w, r, g.errs) {

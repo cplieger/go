@@ -43,6 +43,7 @@ func TestHTTPGate_aKeyFromHome(t *testing.T) {
 		"the question of a browser":    {send: send{method: "OPTIONS", path: "/items", fields: []string{"Origin", "http://elsewhere.test", "Access-Control-Request-Headers", "authorization"}}, want: 403, code: "auth_https_required"},
 		"a path that is not canonical": {send: send{method: "POST", path: "//items", body: "{}", fields: key}, want: 400, code: "non_canonical_path"},
 		"a Host that is not listed":    {send: send{fields: append([]string{"Host", "elsewhere.test"}, key...)}, want: 403, code: "host_not_allowed"},
+		"through an unnamed proxy":     {send: send{peer: "192.168.1.5", fields: append([]string{"X-Forwarded-For", "203.0.113.5"}, key...)}, want: 403, code: "auth_https_required"},
 		"where the app did not ask":    {send: send{fields: key}, cfg: httpRigConfig{edit: func(*httpserver.GateConfig) {}}, want: 403, code: "auth_https_required"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -94,6 +95,10 @@ func TestHTTPGate_aKeyFromHomeOnASurface(t *testing.T) {
 	resp := rig.surfaceGet(t, "/torznab/api?t=caps", "", "Authorization", "Bearer made-up")
 	if rig.refused.Load() != 1 || rig.reached.Load() != 0 {
 		t.Errorf("status %d, Refuse calls %d, reached %d; want the surface's Refuse", resp.StatusCode, rig.refused.Load(), rig.reached.Load())
+	}
+	// ServeMux routes this spelling to the surface too.
+	if resp = rig.surfaceGet(t, "/%74orznab/api?t=caps", "", "Authorization", "Bearer made-up"); resp.StatusCode != http.StatusForbidden || rig.reached.Load() != 0 {
+		t.Errorf("in another spelling: status %d, reached %d; want 403 and none", resp.StatusCode, rig.reached.Load())
 	}
 }
 

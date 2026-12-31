@@ -1,6 +1,6 @@
 # The two-port listener
 
-An app on the listener serves two product ports beside its ops port. The HTTPS port answers from the first start, under a serving certificate signed by a local root the app creates once and keeps. The plain HTTP port answers only three things: a trusted proxy's request that its client sent over HTTPS, a redirect to the HTTPS port, and a protocol surface's read routes for a client on the local network. Everything else there is refused before any route runs and before the request body is read.
+An app on the listener serves two product ports beside its ops port. The HTTPS port answers from the first start, under a serving certificate signed by a local root the app creates once and keeps. The plain HTTP port answers only three things: a trusted proxy's request that its client sent over HTTPS, a redirect to the HTTPS port, and a protocol surface's read routes for a client on the local network. Where you allow it, an [API key from home](#api-keys-over-plain-http-from-home) passes as well. Everything else there is refused before any route runs and before the request body is read.
 
 `OpenPorts` opens all of it with one call, and its `Run` serves and closes it. The pieces are there one by one too, for an app of another shape: `NewTrustedProxies` and `NewAuthorities` read the settings, `OpenCerts` keeps the certificates, `ListenTLS` and `Listen` bind the two ports, and `HTTPSGate` and `HTTPGate` guard them.
 
@@ -225,6 +225,7 @@ When a commit write reports an error and its read-back finds another file, the s
 | `CredentialNames` | your credential names, called on each request a gate tests for a credential and once per generation for `CrossOrigin`. Required |
 | `Security` | the options of the gates' own `SecurityHeaders` step |
 | `Surfaces` | your protocol surfaces |
+| `HomeKeys` | whether an [API key from home](#api-keys-over-plain-http-from-home) passes the HTTP port |
 | `HSTS` | the `Strict-Transport-Security` policy, with a `MaxAge` of at least one year |
 | `Errors` | the responder every refusal of the gates' own is written through; nil means `WriteError` |
 | `Logger` | the construction warnings; nil means `slog.Default` |
@@ -263,6 +264,7 @@ A script or a dashboard at home often cannot trust your app's certificate. With 
 
 - The one credential is a key: exactly one `Authorization` header, `Bearer` and a value. A cookie of yours or a credential in the address refuses the request.
 - The client is one that reaches a [protocol surface](#protocol-surfaces): its address is loopback or private, and none of the host's [relay addresses](#trusted-proxies).
+- The request has no `X-Forwarded-For`, `X-Real-IP` or `Forwarded`. A proxy that you have not named sends one of them for a client that can be anywhere.
 - The `Host` and the path have passed the same checks as over HTTPS.
 
 Any method passes, also with a body, because a script writes too. A page of another site cannot send such a request: a browser asks first with `OPTIONS`, and the port refuses that. On a surface's path the surface's own rule stays.
@@ -270,6 +272,8 @@ Any method passes, also with a body, because a script writes too. A page of anot
 **The key has crossed the network in clear.** So your sign-in decides what a key may do that came this way, and `CountsAsHTTPS` answers false for it. Refuse a key there that may manage people or other keys.
 
 A program on the server itself that calls a published Docker port by the host's address arrives from the bridge's gateway, which is a relay address, and is refused. It uses the container's name or the HTTPS port.
+
+In a Docker swarm and in Kubernetes a visitor from the internet can arrive under a private address of the cluster, without a header that tells. Leave `HomeKeys` off there, or keep the HTTP port unpublished.
 
 ## Trusted proxies
 
